@@ -445,12 +445,14 @@ export const ImportExport = () => {
       }
       const invalidWeeks = new Set<string>();
       const weekStatuses = new Map<string, string>();
+      const substantiveErrors = new Set(errors.filter(error => error.field !== 'timesheetEntryKey').map(error => error.rowNumber));
       const weekKeys = rows.map((row, index) => {
         const employeeId = employeeKeys.get(row.employeeId);
         if (!employeeId || !row.weekEnding) return null;
         const key = JSON.stringify([employeeId, row.weekEnding]);
         const status = row.status || 'Submitted';
         const rowNumber = index + 2;
+        if (rowsWithErrors.has(rowNumber) && !substantiveErrors.has(rowNumber)) return key;
         if (weekStatuses.has(key) && weekStatuses.get(key) !== status) {
           addError(errors, rowNumber, 'status', 'Rows for the same employee/week must use the same timesheet status.');
           rowsWithErrors.add(rowNumber);

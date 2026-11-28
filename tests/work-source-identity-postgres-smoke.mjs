@@ -52,7 +52,6 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    for (const bad of [
      {...wholeRow, clientName:''},
      {...wholeRow, status:'Submitted'},
-     {...sibling},
    ]) {
      const rows=[sibling, bad, independent];
      if (versioned) {

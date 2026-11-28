@@ -18,7 +18,7 @@ WOS-CORE-005. The [deployment setup audit test](../../tests/settings-audit-postg
 
 WOS-CORE-005. The [settings audit regression](../../tests/settings-audit-postgres-smoke.mjs) verifies competing deployment settings saves, per-request results, scoped permission denial and atomic rollback when audit persistence fails.
 
-WOS-TIM-011/012. The [PostgreSQL import suite](../../tests/work-source-identity-postgres-smoke.mjs) compares the saved header and entries before and after malformed, mixed-status and duplicate companion rows. It covers both API versions, employee ID aliases and partial success for an independent worker. The [browser journey](../../tests/work-source-identity-journey-browser-smoke.mjs) verifies preflight also withholds the companion rows.
+WOS-TIM-011/012. The [PostgreSQL import suite](../../tests/work-source-identity-postgres-smoke.mjs) compares the saved header and entries before and after malformed and mixed-status companion rows. It covers both API versions, employee ID aliases and partial success for an independent worker. The [browser journey](../../tests/work-source-identity-journey-browser-smoke.mjs) verifies preflight also withholds the companion rows.
 
 WOS-TIM-003 and WOS-TIM-011. The [work import database suite](../../tests/work-source-identity-postgres-smoke.mjs) exercises malformed billability across project, allocation and work imports. The [CSV browser journey](../../tests/work-source-identity-journey-browser-smoke.mjs) covers the upload error and subsequent valid preview.
 

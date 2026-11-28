@@ -27,7 +27,7 @@ Every import has batch ID, file/source, schema version, idempotency key, dry-run
 
 Project, allocation and timesheet imports validate explicit billability before applying any rows. The CSV preview and both API versions accept the same case-insensitive true/false, yes/no, y/n and 1/0 values. Blank cells retain the channel default. An invalid value identifies its row and leaves the batch unapplied. An exact replay of a previously committed versioned import retains its original receipt.
 
-The replacement unit for a timesheet import is one resolved employee and week ending. A rejected row prevents replacement of that entire identified week. Preview and apply can still accept complete weeks for other employees. Error results identify each withheld row so the operator can correct and resubmit the complete week.
+The replacement unit for a timesheet import is one resolved employee and week ending. A row rejected for a business validation error prevents replacement of that entire identified week. Repeated work keys retain the established first-row result and a duplicate-row diagnostic. Preview and apply can still accept complete weeks for other employees. Error results identify each withheld row so the operator can correct and resubmit the complete week.
 
 ## Migration policy
 

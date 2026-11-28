@@ -522,6 +522,7 @@ export const createOperationalImportRouter = ({
 
       for (const [index, row] of parsed.data.rows.entries()) {
         const rowNumber = rowNumbers[index];
+        if (duplicateImportRows.duplicateRowNumbers.has(rowNumber)) continue;
         const rowErrors = [];let sourceIdentity;
         try{sourceIdentity=resolveWorkSourceIdentityAliases(row);}catch(error){rowErrors.push({rowNumber,field:'sourceIdentity',message:error.message,code:'WORK_SOURCE_IDENTITY_INVALID'});}
         if (((row.status || 'Submitted') === 'Submitted' && isAfterToday(row.weekEnding)) || isAfterToday(row.date)) rowErrors.push({rowNumber, field: 'date', message: 'Future work dates cannot be imported; Submitted headers must also end no later than today.'});
@@ -538,10 +539,6 @@ export const createOperationalImportRouter = ({
           limit 1
         `, [row.employeeId, scope.organizationId, scope.legalEntityId])).rows[0];
         const key = employee ? weekKey(employee.id, row.weekEnding) : null;
-        if (duplicateImportRows.duplicateRowNumbers.has(rowNumber)) {
-          if (key) invalidWeeks.add(key);
-          continue;
-        }
         if (!employee) rowErrors.push({rowNumber, field: 'employeeId', message: 'Timesheet must reference an active employee.'});
 
         let project = null;
@@ -572,7 +569,7 @@ export const createOperationalImportRouter = ({
           }
         }
         if (rowErrors.length > 0) {
-          if (key) invalidWeeks.add(key);
+          if (key && rowErrors.some(error => error.field !== 'timesheetEntryKey')) invalidWeeks.add(key);
           errors.push(...rowErrors);
           continue;
         }
