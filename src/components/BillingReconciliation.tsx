@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
@@ -22,17 +22,26 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
   const [source, setSource] = useState<Portfolio['source']>('time_and_materials');
   const generation = useRef(0);
   const current = useRef<RateContext | null>(null);
+  const clear = useCallback(() => {
+    generation.current++;
+    current.current = null;
+    setPortfolio(null);
+    setReport(null); setBalances(null);
+    setReason('');
+    setPortfolioReason('');
+    setBusy(false);
+    setMessage('Account, role or scope changed. Reload the report.');
+  }, []);
+  const reportContext = () => {
+    if (current.current) {
+      if (isRateContextCurrent(current.current)) return current.current;
+      clear();
+    }
+    const context: RateContext | null = captureRateContext(() => current.current === context);
+    current.current = context;
+    return context;
+  };
   useEffect(() => {
-    const clear = () => {
-      generation.current++;
-      current.current = null;
-      setPortfolio(null);
-      setReport(null); setBalances(null);
-      setReason('');
-      setPortfolioReason('');
-      setBusy(false);
-      setMessage('Account, role or scope changed. Reload the report.');
-    };
     const check = () => {
       if (current.current && !isRateContextCurrent(current.current)) clear();
     };
@@ -42,12 +51,13 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     window.addEventListener('storage', check);
     return () => {
       generation.current++;
+      current.current = null;
       window.removeEventListener('workos:organization-scope-switch-requested', clear);
       window.removeEventListener('workos:organization-scope-changed', clear);
       window.removeEventListener('focus', check);
       window.removeEventListener('storage', check);
     };
-  }, []);
+  }, [clear]);
   const allowed = [
     'commercial.contracts.view',
     'commercial.tm_billing.view',
@@ -57,15 +67,14 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     'notifications.view',
   ].every(hasRatePermission);
   const loadPortfolio = async () => {
-    const run = ++generation.current,
-      context = captureRateContext(() => generation.current === run);
+    const context = reportContext();
+    const run = ++generation.current;
     setPortfolio(null);
     setMessage('');
     if (!context) {
       setMessage('An active scope is required.');
       return;
     }
-    current.current = context;
     setBusy(true);
     try {
       const value = await invoiceDrafts.portfolio(start, end, source, context);
@@ -78,14 +87,13 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     }
   };
   const load = async () => {
-    const run = ++generation.current,
-      context = captureRateContext(() => generation.current === run);
+    const context = reportContext();
+    const run = ++generation.current;
     if (!context || !engagement) {
       setReport(null); setBalances(null);
       setMessage('Choose an engagement and an active scope.');
       return;
     }
-    current.current = context;
     setBusy(true);
     setReport(null); setBalances(null);
     setMessage('');
@@ -109,7 +117,8 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
   const exportReport = async (selected: Report | Portfolio, exportReason: string) => {
     const context = current.current,
       run = generation.current;
-    if (!context || !selected || !isRateContextCurrent(context) || exportReason.trim().length < 3) return;
+    if (!context || !isRateContextCurrent(context)) { clear(); return; }
+    if (exportReason.trim().length < 3) return;
     setBusy(true);
     setMessage('');
     try {
@@ -278,6 +287,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                 generation.current++;
                 setEngagement(e.target.value);
                 setReport(null); setBalances(null);
+                setReason('');
                 setMessage('');
               }}
             >

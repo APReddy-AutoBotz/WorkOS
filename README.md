@@ -40,6 +40,8 @@ If a fixed-fee installment export succeeds and its notification fails, open **In
 
 Billing reconciliation exports use a single request ID across engagement and portfolio reports. If a retry reports that the export was already recorded, use the original request ID to check audit history. Uppercase and lowercase UUIDs identify the same request.
 
+Finance can change the engagement selection and still export a loaded portfolio for its selected dates and billing source. Changing the active account, role or organization scope requires loading the reports again.
+
 Microsoft Entra sign-in issues the session cookie after the identity link, login event and audit record commit together. If persistence fails, start a fresh sign-in after service recovers.
 
 Switching roles records the previous and selected roles before the browser receives the new session. If the audit write fails, retry the switch once the audit database is available.
