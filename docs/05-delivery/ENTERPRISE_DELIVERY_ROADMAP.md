@@ -291,6 +291,8 @@ Billing and confidential cost rate review cancellations check the inspected stag
 
 Closure inspection shows authorized reviewers the number of milestones awaiting final acceptance. Pending requests stay in the count. [Merged milestone checks](https://github.com/APReddy-AutoBotz/WorkOS/pull/431) The remaining settlement and terminal-closure controls stay open. [Commercial specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#source-specific-billing-eligibility)
 
+Workforce coverage in closure inspection follows the service dates effective on the inspection day. The amendment suite tests an owner whose employment covers the original term and ends before the approved extension. [Owner coverage verification](../../tests/commercial-amendments-postgres-smoke.mjs)
+
 The closure inspection uses the finance balance calculation to count released orders with outstanding net commitments across the contract. Remaining checks include consumed balances, approved-unbilled evidence and settlement. [Finance workflow test](../../tests/support/fixed-fee-approval-journey.mjs)
 
 Milestone acceptance cancellations now check the inspected review stage while holding the review lock used for approvals.

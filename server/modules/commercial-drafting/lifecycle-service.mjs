@@ -190,7 +190,9 @@ export const getLifecycleWorkspace=async(client,req)=>{
 // Informative only, never a close decision. Actual existing evidence is counted;
 // planned billing/settlement domains remain explicitly unavailable, not zero.
 export const getClosureReadiness=async(client,req,type,id)=>{
-  const root=await scopedEntity(client,req,type,id,{lock:false});
+  const entity=await scopedEntity(client,req,type,id,{lock:false});
+  const checkedOn=await today(client);
+  const root=type==='Contract'?entity:await applyAmendedSnapshot(client,req,type,id,entity,checkedOn);
   let engagementIds=[];let projectIds=[];
   if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
   else engagementIds=[type==='Engagement'?id:root.engagement_id];
@@ -223,7 +225,7 @@ export const getClosureReadiness=async(client,req,type,id)=>{
     [...scope(req),projectIds,engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
-  return {entityType:type,entityId:id,available:false,checkedOn:await today(client),evidence:{...result,ownerActive},
+  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...result,ownerActive},
     unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };
