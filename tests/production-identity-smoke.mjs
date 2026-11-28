@@ -684,11 +684,46 @@ try {
     await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('Admin',$1,true)
       on conflict(role_name,permission_key) do update set enabled=true`, [key]);
   }
-  const activation = await fetchWithTimeout(`${serviceOrigin}/api/organization-setup/module-releases/entra`, {
+  const release = (enabled,expectedRevision,evidence) => fetchWithTimeout(`${serviceOrigin}/api/organization-setup/module-releases/entra`, {
     method:'PUT', headers:{cookie:issuedSession,'content-type':'application/json'},
-    body:JSON.stringify({enabled:true,expectedRevision:0,evidence:'Synthetic identity administration acceptance'}),
-  }, 2000);
-  assert.equal(activation.status,201,'Authorize Entra administration before clearing a retained binding');
+    body:JSON.stringify({enabled,expectedRevision,evidence}),
+  },2000);
+  const assertAccess = async enabled => {
+    const effective = await fetchWithTimeout(`${serviceOrigin}/api/organization-setup/module-releases/effective`,{headers:{cookie:issuedSession}},2000);
+    assert.equal(effective.status,200);
+    assert.equal((await effective.json()).entra,enabled);
+    const mappings = await fetchWithTimeout(`${serviceOrigin}/api/integrations/entra-role-mappings`,{headers:{cookie:issuedSession}},2000);
+    assert.equal(mappings.status,enabled ? 200 : 403);
+    if (!enabled) assert.equal((await mappings.json()).code,'MODULE_DISABLED');
+  };
+  const releaseIds = [];
+  const changeRelease = async (enabled,revision,evidence) => {
+    const response = await release(enabled,revision,evidence);
+    assert.equal(response.status,201);
+    const decision = await response.json();
+    assert.equal(decision.owner_id,syntheticUser.rows[0].id);
+    assert.equal(decision.revision,revision + 1);
+    assert.equal(decision.enabled,enabled);
+    assert.equal(decision.evidence,evidence);
+    assert.ok(Number.isFinite(Date.parse(decision.activated_at)));
+    releaseIds.push(decision.id);
+    await assertAccess(enabled);
+    return decision;
+  };
+  await assertAccess(false);
+  await changeRelease(true,0,'Synthetic identity administration acceptance');
+  const disableReason = 'Suspend identity administration during the rehearsal';
+  const disabled = await changeRelease(false,1,disableReason);
+  const retryDisable = await release(false,1,disableReason);
+  assert.equal(retryDisable.status,200);
+  assert.deepEqual(await retryDisable.json(),disabled);
+  assert.equal((await release(true,1,'Resume from an outdated revision')).status,409);
+  await assertAccess(false);
+  await changeRelease(true,2,'Resume identity administration after verification');
+  const releaseAudits = await pool.query(`select entity_id, count(*)::int as events from audit_logs
+    where entity_type='Module release' and action='Change module release' and entity_id=any($1::text[])
+    group by entity_id`,[releaseIds]);
+  assert.deepEqual(new Map(releaseAudits.rows.map(row => [row.entity_id,row.events])),new Map(releaseIds.map(id => [id,1])));
   const clearProfile=(await pool.query(`select employee_id,name,email,designation,department,country,primary_country_director_id
     from employees where id=$1`,[syntheticEmployee.rows[0].id])).rows[0];
   const clearBinding=await fetchWithTimeout(`${serviceOrigin}/api/employees`,{method:'POST',headers:{cookie:issuedSession,'content-type':'application/json'},
