@@ -273,6 +273,9 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
       [[f.clientId, secondId]])).rows;
     const clients = await readMatchedClients();
     await producerPage.goto(`${browserUrl}/import-export`);
+    await producerPage.getByTestId('organization-scope-selected').waitFor();
+    await history(producerPage).getByText(f.fileName, {exact:true}).first().waitFor();
+    await producerPage.waitForLoadState('networkidle');
     const clientChannel = producerPage.locator('div.bg-white.border.rounded-2xl').filter({
       has: producerPage.getByRole('heading', {name:'Client Master', exact:true}),
     });
