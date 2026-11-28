@@ -1023,6 +1023,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const receipts=await Promise.all([applyCredit(),applyCredit()]);
         assert.deepEqual(receipts.map(v=>v.status).sort(),[200,201],JSON.stringify(receipts));
         const recovered=ok(await request(csv+'/confirmation-receipts/'+creditAttestation.requestId)).confirmation;
+        const closure=ok(await request(`/lifecycle/Engagement/${roots.engagement.id}/readiness`));
+        assert.equal(closure.evidence.unacceptedMilestones,0,'billing confirmation and credit leave the original milestone accepted');
+        assert.equal(closure.available,false);
         assert.equal(recovered.total,issued.amount);
         assert.equal(recovered.reference,creditAttestation.reference);
         assert.equal(ok(await request(csv+'/confirmation-sources/'+finalBatch)).source.state,'Billed/Confirmed');

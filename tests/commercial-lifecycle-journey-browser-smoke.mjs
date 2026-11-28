@@ -187,6 +187,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await button(`Inspect closure dependencies for ${promoted.code}`).click();const readinessResponse = await readinessPromise;assert.equal(readinessResponse.status(), 200);const readiness = await readinessResponse.json();
       assert.equal(readiness.available, false);assert.equal(readiness.evidence.openAssignments, 0);assert.equal(readiness.evidence.draftSubmittedWorkLines, 0);assert.equal(readiness.evidence.ownerActive, true);
       await page.getByRole('region', {name: 'Closure dependency inspection', exact: true}).getByText('Missing evidence is unknown, never zero:', {exact: false}).waitFor();
+      assert.equal(readiness.evidence.unacceptedMilestones,null);
+      await page.getByText('Milestone review access required',{exact:true}).waitFor();
       assert(readiness.unavailableEvidence.length > 0);assert.equal(await page.getByRole('button', {name: /^(Close|Delete|Complete) /}).count(), 0);
       assert.equal(writes.length, beforeInspectionWrites, 'history and closure dependency inspection never mutate');
       await reload();await button(`Put ${created.code} on hold`).waitFor();await button(`Put ${promoted.code} on hold`).waitFor();assert.equal(await page.evaluate(() => window.syntheticLifecycleExecuted), undefined);

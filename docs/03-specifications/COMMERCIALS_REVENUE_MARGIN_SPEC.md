@@ -47,6 +47,8 @@ A calculation snapshot is valuation evidence. It never enters an invoice-ready b
 
 ## Source-specific billing eligibility
 
+Lifecycle inspection counts a milestone as accepted when its scoped final milestone-acceptance event exists. A pending, rejected or cancelled request has no such event. Subsequent invoice preparation and settlement do not undo the acceptance. A contract inspection covers its engagements and a project inspection covers its parent engagement's milestones. Reading this count requires current milestone review access. Other lifecycle readers receive an unavailable value.
+
 The server creates a versioned `billing_eligibility_event` only after one authoritative source version satisfies its source-specific evidence rules:
 
 - **T&M:** an approved eligible T&M calculation snapshot and its underlying approved work evidence.
