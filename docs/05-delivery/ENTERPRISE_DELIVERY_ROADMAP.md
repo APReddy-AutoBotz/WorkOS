@@ -42,6 +42,8 @@ Fixed-fee installment notification recovery uses the accepted export artifact. T
 
 ## Launch work by accountable role
 
+The 28 November checkpoint records 18% formal acceptance by charter weight. The table below covers the remaining 82%. Engineering can continue on those workstreams while finance reviews the selected candidate and the release lead arranges a pilot buyer. [Acceptance checkpoint and workstream weights](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)
+
 For workforce acceptance, the [assignment creation journey](../../tests/assignment-creation-postgres-smoke.mjs) covers a future assignment from proposal through final approval and measures its effect on planned hours. Use it alongside the leave-adjusted capacity and fixed-hour distribution checks for WOS-04.
 
 Reconciled on 28 November 2026 against the eight open workstream issues. Engineering verified the main-branch handover archive for `53dbf2ce`, including project-cost reconciliation through #411. Independent commercial acceptance and buyer rehearsal each require a named revision. [Candidate verification](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)
