@@ -82,6 +82,39 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const observed=evidence.entries[0].assignmentSnapshots.find(a=>a.id===id);
    assert.equal(observed.percentage,'21');assert.equal(observed.assignmentVersionId,latest.id,'work pins the version matching the locked source after a concurrent SQL commit');assert.equal(latest.snapshot.quantityExact,observed.percentage);
   }finally{await writer.query('rollback');writer.release();if(pending)await pending;}
+
+  await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','projects.status_update',true) on conflict(role_name,permission_key) do update set enabled=true");
+  const statusPath = '/api/projects/' + f.projectId + '/status';
+  const reason = 'Delivery team confirmed project completion';
+  const complete = options => request(statusPath, {method:'PATCH', body:{status:'Completed', reason}, ...options});
+  const history = async assignmentId => (await pool.query(
+    'select actor_id, active_role, source, change_kind, reason, snapshot from assignment_versions where assignment_id=$1 order by sequence',
+    [assignmentId]
+  )).rows;
+  const prior = await history(id);
+  const alreadyCompleted = await history(f.allocationId);
+  const future = await request('/api/allocations', {method:'POST', body:legacy(dates[5], dates[6])});
+  assert.equal(future.status, 200, JSON.stringify(future.body));
+  const workEvidence = await table(pool, 'work_submission_evidence');
+  assert.equal((await complete({identity:identities.reader})).status, 403);
+  assert.deepEqual(await history(id), prior);
+  const completion = await complete();
+  assert.equal(completion.status, 200, JSON.stringify(completion.body));
+  const after = await history(id);
+  assert.deepEqual(after.slice(0, -1), prior);
+  assert.equal(after.length, prior.length + 1);
+  const {snapshot, ...attribution} = after.at(-1);
+  assert.deepEqual(attribution, {actor_id:identities.manager.id, active_role:'Admin', source:'Web', change_kind:'Ended', reason});
+  assert.equal(snapshot.status, 'Completed');
+  assert.equal(snapshot.endsOn, today);
+  const futureVersion = (await history(future.body.id)).at(-1);
+  assert.equal(futureVersion.actor_id, identities.manager.id);
+  assert.equal(futureVersion.change_kind, 'Ended');
+  assert.equal(futureVersion.snapshot.endsOn, dates[5]);
+  assert.equal((await complete()).status, 200);
+  assert.deepEqual(await history(id), after);
+  assert.deepEqual(await history(f.allocationId), alreadyCompleted);
+  assert.deepEqual(await table(pool, 'work_submission_evidence'), workEvidence);
  });
 });
 console.log('Assignment versions real PostgreSQL/API fresh/056 upgrade/replay, honest baseline, exact guarded edits/capacity, actual work pins, manual/both imports/end/SQL parity, rollback/CAS/concurrency/audit/scope and immutable prior evidence passed.');

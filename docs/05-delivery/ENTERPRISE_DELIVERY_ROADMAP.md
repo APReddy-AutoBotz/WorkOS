@@ -46,6 +46,8 @@ The 28 November checkpoint records 18% formal acceptance by charter weight. The 
 
 For workforce acceptance, the [assignment creation journey](../../tests/assignment-creation-postgres-smoke.mjs) covers a future assignment from proposal through final approval and measures its effect on planned hours. Use it alongside the leave-adjusted capacity and fixed-hour distribution checks for WOS-04.
 
+The [assignment history suite](../../tests/assignment-version-postgres-smoke.mjs) covers the other end of the lifecycle. Closing a legacy project records who ended each active assignment, retains prior versions and preserves submitted work evidence.
+
 Reconciled on 28 November 2026 against the eight open workstream issues. Engineering verified the main-branch handover archive for `53dbf2ce`, including project-cost reconciliation through #411. Independent commercial acceptance and buyer rehearsal each require a named revision. [Candidate verification](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)
 
 The WOS-04 report checks exercise zero-valued bench, underutilization and overload thresholds in the utilization and resource planning APIs.
