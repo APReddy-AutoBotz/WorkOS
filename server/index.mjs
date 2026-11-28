@@ -26,6 +26,7 @@ import {legacyApprovalScope} from './modules/approvals/legacy-approval-scope.mjs
 import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegation-router.mjs';
 
 import {safeNotificationMetadata, safeNotificationProvider, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
+import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './modules/leave/decision-independence.mjs';
@@ -1061,11 +1062,9 @@ const deliverGraphEmail = async ({ recipient, subject, body }) => {
   return { statusCode: response.status, sender, recipient: recipient.email };
 };
 
-const deliverGraphTeamsActivity = async ({ recipient, subject, body, actionUrl }) => {
+const deliverGraphTeamsActivity = async ({ teamsUser, subject, body, actionUrl }) => {
   const appId = process.env.TEAMS_APP_ID;
   if (!appId) throw new Error('TEAMS_APP_ID is not configured');
-  const teamsUser = recipient?.teams_user_id || recipient?.teams_upn || recipient?.email;
-  if (!teamsUser) throw new Error('Recipient Teams user ID or UPN is not available');
   const token = await getGraphAccessToken('teams');
   const topic = {
     source: 'text',
@@ -1109,19 +1108,12 @@ const notificationProviderForChannel = (channel) => {
 const fetchNotificationRecipient = async (client, recipientEmployeeId) => {
   if (!recipientEmployeeId) return null;
   const result = await client.query(`
-    select e.*, tul.teams_user_id as linked_teams_user_id, tul.teams_upn, tul.teams_tenant_id,
+    select e.*,
       to_regclass('module_release_decisions') is not null as release_settings_available
     from employees e
-    left join teams_user_links tul on tul.employee_id = e.id and tul.status = 'Linked'
-    where e.id = $1 or e.employee_id = $1
-    limit 1
+    where e.id = $1
   `, [recipientEmployeeId]);
-  const row = result.rows[0] || null;
-  if (!row) return null;
-  return {
-    ...row,
-    teams_user_id: row.linked_teams_user_id || row.teams_user_id,
-  };
+  return result.rows[0] || null;
 };
 
 const fetchNotificationTemplate = async (client, eventType, channel) => {
@@ -1196,7 +1188,9 @@ const sendNotification = async (client, req, {
       } else if (deliveryChannel === 'Email' && selectedProvider !== 'mock') {
         throw new Error(`Email provider ${selectedProvider} is not supported by this build`);
       } else if (deliveryChannel === 'Teams' && selectedProvider === 'graph') {
-        metadata = { ...metadata, ...(await deliverGraphTeamsActivity({ recipient, subject, body: messageBody, actionUrl })) };
+        const receipt = await deliverToLinkedTeamsUser(client, recipientEmployeeId, graphConfig('teams').tenantId,
+          teamsUser => deliverGraphTeamsActivity({teamsUser, subject, body:messageBody, actionUrl}));
+        metadata = {...metadata, ...receipt};
       } else if (deliveryChannel === 'Teams' && selectedProvider !== 'mock') {
         throw new Error(`Teams provider ${selectedProvider} is not supported by this build`);
       }
