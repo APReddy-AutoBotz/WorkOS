@@ -196,6 +196,8 @@ WorkOS v1 is not a payroll system, statutory invoicing engine, general ledger, c
 
 ## Delivery model
 
+The Data Quality page exports a fresh snapshot for the signed-in reviewer’s employee scope. Production downloads require both Data Quality access and report export permission. The audit records the generation time, record and issue counts, and CSV checksum.
+
 The production identity rehearsal exercises Entra administration with a synthetic provider. It checks that a module suspension takes effect in an existing session and that an authorized administrator can restore access from the latest revision.
 
 For a full verification run, GitHub starts the PostgreSQL/API checks and the browser journeys on independent runners. The release job builds and tests the container after both succeed. Use the final validation result and the full-history secret scan when reviewing a revision. [CI and release evidence](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#ci-for-progress-updates)

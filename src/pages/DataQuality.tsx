@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Database, Download, RefreshCcw, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -7,7 +7,9 @@ import { Badge } from '../components/ui/Badge';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
 import { adminService } from '../services/api';
 import type { DataQualityReport } from '../types';
-import { downloadCsv } from '../lib/csv';
+import { downloadCsv, downloadCsvText } from '../lib/csv';
+import { api, checkBackend, isDemoFallbackAllowed, normalizeDataQualityReport } from '../services/apiClient';
+import { captureRateContext, hasRatePermission, isRateContextCurrent } from '../services/rateCandidates';
 
 const scoreVariant = (score: number): 'success' | 'warning' | 'danger' => {
   if (score >= 95) return 'success';
@@ -20,21 +22,60 @@ export const DataQuality = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const generation = useRef(0);
+  const exportPending = useRef(false);
+  const reportContext = useRef<ReturnType<typeof captureRateContext>>(null);
 
   const loadReport = async () => {
+    const run = ++generation.current;
+    const current = () => generation.current === run;
+    const context = captureRateContext(current);
     setLoading(true);
     setError('');
+    setReport(null);
+    setNotice('');
+    setExportError('');
     try {
-      setReport(await adminService.getDataQualityReport());
+      reportContext.current = context;
+      const demo = isDemoFallbackAllowed() && !await checkBackend();
+      if (!demo && (!context || !isRateContextCurrent(context))) throw new Error('Choose an active organization and legal entity.');
+      const result = demo ? await adminService.getDataQualityReport() : normalizeDataQualityReport(
+        await api.requestWithContext<Record<string,unknown>>('GET','/api/reports/data-quality',undefined,context!),
+      );
+      if (current() && (context ? isRateContextCurrent(context) : isDemoFallbackAllowed())) setReport(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Data quality report failed.');
+      if (current()) setError(err instanceof Error ? err.message : 'Data quality report failed.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadReport();
+    void loadReport();
+    const invalidate = () => {
+      generation.current++;
+      reportContext.current = null;
+      setReport(null);
+      setLoading(false);
+      setNotice('');
+      setExportError('');
+    };
+    const checkIdentity = () => {
+      if (reportContext.current && !isRateContextCurrent(reportContext.current)) invalidate();
+    };
+    window.addEventListener('focus', checkIdentity);
+    window.addEventListener('storage', checkIdentity);
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', loadReport);
+    return () => {
+      generation.current++;
+      window.removeEventListener('focus', checkIdentity);
+      window.removeEventListener('storage', checkIdentity);
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', loadReport);
+    };
   }, []);
 
   const topIssueTypes = useMemo(() => {
@@ -44,7 +85,7 @@ export const DataQuality = () => {
       .slice(0, 6);
   }, [report]);
 
-  const exportReport = () => {
+  const exportDemoReport = () => {
     if (!report) return;
     const rows = report.issues.map(issue => ({
       generatedAt: report.generatedAt,
@@ -74,6 +115,38 @@ export const DataQuality = () => {
     setNotice(`Exported ${report.issueCount} data-quality issue${report.issueCount === 1 ? '' : 's'}.`);
   };
 
+  const exportReport = async () => {
+    if (!report || exportPending.current || !hasRatePermission('reports.export')) return;
+    const run = generation.current;
+    const current = () => generation.current === run;
+    const context = captureRateContext(current);
+    exportPending.current = true;
+    setExporting(true);
+    setExportError('');
+    setNotice('');
+    try {
+      if (isDemoFallbackAllowed() && !await checkBackend()) {
+        if (current() && hasRatePermission('reports.export')) exportDemoReport();
+        return;
+      }
+      if (!context || !isRateContextCurrent(context)) throw new Error('Scope unavailable');
+      const result = await api.requestWithContext<{fileName:string; issueCount:number; csv:string}>(
+        'POST','/api/reports/data-quality/export',{},context,
+      );
+      if (!isRateContextCurrent(context)) return;
+      if (!/^data-quality-report-\d{4}-\d{2}-\d{2}\.csv$/.test(result.fileName) ||
+          typeof result.csv !== 'string' || !result.csv.length || !Number.isSafeInteger(result.issueCount) || result.issueCount < 0)
+        throw new Error('Invalid data quality export');
+      downloadCsvText(result.fileName,result.csv);
+      setNotice(`Exported ${result.issueCount} data-quality issue${result.issueCount === 1 ? '' : 's'}.`);
+    } catch {
+      if (current()) setExportError('The export could not be confirmed. Check your access and try again.');
+    } finally {
+      exportPending.current = false;
+      setExporting(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex h-[55vh] items-center justify-center">
@@ -91,6 +164,7 @@ export const DataQuality = () => {
           breadcrumb={['Reports', 'Data Quality']}
         />
         <NoticeBanner type="danger" title="Report unavailable" message={error || 'No report payload was returned.'} />
+        <button onClick={loadReport} className="btn-secondary px-4 py-2.5">Reload report</button>
       </div>
     );
   }
@@ -103,7 +177,7 @@ export const DataQuality = () => {
         breadcrumb={['Reports', 'Data Quality']}
         actions={
           <>
-            <button onClick={exportReport} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
+            <button disabled={exporting || !hasRatePermission('reports.export')} onClick={exportReport} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
               <Download size={14} /> Export CSV
             </button>
             <button onClick={loadReport} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
@@ -113,6 +187,7 @@ export const DataQuality = () => {
         }
       />
 
+      {exportError && <NoticeBanner type="danger" title="Data Quality Export" message={exportError} onClose={() => setExportError('')} />}
       {notice && (
         <NoticeBanner
           type="success"

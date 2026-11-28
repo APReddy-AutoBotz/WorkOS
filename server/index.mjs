@@ -97,6 +97,7 @@ import {createIntegrationHistoryRouter} from './modules/integrations/integration
 import {createNotificationRouter} from './modules/notifications/notification-router.mjs';
 import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
+import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
 import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation } from './worker-lifecycle.mjs';
@@ -5516,10 +5517,10 @@ app.get('/api/reports/workforce-command-center', requireDatabase, requireAuth, r
   }
 });
 
-const getDataQualityPayload = async (req) => {
+const getDataQualityPayload = async (req, db = pool) => {
   const params = [];
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');
-  const result = await pool.query(`
+  const result = await db.query(`
     with scoped_employees as (
       select e.*
       from employees e
@@ -5529,7 +5530,9 @@ const getDataQualityPayload = async (req) => {
       select pa.*, p.name as project_name, p.start_date as project_start_date, p.end_date as project_end_date
       from project_allocations pa
       join scoped_employees e on e.id = pa.employee_id
+        and e.organization_id=pa.organization_id and e.legal_entity_id=pa.legal_entity_id
       join projects p on p.id = pa.project_id
+        and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
     ),
     issues as (
       select
@@ -5599,7 +5602,7 @@ const getDataQualityPayload = async (req) => {
     select * from issues order by issue_type, entity
   `, params);
 
-  const scopedCount = await pool.query(`
+  const scopedCount = await db.query(`
     select count(*)::int as count
     from employees e
     where ${employeeScopeWhere}
@@ -5630,6 +5633,8 @@ app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermis
     res.status(500).json({ error: 'Data quality report failed' });
   }
 });
+app.post('/api/reports/data-quality/export', requireDatabase, requireAuth, requirePermission('reports.data_quality'),
+  requirePermission('reports.export'), dataQualityExport({pool, getDataQualityPayload, audit}));
 
 app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermission('reports.data_quality'), async (req, res) => {
   const params = [];

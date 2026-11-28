@@ -497,6 +497,11 @@ jobs:
           WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
         run: npm run test:import-audit-journey
 
+      - name: Verify audited Data Quality downloads in Chromium
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/data-quality-export-browser-smoke.mjs
+
       - name: Verify commercial drafting PostgreSQL migration and API acceptance
         run: npm run test:commercial-drafting-postgres
 
