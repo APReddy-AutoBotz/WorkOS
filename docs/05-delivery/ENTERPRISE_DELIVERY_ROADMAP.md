@@ -46,6 +46,8 @@ Fixed-fee installment notification recovery uses the accepted export artifact. T
 
 ## Launch work by accountable role
 
+The independent finance reviewer can use the [Gate C finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) to reconcile rates, costs, credits, provider receipts and CSV evidence on the selected candidate.
+
 The 28 November checkpoint records 18% formal acceptance by charter weight. The table below covers the remaining 82%. Engineering can continue on those workstreams while finance reviews the selected candidate and the release lead arranges a pilot buyer. [Acceptance checkpoint and workstream weights](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)
 
 For workforce acceptance, the [assignment creation journey](../../tests/assignment-creation-postgres-smoke.mjs) covers a future assignment from proposal through final approval and measures its effect on planned hours. Use it alongside the leave-adjusted capacity and fixed-hour distribution checks for WOS-04.
