@@ -1,17 +1,17 @@
 import {InvalidImportBillability, validateImportBillability} from '../../../shared/import-billability.mjs';
 import {assertAssignmentMaterialWrite} from '../planning/assignment-approval-check.mjs';
 import {categoryImportKeySuffix} from '../../../shared/work-category.mjs';
-import {categoryCodeInput,applyWorkCategories} from '../work-capture/work-category.mjs';
+import {applyWorkCategories} from '../work-capture/work-category.mjs';
 import {overlapAssessment} from '../planning/assignment-overlap-policy.mjs';
 import {setAssignmentVersionContext} from '../planning/assignment-version-context.mjs';
 import {resolveWorkSourceIdentityAliases} from '../../../shared/work-source-identity.mjs';
-import {workSourceIdentityInput,validateWorkSourceReplacement} from '../work-capture/work-source-identity.mjs';
+import {validateWorkSourceReplacement} from '../work-capture/work-source-identity.mjs';
 import {readSubmissionTiming,assertSubmissionTiming} from '../work-capture/submission-deadline.mjs';
 import {prospectiveImportOvertimeWarnings} from '../work-capture/overtime-policy.mjs';
 import {checkDuplicateEntries,readDuplicateEntryCheck} from '../work-capture/duplicate-entry-check.mjs';
-import {workReferenceInput} from '../work-capture/work-reference.mjs';
-import {evidenceUrlInput,resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from '../work-capture/work-evidence.mjs';
-import {validateCapturePolicy,captureHoursInput,assertCaptureReplacementPeriods} from '../work-capture/capture-policy.mjs';
+import {createCsvWorklogProvider} from './worklog-provider.mjs';
+import {resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from '../work-capture/work-evidence.mjs';
+import {validateCapturePolicy,assertCaptureReplacementPeriods} from '../work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from '../work-capture/work-hours.mjs';
 import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,validateImportWorkStatus,retainWorkSubmission,WorkPolicyError} from '../work-capture/assignment-work-policy.mjs';
 import {randomUUID} from 'node:crypto';
@@ -202,6 +202,7 @@ export const createOperationalImportRouter = ({
   ReportingPeriodError,
   sendReportingPeriodError,
   upsertWorkApproval,
+  createWorklogProvider = createCsvWorklogProvider,
   logError = error => console.error(error),
 }) => {
   const requiredFunctions = [requireDatabase, requireAuth, requirePermission, audit, parseBoolean,
@@ -227,23 +228,11 @@ export const createOperationalImportRouter = ({
     status: versioned ? optionalImportEnum(['Active', 'Paused', 'Completed']) : z.enum(['Active', 'Paused', 'Completed']).optional(),
     comments: z.string().optional(),
   });
-  const timesheetRowSchema = versioned => z.object({
-    employeeId: z.string().min(1),
-    weekEnding: strictIsoDateSchema,
-    workType: z.enum(['Project Work', 'Client Misc Task', 'Non-client Work']),
-    projectId: z.string().optional(),
-    clientName: z.string().optional(),
-    category: z.string().optional(),
-    categoryCode:categoryCodeInput,
-    date: strictIsoDateSchema,
-    hours: captureHoursInput,
-    remark: z.string().optional(),
-    evidenceUrl: evidenceUrlInput,
-    workReference: workReferenceInput,
-    sourceIdentity:workSourceIdentityInput,sourceNamespace:z.string().optional(),externalWorklogId:z.string().optional(),
-    billable: z.union([z.boolean(), z.string()]).optional(),
-    status: versioned ? optionalImportEnum(['Draft', 'Submitted', 'Approved', 'Rejected']) : z.enum(['Draft', 'Submitted', 'Approved', 'Rejected']).optional(),
-    rejectionReason: z.string().optional(),
+  const worklogProvider = createWorklogProvider({
+    strictIsoDateSchema, optionalImportEnum,
+    makeRequestSchema: (rowSchema, versioned) => getSchema({
+      versioned, rowSchema, importErrorRowSchema, schemaVersion: TIMESHEET_IMPORT_SCHEMA_VERSION,
+    }),
   });
 
   const router = Router();
@@ -483,7 +472,13 @@ export const createOperationalImportRouter = ({
     const versioned = req.apiVersion === 'v1';
     const context = versionedContext(req, res, {schemaVersion: TIMESHEET_IMPORT_SCHEMA_VERSION, label: 'timesheet'});
     if (versioned && !context) return;
-    const parsed = getSchema({versioned, rowSchema: timesheetRowSchema(versioned), importErrorRowSchema, schemaVersion: TIMESHEET_IMPORT_SCHEMA_VERSION}).safeParse(req.body);
+    let parsed;
+    try {
+      parsed = worklogProvider.parse(req.body, versioned);
+    } catch {
+      logError(new Error('Worklog provider could not read the input.'));
+      return res.status(503).json({error: {code: 'WORKLOG_PROVIDER_UNAVAILABLE', message: 'Worklog intake is unavailable.'}});
+    }
     if (!parsed.success) {
       if (versioned) res.status(400).json({error: {code: 'INVALID_IMPORT_REQUEST', message: 'The timesheet import request is invalid.'}});
       else res.status(400).json({error: parsed.error.flatten()});
@@ -497,7 +492,6 @@ export const createOperationalImportRouter = ({
       label: 'Timesheet entry key',
       value: [row.employeeId, row.weekEnding, row.date, row.workType, row.projectId || row.clientName].join('|')+categoryImportKeySuffix(row.categoryCode),
     }], index => rowNumbers[index]);
-    const client = await pool.connect();
     const errors = [...clientErrors, ...duplicateImportRows.errors];
     const importBatchId = randomUUID();
     const dryRun = versioned && parsed.data.dryRun;
@@ -510,13 +504,20 @@ export const createOperationalImportRouter = ({
     const seenTimesheetEntryKeys = new Set();
     const stagedCaptureReplacements = [];
     let validEntryRows = 0;
+    let client;
     let transactionOpen = false;
     try {
+      client = await pool.connect();
       await client.query('begin');
       transactionOpen = true;
       const transaction = await beginImportOperation({client, req, res, channel, versioned, context, requestHash});
       transactionOpen = transaction.transactionOpen;
       if (transaction.handled) return;
+      if (!worklogProvider.isAvailable()) {
+        await client.query('rollback');
+        transactionOpen = false;
+        return res.status(503).json({error: {code: 'WORKLOG_PROVIDER_UNAVAILABLE', message: 'Worklog intake is unavailable.'}});
+      }
       validateImportBillability(parsed.data.rows, rowNumbers);
       await lockWorkPolicy(client,req);
 
@@ -739,7 +740,7 @@ export const createOperationalImportRouter = ({
       if (versioned) res.status(500).json({error: {code: 'TIMESHEET_IMPORT_FAILED', message: 'The timesheet import could not be completed.'}});
       else res.status(500).json({error: 'Timesheet import apply failed'});
     } finally {
-      client.release();
+      client?.release();
     }
   });
 

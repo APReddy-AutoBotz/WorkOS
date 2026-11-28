@@ -138,6 +138,12 @@ These are product and acceptance commitments, not claims that every capability i
 
 ## Development and operations
 
+### Configure CSV worklog intake
+
+Integration administrators can see whether CSV worklog intake is available and the outcome, error count and time of the latest versioned apply receipt in their selected legal entity. Set `WORKLOG_IMPORT_PROVIDER=disabled` in the API environment and restart the API to stop new intake. Unset the variable or set it to `csv` and restart to resume. A retry with the original key and payload can retrieve a previously committed versioned receipt while intake is disabled.
+
+For a Compose deployment, edit `.env.production` and run `docker compose --env-file .env.production up -d --no-deps app` to apply the new setting to the app container. Check the displayed provider state after it starts. An empty or unrecognized value keeps new intake closed.
+
 Buyer operations can run `npm run --silent ops:delivery-health` to check pending invoice alerts, their oldest age and recent delivery failures. [Delivery monitoring and database grants](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#delivery-monitoring)
 
 If Client Master flags multiple matches for a CSV row, check that its ID and name refer to the same client. Preview the corrected file before applying it. Other valid rows can still be applied.

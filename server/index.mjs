@@ -91,6 +91,7 @@ import {createImportHistoryRouter} from './modules/imports/import-history-router
 import {parseImportBillable} from '../shared/import-billability.mjs';
 import {createProjectImportRouter} from './modules/imports/project-import-router.mjs';
 import {createOperationalImportRouter} from './modules/imports/operational-import-router.mjs';
+import {resolveWorklogProviderMode} from './modules/imports/worklog-provider.mjs';
 import {createProjectCodeLockKey, createScopedIdempotencyLockKey, hashEmployeeImportRequest, hashImportRequest, normalizeEmployeeImportClientErrors, normalizeIdempotencyKey, redactCredentialEchoes} from './modules/imports/idempotency.mjs';
 import {createIntegrationHistoryRouter} from './modules/integrations/integration-history-router.mjs';
 import {createNotificationRouter} from './modules/notifications/notification-router.mjs';
@@ -4263,6 +4264,14 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
         $1::text as identity_provider,
         $2::text as teams_provider,
         $3::text as email_provider,
+        (select json_build_object('status', batch.status, 'errors', batch.error_rows, 'recordedAt', batch.created_at)
+         from import_export_logs batch
+         join import_export_idempotency receipt on receipt.batch_id=batch.id and receipt.channel=batch.channel
+         where batch.organization_id=$4 and batch.legal_entity_id=$5
+           and batch.operation='Import' and batch.channel='Timesheet Import'
+           and batch.schema_version='timesheet-import/1'
+           and batch.status <> 'Dry Run' and not coalesce(batch.dry_run, false)
+         order by batch.created_at desc, batch.id desc limit 1) as latest_worklog_apply,
         (select count(distinct ipl.employee_id)::int
          from identity_provider_links ipl join employees e on e.id=ipl.employee_id
          where ipl.status = 'Linked' and e.organization_id=$4 and e.legal_entity_id=$5) as linked_identity_count,
@@ -4304,6 +4313,8 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       identityProvider: row.identity_provider,
       teamsProvider: row.teams_provider,
       emailProvider: row.email_provider,
+      worklogProvider: resolveWorklogProviderMode(),
+      latestWorklogApply: row.latest_worklog_apply,
       linkedIdentityCount: row.linked_identity_count,
       linkedTeamsCount: row.linked_teams_count,
       activeRoleMappings: row.active_role_mappings,

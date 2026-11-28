@@ -110,6 +110,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await page.getByRole('button',{name:'Enable '+label,exact:true}).click();
      await page.getByRole('link',{name:link,exact:true}).click();
      await page.getByRole('heading',{name:heading,level:1,exact:true}).waitFor();
+     if (module === 'entra') {
+       await page.getByText('CSV ready', {exact:true}).waitFor();
+       await page.getByText('No applied batch recorded', {exact:true}).waitFor();
+     }
      await page.goto(origin+'/admin/module-releases');
      await page.getByLabel('Module',{exact:true}).selectOption(module);
      await evidence.fill('Synthetic rollback of '+label);

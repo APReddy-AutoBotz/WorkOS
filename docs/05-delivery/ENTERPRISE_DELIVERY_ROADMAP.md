@@ -1,5 +1,7 @@
 # Enterprise delivery and integration roadmap
 
+The worklog provider package is in verification. It brings CSV intake under an explicit adapter, preserves historical receipt retrieval during intake shutdown, and adds scoped batch evidence to integration health. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Draft PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
+
 Localized overdue notifications for assignment and leave merged at `909a139d` after the database and browser checks passed. [PR #421](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46150887113). Administrators can configure both message fields in the policy locale and inspect a failed rendering attempt. Migration 141 preserves prior receipts. Retain the migration and use a compatible worker for existing custom policies during rollback.
 
 WOS-APR-005 assignment and leave escalation merged in [PR #420](https://github.com/APReddy-AutoBotz/WorkOS/pull/420) at `32615235` after [all four checks passed](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46147557727). The scheduled worker records elapsed deadlines and delivers to eligible stage approvers and the pinned escalation recipient. A late decision records the breach even when the worker has not yet polled. Delivery history exposes failed attempts and recovery.
@@ -16,7 +18,7 @@ WOS-04 employee self-service now connects selected-period draft and rejection ac
 
 WOS-04 utilization coverage is visible in the overview. Current exceptions and the current average use workers with a qualifying approved week and positive configured weekly hours.
 
-WOS-04 timesheet replacement now validates an identified employee week as a group before replacing entries. Verification covers invalid rows mixed with a valid week for a second worker. Production data needs no migration.
+WOS-04 timesheet replacement merged at `756a105c` after all four checks passed. An invalid business row preserves the saved employee week, and an independent valid week can still be imported. Both API versions and the real CSV reupload journey were verified. This change requires no migration. [PR #427](https://github.com/APReddy-AutoBotz/WorkOS/pull/427) · [Hosted checks](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46161983283)
 
 WOS-04 import billability merged at `65ec428d` after all four checks passed. [PR #426](https://github.com/APReddy-AutoBotz/WorkOS/pull/426) and [verified run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46157606464). Project, assignment and timesheet imports check explicit billable values before writing. The CSV preview identifies the invalid row. The PostgreSQL suite checks both API versions and the browser journey checks correction and re-upload.
 

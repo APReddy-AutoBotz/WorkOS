@@ -492,6 +492,8 @@ export interface IntegrationCredentialCheck {
 }
 
 export interface IntegrationHealthReport {
+  worklogProvider?: 'csv' | 'disabled' | 'unconfigured';
+  latestWorklogApply?: {status: string; errors: number; recordedAt: string} | null;
   generatedAt: string;
   identityProvider: string;
   teamsProvider: string;

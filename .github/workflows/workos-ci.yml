@@ -549,6 +549,7 @@ jobs:
           ENTRA_REDIRECT_URI: https://workos.example.test/api/auth/entra/callback
         run: |
           docker compose config --quiet
+          node tests/worklog-provider-compose-smoke.mjs
           API_SESSION_TTL_HOURS=0.25 docker compose config --format json |
             node -e "const config = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); require('node:assert/strict').equal(config.services.app.environment.API_SESSION_TTL_HOURS, '0.25')"
 

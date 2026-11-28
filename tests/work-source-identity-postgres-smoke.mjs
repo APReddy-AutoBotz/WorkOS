@@ -86,6 +86,26 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    }
    if(versioned){const workBefore=await workSnapshot(pool),sourceBefore=await claims(pool),preview=await call([row],true);assert.equal(preview.status,200,JSON.stringify(preview.body));assert.equal(preview.body.validRows,1);assert.deepEqual(await workSnapshot(pool),workBefore);assert.deepEqual(await claims(pool),sourceBefore);}
    const key=randomUUID(),applied=await call([row],false,key);assert.equal(applied.status,200,JSON.stringify(applied.body));assert.equal(applied.body.validRows,1);assert.equal(applied.body.sourceIdentityCheck.version,'work-source/1');assert.equal(applied.body.sourceIdentityCheck.linkedEntries,1);await assert.rejects(pool.query("update import_export_logs set source_identity_check=null where id=$1",[applied.body.log.id]),error=>error.code==='23514');if(versioned){assert.deepEqual((await call([row],false,key)).body,applied.body);assert.equal((await call([{...row,hours:'1'}],false,key)).status,409);}
+   if (versioned) {
+     const before = await workSnapshot(pool);
+     const retryKey = randomUUID();
+     await withCommercialApi({databaseUrl, identities, worklogProvider:'disabled'}, async ({request: offlineRequest}) => {
+       const intake = (requestKey, entries) => offlineRequest(url, {
+         method:'POST', headers:{'Idempotency-Key':requestKey},
+         body:{fileName:'synthetic-source.csv', rows:entries, schemaVersion:'timesheet-import/1', dryRun:false},
+       });
+       assert.deepEqual((await intake(key, [row])).body, applied.body);
+       assert.equal((await intake(key, [{...row, hours:'1'}])).status, 409);
+       const unavailable = await intake(retryKey, [row]);
+       assert.equal(unavailable.status, 503);
+       assert.equal(unavailable.body.error.code, 'WORKLOG_PROVIDER_UNAVAILABLE');
+       assert.deepEqual(await workSnapshot(pool), before);
+       assert.equal((await pool.query('select count(*)::int as n from import_export_idempotency where idempotency_key=$1', [retryKey])).rows[0].n, 0);
+     });
+     const retried = await call([row], false, retryKey);
+     assert.equal(retried.body.validRows, 1);
+     assert.deepEqual((await call([row], false, retryKey)).body, retried.body);
+   }
    const persisted = await pool.query('select billable from timesheet_entries where source_identity=$1::jsonb', [JSON.stringify(identity)]);
    assert.deepEqual(persisted.rows, [{billable:false}]);
    const workBefore=await workSnapshot(pool),sourceBefore=await claims(pool),conflict=await call([{...row,hours:'1'}]);assert.equal(conflict.status,200);assert.equal(conflict.body.validRows,0);assert(conflict.body.errors.some(error=>error.code==='WORK_SOURCE_IDENTITY_CONFLICT'));assert.deepEqual(await workSnapshot(pool),workBefore);assert.deepEqual(await claims(pool),sourceBefore);const unchanged=await call([row]);assert.equal(unchanged.body.validRows,1);assert.deepEqual(await claims(pool),sourceBefore);

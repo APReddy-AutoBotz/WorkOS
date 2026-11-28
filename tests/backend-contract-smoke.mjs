@@ -16,6 +16,7 @@ const clientImportRoute = server.slice(
 );
 const projectImportRouter = readFileSync('server/modules/imports/project-import-router.mjs', 'utf8');
 const operationalImportRouter = readFileSync('server/modules/imports/operational-import-router.mjs', 'utf8');
+const worklogProvider = readFileSync('server/modules/imports/worklog-provider.mjs', 'utf8');
 const notificationRouter = readFileSync('server/modules/notifications/notification-router.mjs', 'utf8');
 const leaveRouter = readFileSync('server/modules/leave/leave-router.mjs', 'utf8');
 const availabilityReportRouter = readFileSync('server/modules/reports/availability-report-router.mjs', 'utf8');
@@ -275,7 +276,8 @@ assert.doesNotMatch(allocationImportRoute, /csvContents|rawCsv|parsed\.data\.csv
 assert.match(operationalImportRouter, /router\.post\('\/imports\/timesheets\/apply'/, 'timesheet import apply route must exist');
 assert.match(timesheetImportRoute, /requirePermission\('imports\.manage'\)/,
   'timesheet import must retain its imports.manage authorization gate');
-const timesheetRowSchema = operationalImportRouter.match(/const timesheetRowSchema = versioned => z\.object\(\{([\s\S]*?)\n  \}\);/)?.[1] || '';
+const timesheetRowSchema = worklogProvider.match(/const timesheetRowSchema = versioned => z\.object\(\{([\s\S]*?)\n  \}\);/)?.[1];
+assert.ok(timesheetRowSchema, 'the CSV worklog provider must define the source row contract');
 assert.doesNotMatch(timesheetRowSchema, /^\s*id\s*:/m,
   'timesheet provenance must not invent an upstream row ID absent from the import contract');
 assert.match(timesheetImportRoute, /const importBatchId = randomUUID\(\)/,
