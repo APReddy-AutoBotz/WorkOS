@@ -265,6 +265,35 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.deepEqual(requests.slice(requestCountBeforeReview).filter(request => !['GET', 'HEAD', 'OPTIONS'].includes(request.method)), [],
       'inspection and negative scope checks must issue no mutation request');
     assert.deepEqual(await savedState(), appliedState, 'inspection must not change retained mutation evidence');
+    const secondId = 'synthetic-client-match-two';
+    const secondName = 'Synthetic Client Match Two';
+    await pool.query(`insert into clients(id,name,industry,status,organization_id,legal_entity_id)
+      values ($1,$2,'Services','Active',$3,$4)`, [secondId, secondName, f.organizationId, f.legalEntityId]);
+    const readMatchedClients = async () => (await pool.query('select * from clients where id=any($1::text[]) order by id',
+      [[f.clientId, secondId]])).rows;
+    const clients = await readMatchedClients();
+    await producerPage.goto(`${browserUrl}/import-export`);
+    const clientChannel = producerPage.locator('div.bg-white.border.rounded-2xl').filter({
+      has: producerPage.getByRole('heading', {name:'Client Master', exact:true}),
+    });
+    const csvRows = [
+      'id,name,industry,accountOwnerId,countryDirectorIds,status',
+      [f.clientId, secondName, 'Changed', '', '', 'Active'].join(','),
+      ',Synthetic Independent Import,Services,,,Active',
+    ];
+    const clientResult = () => producerPage.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/v1/imports/clients/apply' && response.request().method() === 'POST');
+    const [preview] = await Promise.all([clientResult(), clientChannel.locator('input[type=file]').setInputFiles({
+      name:'synthetic-client-match.csv', mimeType:'text/csv', buffer:Buffer.from(csvRows.join('\n')),
+    })]);
+    assert.equal((await preview.json()).errorRows, 1);
+    await producerPage.getByText('Server dry run complete for synthetic-client-match.csv: 1/2 rows are valid. Review saved errors before applying.', {exact:true}).waitFor();
+    const [confirmed] = await Promise.all([clientResult(), producerPage.getByRole('button', {name:'Apply Valid Rows', exact:true}).click()]);
+    const partial = await confirmed.json();
+    assert.equal(partial.status, 'Partial');
+    assert.equal(partial.validRows, 1);
+    assert.equal(partial.errors[0].sourceIdentifier, f.clientId);
+    assert.deepEqual(await readMatchedClients(), clients);
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.deepEqual(downloads, [], 'export is not part of this journey');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');

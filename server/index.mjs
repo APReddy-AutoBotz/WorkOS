@@ -6395,13 +6395,18 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         continue;
       }
 
-      const previous = (await client.query(`
+      const matches = (await client.query(`
         select *
         from clients
         where (($1::text is not null and id = $1) or lower(name) = lower($2))
           and organization_id = $3 and legal_entity_id = $4
-        limit 1
-      `, [row.id || null, row.name, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
+        limit 2
+      `, [row.id || null, row.name, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows;
+      if (matches.length > 1) {
+        errors.push({rowNumber, field: 'name', message: 'Multiple clients match this row. Check the client ID and name.'});
+        continue;
+      }
+      const previous = matches[0];
       const crossScopeClient = !previous && (await client.query(`
         select 1 from clients
         where ($1::text is not null and id = $1) or lower(name) = lower($2)
@@ -6425,6 +6430,7 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
           account_owner_id = excluded.account_owner_id,
           status = excluded.status,
           updated_at = now()
+        where clients.organization_id=excluded.organization_id and clients.legal_entity_id=excluded.legal_entity_id
         returning *
       `, [
         previous?.id || row.id || null,
@@ -6436,6 +6442,10 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         req.organizationScope.legalEntityId,
       ]);
       const savedClient = result.rows[0];
+      if (!savedClient) {
+        errors.push({rowNumber, field: 'id', message: 'Client is not available in the authorized organization and legal entity.'});
+        continue;
+      }
       await client.query('delete from client_country_director_map where client_id = $1', [savedClient.id]);
       for (const directorId of countryDirectorIds) {
         await client.query(`
