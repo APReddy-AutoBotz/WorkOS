@@ -960,3 +960,5 @@ WOS-APR-008. The approval desk reuses the reviewed queue from drafts #82 and #86
 WOS-CORE-005 deployment audit and identity administration. The [protected identity administration PostgreSQL suite](../../tests/protected-identity-administration-postgres-smoke.mjs) verifies competing group mapping saves, exact before and after values, actor and deployment scope, integration event contents and rollback if audit persistence fails. The mapping save uses an existing PostgreSQL table lock and requires no migration.
 
 WOS-CORE-005 and WOS-RES-009. The [assignment version PostgreSQL suite](../../tests/assignment-version-postgres-smoke.mjs) exercises project completion through the API, including rejected and repeated requests, the recorded actor, role and reason, and preservation of existing assignment and work evidence.
+
+WOS-ORG-007 and WOS-CORE-005. The [production identity suite](../../tests/production-identity-smoke.mjs) checks the recorded release owner, evidence, timestamp and state across activation, suspension and restoration. It exercises a retried suspension and a stale activation against the same authenticated session.
