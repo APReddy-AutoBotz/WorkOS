@@ -177,6 +177,8 @@ WOS-APR-005 assignment and leave deadlines use the duration from the policy vers
 
 ## Current working evidence
 
+WOS-CLI-001 and WOS-CORE-005 cover client status changes and their audit evidence. Client saves, deactivation and import validation count scoped projects by client ID or the original name on a legacy project. Interactive rejections retain the blocked audit entry. Import errors identify the affected row. The application change requires no migration and can be reverted independently.
+
 WOS-INT-002/005 and WOS-CORE-005 bind the Teams action-link receipt to its recorded channel attempt. The sender, integration history and audit distinguish provider acceptance, failure and simulated delivery. The additive response field requires no migration. Reverting the application restores the earlier receipt display.
 
 WOS-NFR-PERF-005 and WOS-RPT-005 cover paginated Data Quality findings. Each report request calculates the visible page and full scoped totals from one database snapshot. The dashboard reads summary figures, the command center reads up to four example findings, and the audited CSV includes all findings. Reverting the application restores the prior read path without a migration.

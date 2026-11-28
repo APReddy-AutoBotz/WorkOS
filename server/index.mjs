@@ -2483,6 +2483,20 @@ app.get('/api/clients', requireDatabase, requireAuth, requirePermission('clients
     order by c.name
   `, params);
 });
+const clientDependencyMessage = 'Client has active projects. Complete or reassign projects before deactivation.';
+const countOpenClientProjects = async (client, scope, id, name) => {
+  const result = await client.query(`select count(*)::int as count from projects
+    where organization_id=$1 and legal_entity_id=$2 and status <> 'Completed'
+      and (client_id=$3 or (client_id is null and client=$4))`, [scope.organizationId,scope.legalEntityId,id,name]);
+  return result.rows[0].count;
+};
+
+const auditBlockedClientDeactivation = (client, req, id, name, previous, count) => audit(client, req, {
+  module: 'Clients', action: 'Deactivate Blocked', entityType: 'Client', entityId: id,
+  oldValue: previous, details: `Blocked client deactivation for ${name}; ${count} active project(s) remain`,
+  reason: `${count} active project(s)`,
+});
+
 app.post('/api/clients', requireDatabase, requireAuth, requirePermission('clients.manage'), async (req, res) => {
   const schema = z.object({
     id: z.string().min(1).optional(),
@@ -2524,6 +2538,15 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
       ? (await client.query('select country_director_id from client_country_director_map where client_id = $1 order by country_director_id', [previousBase.id])).rows.map(row => row.country_director_id)
       : [];
     const previous = previousBase ? { ...previousBase, country_director_ids: previousDirectorIds } : null;
+    if (parsed.data.status === 'Inactive') {
+      const name = previous?.name ?? parsed.data.name;
+      const count = await countOpenClientProjects(client, req.organizationScope, parsed.data.id ?? null, name);
+      if (count) {
+        await auditBlockedClientDeactivation(client, req, parsed.data.id ?? null, name, previous, count);
+        await client.query('commit');
+        return res.status(409).json({error:clientDependencyMessage});
+      }
+    }
     const result = await client.query(`
       insert into clients (id, name, industry, account_owner_id, status, organization_id, legal_entity_id)
       values (coalesce($1, 'client-' || gen_random_uuid()::text), $2, $3, $4, $5, $6, $7)
@@ -2579,6 +2602,7 @@ app.delete('/api/clients/:id', requireDatabase, requireAuth, requirePermission('
   const client = await pool.connect();
   try {
     await client.query('begin');
+    await lockCommercialLifecycle(client,req.organizationScope);
     const previous = (await client.query(
       'select * from clients where id = $1 and organization_id = $2 and legal_entity_id = $3 for update',
       [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
@@ -2588,23 +2612,11 @@ app.delete('/api/clients/:id', requireDatabase, requireAuth, requirePermission('
       res.status(404).json({ error: 'Client not found' });
       return;
     }
-    const activeProjects = Number((await client.query(
-      `select count(*)::int as count from projects
-       where client_id = $1 and organization_id = $2 and legal_entity_id = $3 and status <> 'Completed'`,
-      [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
-    )).rows[0]?.count || 0);
+    const activeProjects = await countOpenClientProjects(client,req.organizationScope,previous.id,previous.name);
     if (activeProjects > 0) {
-      await audit(client, req, {
-        module: 'Clients',
-        action: 'Deactivate Blocked',
-        entityType: 'Client',
-        entityId: req.params.id,
-        oldValue: previous,
-        details: `Blocked client deactivation for ${previous.name}; ${activeProjects} active project(s) remain`,
-        reason: `${activeProjects} active project(s)`,
-      });
+      await auditBlockedClientDeactivation(client,req,previous.id,previous.name,previous,activeProjects);
       await client.query('commit');
-      res.status(409).json({ error: 'Client has active projects. Complete or reassign projects before deactivation.' });
+      res.status(409).json({error:clientDependencyMessage});
       return;
     }
     const result = await client.query(`
@@ -6455,6 +6467,11 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         continue;
       }
       await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,previous?.id||row.id||null,previous?.name||row.name])).rows.map(project=>project.id));
+      if ((row.status ?? previous?.status) === 'Inactive' &&
+          await countOpenClientProjects(client, scope, previous?.id ?? row.id ?? null, previous?.name ?? row.name)) {
+        errors.push({rowNumber, field:'status', message:clientDependencyMessage});
+        continue;
+      }
       if (dryRun) {
         saved += 1;
         continue;
