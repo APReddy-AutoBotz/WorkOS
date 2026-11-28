@@ -81,6 +81,8 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 ## Release evidence
 
+The [production identity rehearsal](../../tests/production-identity-smoke.mjs) checks activation, suspension and restoration of Entra administration through the packaged API. It compares the effective module setting with access from the same signed-in session and verifies the audit event for each decision. Pilot administrators still need to rehearse their own module choices during buyer acceptance.
+
 WOS-NFR-RELSE-001/002 verification now runs independent database and browser jobs before packaging the tested image. From the first job start to final validation, the sequential run took 50 minutes 15 seconds and the parallel run took 25 minutes 4 seconds. Both runs passed. [Sequential run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46161983283) · [Parallel run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46168658031)
 
 WOS-05 and WOS-06 share the invoice finality check. The T&M approval and confirmation suites exercise the withdrawal API across four final batch states using real approval, cancellation, export and confirmation transactions. The independent finance review and buyer acceptance remain open.
