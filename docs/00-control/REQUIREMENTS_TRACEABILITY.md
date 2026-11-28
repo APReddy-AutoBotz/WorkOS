@@ -2,7 +2,7 @@
 
 WOS-RPT-005/006 and WOS-CORE-005. Data Quality CSV exports use a fresh scoped snapshot and commit a server-authored audit record before releasing the file. [PostgreSQL/API verification](../../tests/support/data-quality-export.mjs)
 
-WOS-INT-001/003/004/005 worklog intake is in verification. The existing versioned and legacy routes share the CSV provider. Readiness and latest applied-batch counts use the authorized integration health view. The [PostgreSQL source identity suite](../../tests/work-source-identity-postgres-smoke.mjs) exercises disabled intake, readback, conflicting key reuse and recovery. [Work-package acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md)
+WOS-INT-001/003/004/005 worklog intake merged in [PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428). The existing versioned and legacy routes share the CSV provider. Readiness and latest applied-batch counts use the authorized integration health view. The [PostgreSQL source identity suite](../../tests/work-source-identity-postgres-smoke.mjs) exercises disabled intake, readback, conflicting key reuse and recovery. [Work-package acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md)
 
 WOS-APR-005 and WOS-INT-002 localized overdue notifications are in verification. Migration 141 uses the pinned assignment or leave policy as the custom template version and retains the rendered receipt. The [deadline suite](../../tests/assignment-leave-stage-deadlines.mjs) checks literal substitution and preservation of populated delivery evidence.
 
@@ -439,7 +439,7 @@ The read-only calendar portion of WOS-ORG-008 and only the calendar entry point 
 
 ## Integrated import-to-audit acceptance increment
 
-WOS-IAM-005, WOS-CORE-005 and WOS-INT-003 Client Master matching is in verification. The [migration and API suite](../../tests/migration-runner-smoke.mjs) checks both candidate records after an ambiguous CSV row, independent-row processing and versioned receipt replay.
+WOS-IAM-005, WOS-CORE-005 and WOS-INT-003 Client Master matching merged in [PR #430](https://github.com/APReddy-AutoBotz/WorkOS/pull/430). The [migration and API suite](../../tests/migration-runner-smoke.mjs) checks both candidate records after an ambiguous CSV row, independent-row processing and versioned receipt replay.
 
 WOS-CLI-001 and WOS-INT-003. [Client rename API tests](../../tests/commercial-lifecycle-postgres-smoke.mjs) cover projects with a matching client ID, projects with a different ID and stale name, and projects with only a legacy name.
 
