@@ -44,3 +44,5 @@ Negative: wrong source SHA, prohibited artifact, unsafe secret, cross-organizati
 ## Rollback and evidence
 
 Each onboarding/import/migration operation retains logs and reconciliation. Failed apply rolls back its defined transaction boundary. Production recovery follows the release runbook and preserves audit/provenance.
+
+Client Master matches records within the selected organization and legal entity. If the supplied ID and case-insensitive name identify multiple clients, preview and apply return a row error. Unrelated valid rows retain the existing partial-batch behavior.

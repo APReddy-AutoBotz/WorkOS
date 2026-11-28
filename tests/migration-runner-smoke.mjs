@@ -1298,6 +1298,31 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'an omitted Client Master ID must continue to use the server-generated ID path');
     assert.equal(clientBlankOptionalFieldsStored.rows[0].status, 'Active',
       'an omitted Client Master status must use the existing default');
+    const ambiguousClientIds = ['client-ambiguity-one', 'client-ambiguity-two'];
+    await pool.query(`insert into clients(id,name,industry,status,organization_id,legal_entity_id) values
+      ($1,'Synthetic Distinct One','Services','Active','org-default','legal-default'),
+      ($2,'Synthetic Distinct Two','Services','Active','org-default','legal-default')`, ambiguousClientIds);
+    const readAmbiguousClients = async () => (await pool.query(
+      'select * from clients where id=any($1::text[]) order by id', [ambiguousClientIds],
+    )).rows;
+    const beforeAmbiguity = await readAmbiguousClients();
+    const ambiguousRow = {id:ambiguousClientIds[0], name:'synthetic distinct TWO', industry:'Changed'};
+    for (const mode of ['preview', 'apply', 'legacy']) {
+      const body = {fileName:'synthetic-client-matching.csv', rows:[ambiguousRow, {name:'Synthetic Independent '+mode}]};
+      const versionedBody = {...body, schemaVersion:'client-master/1', dryRun:mode === 'preview'};
+      const response = mode === 'legacy' ? await applyClients(body) : await applyClientsV1(versionedBody, 'client-match-'+mode);
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(result.validRows, 1);
+      assert.equal(result.errorRows, 1);
+      assert.equal(result.errors[0].field, 'name');
+      assert.equal(result.errors[0].sourceIdentifier, ambiguousRow.id);
+      assert.equal(result.errors[0].rowNumber, 2);
+      assert.deepEqual(await readAmbiguousClients(), beforeAmbiguity);
+      assert.equal((await pool.query('select 1 from clients where name=$1', [body.rows[1].name])).rowCount, mode === 'preview' ? 0 : 1);
+      if (mode === 'apply') assert.deepEqual(await (await applyClientsV1(versionedBody, 'client-match-'+mode)).json(), result);
+    }
+
     const clientV1ChangedDryRunResponse = await applyClientsV1({
       ...clientV1DryRunBody,
       rows: clientV1DryRunBody.rows.map((row, index) => index === 0 ? {...row, name: 'Changed Client Under Reused Key'} : row),

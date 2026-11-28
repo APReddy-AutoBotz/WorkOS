@@ -431,6 +431,8 @@ The read-only calendar portion of WOS-ORG-008 and only the calendar entry point 
 
 ## Integrated import-to-audit acceptance increment
 
+WOS-IAM-005, WOS-CORE-005 and WOS-INT-003 Client Master matching is in verification. The [migration and API suite](../../tests/migration-runner-smoke.mjs) checks both candidate records after an ambiguous CSV row, independent-row processing and versioned receipt replay.
+
 WOS-CORE-005 and WOS-IAM-010. Deployment-wide job role definition saves record the actor and before/after values in the same transaction as the change. The existing migration-runner API journey covers create, edit, blocked deactivation, successful deactivation and scoped audit visibility.
 
 WOS-CORE-005. The manual import/export history API creates one scoped audit event in the same transaction as the history row. The existing two-alias API fixture verifies the persisted actor, role, scope and generated ID, and checks rollback on audit failure. Report export browser journeys exercise the single request.
