@@ -61,5 +61,9 @@ try {
   console.error(`Production startup blocked: ${formatSafeMigrationFailure(error)}`);
 }
 
-if (migrationsReady) await import('./index.mjs');
-else process.exitCode = 1;
+if (migrationsReady) {
+  await import('./index.mjs');
+  const stopDiscovery = () => clearInterval(identityReadinessTimer);
+  process.once('SIGTERM', stopDiscovery);
+  process.once('SIGINT', stopDiscovery);
+} else process.exitCode = 1;

@@ -1,3 +1,4 @@
+import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {randomUUID} from 'node:crypto';
 import {evaluateRetainerRisks} from './retainer-risk-register.mjs';
 import {processRiskTransaction} from './fixed-fee-risk-worker.mjs';
@@ -84,15 +85,10 @@ export async function processRetainerRisks(pool) {
 }
 
 export function startRetainerRiskWorker(pool,server) {
-  let running=false;
-  async function tick() {
-    if (running) return;
-    running=true;
+  const stop=startPeriodicWorker(async () => {
     try {await processRetainerRisks(pool);}
     catch {console.error('Retainer risk processing unavailable.');}
-    finally {running=false;}
-  }
-  const timer=setInterval(tick,30_000);
-  timer.unref();
-  server.once('close',()=>clearInterval(timer));
+  });
+  server.once('close',stop);
+  return stop;
 }

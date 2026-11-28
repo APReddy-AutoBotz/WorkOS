@@ -1,3 +1,4 @@
+import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {randomUUID} from 'node:crypto';
 import {fixedFeeScanHours} from './fixed-fee-effort.mjs';
 import {budgetWarningStatus,warningSourceAmendments} from './fixed-fee-risk.mjs';
@@ -117,17 +118,14 @@ export async function processFixedFeeWarnings(pool,limit=10) {
 }
 
 export function startFixedFeeWarningWorker(pool,server,processMonthlyAlerts) {
-  let running=false;
-  const tick=async()=>{
-    if (running) return;
-    running=true;
+  let stopping=false;
+  const stopTick=startPeriodicWorker(async () => {
     try {await processFixedFeeWarnings(pool);}
     catch {console.error('Fixed-fee risk notification processing unavailable.');}
-    try {if (processMonthlyAlerts) await processMonthlyAlerts(pool);}
+    try {if (!stopping && processMonthlyAlerts) await processMonthlyAlerts(pool);}
     catch {console.error('Monthly margin notification processing unavailable.');}
-    finally {running=false;}
-  };
-  const timer=setInterval(tick,30_000);
-  timer.unref();
-  server.once('close',()=>clearInterval(timer));
+  });
+  const stop=()=>{stopping=true;return stopTick();};
+  server.once('close',stop);
+  return stop;
 }

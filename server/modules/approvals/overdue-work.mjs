@@ -1,3 +1,4 @@
+import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {collectAssignmentLeaveBreaches,dispatchAssignmentLeaveOverdue} from './assignment-leave-escalation.mjs';
 import {randomUUID} from 'node:crypto';
 import {OVERDUE_KEY, renderApprovalTemplate} from '../../../shared/work-approval.mjs';
@@ -140,15 +141,10 @@ export async function timedWorkInboxRows(c,req,o,{after=null,id=null}={}) {
 }
 
 export function startOverdueWorkWorker(pool,server,o) {
-  let running=false;
-  async function tick() {
-    if (running) return;
-    running=true;
+  const stop=startPeriodicWorker(async () => {
     try {await processOverdueWork(pool,o);}
     catch {console.error('Overdue work approval processing unavailable.');}
-    finally {running=false;}
-  }
-  const timer=setInterval(tick,30_000);
-  timer.unref();
-  server.once('close',()=>clearInterval(timer));
+  });
+  server.once('close',stop);
+  return stop;
 }

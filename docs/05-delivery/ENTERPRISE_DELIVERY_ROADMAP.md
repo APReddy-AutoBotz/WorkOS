@@ -46,6 +46,8 @@ Fixed-fee installment notification recovery uses the accepted export artifact. T
 
 ## Launch work by accountable role
 
+Managed shutdown verification covers operations still in progress when a replica stops. The HTTP and worker tests exercise both completion orders. The packaged production check sends SIGTERM and verifies a successful exit. [Operations runbook](RELEASE_AND_OPERATIONS_RUNBOOK.md#stopping-a-replica)
+
 The independent finance reviewer can use the [Gate C finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) to reconcile rates, costs, credits, provider receipts and CSV evidence on the selected candidate.
 
 The 28 November checkpoint records 18% formal acceptance by charter weight. The table below covers the remaining 82%. Engineering can continue on those workstreams while finance reviews the selected candidate and the release lead arranges a pilot buyer. [Acceptance checkpoint and workstream weights](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)

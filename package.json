@@ -56,7 +56,7 @@
     "ops:delivery-health": "node server/delivery-health.mjs",
     "ops:commercial-risk-health": "node server/delivery-health.mjs --commercial-risk",
     "test:delivery-health": "node tests/delivery-health-postgres.mjs",
-    "test:health": "node tests/health-endpoints-smoke.mjs && node tests/api-traffic-metrics-smoke.mjs",
+    "test:health": "node tests/health-endpoints-smoke.mjs && node tests/api-traffic-metrics-smoke.mjs && node --test tests/runtime-shutdown.test.mjs",
     "test:migration-manifest": "node tests/migration-manifest-smoke.mjs",
     "test:migration-error-logging": "node tests/migration-error-logging-smoke.mjs",
     "test:session-policy": "node tests/session-policy-postgres-smoke.mjs",

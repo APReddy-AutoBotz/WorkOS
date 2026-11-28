@@ -1,3 +1,4 @@
+import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {processRiskTransaction} from './fixed-fee-risk-worker.mjs';
 import {randomUUID} from 'node:crypto';
 
@@ -51,15 +52,10 @@ export async function processPurchaseOrderRisks(pool) {
 }
 
 export function startPurchaseOrderRiskWorker(pool,server) {
-  let running=false;
-  async function tick() {
-    if (running) return;
-    running=true;
+  const stop=startPeriodicWorker(async () => {
     try {await processPurchaseOrderRisks(pool);}
     catch {console.error('Purchase-order risk processing unavailable.');}
-    finally {running=false;}
-  }
-  const timer=setInterval(tick,30_000);
-  timer.unref();
-  server.once('close',()=>clearInterval(timer));
+  });
+  server.once('close',stop);
+  return stop;
 }

@@ -4,6 +4,7 @@ import {rollsOffSoon} from '../shared/planning-roll-off.mjs';
 import {validFixedHours} from '../shared/assignment-version.mjs';
 import {assignmentPlannedPercentage} from './modules/planning/assignment-planned-load.mjs';
 import {startOverdueWorkWorker} from './modules/approvals/overdue-work.mjs';
+import {createRuntimeShutdown} from './runtime-lifecycle.mjs';
 import {processMonthEndMarginAlerts} from './modules/commercial-drafting/month-end-margin-alerts.mjs';
 import {startRetainerRiskWorker} from './modules/commercial-drafting/retainer-risk-worker.mjs';
 import {startPurchaseOrderRiskWorker} from './modules/commercial-drafting/purchase-order-risk-worker.mjs';
@@ -119,6 +120,8 @@ const checkSessionLifetime = async (database = pool) => {
   if (isProduction) await assertSessionLifetime(database, runtimeEnvironment.sessionTtlMs);
 };
 await checkSessionLifetime();
+const shutdown = createRuntimeShutdown(() => Promise.all([pool.end(), authenticationThrottlePool.end()]));
+app.use(shutdown.admit);
 
 const round1 = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 10) / 10;
 
@@ -6678,12 +6681,20 @@ const server = app.listen(port, () => {
   console.log(`Configured product Workforce Operations Core API listening on http://localhost:${port}`);
 });
 
-if (pool && process.env.NODE_ENV!=='test') {
-  startFixedFeeWarningWorker(pool,server,processMonthEndMarginAlerts);
-  startPurchaseOrderRiskWorker(pool,server);
-  startOverdueWorkWorker(pool,server,workApprovalOptions);
-  startRetainerRiskWorker(pool,server);
-}
+const workers = process.env.NODE_ENV === 'test' ? [] : [
+  startFixedFeeWarningWorker(pool,server,processMonthEndMarginAlerts),
+  startPurchaseOrderRiskWorker(pool,server),
+  startOverdueWorkWorker(pool,server,workApprovalOptions),
+  startRetainerRiskWorker(pool,server),
+];
+const stopRuntime = () => {
+  shutdown.stop(server, workers).catch(() => {
+    console.error('Runtime shutdown could not complete.');
+    process.exitCode = 1;
+  });
+};
+process.on('SIGTERM', stopRuntime);
+process.on('SIGINT', stopRuntime);
 
 if (trafficMetrics) {
   const timer = setInterval(() => console.log(JSON.stringify(trafficMetrics.takeWindow())), 60_000);

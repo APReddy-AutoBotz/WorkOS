@@ -35,6 +35,7 @@ services:
       PGSSLROOTCERT: ${PGSSLROOTCERT:-}
 
   app:
+    stop_grace_period: 60s
     build:
       context: .
       args:
