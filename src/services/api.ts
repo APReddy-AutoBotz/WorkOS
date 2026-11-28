@@ -460,6 +460,14 @@ export const projectService = {
 };
 
 // ── Client Service ───────────────────────────────────────────────────────────
+const ensureLocalClientCanDeactivate = (id:string, name:string) => {
+  const projects = DataStorage.get<Project[]>(STORAGE_KEYS.PROJECTS, []);
+  if (projects.some(project => project.status !== 'Completed' &&
+      (project.clientId ? project.clientId === id : project.client === name))) {
+    throw new Error('Client has active projects. Complete or reassign projects before deactivation.');
+  }
+};
+
 export const clientService = {
   getAll: async (): Promise<Client[]> => {
     if (await checkBackend()) {
@@ -487,6 +495,7 @@ export const clientService = {
     const list = DataStorage.get<Client[]>(STORAGE_KEYS.CLIENTS, []);
     const idx = list.findIndex(c => c.id === client.id);
     const previous = idx >= 0 ? list[idx] : undefined;
+    if (client.status === 'Inactive') ensureLocalClientCanDeactivate(client.id,previous?.name ?? client.name);
     if (idx >= 0) list[idx] = client; else list.push(client);
     DataStorage.set(STORAGE_KEYS.CLIENTS, list);
     if (previous && previous.name !== client.name) {
@@ -516,6 +525,7 @@ export const clientService = {
     const list = DataStorage.get<Client[]>(STORAGE_KEYS.CLIENTS, []);
     const client = list.find(c => c.id === id);
     if (!client) return false;
+    ensureLocalClientCanDeactivate(client.id,client.name);
     const nextClient = { ...client, status: 'Inactive' as const };
     DataStorage.set(STORAGE_KEYS.CLIENTS, list.map(c => c.id === id ? nextClient : c));
     const u = actor();

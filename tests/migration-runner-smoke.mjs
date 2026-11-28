@@ -1,6 +1,7 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {verifyDataQualityExport} from './support/data-quality-export.mjs';
+import {verifyClientDeactivation} from './support/client-deactivation.mjs';
 import {createHmac, randomBytes, randomUUID, scryptSync} from 'node:crypto';
 const legacyScopeToken = randomBytes(32).toString('hex');
 import {spawn} from 'node:child_process';
@@ -1128,6 +1129,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(rollbackRows.rows, [{employee_rows: 0, audit_rows: 0, batch_rows: 0}],
       'an import-log failure must roll back employee writes and row audits with no orphan batch reference');
 
+    await verifyClientDeactivation({pool,baseUrl,token,applyClients,applyClientsV1});
     const clientPartialResponse = await applyClients({
       fileName: 'synthetic-client-partial.csv',
       totalRows: 3,

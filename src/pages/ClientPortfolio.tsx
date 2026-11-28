@@ -44,6 +44,8 @@ export const ClientPortfolio = () => {
   const [loading, setLoading] = useState(true);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [clientNotice, setClientNotice] = useState('');
+  const [editError, setEditError] = useState('');
+  useEffect(() => setEditError(''), [editingClient?.id]);
 
   const currentUser = authService.getCurrentUser();
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -227,14 +229,19 @@ export const ClientPortfolio = () => {
   const saveClient = async () => {
     if (!editingClient) return;
     if (!editingClient.name.trim()) {
-      setClientNotice('Client name is required.');
+      setEditError('Client name is required.');
       return;
     }
-    await clientService.save({
-      ...editingClient,
-      name: editingClient.name.trim(),
-      updatedAt: new Date().toISOString(),
-    });
+    try {
+      await clientService.save({
+        ...editingClient,
+        name: editingClient.name.trim(),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : 'Client save could not be confirmed.');
+      return;
+    }
     await loadPortfolio();
     setClientNotice(`${editingClient.name.trim()} saved.`);
     setEditingClient(null);
@@ -242,7 +249,7 @@ export const ClientPortfolio = () => {
 
   const deactivateClient = async (client: Client) => {
     const hasActiveProjects = projects.some(project =>
-      (project.clientId === client.id || project.client === client.name) &&
+      (project.clientId ? project.clientId === client.id : project.client === client.name) &&
       project.status !== 'Completed'
     );
     if (hasActiveProjects) {
@@ -509,6 +516,7 @@ export const ClientPortfolio = () => {
               </button>
             </div>
             <div className="p-6 space-y-5">
+              {editError && <p role="alert" className="text-sm font-bold text-danger">{editError}</p>}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <label className="text-[10px] font-bold uppercase tracking-widest text-heading">Client Name</label>

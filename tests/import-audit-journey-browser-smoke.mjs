@@ -297,6 +297,25 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(partial.validRows, 1);
     assert.equal(partial.errors[0].sourceIdentifier, f.clientId);
     assert.deepEqual(await readMatchedClients(), clients);
+    const inactiveCsv = [
+      csvRows[0],
+      [f.clientId,f.clientName,'Services','','','Inactive'].join(','),
+      ',Synthetic Independent Deactivation Batch,Services,,,Active',
+    ].join('\n');
+    const [dependencyPreview] = await Promise.all([clientResult(),clientChannel.locator('input[type=file]').setInputFiles({
+      name:'synthetic-client-deactivation.csv',mimeType:'text/csv',buffer:Buffer.from(inactiveCsv),
+    })]);
+    const previewBody = await dependencyPreview.json();
+    assert.equal(previewBody.validRows,1);
+    assert.equal(previewBody.errors[0].field,'status');
+    assert.equal(previewBody.errors[0].sourceIdentifier,f.clientId);
+    await producerPage.getByText('Server dry run complete for synthetic-client-deactivation.csv: 1/2 rows are valid. Review saved errors before applying.',{exact:true}).waitFor();
+    const [dependencyApply] = await Promise.all([clientResult(),producerPage.getByRole('button',{name:'Apply Valid Rows',exact:true}).click()]);
+    const dependencyBatch = await dependencyApply.json();
+    assert.equal(dependencyBatch.status,'Partial');
+    assert.equal(dependencyBatch.validRows,1);
+    assert.match(dependencyBatch.errors[0].message,/active projects/i);
+    assert.deepEqual(await readMatchedClients(),clients);
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.deepEqual(downloads, [], 'export is not part of this journey');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');
