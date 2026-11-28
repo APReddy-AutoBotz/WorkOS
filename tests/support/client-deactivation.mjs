@@ -29,6 +29,9 @@ export async function verifyClientDeactivation({pool,baseUrl,token,applyClients,
   assert.deepEqual((await pool.query('select status,name from clients where id=$1',[id])).rows,[{status:'Active',name}]);
   assert.equal((await pool.query("select count(*)::int as n from audit_logs where entity_id=$1 and action='Deactivate Blocked'",[id])).rows[0].n,2);
   await pool.query("update projects set status='Completed' where id='dep-project'");
+  await pool.query(`insert into projects(id,project_code,name,client,manager_name,start_date,end_date,status,organization_id,legal_entity_id)
+    values ('dep-other-entity','DEP-OTHER-ENTITY','Other entity dependency',$1,'Manager','2026-01-01','2026-12-31','Active','org-default','legal-default-other'),
+           ('dep-other-org','DEP-OTHER-ORG','Other organization dependency',$1,'Manager','2026-01-01','2026-12-31','Active','org-scope-beta','legal-scope-beta')`,[name]);
   assert.equal((await save()).status,200);
   assert.equal((await pool.query('select status from clients where id=$1',[id])).rows[0].status,'Inactive');
 }

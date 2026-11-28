@@ -83,7 +83,9 @@ assert.match(projectStatusRoute, /where id = \$1 and organization_id = \$3 and l
 
 const clientDeactivateRoute = routeSource("app.delete('/api/clients/:id'", "app.get('/api/allocations'");
 assert.match(clientDeactivateRoute, /select \* from clients where id = \$1 and organization_id = \$2 and legal_entity_id = \$3 for update/, 'client deactivation target lookup must fail closed across organization or legal entity');
-assert.match(clientDeactivateRoute, /projects[\s\S]*client_id = \$1 and organization_id = \$2 and legal_entity_id = \$3[\s\S]*update clients[\s\S]*where id = \$1 and organization_id = \$2 and legal_entity_id = \$3/, 'client dependency checks and deactivation must share the exact selected scope');
+const clientDependencyQuery = routeSource('const countOpenClientProjects', 'const auditBlockedClientDeactivation');
+assert.match(clientDependencyQuery, /from projects[\s\S]*organization_id=\$1 and legal_entity_id=\$2[\s\S]*client_id=\$3 or \(client_id is null and client=\$4\)[\s\S]*scope\.organizationId,scope\.legalEntityId,id,name/, 'keyed and legacy project dependencies must share the selected scope');
+assert.match(clientDeactivateRoute, /countOpenClientProjects\(client,req\.organizationScope,previous\.id,previous\.name\)[\s\S]*update clients[\s\S]*where id = \$1 and organization_id = \$2 and legal_entity_id = \$3/, 'deactivation must pass the selected scope to the dependency check and the status update');
 
 const identityLinkRoutes = routeSource("app.get('/api/integrations/identity-links'", "app.get('/api/integrations/entra-role-mappings'");
 assert.match(identityLinkRoutes, /where e\.organization_id = \$1 and e\.legal_entity_id = \$2/, 'identity-link reads must disclose only the selected scope');
