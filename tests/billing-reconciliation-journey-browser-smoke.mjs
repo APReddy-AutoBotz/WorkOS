@@ -1501,6 +1501,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             ).status,
             409,
           );
+          await reconUi.getByLabel('Reconciliation engagement').selectOption('');
           await reconUi.getByLabel('Portfolio export reason').fill(command.reason);
           const portfolioDownload = requester.p.waitForEvent('download'),
             exportResponse = wait(requester.p, portfolioExports, 'POST');
@@ -1533,6 +1534,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             ).status,
             409,
           );
+          await reconUi.getByLabel('Reconciliation engagement').selectOption(roots.engagement.id);
+          const reloadedEngagement = wait(requester.p, route + '/reconciliation');
+          await reconUi.getByRole('button', { name: 'Load billing reconciliation' }).click();
+          assert.equal((await body(reloadedEngagement)).reportToken, reconciliation.reportToken);
           await reconUi.getByLabel('Report export reason').fill('Synthetic reconciled report');
           const reportDownload = requester.p.waitForEvent('download'),
             reportExportWait = wait(requester.p, route + '/reconciliation/exports', 'POST');
