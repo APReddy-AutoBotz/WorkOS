@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-RPT-005/006 and WOS-CORE-005. Data Quality CSV exports use a fresh scoped snapshot and commit a server-authored audit record before releasing the file. [PostgreSQL/API verification](../../tests/support/data-quality-export.mjs)
+
 WOS-INT-001/003/004/005 worklog intake is in verification. The existing versioned and legacy routes share the CSV provider. Readiness and latest applied-batch counts use the authorized integration health view. The [PostgreSQL source identity suite](../../tests/work-source-identity-postgres-smoke.mjs) exercises disabled intake, readback, conflicting key reuse and recovery. [Work-package acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md)
 
 WOS-APR-005 and WOS-INT-002 localized overdue notifications are in verification. Migration 141 uses the pinned assignment or leave policy as the custom template version and retains the rendered receipt. The [deadline suite](../../tests/assignment-leave-stage-deadlines.mjs) checks literal substitution and preservation of populated delivery evidence.

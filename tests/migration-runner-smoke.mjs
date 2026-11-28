@@ -1,5 +1,6 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
+import {verifyDataQualityExport} from './support/data-quality-export.mjs';
 import {createHmac, randomBytes, randomUUID, scryptSync} from 'node:crypto';
 const legacyScopeToken = randomBytes(32).toString('hex');
 import {spawn} from 'node:child_process';
@@ -3378,6 +3379,8 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       }
       assert.equal(Number((await pool.query('select count(*)::int as count from audit_logs')).rows[0].count),
         auditCountBeforeAvailability, 'availability reads and refusals must not append mutation audit events');
+      await verifyDataQualityExport(pool,baseUrl,availabilityActorId,
+        tokenFor(availabilityActorId,'synthetic-availability-user','Employee',{employeeRecordId:'availability-self',employeeId:'AVAILABILITY-SELF'}));
     } finally {
       await pool.query(`delete from project_allocations where id='availability-allocation'`);
       await pool.query(`delete from projects where id='availability-project'`);
