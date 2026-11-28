@@ -152,6 +152,8 @@ These are product and acceptance commitments, not claims that every capability i
 
 Microsoft Graph Teams notifications use the employee’s current linked Teams account. Pending, disabled or missing links produce a failed Teams attempt in delivery history. When a link specifies a tenant, it must match the configured Graph tenant.
 
+After creating and sending a Teams action link, the sender can see whether Graph accepted it, the attempt failed, or the mock provider simulated delivery. The integration event and audit record retain the outcome with the notification ID.
+
 ### Configure CSV worklog intake
 
 Integration administrators can see whether CSV worklog intake is available and the outcome, error count and time of the latest versioned apply receipt in their selected legal entity. Set `WORKLOG_IMPORT_PROVIDER=disabled` in the API environment and restart the API to stop new intake. Unset the variable or set it to `csv` and restart to resume. A retry with the original key and payload can retrieve a previously committed versioned receipt while intake is disabled.

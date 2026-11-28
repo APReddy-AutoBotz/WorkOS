@@ -4226,13 +4226,22 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       channels: ['Teams'],
       actionUrl,
     });
+    const {rows:[attempt]} = await client.query(
+      "select status, provider from notification_delivery_attempts where notification_id=$1 and channel='Teams'",
+      [event.id],
+    );
+    let deliveryStatus = 'Unconfirmed';
+    if (attempt?.status === 'Failed') deliveryStatus = 'Failed';
+    if (attempt?.status === 'Delivered') deliveryStatus = attempt.provider === 'mock' ? 'Simulated' : 'Delivered';
+    const accepted = deliveryStatus === 'Delivered' || deliveryStatus === 'Simulated';
     await logIntegrationEvent(client, {
       provider: 'teams',
-      eventType: 'TeamsActionNotificationSent',
+      eventType: accepted ? 'TeamsActionNotificationSent' : 'TeamsActionNotificationIncomplete',
+      status: accepted ? 'Success' : deliveryStatus === 'Failed' ? 'Failed' : 'Pending',
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
       requestPayload: { recipientEmployeeId: recipient.id, action: actionToken.action },
-      responsePayload: { notificationId: event.id, actionUrl },
+      responsePayload: { notificationId: event.id, deliveryStatus },
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
@@ -4240,12 +4249,12 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       action: 'Send Teams Action Notification',
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
-      newValue: { recipientEmployeeId: recipient.id, action: actionToken.action, actionUrl },
-      details: `Sent deterministic Teams ${actionToken.action} action notification`,
+      newValue: { recipientEmployeeId: recipient.id, action: actionToken.action, notificationId:event.id, deliveryStatus },
+      details: `Teams action notification delivery status: ${deliveryStatus}`,
       source: 'Teams',
     });
     await client.query('commit');
-    res.json({ ...actionToken, action_url: actionUrl, notification_id: event.id });
+    res.json({ ...actionToken, action_url: actionUrl, notification_id: event.id, delivery_status: deliveryStatus });
   } catch (error) {
     await client.query('rollback');
     console.error(error);

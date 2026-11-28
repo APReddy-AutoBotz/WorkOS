@@ -743,6 +743,9 @@ export const normalizeTeamsActionToken = (r: Record<string, unknown>): TeamsActi
   targetUrl: r.target_url ? String(r.target_url) : r.targetUrl ? String(r.targetUrl) : undefined,
   actionUrl: r.action_url ? String(r.action_url) : r.actionUrl ? String(r.actionUrl) : undefined,
   notificationId: r.notification_id ? String(r.notification_id) : r.notificationId ? String(r.notificationId) : undefined,
+  deliveryStatus: r.delivery_status === 'Delivered' || r.delivery_status === 'Failed' ||
+    r.delivery_status === 'Simulated' || r.delivery_status === 'Unconfirmed'
+    ? r.delivery_status : undefined,
   expiresAt: String(r.expires_at ?? r.expiresAt),
   usedAt: r.used_at ? String(r.used_at) : r.usedAt ? String(r.usedAt) : undefined,
   createdBy: r.created_by ? String(r.created_by) : r.createdBy ? String(r.createdBy) : undefined,

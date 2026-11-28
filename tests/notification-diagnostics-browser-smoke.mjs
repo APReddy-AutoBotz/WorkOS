@@ -36,7 +36,8 @@ async function checkTeamsRecipient(pool, employeeId) {
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);const identities=await seedCommercialIdentities(pool);
  await checkTeamsRecipient(pool,f.ownerId);
- const permissions=['notifications.view','notifications.manage','employees.view','allocations.view','projects.view'];
+ const permissions=['notifications.view','notifications.manage','employees.view','allocations.view','projects.view',
+   'integrations.teams','integrations.teams_actions','integrations.identity'];
  await pool.query("insert into role_permissions(role_name,permission_key,enabled) select 'Admin',key,true from unnest($1::text[])key on conflict(role_name,permission_key) do update set enabled=true",[permissions]);
  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',[identities.manager.id,f.organizationId,f.otherLegalEntityId]);
  for(const [id,worker,channel,status] of [['local',f.ownerId,'Email','Failed'],['other',f.otherOwnerId,'Teams','Delivered'],['foreign',f.foreignOwnerId,'InApp','Failed']]) {
@@ -46,6 +47,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true},async({baseUrl,tokenFor,request})=>{
   const release=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic browser diagnostics'}});
   assert.ok([200,201].includes(release.status));
+  const teams = await request('/api/organization-setup/module-releases/teams',{method:'PUT',
+    body:{enabled:true,expectedRevision:0,evidence:'Synthetic Teams dispatch verification'}});
+  assert.ok([200,201].includes(teams.status));
   const fixtureServer = await startFixtureServer({root, fixtures: ['notification-diagnostics'], apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try {
@@ -64,10 +68,37 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    [result]=await Promise.all([response(),page.reload({waitUntil:'domcontentloaded'})]);assert.equal(result.status(),200);rows=await result.json();assert.deepEqual(rows.map(r=>r.id),['other']);assert.equal(JSON.stringify(rows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Teams',exact:true}).waitFor();assert.equal(await table().getByRole('cell',{name:'Email',exact:true}).count(),0);assert.equal(await table().locator('tbody tr').count(),1);
    assert.deepEqual(errors,[]);
+   await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.legalEntityId});
+   await page.goto(fixtureServer.url+'/tests/fixtures/notification-diagnostics.html?teams');
+   await page.getByRole('combobox').selectOption(f.ownerId);
+   const sendAction = async expected => {
+     const [reply] = await Promise.all([
+       page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/send')),
+       page.getByRole('button',{name:'Create & Send Link'}).click(),
+     ]);
+     assert.equal(reply.status(),200);
+     const receipt = await reply.json();
+     assert.equal(receipt.delivery_status,expected);
+     await page.getByText(expected === 'Failed' ? 'Teams delivery failed. Check the recipient link and delivery history.' : /Teams accepted the action link for /).waitFor();
+     const event = await pool.query("select status,response_payload from integration_event_logs where response_payload->>'notificationId'=$1",[receipt.notification_id]);
+     assert.equal(event.rows[0].status,expected === 'Failed' ? 'Failed' : 'Success');
+     assert.equal(event.rows[0].response_payload.deliveryStatus,expected);
+     const audit = await pool.query("select new_value from audit_logs where action='Send Teams Action Notification' and new_value->>'notificationId'=$1",[receipt.notification_id]);
+     assert.equal(audit.rows[0].new_value.deliveryStatus,expected);
+   };
+   await sendAction('Failed');
+   await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values($1,'synthetic-action-target','Linked')",[f.ownerId]);
+   await sendAction('Delivered');
+   await page.route('**/teams-action-tokens/*/send',async route=>{
+     const original = await route.fetch();
+     const legacy = await original.json();
+     delete legacy.delivery_status;
+     await route.fulfill({response:original,json:legacy});
+   });
+   await page.getByRole('button',{name:'Create & Send Link'}).click();
+   await page.getByText('Teams delivery is unconfirmed. Check delivery history.',{exact:true}).waitFor();
+   await pool.query("delete from teams_user_links where employee_id=$1",[f.ownerId]);
   } finally {await browser?.close();await fixtureServer.close();}
-  const teams = await request('/api/organization-setup/module-releases/teams',{method:'PUT',
-    body:{enabled:true,expectedRevision:0,evidence:'Synthetic Teams dispatch verification'}});
-  assert.ok([200,201].includes(teams.status));
   const checkAttempt = async expected => {
     const notice = await request('/api/notifications/test-delivery',{method:'POST',
       body:{employee_id:f.ownerId,channels:['InApp','Teams']}});

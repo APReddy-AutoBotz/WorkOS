@@ -465,6 +465,7 @@ export interface TeamsActionToken {
   targetUrl?: string;
   actionUrl?: string;
   notificationId?: string;
+  deliveryStatus?: 'Delivered' | 'Failed' | 'Simulated' | 'Unconfirmed';
   expiresAt: string;
   usedAt?: string;
   createdBy?: string;
