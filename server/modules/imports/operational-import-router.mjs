@@ -499,6 +499,8 @@ export const createOperationalImportRouter = ({
     const requestHash = versioned ? hashImportRequest(canonicalRequest(parsed.data, parsed.data.rows)) : null;
     const idempotency = context ? {...context, batchId: importBatchId} : null;
     const groups = new Map();
+    const invalidWeeks = new Set();
+    const weekKey = (employeeId, weekEnding) => `${employeeId}:${weekEnding}`;
     const seenTimesheetEntryKeys = new Set();
     const stagedCaptureReplacements = [];
     let validEntryRows = 0;
@@ -537,6 +539,7 @@ export const createOperationalImportRouter = ({
 
           limit 1
         `, [row.employeeId, scope.organizationId, scope.legalEntityId])).rows[0];
+        const key = employee ? weekKey(employee.id, row.weekEnding) : null;
         if (!employee) rowErrors.push({rowNumber, field: 'employeeId', message: 'Timesheet must reference an active employee.'});
 
         let project = null;
@@ -567,13 +570,19 @@ export const createOperationalImportRouter = ({
           }
         }
         if (rowErrors.length > 0) {
+          if (key && rowErrors.some(error => error.field !== 'timesheetEntryKey')) invalidWeeks.add(key);
           errors.push(...rowErrors);
           continue;
         }
 
         const status = row.status || 'Submitted';
-        try{validateImportWorkStatus(status);}catch(error){errors.push({rowNumber,field:'status',message:error.message,code:error.code});continue;}
-        const key = `${employee.id}:${row.weekEnding}`;
+        try {
+          validateImportWorkStatus(status);
+        } catch (error) {
+          invalidWeeks.add(key);
+          errors.push({rowNumber, field:'status', message:error.message, code:error.code});
+          continue;
+        }
         const group = groups.get(key) || {
           employee,
           weekEnding: row.weekEnding,
@@ -582,6 +591,7 @@ export const createOperationalImportRouter = ({
           entries: [],
         };
         if (group.status !== status) {
+          invalidWeeks.add(key);
           errors.push({rowNumber, field: 'status', message: 'Rows for the same employee/week must use the same timesheet status.'});
           continue;
         }
@@ -604,6 +614,12 @@ export const createOperationalImportRouter = ({
 
       const overtimeGroups=[],deadlineGroups=[],stagedSourceKeys=new Set();
       for (const group of groups.values()) {
+        if (invalidWeeks.has(weekKey(group.employee.id, group.weekEnding))) {
+          errors.push(...group.entries.map(entry => ({rowNumber:entry.rowNumber, field:'weekEnding',
+            message:'Correct all rows for this employee and week before importing the timesheet.', code:'WORK_IMPORT_WEEK_INVALID'})));
+          validEntryRows -= group.entries.length;
+          continue;
+        }
         let policyEntries,submissionTiming,sourceKeys;
         let previous,previousEvidence,previousDuplicateCheck;
         try {
