@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-NFR-REL-009. Managed shutdown drains admitted HTTP requests and active worker runs before releasing both database pools. [Shutdown ordering checks](../../tests/runtime-shutdown.test.mjs) · [Production signal check](../../tests/production-identity-smoke.mjs)
+
 WOS-RPT-005/006 and WOS-CORE-005. Data Quality CSV exports use a fresh scoped snapshot and commit a server-authored audit record before releasing the file. [PostgreSQL/API verification](../../tests/support/data-quality-export.mjs)
 
 WOS-INT-001/003/004/005 worklog intake merged in [PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428). The existing versioned and legacy routes share the CSV provider. Readiness and latest applied-batch counts use the authorized integration health view. The [PostgreSQL source identity suite](../../tests/work-source-identity-postgres-smoke.mjs) exercises disabled intake, readback, conflicting key reuse and recovery. [Work-package acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md)

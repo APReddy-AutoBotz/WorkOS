@@ -189,6 +189,12 @@ Each invocation returns one JSON sample. `sampledAt` uses database time. `pendin
 
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
 
+## Stopping a replica
+
+Send SIGTERM for a rolling replacement or managed stop. The replica closes its HTTP listener, rejects new requests on existing connections and stops scheduling background work. Requests already admitted and worker runs already in progress can finish using the database. The runtime then closes both the application and authentication-throttle pools. SIGINT follows the same sequence.
+
+The supplied Compose application service allows 60 seconds before forced termination. For a buyer installation, set the orchestrator's termination grace period to cover measured request and worker durations. An exit code of 137 during shutdown can indicate a forced stop. Check the orchestrator event and transaction or receipt history before replaying an interrupted operation.
+
 ## API traffic monitoring
 
 Collect JSON stdout from each production API replica and select records with `operation=http.traffic`. Each process emits a window about every 60 seconds, including idle windows. Identify replicas using the log collector’s deployment labels. Records contain aggregate counts only. Use existing failure events and their correlation IDs for individual incident investigation.

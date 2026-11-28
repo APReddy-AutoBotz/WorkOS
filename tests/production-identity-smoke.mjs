@@ -828,7 +828,13 @@ try {
     await delay(250);
   }
   assert.ok(sawSuccess && sawDenial && sawFailure, 'Production logs must include successful, denied and unavailable responses');
-  await terminate(productionChild);
+  if (process.platform === 'win32') {
+    await terminate(productionChild);
+  } else {
+    const exiting = waitForExit(productionChild, 60_000);
+    productionChild.kill('SIGTERM');
+    assert.deepEqual(await exiting, {code:0, signal:null}, 'serving production runtime should drain and exit normally');
+  }
   productionChild = null;
 
   results.push({
