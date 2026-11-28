@@ -102,6 +102,8 @@ WOS-NFR-PERF-006 — Timesheet Ops Export formats filtered entries in bounded ba
 
 WOS-OPS-006 and WOS-NFR-OBS-003/006 — delivery monitoring covers pending invoice-alert depth and age, integration and notification failures, and invoice-notice persistence and production failures. `test:delivery-health` checks the PostgreSQL snapshot, minimal grants and unavailable-schema behavior. Invoice export failure and recovery journeys cover nonempty queue and failure readings.
 
+WOS-OPS-006 and WOS-NFR-OBS-003. Commercial notice monitoring reports four queue depths, retry counts and overdue age from one database snapshot. [Restricted-reader checks](../../tests/delivery-health-postgres.mjs) · [Purchase-order delivery recovery](../../tests/support/purchase-order-risk-delivery.mjs)
+
 PR-007D integration correction (WOS-CTR-003, WOS-CORE-003/005, WOS-NFR-SEC-004/005): amendment authority is discoverable and explicitly configurable through the server permission catalog, with no default grants. Real PostgreSQL/API regression evidence covers denied enrollment, role and individual grant/revoke behavior and actor-attributed permission history without term adoption. See the governed-amendments task receipt for executed results and remaining acceptance gates.
 
 ### WOS-APR-006 reviewer comments

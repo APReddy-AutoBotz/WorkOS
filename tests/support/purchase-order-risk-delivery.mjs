@@ -2,6 +2,7 @@ import {amendmentEngagementInput} from './commercial-amendments-test.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {processPurchaseOrderRisks} from '../../server/modules/commercial-drafting/purchase-order-risk-worker.mjs';
+import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
 
 export async function verifyPurchaseOrderNotices({pool,request,ids,roots,orderId,scope,today,work,open,historicalOrder,origin}) {
   const assignment='/purchase-orders/'+orderId+'/risk-assignments', policy='/purchase-orders/'+orderId+'/risk-policy';
@@ -67,9 +68,14 @@ export async function verifyPurchaseOrderNotices({pool,request,ids,roots,orderId
   assert.equal((await state()).failure,'RECIPIENTS_UNAVAILABLE');
   assert.equal((await pool.query('select * from po_risk_inbox where event_id=$1',[pending.id])).rowCount,0);
   assert.equal((await post(assignment,{expectedVersion:2,engagementIds:assigned,reason:'Confirm the current engagement'})).status,201);
+  await pool.query("update po_risk_dispatch set next_attempt=statement_timestamp()-interval '90 seconds' where event_id=$1",[pending.id]);
+  const beforeDelivery=(await readCommercialRiskHealth(pool)).queues.purchaseOrder;
+  assert.ok(beforeDelivery.retrying>=1 && beforeDelivery.due>=1 && beforeDelivery.oldestDueSeconds>=90);
   await retry();
   assert.equal((await state()).attempts,3);
   assert((await state()).delivered_at);
+  const afterDelivery=(await readCommercialRiskHealth(pool)).queues.purchaseOrder;
+  assert.ok(afterDelivery.pending<beforeDelivery.pending && afterDelivery.retrying<beforeDelivery.retrying);
   const {rows:[receipt]}=await pool.query('select id,user_id,reasons from po_risk_inbox where event_id=$1 and user_id=$2',[pending.id,owner.id]);
   assert.equal(receipt.user_id,owner.id);
   assert.deepEqual(receipt.reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
