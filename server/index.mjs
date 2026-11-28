@@ -2394,6 +2394,16 @@ app.patch('/api/projects/:id/status', requireDatabase, requireAuth, requirePermi
       return;
     }
     await assertLegacyProjectMutationAllowed(client,req.organizationScope,[req.params.id]);
+    if (parsed.data.status !== 'Completed') {
+      const clients = await client.query(`
+        select status from clients where organization_id=$1 and legal_entity_id=$2
+          and (id=$3 or ($3::text is null and name=$4)) limit 2 for share
+      `, [req.organizationScope.organizationId, req.organizationScope.legalEntityId, previous.client_id, previous.client]);
+      if (clients.rowCount !== 1 || clients.rows[0].status !== 'Active') {
+        await client.query('rollback');
+        return res.status(422).json({error:'Project must reference an active client'});
+      }
+    }
     const result = await client.query(`
       update projects
       set status = $2,

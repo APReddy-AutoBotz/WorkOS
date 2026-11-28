@@ -60,6 +60,8 @@ For workforce acceptance, the [assignment creation journey](../../tests/assignme
 
 The [assignment history suite](../../tests/assignment-version-postgres-smoke.mjs) covers the other end of the lifecycle. Closing a legacy project records who ended each active assignment, retains prior versions and preserves submitted work evidence.
 
+Under WOS-CLI-001 and WOS-ENG-003, the project status endpoint verifies an active client before a project enters Proposed, Active or On Hold. The tests cover inactive clients, legacy names in another legal entity, reactivation, and preservation of assignment and work history. Completion remains available for old records. Application rollback restores the earlier status validation without changing the database.
+
 Reconciled on 28 November 2026 against the eight open workstream issues. Engineering verified the main-branch handover archive for `53dbf2ce`, including project-cost reconciliation through #411. Independent commercial acceptance and buyer rehearsal each require a named revision. [Candidate verification](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)
 
 The WOS-04 report checks exercise zero-valued bench, underutilization and overload thresholds in the utilization and resource planning APIs.

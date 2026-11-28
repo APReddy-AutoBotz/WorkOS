@@ -115,6 +115,23 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.deepEqual(await history(id), after);
   assert.deepEqual(await history(f.allocationId), alreadyCompleted);
   assert.deepEqual(await table(pool, 'work_submission_evidence'), workEvidence);
+  const changeStatus = status => request(statusPath,{method:'PATCH',body:{status,reason:'Synthetic reopening review'}});
+  await pool.query("update clients set status='Inactive' where id=$1",[f.clientId]);
+  for (const status of ['Proposed','Active','On Hold']) {
+    const denied = await changeStatus(status);
+    assert.equal(denied.status,422);
+    assert.match(denied.body.error,/active client/);
+  }
+  assert.equal((await complete()).status,200);
+  await pool.query('update projects set client_id=null, client=(select name from clients where id=$1) where id=$2',[f.clientId,f.projectId]);
+  assert.equal((await changeStatus('Active')).status,422);
+  await pool.query('update projects set client=(select name from clients where id=$1) where id=$2',[f.otherClientId,f.projectId]);
+  assert.equal((await changeStatus('Active')).status,422,'a name in a different legal entity cannot authorize reopening');
+  await pool.query("update clients set status='Active' where id=$1",[f.clientId]);
+  await pool.query('update projects set client=(select name from clients where id=$1) where id=$2',[f.clientId,f.projectId]);
+  assert.equal((await changeStatus('Active')).status,200);
+  assert.deepEqual(await history(id),after);
+  assert.deepEqual(await table(pool,'work_submission_evidence'),workEvidence);
  });
 });
 console.log('Assignment versions real PostgreSQL/API fresh/056 upgrade/replay, honest baseline, exact guarded edits/capacity, actual work pins, manual/both imports/end/SQL parity, rollback/CAS/concurrency/audit/scope and immutable prior evidence passed.');
