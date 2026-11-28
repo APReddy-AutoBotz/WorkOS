@@ -77,6 +77,8 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 ## Release evidence
 
+WOS-NFR-RELSE-001/002 verification now runs independent database and browser jobs before packaging the tested image. The [baseline run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46161983283) spent about 50 minutes in the sequential application job. The measured baseline and the exact tested revision are the reference points for comparing hosted runtime.
+
 WOS-05 and WOS-06 share the invoice finality check. The T&M approval and confirmation suites exercise the withdrawal API across four final batch states using real approval, cancellation, export and confirmation transactions. The independent finance review and buyer acceptance remain open.
 
 WOS-OPS-001 pins the Node and PostgreSQL image indexes verified in CI. Refreshing either input requires a reviewed digest update and a successful release build.
