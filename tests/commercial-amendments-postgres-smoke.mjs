@@ -205,7 +205,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     // Appending future terms does not adopt them. Stale latest-term and stale
     // lifecycle guards remain independent of the amendment sequence.
     const v3Result=await amendmentPost(request,`/contracts/${root.contract.id}/versions`,{...amendmentContractInput('UNUSED'),number:undefined,clientId:undefined,
-      expectedVersion:2,effectiveFrom:future,endsOn:'2099-12-31',value:'31000.0003',reason:`${amendmentMarker} future publication`});
+      expectedVersion:2,effectiveFrom:future,endsOn:'2100-12-31',value:'31000.0003',reason:`${amendmentMarker} future publication`});
     const v3=v3Result.versions.find(version=>version.version===3);assert(v3);
     const beforeFuture=await amendmentWorkspace(request,'Contract',root.contract.id);assert.equal(beforeFuture.currentTerms.contractVersionId,v2.id);
     const futureInput=amendmentInput(beforeFuture,v3);
@@ -240,6 +240,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const heldWorkspace=await amendmentWorkspace(request,'Project',winner);assert.equal(heldWorkspace.lifecycle.state,'On Hold');assert.equal(heldWorkspace.lifecycle.contractVersionId,root.pin);
     const heldEvent=await amendmentApply(request,'Project',winner,amendmentInput(heldWorkspace,v3));assert.equal(heldEvent.sequence,2,'an existing On Hold entity may adopt terms without resuming it');
     assert.equal((await amendmentWorkspace(request,'Project',winner)).lifecycle.state,'On Hold');
+
+    // The original end date, today's approved extension and the pending extension
+    // are distinct. Employment must cover today's service period through its last day.
+    for(const [exitDate,expectedCoverage] of [[root.project.endsOn,false],[v2.endsOn,true]]){
+      await pool.query('update employees set exit_date=$1 where id=$2',[exitDate,f.ownerId]);
+      for(const [type,id] of [['Engagement',root.engagement.id],['Project',winner]]){
+        const readiness=await request(`/lifecycle/${type}/${id}/readiness`);
+        assert.equal(readiness.status,200);
+        assert.equal(readiness.body.checkedOn,today);
+        assert.equal(readiness.body.evidence.ownerActive,expectedCoverage,`${type} owner coverage with exit ${exitDate}`);
+        assert.equal(readiness.body.available,false);
+      }
+    }
+    await pool.query('update employees set exit_date=null where id=$1',[f.ownerId]);
 
     const events=(await pool.query('select *,effective_on::text from commercial_amendments order by entity_type,entity_id,sequence')).rows;
     assert(events.length>=7);
