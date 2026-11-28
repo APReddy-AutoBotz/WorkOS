@@ -26,6 +26,8 @@ When you select a report date, planning and utilization reports use the latest c
 
 In the planning workspace, select **Roll-offs in 45 days** to see workers whose next assignment ending falls between the report date and day 45, inclusive. Results show the nearest endings first. Use **Show more resources** to continue through the list.
 
+Completing a legacy project records the actor, active role and closure reason in each affected assignment’s history. Previously completed assignments retain their original history.
+
 **Annual availability** uses each worker’s effective daily schedule for the calendar year of the report. A holiday that falls during approved leave reduces hours once. Leave across New Year contributes only its applicable days to each year. If a worker’s schedule or absence history cannot establish their annual hours, the report displays **Unavailable** and withholds the portfolio percentage.
 
 WorkOS is a buyer-owned professional-services operations platform that connects resource planning, approved work, effective capacity and commercial control. Its direction is an enterprise utilization product where every percentage has an explicit period, denominator, inclusion rule and authorized source.

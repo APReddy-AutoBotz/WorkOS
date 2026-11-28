@@ -2405,13 +2405,28 @@ app.patch('/api/projects/:id/status', requireDatabase, requireAuth, requirePermi
       returning *
     `, [req.params.id, parsed.data.status, req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
     if (parsed.data.status === 'Completed') {
-      await client.query(`
-        update project_allocations
-        set status = 'Completed',
-          end_date = greatest(start_date,least(end_date,(now() at time zone 'UTC')::date)),
-          updated_at = now()
+      const scope = [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId];
+      const activeAssignments = await client.query(`
+        select id, employee_id from project_allocations
         where project_id = $1 and organization_id = $2 and legal_entity_id = $3 and status = 'Active'
-      `, [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+        order by employee_id, id for update
+      `, scope);
+      for (const assignment of activeAssignments.rows) {
+        await setAssignmentVersionContext(client, req, {
+          employeeId: assignment.employee_id,
+          projectId: req.params.id,
+          operation: 'End',
+          reason: parsed.data.reason?.trim() || 'Project completed',
+        });
+        await client.query(`
+          update project_allocations
+          set status = 'Completed',
+            end_date = greatest(start_date, least(end_date, (now() at time zone 'UTC')::date)),
+            updated_at = now()
+          where project_id = $1 and organization_id = $2 and legal_entity_id = $3
+            and id = $4 and status = 'Active'
+        `, [...scope, assignment.id]);
+      }
     }
     await audit(client, req, {
       module: 'Projects',
