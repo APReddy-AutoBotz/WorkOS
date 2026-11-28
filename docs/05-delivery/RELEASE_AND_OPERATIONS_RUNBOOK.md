@@ -189,6 +189,21 @@ Each invocation returns one JSON sample. `sampledAt` uses database time. `pendin
 
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
 
+### Commercial notice monitoring
+
+Run `npm run --silent ops:commercial-risk-health` against the buyer database to sample its four commercial notice queues. Give the monitoring identity database CONNECT, schema USAGE and the following column access.
+
+```sql
+GRANT SELECT (next_attempt, failure, delivered_at) ON public.fixed_fee_risk_dispatch TO delivery_monitor;
+GRANT SELECT (next_attempt, failure, delivered_at) ON public.po_risk_dispatch TO delivery_monitor;
+GRANT SELECT (next_attempt, failure, delivered_at) ON public.retainer_risk_dispatch TO delivery_monitor;
+GRANT SELECT (next_attempt, failure, delivered_at) ON public.service_margin_risk_dispatch TO delivery_monitor;
+```
+
+Each queue reports undelivered notices (`pending`), the subset eligible to run at the sample time (`due`), and the subset whose last attempt failed (`retrying`). A retry may be due or scheduled for later. `oldestDueSeconds` measures time since the earliest due attempt and is null when none is due. A delivery clears the notice from all four measures. Samples aggregate the buyer deployment and contain no financial amounts or recipients.
+
+If due age grows, check the corresponding worker. If retries persist, finance can inspect that notice's policy, engagement assignments and delivery history. Treat a nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` as a missing sample. To retire the monitor, stop its schedule and revoke its four column grants.
+
 ## API traffic monitoring
 
 Collect JSON stdout from each production API replica and select records with `operation=http.traffic`. Each process emits a window about every 60 seconds, including idle windows. Identify replicas using the log collector’s deployment labels. Records contain aggregate counts only. Use existing failure events and their correlation IDs for individual incident investigation.
