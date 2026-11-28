@@ -1,9 +1,5 @@
 # WorkOS
 
-Integration administrators can see whether CSV worklog intake is available and the outcome, error count and time of the latest versioned apply receipt in their selected legal entity. Set `WORKLOG_IMPORT_PROVIDER=disabled` in the API environment and restart the API to stop new intake. Unset the variable or set it to `csv` and restart to resume. A retry with the original key and payload can retrieve a previously committed versioned receipt while intake is disabled.
-
-For a Compose deployment, edit `.env.production` and run `docker compose --env-file .env.production up -d --no-deps app` to apply the new setting to the app container. Check the displayed provider state after it starts. An empty or unrecognized value keeps new intake closed.
-
 In the Approvals workspace, a named approver can select a delegate, worker scope, approval types and UTC dates. The rule applies to new approval instances created during that window. The named approver can still act. Eligible delegates receive work-stage reminders and overdue notices. A delegate who also serves as escalation target receives one overdue notice with both reasons. Each delegated decision records the actual actor and the grant used. That history remains available after revocation. [Implementation and release checks](https://github.com/APReddy-AutoBotz/WorkOS/pull/413)
 
 Assignment and leave approval policies can specify a stage duration in minutes. Reviewers can see the UTC deadline and whether the stage was overdue at the displayed check time. Each subsequent stage starts when the preceding decision is recorded. In each approval queue, reviewers can list overdue stages within their current scope. Deciding a stage removes it from that list, and a newly opened stage has its own deadline. A policy can also specify how many minutes before the deadline approvers should receive an in-app reminder. Reading the reminder leaves the original approval notice and the stage decision unchanged. When a stage becomes overdue, its approvers and the optional escalation recipient receive a separate in-app notice. A person holding both roles receives one notice. Reviewers can inspect delivery attempts in the approval history. Administrators can enter an overdue title and body in the policy locale. The notification retains the rendered wording and the policy version used.
@@ -129,6 +125,12 @@ Start with the [current implementation status](docs/00-control/IMPLEMENTATION_ST
 These are product and acceptance commitments, not claims that every capability is already accepted on `main`. Financial valuation, billing eligibility and invoice readiness remain separate decisions; operational earned-management metrics are not statutory accounting recognition.
 
 ## Development and operations
+
+### Configure CSV worklog intake
+
+Integration administrators can see whether CSV worklog intake is available and the outcome, error count and time of the latest versioned apply receipt in their selected legal entity. Set `WORKLOG_IMPORT_PROVIDER=disabled` in the API environment and restart the API to stop new intake. Unset the variable or set it to `csv` and restart to resume. A retry with the original key and payload can retrieve a previously committed versioned receipt while intake is disabled.
+
+For a Compose deployment, edit `.env.production` and run `docker compose --env-file .env.production up -d --no-deps app` to apply the new setting to the app container. Check the displayed provider state after it starts. An empty or unrecognized value keeps new intake closed.
 
 Buyer operations can run `npm run --silent ops:delivery-health` to check pending invoice alerts, their oldest age and recent delivery failures. [Delivery monitoring and database grants](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#delivery-monitoring)
 
