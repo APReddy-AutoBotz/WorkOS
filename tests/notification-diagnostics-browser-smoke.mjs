@@ -2,10 +2,40 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
+import {deliverToLinkedTeamsUser} from '../server/modules/notifications/linked-teams-delivery.mjs';
 import {withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialIdentities,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
+async function checkTeamsRecipient(pool, employeeId) {
+  const client = await pool.connect();
+  const dispatches = [];
+  const send = () => deliverToLinkedTeamsUser(client, employeeId, 'tenant-fixture', async userId => {
+    dispatches.push(userId);
+    return {statusCode:204};
+  });
+  try {
+    await client.query('begin');
+    await client.query("update employees set teams_user_id='synthetic-profile-cache' where id=$1",[employeeId]);
+    await assert.rejects(send,/current Teams recipient link/);
+    await client.query(`insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id,status)
+      values($1,'synthetic-linked-target','TENANT-FIXTURE','Pending')`,[employeeId]);
+    await assert.rejects(send,/current Teams recipient link/);
+    await client.query("update teams_user_links set status='Linked' where employee_id=$1",[employeeId]);
+    assert.deepEqual(await send(),{statusCode:204});
+    await client.query("update teams_user_links set teams_tenant_id='another-tenant' where employee_id=$1",[employeeId]);
+    await assert.rejects(send,/current Teams recipient link/);
+    await client.query("update teams_user_links set teams_tenant_id=null where employee_id=$1",[employeeId]);
+    assert.deepEqual(await send(),{statusCode:204});
+    await client.query("update teams_user_links set status='Disabled' where employee_id=$1",[employeeId]);
+    await assert.rejects(send,/current Teams recipient link/);
+    assert.deepEqual(dispatches,['synthetic-linked-target','synthetic-linked-target']);
+  } finally {
+    await client.query('rollback');
+    client.release();
+  }
+}
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);const identities=await seedCommercialIdentities(pool);
+ await checkTeamsRecipient(pool,f.ownerId);
  const permissions=['notifications.view','notifications.manage','employees.view','allocations.view','projects.view'];
  await pool.query("insert into role_permissions(role_name,permission_key,enabled) select 'Admin',key,true from unnest($1::text[])key on conflict(role_name,permission_key) do update set enabled=true",[permissions]);
  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',[identities.manager.id,f.organizationId,f.otherLegalEntityId]);
@@ -13,7 +43,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await pool.query("insert into notification_events(id,recipient_employee_id,event_type,title,body)values($1,$2,'SyntheticDiagnostic','Synthetic notice','Synthetic body')",[id,worker]);
   await pool.query("insert into notification_delivery_attempts(id,notification_id,channel,provider,status,response_metadata)values($1,$1,$2,'mock',$3,$4)",[id,channel,status,JSON.stringify({error:'synthetic-private-browser-diagnostic',statusCode:503})]);
  }
- await withCommercialApi({databaseUrl,identities},async({baseUrl,tokenFor,request})=>{
+ await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true},async({baseUrl,tokenFor,request})=>{
   const release=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic browser diagnostics'}});
   assert.ok([200,201].includes(release.status));
   const fixtureServer = await startFixtureServer({root, fixtures: ['notification-diagnostics'], apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
@@ -35,6 +65,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await table().getByRole('cell',{name:'Teams',exact:true}).waitFor();assert.equal(await table().getByRole('cell',{name:'Email',exact:true}).count(),0);assert.equal(await table().locator('tbody tr').count(),1);
    assert.deepEqual(errors,[]);
   } finally {await browser?.close();await fixtureServer.close();}
+  const teams = await request('/api/organization-setup/module-releases/teams',{method:'PUT',
+    body:{enabled:true,expectedRevision:0,evidence:'Synthetic Teams dispatch verification'}});
+  assert.ok([200,201].includes(teams.status));
+  const checkAttempt = async expected => {
+    const notice = await request('/api/notifications/test-delivery',{method:'POST',
+      body:{employee_id:f.ownerId,channels:['InApp','Teams']}});
+    assert.equal(notice.status,200);
+    const attempts = await pool.query('select channel,status from notification_delivery_attempts where notification_id=$1 order by channel',[notice.body.id]);
+    assert.deepEqual(attempts.rows,[{channel:'InApp',status:'Delivered'},{channel:'Teams',status:expected}]);
+  };
+  await checkAttempt('Failed');
+  await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values($1,'synthetic-linked-target','Linked')",[f.ownerId]);
+  await checkAttempt('Delivered');
+  await pool.query("update teams_user_links set status='Disabled' where employee_id=$1",[f.ownerId]);
+  await checkAttempt('Failed');
  });
 });
 console.log('Real notification diagnostics browser/API: selected-entity rows, redacted network payloads and reload into authorized scope passed.');

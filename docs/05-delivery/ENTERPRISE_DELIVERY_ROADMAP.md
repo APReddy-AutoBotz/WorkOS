@@ -48,6 +48,8 @@ Fixed-fee installment notification recovery uses the accepted export artifact. T
 
 ## Launch work by accountable role
 
+Under WOS-INT-002/005, Graph Teams dispatch resolves and locks the recipient’s current account link before calling the provider. A failed Teams attempt is recorded separately from the in-app event. Reverting this application change restores the previous recipient lookup. Disable the Teams module before rollback if stale profile identifiers are present.
+
 Managed shutdown verification covers operations still in progress when a replica stops. The HTTP and worker tests exercise both completion orders. The packaged production check sends SIGTERM and verifies a successful exit. [Operations runbook](RELEASE_AND_OPERATIONS_RUNBOOK.md#stopping-a-replica)
 
 The independent finance reviewer can use the [Gate C finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) to reconcile rates, costs, credits, provider receipts and CSV evidence on the selected candidate.
