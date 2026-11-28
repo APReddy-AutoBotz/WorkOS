@@ -182,6 +182,8 @@ WorkOS v1 is not a payroll system, statutory invoicing engine, general ledger, c
 
 ## Delivery model
 
+For a full verification run, GitHub starts the PostgreSQL/API checks and the browser journeys on independent runners. The release job builds and tests the container after both succeed. Use the final validation result and the full-history secret scan when reviewing a revision. [CI and release evidence](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#ci-for-progress-updates)
+
 - One substantial outcome per branch and Draft pull request.
 - Server-authoritative authorization, approval, financial and audit behavior.
 - Versioned migrations with fresh-install and upgrade evidence.

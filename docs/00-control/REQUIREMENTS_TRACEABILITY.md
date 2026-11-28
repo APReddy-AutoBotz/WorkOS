@@ -373,6 +373,8 @@ The WOS approval, invoice and integration requirement families are clarified by 
 
 ## WOS-03A — PR-005 CI, migrations and production profiles (merged)
 
+WOS-NFR-RELSE-001/002 require both database and browser jobs on a full verification run. The release package is built after the jobs succeed. The final gate checks the separate results for scope selection, database, browser and deployment. [Release runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#ci-for-progress-updates)
+
 PR #40 merged the accepted PR-005 head `f704dde68ac7d11ac00c082786a9f96474e2b665` as main commit `b9a57f8a462d8585bb3f73129080d6fae5173343`. Exact-head CI [run #37307197672](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/37307197672), configured review and controller acceptance passed. The PR record retains the complete check matrix and acceptance details.
 
 | Requirement group | Merged implementation/evidence | Acceptance status |
