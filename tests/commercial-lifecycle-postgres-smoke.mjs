@@ -450,6 +450,37 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await pool.query('select count(*)::int count from commercial_project_bindings where project_id=$1',[ungoverned.body.id])).rows[0].count,0);
     assert.equal((await pool.query('select count(*)::int count from project_engagement_mappings where project_id=$1',[ungoverned.body.id])).rows[0].count,0);
 
+    // Older projects can have only a name, or a stale label beside a saved ID.
+    for (const source of ['manual', 'csv']) {
+      const id = 'synthetic-owner-' + source;
+      const oldName = 'Synthetic owner ' + source;
+      const newName = oldName + ' renamed';
+      await pool.query(`insert into clients(id,name,industry,status,organization_id,legal_entity_id)
+        values ($1,$2,'Services','Active',$3,$4)`, [id,oldName,f.organizationId,f.legalEntityId]);
+      for (const [suffix, clientId, label] of [['owned',id,'Outdated owner label'],['other',f.clientId,oldName],['unlinked',null,oldName]]) {
+        const projectId = id + '-' + suffix;
+        await pool.query(`insert into projects(id,project_code,name,client_id,client,manager_name,start_date,end_date,status,organization_id,legal_entity_id)
+          values ($1,$1,$1,$2,$3,'Synthetic Manager',$4,$5,'Proposed',$6,$7)`,
+          [projectId,clientId,label,dates.startsOn,dates.endsOn,f.organizationId,f.legalEntityId]);
+      }
+      const clientRow = {id,name:newName,industry:'Services'};
+      if (source === 'manual') {
+        const saved = await request('/api/clients',{method:'POST',body:clientRow});
+        assert.equal(saved.status,200,JSON.stringify(saved.body));
+      } else {
+        const imported = await request('/api/v1/imports/clients/apply',{method:'POST',headers:{'Idempotency-Key':randomUUID()},
+          body:{schemaVersion:'client-master/1',fileName:'synthetic-owner.csv',dryRun:false,rows:[clientRow]}});
+        assert.equal(imported.status,200,JSON.stringify(imported.body));
+        assert.equal(imported.body.validRows,1);
+      }
+      const links = await pool.query('select id,client_id,client from projects where id=any($1::text[]) order by id',
+        [['other','owned','unlinked'].map(suffix => id + '-' + suffix)]);
+      assert.deepEqual(links.rows,[
+        {id:id+'-other',client_id:f.clientId,client:oldName},
+        {id:id+'-owned',client_id:id,client:newName},
+        {id:id+'-unlinked',client_id:id,client:newName},
+      ]);
+    }
     // Every compatibility writer is rejected with one stable conflict, including
     // mixed-row imports whose earlier writes/audit/log/idempotency must rollback.
     const stableConflict=async(path,options)=>{

@@ -2496,7 +2496,7 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
       res.status(404).json({ error: 'Client not found in the authorized organization and legal entity' });
       return;
     }
-    await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or client=$4)',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.id||null,previousBase?.name||parsed.data.name])).rows.map(row=>row.id));
+    await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.id||null,previousBase?.name||parsed.data.name])).rows.map(row=>row.id));
     if (parsed.data.account_owner_id) {
       const owner = (await client.query(`select id from employees where id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Active'`,
         [parsed.data.account_owner_id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
@@ -2536,9 +2536,9 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
         on conflict do nothing
       `, [saved.id, countryDirectorId]);
     }
-    await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or client=$4)',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,saved.id,previous?.name||saved.name])).rows.map(row=>row.id));
+    await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,saved.id,previous?.name||saved.name])).rows.map(row=>row.id));
     await client.query(
-      'update projects set client_id = $1, client = $2, updated_at = now() where organization_id=$4 and legal_entity_id=$5 and (client_id = $1 or client = $3)',
+      'update projects set client_id = $1, client = $2, updated_at = now() where organization_id=$4 and legal_entity_id=$5 and (client_id = $1 or (client_id is null and client = $3))',
       [saved.id, saved.name, previous?.name || saved.name, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
     );
     await audit(client, req, {
@@ -6365,8 +6365,8 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
     const attemptedClientIds=parsed.data.rows.map(row=>row.id).filter(Boolean);
     const attemptedClientNames=parsed.data.rows.map(row=>row.name);
     const protectedProjectTargets=(await client.query(`select distinct p.id from projects p where p.organization_id=$1 and p.legal_entity_id=$2 and
-      (p.client_id=any($3::text[]) or p.client=any($4::text[]) or exists(select 1 from clients c where c.organization_id=$1 and c.legal_entity_id=$2
-        and (c.id=any($3::text[]) or lower(c.name)=any($5::text[])) and (p.client_id=c.id or p.client=c.name)))`,
+      (p.client_id=any($3::text[]) or (p.client_id is null and p.client=any($4::text[])) or exists(select 1 from clients c where c.organization_id=$1 and c.legal_entity_id=$2
+        and (c.id=any($3::text[]) or lower(c.name)=any($5::text[])) and (p.client_id=c.id or (p.client_id is null and p.client=c.name))))`,
       [scope.organizationId,scope.legalEntityId,attemptedClientIds,attemptedClientNames,attemptedClientNames.map(name=>name.toLowerCase())])).rows.map(row=>row.id);
     await assertLegacyProjectMutationAllowed(client,scope,protectedProjectTargets);
 
@@ -6416,7 +6416,7 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         errors.push({ rowNumber, field: row.id ? 'id' : 'name', message: 'Client is not available in the authorized organization and legal entity.' });
         continue;
       }
-      await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or client=$4)',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,previous?.id||row.id||null,previous?.name||row.name])).rows.map(project=>project.id));
+      await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,previous?.id||row.id||null,previous?.name||row.name])).rows.map(project=>project.id));
       if (dryRun) {
         saved += 1;
         continue;
@@ -6455,7 +6455,7 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         `, [savedClient.id, directorId]);
       }
       await client.query(
-        'update projects set client_id = $1, client = $2, updated_at = now() where organization_id = $4 and legal_entity_id = $5 and (client_id = $1 or client = $3)',
+        'update projects set client_id = $1, client = $2, updated_at = now() where organization_id = $4 and legal_entity_id = $5 and (client_id = $1 or (client_id is null and client = $3))',
         [savedClient.id, savedClient.name, previous?.name || savedClient.name, req.organizationScope.organizationId, req.organizationScope.legalEntityId],
       );
       await audit(client, req, {
