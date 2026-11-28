@@ -1,5 +1,7 @@
 # Enterprise delivery and integration roadmap
 
+The worklog provider package is in verification. It brings CSV intake under an explicit adapter, preserves historical receipt retrieval during intake shutdown, and adds scoped batch evidence to integration health. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Draft PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
+
 Localized overdue notifications for assignment and leave merged at `909a139d` after the database and browser checks passed. [PR #421](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46150887113). Administrators can configure both message fields in the policy locale and inspect a failed rendering attempt. Migration 141 preserves prior receipts. Retain the migration and use a compatible worker for existing custom policies during rollback.
 
 WOS-APR-005 assignment and leave escalation merged in [PR #420](https://github.com/APReddy-AutoBotz/WorkOS/pull/420) at `32615235` after [all four checks passed](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46147557727). The scheduled worker records elapsed deadlines and delivers to eligible stage approvers and the pinned escalation recipient. A late decision records the breach even when the worker has not yet polled. Delivery history exposes failed attempts and recovery.

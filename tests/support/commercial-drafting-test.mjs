@@ -187,7 +187,7 @@ const stopApi = async child => {
   }
 };
 
-export const withCommercialApi = async ({databaseUrl, identities, enableLeave = false, timeZone = 'UTC',
+export const withCommercialApi = async ({databaseUrl, identities, enableLeave = false, timeZone = 'UTC', worklogProvider,
   sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false, runBackgroundWorkers = false, apiRoot = root}, test) => {
   const port = await availablePort();
   const secret = sessionSecret || randomBytes(48).toString('base64url');
@@ -199,6 +199,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     IDENTITY_PROVIDER: 'local', API_SESSION_TTL_HOURS: sessionTtlHours, AUTO_SEED_DEMO: 'false', RESET_DEMO_DATA: 'false',
     ALLOW_TEST_FALLBACK: 'false', VITE_ALLOW_TEST_FALLBACK: 'false', ENTRA_ENABLED: 'false', TEAMS_ENABLED: 'false',
     NOTIFICATION_PROVIDER: 'mock', TEAMS_PROVIDER: 'mock', EMAIL_PROVIDER: emailProvider,
+    ...(worklogProvider === undefined ? {} : {WORKLOG_IMPORT_PROVIDER: worklogProvider}),
   }});
   child.stdout.resume();
   if(typeof onServerError==='function')child.stderr.on('data',chunk=>onServerError(chunk.toString()));

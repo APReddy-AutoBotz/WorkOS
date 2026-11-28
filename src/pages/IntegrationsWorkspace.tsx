@@ -7,6 +7,7 @@ import { employeeService, integrationService } from '../services/api';
 import type { Employee, EntraRoleMapping, IdentityProviderLink, IntegrationEventLog, IntegrationHealthReport, TeamsActionToken, TeamsUserLink, UserRole } from '../types';
 
 import { productConfig } from '../config/productConfig';
+import { termTitle } from '../config/terminology';
 const roleOptions: UserRole[] = ['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'];
 const statusVariant = (status: string) => status === 'Linked' || status === 'Success' ? 'success' : status === 'Failed' ? 'danger' : 'warning';
 
@@ -41,6 +42,21 @@ const EventLogPanel = ({ events }: { events: IntegrationEventLog[] }) => (
     </div>
   </Card>
 );
+
+function WorklogHealthPanel({health}: {health: IntegrationHealthReport | null}) {
+  const mode = health?.worklogProvider;
+  const result = health?.latestWorklogApply;
+  const labels = {csv:'CSV ready', disabled:'Disabled', unconfigured:'Configuration required'};
+  return (
+    <Card title={`${termTitle('worklog')} import`}>
+      <Badge variant={mode === 'csv' ? 'success' : 'warning'}>{mode ? labels[mode] : 'Unknown'}</Badge>
+      <p className="mt-3 text-sm font-bold">Latest versioned import</p>
+      <p className="text-sm">{result
+        ? `${result.status} · ${result.errors} errors · ${new Date(result.recordedAt).toLocaleString()}`
+        : result === null ? 'No applied batch recorded' : 'Unknown'}</p>
+    </Card>
+  );
+}
 
 const CredentialReadinessPanel = ({ health }: { health: IntegrationHealthReport | null }) => {
   const checks = health?.credentialChecks || [];
@@ -152,6 +168,7 @@ export const IdentityIntegration = () => {
             <Metric label="Missing Links" value={health?.missingIdentityLinks || 0} sub="Active employees still unmapped" icon={Activity} />
           </div>
 
+          <WorklogHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_1fr]">
@@ -419,6 +436,7 @@ export const TeamsIntegration = () => {
             </div>
           </div>
 
+          <WorklogHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
           <EventLogPanel events={events} />
         </>

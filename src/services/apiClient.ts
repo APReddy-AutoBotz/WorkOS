@@ -769,7 +769,18 @@ export const normalizeIntegrationEventLog = (r: Record<string, unknown>): Integr
   createdAt: String(r.created_at ?? r.createdAt ?? new Date().toISOString()),
 });
 
+function normalizeWorklogApply(value: unknown): IntegrationHealthReport['latestWorklogApply'] {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') return undefined;
+  const row = value as Record<string, unknown>;
+  if (typeof row.status !== 'string' || typeof row.errors !== 'number' || typeof row.recordedAt !== 'string') return undefined;
+  return {status: row.status, errors: row.errors, recordedAt: row.recordedAt};
+}
+
 export const normalizeIntegrationHealthReport = (r: Record<string, unknown>): IntegrationHealthReport => ({
+  latestWorklogApply: normalizeWorklogApply(r.latestWorklogApply),
+  worklogProvider: r.worklogProvider === 'csv' || r.worklogProvider === 'disabled' || r.worklogProvider === 'unconfigured'
+    ? r.worklogProvider : undefined,
   generatedAt: String(r.generated_at ?? r.generatedAt ?? new Date().toISOString()),
   identityProvider: String(r.identity_provider ?? r.identityProvider ?? 'local'),
   teamsProvider: String(r.teams_provider ?? r.teamsProvider ?? 'mock'),

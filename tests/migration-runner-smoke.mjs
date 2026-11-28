@@ -5020,6 +5020,8 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const healthBResponse = await getScoped('/api/integrations/health', multiScopeToken, 'org-scope-beta', 'legal-scope-beta');
     assert.equal(healthBResponse.status, 200);
     const healthB = await healthBResponse.json();
+    assert.equal(healthB.worklogProvider, 'csv');
+    assert.equal(healthB.latestWorklogApply, null, 'the beta scope has no applied worklog batch');
     assert.equal(healthB.linked_identity_count, expectedBetaMetrics.rows[0].linked_identity_count);
     assert.equal(healthB.linked_teams_count, expectedBetaMetrics.rows[0].linked_teams_count);
     assert.equal(healthB.recent_failures, expectedBetaMetrics.rows[0].recent_failures);
@@ -5032,9 +5034,23 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert(!JSON.stringify(healthB.events).includes(actionB.action_url),
       'integration health events must not expose bearer action URLs');
 
+    await pool.query(`with batches as (insert into import_export_logs
+      (operation,channel,file_name,status,total_rows,valid_rows,error_rows,user_name,organization_id,legal_entity_id,created_at,dry_run,schema_version)
+      values ('Import','Timesheet Import','synthetic-private-name.csv','Partial',3,2,1,'synthetic-actor','org-default','legal-default','2098-01-01T00:00:00Z',false,'timesheet-import/1'),
+             ('Import','Timesheet Import','synthetic-preview.csv','Dry Run',4,4,0,'synthetic-actor','org-default','legal-default','2098-01-02T00:00:00Z',true,'timesheet-import/1'),
+             ('Import','Timesheet Import','synthetic-history.csv','Success',1,1,0,'synthetic-actor','org-default','legal-default','2098-01-03T00:00:00Z',false,null)
+      returning *)
+      insert into import_export_idempotency(organization_id,legal_entity_id,actor_id,channel,idempotency_key,request_hash,batch_id)
+      select organization_id,legal_entity_id,user_name,channel,id::text,repeat('a',64),id from batches where schema_version is not null`);
+    const betaAfter = await getScoped('/api/integrations/health', multiScopeToken, 'org-scope-beta', 'legal-scope-beta');
+    assert.equal((await betaAfter.json()).latestWorklogApply, null);
     const healthAResponse = await getScoped('/api/integrations/health', token, 'org-default', 'legal-default');
     assert.equal(healthAResponse.status, 200);
     const healthA = await healthAResponse.json();
+    assert.deepEqual(Object.keys(healthA.latestWorklogApply).sort(), ['errors','recordedAt','status']);
+    assert.equal(healthA.latestWorklogApply.status, 'Partial');
+    assert.equal(healthA.latestWorklogApply.errors, 1);
+    assert.equal(new Date(healthA.latestWorklogApply.recordedAt).toISOString(), '2098-01-01T00:00:00.000Z');
     assert.equal(healthA.recent_failures,
       (await pool.query(`select count(*)::int as count from integration_event_logs where status='Failed' and organization_id='org-default' and legal_entity_id='legal-default'`)).rows[0].count,
       'integration health failure counts must not include another authorized scope or unscoped legacy events');
