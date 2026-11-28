@@ -1,6 +1,6 @@
 # Enterprise delivery and integration roadmap
 
-The worklog provider package is in verification. It brings CSV intake under an explicit adapter, preserves historical receipt retrieval during intake shutdown, and adds scoped batch evidence to integration health. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Draft PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
+The merged worklog adapter handles CSV intake. Operators can suspend new imports, retrieve prior receipts and inspect batch health within their authorized scope. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Merged PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
 
 Localized overdue notifications for assignment and leave merged at `909a139d` after the database and browser checks passed. [PR #421](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46150887113). Administrators can configure both message fields in the policy locale and inspect a failed rendering attempt. Migration 141 preserves prior receipts. Retain the migration and use a compatible worker for existing custom policies during rollback.
 
@@ -83,7 +83,7 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 The [production identity rehearsal](../../tests/production-identity-smoke.mjs) checks activation, suspension and restoration of Entra administration through the packaged API. It compares the effective module setting with access from the same signed-in session and verifies the audit event for each decision. Pilot administrators still need to rehearse their own module choices during buyer acceptance.
 
-WOS-NFR-RELSE-001/002 verification now runs independent database and browser jobs before packaging the tested image. The [baseline run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46161983283) spent about 50 minutes in the sequential application job. The measured baseline and the exact tested revision are the reference points for comparing hosted runtime.
+WOS-NFR-RELSE-001/002 verification now runs independent database and browser jobs before packaging the tested image. From the first job start to final validation, the sequential run took 50 minutes 15 seconds and the parallel run took 25 minutes 4 seconds. Both runs passed. [Sequential run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46161983283) · [Parallel run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46168658031)
 
 WOS-05 and WOS-06 share the invoice finality check. The T&M approval and confirmation suites exercise the withdrawal API across four final batch states using real approval, cancellation, export and confirmation transactions. The independent finance review and buyer acceptance remain open.
 
@@ -289,7 +289,7 @@ Billing and confidential cost rate review cancellations check the inspected stag
 
 ### Milestone acceptance cancellation
 
-Closure inspection of milestone acceptance is in verification. Eligible viewers see the number still awaiting final acceptance, including pending requests. The remaining settlement and terminal-closure controls stay open. [Commercial specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#source-specific-billing-eligibility)
+Closure inspection shows authorized reviewers the number of milestones awaiting final acceptance. Pending requests stay in the count. [Merged milestone checks](https://github.com/APReddy-AutoBotz/WorkOS/pull/431) The remaining settlement and terminal-closure controls stay open. [Commercial specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#source-specific-billing-eligibility)
 
 The closure inspection uses the finance balance calculation to count released orders with outstanding net commitments across the contract. Remaining checks include consumed balances, approved-unbilled evidence and settlement. [Finance workflow test](../../tests/support/fixed-fee-approval-journey.mjs)
 
