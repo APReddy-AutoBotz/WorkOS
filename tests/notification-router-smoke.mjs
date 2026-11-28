@@ -73,7 +73,7 @@ const audit = async (_client, _req, event) => auditEvents.push(event);
 const sendNotification = async (_client, _req, event) => {
   if (failDelivery) throw new Error('synthetic delivery failure');
   deliveries.push(event);
-  return {id: 'test-delivery-event', event_type: event.eventType};
+  return {event:{id: 'test-delivery-event', event_type: event.eventType}, deliveryResults:[]};
 };
 
 const app = express();

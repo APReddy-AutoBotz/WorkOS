@@ -1243,7 +1243,7 @@ const sendNotification = async (client, req, {
     details: `Sent notification ${event.title} to ${deliveryResults.map(item => `${item.channel}:${item.status}`).join(', ')}`,
     source: channelSet.has('Teams') ? 'Teams' : channelSet.has('Email') ? 'Email' : 'System',
   });
-  return event;
+  return {event, deliveryResults};
 };
 
 registerHealthRoutes({app, pool, rootDir: serverDir, checkSessionLifetime});
@@ -4215,7 +4215,7 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       return;
     }
     const actionUrl = buildTeamsActionUrl(actionToken.token);
-    const event = await sendNotification(client, req, {
+    const {event, deliveryResults} = await sendNotification(client, req, {
       recipientEmployeeId: recipient.id,
       eventType: 'TeamsAction',
       title: parsed.data.title,
@@ -4226,10 +4226,7 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       channels: ['Teams'],
       actionUrl,
     });
-    const {rows:[attempt]} = await client.query(
-      "select status, provider from notification_delivery_attempts where notification_id=$1 and channel='Teams'",
-      [event.id],
-    );
+    const attempt = deliveryResults.find(result => result.channel === 'Teams');
     let deliveryStatus = 'Unconfirmed';
     if (attempt?.status === 'Failed') deliveryStatus = 'Failed';
     if (attempt?.status === 'Delivered') deliveryStatus = attempt.provider === 'mock' ? 'Simulated' : 'Delivered';

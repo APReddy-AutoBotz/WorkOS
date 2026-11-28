@@ -239,7 +239,7 @@ export const createNotificationRouter = ({
         await client.query('rollback');
         return res.status(403).json({error:'Teams is disabled for this organization and environment',code:'MODULE_DISABLED'});
       }
-      const event = await sendNotification(client, req, {
+      const {event} = await sendNotification(client, req, {
         recipientEmployeeId: targetEmployee.id,
         eventType: 'TestDelivery',
         title: parsed.data.title,
