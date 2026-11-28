@@ -206,6 +206,8 @@ WorkOS v1 is not a payroll system, statutory invoicing engine, general ledger, c
 
 ## Delivery model
 
+Data Quality shows up to 200 exceptions per page. The confidence score and issue counts cover the entire workforce visible to the active role. Authorized users can export the full scoped list from any page.
+
 The Data Quality page exports a fresh snapshot for the signed-in reviewer’s employee scope. Production downloads require both Data Quality access and report export permission. The audit records the generation time, record and issue counts, and CSV checksum.
 
 The production identity rehearsal exercises Entra administration with a synthetic provider. It checks that a module suspension takes effect in an existing session and that an authorized administrator can restore access from the latest revision.

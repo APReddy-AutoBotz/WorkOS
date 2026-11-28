@@ -12,7 +12,7 @@ export function dataQualityExport({pool, getDataQualityPayload, audit}) {
     try {
       client = await pool.connect();
       await client.query('begin isolation level repeatable read');
-      const report = await getDataQualityPayload(req, client);
+      const report = await getDataQualityPayload(req, client, null);
       const {generatedAt, score, issueCount} = report;
       const rows = report.issues.map(issue => [
         generatedAt, score, issue.issue_type, issue.entity_type, issue.entity_id,
