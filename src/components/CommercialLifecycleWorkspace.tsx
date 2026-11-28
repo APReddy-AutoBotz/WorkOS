@@ -314,7 +314,8 @@ export const CommercialLifecycleWorkspace = () => {
             ['Open assignments', inspection.readiness.evidence.openAssignments], ['Draft / submitted work lines', inspection.readiness.evidence.draftSubmittedWorkLines],
             ['Pending timesheet approvals', inspection.readiness.evidence.pendingTimesheetApprovals],
             [inspection.type === 'Project' ? 'Unaccepted milestones in the engagement' : 'Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones ?? 'Milestone review access required'],
-            ['Draft purchase orders', inspection.readiness.evidence.draftPurchaseOrders],
+            ['Draft purchase orders on the contract', inspection.readiness.evidence.draftPurchaseOrders],
+            ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
           <p className="font-semibold">Missing evidence is unknown, never zero: {inspection.readiness.unavailableEvidence.join('; ')}.</p>

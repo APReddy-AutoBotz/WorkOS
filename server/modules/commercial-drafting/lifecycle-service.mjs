@@ -211,6 +211,14 @@ export const getClosureReadiness=async(client,req,type,id)=>{
             and i.organization_id=m.organization_id and i.legal_entity_id=m.legal_entity_id
         )
     ) end "unacceptedMilestones",
+    case when invoice_notice_actor_has($1,$2,$6::uuid,$7,'commercial.contracts.manage')
+          and invoice_notice_actor_has($1,$2,$6::uuid,$7,'commercial.purchase_orders.release') then (
+      select count(*)::int from commercial_purchase_orders po
+      join commercial_purchase_order_releases rel on rel.purchase_order_id=po.id
+      cross join lateral commercial_po_balance(po.id) balance
+      where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$5
+        and balance.committed<>0
+    ) end "ordersWithCommittedBalance",
     (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$5 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
     [...scope(req),projectIds,engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
