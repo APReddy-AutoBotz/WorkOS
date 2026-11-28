@@ -18,6 +18,9 @@ const scoreVariant = (score: number): 'success' | 'warning' | 'danger' => {
 };
 
 export const DataQuality = () => {
+  const pageSize = 200;
+  const [page, setPage] = useState(1);
+  const [localReport, setLocalReport] = useState(false);
   const [report, setReport] = useState<DataQualityReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -28,7 +31,7 @@ export const DataQuality = () => {
   const exportPending = useRef(false);
   const reportContext = useRef<ReturnType<typeof captureRateContext>>(null);
 
-  const loadReport = async () => {
+  const loadReport = async (requestedPage = 1) => {
     const run = ++generation.current;
     const current = () => generation.current === run;
     const context = captureRateContext(current);
@@ -42,9 +45,13 @@ export const DataQuality = () => {
       const demo = isDemoFallbackAllowed() && !await checkBackend();
       if (!demo && (!context || !isRateContextCurrent(context))) throw new Error('Choose an active organization and legal entity.');
       const result = demo ? await adminService.getDataQualityReport() : normalizeDataQualityReport(
-        await api.requestWithContext<Record<string,unknown>>('GET','/api/reports/data-quality',undefined,context!),
+        await api.requestWithContext<Record<string,unknown>>('GET',`/api/reports/data-quality?page=${requestedPage}`,undefined,context!),
       );
-      if (current() && (context ? isRateContextCurrent(context) : isDemoFallbackAllowed())) setReport(result);
+      if (current() && (context ? isRateContextCurrent(context) : isDemoFallbackAllowed())) {
+        setReport(result);
+        setPage(requestedPage);
+        setLocalReport(demo);
+      }
     } catch (err) {
       if (current()) setError(err instanceof Error ? err.message : 'Data quality report failed.');
     } finally {
@@ -68,13 +75,14 @@ export const DataQuality = () => {
     window.addEventListener('focus', checkIdentity);
     window.addEventListener('storage', checkIdentity);
     window.addEventListener('workos:organization-scope-switch-requested', invalidate);
-    window.addEventListener('workos:organization-scope-changed', loadReport);
+    const reload = () => { void loadReport(); };
+    window.addEventListener('workos:organization-scope-changed', reload);
     return () => {
       generation.current++;
       window.removeEventListener('focus', checkIdentity);
       window.removeEventListener('storage', checkIdentity);
       window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
-      window.removeEventListener('workos:organization-scope-changed', loadReport);
+      window.removeEventListener('workos:organization-scope-changed', reload);
     };
   }, []);
 
@@ -164,11 +172,13 @@ export const DataQuality = () => {
           breadcrumb={['Reports', 'Data Quality']}
         />
         <NoticeBanner type="danger" title="Report unavailable" message={error || 'No report payload was returned.'} />
-        <button onClick={loadReport} className="btn-secondary px-4 py-2.5">Reload report</button>
+        <button onClick={() => void loadReport()} className="btn-secondary px-4 py-2.5">Reload report</button>
       </div>
     );
   }
 
+  const offset = (page - 1) * pageSize;
+  const visibleIssues = localReport ? report.issues.slice(offset, offset + pageSize) : report.issues;
   return (
     <div className="space-y-6">
       <PageHeader
@@ -180,7 +190,7 @@ export const DataQuality = () => {
             <button disabled={exporting || !hasRatePermission('reports.export')} onClick={exportReport} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
               <Download size={14} /> Export CSV
             </button>
-            <button onClick={loadReport} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
+            <button onClick={() => void loadReport()} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
               <RefreshCcw size={14} /> Refresh
             </button>
           </>
@@ -256,11 +266,11 @@ export const DataQuality = () => {
             {report.issueCount === 0 ? <CheckCircle2 size={17} className="text-success" /> : <AlertTriangle size={17} className="text-primary" />}
             <h2 className="text-sm font-black uppercase tracking-widest text-heading">Open Exceptions</h2>
           </div>
-          <Badge variant="neutral">{report.issues.length} rows</Badge>
+          <Badge variant="neutral">{visibleIssues.length} rows</Badge>
         </div>
-        {report.issues.length === 0 ? (
+        {visibleIssues.length === 0 ? (
           <div className="p-10 text-center">
-            <p className="text-sm font-bold text-heading">No data-quality exceptions found.</p>
+            <p className="text-sm font-bold text-heading">{report.issueCount ? 'No exceptions remain on this page.' : 'No data-quality exceptions found.'}</p>
             <p className="mt-2 text-xs text-body/60">Keep this report in the UAT evidence pack before production handover.</p>
           </div>
         ) : (
@@ -276,7 +286,7 @@ export const DataQuality = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-light">
-                {report.issues.slice(0, 200).map(issue => (
+                {visibleIssues.map(issue => (
                   <tr key={`${issue.entityType}-${issue.entityId}-${issue.issueType}`} className="align-top hover:bg-orange-50/40">
                     <td className="px-5 py-4">
                       <Badge variant="warning">{issue.issueType}</Badge>
@@ -294,12 +304,14 @@ export const DataQuality = () => {
                 ))}
               </tbody>
             </table>
-            {report.issues.length > 200 && (
-              <div className="border-t border-border-light bg-slate-50 px-5 py-3 text-xs font-bold text-body/60">
-                Showing first 200 exceptions. Use Export CSV for the full issue list and audit evidence.
-              </div>
-            )}
           </div>
+        )}
+        {(page > 1 || report.issueCount > pageSize) && (
+          <nav aria-label="Exception pages" className="flex items-center justify-between border-t border-border-light px-5 py-3">
+            <button className="btn-secondary" disabled={page === 1} onClick={() => void loadReport(page - 1)}>Previous page</button>
+            <span>Page {page}</span>
+            <button className="btn-secondary" disabled={offset + pageSize >= report.issueCount} onClick={() => void loadReport(page + 1)}>Next page</button>
+          </nav>
         )}
       </Card>
     </div>

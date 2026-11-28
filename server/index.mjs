@@ -5448,7 +5448,7 @@ app.get('/api/reports/workforce-command-center', requireDatabase, requireAuth, r
     const staffingProjectScopeWhere = buildProjectScopeWhere(req, staffingParams, 'p');
     const [planning, quality, sla, integrations, notificationRiskResult, staffingRiskResult] = await Promise.all([
       getResourcePlanningPayload(req),
-      getDataQualityPayload(req),
+      getDataQualityPayload(req, pool, 4),
       pool.query(`
         select
           count(*)::int as pending,
@@ -5492,8 +5492,8 @@ app.get('/api/reports/workforce-command-center', requireDatabase, requireAuth, r
         description: `${row.employee_name} is planned at ${row.planned_utilization}%.`,
         owner: row.department,
       })),
-      ...quality.issues.slice(0, 4).map(issue => ({
-        riskType: issue.issueType,
+      ...quality.issues.map(issue => ({
+        riskType: issue.issue_type,
         severity: 'Warning',
         description: issue.impact,
         owner: issue.owner,
@@ -5520,7 +5520,8 @@ app.get('/api/reports/workforce-command-center', requireDatabase, requireAuth, r
   }
 });
 
-const getDataQualityPayload = async (req, db = pool) => {
+const qualityPageSize = 200;
+const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, offset = 0) => {
   const params = [];
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');
   const result = await db.query(`
@@ -5603,36 +5604,37 @@ const getDataQualityPayload = async (req, db = pool) => {
         'Adjust allocation dates to fit within the project start and end dates.'
       from scoped_allocations sa
       where sa.start_date < sa.project_start_date or sa.end_date > sa.project_end_date
+    ), counts as (
+      select issue_type, count(*)::int as count from issues group by issue_type
+    ), page as (
+      select * from issues order by issue_type, entity, entity_type, entity_id
+      limit $${params.length + 1} offset $${params.length + 2}
     )
-    select * from issues order by issue_type, entity
-  `, params);
-
-  const scopedCount = await db.query(`
-    select count(*)::int as count
-    from employees e
-    where ${employeeScopeWhere}
-  `, params);
-  const totalRecords = Number(scopedCount.rows[0]?.count || 0);
-  const issueCount = result.rows.length;
+    select (select count(*)::int from scoped_employees) as total_records,
+      coalesce((select sum(count)::int from counts), 0) as issue_count,
+      coalesce((select json_object_agg(issue_type, count) from counts), '{}') as by_type,
+      coalesce((select json_agg(page order by issue_type, entity, entity_type, entity_id) from page), '[]') as issues
+  `, [...params, limit, offset]);
+  const {total_records: totalRecords, issue_count: issueCount, by_type: byType, issues} = result.rows[0];
   const denominator = Math.max(totalRecords * 4, 1);
   const score = Math.max(0, Math.round(((denominator - issueCount) / denominator) * 100));
-  const byType = result.rows.reduce((acc, issue) => {
-    acc[issue.issue_type] = (acc[issue.issue_type] || 0) + 1;
-    return acc;
-  }, {});
   return {
     score,
     totalRecords,
     issueCount,
     byType,
-    issues: result.rows,
+    issues,
     generatedAt: new Date().toISOString(),
   };
 };
 
 app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermission('reports.data_quality'), async (req, res) => {
   try {
-    res.json(await getDataQualityPayload(req));
+    const page = req.query.page ?? '1';
+    if (typeof page !== 'string' || !/^[1-9]\d{0,8}$/.test(page)) {
+      return res.status(400).json({error:'Choose a positive page number of up to nine digits.'});
+    }
+    res.json(await getDataQualityPayload(req, pool, qualityPageSize, (Number(page) - 1) * qualityPageSize));
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Data quality report failed' });
@@ -5673,7 +5675,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
         join employees e on e.id = t.employee_id
         where t.status = 'Submitted' and ${employeeScopeWhere}
       `, params),
-      getDataQualityPayload(req),
+      getDataQualityPayload(req, pool, 0),
     ]);
     const settings = Object.fromEntries(settingsResult.rows.map(row => [row.key, row.value]));
     res.json({
