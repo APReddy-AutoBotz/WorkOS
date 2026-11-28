@@ -5574,7 +5574,9 @@ const getDataQualityPayload = async (req, db = pool) => {
         'Future Teams approvals and reminders cannot target this user.',
         'Capture the Teams user link during identity onboarding.'
       from scoped_employees e
-      where e.status = 'Active' and nullif(e.teams_user_id, '') is null
+      where e.status = 'Active' and not exists (
+        select 1 from teams_user_links tul where tul.employee_id = e.id and tul.status = 'Linked'
+      )
 
       union all
 

@@ -16,6 +16,22 @@ export async function verifyDataQualityExport(pool,baseUrl,actorId,token) {
   assert.equal((await send({score:100})).status,400);
   assert.equal((await send({}, {'X-Legal-Entity-Id':'legal-client-outside-same-org'})).status,403);
   assert.deepEqual(await evidence(),[]);
+  const reportUrl = baseUrl + '/api/reports/data-quality';
+  const missingTeamsLink = async () => {
+    const report = await fetch(reportUrl,{headers});
+    assert.equal(report.status,200);
+    const {issues} = await report.json();
+    return issues.some(issue => issue.entity_id === 'availability-self' && issue.issue_type === 'Missing Teams identity link');
+  };
+  await pool.query("update employees set teams_user_id='synthetic-legacy' where id='availability-self'");
+  assert.equal(await missingTeamsLink(),true);
+  await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values('availability-self','synthetic-quality-link','Pending')");
+  assert.equal(await missingTeamsLink(),true);
+  await pool.query("update employees set teams_user_id=null where id='availability-self'");
+  await pool.query("update teams_user_links set status='Linked' where employee_id='availability-self'");
+  assert.equal(await missingTeamsLink(),false);
+  await pool.query("update teams_user_links set status='Disabled' where employee_id='availability-self'");
+  assert.equal(await missingTeamsLink(),true);
   const response = await send();
   assert.equal(response.status,200);
   const {fileName,csv,issueCount,generatedAt} = await response.json();
@@ -23,6 +39,7 @@ export async function verifyDataQualityExport(pool,baseUrl,actorId,token) {
   assert.equal(fileName,'data-quality-report-'+generatedAt.slice(0,10)+'.csv');
   assert.equal(rows.length,issueCount);
   assert.ok(issueCount > 0);
+  assert.ok(rows.some(row => row[columns.indexOf('issueType')] === 'Missing Teams identity link'));
   assert.ok(rows.every(row => row[columns.indexOf('entityId')]==='availability-self'));
   const [receipt] = await evidence();
   assert.equal(receipt.new_value.sha256,createHash('sha256').update(csv).digest('hex'));

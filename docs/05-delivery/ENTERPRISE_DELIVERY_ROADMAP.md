@@ -1,5 +1,7 @@
 # Enterprise delivery and integration roadmap
 
+For WOS-RPT-005 and WOS-INT-004, Data Quality and Integration Health use the current Teams link status. The correction is read-only. Reverting the application restores the previous report calculation without changing employee profiles, links or earlier export receipts.
+
 The merged worklog adapter handles CSV intake. Operators can suspend new imports, retrieve prior receipts and inspect batch health within their authorized scope. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Merged PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
 
 Localized overdue notifications for assignment and leave merged at `909a139d` after the database and browser checks passed. [PR #421](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46150887113). Administrators can configure both message fields in the policy locale and inspect a failed rendering attempt. Migration 141 preserves prior receipts. Retain the migration and use a compatible worker for existing custom policies during rollback.
