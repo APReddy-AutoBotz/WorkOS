@@ -1446,16 +1446,20 @@ const writeLocalIntegrationLog = (log: Omit<IntegrationEventLog, 'id' | 'created
   return next;
 };
 
+const getLocalLinkedTeamsEmployeeIds = () => {
+  const links = DataStorage.get<TeamsUserLink[]>(STORAGE_KEYS.INTEGRATION_TEAMS_USER_LINKS, []);
+  return new Set(links.filter(link => link.status === 'Linked').map(link => link.employeeId));
+};
+
 const getLocalIntegrationHealth = (): IntegrationHealthReport => {
   const employees = DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []);
   const identityLinks = DataStorage.get<IdentityProviderLink[]>(STORAGE_KEYS.INTEGRATION_IDENTITY_LINKS, []);
   const roleMappings = DataStorage.get<EntraRoleMapping[]>(STORAGE_KEYS.INTEGRATION_ENTRA_ROLE_MAPPINGS, []);
-  const teamsLinks = DataStorage.get<TeamsUserLink[]>(STORAGE_KEYS.INTEGRATION_TEAMS_USER_LINKS, []);
   const tokens = DataStorage.get<TeamsActionToken[]>(STORAGE_KEYS.INTEGRATION_TEAMS_ACTION_TOKENS, []);
   const events = getLocalIntegrationLogs();
   const activeEmployees = employees.filter(employee => employee.status === 'Active');
   const linkedIdentityEmployeeIds = new Set(identityLinks.filter(link => link.status === 'Linked').map(link => link.employeeId));
-  const linkedTeamsEmployeeIds = new Set(teamsLinks.filter(link => link.status === 'Linked').map(link => link.employeeId));
+  const linkedTeamsEmployeeIds = getLocalLinkedTeamsEmployeeIds();
   const now = new Date().toISOString();
   return {
     generatedAt: now,
@@ -2593,6 +2597,7 @@ export const adminService = {
 };
 
 const buildLocalDataQualityReport = async (): Promise<DataQualityReport> => {
+  const linkedTeamsEmployeeIds = getLocalLinkedTeamsEmployeeIds();
   const [employees, projects, allocations] = await Promise.all([
     employeeService.getAll(),
     projectService.getAll(),
@@ -2623,7 +2628,7 @@ const buildLocalDataQualityReport = async (): Promise<DataQualityReport> => {
         suggestedAction: 'Set standard weekly hours, capacity type, and contract type.',
       })),
     ...employees
-      .filter(employee => employee.status === 'Active' && !employee.teamsUserId)
+      .filter(employee => employee.status === 'Active' && !linkedTeamsEmployeeIds.has(employee.id))
       .map(employee => ({
         entityType: 'Employee',
         entityId: employee.id,
