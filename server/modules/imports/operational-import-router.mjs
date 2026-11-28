@@ -202,6 +202,7 @@ export const createOperationalImportRouter = ({
   ReportingPeriodError,
   sendReportingPeriodError,
   upsertWorkApproval,
+  createWorklogProvider = createCsvWorklogProvider,
   logError = error => console.error(error),
 }) => {
   const requiredFunctions = [requireDatabase, requireAuth, requirePermission, audit, parseBoolean,
@@ -227,7 +228,7 @@ export const createOperationalImportRouter = ({
     status: versioned ? optionalImportEnum(['Active', 'Paused', 'Completed']) : z.enum(['Active', 'Paused', 'Completed']).optional(),
     comments: z.string().optional(),
   });
-  const worklogProvider = createCsvWorklogProvider({
+  const worklogProvider = createWorklogProvider({
     strictIsoDateSchema, optionalImportEnum,
     makeRequestSchema: (rowSchema, versioned) => getSchema({
       versioned, rowSchema, importErrorRowSchema, schemaVersion: TIMESHEET_IMPORT_SCHEMA_VERSION,
@@ -471,7 +472,13 @@ export const createOperationalImportRouter = ({
     const versioned = req.apiVersion === 'v1';
     const context = versionedContext(req, res, {schemaVersion: TIMESHEET_IMPORT_SCHEMA_VERSION, label: 'timesheet'});
     if (versioned && !context) return;
-    const parsed = worklogProvider.parse(req.body, versioned);
+    let parsed;
+    try {
+      parsed = worklogProvider.parse(req.body, versioned);
+    } catch {
+      logError(new Error('Worklog provider could not read the input.'));
+      return res.status(503).json({error: {code: 'WORKLOG_PROVIDER_UNAVAILABLE', message: 'Worklog intake is unavailable.'}});
+    }
     if (!parsed.success) {
       if (versioned) res.status(400).json({error: {code: 'INVALID_IMPORT_REQUEST', message: 'The timesheet import request is invalid.'}});
       else res.status(400).json({error: parsed.error.flatten()});
@@ -485,7 +492,6 @@ export const createOperationalImportRouter = ({
       label: 'Timesheet entry key',
       value: [row.employeeId, row.weekEnding, row.date, row.workType, row.projectId || row.clientName].join('|')+categoryImportKeySuffix(row.categoryCode),
     }], index => rowNumbers[index]);
-    const client = await pool.connect();
     const errors = [...clientErrors, ...duplicateImportRows.errors];
     const importBatchId = randomUUID();
     const dryRun = versioned && parsed.data.dryRun;
@@ -496,8 +502,10 @@ export const createOperationalImportRouter = ({
     const seenTimesheetEntryKeys = new Set();
     const stagedCaptureReplacements = [];
     let validEntryRows = 0;
+    let client;
     let transactionOpen = false;
     try {
+      client = await pool.connect();
       await client.query('begin');
       transactionOpen = true;
       const transaction = await beginImportOperation({client, req, res, channel, versioned, context, requestHash});
@@ -716,7 +724,7 @@ export const createOperationalImportRouter = ({
       if (versioned) res.status(500).json({error: {code: 'TIMESHEET_IMPORT_FAILED', message: 'The timesheet import could not be completed.'}});
       else res.status(500).json({error: 'Timesheet import apply failed'});
     } finally {
-      client.release();
+      client?.release();
     }
   });
 

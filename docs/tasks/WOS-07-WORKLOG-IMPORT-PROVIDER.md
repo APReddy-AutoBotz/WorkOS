@@ -12,6 +12,8 @@ The CSV workspace submits normalized rows to the versioned timesheet apply endpo
 
 ## Acceptance evidence
 
+The [provider failure test](../../tests/worklog-provider-failure-smoke.mjs) sends requests through the HTTP router with an injected source reader. It checks that a denied request never reaches the reader, a reader failure returns a sanitized response before the database opens, and a recovered reader applies normal validation on retry. The [database suite](../../tests/work-source-identity-postgres-smoke.mjs) separately checks real receipt replay during intake shutdown.
+
 - Exercise the CSV provider through the existing workspace with a real browser and PostgreSQL. Confirm dry-run, apply and retry return the expected scoped counts and a single persisted command for an apply key.
 - Exercise the provider interface with synthetic input and an injected failure. An unavailable provider must produce a sanitized operational result with no partial work entries. A corrected retry must reach the same authoritative checks as a first attempt.
 - Verify the established hash and response of an existing receipt across upgrade. A replay must remain retrievable when new intake is disabled. A changed request using the occupied key must still conflict.

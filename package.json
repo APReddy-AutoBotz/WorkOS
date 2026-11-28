@@ -17,7 +17,7 @@
     "test:access": "node --import tsx tests/access-control-smoke.mjs",
     "test:ess": "node --import tsx tests/ess-hub-smoke.mjs",
     "test:leave": "node --import tsx tests/leave-management-smoke.mjs",
-    "test:backend": "node tests/backend-contract-smoke.mjs",
+    "test:backend": "node tests/backend-contract-smoke.mjs && node tests/worklog-provider-failure-smoke.mjs",
     "test:approvals": "node --import tsx tests/approval-engine-smoke.mjs",
     "test:notifications": "node --import tsx tests/notification-center-smoke.mjs",
     "test:integrations": "node --import tsx tests/integration-adapters-smoke.mjs",
