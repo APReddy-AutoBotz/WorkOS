@@ -1706,9 +1706,9 @@ export const integrationService = {
       entityType: existing.entityType,
       entityId: existing.entityId,
       status: 'Success',
-      responsePayload: { action: existing.action, actionUrl, notificationId: notificationEvent.id },
+      responsePayload: { action: existing.action, deliveryStatus:'Simulated', notificationId: notificationEvent.id },
     });
-    return { ...existing, actionUrl, notificationId: notificationEvent.id };
+    return { ...existing, actionUrl, notificationId: notificationEvent.id, deliveryStatus:'Simulated' };
   },
   getIntegrationEvents: async (): Promise<IntegrationEventLog[]> => {
     if (await checkBackend()) {
