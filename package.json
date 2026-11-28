@@ -54,6 +54,7 @@
     "test:organization-setup-v1": "node tests/organization-setup-v1-router-smoke.mjs",
     "test:environment": "node tests/runtime-environment-smoke.mjs",
     "ops:delivery-health": "node server/delivery-health.mjs",
+    "ops:commercial-risk-health": "node server/delivery-health.mjs --commercial-risk",
     "test:delivery-health": "node tests/delivery-health-postgres.mjs",
     "test:health": "node tests/health-endpoints-smoke.mjs && node tests/api-traffic-metrics-smoke.mjs && node --test tests/runtime-shutdown.test.mjs",
     "test:migration-manifest": "node tests/migration-manifest-smoke.mjs",

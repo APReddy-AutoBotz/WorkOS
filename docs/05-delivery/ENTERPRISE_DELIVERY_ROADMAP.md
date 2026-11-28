@@ -87,6 +87,8 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 ## Release evidence
 
+Operations can sample pending and overdue mandatory commercial notices across four queues. The purchase-order journey checks a failed delivery and its recovery. Buyer operations sets the local schedule, alert thresholds and responder. [Commercial notice monitoring](RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-notice-monitoring)
+
 Data Quality export verification covers both required permissions, employee and legal-entity scope, a checksum of the generated file, and rollback when audit recording fails. [Export acceptance checks](../../tests/support/data-quality-export.mjs)
 
 The [production identity rehearsal](../../tests/production-identity-smoke.mjs) checks activation, suspension and restoration of Entra administration through the packaged API. It compares the effective module setting with access from the same signed-in session and verifies the audit event for each decision. Pilot administrators still need to rehearse their own module choices during buyer acceptance.

@@ -27,7 +27,32 @@ export async function readDeliveryHealth(db) {
   return rows[0].health;
 }
 
-async function sample() {
+const riskQueues = [
+  ['fixedFee', 'fixed_fee_risk_dispatch'],
+  ['purchaseOrder', 'po_risk_dispatch'],
+  ['retainer', 'retainer_risk_dispatch'],
+  ['serviceMargin', 'service_margin_risk_dispatch'],
+];
+
+export async function readCommercialRiskHealth(db) {
+  const counts = riskQueues.map(([name, table]) => `
+    select '${name}' as source, json_build_object(
+      'pending', count(next_attempt),
+      'due', count(next_attempt) filter (where next_attempt <= statement_timestamp()),
+      'retrying', count(failure),
+      'oldestDueSeconds', floor(extract(epoch from statement_timestamp() -
+        min(next_attempt) filter (where next_attempt <= statement_timestamp())))
+    ) as gauges
+    from public.${table} where delivered_at is null
+  `).join(' union all ');
+  const {rows} = await db.query(`
+    select json_build_object('sampledAt', statement_timestamp(),
+      'queues', json_object_agg(source, gauges)) as health from (${counts}) queues
+  `);
+  return rows[0].health;
+}
+
+async function sample(readHealth) {
   const env = validateRuntimeEnvironment(process.env, {purpose: 'migration'});
   const client = new pg.Client({
     ...databaseConnectionOptions({databaseUrl: env.databaseUrl, sslMode: env.pgSslMode, sslRootCert: env.pgSslRootCert}),
@@ -36,7 +61,7 @@ async function sample() {
   try {
     await client.connect();
     await client.query('begin read only');
-    const health = await readDeliveryHealth(client);
+    const health = await readHealth(client);
     await client.query('commit');
     return health;
   } finally {
@@ -46,7 +71,9 @@ async function sample() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    console.log(JSON.stringify(await sample()));
+    const args = process.argv.slice(2);
+    if (args.length && (args.length !== 1 || args[0] !== '--commercial-risk')) throw new Error('Unknown monitoring mode');
+    console.log(JSON.stringify(await sample(args.length ? readCommercialRiskHealth : readDeliveryHealth)));
   } catch {
     console.error(JSON.stringify({error: 'DELIVERY_HEALTH_UNAVAILABLE'}));
     process.exitCode = 1;

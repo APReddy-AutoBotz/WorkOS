@@ -156,6 +156,8 @@ For a Compose deployment, edit `.env.production` and run `docker compose --env-f
 
 Buyer operations can run `npm run --silent ops:delivery-health` to check pending invoice alerts, their oldest age and recent delivery failures. [Delivery monitoring and database grants](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#delivery-monitoring)
 
+Run `npm run --silent ops:commercial-risk-health` for pending, due and retrying fixed-fee, purchase-order, retainer and service-margin notices. [Commercial notice monitoring](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-notice-monitoring)
+
 If Client Master flags multiple matches for a CSV row, check that its ID and name refer to the same client. Preview the corrected file before applying it. Other valid rows can still be applied.
 
 When you rename a client, projects linked to its ID receive the new name. Older projects with only the previous name gain the client ID. Projects linked to another client keep their existing ID and label.
