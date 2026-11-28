@@ -285,6 +285,8 @@ Billing and confidential cost rate review cancellations check the inspected stag
 
 Closure inspection of milestone acceptance is in verification. Eligible viewers see the number still awaiting final acceptance, including pending requests. The remaining settlement and terminal-closure controls stay open. [Commercial specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#source-specific-billing-eligibility)
 
+The closure inspection uses the finance balance calculation to count released orders with outstanding net commitments across the contract. Remaining checks include consumed balances, approved-unbilled evidence and settlement. [Finance workflow test](../../tests/support/fixed-fee-approval-journey.mjs)
+
 Milestone acceptance cancellations now check the inspected review stage while holding the review lock used for approvals.
 
 ### Inspect a T&M snapshot for billing

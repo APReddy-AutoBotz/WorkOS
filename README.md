@@ -70,6 +70,8 @@ Finance can inspect a T&M snapshot’s billable amount, approved work entry, ado
 
 Milestone acceptance reviews can be cancelled at the stage a manager inspected. Finance can recover the cancellation receipt after a lost response. In closure inspection, milestone reviewers can see how many milestones still await final acceptance. For a project, this count covers the parent engagement. Final approval removes the milestone from the count even while billing is outstanding.
 
+Finance can also see how many released purchase orders on the contract have a nonzero committed balance. The figure covers the whole contract even when inspecting one engagement or project. Confirmation moves an amount from committed to consumed.
+
 Rate approval managers must reload a billing or cost rate review if a reviewer advances the stage before cancellation. Switching reviews clears the previous decision and reason.
 
 T&M billing cancellations apply to the inspected review stage. If another reviewer advances it, finance must reopen the current stage before cancelling.

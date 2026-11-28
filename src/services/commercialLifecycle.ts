@@ -57,7 +57,7 @@ export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: strin
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {openAssignments: number; draftSubmittedWorkLines: number; pendingTimesheetApprovals: number;
-    unacceptedMilestones: number | null; draftPurchaseOrders: number; ownerActive: boolean | null};
+    unacceptedMilestones: number | null; draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
 };
 export type LifecycleTransitionInput = {
@@ -169,7 +169,9 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), available: false,
     checkedOn: date(item.checkedOn), evidence: {openAssignments: count(evidence.openAssignments), draftSubmittedWorkLines: count(evidence.draftSubmittedWorkLines),
       pendingTimesheetApprovals: count(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
-      draftPurchaseOrders: count(evidence.draftPurchaseOrders), ownerActive: evidence.ownerActive === null ? null : flag(evidence.ownerActive)},
+      draftPurchaseOrders: count(evidence.draftPurchaseOrders),
+      ordersWithCommittedBalance: evidence.ordersWithCommittedBalance == null ? null : count(evidence.ordersWithCommittedBalance),
+      ownerActive: evidence.ownerActive === null ? null : flag(evidence.ownerActive)},
     unavailableEvidence: rows(item.unavailableEvidence, text), message: text(item.message)};
 };
 const PREFIX = '/api/v1/commercial-drafting/lifecycle';

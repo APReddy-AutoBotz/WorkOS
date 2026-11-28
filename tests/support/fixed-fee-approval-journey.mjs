@@ -98,6 +98,12 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       const poPath='/api/v1/invoice-csv/batches/'+batch.id+'/lines/'+line.line.id+'/purchase-order';
       const commitment={expectedOwnerKey:reviewerKey,number:order.number,reason:'Reserve the approved installment'};
       const postOrder=body=>apiRequest(poPath,{identity:reviewer,method:'POST',body});
+      const committedOrders = async () => {
+        const readiness = ok(await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:reviewer}),200);
+        return readiness.evidence.ordersWithCommittedBalance;
+      };
+      const initialCommitted = await committedOrders();
+      assert.ok(Number.isInteger(initialCommitted));
       const exceeded=await postOrder(commitment);
       assert.equal(exceeded.status,409,JSON.stringify(exceeded.body));
       assert.equal(exceeded.body.error.code,'PO_LIMIT_EXCEEDED');
@@ -116,6 +122,7 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await csv.getByRole('button',{name:'Commit invoice line'}).click();
       await csv.getByText(/Order committed 12000.0000.*Available 300.6789.*Warning threshold reached/).waitFor();
       assert.equal(ok(await postOrder({...commitment,number}),200).replayed,true);
+      assert.equal(await committedOrders(), initialCommitted + 1);
       const finance=await createContext(preparer,access);
       try {
         const financePage=finance.page;
@@ -154,6 +161,7 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
           await receipt.getByText('Provider reservation '+reservation+' · accepted').waitFor();
           const confirmation=await attestFixedFeeInBrowser(financePage,engagementId,batch.id,'Synthetic provider settlement','Matched recovered installment receipt');
           const retained=(await confirmation.json()).confirmation;
+          assert.equal(await committedOrders(), initialCommitted);
           const artifacts=(await pool.query('select id,sha256 from invoice_csv_artifacts where batch_id=$1',[batch.id])).rows;
           assert.deepEqual(artifacts,[{id:retained.artifactId,sha256:retained.artifactSha256}]);
           assert.equal(retained.total,'12000');

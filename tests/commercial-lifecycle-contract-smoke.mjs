@@ -99,7 +99,7 @@ assert.match(emptyWorkspace.closure.message,/unknown, never assumed zero/);
 assert.equal(emptyWorkspace.closure.unbilledAmount,undefined);
 assert.equal(emptyWorkspace.limits.pageSize,200);
 
-const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:4,draftPurchaseOrders:5};
+const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:4,draftPurchaseOrders:5,ordersWithCommittedBalance:1};
 const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
