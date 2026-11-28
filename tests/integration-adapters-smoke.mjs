@@ -109,6 +109,7 @@ const sentPortalToken = await integrationService.sendTeamsActionNotification(
   'Open the portal to review pending workforce approvals and actions.',
 );
 assert.ok(sentPortalToken.notificationId, 'Teams action notification should create a notification event');
+assert.equal(sentPortalToken.deliveryStatus,'Simulated');
 assert.equal((await integrationService.executeTeamsActionToken(portalToken.token)).action, 'open_portal', 'Teams open portal action should execute deterministically');
 
 const health = await integrationService.getHealth();

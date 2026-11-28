@@ -247,6 +247,7 @@ export const TeamsIntegration = () => {
   const [teamsUserId, setTeamsUserId] = useState('');
   const [teamsUpn, setTeamsUpn] = useState('');
   const [teamsTenantId, setTeamsTenantId] = useState('');
+  const [sending, setSending] = useState(false);
 
   const refresh = async () => {
     setLoading(true);
@@ -303,24 +304,33 @@ export const TeamsIntegration = () => {
   };
 
   const createAndSendPortalToken = async () => {
-    if (!selectedEmployee) return;
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const token = await integrationService.createTeamsActionToken({
-      entityType: 'PortalLink',
-      entityId: 'workforce-portal',
-      action: 'open_portal',
-      targetUrl: '/approvals',
-      expiresAt,
-    });
-    const sent = await integrationService.sendTeamsActionNotification(
-      token.token,
-      selectedEmployee.id,
-      `${productConfig.productName} action link`,
-      'Open the portal to review pending workforce approvals and actions.',
-    );
-    setLastToken(sent);
-    setNotice(`Created and sent a Teams action link to ${selectedEmployee.name}.`);
-    await refresh();
+    if (!selectedEmployee || sending) return;
+    setSending(true);
+    setNotice('');
+    setLastToken(null);
+    try {
+      const token = await integrationService.createTeamsActionToken({
+        entityType:'PortalLink', entityId:'workforce-portal', action:'open_portal', targetUrl:'/approvals',
+        expiresAt:new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      });
+      setLastToken(token);
+      const result = await integrationService.sendTeamsActionNotification(token.token, selectedEmployee.id,
+        `${productConfig.productName} action link`, 'Open the portal to review pending workforce approvals and actions.');
+      setLastToken(result);
+      const messages = {
+        Delivered: `Teams accepted the action link for ${selectedEmployee.name}.`,
+        Simulated: `Simulated Teams delivery for ${selectedEmployee.name}.`,
+        Failed: 'Teams delivery failed. Check the recipient link and delivery history.',
+        Unconfirmed: 'Teams delivery is unconfirmed. Check delivery history.',
+      };
+      setNotice(messages[result.deliveryStatus ?? 'Unconfirmed']);
+    } catch {
+      setNotice('The request could not be confirmed. Check delivery history before sending again.');
+      return;
+    } finally {
+      setSending(false);
+    }
+    await refresh().catch(() => setLoading(false));
   };
 
   const executeToken = async () => {
@@ -393,7 +403,7 @@ export const TeamsIntegration = () => {
                     <button type="button" onClick={createPortalToken} className="btn-primary flex items-center gap-2 px-4 py-2 text-sm">
                       <KeyRound size={16} /> Create Portal Token
                     </button>
-                    <button type="button" onClick={createAndSendPortalToken} disabled={!selectedEmployee} className="btn-secondary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
+                    <button type="button" onClick={createAndSendPortalToken} disabled={!selectedEmployee || sending} className="btn-secondary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
                       <Link2 size={16} /> Create & Send Link
                     </button>
                     <button type="button" onClick={executeToken} disabled={!lastToken || Boolean(lastToken.usedAt)} className="btn-secondary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
@@ -408,7 +418,7 @@ export const TeamsIntegration = () => {
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Badge variant={lastToken.usedAt ? 'success' : 'warning'}>{lastToken.usedAt ? 'Used' : 'Open'}</Badge>
                         <Badge variant="info">{lastToken.entityType}</Badge>
-                        {lastToken.notificationId && <Badge variant="success">Sent</Badge>}
+                        {lastToken.notificationId && <Badge variant={lastToken.deliveryStatus === 'Delivered' ? 'success' : 'neutral'}>{lastToken.deliveryStatus ?? 'Unconfirmed'}</Badge>}
                       </div>
                     </div>
                   )}
