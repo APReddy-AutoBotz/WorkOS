@@ -526,6 +526,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
     const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:2,draftPurchaseOrders:1,ownerActive:true};
+    const limited=await request(`/lifecycle/Engagement/${engagement.id}/readiness`,{identity:identities.reader});
+    assert.equal(limited.status,200);
+    assert.equal(limited.body.evidence.unacceptedMilestones,null);
+    for (const permission of ['commercial.milestone_billing.view','employees.view','notifications.view']) {
+      await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[identities.reader.role,permission]);
+    }
     for(const [type,id] of [['Project',readinessProject.id],['Engagement',engagement.id],['Contract',contract.id]]){
       const readiness=await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader});assert.equal(readiness.status,200,JSON.stringify(readiness.body));
       assert.equal(readiness.body.entityType,type);assert.equal(readiness.body.entityId,id);assert.equal(readiness.body.available,false);assert.equal(readiness.body.checkedOn,today);
@@ -533,7 +539,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.ok(readiness.body.unavailableEvidence.length>=3,'missing commercial closure domains are never treated as zero');
       assertError(await request(`/lifecycle/${type}/${id}/readiness?asOf=${today}`),400,'COMMERCIAL_INVALID_REQUEST');
     }
-    const zeroReadiness=await request(`/lifecycle/Engagement/${draftOnly.id}/readiness`);assert.equal(zeroReadiness.status,200);
+    const zeroReadiness=await request(`/lifecycle/Engagement/${draftOnly.id}/readiness`,{identity:identities.reader});assert.equal(zeroReadiness.status,200);
     assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,draftPurchaseOrders:0,ownerActive:true});
     assert.equal(zeroReadiness.body.available,false,'zero existing dependencies cannot manufacture unavailable closure authority');
 

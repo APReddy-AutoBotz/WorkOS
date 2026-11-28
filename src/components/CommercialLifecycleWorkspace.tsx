@@ -312,7 +312,8 @@ export const CommercialLifecycleWorkspace = () => {
         {inspection.readiness && <div className="mt-3 space-y-2 text-sm"><p>Checked: {inspection.readiness.checkedOn} UTC. {inspection.readiness.message}</p>
           <dl className="grid gap-2 sm:grid-cols-2">{([
             ['Open assignments', inspection.readiness.evidence.openAssignments], ['Draft / submitted work lines', inspection.readiness.evidence.draftSubmittedWorkLines],
-            ['Pending timesheet approvals', inspection.readiness.evidence.pendingTimesheetApprovals], ['Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones],
+            ['Pending timesheet approvals', inspection.readiness.evidence.pendingTimesheetApprovals],
+            [inspection.type === 'Project' ? 'Unaccepted milestones in the engagement' : 'Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones ?? 'Milestone review access required'],
             ['Draft purchase orders', inspection.readiness.evidence.draftPurchaseOrders],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>

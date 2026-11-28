@@ -184,7 +184,7 @@ export const getLifecycleWorkspace=async(client,req)=>{
   const byId=new Map(events.map(x=>[`${x.entity_type}:${x.entity_id}`,lifecycleDto(x)]));
   for(const [type,rows] of [['Contract',contracts],['Engagement',engagements],['Project',projects]])for(const row of rows)row.lifecycle=byId.get(`${type}:${row.id}`)||null;
   return {asOf:await today(client),contracts,engagements,projects,choices:{legacyProjects,owners},limits:{pageSize:COMMERCIAL_PAGE_SIZE,truncated},
-    closure:{available:false,unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption','milestone acceptance and settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
+    closure:{available:false,unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption','milestone settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
 };
 
 // Informative only, never a close decision. Actual existing evidence is counted;
@@ -199,12 +199,23 @@ export const getClosureReadiness=async(client,req,type,id)=>{
     (select count(*)::int from project_allocations where organization_id=$1 and legal_entity_id=$2 and project_id=any($3::text[]) and status<>'Completed') "openAssignments",
     (select count(*)::int from timesheet_entries e join timesheets t on t.id=e.timesheet_id where t.organization_id=$1 and t.legal_entity_id=$2 and e.project_id=any($3::text[]) and t.status in('Draft','Submitted')) "draftSubmittedWorkLines",
     (select count(distinct a.id)::int from approval_records a join timesheets t on a.entity_type='Timesheet' and a.entity_id=t.id::text join timesheet_entries e on e.timesheet_id=t.id where t.organization_id=$1 and t.legal_entity_id=$2 and e.project_id=any($3::text[]) and a.status='Pending') "pendingTimesheetApprovals",
-    (select count(*)::int from commercial_milestones where organization_id=$1 and legal_entity_id=$2 and engagement_id=any($4::text[])) "unacceptedMilestones",
+    case when milestone_billing_actor_valid($1,$2,$6::uuid,$7,'viewer') then (
+      select count(*)::int from commercial_milestones m
+      where m.organization_id=$1 and m.legal_entity_id=$2 and m.engagement_id=any($4::text[])
+        and not exists (
+          select 1 from milestone_billing_instances i
+          join billing_eligibility_events ev on ev.milestone_instance_id=i.id
+            and ev.organization_id=i.organization_id and ev.legal_entity_id=i.legal_entity_id
+            and ev.engagement_id=i.engagement_id and ev.source_type='MILESTONE_ACCEPTANCE'
+          where i.milestone_id=m.id and i.engagement_id=m.engagement_id
+            and i.organization_id=m.organization_id and i.legal_entity_id=m.legal_entity_id
+        )
+    ) end "unacceptedMilestones",
     (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$5 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
-    [...scope(req),projectIds,engagementIds,type==='Contract'?id:root.contract_id])).rows[0];
+    [...scope(req),projectIds,engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
   return {entityType:type,entityId:id,available:false,checkedOn:await today(client),evidence:{...result,ownerActive},
-    unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption','milestone acceptance and settlement'],
+    unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };

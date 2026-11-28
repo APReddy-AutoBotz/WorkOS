@@ -115,7 +115,7 @@ assert.deepEqual(readiness.evidence,{...evidenceCounts,ownerActive:true});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const evidenceQuery=readinessQueries.find(call=>call.sql.includes('"openAssignments"'));
-assert.deepEqual(evidenceQuery.values,[scope.organizationId,scope.legalEntityId,['project-synthetic'],[root.id],null]);
+assert.deepEqual(evidenceQuery.values,[scope.organizationId,scope.legalEntityId,['project-synthetic'],[root.id],null,req.user.sub,req.user.activeRole]);
 assert.match(evidenceQuery.sql,/count\(distinct a\.id\)/,'one pending approval is not double counted across work lines');
 
 const guardQueries=[];

@@ -181,6 +181,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         true,
       );
       const legacy = ok(await request('/api/approvals'));
+      const readUnaccepted = async () => {
+        const readiness = ok(await request(`/lifecycle/Engagement/${roots.engagement.id}/readiness`));
+        assert.equal(readiness.available, false);
+        return readiness.evidence.unacceptedMilestones;
+      };
+      assert.equal(await readUnaccepted(), 1);
       assert(!legacy.some((x) => x.entity_type === 'MilestoneBillingEligibilityApproval'));
       const compatibility = (
         await pool.query(
@@ -297,6 +303,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .waitFor();
         assert.equal(final.approval.state.status, 'Approved');
         assert(final.eventId && final.itemId);
+        assert.equal(await readUnaccepted(), 0);
         await pool.query("update reporting_periods set status='Closed' where id='synthetic-eligibility-fiscal'");
         assert.equal(ok(await decision(ids.second, 1, 'Approved', finalKey)).itemId, final.itemId);
         await pool.query("delete from reporting_periods where id='synthetic-eligibility-fiscal'");
@@ -372,6 +379,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const managerKey = await readApprovalOwner(request, ids.manager);
         const declined = await another('SYN-MILESTONE-2');
         assert.equal(ok(await firstDecision(declined.id, 'Rejected'), 201).approval.state.status, 'Rejected');
+        assert.equal(await readUnaccepted(), 1, 'a rejected review leaves its milestone awaiting acceptance');
         const cancellable = await another('SYN-CANCEL-STAGE');
         const inspectCancellation = async () => {
           await page.getByRole('button', { name: 'Load milestone billing reviews' }).click();
@@ -410,6 +418,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const replay = ok(await request(cancelPath, { method: 'POST', identity: ids.second, body: command }));
         assert.equal(replay.replayed, true);
         assert.equal(replay.approval.state.status, 'Cancelled');
+        assert.equal(await readUnaccepted(), 2, 'the rejected and cancelled reviews each leave one milestone awaiting acceptance');
         assert.equal((await request(cancelPath, { method: 'POST', identity: ids.second,
           body: { ...command, expectedSequence: 0 } })).status, 409);
         const stale = await another('SYN-MILESTONE-3');
