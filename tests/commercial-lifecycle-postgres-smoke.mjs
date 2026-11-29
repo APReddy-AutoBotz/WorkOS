@@ -556,7 +556,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const n of [1,2])await created(request,'/milestones',{engagementId:engagement.id,code:`SYN-READINESS-M${n}`,name:'Synthetic unaccepted milestone',dueOn:today,amount:'0.0000',currency:'USD',reason:'Synthetic readiness checkpoint'});
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
-    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,ordersWithCommittedBalance:null,ownerActive:true};
+    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true};
     for(const key of ['timesheets.submit','approvals.view']) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,false) on conflict(role_name,permission_key) do update set enabled=false',[identities.reader.role,key]);
     }
@@ -588,7 +588,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(visible.body.evidence.pendingAssignmentApprovals,expected);
     }
     const zeroReadiness=await request(`/lifecycle/Engagement/${draftOnly.id}/readiness`,{identity:identities.reader});assert.equal(zeroReadiness.status,200);
-    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:null,draftPurchaseOrders:0,ordersWithCommittedBalance:null,ownerActive:true});
+    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:null,draftPurchaseOrders:0,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true});
     assert.equal(zeroReadiness.body.available,false,'zero existing dependencies cannot manufacture unavailable closure authority');
     const managed=models.find(row=>row.model==='managed_service');
     const managedCounts=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence.unconfirmedContractItems;
@@ -606,9 +606,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     }
     const authorizedBalance = await request(`/lifecycle/Contract/${contract.id}/readiness`,{identity:identities.reader});
     assert.equal(authorizedBalance.body.evidence.ordersWithCommittedBalance,0);
+    assert.deepEqual(authorizedBalance.body.evidence.purchaseOrderBalances,[]);
     await pool.query("delete from user_permission_grants where user_id=$1 and permission_key in ('commercial.contracts.manage','commercial.purchase_orders.release')",[identities.reader.id]);
     const revokedBalance = await request(`/lifecycle/Contract/${contract.id}/readiness`,{identity:identities.reader});
     assert.equal(revokedBalance.body.evidence.ordersWithCommittedBalance,null);
+    assert.equal(revokedBalance.body.evidence.purchaseOrderBalances,null);
 
     // Bounded histories reach the advertised maximum with exact descending
     // sequences; the 201st append cannot evade optimistic version limits.

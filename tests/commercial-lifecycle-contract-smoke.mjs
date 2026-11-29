@@ -99,7 +99,7 @@ assert.match(emptyWorkspace.closure.message,/unknown, never assumed zero/);
 assert.equal(emptyWorkspace.closure.unbilledAmount,undefined);
 assert.equal(emptyWorkspace.limits.pageSize,200);
 
-const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:4,unconfirmedMilestoneItems:2,draftPurchaseOrders:5,ordersWithCommittedBalance:1};
+const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:4,unconfirmedMilestoneItems:2,draftPurchaseOrders:5,ordersWithCommittedBalance:1,purchaseOrderBalances:[]};
 const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
@@ -108,7 +108,7 @@ const readinessClient={query:async(sql,values=[])=>{
   if(sql.includes('from project_allocations'))return {rows:[{total:2}]};
   if(sql.includes('from timesheets t join employees'))return {rows:[{total:3}]};
   if(sql.includes('from approval_records ar'))return {rows:[{total:1}]};
-  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,ordersWithCommittedBalance:1,unconfirmedMilestoneItems:2}]};
+  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,purchase_orders:{committedOrders:1,balances:[]},unconfirmedMilestoneItems:2}]};
   if(sql.includes('from employees'))return {rows:[{}],rowCount:1};
   if(sql.includes("now() at time zone 'UTC'"))return {rows:[{today:'2026-10-20'}],rowCount:1};
   assert.fail(`Unexpected readiness SQL: ${sql}`);

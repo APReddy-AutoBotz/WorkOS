@@ -320,6 +320,14 @@ export const CommercialLifecycleWorkspace = () => {
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
+          <section className="overflow-x-auto" aria-label="Released purchase order balances for the contract">
+            <h4 className="font-semibold">Released purchase order balances for the contract</h4>
+            {inspection.readiness.evidence.purchaseOrderBalances === null ? <p>Balance review access required or unavailable.</p>
+              : inspection.readiness.evidence.purchaseOrderBalances.length === 0 ? <p>No released orders on this contract.</p>
+              : <table className="w-full text-left"><thead><tr>{['Currency','Committed','Consumed','Remaining'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+                <tbody>{inspection.readiness.evidence.purchaseOrderBalances.map(row=><tr key={row.currency}><th scope="row">{row.currency}</th>
+                  <td>{row.committed}</td><td>{row.consumed}</td><td>{row.remaining}</td></tr>)}</tbody></table>}
+          </section>
           {inspection.readiness.evidence.tmBilling && <dl className="rounded-lg bg-slate-50 p-3">
             <dt className="font-semibold">Visible approved T&amp;M work entries without a valuation</dt>
             <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 'Valuation and billing review access required'}</dd>

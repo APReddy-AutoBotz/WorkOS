@@ -30,7 +30,7 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
   choices: {legacyProjects: [{id: 'legacy-a', code: 'SYN-LEGACY', name: 'Synthetic Proposed project', clientId: 'client-a', managerId: 'owner-a', startsOn: '2020-01-01', endsOn: '2099-12-31', billable: true, neutralMapped: true}], owners: [{id: 'owner-a', name: 'Synthetic owner'}]},
   limits: {pageSize: 200, truncated: Object.fromEntries(['contracts','engagements','projects','legacyProjects','owners'].map(key => [key, false]))}, closure};
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
-const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
+const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
@@ -156,6 +156,12 @@ for (const value of [null, undefined]) {
 assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evidence,ordersWithCommittedBalance:-1}}),invalid);
 assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedMilestoneItems:-1}}),invalid);
 assert.equal(normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedContractItems:undefined}}).evidence.unconfirmedContractItems,null);
+const coverage=[{currency:'EUR',committed:'0',consumed:'1.1234',remaining:'99.0000'},
+  {currency:'USD',committed:'100000000000000.0001',consumed:'0',remaining:'0'}];
+const normalizeBalances=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,purchaseOrderBalances:value}}).evidence.purchaseOrderBalances;
+assert.deepEqual(normalizeBalances(coverage),coverage);
+assert.equal(normalizeBalances(undefined),null);
+for(const bad of [{},[coverage[0],coverage[0]],[{...coverage[0],remaining:0}],[{...coverage[0],currency:'usd'}]]) assert.throws(()=>normalizeBalances(bad),invalid);
 assert.equal(normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:undefined}}).evidence.tmBilling,null);
 assert.deepEqual(normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:null}}}).evidence.tmBilling,{visibleUnconfirmedItems:null,beforeRegistration:null});
 assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:'0'}}}),invalid);

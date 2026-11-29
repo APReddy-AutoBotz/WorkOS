@@ -98,11 +98,11 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       const poPath='/api/v1/invoice-csv/batches/'+batch.id+'/lines/'+line.line.id+'/purchase-order';
       const commitment={expectedOwnerKey:reviewerKey,number:order.number,reason:'Reserve the approved installment'};
       const postOrder=body=>apiRequest(poPath,{identity:reviewer,method:'POST',body});
-      const committedOrders = async () => {
+      const orderEvidence = async () => {
         const readiness = ok(await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:reviewer}),200);
-        return readiness.evidence.ordersWithCommittedBalance;
+        return readiness.evidence;
       };
-      const initialCommitted = await committedOrders();
+      const initialCommitted = (await orderEvidence()).ordersWithCommittedBalance;
       assert.ok(Number.isInteger(initialCommitted));
       const exceeded=await postOrder(commitment);
       assert.equal(exceeded.status,409,JSON.stringify(exceeded.body));
@@ -111,6 +111,14 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       const covering=ok(await apiRequest('/purchase-orders',{method:'POST',identity:reviewer,
         body:{...order,number,contractVersionId:registered.contractVersionId,startsOn:today,value:'12300.6789'}}));
       ok(await apiRequest('/purchase-orders/'+covering.id+'/release',{method:'POST',identity:preparer,body:releaseCommand}));
+      const balances=async()=>{
+        const balance=(await orderEvidence()).purchaseOrderBalances.find(row=>row.currency===order.currency);
+        assert.ok(balance);
+        const units=value=>{ const [whole,part='']=value.split('.');return BigInt(whole+part.padEnd(4,'0')); };
+        return [units(balance.committed),units(balance.consumed),units(balance.remaining)];
+      };
+      const [priorHeld,priorUsed,priorRemaining]=await balances();
+      const installmentUnits=120000000n;
       const csv=page.getByRole('region',{name:'Invoice CSV export'});
       await csv.getByLabel('Invoice export engagement').selectOption(engagementId);
       await csv.getByRole('button',{name:'Load invoice export batches'}).click();
@@ -122,7 +130,8 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await csv.getByRole('button',{name:'Commit invoice line'}).click();
       await csv.getByText(/Order committed 12000.0000.*Available 300.6789.*Warning threshold reached/).waitFor();
       assert.equal(ok(await postOrder({...commitment,number}),200).replayed,true);
-      assert.equal(await committedOrders(), initialCommitted + 1);
+      assert.equal((await orderEvidence()).ordersWithCommittedBalance, initialCommitted + 1);
+      assert.deepEqual(await balances(),[priorHeld+installmentUnits,priorUsed,priorRemaining-installmentUnits]);
       const finance=await createContext(preparer,access);
       try {
         const financePage=finance.page;
@@ -161,7 +170,8 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
           await receipt.getByText('Provider reservation '+reservation+' · accepted').waitFor();
           const confirmation=await attestFixedFeeInBrowser(financePage,engagementId,batch.id,'Synthetic provider settlement','Matched recovered installment receipt');
           const retained=(await confirmation.json()).confirmation;
-          assert.equal(await committedOrders(), initialCommitted);
+          assert.equal((await orderEvidence()).ordersWithCommittedBalance, initialCommitted);
+          assert.deepEqual(await balances(),[priorHeld,priorUsed+installmentUnits,priorRemaining-installmentUnits]);
           const artifacts=(await pool.query('select id,sha256 from invoice_csv_artifacts where batch_id=$1',[batch.id])).rows;
           assert.deepEqual(artifacts,[{id:retained.artifactId,sha256:retained.artifactSha256}]);
           assert.equal(retained.total,'12000');
