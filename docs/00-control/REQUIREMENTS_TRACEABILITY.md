@@ -1,12 +1,27 @@
 # WorkOS Requirements Traceability
 
+## Closure inspection and data scope
+
+WOS-ENG-004 and WOS-IAM-005 have verified coverage for the following questions a reviewer can answer before closing a contract, engagement or project.
+
+| Review question | Verified behavior | Evidence |
+| --- | --- | --- |
+| Which registered items still await billing confirmation? | Milestone and contract charges and credits remain visible until the current invoice has a matching confirmation. T&M totals also apply worker, batch and project visibility. | [Milestones #453](https://github.com/APReddy-AutoBotz/WorkOS/pull/453), [contract charges #454](https://github.com/APReddy-AutoBotz/WorkOS/pull/454), [T&M #455](https://github.com/APReddy-AutoBotz/WorkOS/pull/455) |
+| Which approved T&M entries have yet to reach the register? | The reviewer sees separate counts for work awaiting valuation and valued work awaiting registration. Registering an entry removes it from the second count. | [PR #456](https://github.com/APReddy-AutoBotz/WorkOS/pull/456), [PostgreSQL reconciliation journey](../../tests/billing-reconciliation-postgres-smoke.mjs) |
+| Which workforce records can this reviewer see? | Assignment and unfinished work counts use the allocation and timesheet list scopes. Pending timesheet approvals use the inbox scope. Missing source permission displays an access message. Multiple project lines on one sheet count as one pending approval. | [PR #457](https://github.com/APReddy-AutoBotz/WorkOS/pull/457), [database and API journey](../../tests/commercial-lifecycle-postgres-smoke.mjs) |
+| Which assignment proposals still await approval? | New assignments count before an allocation exists. Creation and material change proposals count once until rejection or final approval. Worker and project scope both apply. | [PR #458](https://github.com/APReddy-AutoBotz/WorkOS/pull/458), [two-stage assignment journey](../../tests/assignment-creation-postgres-smoke.mjs), [hosted checks](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46275384121) |
+
+Terminal closure remains open. A zero count covers the viewer’s records. Acceptance still requires evidence for outstanding obligations across engagement models and reconciliation of commercial balances. [Workforce acceptance issue](https://github.com/APReddy-AutoBotz/WorkOS/issues/6)
+
+## Platform, reporting and approval evidence
+
 WOS-NFR-REL-009. Managed shutdown drains admitted HTTP requests and active worker runs before releasing both database pools. [Shutdown ordering checks](../../tests/runtime-shutdown.test.mjs) · [Production signal check](../../tests/production-identity-smoke.mjs)
 
 WOS-RPT-005/006 and WOS-CORE-005. Data Quality CSV exports use a fresh scoped snapshot and commit a server-authored audit record before releasing the file. [PostgreSQL/API verification](../../tests/support/data-quality-export.mjs)
 
 WOS-INT-001/003/004/005 worklog intake merged in [PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428). The existing versioned and legacy routes share the CSV provider. Readiness and latest applied-batch counts use the authorized integration health view. The [PostgreSQL source identity suite](../../tests/work-source-identity-postgres-smoke.mjs) exercises disabled intake, readback, conflicting key reuse and recovery. [Work-package acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md)
 
-WOS-APR-005 and WOS-INT-002 localized overdue notifications are in verification. Migration 141 uses the pinned assignment or leave policy as the custom template version and retains the rendered receipt. The [deadline suite](../../tests/assignment-leave-stage-deadlines.mjs) checks literal substitution and preservation of populated delivery evidence.
+WOS-APR-005 and WOS-INT-002 localized overdue notifications merged in [PR #421](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) at `909a139d`. Migration 141 uses the pinned assignment or leave policy as the custom template version and retains the rendered receipt. The [deadline suite](../../tests/assignment-leave-stage-deadlines.mjs) checks literal substitution and preservation of populated delivery evidence. Commercial and invoice delegation and escalation have separate acceptance criteria tracked in the [approval workstream](https://github.com/APReddy-AutoBotz/WorkOS/issues/7#issuecomment-7257726566).
 
 WOS-APR-005 assignment and leave escalation merged in [PR #420](https://github.com/APReddy-AutoBotz/WorkOS/pull/420) at `32615235` after [all four checks passed](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46147557727). It uses migration 140, the scheduled approval worker and scoped delivery history. The [stage deadline suite](../../tests/assignment-leave-stage-deadlines.mjs) exercises a late decision, competing collectors, overlapping recipients, unavailable escalation accounts, retry backoff and separate acknowledgements.
 
