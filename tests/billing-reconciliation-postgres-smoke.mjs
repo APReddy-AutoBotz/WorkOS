@@ -367,8 +367,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).receipt;
       };
+      const beforeRegistration=async(type='Project',id=roots.project.id,identity=ids.manager)=>{
+        const view=ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity}));
+        return view.evidence.tmBilling.beforeRegistration;
+      };
       await decideWork(ids.manager);
+      assert.deepEqual(await beforeRegistration(),{withoutValuation:0,valuedWithoutRegistration:0});
       await decideWork(ids.second);
+      assert.deepEqual(await beforeRegistration(),{withoutValuation:3,valuedWithoutRegistration:0});
       const calc = ok(
         await request(base + '/valuations', {
           method: 'POST',
@@ -386,6 +392,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).valuation;
+      assert.deepEqual(await beforeRegistration(),{withoutValuation:2,valuedWithoutRegistration:1});
       const calc2 = ok(
         await request(base + '/valuations', {
           method: 'POST',
@@ -754,6 +761,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const route = '/api/v1/invoice-drafts',
         empty = ok(await request(b + '/register'));
       assert.equal(empty.items.length, 1);
+      assert.deepEqual(await beforeRegistration(),{withoutValuation:0,valuedWithoutRegistration:2});
       const itemId = empty.items[0].id,
         batchDefinition = {
           clientId: roots.contract.clientId,
@@ -787,6 +795,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(await closureCount('Engagement',roots.engagement.id),1);
       assert.equal(await closureCount('Project',roots.project.id),1);
       assert.equal(await closureCount('Project',sibling.id),0);
+      assert.deepEqual(await beforeRegistration('Project',sibling.id),{withoutValuation:0,valuedWithoutRegistration:0});
       assert.equal(availableReport.items.length, 1);
       assert.equal(availableReport.items[0].status, 'AVAILABLE');
       assert.equal(availableReport.items[0].itemId, itemId);
@@ -1033,6 +1042,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       );
       const limitedReport = ok(await request(reportPath, { identity: ids.denied }));
       assert.equal(await closureCount('Project',roots.project.id,ids.denied),0);
+      assert.equal(await beforeRegistration('Project',roots.project.id,ids.denied),null);
+      const valuationRead=['commercial.rate_candidates.view','commercial.cost_candidates.view','commercial.tm_valuation.view'];
+      await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',[ids.denied.id,valuationRead]);
+      assert.deepEqual(await beforeRegistration('Project',roots.project.id,ids.denied),{withoutValuation:0,valuedWithoutRegistration:0});
       assert.equal(limitedReport.items.length, 0);
       assert.equal(limitedReport.totals.length, 0);
       const eligibleOn = availableReport.items[0].eligibleOn;
@@ -1229,6 +1242,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(scopedBefore.items.length, 1);
       assert.equal(scopedBefore.items[0].itemId, itemId);
       assert.equal(await closureCount('Project',roots.project.id,ids.denied),1);
+      assert.deepEqual(await beforeRegistration('Project',roots.project.id,ids.denied),{withoutValuation:0,valuedWithoutRegistration:2});
+      await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[ids.denied.id,valuationRead]);
+      assert.equal(await beforeRegistration('Project',roots.project.id,ids.denied),null);
       ok(
         await request('/api/allocations', {
           method: 'POST',

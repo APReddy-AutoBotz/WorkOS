@@ -90,6 +90,8 @@ For fixed-fee installments, retainer periods, managed service units and managed 
 
 Time-and-materials closure counts follow the original work entry and its project. They cover only workers and invoice batches visible to the reviewer. A shared batch with an out-of-scope worker is excluded, including when it appears in an item's prior invoice history. A visible count of zero still requires a review of approved work awaiting registration.
 
+Reviewers with T&M valuation and billing access can see two earlier stages in the same inspection. The first counts approved, billable work entries in the governed valuation source list that have no valuation. The second counts valued entries with no approved-unbilled register item. Counts follow the worker and project scope of the review. Billing eligibility still requires its own decision.
+
 Finance can also see how many released purchase orders on the contract have a nonzero committed balance. The figure covers the whole contract even when inspecting one engagement or project. Confirmation moves an amount from committed to consumed.
 
 Closure inspection checks whether the engagement owner or project manager is active and their employment covers the service dates in effect on the inspection date. An approved extension can change this result when it takes effect.

@@ -1,5 +1,6 @@
 import { registerPeriodRoutes } from './period-versions.mjs';
 import { Router } from 'express';
+import {approvedTmWorkSources, tmValuationReadPermissions} from './approved-work.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
@@ -112,11 +113,7 @@ export const createGovernedTmRouter = (o) => {
   });
   const authorize = async (c, r, write = false, policy = false) => {
     const keys = [
-      'commercial.contracts.view',
-      'commercial.rate_candidates.view',
-      'commercial.cost_candidates.view',
-      'employees.view',
-      'commercial.tm_valuation.view',
+      ...tmValuationReadPermissions,
       ...(write ? ['commercial.tm_valuation.create'] : []),
       ...(policy ? ['commercial.contracts.manage'] : []),
     ].sort();
@@ -303,7 +300,13 @@ export const createGovernedTmRouter = (o) => {
         where = o.buildEmployeeScopeWhere(r, params, 'worker');
       const rows = (
         await c.query(
-          `select s.id "submissionId",d.id "decisionId",entry.id "entryId",entry.work_date::text "workDate",trim_scale(entry.hours)::text "hoursExact",entry.project_id "projectId",t.employee_id "workerId",worker.name "workerName",worker.status "workerStatus",b.id "bindingId",v.id "valuationId" from work_submission_evidence s join work_submission_decisions d on d.submission_id=s.id and d.status='Approved' join timesheets t on t.id=s.timesheet_id and t.status='Approved' and t.organization_id=s.organization_id and t.legal_entity_id=s.legal_entity_id join employees worker on worker.id=t.employee_id join timesheet_entries entry on entry.timesheet_id=t.id and entry.billable and entry.hours>0 join lateral(select x from jsonb_array_elements(s.entries)x where x->>'entryId'=entry.id::text and x->>'kind'='governed') retained on true join commercial_project_bindings b on b.id=retained.x->>'bindingId' and b.project_id=entry.project_id and b.engagement_id=$3 and b.organization_id=s.organization_id and b.legal_entity_id=s.legal_entity_id and b.model='time_and_materials' left join commercial_tm_valuations v on v.entry_id=entry.id and v.organization_id=s.organization_id and v.legal_entity_id=s.legal_entity_id where s.organization_id=$1 and s.legal_entity_id=$2 and ($4::date is null or entry.work_date<$4 or (entry.work_date=$4 and entry.id>$5::uuid)) and ${where} order by entry.work_date desc,entry.id limit $6`,
+          `select s.id "submissionId",d.id "decisionId",entry.id "entryId",entry.work_date::text "workDate",
+            trim_scale(entry.hours)::text "hoursExact",entry.project_id "projectId",t.employee_id "workerId",
+            worker.name "workerName",worker.status "workerStatus",b.id "bindingId",v.id "valuationId"
+            ${approvedTmWorkSources}
+            where s.organization_id=$1 and s.legal_entity_id=$2 and b.engagement_id=$3
+              and ($4::date is null or entry.work_date<$4 or (entry.work_date=$4 and entry.id>$5::uuid))
+              and ${where} order by entry.work_date desc,entry.id limit $6`,
           params,
         )
       ).rows;

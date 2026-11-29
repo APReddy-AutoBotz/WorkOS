@@ -1,5 +1,6 @@
 import {contractChargeSources} from '../invoice-drafts/contract-charge-sources.mjs';
 import {visibleTmInvoiceBatches} from '../invoice-drafts/tm-batch-scope.mjs';
+import {readTmPreRegistration} from '../commercial-tm/approved-work.mjs';
 
 const sources = [
   {source:'MILESTONE_ACCEPTANCE', model:'milestone', permission:'commercial.milestone_billing.view'},
@@ -53,5 +54,9 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
   `, args);
   const {MILESTONE_ACCEPTANCE: unconfirmedMilestoneItems, TM_SNAPSHOT: tmCount, ...unconfirmedContractItems} =
     Object.fromEntries(rows.map(row => [row.source, row.outstanding]));
-  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling:tmCount === undefined ? null : {visibleUnconfirmedItems:tmCount}};
+  const tmBilling = tmCount === undefined ? null : {
+    visibleUnconfirmedItems:tmCount,
+    beforeRegistration:await readTmPreRegistration(client, req, engagementIds, projectId, buildEmployeeScopeWhere),
+  };
+  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling};
 }

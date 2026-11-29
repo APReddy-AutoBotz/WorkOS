@@ -58,7 +58,8 @@ export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {openAssignments: number; draftSubmittedWorkLines: number; pendingTimesheetApprovals: number;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
-    tmBilling: {visibleUnconfirmedItems:number|null} | null; draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
+    tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
+    draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
 };
 export type LifecycleTransitionInput = {
@@ -169,6 +170,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const count = (value: unknown) => integer(value, 0, Number.MAX_SAFE_INTEGER);
   const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
   const tmBilling = evidence.tmBilling == null ? null : object(evidence.tmBilling);
+  const beforeRegistration = tmBilling?.beforeRegistration == null ? null : object(tmBilling.beforeRegistration);
   const unconfirmedContractItems = chargeCounts && Object.fromEntries(Object.keys(closureChargeLabels)
     .filter(source => Object.hasOwn(chargeCounts, source))
     .map(source => [source, chargeCounts[source] === null ? null : count(chargeCounts[source])]));
@@ -178,7 +180,11 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
       unconfirmedContractItems,
-      tmBilling:tmBilling && {visibleUnconfirmedItems:tmBilling.visibleUnconfirmedItems===null ? null : count(tmBilling.visibleUnconfirmedItems)},
+      tmBilling:tmBilling && {
+        visibleUnconfirmedItems:tmBilling.visibleUnconfirmedItems===null ? null : count(tmBilling.visibleUnconfirmedItems),
+        beforeRegistration:beforeRegistration && {withoutValuation:count(beforeRegistration.withoutValuation),
+          valuedWithoutRegistration:count(beforeRegistration.valuedWithoutRegistration)},
+      },
       ordersWithCommittedBalance: evidence.ordersWithCommittedBalance == null ? null : count(evidence.ordersWithCommittedBalance),
       ownerActive: evidence.ownerActive === null ? null : flag(evidence.ownerActive)},
     unavailableEvidence: rows(item.unavailableEvidence, text), message: text(item.message)};
