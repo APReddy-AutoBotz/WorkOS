@@ -179,6 +179,8 @@ WOS-APR-005 assignment and leave deadlines use the duration from the policy vers
 
 ## Current working evidence
 
+WOS-CLI-001 and WOS-CORE-005 cover regional ownership changes in the client master. Each applied edit or import row records the director IDs removed and inserted in the same transaction. Validation previews leave ownership unchanged, and an import replay returns the original batch. The change adds audit detail prospectively and requires no migration.
+
 WOS-CLI-001 and WOS-CORE-005 cover client status changes and their audit evidence. Client saves, deactivation and import validation count scoped projects by client ID or the original name on a legacy project. Interactive rejections retain the blocked audit entry. Import errors identify the affected row. The application change requires no migration and can be reverted independently.
 
 The project-client synchronization path records each material reference change under WOS-CORE-005 in the same transaction as the client save or CSV import. The PostgreSQL journey checks interactive renames, legacy linkage, import provenance, previews, repeated saves and legal-entity isolation. Existing history is preserved. Reverting the application stops new synchronization events and restores the previous timestamp behavior.

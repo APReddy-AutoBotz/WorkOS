@@ -300,7 +300,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     const inactiveCsv = [
       csvRows[0],
       [f.clientId,f.clientName,'Services','','','Inactive'].join(','),
-      ',Synthetic Independent Deactivation Batch,Services,,,Active',
+      ',Synthetic Independent Deactivation Batch,Services,,director-journey,Active',
     ].join('\n');
     const [dependencyPreview] = await Promise.all([clientResult(),clientChannel.locator('input[type=file]').setInputFiles({
       name:'synthetic-client-deactivation.csv',mimeType:'text/csv',buffer:Buffer.from(inactiveCsv),
@@ -315,6 +315,10 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(dependencyBatch.status,'Partial');
     assert.equal(dependencyBatch.validRows,1);
     assert.match(dependencyBatch.errors[0].message,/active projects/i);
+    const appliedOwner = await pool.query("select old_value,new_value from audit_logs where import_batch_id=$1 and action='Import Create Client'",[dependencyBatch.log.id]);
+    assert.equal(appliedOwner.rowCount,1);
+    assert.equal(appliedOwner.rows[0].old_value,null);
+    assert.deepEqual(appliedOwner.rows[0].new_value.country_director_ids,['director-journey']);
     assert.deepEqual(await readMatchedClients(),clients);
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.deepEqual(downloads, [], 'export is not part of this journey');

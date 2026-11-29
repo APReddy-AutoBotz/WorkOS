@@ -2495,6 +2495,17 @@ app.get('/api/clients', requireDatabase, requireAuth, requirePermission('clients
   `, params);
 });
 const clientDependencyMessage = 'Client has active projects. Complete or reassign projects before deactivation.';
+const replaceClientDirectors = async (client, clientId, directorIds) => {
+  const removed = await client.query(
+    'delete from client_country_director_map where client_id=$1 returning country_director_id', [clientId]);
+  const inserted = await client.query(`
+    insert into client_country_director_map(client_id,country_director_id)
+    select $1, director_id from unnest($2::text[]) as ids(director_id)
+    on conflict do nothing returning country_director_id
+  `, [clientId,directorIds]);
+  const sortedIds = result => result.rows.map(row => row.country_director_id).sort();
+  return {before:sortedIds(removed), after:sortedIds(inserted)};
+};
 const countOpenClientProjects = async (client, scope, id, name) => {
   const result = await client.query(`select count(*)::int as count from projects
     where organization_id=$1 and legal_entity_id=$2 and status <> 'Completed'
@@ -2527,15 +2538,15 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
     await client.query('begin');
     await lockCommercialLifecycle(client,req.organizationScope);
     if (parsed.data.id) await client.query('select pg_advisory_xact_lock(hashtext($1))', [`client:${parsed.data.id}`]);
-    const previousBase = parsed.data.id
+    const previous = parsed.data.id
       ? (await client.query('select * from clients where id = $1 and organization_id=$2 and legal_entity_id=$3 for update', [parsed.data.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0]
       : null;
-    if (parsed.data.id && !previousBase && (await client.query('select 1 from clients where id=$1', [parsed.data.id])).rowCount) {
+    if (parsed.data.id && !previous && (await client.query('select 1 from clients where id=$1', [parsed.data.id])).rowCount) {
       await client.query('rollback');
       res.status(404).json({ error: 'Client not found in the authorized organization and legal entity' });
       return;
     }
-    await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.id||null,previousBase?.name||parsed.data.name])).rows.map(row=>row.id));
+    await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.id||null,previous?.name||parsed.data.name])).rows.map(row=>row.id));
     if (parsed.data.account_owner_id) {
       const owner = (await client.query(`select id from employees where id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Active'`,
         [parsed.data.account_owner_id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
@@ -2545,15 +2556,15 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
         return;
       }
     }
-    const previousDirectorIds = previousBase
-      ? (await client.query('select country_director_id from client_country_director_map where client_id = $1 order by country_director_id', [previousBase.id])).rows.map(row => row.country_director_id)
-      : [];
-    const previous = previousBase ? { ...previousBase, country_director_ids: previousDirectorIds } : null;
     if (parsed.data.status === 'Inactive') {
       const name = previous?.name ?? parsed.data.name;
       const count = await countOpenClientProjects(client, req.organizationScope, parsed.data.id ?? null, name);
       if (count) {
-        await auditBlockedClientDeactivation(client, req, parsed.data.id ?? null, name, previous, count);
+        const previousDirectorIds = previous
+          ? (await client.query('select country_director_id from client_country_director_map where client_id=$1 order by country_director_id', [previous.id])).rows.map(row => row.country_director_id)
+          : [];
+        await auditBlockedClientDeactivation(client, req, parsed.data.id ?? null, name,
+          previous ? {...previous, country_director_ids:previousDirectorIds} : null, count);
         await client.query('commit');
         return res.status(409).json({error:clientDependencyMessage});
       }
@@ -2576,14 +2587,7 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
       res.status(404).json({ error: 'Client not found in the authorized organization and legal entity' });
       return;
     }
-    await client.query('delete from client_country_director_map where client_id = $1', [saved.id]);
-    for (const countryDirectorId of parsed.data.country_director_ids) {
-      await client.query(`
-        insert into client_country_director_map (client_id, country_director_id)
-        values ($1, $2)
-        on conflict do nothing
-      `, [saved.id, countryDirectorId]);
-    }
+    const directors = await replaceClientDirectors(client, saved.id, parsed.data.country_director_ids);
     await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,saved.id,previous?.name||saved.name])).rows.map(row=>row.id));
     await synchronizeProjectClients(client, req, saved, previous?.name || saved.name);
     await audit(client, req, {
@@ -2591,8 +2595,8 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
       action: previous ? 'Update Client' : 'Create Client',
       entityType: 'Client',
       entityId: saved.id,
-      oldValue: previous,
-      newValue: { ...saved, country_director_ids: parsed.data.country_director_ids },
+      oldValue: previous ? {...previous, country_director_ids: directors.before} : null,
+      newValue: { ...saved, country_director_ids: directors.after },
       details: `${previous ? 'Updated' : 'Created'} client ${saved.name}`,
     });
     await client.query('commit');
@@ -6509,14 +6513,7 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         errors.push({rowNumber, field: 'id', message: 'Client is not available in the authorized organization and legal entity.'});
         continue;
       }
-      await client.query('delete from client_country_director_map where client_id = $1', [savedClient.id]);
-      for (const directorId of countryDirectorIds) {
-        await client.query(`
-          insert into client_country_director_map (client_id, country_director_id)
-          values ($1, $2)
-          on conflict do nothing
-        `, [savedClient.id, directorId]);
-      }
+      const directors = await replaceClientDirectors(client, savedClient.id, countryDirectorIds);
       await synchronizeProjectClients(client, req, savedClient, previous?.name || savedClient.name, {
         source: 'Client Master CSV', importBatchId, sourceIdentifier: row.id ?? null,
       });
@@ -6525,8 +6522,8 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         action: previous ? 'Import Update Client' : 'Import Create Client',
         entityType: 'Client',
         entityId: savedClient.id,
-        oldValue: previous,
-        newValue: savedClient,
+        oldValue: previous ? {...previous, country_director_ids: directors.before} : null,
+        newValue: {...savedClient, country_director_ids: directors.after},
         details: `${previous ? 'Updated' : 'Created'} client ${savedClient.name} from ${parsed.data.fileName}`,
         source: 'Client Master CSV',
         importBatchId,
