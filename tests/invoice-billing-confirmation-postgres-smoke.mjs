@@ -1055,6 +1055,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).rows[0];
         assert.deepEqual(Buffer.from(result.artifact.payloadBase64, 'base64'), saved.payload);
         assert.equal(saved.hash, result.artifact.sha256);
+        const visibleOutstanding=async()=>ok(await request('/lifecycle/Project/'+roots.project.id+'/readiness')).evidence.tmBilling.visibleUnconfirmedItems;
+        const outstandingBefore=await visibleOutstanding();
+        assert.ok(outstandingBefore>0);
         const confirmationPath = csv + '/confirmations',
           inspection = ok(await request(csv + '/confirmation-sources/' + draft.batch.id)),
           confirmationSource = inspection.source;
@@ -1163,6 +1166,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           )
         ).rows[0];
         assert(confirmationAudit);
+        assert.equal(await visibleOutstanding(),outstandingBefore-1);
         assert(!JSON.stringify(confirmationAudit).includes(confirmationCmd.reference));
         assert(!JSON.stringify(confirmationAudit).includes(confirmationCmd.total));
         assert.equal(

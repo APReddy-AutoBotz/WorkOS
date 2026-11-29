@@ -64,6 +64,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     const futurePin = revision.versions.find(version => version.version === 2).id;
     const engagementInput = {code: 'SYN-LIFECYCLE-ENGAGEMENT', name: 'Synthetic lifecycle engagement', model: 'fixed_fee', ownerId, startsOn: '2020-01-01', endsOn: '2099-12-31', currency: 'GBP', budget: '10000.0001', contractId: contract.id, contractVersionId: pin, clientId, attributionId: null, reason: 'Synthetic lifecycle engagement setup'};
     const engagement = await command('/engagements', engagementInput);
+    const tmContract=await command('/contracts',{...terms,model:'time_and_materials',number:'SYN-CLOSURE-TM',clientId,reason:'Synthetic time-and-materials review'});
+    const tmEngagement=await command('/engagements',{...engagementInput,model:'time_and_materials',code:'SYN-CLOSURE-TM-E',
+      contractId:tmContract.id,contractVersionId:tmContract.versions[0].id});
     const futureEngagement = await command('/engagements', {...engagementInput, code: 'SYN-LIFECYCLE-FUTURE-PIN', name: 'Synthetic future-pinned engagement', startsOn: future, contractVersionId: futurePin});
     const beforeEvidence = await durableEvidence(pool);
     const proposedBefore = (await snapshot(pool, 'projects', 'where id=$1', [proposed.id]))[0].value;
@@ -197,6 +200,11 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await page.getByText('Contract purchase orders with a nonzero committed balance',{exact:true}).waitFor();
       assert(readiness.unavailableEvidence.length > 0);assert.equal(await page.getByRole('button', {name: /^(Close|Delete|Complete) /}).count(), 0);
       assert.equal(writes.length, beforeInspectionWrites, 'history and closure dependency inspection never mutate');
+      await button(`Inspect closure dependencies for ${tmEngagement.code}`).click();
+      const tmCount=page.getByText('Visible time-and-materials charges and credits awaiting billing confirmation',{exact:true});
+      await tmCount.waitFor();
+      await tmCount.locator('..').getByText('Billing review access required',{exact:true}).waitFor();
+      assert.equal(writes.length,beforeInspectionWrites);
       await reload();await button(`Put ${created.code} on hold`).waitFor();await button(`Put ${promoted.code} on hold`).waitFor();assert.equal(await page.evaluate(() => window.syntheticLifecycleExecuted), undefined);
 
       // Captured handlers cannot dispatch after a context boundary, even before

@@ -201,6 +201,8 @@ WOS-ENG-004 closure inspection includes the number of milestone register items a
 
 WOS-ENG-004 also covers registered fixed-fee installments, retainer periods, managed service units and managed service periods. The invoice correction journey compares source-specific closure counts with reconciliation as credits move through reservation, export and confirmation. Project inspections use the parent engagement. The remaining register source is time and materials, which requires worker and batch visibility checks. Terminal closure remains unavailable.
 
+The WOS-ENG-004 time-and-materials closure count uses the registered item's original valuation snapshot for project attribution and shares the invoice reconciliation check for visible batch members. The reconciliation journey compares the same engagement for a full-scope reviewer and a team lead, including separate projects and mixed-worker batches. Approval before registration, full balances and terminal closure still require independent evidence. Reverting this read-only view requires no migration.
+
 
 ## Own-work and role-security checkpoint — 2026-11-16
 

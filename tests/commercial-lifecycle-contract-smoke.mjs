@@ -110,9 +110,9 @@ const readinessClient={query:async(sql,values=[])=>{
   if(sql.includes("now() at time zone 'UTC'"))return {rows:[{today:'2026-10-20'}],rowCount:1};
   assert.fail(`Unexpected readiness SQL: ${sql}`);
 }};
-const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic');
+const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',()=>'false');
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
-assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},ownerActive:true});
+assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const evidenceQuery=readinessQueries.find(call=>call.sql.includes('"openAssignments"'));
