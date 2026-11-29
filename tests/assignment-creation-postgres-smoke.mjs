@@ -1,3 +1,4 @@
+import {countPendingAssignmentApprovals} from '../server/modules/commercial-drafting/closure-workforce.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
@@ -10,6 +11,9 @@ import { actualCapacityDefinition } from './support/actual-work-test.mjs';
 import { nativeCheckpoint } from '../shared/native-forecast.mjs';
 import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 import { sumHours } from '../shared/work-hours.mjs';
+const countPending=(pool,worker=true,project=true,projectIds=[f.projectId])=>countPendingAssignmentApprovals(pool,
+  {organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}},projectIds,
+  ()=>worker?'true':'false',()=>project?'true':'false');
 const base = '/api/v1/work-approvals/assignments';
 await withCommercialDatabase(async ({ pool, databaseUrl }) => withCommercialMigrationsThrough(126, async rootDir => {
   await runMigrations({ pool, rootDir, logger: { log() {} } });
@@ -34,6 +38,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => withCommercialMigr
     assert.equal((await pool.query("select count(*)::int n from assignment_approval_policies where definition?'creationRequired'")).rows[0].n, 0, 'No buyer creation option is installed or backfilled');
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
     let v = (await request(base + '/instances/' + proposal.body.instance.id)).body.instance;
+    assert.equal(await countPending(pool),1,'retained material proposal remains pending');
     assert.equal((await decideAssignment(request, ids.manager, v)).status, 201); v = (await request(base + '/instances/' + v.id)).body.instance; assert.equal((await decideAssignment(request, ids.second, v)).status, 201, 'Retained old material policy/source continues through original stages');
   });
 }));
@@ -53,6 +58,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     const race = await Promise.all([post(), post()]); assert.deepEqual(race.map(r => r.status).sort(), [200, 201]); assert.equal(race[0].body.instance.id, race[1].body.instance.id);
     const created = race.find(r => r.status === 201);
     let v = created.body.instance; assert.equal(v.operationKind, 'Creation'); assert.equal(v.before, null);
+    assert.equal(await countPending(pool),1,'new proposal counts before an allocation exists');
+    assert.equal(await countPending(pool,false),0);
+    assert.equal(await countPending(pool,true,false),0);
+    assert.equal(await countPending(pool,true,true,['different-project']),0);
     const absent = async () => { assert.equal((await pool.query('select count(*)::int n from project_allocations where id=$1', [v.assignmentId])).rows[0].n, 0); assert.equal((await pool.query('select count(*)::int n from assignment_versions where assignment_id=$1', [v.assignmentId])).rows[0].n, 0); };
     await absent(); assert.equal((await post()).status, 200);
     assert.equal((await request(base + '/creations', { method: 'POST', identity: ids.requester, body: { ...body, reason: 'Changed retry content' } })).status, 409);
@@ -82,13 +91,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     finally { await pool.query('drop trigger synthetic_creation_delivery on assignment_approval_deliveries;drop function synthetic_creation_delivery_failure()'); }
     let decision = await decideAssignment(request, ids.manager, v); assert.equal(decision.status, 201, JSON.stringify(decision.body)); await absent();
     v = (await request(base + '/creation-instances/' + v.id)).body.instance;
+    assert.equal(await countPending(pool),1,'intermediate approval still awaits the final reviewer');
     const finalKey = randomUUID(), finalRace = await Promise.all([decideAssignment(request, ids.second, v, 'Approved', {}, finalKey), decideAssignment(request, ids.second, v, 'Approved', {}, finalKey)]);
     assert.deepEqual(finalRace.map(r => r.status).sort(), [200, 201]); assert.deepEqual(finalRace[0].body.receipt, finalRace[1].body.receipt); decision = finalRace[0];
+    assert.equal(await countPending(pool),0,'final approval removes the proposal');
     const source = (await pool.query('select * from project_allocations where id=$1', [v.assignmentId])).rows[0]; assert(source); assert.equal(String(source.percentage), '20');
     const versions = (await pool.query('select * from assignment_versions where assignment_id=$1', [v.assignmentId])).rows; assert.equal(versions.length, 1); assert.equal(versions[0].sequence, 1); assert.equal(versions[0].change_kind, 'Created');
     assert.equal((await request(base + '/instances')).body.instances.length, 0, 'creation requests do not contaminate old material-only list DTOs');
     const rejected = await create(), rejectedSource = JSON.stringify(rejected.proposed);
     assert.equal((await decideAssignment(request, ids.manager, rejected, 'Rejected')).status, 201); await noSource(rejected.assignmentId); assert.equal((await get(rejected.id)).state.status, 'Rejected'); assert.equal(JSON.stringify((await get(rejected.id)).proposed), rejectedSource);
+    assert.equal(await countPending(pool),0,'rejected proposals are terminal');
     const missing = await create(); await pool.query("update users set status='Inactive'where id=$1", [ids.reader.id]); const beforeMissing = await ledger();
     try { assert.equal((await decideAssignment(request, ids.manager, missing, 'Rejected')).status, 409); assert.deepEqual(await ledger(), beforeMissing); }
     finally { await pool.query("update users set status='Active'where id=$1", [ids.reader.id]); }

@@ -56,7 +56,7 @@ export type LifecycleWorkspace = {
 export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: string; events: LifecycleEvent[]; limit: 200};
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
-  evidence: {openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null;
+  evidence: {openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
@@ -177,7 +177,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
     .map(source => [source, chargeCounts[source] === null ? null : count(chargeCounts[source])]));
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), available: false,
     checkedOn: date(item.checkedOn), evidence: {openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
-      pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
+      pendingAssignmentApprovals: visibleCount(evidence.pendingAssignmentApprovals ?? null), pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
       unconfirmedContractItems,
