@@ -88,6 +88,8 @@ Closure inspection also shows milestone charges and credits awaiting billing con
 
 For fixed-fee installments, retainer periods, managed service units and managed service periods, closure inspection shows separate counts for the billing sources used by the engagement model. An exported charge or credit stays outstanding until its own invoice is confirmed. Each count requires the same access as its reconciliation report.
 
+Time-and-materials closure counts follow the original work entry and its project. They cover only workers and invoice batches visible to the reviewer. A shared batch with an out-of-scope worker is excluded, including when it appears in an item's prior invoice history. A visible count of zero still requires a review of approved work awaiting registration.
+
 Finance can also see how many released purchase orders on the contract have a nonzero committed balance. The figure covers the whole contract even when inspecting one engagement or project. Confirmation moves an amount from committed to consumed.
 
 Closure inspection checks whether the engagement owner or project manager is active and their employment covers the service dates in effect on the inspection date. An approved extension can change this result when it takes effect.

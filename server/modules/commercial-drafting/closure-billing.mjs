@@ -1,9 +1,17 @@
 import {contractChargeSources} from '../invoice-drafts/contract-charge-sources.mjs';
+import {visibleTmInvoiceBatches} from '../invoice-drafts/tm-batch-scope.mjs';
 
-const sources = [{source:'MILESTONE_ACCEPTANCE', model:'milestone', permission:'commercial.milestone_billing.view'}, ...contractChargeSources];
+const sources = [
+  {source:'MILESTONE_ACCEPTANCE', model:'milestone', permission:'commercial.milestone_billing.view'},
+  {source:'TM_SNAPSHOT', model:'time_and_materials', permission:'commercial.tm_billing.view'},
+  ...contractChargeSources,
+];
 
-export async function readClosureBillingCounts(client, req, engagementIds) {
+export async function readClosureBillingCounts(client, req, engagementIds, projectId, buildEmployeeScopeWhere) {
   const {organizationId, legalEntityId} = req.organizationScope;
+  const args = [organizationId, legalEntityId, engagementIds, req.user.sub, req.user.activeRole, JSON.stringify(sources), projectId];
+  const workerVisible = buildEmployeeScopeWhere(req, args, 'worker');
+  const batchVisible = buildEmployeeScopeWhere(req, args, 'batch_worker');
   const {rows} = await client.query(`
     select kind.source, case when invoice_csv_actor_valid($1,$2,$4::uuid,$5,'view')
       and invoice_notice_actor_has($1,$2,$4::uuid,$5,kind.permission) then (
@@ -15,6 +23,16 @@ export async function readClosureBillingCounts(client, req, engagementIds) {
         and original.engagement_id=ev.engagement_id and original.source_type=kind.source
       where ev.organization_id=$1 and ev.legal_entity_id=$2 and ev.engagement_id=any($3::text[])
         and ev.source_type in (kind.source,'FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT')
+        and (kind.source<>'TM_SNAPSHOT' or exists (
+          select 1 from commercial_tm_valuations v
+          join work_submission_evidence sub on sub.id=v.submission_id
+          join timesheets sheet on sheet.id=sub.timesheet_id
+          join employees worker on worker.id=sheet.employee_id
+          where v.id=original.snapshot_id and v.organization_id=original.organization_id
+            and v.legal_entity_id=original.legal_entity_id and v.engagement_id=original.engagement_id
+            and ($7::text is null or v.source_evidence->>'projectId'=$7)
+            and (${workerVisible}) and ${visibleTmInvoiceBatches(batchVisible)}
+        ))
         and not exists (
           select 1 from invoice_draft_occupancies occ
           join invoice_draft_lines line on line.id=occ.line_id and line.batch_id=occ.batch_id
@@ -32,8 +50,8 @@ export async function readClosureBillingCounts(client, req, engagementIds) {
       select 1 from commercial_engagements e where e.organization_id=$1 and e.legal_entity_id=$2
         and e.id=any($3::text[]) and e.model=kind.model
     )
-  `, [organizationId, legalEntityId, engagementIds, req.user.sub, req.user.activeRole, JSON.stringify(sources)]);
-  const {MILESTONE_ACCEPTANCE: unconfirmedMilestoneItems, ...unconfirmedContractItems} =
+  `, args);
+  const {MILESTONE_ACCEPTANCE: unconfirmedMilestoneItems, TM_SNAPSHOT: tmCount, ...unconfirmedContractItems} =
     Object.fromEntries(rows.map(row => [row.source, row.outstanding]));
-  return {unconfirmedMilestoneItems, unconfirmedContractItems};
+  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling:tmCount === undefined ? null : {visibleUnconfirmedItems:tmCount}};
 }

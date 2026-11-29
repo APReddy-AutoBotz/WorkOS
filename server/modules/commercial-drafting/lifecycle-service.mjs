@@ -185,12 +185,12 @@ export const getLifecycleWorkspace=async(client,req)=>{
   const byId=new Map(events.map(x=>[`${x.entity_type}:${x.entity_id}`,lifecycleDto(x)]));
   for(const [type,rows] of [['Contract',contracts],['Engagement',engagements],['Project',projects]])for(const row of rows)row.lifecycle=byId.get(`${type}:${row.id}`)||null;
   return {asOf:await today(client),contracts,engagements,projects,choices:{legacyProjects,owners},limits:{pageSize:COMMERCIAL_PAGE_SIZE,truncated},
-    closure:{available:false,unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption','milestone settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
+    closure:{available:false,unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption','milestone settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
 };
 
 // Informative only, never a close decision. Actual existing evidence is counted;
 // planned billing/settlement domains remain explicitly unavailable, not zero.
-export const getClosureReadiness=async(client,req,type,id)=>{
+export const getClosureReadiness=async(client,req,type,id,buildEmployeeScopeWhere)=>{
   const entity=await scopedEntity(client,req,type,id,{lock:false});
   const checkedOn=await today(client);
   const root=type==='Contract'?entity:await applyAmendedSnapshot(client,req,type,id,entity,checkedOn);
@@ -226,8 +226,8 @@ export const getClosureReadiness=async(client,req,type,id)=>{
     [...scope(req),projectIds,engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
-  const billing = await readClosureBillingCounts(client,req,engagementIds);
+  const billing = await readClosureBillingCounts(client,req,engagementIds,type==='Project'?id:null,buildEmployeeScopeWhere);
   return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...result,...billing,ownerActive},
-    unavailableEvidence:['approved-unbilled register','commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
+    unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };

@@ -319,6 +319,10 @@ export const CommercialLifecycleWorkspace = () => {
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
+          {inspection.readiness.evidence.tmBilling && <dl className="rounded-lg bg-slate-50 p-3">
+            <dt className="font-semibold">Visible time-and-materials charges and credits awaiting billing confirmation</dt>
+            <dd>{inspection.readiness.evidence.tmBilling.visibleUnconfirmedItems ?? 'Billing review access required'}</dd>
+          </dl>}
           {inspection.readiness.evidence.unconfirmedContractItems == null
             ? <p>Contract charge confirmation counts unavailable.</p>
             : Object.keys(inspection.readiness.evidence.unconfirmedContractItems).length > 0 &&
@@ -327,7 +331,7 @@ export const CommercialLifecycleWorkspace = () => {
                   <div key={source} className="rounded-lg bg-slate-50 p-3"><dt>{closureChargeLabels[source as keyof typeof closureChargeLabels]}</dt><dd>{count ?? 'Billing review access required'}</dd></div>)}</dl>
               </div>}
           <p className="font-semibold">Missing evidence is unknown, never zero: {inspection.readiness.unavailableEvidence.join('; ')}.</p>
-          <p>Zero returned counts do not establish permission to close. Approved-unbilled work, commercial balances, PO consumption and milestone settlement are not established here.</p>
+          <p>Closure also requires review of approved work awaiting registration, commercial balances, purchase order consumption and milestone settlement.</p>
         </div>}
       </section>}
       <section className={panelClass} aria-label="Contract live lifecycle"><h3 className="mb-4 text-lg font-bold">Contracts / SOWs</h3>
