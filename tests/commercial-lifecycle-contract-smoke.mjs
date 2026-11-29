@@ -99,7 +99,7 @@ assert.match(emptyWorkspace.closure.message,/unknown, never assumed zero/);
 assert.equal(emptyWorkspace.closure.unbilledAmount,undefined);
 assert.equal(emptyWorkspace.limits.pageSize,200);
 
-const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:4,unconfirmedMilestoneItems:2,draftPurchaseOrders:5,ordersWithCommittedBalance:1};
+const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:4,unconfirmedMilestoneItems:2,draftPurchaseOrders:5,ordersWithCommittedBalance:1};
 const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
@@ -113,7 +113,7 @@ const readinessClient={query:async(sql,values=[])=>{
   if(sql.includes("now() at time zone 'UTC'"))return {rows:[{today:'2026-10-20'}],rowCount:1};
   assert.fail(`Unexpected readiness SQL: ${sql}`);
 }};
-const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',()=>'false',()=>'true',async()=>['approvals.view','timesheets.submit']);
+const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',{buildEmployeeScopeWhere:()=>'false',buildApprovalScopeWhere:()=>'true',getEffectivePermissionsForUser:async()=>['approvals.view','timesheets.submit']});
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
 assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);

@@ -190,7 +190,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await button(`Inspect closure dependencies for ${promoted.code}`).click();const readinessResponse = await readinessPromise;assert.equal(readinessResponse.status(), 200);const readiness = await readinessResponse.json();
       assert.equal(readiness.available, false);assert.equal(readiness.evidence.openAssignments, 0);assert.equal(readiness.evidence.draftSubmittedWorkLines, 0);assert.equal(readiness.evidence.ownerActive, true);
       await page.getByRole('region', {name: 'Closure dependency inspection', exact: true}).getByText('Missing evidence is unknown, never zero:', {exact: false}).waitFor();
-      for(const label of ['Visible open assignments','Visible draft / submitted work lines','Visible pending timesheet approvals']) {
+      for(const label of ['Visible pending assignment approvals','Visible open assignments','Visible draft / submitted work lines','Visible pending timesheet approvals']) {
         await page.getByText(label,{exact:true}).waitFor();
       }
       assert.equal(readiness.evidence.unacceptedMilestones,null);

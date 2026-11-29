@@ -1,10 +1,10 @@
 import {allocationReadScope} from '../work-capture/allocation-read-scope.mjs';
 import {timesheetReadScope} from '../work-capture/timesheet-read-scope.mjs';
 
-export async function readClosureWorkforce(client, req, projectIds, buildApprovalScopeWhere, getEffectivePermissionsForUser) {
+export async function readClosureWorkforce(client, req, projectIds, {buildApprovalScopeWhere, getEffectivePermissionsForUser, buildEmployeeScopeWhere, buildProjectScopeWhere}) {
   const {organizationId, legalEntityId} = req.organizationScope;
   const permissions = await getEffectivePermissionsForUser(client, req.user.sub, req.user.activeRole);
-  const evidence = {openAssignments:null, draftSubmittedWorkLines:null, pendingTimesheetApprovals:null};
+  const evidence = {openAssignments:null, draftSubmittedWorkLines:null, pendingTimesheetApprovals:null, pendingAssignmentApprovals:null};
   if (permissions.includes('timesheets.submit')) {
     const assignments = allocationReadScope(req);
     evidence.openAssignments = (await client.query(`select count(*)::int as total
@@ -27,5 +27,26 @@ export async function readClosureWorkforce(client, req, projectIds, buildApprova
         and t.organization_id=$1 and t.legal_entity_id=$2 and (${visible})
         and exists(select 1 from timesheet_entries te where te.timesheet_id=t.id and te.project_id=any($3::text[]))`, params)).rows[0].total;
   }
+  if (['employees.view','projects.view','allocations.view'].every(key => permissions.includes(key))) {
+    evidence.pendingAssignmentApprovals = await countPendingAssignmentApprovals(client,req,projectIds,buildEmployeeScopeWhere,buildProjectScopeWhere);
+  }
   return evidence;
+}
+
+export async function countPendingAssignmentApprovals(client,req,projectIds,buildEmployeeScopeWhere,buildProjectScopeWhere) {
+  const {organizationId, legalEntityId} = req.organizationScope;
+  const params = [organizationId, legalEntityId, projectIds];
+  const worker = buildEmployeeScopeWhere(req, params, 'e');
+  const project = buildProjectScopeWhere(req, params, 'p');
+  return (await client.query(`select count(*)::int as total
+    from assignment_approval_instances i
+    join employees e on e.id=i.employee_id and e.organization_id=i.organization_id and e.legal_entity_id=i.legal_entity_id
+    join projects p on p.id=i.project_id and p.organization_id=i.organization_id and p.legal_entity_id=i.legal_entity_id
+    join assignment_approval_policies policy on policy.id=i.policy_id
+    left join project_allocations a on a.id=i.assignment_id
+    where i.organization_id=$1 and i.legal_entity_id=$2 and i.project_id=any($3::text[]) and (${worker}) and (${project})
+      and ((i.operation_kind='Creation' and a.id is null) or
+           (a.employee_id=e.id and a.project_id=p.id and a.organization_id=i.organization_id and a.legal_entity_id=i.legal_entity_id))
+      and not exists (select 1 from assignment_approval_transitions t where t.instance_id=i.id
+        and (t.decision='Rejected' or t.stage+1=jsonb_array_length(policy.definition->'stages')))`, params)).rows[0].total;
 }

@@ -312,6 +312,7 @@ export const CommercialLifecycleWorkspace = () => {
         {inspection.readiness && <div className="mt-3 space-y-2 text-sm"><p>Checked: {inspection.readiness.checkedOn} UTC. {inspection.readiness.message}</p>
           <dl className="grid gap-2 sm:grid-cols-2">{([
             ['Visible open assignments', inspection.readiness.evidence.openAssignments ?? 'Source access required'], ['Visible draft / submitted work lines', inspection.readiness.evidence.draftSubmittedWorkLines ?? 'Source access required'],
+            ['Visible pending assignment approvals', inspection.readiness.evidence.pendingAssignmentApprovals ?? 'Assignment review access required'],
             ['Visible pending timesheet approvals', inspection.readiness.evidence.pendingTimesheetApprovals ?? 'Source access required'],
             [inspection.type === 'Project' ? 'Unaccepted milestones in the engagement' : 'Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones ?? 'Milestone review access required'],
             [inspection.type === 'Project' ? 'Milestone charges and credits awaiting billing confirmation in the engagement' : 'Milestone charges and credits awaiting billing confirmation', inspection.readiness.evidence.unconfirmedMilestoneItems ?? 'Billing confirmation count unavailable'],
