@@ -105,19 +105,22 @@ const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
   if(sql.includes('jsonb_to_recordset'))return {rows:[{source:'MILESTONE_ACCEPTANCE',outstanding:2},{source:'RETAINER_PERIOD',outstanding:1}]};
   if(sql.includes('from commercial_project_bindings where') && sql.includes('project_id=$3'))return {rows:[{...root,project_id:'project-synthetic',engagement_id:root.id,manager_id:root.owner_id}],rowCount:1};
-  if(sql.includes('"openAssignments"'))return {rows:[evidenceCounts],rowCount:1};
+  if(sql.includes('from project_allocations'))return {rows:[{total:2}]};
+  if(sql.includes('from timesheets t join employees'))return {rows:[{total:3}]};
+  if(sql.includes('from approval_records ar'))return {rows:[{total:1}]};
+  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,ordersWithCommittedBalance:1,unconfirmedMilestoneItems:2}]};
   if(sql.includes('from employees'))return {rows:[{}],rowCount:1};
   if(sql.includes("now() at time zone 'UTC'"))return {rows:[{today:'2026-10-20'}],rowCount:1};
   assert.fail(`Unexpected readiness SQL: ${sql}`);
 }};
-const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',()=>'false');
+const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',()=>'false',()=>'true',async()=>['approvals.view','timesheets.submit']);
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
 assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
-const evidenceQuery=readinessQueries.find(call=>call.sql.includes('"openAssignments"'));
-assert.deepEqual(evidenceQuery.values,[scope.organizationId,scope.legalEntityId,['project-synthetic'],[root.id],null,req.user.sub,req.user.activeRole]);
-assert.match(evidenceQuery.sql,/count\(distinct a\.id\)/,'one pending approval is not double counted across work lines');
+const approvalCountQuery=readinessQueries.find(call=>call.sql.includes('from approval_records ar'));
+assert.deepEqual(approvalCountQuery.values,[scope.organizationId,scope.legalEntityId,['project-synthetic']]);
+assert.match(approvalCountQuery.sql,/exists\(select 1 from timesheet_entries/,'multiple project lines can match one approval only once');
 
 const guardQueries=[];
 let bound=false;

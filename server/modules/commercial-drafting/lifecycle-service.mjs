@@ -1,3 +1,4 @@
+import {readClosureWorkforce} from './closure-workforce.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
 import {randomUUID} from 'node:crypto';
@@ -190,7 +191,7 @@ export const getLifecycleWorkspace=async(client,req)=>{
 
 // Informative only, never a close decision. Actual existing evidence is counted;
 // planned billing/settlement domains remain explicitly unavailable, not zero.
-export const getClosureReadiness=async(client,req,type,id,buildEmployeeScopeWhere)=>{
+export const getClosureReadiness=async(client,req,type,id,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser)=>{
   const entity=await scopedEntity(client,req,type,id,{lock:false});
   const checkedOn=await today(client);
   const root=type==='Contract'?entity:await applyAmendedSnapshot(client,req,type,id,entity,checkedOn);
@@ -198,13 +199,11 @@ export const getClosureReadiness=async(client,req,type,id,buildEmployeeScopeWher
   if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
   else engagementIds=[type==='Engagement'?id:root.engagement_id];
   projectIds=type==='Project'?[id]:(await client.query(`select project_id from commercial_project_bindings where ${where} and engagement_id=any($3::text[])`,[...scope(req),engagementIds])).rows.map(x=>x.project_id);
+  const workforce=await readClosureWorkforce(client,req,projectIds,buildApprovalScopeWhere,getEffectivePermissionsForUser);
   const result=(await client.query(`select
-    (select count(*)::int from project_allocations where organization_id=$1 and legal_entity_id=$2 and project_id=any($3::text[]) and status<>'Completed') "openAssignments",
-    (select count(*)::int from timesheet_entries e join timesheets t on t.id=e.timesheet_id where t.organization_id=$1 and t.legal_entity_id=$2 and e.project_id=any($3::text[]) and t.status in('Draft','Submitted')) "draftSubmittedWorkLines",
-    (select count(distinct a.id)::int from approval_records a join timesheets t on a.entity_type='Timesheet' and a.entity_id=t.id::text join timesheet_entries e on e.timesheet_id=t.id where t.organization_id=$1 and t.legal_entity_id=$2 and e.project_id=any($3::text[]) and a.status='Pending') "pendingTimesheetApprovals",
-    case when milestone_billing_actor_valid($1,$2,$6::uuid,$7,'viewer') then (
+    case when milestone_billing_actor_valid($1,$2,$5::uuid,$6,'viewer') then (
       select count(*)::int from commercial_milestones m
-      where m.organization_id=$1 and m.legal_entity_id=$2 and m.engagement_id=any($4::text[])
+      where m.organization_id=$1 and m.legal_entity_id=$2 and m.engagement_id=any($3::text[])
         and not exists (
           select 1 from milestone_billing_instances i
           join billing_eligibility_events ev on ev.milestone_instance_id=i.id
@@ -214,20 +213,20 @@ export const getClosureReadiness=async(client,req,type,id,buildEmployeeScopeWher
             and i.organization_id=m.organization_id and i.legal_entity_id=m.legal_entity_id
         )
     ) end "unacceptedMilestones",
-    case when invoice_notice_actor_has($1,$2,$6::uuid,$7,'commercial.contracts.manage')
-          and invoice_notice_actor_has($1,$2,$6::uuid,$7,'commercial.purchase_orders.release') then (
+    case when invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.contracts.manage')
+          and invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.purchase_orders.release') then (
       select count(*)::int from commercial_purchase_orders po
       join commercial_purchase_order_releases rel on rel.purchase_order_id=po.id
       cross join lateral commercial_po_balance(po.id) balance
-      where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$5
+      where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4
         and balance.committed<>0
     ) end "ordersWithCommittedBalance",
-    (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$5 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
-    [...scope(req),projectIds,engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
+    (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
+    [...scope(req),engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
   const billing = await readClosureBillingCounts(client,req,engagementIds,type==='Project'?id:null,buildEmployeeScopeWhere);
-  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...result,...billing,ownerActive},
+  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...result,...billing,ownerActive},
     unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };

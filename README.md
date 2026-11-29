@@ -82,6 +82,8 @@ Milestone billing requests show the selected due date, amount and contract versi
 
 Finance can inspect a T&M snapshot’s billable amount, approved work entry, adopted billing rate and contract version before requesting billing review. Reviewers see the same retained evidence.
 
+Closure review counts assignments and unfinished work within the viewer’s allocation and timesheet list scopes. Pending approvals follow the approval inbox scope. Each count requires access to its source. A viewer with restricted access can see zero while other workers still have open items (WOS-ENG-004, WOS-IAM-005).
+
 Milestone acceptance reviews can be cancelled at the stage a manager inspected. Finance can recover the cancellation receipt after a lost response. In closure inspection, milestone reviewers can see how many milestones still await final acceptance. For a project, this count covers the parent engagement. Final approval removes the milestone from the count even while billing is outstanding.
 
 Closure inspection also shows milestone charges and credits awaiting billing confirmation to users who can view milestone invoice reconciliation. Each registered item counts separately until its current invoice has a confirmation matching the exported artifact. Project inspections show this count for the parent engagement.
