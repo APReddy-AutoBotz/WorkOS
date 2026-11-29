@@ -84,6 +84,7 @@ import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator
 import {createIdentityReadRouter} from './modules/identity-access/read-router.mjs';
 import {effectiveReleases, moduleReleased} from './modules/module-releases.mjs';
 import {recordAuditEvent} from './modules/audit/audit-record.mjs';
+import {synchronizeProjectClients} from './modules/clients/synchronize-project-clients.mjs';
 import {createAuditHistoryRouter} from './modules/audit/audit-history-router.mjs';
 import {createOrganizationAuditRouter} from './modules/audit/organization-audit-router.mjs';
 import {redactIntegrationHistoryRows} from './modules/audit/scoped-history-view.mjs';
@@ -2588,10 +2589,7 @@ app.post('/api/clients', requireDatabase, requireAuth, requirePermission('client
     }
     const directors = await replaceClientDirectors(client, saved.id, parsed.data.country_director_ids);
     await assertLegacyProjectMutationAllowed(client,req.organizationScope,(await client.query('select id from projects where organization_id=$1 and legal_entity_id=$2 and (client_id=$3 or (client_id is null and client=$4))',[req.organizationScope.organizationId,req.organizationScope.legalEntityId,saved.id,previous?.name||saved.name])).rows.map(row=>row.id));
-    await client.query(
-      'update projects set client_id = $1, client = $2, updated_at = now() where organization_id=$4 and legal_entity_id=$5 and (client_id = $1 or (client_id is null and client = $3))',
-      [saved.id, saved.name, previous?.name || saved.name, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
-    );
+    await synchronizeProjectClients(client, req, saved, previous?.name || saved.name);
     await audit(client, req, {
       module: 'Clients',
       action: previous ? 'Update Client' : 'Create Client',
@@ -6516,10 +6514,9 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
         continue;
       }
       const directors = await replaceClientDirectors(client, savedClient.id, countryDirectorIds);
-      await client.query(
-        'update projects set client_id = $1, client = $2, updated_at = now() where organization_id = $4 and legal_entity_id = $5 and (client_id = $1 or (client_id is null and client = $3))',
-        [savedClient.id, savedClient.name, previous?.name || savedClient.name, req.organizationScope.organizationId, req.organizationScope.legalEntityId],
-      );
+      await synchronizeProjectClients(client, req, savedClient, previous?.name || savedClient.name, {
+        source: 'Client Master CSV', importBatchId, sourceIdentifier: row.id ?? null,
+      });
       await audit(client, req, {
         module: 'Import',
         action: previous ? 'Import Update Client' : 'Import Create Client',

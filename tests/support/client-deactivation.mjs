@@ -34,4 +34,35 @@ export async function verifyClientDeactivation({pool,baseUrl,token,applyClients,
            ('dep-other-org','DEP-OTHER-ORG','Other organization dependency',$1,'Manager','2026-01-01','2026-12-31','Active','org-scope-beta','legal-scope-beta')`,[name]);
   assert.equal((await save()).status,200);
   assert.equal((await pool.query('select status from clients where id=$1',[id])).rows[0].status,'Inactive');
+  const projectEvents = async () => (await pool.query(`select old_value,new_value,source,import_batch_id,source_identifier
+    from audit_logs where entity_id='dep-project' and action='Update Project Client' order by created_at`)).rows;
+  const reference = client => ({client_id:id,client});
+  const renamed = name+' renamed';
+  assert.deepEqual(await projectEvents(), [{
+    old_value:reference('Historical display name'),new_value:reference(renamed),source:'Web',
+    import_batch_id:null,source_identifier:null,
+  }]);
+  const updatedAt = async () => (await pool.query("select updated_at::text as stamp from projects where id='dep-project'")).rows[0].stamp;
+  const beforeRepeat = await updatedAt();
+  assert.equal((await save()).status,200);
+  assert.equal(await updatedAt(),beforeRepeat);
+  assert.equal((await projectEvents()).length,1);
+  await pool.query("update projects set client_id=null where id='dep-project'");
+  const imported = name+' imported';
+  const batch = {fileName:'project-client-history.csv',rows:[{id,name:imported,status:'Active'}],schemaVersion:'client-master/1'};
+  const preview = await applyClientsV1({...batch,dryRun:true},'project-client-history-preview');
+  assert.equal(preview.status,200);
+  assert.equal((await preview.json()).validRows,1);
+  assert.equal((await projectEvents()).length,1);
+  const applied = await applyClientsV1(batch,'project-client-history-apply');
+  assert.equal(applied.status,200);
+  assert.equal((await applied.json()).validRows,1);
+  const events = await projectEvents();
+  assert.equal(events.length,2);
+  assert.deepEqual(events[1].old_value,{client_id:null,client:renamed});
+  assert.deepEqual(events[1].new_value,reference(imported));
+  assert.equal(events[1].source,'Client Master CSV');
+  assert.equal(events[1].source_identifier,id);
+  assert.ok(events[1].import_batch_id);
+  assert.equal((await pool.query("select count(*)::int as n from audit_logs where entity_id in ('dep-other-entity','dep-other-org') and action='Update Project Client'")).rows[0].n,0);
 }

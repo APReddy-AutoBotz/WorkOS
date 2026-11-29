@@ -183,6 +183,8 @@ WOS-CLI-001 and WOS-CORE-005 cover regional ownership changes in the client mast
 
 WOS-CLI-001 and WOS-CORE-005 cover client status changes and their audit evidence. Client saves, deactivation and import validation count scoped projects by client ID or the original name on a legacy project. Interactive rejections retain the blocked audit entry. Import errors identify the affected row. The application change requires no migration and can be reverted independently.
 
+The project-client synchronization path records each material reference change under WOS-CORE-005 in the same transaction as the client save or CSV import. The PostgreSQL journey checks interactive renames, legacy linkage, import provenance, previews, repeated saves and legal-entity isolation. Existing history is preserved. Reverting the application stops new synchronization events and restores the previous timestamp behavior.
+
 WOS-INT-002/005 and WOS-CORE-005 bind the Teams action-link receipt to its recorded channel attempt. The sender, integration history and audit distinguish provider acceptance, failure and simulated delivery. The additive response field requires no migration. Reverting the application restores the earlier receipt display.
 
 WOS-NFR-PERF-005 and WOS-RPT-005 cover paginated Data Quality findings. Each report request calculates the visible page and full scoped totals from one database snapshot. The dashboard reads summary figures, the command center reads up to four example findings, and the audited CSV includes all findings. Reverting the application restores the prior read path without a migration.

@@ -172,6 +172,8 @@ Run `npm run --silent ops:commercial-risk-health` for pending, due and retrying 
 
 If Client Master flags multiple matches for a CSV row, check that its ID and name refer to the same client. Preview the corrected file before applying it. Other valid rows can still be applied.
 
+When a client rename or a match by legacy name changes a project's client reference, the project's audit history records the previous and current client ID and display name. CSV changes carry the import batch ID. Saving an unchanged reference preserves the project's last-update time.
+
 When you rename a client, projects linked to its ID receive the new name. Older projects with only the previous name gain the client ID. Projects linked to another client keep their existing ID and label.
 
 Finance users can browse older billing and confidential worker-cost candidates in pages of 100 for the selected source. Each page checks current access.
