@@ -320,6 +320,10 @@ export const CommercialLifecycleWorkspace = () => {
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
           {inspection.readiness.evidence.tmBilling && <dl className="rounded-lg bg-slate-50 p-3">
+            <dt className="font-semibold">Visible approved T&amp;M work entries without a valuation</dt>
+            <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 'Valuation and billing review access required'}</dd>
+            <dt className="mt-2 font-semibold">Visible valued T&amp;M work entries without billing registration</dt>
+            <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 'Valuation and billing review access required'}</dd>
             <dt className="font-semibold">Visible time-and-materials charges and credits awaiting billing confirmation</dt>
             <dd>{inspection.readiness.evidence.tmBilling.visibleUnconfirmedItems ?? 'Billing review access required'}</dd>
           </dl>}

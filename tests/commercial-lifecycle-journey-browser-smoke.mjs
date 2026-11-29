@@ -203,6 +203,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await button(`Inspect closure dependencies for ${tmEngagement.code}`).click();
       const tmCount=page.getByText('Visible time-and-materials charges and credits awaiting billing confirmation',{exact:true});
       await tmCount.waitFor();
+      await page.getByText('Visible approved T&M work entries without a valuation',{exact:true}).waitFor();
+      await page.getByText('Visible valued T&M work entries without billing registration',{exact:true}).waitFor();
+      assert.equal(await tmCount.locator('..').getByText('Valuation and billing review access required',{exact:true}).count(),2);
       await tmCount.locator('..').getByText('Billing review access required',{exact:true}).waitFor();
       assert.equal(writes.length,beforeInspectionWrites);
       await reload();await button(`Put ${created.code} on hold`).waitFor();await button(`Put ${promoted.code} on hold`).waitFor();assert.equal(await page.evaluate(() => window.syntheticLifecycleExecuted), undefined);

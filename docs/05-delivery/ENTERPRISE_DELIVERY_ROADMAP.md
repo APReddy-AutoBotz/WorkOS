@@ -203,6 +203,8 @@ WOS-ENG-004 also covers registered fixed-fee installments, retainer periods, man
 
 The WOS-ENG-004 time-and-materials closure count uses the registered item's original valuation snapshot for project attribution and shares the invoice reconciliation check for visible batch members. The reconciliation journey compares the same engagement for a full-scope reviewer and a team lead, including separate projects and mixed-worker batches. Approval before registration, full balances and terminal closure still require independent evidence. Reverting this read-only view requires no migration.
 
+WOS-ENG-004 connects approved T&M work to billing registration through two counts from the valuation source list. The PostgreSQL journey follows a staged work approval, three valuations and the first billing registration, then checks a sibling project, worker scope and loss of valuation access. Work outside governed T&M sources, other models' pre-registration obligations, full balances and settlement remain open. This read-only inspection adds no migration.
+
 
 ## Own-work and role-security checkpoint — 2026-11-16
 

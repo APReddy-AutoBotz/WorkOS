@@ -556,7 +556,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const n of [1,2])await created(request,'/milestones',{engagementId:engagement.id,code:`SYN-READINESS-M${n}`,name:'Synthetic unaccepted milestone',dueOn:today,amount:'0.0000',currency:'USD',reason:'Synthetic readiness checkpoint'});
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
-    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null},draftPurchaseOrders:1,ordersWithCommittedBalance:null,ownerActive:true};
+    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,ordersWithCommittedBalance:null,ownerActive:true};
     const limited=await request(`/lifecycle/Engagement/${engagement.id}/readiness`,{identity:identities.reader});
     assert.equal(limited.status,200);
     assert.equal(limited.body.evidence.unacceptedMilestones,null);
