@@ -189,6 +189,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await page.getByRole('region', {name: 'Closure dependency inspection', exact: true}).getByText('Missing evidence is unknown, never zero:', {exact: false}).waitFor();
       assert.equal(readiness.evidence.unacceptedMilestones,null);
       assert.equal(readiness.evidence.unconfirmedMilestoneItems,null);
+      assert.deepEqual(readiness.evidence.unconfirmedContractItems,{FIXED_FEE_INSTALLMENT:null});
+      await page.getByRole('heading',{name:'Charges and credits awaiting billing confirmation in the parent engagement'}).waitFor();
+      await page.getByText('Billing review access required',{exact:true}).waitFor();
       await page.getByText('Billing confirmation count unavailable',{exact:true}).waitFor();
       await page.getByText('Milestone review access required',{exact:true}).waitFor();
       await page.getByText('Contract purchase orders with a nonzero committed balance',{exact:true}).waitFor();

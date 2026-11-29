@@ -199,6 +199,8 @@ After each accepted package, record the merge SHA, requirement IDs, applicable e
 
 WOS-ENG-004 closure inspection includes the number of milestone register items awaiting billing confirmation. The milestone invoice journey verifies an exported charge and credit followed by separate confirmations. The count uses milestone and invoice reconciliation permissions and follows the engagement for project inspections. Other billing sources and terminal closure remain outstanding. The read-only change can be reverted without a database migration.
 
+WOS-ENG-004 also covers registered fixed-fee installments, retainer periods, managed service units and managed service periods. The invoice correction journey compares source-specific closure counts with reconciliation as credits move through reservation, export and confirmation. Project inspections use the parent engagement. The remaining register source is time and materials, which requires worker and batch visibility checks. Terminal closure remains unavailable.
+
 
 ## Own-work and role-security checkpoint — 2026-11-16
 

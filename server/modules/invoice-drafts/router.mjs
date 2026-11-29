@@ -18,12 +18,12 @@ import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { validInvoiceDraft, invoiceItemMatches } from '../../../shared/invoice-batch-draft.mjs';
-const serviceGrant='commercial.service_units.issue';
-const periodIssueGrant='commercial.service_periods.issue';
+import {contractChargeGrant, contractChargeSources} from './contract-charge-sources.mjs';
+const serviceGrant=contractChargeGrant('MANAGED_SERVICE_UNIT');
+const periodIssueGrant=contractChargeGrant('MANAGED_SERVICE_PERIOD');
 const chargeCurrentFunction=source=>source==='MANAGED_SERVICE_PERIOD'?'service_period_invoice_item_current':source==='MANAGED_SERVICE_UNIT'?'service_unit_invoice_item_current':source==='RETAINER_PERIOD'?'retainer_invoice_item_current':'fixed_fee_invoice_item_current';
-const retainerGrant='commercial.retainer_eligibility.issue';
-const contractChargeGrant=source=>source==='MANAGED_SERVICE_PERIOD'?periodIssueGrant:source==='MANAGED_SERVICE_UNIT'?serviceGrant:source==='RETAINER_PERIOD' ? retainerGrant : 'commercial.fixed_fee_eligibility.issue';
-const isContractCharge=source=>source==='MANAGED_SERVICE_PERIOD' || source==='MANAGED_SERVICE_UNIT' || source==='RETAINER_PERIOD' || source==='FIXED_FEE_INSTALLMENT';
+const retainerGrant=contractChargeGrant('RETAINER_PERIOD');
+const isContractCharge=source=>contractChargeSources.some(row=>row.source===source);
 const uuid = z.string().uuid(),
   id = z.string().trim().min(1).max(200),
   reason = z.string().trim().min(3).max(1000),
@@ -428,12 +428,7 @@ export const createInvoiceDraftRouter = (o) => {
     };
     return { ...value, reportToken: reconciliationToken(reportScope(r), value) };
   };
-  const chargeReports = [
-    ['fixed-fee','FIXED_FEE_INSTALLMENT','fixed_fee'],
-    ['retainer','RETAINER_PERIOD','retainer'],
-    ['service-units','MANAGED_SERVICE_UNIT','managed_service'],
-    ['service-periods','MANAGED_SERVICE_PERIOD','managed_service'],
-  ];
+  const chargeReports = contractChargeSources.map(({path,source,model})=>[path,source,model]);
   for (const [path,source,model] of chargeReports) {
     router.get('/reconciliation/'+path, handle(false, async (c,r) => {
       const {engagementId,controls} = parse(z.object({engagementId:id,controls:z.literal('1').optional()}).strict(),r.query);
