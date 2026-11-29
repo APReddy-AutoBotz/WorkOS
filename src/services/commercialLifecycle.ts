@@ -56,7 +56,7 @@ export type LifecycleWorkspace = {
 export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: string; events: LifecycleEvent[]; limit: 200};
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
-  evidence: {openAssignments: number; draftSubmittedWorkLines: number; pendingTimesheetApprovals: number;
+  evidence: {openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
@@ -168,6 +168,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const item = object(value); const evidence = object(item.evidence);
   if (item.available !== false) throw invalid();
   const count = (value: unknown) => integer(value, 0, Number.MAX_SAFE_INTEGER);
+  const visibleCount = (value: unknown) => value === null ? null : count(value);
   const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
   const tmBilling = evidence.tmBilling == null ? null : object(evidence.tmBilling);
   const beforeRegistration = tmBilling?.beforeRegistration == null ? null : object(tmBilling.beforeRegistration);
@@ -175,8 +176,8 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
     .filter(source => Object.hasOwn(chargeCounts, source))
     .map(source => [source, chargeCounts[source] === null ? null : count(chargeCounts[source])]));
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), available: false,
-    checkedOn: date(item.checkedOn), evidence: {openAssignments: count(evidence.openAssignments), draftSubmittedWorkLines: count(evidence.draftSubmittedWorkLines),
-      pendingTimesheetApprovals: count(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
+    checkedOn: date(item.checkedOn), evidence: {openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
+      pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
       unconfirmedContractItems,

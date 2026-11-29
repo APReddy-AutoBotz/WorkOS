@@ -1,3 +1,4 @@
+import {allocationReadScope} from './modules/work-capture/allocation-read-scope.mjs';
 import {compareHours} from '../shared/work-hours.mjs';
 import {annualPlanningAvailability} from './modules/planning/annual-availability.mjs';
 import {rollsOffSoon} from '../shared/planning-roll-off.mjs';
@@ -2657,34 +2658,7 @@ app.delete('/api/clients/:id', requireDatabase, requireAuth, requirePermission('
   }
 });
 app.get('/api/allocations', requireDatabase, requireAuth, requirePermission('timesheets.submit'), async (req, res) => {
-  const params = [];
-  let where = '';
-  if (req.user.activeRole === 'Employee' || req.user.activeRole === 'TeamLead') {
-    params.push(req.user.employeeRecordId, req.user.employeeId);
-    where = 'where employee_id = $1 or employee_id = $2';
-  } else if (req.user.activeRole === 'ProjectManager') {
-    params.push(req.user.employeeRecordId, req.user.employeeId);
-    where = `
-      where exists (
-        select 1 from projects p
-        where p.id = project_allocations.project_id
-          and (p.manager_id = $1 or p.manager_id = $2)
-      )
-    `;
-  } else if (req.user.activeRole === 'CountryDirector') {
-    params.push(req.user.countryDirectorId);
-    where = `
-      where exists (
-        select 1
-        from employees e
-        left join employee_country_director_map ecdm on ecdm.employee_id = e.id
-        where e.id = project_allocations.employee_id
-          and (e.primary_country_director_id = $1 or ecdm.country_director_id = $1)
-      )
-    `;
-  }
-  params.push(req.organizationScope.organizationId, req.organizationScope.legalEntityId);
-  where = `where organization_id = $${params.length - 1} and legal_entity_id = $${params.length}${where ? ` and (${where.replace(/^\s*where\s+/, '').trim()})` : ''}`;
+  const {params,where}=allocationReadScope(req);
   await run(res, `select *,start_date::text,end_date::text from project_allocations ${where} order by project_allocations.start_date desc`, params);
 });
 app.post('/api/allocations', requireDatabase, requireAuth, requirePermission('allocations.manage'), async (req, res) => {
@@ -6666,7 +6640,7 @@ app.use('/api/v1/work-categories',createWorkCategoryRouter({pool,requireDatabase
 app.use('/api/v1/work-capture-modes',createCaptureModesRouter({pool,requireDatabase,requireAuth,requirePermission,audit}));
 app.use('/api/v1/work-submission-deadline',createSubmissionDeadlineRouter({pool,requireDatabase,requireAuth,requirePermission}));
 app.use('/api/v1/work-capture-policy',createCapturePolicyRouter({pool,requireDatabase,requireAuth,requirePermission,audit}));
-app.use('/api/v1/commercial-drafting', createCommercialDraftingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit}));
+app.use('/api/v1/commercial-drafting', createCommercialDraftingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,audit}));
 app.use('/api/v1/client-profiles', createClientProfilesRouter({pool,requireDatabase,requireAuth,audit}));
 
 app.use('/api/v1', versionedApiErrorHandler);

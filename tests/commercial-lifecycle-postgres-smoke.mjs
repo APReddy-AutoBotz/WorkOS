@@ -557,9 +557,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
     const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,ordersWithCommittedBalance:null,ownerActive:true};
+    for(const key of ['timesheets.submit','approvals.view']) {
+      await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,false) on conflict(role_name,permission_key) do update set enabled=false',[identities.reader.role,key]);
+    }
     const limited=await request(`/lifecycle/Engagement/${engagement.id}/readiness`,{identity:identities.reader});
     assert.equal(limited.status,200);
     assert.equal(limited.body.evidence.unacceptedMilestones,null);
+    const workforceCounts=body=>[body.evidence.openAssignments,body.evidence.draftSubmittedWorkLines,body.evidence.pendingTimesheetApprovals];
+    assert.deepEqual(workforceCounts(limited.body),[null,null,null]);
+    for(const [permission,expected] of [['approvals.view',[null,null,0]],['timesheets.submit',[0,0,0]]]) {
+      await pool.query('update role_permissions set enabled=true where role_name=$1 and permission_key=$2',[identities.reader.role,permission]);
+      const scoped=await request(`/lifecycle/Project/${readinessProject.id}/readiness`,{identity:identities.reader});
+      assert.deepEqual(workforceCounts(scoped.body),expected,'source access alone cannot disclose another worker');
+    }
+    await pool.query('update users set employee_record_id=$2 where id=$1',[identities.reader.id,f.ownerId]);
     for (const permission of ['commercial.milestone_billing.view','employees.view','notifications.view']) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[identities.reader.role,permission]);
     }
