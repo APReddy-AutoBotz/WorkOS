@@ -84,6 +84,8 @@ Finance can inspect a T&M snapshot’s billable amount, approved work entry, ado
 
 Milestone acceptance reviews can be cancelled at the stage a manager inspected. Finance can recover the cancellation receipt after a lost response. In closure inspection, milestone reviewers can see how many milestones still await final acceptance. For a project, this count covers the parent engagement. Final approval removes the milestone from the count even while billing is outstanding.
 
+Closure inspection also shows milestone charges and credits awaiting billing confirmation to users who can view milestone invoice reconciliation. Each registered item counts separately until its current invoice has a confirmation matching the exported artifact. Project inspections show this count for the parent engagement.
+
 Finance can also see how many released purchase orders on the contract have a nonzero committed balance. The figure covers the whole contract even when inspecting one engagement or project. Confirmation moves an amount from committed to consumed.
 
 Closure inspection checks whether the engagement owner or project manager is active and their employment covers the service dates in effect on the inspection date. An approved extension can change this result when it takes effect.

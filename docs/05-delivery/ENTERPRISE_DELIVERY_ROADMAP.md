@@ -195,6 +195,8 @@ The project-contribution replacement and retained export are published in Draft 
 
 After each accepted package, record the merge SHA, requirement IDs, applicable exact-head evidence and remaining limitations. Update the current status and README when their user-facing claims change. Preserve historical task and review records; do not rewrite them into a claim that later fixes had already existed. Never publish a readiness percentage without an auditable requirement-by-requirement basis.
 
+WOS-ENG-004 closure inspection includes the number of milestone register items awaiting billing confirmation. The milestone invoice journey verifies an exported charge and credit followed by separate confirmations. The count uses milestone and invoice reconciliation permissions and follows the engagement for project inspections. Other billing sources and terminal closure remain outstanding. The read-only change can be reverted without a database migration.
+
 
 ## Own-work and role-security checkpoint — 2026-11-16
 

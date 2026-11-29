@@ -188,6 +188,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal(readiness.available, false);assert.equal(readiness.evidence.openAssignments, 0);assert.equal(readiness.evidence.draftSubmittedWorkLines, 0);assert.equal(readiness.evidence.ownerActive, true);
       await page.getByRole('region', {name: 'Closure dependency inspection', exact: true}).getByText('Missing evidence is unknown, never zero:', {exact: false}).waitFor();
       assert.equal(readiness.evidence.unacceptedMilestones,null);
+      assert.equal(readiness.evidence.unconfirmedMilestoneItems,null);
+      await page.getByText('Billing confirmation count unavailable',{exact:true}).waitFor();
       await page.getByText('Milestone review access required',{exact:true}).waitFor();
       await page.getByText('Contract purchase orders with a nonzero committed balance',{exact:true}).waitFor();
       assert(readiness.unavailableEvidence.length > 0);assert.equal(await page.getByRole('button', {name: /^(Close|Delete|Complete) /}).count(), 0);
