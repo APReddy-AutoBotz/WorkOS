@@ -36,6 +36,8 @@ The [commercial acceptance evidence](../00-control/REQUIREMENTS_TRACEABILITY.md#
 
 Closure review counts assignments and unfinished work within the viewer’s allocation and timesheet list scopes. Pending approvals follow the approval inbox scope. Each count requires access to its source. A viewer with restricted access can see zero while other workers still have open items (WOS-ENG-004, WOS-IAM-005). Assignment creation and change proposals count once while awaiting a decision, including between approval stages. The count follows the assignment reviewer’s worker and project visibility.
 
+Authorized reviewers can inspect committed, consumed and remaining purchase order amounts for the whole contract from any closure screen. Each currency has its own total. Invoice confirmation moves a committed amount to consumed, preserving the remaining balance.
+
 The [launch acceptance checkpoint](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint) lists the weight of each open workstream and the evidence still required for release.
 
 The production Entra callback now waits for its identity and audit transaction to commit before issuing a session. Acceptance includes a database refusal at commit and a subsequent fresh sign-in.

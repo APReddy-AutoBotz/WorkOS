@@ -201,6 +201,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await page.getByText('Billing confirmation count unavailable',{exact:true}).waitFor();
       await page.getByText('Milestone review access required',{exact:true}).waitFor();
       await page.getByText('Contract purchase orders with a nonzero committed balance',{exact:true}).waitFor();
+      await page.getByRole('region',{name:'Released purchase order balances for the contract'})
+        .getByText('Balance review access required or unavailable.',{exact:true}).waitFor();
       assert(readiness.unavailableEvidence.length > 0);assert.equal(await page.getByRole('button', {name: /^(Close|Delete|Complete) /}).count(), 0);
       assert.equal(writes.length, beforeInspectionWrites, 'history and closure dependency inspection never mutate');
       await button(`Inspect closure dependencies for ${tmEngagement.code}`).click();

@@ -59,7 +59,7 @@ export type LifecycleReadiness = {
   evidence: {openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
-    draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
+    draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
 };
 export type LifecycleTransitionInput = {
@@ -94,6 +94,21 @@ const dates = (item: Record<string, unknown>) => {
   return {startsOn, endsOn};
 };
 const currency = (value: unknown) => { const result = text(value); if (!/^[A-Z]{3}$/.test(result)) throw invalid(); return result; };
+function purchaseOrderBalances(value: unknown) {
+  if (value == null) return null;
+  if (!Array.isArray(value)) throw invalid();
+  const currencies = new Set<string>();
+  const amount = (v: unknown) => {
+    if (typeof v !== 'string' || !/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(v)) throw invalid();
+    return v;
+  };
+  return value.map(entry => {
+    const row = object(entry), code = currency(row.currency);
+    if (currencies.has(code)) throw invalid();
+    currencies.add(code);
+    return {currency:code, committed:amount(row.committed), consumed:amount(row.consumed), remaining:amount(row.remaining)};
+  });
+}
 const decimal = (value: unknown) => { const result = text(value); if (!/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/.test(result)) throw invalid(); return result; };
 const member = <T extends string>(value: unknown, choices: readonly T[]): T => {
   if (!choices.includes(value as T)) throw invalid(); return value as T;
@@ -186,6 +201,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
         beforeRegistration:beforeRegistration && {withoutValuation:count(beforeRegistration.withoutValuation),
           valuedWithoutRegistration:count(beforeRegistration.valuedWithoutRegistration)},
       },
+      purchaseOrderBalances: purchaseOrderBalances(evidence.purchaseOrderBalances),
       ordersWithCommittedBalance: evidence.ordersWithCommittedBalance == null ? null : count(evidence.ordersWithCommittedBalance),
       ownerActive: evidence.ownerActive === null ? null : flag(evidence.ownerActive)},
     unavailableEvidence: rows(item.unavailableEvidence, text), message: text(item.message)};

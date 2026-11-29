@@ -215,18 +215,27 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     ) end "unacceptedMilestones",
     case when invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.contracts.manage')
           and invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.purchase_orders.release') then (
-      select count(*)::int from commercial_purchase_orders po
-      join commercial_purchase_order_releases rel on rel.purchase_order_id=po.id
-      cross join lateral commercial_po_balance(po.id) balance
-      where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4
-        and balance.committed<>0
-    ) end "ordersWithCommittedBalance",
+      select jsonb_build_object(
+        'committedOrders',coalesce(sum(t.committed_orders),0),
+        'balances',coalesce(jsonb_agg(jsonb_build_object('currency',t.currency,
+          'committed',t.committed::text,'consumed',t.consumed::text,'remaining',t.remaining::text)
+          order by t.currency),'[]'::jsonb))
+      from (select po.currency,count(*) filter(where balance.committed<>0) as committed_orders,
+        sum(balance.committed) committed,sum(balance.consumed) consumed,sum(balance.remaining) remaining
+        from commercial_purchase_orders po
+        join commercial_purchase_order_releases rel on rel.purchase_order_id=po.id
+        cross join lateral commercial_po_balance(po.id) balance
+        where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4
+        group by po.currency) t
+    ) end as purchase_orders,
     (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
     [...scope(req),engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
   const billing = await readClosureBillingCounts(client,req,engagementIds,type==='Project'?id:null,visibility.buildEmployeeScopeWhere);
-  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...result,...billing,ownerActive},
-    unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
+  const {purchase_orders, ...dependencies}=result;
+  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,ownerActive,
+    ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
+    unavailableEvidence:['complete approved-unbilled balance including work awaiting registration',purchase_orders?'other commercial balances':'commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };
