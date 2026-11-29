@@ -12,6 +12,8 @@ The [Gate C finance worksheet](docs/04-quality/GATE_C_FINANCE_REVIEW.md) maps si
 
 ## Workforce and approvals
 
+Reopening a completed project requires an active client in the project’s legal entity. Older projects with only a client name require an exact local match. Reopening preserves ended assignments and submitted work history.
+
 Data Quality flags active employees who need a Teams link, including people with a pending or disabled link. Administrators can reconcile the finding with Integration Health before enabling Teams workflows.
 
 In the Approvals workspace, a named approver can select a delegate, worker scope, approval types and UTC dates. The rule applies to new approval instances created during that window. The named approver can still act. Eligible delegates receive work-stage reminders and overdue notices. A delegate who also serves as escalation target receives one overdue notice with both reasons. Each delegated decision records the actual actor and the grant used. That history remains available after revocation. [Implementation and release checks](https://github.com/APReddy-AutoBotz/WorkOS/pull/413)
