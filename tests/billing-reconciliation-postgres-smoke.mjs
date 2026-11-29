@@ -1629,6 +1629,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       );
       const oldDetail = ok(await request(route + '/batches/' + second.batch.id));
       assert.equal(oldDetail.batch.ownerCurrent, false);
+      const visibleBeforeRelease=await closureCount('Project',roots.project.id,ids.denied);
       const staleCancel = ok(
         await request(route + '/batches/' + second.batch.id + '/cancellations', {
           method: 'POST',
@@ -1643,6 +1644,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       );
       assert.equal(staleCancel.batch.state, 'Cancelled');
       assert.equal(staleCancel.lines[0].id, reacquired.line.id);
+      assert.equal(await closureCount('Project',roots.project.id,ids.denied),visibleBeforeRelease,
+        'releasing current occupancy preserves mixed-worker batch history for visibility checks');
+      assert.ok(!ok(await request(reportPath,{identity:ids.denied})).items.some(row=>row.itemId===itemId));
       assert.equal(
         (await pool.query('select count(*)::int n from invoice_draft_occupancies where item_id=$1', [itemId]))
           .rows[0].n,
