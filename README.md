@@ -86,6 +86,8 @@ Milestone acceptance reviews can be cancelled at the stage a manager inspected. 
 
 Closure inspection also shows milestone charges and credits awaiting billing confirmation to users who can view milestone invoice reconciliation. Each registered item counts separately until its current invoice has a confirmation matching the exported artifact. Project inspections show this count for the parent engagement.
 
+For fixed-fee installments, retainer periods, managed service units and managed service periods, closure inspection shows separate counts for the billing sources used by the engagement model. An exported charge or credit stays outstanding until its own invoice is confirmed. Each count requires the same access as its reconciliation report.
+
 Finance can also see how many released purchase orders on the contract have a nonzero committed balance. The figure covers the whole contract even when inspecting one engagement or project. Confirmation moves an amount from committed to consumed.
 
 Closure inspection checks whether the engagement owner or project manager is active and their employment covers the service dates in effect on the inspection date. An approved extension can change this result when it takes effect.

@@ -3,7 +3,7 @@ import {termPluralTitle, termTitle} from '../config/terminology';
 import {ApiClientError} from '../services/apiClient';
 import {CommercialAmendmentWorkspace} from './CommercialAmendmentWorkspace';
 import {
-  captureCommercialLifecycleContext, commercialLifecycleService, isCommercialLifecycleContextCurrent,
+  captureCommercialLifecycleContext, closureChargeLabels, commercialLifecycleService, isCommercialLifecycleContextCurrent,
   type CommercialLifecycleContext, type LifecycleWorkspace, type LifecycleEntityType, type LifecycleState,
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput,
@@ -319,6 +319,13 @@ export const CommercialLifecycleWorkspace = () => {
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
+          {inspection.readiness.evidence.unconfirmedContractItems == null
+            ? <p>Contract charge confirmation counts unavailable.</p>
+            : Object.keys(inspection.readiness.evidence.unconfirmedContractItems).length > 0 &&
+              <div><h4 className="font-semibold">Charges and credits awaiting billing confirmation{inspection.type === 'Project' ? ' in the parent engagement' : ''}</h4>
+                <dl className="grid gap-2 sm:grid-cols-2">{Object.entries(inspection.readiness.evidence.unconfirmedContractItems).map(([source, count]) =>
+                  <div key={source} className="rounded-lg bg-slate-50 p-3"><dt>{closureChargeLabels[source as keyof typeof closureChargeLabels]}</dt><dd>{count ?? 'Billing review access required'}</dd></div>)}</dl>
+              </div>}
           <p className="font-semibold">Missing evidence is unknown, never zero: {inspection.readiness.unavailableEvidence.join('; ')}.</p>
           <p>Zero returned counts do not establish permission to close. Approved-unbilled work, commercial balances, PO consumption and milestone settlement are not established here.</p>
         </div>}

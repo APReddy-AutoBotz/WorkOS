@@ -103,6 +103,7 @@ const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingTimeshe
 const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
+  if(sql.includes('jsonb_to_recordset'))return {rows:[{source:'MILESTONE_ACCEPTANCE',outstanding:2},{source:'RETAINER_PERIOD',outstanding:1}]};
   if(sql.includes('from commercial_project_bindings where') && sql.includes('project_id=$3'))return {rows:[{...root,project_id:'project-synthetic',engagement_id:root.id,manager_id:root.owner_id}],rowCount:1};
   if(sql.includes('"openAssignments"'))return {rows:[evidenceCounts],rowCount:1};
   if(sql.includes('from employees'))return {rows:[{}],rowCount:1};
@@ -111,7 +112,7 @@ const readinessClient={query:async(sql,values=[])=>{
 }};
 const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic');
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
-assert.deepEqual(readiness.evidence,{...evidenceCounts,ownerActive:true});
+assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},ownerActive:true});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const evidenceQuery=readinessQueries.find(call=>call.sql.includes('"openAssignments"'));

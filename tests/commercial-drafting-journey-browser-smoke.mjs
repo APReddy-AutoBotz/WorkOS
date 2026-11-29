@@ -738,6 +738,9 @@ const verifyCommercialDrafting = async reversalScenario => {
         const credit={currency:a.currency,status,[countKey]:0,credits:creditCount,gross:'0',adjustments:'-'+amount,net:'-'+amount};
         const expected=status==='Confirmed'?[{...charge,credits:creditCount,adjustments:'-'+amount,net:'0'}]:status?[credit,charge]:[charge];
         assert.deepEqual(result.body.balances,expected);
+        const readiness=await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:finance});
+        assert.equal(readiness.status,200,JSON.stringify(readiness.body));
+        assert.equal(readiness.body.evidence.unconfirmedContractItems[sourceType],status && status!=='Confirmed' ? creditCount : 0);
         const details=await apiRequest(chargeReport+'&controls=1',{identity:finance});
         assert.equal(details.status,200,JSON.stringify(details.body));
         assert.deepEqual(details.body.balances,expected);

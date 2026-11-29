@@ -556,7 +556,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const n of [1,2])await created(request,'/milestones',{engagementId:engagement.id,code:`SYN-READINESS-M${n}`,name:'Synthetic unaccepted milestone',dueOn:today,amount:'0.0000',currency:'USD',reason:'Synthetic readiness checkpoint'});
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
-    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,draftPurchaseOrders:1,ordersWithCommittedBalance:null,ownerActive:true};
+    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},draftPurchaseOrders:1,ordersWithCommittedBalance:null,ownerActive:true};
     const limited=await request(`/lifecycle/Engagement/${engagement.id}/readiness`,{identity:identities.reader});
     assert.equal(limited.status,200);
     assert.equal(limited.body.evidence.unacceptedMilestones,null);
@@ -571,8 +571,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assertError(await request(`/lifecycle/${type}/${id}/readiness?asOf=${today}`),400,'COMMERCIAL_INVALID_REQUEST');
     }
     const zeroReadiness=await request(`/lifecycle/Engagement/${draftOnly.id}/readiness`,{identity:identities.reader});assert.equal(zeroReadiness.status,200);
-    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,draftPurchaseOrders:0,ordersWithCommittedBalance:null,ownerActive:true});
+    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},draftPurchaseOrders:0,ordersWithCommittedBalance:null,ownerActive:true});
     assert.equal(zeroReadiness.body.available,false,'zero existing dependencies cannot manufacture unavailable closure authority');
+    const managed=models.find(row=>row.model==='managed_service');
+    const managedCounts=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence.unconfirmedContractItems;
+    const noManagedAccess={MANAGED_SERVICE_UNIT:null,MANAGED_SERVICE_PERIOD:null};
+    assert.deepEqual(await managedCounts('Project',managed.project.id),noManagedAccess);
+    const reportGrants=['employees.view','notifications.view','commercial.invoice_drafts.view','commercial.tm_billing.view','commercial.invoice_export.view','commercial.service_units.issue'];
+    await pool.query('insert into user_permission_grants(user_id, permission_key) select $1,unnest($2::text[]) on conflict do nothing',[identities.reader.id,reportGrants]);
+    for(const [type,id] of [['Project',managed.project.id],['Engagement',managed.engagement.id],['Contract',managed.contract.id]]) {
+      assert.deepEqual(await managedCounts(type,id),{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
+    }
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[identities.reader.id,reportGrants]);
+    assert.deepEqual(await managedCounts('Project',managed.project.id),noManagedAccess);
     for (const permission of ['commercial.contracts.manage','commercial.purchase_orders.release']) {
       await pool.query('insert into user_permission_grants(user_id, permission_key) values($1,$2) on conflict do nothing',[identities.reader.id,permission]);
     }

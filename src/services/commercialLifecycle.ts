@@ -57,7 +57,8 @@ export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: strin
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {openAssignments: number; draftSubmittedWorkLines: number; pendingTimesheetApprovals: number;
-    unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
+    unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
+    draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
 };
 export type LifecycleTransitionInput = {
@@ -166,16 +167,27 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const item = object(value); const evidence = object(item.evidence);
   if (item.available !== false) throw invalid();
   const count = (value: unknown) => integer(value, 0, Number.MAX_SAFE_INTEGER);
+  const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
+  const unconfirmedContractItems = chargeCounts && Object.fromEntries(Object.keys(closureChargeLabels)
+    .filter(source => Object.hasOwn(chargeCounts, source))
+    .map(source => [source, chargeCounts[source] === null ? null : count(chargeCounts[source])]));
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), available: false,
     checkedOn: date(item.checkedOn), evidence: {openAssignments: count(evidence.openAssignments), draftSubmittedWorkLines: count(evidence.draftSubmittedWorkLines),
       pendingTimesheetApprovals: count(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
+      unconfirmedContractItems,
       ordersWithCommittedBalance: evidence.ordersWithCommittedBalance == null ? null : count(evidence.ordersWithCommittedBalance),
       ownerActive: evidence.ownerActive === null ? null : flag(evidence.ownerActive)},
     unavailableEvidence: rows(item.unavailableEvidence, text), message: text(item.message)};
 };
 const PREFIX = '/api/v1/commercial-drafting/lifecycle';
+export const closureChargeLabels = {
+  FIXED_FEE_INSTALLMENT: 'Fixed-fee installments',
+  RETAINER_PERIOD: 'Retainer periods',
+  MANAGED_SERVICE_UNIT: 'Managed service units',
+  MANAGED_SERVICE_PERIOD: 'Managed service periods',
+} as const;
 const request = async <T>(context: CommercialDraftingContext | null, method: 'GET' | 'POST', path: string, body: unknown, normalize: (value: unknown) => T) => {
   const owner = assertCommercialLifecycleContext(context, method === 'POST');
   const result = await api.requestWithContext<unknown>(method, `${PREFIX}${path}`, body, owner.request);
