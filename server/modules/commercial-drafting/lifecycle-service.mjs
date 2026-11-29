@@ -213,6 +213,28 @@ export const getClosureReadiness=async(client,req,type,id)=>{
             and i.organization_id=m.organization_id and i.legal_entity_id=m.legal_entity_id
         )
     ) end "unacceptedMilestones",
+    case when milestone_billing_actor_valid($1,$2,$6::uuid,$7,'viewer')
+          and invoice_csv_actor_valid($1,$2,$6::uuid,$7,'view') then (
+      select count(*)::int from billing_eligibility_events ev
+      join approved_unbilled_items item on item.event_id=ev.id and item.source_type=ev.source_type
+        and item.organization_id=ev.organization_id and item.legal_entity_id=ev.legal_entity_id
+      join billing_eligibility_events original on original.id=coalesce(ev.reverses_event_id,ev.id)
+        and original.organization_id=ev.organization_id and original.legal_entity_id=ev.legal_entity_id
+        and original.engagement_id=ev.engagement_id and original.source_type='MILESTONE_ACCEPTANCE'
+      where ev.organization_id=$1 and ev.legal_entity_id=$2 and ev.engagement_id=any($4::text[])
+        and ev.source_type in ('MILESTONE_ACCEPTANCE','FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT')
+        and not exists (
+          select 1 from invoice_draft_occupancies occ
+          join invoice_draft_lines line on line.id=occ.line_id and line.batch_id=occ.batch_id
+            and line.item_id=item.id and line.item_version=item.version and line.event_id=ev.id
+          join invoice_csv_artifacts art on art.batch_id=occ.batch_id
+            and art.organization_id=ev.organization_id and art.legal_entity_id=ev.legal_entity_id
+          join invoice_batch_confirmations conf on conf.batch_id=occ.batch_id and conf.artifact_id=art.id
+            and conf.organization_id=art.organization_id and conf.legal_entity_id=art.legal_entity_id
+            and conf.artifact_sha256=art.sha256 and conf.currency=art.currency and conf.total=art.total
+          where occ.item_id=item.id and occ.item_version=item.version
+        )
+    ) end "unconfirmedMilestoneItems",
     case when invoice_notice_actor_has($1,$2,$6::uuid,$7,'commercial.contracts.manage')
           and invoice_notice_actor_has($1,$2,$6::uuid,$7,'commercial.purchase_orders.release') then (
       select count(*)::int from commercial_purchase_orders po

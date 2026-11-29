@@ -314,6 +314,7 @@ export const CommercialLifecycleWorkspace = () => {
             ['Open assignments', inspection.readiness.evidence.openAssignments], ['Draft / submitted work lines', inspection.readiness.evidence.draftSubmittedWorkLines],
             ['Pending timesheet approvals', inspection.readiness.evidence.pendingTimesheetApprovals],
             [inspection.type === 'Project' ? 'Unaccepted milestones in the engagement' : 'Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones ?? 'Milestone review access required'],
+            [inspection.type === 'Project' ? 'Milestone charges and credits awaiting billing confirmation in the engagement' : 'Milestone charges and credits awaiting billing confirmation', inspection.readiness.evidence.unconfirmedMilestoneItems ?? 'Billing confirmation count unavailable'],
             ['Draft purchase orders on the contract', inspection.readiness.evidence.draftPurchaseOrders],
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],

@@ -1007,6 +1007,14 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(acceptedCredit.schemaVersion,'workos.invoice-credit-csv/1');
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('071_wos06_credit_billing_confirmation'));
         const creditSource=ok(await request(csv+'/confirmation-sources/'+finalBatch)).source;
+        const closurePath = `/lifecycle/Engagement/${roots.engagement.id}/readiness`;
+        const outstanding = async () => ok(await request(closurePath)).evidence.unconfirmedMilestoneItems;
+        assert.equal(await outstanding(),2,'exported charge and exported credit each await confirmation');
+        assert.equal(ok(await request(`/lifecycle/Contract/${roots.contract.id}/readiness`)).evidence.unconfirmedMilestoneItems,2);
+        assert.equal(ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`)).evidence.unconfirmedMilestoneItems,2);
+        await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_export.view'");
+        assert.equal(await outstanding(),null,'losing invoice reconciliation access hides the count immediately');
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_export.view'");
         assert.equal(creditSource.sourceType,'FULL_LINE_REVERSAL');
         const creditAttestation={...confirm,requestId:randomUUID(),batchId:finalBatch,artifactId:acceptedCredit.id,
           artifactSha256:acceptedCredit.sha256,total:issued.amount,reference:'Synthetic applied credit'};
@@ -1025,11 +1033,13 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const recovered=ok(await request(csv+'/confirmation-receipts/'+creditAttestation.requestId)).confirmation;
         const closure=ok(await request(`/lifecycle/Engagement/${roots.engagement.id}/readiness`));
         assert.equal(closure.evidence.unacceptedMilestones,0,'billing confirmation and credit leave the original milestone accepted');
+        assert.equal(closure.evidence.unconfirmedMilestoneItems,1,'only the original charge remains after confirming the credit');
         assert.equal(closure.available,false);
         assert.equal(recovered.total,issued.amount);
         assert.equal(recovered.reference,creditAttestation.reference);
         assert.equal(ok(await request(csv+'/confirmation-sources/'+finalBatch)).source.state,'Billed/Confirmed');
         await confirmOriginal();
+        assert.equal(await outstanding(),0,'each issued register item has a matching confirmed artifact');
         assert.equal(ok(await request(csv+'/confirmation-sources/'+draft.batch.id)).confirmation.reference,confirm.reference);
         const reverse=ok(await request(linkPath)).lines;
         assert.equal(reverse.length,1);

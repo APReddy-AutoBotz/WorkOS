@@ -30,7 +30,7 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
   choices: {legacyProjects: [{id: 'legacy-a', code: 'SYN-LEGACY', name: 'Synthetic Proposed project', clientId: 'client-a', managerId: 'owner-a', startsOn: '2020-01-01', endsOn: '2099-12-31', billable: true, neutralMapped: true}], owners: [{id: 'owner-a', name: 'Synthetic owner'}]},
   limits: {pageSize: 200, truncated: Object.fromEntries(['contracts','engagements','projects','legacyProjects','owners'].map(key => [key, false]))}, closure};
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
-const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingTimesheetApprovals: 1, unacceptedMilestones: 4, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
+const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
@@ -151,8 +151,10 @@ assert.equal(normalizeReadiness({...readiness, evidence: {...readiness.evidence,
 for (const value of [null, undefined]) {
   const evidence = {...readiness.evidence, ordersWithCommittedBalance:value};
   assert.equal(normalizeReadiness({...readiness,evidence}).evidence.ordersWithCommittedBalance,null);
+  assert.equal(normalizeReadiness({...readiness,evidence:{...evidence,unconfirmedMilestoneItems:value}}).evidence.unconfirmedMilestoneItems,null);
 }
 assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evidence,ordersWithCommittedBalance:-1}}),invalid);
+assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedMilestoneItems:-1}}),invalid);
 for (const delta of [{asOf: '2026-02-30'}, {closure: {...closure, available: true}}, {limits: {...workspace.limits, pageSize: 201}}, {contracts: [contract,contract]}, {projects: Array(201).fill(project)}, {engagements: [{...engagement, lifecycle: {...event, effectiveOn: '2027-01-01'}}]}, {projects: [{...project, lifecycle: null}]}, {choices: {...workspace.choices, owners: [{id: '', name: 'Synthetic'}]}}])
   assert.throws(() => normalizeWorkspace({...workspace, ...delta}), invalid);
 for (const key of ['contracts','engagements','projects','legacyProjects','owners']) {const value = clone(workspace);delete value.limits.truncated[key];assert.throws(() => normalizeWorkspace(value), invalid);}
