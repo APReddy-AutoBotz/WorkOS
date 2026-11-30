@@ -84,6 +84,8 @@ Finance can inspect a T&M snapshot’s billable amount, approved work entry, ado
 
 Closure review counts assignments and unfinished work within the viewer’s allocation and timesheet list scopes. Pending approvals follow the approval inbox scope. Each count requires access to its source. A viewer with restricted access can see zero while other workers still have open items (WOS-ENG-004, WOS-IAM-005). Assignment creation and change proposals count once while awaiting a decision, including between approval stages. The count follows the assignment reviewer’s worker and project visibility.
 
+On the dashboard, select a date to see workers missing a submission for the corresponding Weekly reporting period. The report observes worker and director scope. Authorized operators can inspect reminder eligibility and the retained evaluation history for a listed worker.
+
 Authorized reviewers can inspect committed, consumed and remaining purchase order amounts for the whole contract from any closure screen. Each currency has its own total. Invoice confirmation moves a committed amount to consumed, preserving the remaining balance.
 
 Contract closure review shows the count and value of unregistered fixed-fee installments due through the inspection date and those due later. Finance sees the adopted schedule in its own currency. Registration assigns an installment to an engagement and removes it from the outstanding schedule. Approval and invoice checks still apply.

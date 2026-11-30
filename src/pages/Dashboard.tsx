@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
-import { NoticeBanner } from '../components/ui/NoticeBanner';
+import { MissingSubmissionReview } from '../components/MissingSubmissionReview';
 import {
   employeeService,
   projectService,
@@ -56,7 +56,6 @@ export const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [selectedCDId, setSelectedCDId] = useState<string>('all');
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [notice, setNotice] = useState('');
 
   const fetchData = async () => {
     setLoading(true);
@@ -173,7 +172,6 @@ export const Dashboard = () => {
     const filteredOverloaded = filteredEmployees.filter(e => e.plannedUtilization > data.settings.utilizationThresholdHigh);
     const filteredUnderutilized = filteredEmployees.filter(e => e.plannedUtilization < data.settings.utilizationThresholdLow && e.plannedUtilization > data.settings.benchThreshold);
     const filteredBench = filteredEmployees.filter(e => e.plannedUtilization <= data.settings.benchThreshold);
-    const filteredMissingTimesheets = filteredEmployees.filter(e => e.status === 'Active' && !data.timesheets.some(t => t.employeeId === e.id));
 
     // Project Health (Row 5)
     let filteredProjects = data.projects;
@@ -246,7 +244,6 @@ export const Dashboard = () => {
       filteredOverloaded,
       filteredUnderutilized,
       filteredBench,
-      filteredMissingTimesheets,
       filteredProjects,
       clientDistribution,
       totalClientFte,
@@ -260,11 +257,6 @@ export const Dashboard = () => {
     if (selectedCDId === 'all') return null;
     return data?.directors.find(d => d.id === selectedCDId);
   }, [data, selectedCDId]);
-
-  const logNotification = (employee: Employee) => {
-    adminService.logAction('Notify', 'Dashboard', `Reminder queued for ${employee.name} to submit missing timesheet`);
-    setNotice(`Reminder queued for ${employee.name}.`);
-  };
 
   if (loading || !data || !stats) {
     return (
@@ -339,15 +331,6 @@ export const Dashboard = () => {
           </button>
         </div>
       </div>
-
-      {notice && (
-        <NoticeBanner
-          type="success"
-          title="Reminder"
-          message={notice}
-          onClose={() => setNotice('')}
-        />
-      )}
 
       {data.dashboardReport && (
         <div className="flex items-center justify-between rounded-2xl border border-orange-100 bg-orange-50/70 px-5 py-4">
@@ -649,22 +632,7 @@ export const Dashboard = () => {
                 ))}
               </div>
 
-                {/* Pending Timesheets */}
-                <div className="space-y-3">
-                  <p className="text-[10px] font-extrabold text-slate-500 uppercase tracking-widest flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                    <Clock size={12} /> Missing Timesheets
-                  </p>
-                  {stats.filteredMissingTimesheets.slice(0, 3).map(e => (
-                    <div key={e.id} className="p-3 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-heading truncate">{e.name}</p>
-                        <p className="text-[9px] font-bold text-slate-400">Week 16</p>
-                      </div>
-                      <button onClick={() => logNotification(e)} className="text-[9px] font-bold text-slate-600 hover:underline">NOTIFY</button>
-                    </div>
-                  ))}
-                  {stats.filteredMissingTimesheets.length === 0 && <p className="text-[10px] italic text-slate-300">Clean Logs.</p>}
-                </div>
+                <MissingSubmissionReview directorId={selectedCDId}/>
             </div>
           </Card>
         </div>
