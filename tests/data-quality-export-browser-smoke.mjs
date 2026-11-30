@@ -77,6 +77,40 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer}) => {
     await button.click();
     await page.getByText('The export could not be confirmed. Check your access and try again.',{exact:true}).waitFor();
     assert.equal(downloads.length,1);
+    // Make the week explicit and keep older submissions in the same database.
+    await pool.query(`insert into reporting_periods(id,organization_id,legal_entity_id,code,name,starts_on,ends_on,status,frequency)
+      values('dashboard-week',$1,$2,'DASH-WEEK','Dashboard test week','2031-01-06','2031-01-12','Open','Weekly')`,[journeyFixture.organizationId,journeyFixture.legalEntityId]);
+    await pool.query(`insert into timesheets(employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+      values('quality-1','2031-01-05','Approved',1,1,$1,$2),('quality-2','2031-01-12','Draft',1,1,$1,$2),
+      ('quality-3','2031-01-12','Submitted',1,1,$1,$2)`,[journeyFixture.organizationId,journeyFixture.legalEntityId]);
+    // Put the three test workers first in the dashboard's name ordering.
+    await pool.query("update employees set name='A dashboard worker '||id where id in ('quality-1','quality-2','quality-3')");
+    const missingUrl=browserUrl+'/api/reports/dashboard/missing-submissions?date=2031-01-08';
+    const scoped=await fetch(missingUrl,{headers});
+    assert.equal(scoped.status,200);
+    const weekly=await scoped.json();
+    assert.equal(weekly.period.id,'dashboard-week');
+    assert.deepEqual(weekly.workers.slice(0,2).map(w=>w.id),['quality-1','quality-2']);
+    assert.ok(!weekly.workers.some(w=>w.id==='quality-3'));
+    assert.equal((await (await fetch(missingUrl+'&directorId=outside-director',{headers})).json()).total,0);
+    assert.equal((await fetch(missingUrl,{headers:{...headers,'X-Legal-Entity-Id':journeyFixture.otherLegalEntityId}})).status,403);
+    await page.goto(browserUrl+'/');
+    const review=page.getByRole('region',{name:'Weekly missing timesheets'});
+    await review.getByLabel('Week containing').fill('2031-01-08');
+    await review.getByText('A dashboard worker quality-1',{exact:true}).waitFor();
+    await review.getByRole('button',{name:'Review reminder'}).first().click();
+    await review.getByRole('button',{name:'Inspect reminder eligibility'}).click();
+    await review.getByRole('article',{name:'Current deadline notice source'}).waitFor();
+    await review.getByLabel('Deadline evaluation reason').fill('Check the selected weekly submission');
+    await review.getByRole('button',{name:'Record current deadline evaluation'}).click();
+    await review.getByRole('article',{name:'Deadline evaluation receipt 1'}).getByText(/NoEvent/).waitFor();
+    assert.equal((await pool.query("select count(*)::int n from audit_logs where module='Dashboard' and action='Notify'")).rows[0].n,0);
+    await review.getByLabel('Week containing').fill('2032-01-08');
+    await review.getByText('No unique weekly reporting period covers this date.').waitFor();
+    await pool.query("update role_permissions set enabled=false where role_name=$1 and permission_key='timesheets.submit'",[producer.session.role]);
+    assert.equal((await fetch(missingUrl,{headers})).status,403);
+    await review.getByLabel('Week containing').fill('2031-01-08');
+    await review.getByText('Submission report unavailable.').waitFor();
   } finally {
     await browser.close();
   }

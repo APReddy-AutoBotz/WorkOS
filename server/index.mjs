@@ -102,6 +102,7 @@ import {createNotificationRouter} from './modules/notifications/notification-rou
 import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
+import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
 import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation } from './worker-lifecycle.mjs';
@@ -5641,6 +5642,16 @@ app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermis
 app.post('/api/reports/data-quality/export', requireDatabase, requireAuth, requirePermission('reports.data_quality'),
   requirePermission('reports.export'), dataQualityExport({pool, getDataQualityPayload, audit}));
 
+app.get('/api/reports/dashboard/missing-submissions',requireDatabase,requireAuth,requirePermission('reports.data_quality'),
+  requirePermission('employees.view'),requirePermission('timesheets.submit'),async(req,res)=>{
+    const input=z.object({date:strictIsoDateSchema,directorId:z.string().min(1).max(200).optional()}).strict().safeParse(req.query);
+    if(!input.success) return res.status(400).json({error:'Choose a valid reporting date and director.'});
+    try {
+      res.json(await missingSubmissions(pool,req,input.data.date,input.data.directorId ?? null,buildEmployeeScopeWhere));
+    } catch {
+      res.status(500).json({error:'Weekly submission report unavailable.'});
+    }
+  });
 app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermission('reports.data_quality'), async (req, res) => {
   const params = [];
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');

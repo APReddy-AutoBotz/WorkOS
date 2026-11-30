@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-IAM-005 and WOS-INT-002. Dashboard submission review selects a scoped Weekly reporting period by date. A clean draft still requires submission. Earlier weeks, records in another legal entity and workers outside the report scope do not determine the result. An authorized operator can inspect the existing deadline notice policy and record an evaluation for the selected worker and period. [Dashboard PostgreSQL and browser journey](../../tests/data-quality-export-browser-smoke.mjs)
+
 ## Closure inspection and data scope
 
 WOS-ENG-004 and WOS-IAM-005 have verified coverage for the following questions a reviewer can answer before closing a contract, engagement or project.
