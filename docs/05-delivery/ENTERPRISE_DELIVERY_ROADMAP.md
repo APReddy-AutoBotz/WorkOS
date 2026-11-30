@@ -93,7 +93,7 @@ The compatibility forecast counts projects below 100% allocated using eligible w
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.
 
-The client deployment dashboard uses dated assignments and leave-adjusted hours for WOS-RPT-001 and WOS-RES-004. The PostgreSQL forecast journey reconciles the dashboard’s change in total hours after a fixed assignment, approved leave and a future assignment. Buyer reporting acceptance remains open.
+The planning workspace uses the same client hours report at the resource plan’s as-of date. The client deployment dashboard uses dated assignments and leave-adjusted hours for WOS-RPT-001 and WOS-RES-004. The PostgreSQL forecast journey reconciles the dashboard’s change in total hours after a fixed assignment, approved leave and a future assignment. Buyer reporting acceptance remains open.
 
 Client Master import verification covers conflicting ID and name matches across preview, versioned apply and legacy apply. The import retains the rejected row number and continues processing independent valid rows. [Import specification](../03-specifications/IMPORT_MIGRATION_ONBOARDING_SPEC.md)
 
