@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-RPT-001 and WOS-RES-004 use the same daily assignment calculation for the dashboard client distribution and worker forecast. The [PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) checks dated quantities and access. The [dashboard browser journey](../../tests/data-quality-export-browser-smoke.mjs) checks date selection and revocation. The report is read-only and requires no migration.
+
 WOS-IAM-005 and WOS-INT-002. Dashboard submission review selects a scoped Weekly reporting period by date. A clean draft still requires submission. Earlier weeks, records in another legal entity and workers outside the report scope do not determine the result. An authorized operator can inspect the existing deadline notice policy and record an evaluation for the selected worker and period. [Dashboard PostgreSQL and browser journey](../../tests/data-quality-export-browser-smoke.mjs)
 
 ## Closure inspection and data scope

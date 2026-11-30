@@ -122,6 +122,8 @@ Buyers can require approval for changes to selected assignment fields. A pending
 
 Authorized operators can evaluate weekly submission deadlines and issue in-app notices to the affected worker and configured overdue contact. A submitted timesheet suppresses the missing-submission notice. [Weekly deadline notices](docs/tasks/WOS-04-DEADLINE-INAPP-NOTICES.md)
 
+On the dashboard, **Client Deployment** shows planned hours for the selected date, director and visible projects. Percentage assignments use eligible workers’ available hours after leave. Fixed-hour assignments distribute their total across the full assignment. The report shows each client’s billable planned hours and the share of hours assigned to the three largest clients.
+
 A finance preparer can assess an empty T&M invoice draft and send an in-app notice to its recorded owner and preparer. When one person holds both roles, they receive one notice with both reasons. [Invoice action notices](docs/tasks/WOS-06-INVOICE-ACTION-REQUIRED.md)
 
 Milestone engagements can record acceptance evidence and route it to named independent reviewers. Final approval adds one item in the milestone’s currency to the approved-unbilled register. The reconciliation report follows an accepted milestone through its invoice history and shows the totals at each step. Finance can reserve an accepted item, review the batch, export its milestone CSV and attest to downstream billing against the retained artifact. [Invoice workflow](docs/tasks/WOS-06-MILESTONE-INVOICING.md) · [Milestone billing eligibility](docs/tasks/WOS-06-MILESTONE-ELIGIBILITY.md)

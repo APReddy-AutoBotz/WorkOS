@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
+import { ClientDeployment } from '../components/ClientDeployment';
 import { MissingSubmissionReview } from '../components/MissingSubmissionReview';
 import {
   employeeService,
@@ -190,53 +191,6 @@ export const Dashboard = () => {
       ? filteredEmployees.reduce((sum, e) => sum + e.plannedUtilization, 0) / filteredEmployees.length
       : 0;
 
-    const filteredEmployeeIds = new Set(filteredEmployees.map(employee => employee.id));
-    const filteredProjectIds = new Set(filteredProjects.map(project => project.id));
-    const clientMap = new Map<string, {
-      client: string;
-      peopleIds: Set<string>;
-      projectIds: Set<string>;
-      allocatedFte: number;
-      billableFte: number;
-    }>();
-
-    data.allocations
-      .filter(allocation => allocation.status === 'Active' && filteredEmployeeIds.has(allocation.employeeId) && filteredProjectIds.has(allocation.projectId))
-      .forEach(allocation => {
-        const project = projectsById.get(allocation.projectId);
-        if (!project || !isProjectAvailableForPlanning(project, currentDate, currentDate)) return;
-        const current = clientMap.get(project.client) || {
-          client: project.client,
-          peopleIds: new Set<string>(),
-          projectIds: new Set<string>(),
-          allocatedFte: 0,
-          billableFte: 0,
-        };
-        current.peopleIds.add(allocation.employeeId);
-        current.projectIds.add(project.id);
-        current.allocatedFte += allocation.percentage / 100;
-        if (allocation.billable && project.billable) {
-          current.billableFte += allocation.percentage / 100;
-        }
-        clientMap.set(project.client, current);
-      });
-
-    const clientDistribution = Array.from(clientMap.values())
-      .map(client => ({
-        client: client.client,
-        people: client.peopleIds.size,
-        projects: client.projectIds.size,
-        allocatedFte: Number(client.allocatedFte.toFixed(1)),
-        billableFte: Number(client.billableFte.toFixed(1)),
-        peopleShare: filteredEmployees.length > 0 ? Math.round((client.peopleIds.size / filteredEmployees.length) * 100) : 0,
-      }))
-      .sort((a, b) => b.allocatedFte - a.allocatedFte || b.people - a.people);
-
-    const totalClientFte = clientDistribution.reduce((sum, client) => sum + client.allocatedFte, 0);
-    const topThreeClientShare = totalClientFte > 0
-      ? Math.round((clientDistribution.slice(0, 3).reduce((sum, client) => sum + client.allocatedFte, 0) / totalClientFte) * 100)
-      : 0;
-
     return {
       globalStats,
       regionStats,
@@ -245,9 +199,6 @@ export const Dashboard = () => {
       filteredUnderutilized,
       filteredBench,
       filteredProjects,
-      clientDistribution,
-      totalClientFte,
-      topThreeClientShare,
       avgPlanned,
       activeProjectsCount: filteredProjects.length
     };
@@ -290,7 +241,6 @@ export const Dashboard = () => {
     : selectedScopeRisk > 0 || selectedScopeUtil < data.settings.utilizationThresholdLow
       ? 'Watch'
       : 'Healthy';
-  const maxClientFte = Math.max(...stats.clientDistribution.map(client => client.allocatedFte), 1);
   const dashboardDate = new Date().toISOString().split('T')[0];
   const dashboardEmployeesById = new Map(data.employees.map(employee => [employee.id, employee]));
   const getProjectResourceRows = (project: Project) => {
@@ -352,7 +302,7 @@ export const Dashboard = () => {
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
           {[
             { label: 'Active People', value: stats.globalStats.totalEmployees, sub: `${stats.globalStats.governanceUsers} governance`, color: 'slate' },
-            { label: 'Delivery FTE', value: stats.globalStats.utilizationEligibleEmployees, sub: 'Utilization population', color: 'slate' },
+            { label: 'Delivery people', value: stats.globalStats.utilizationEligibleEmployees, sub: 'Utilization population', color: 'slate' },
             { label: 'Avg Planned', value: `${stats.globalStats.avgPlanned.toFixed(1)}%`, sub: 'Delivery load', color: 'slate' },
             { label: 'Pending Logs', value: stats.globalStats.pendingTimesheets, sub: 'Timesheets needing action', color: 'orange' },
             { label: 'Staffing Gaps', value: stats.globalStats.projectsAtRisk, sub: 'Projects without staff', color: 'rose' }
@@ -406,7 +356,7 @@ export const Dashboard = () => {
                 {[
                   { label: 'Planned', value: `${selectedScopeUtil}%`, href: null },
                   { label: 'Actual', value: `${selectedScopeActual}%`, href: null },
-                  { label: 'FTE', value: selectedScopeTeam, href: selectedCDId === 'all' ? '/employees' : `/employees?countryDirectorId=${selectedCDId}` },
+                  { label: 'People', value: selectedScopeTeam, href: selectedCDId === 'all' ? '/employees' : `/employees?countryDirectorId=${selectedCDId}` },
                   { label: 'Projects', value: selectedScopeProjects, href: selectedCDId === 'all' ? '/projects' : `/projects?countryDirectorId=${selectedCDId}` },
                 ].map(metric => {
                   const content = (
@@ -533,7 +483,7 @@ export const Dashboard = () => {
                         className="rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
                         title={`Open employees mapped to ${region.name}`}
                       >
-                        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400 group-hover:text-primary">FTE</p>
+                        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400 group-hover:text-primary">People</p>
                         <p className="text-sm font-black text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.teamSize}</p>
                       </Link>
                       <Link
@@ -640,61 +590,8 @@ export const Dashboard = () => {
         <div className="lg:col-span-12">
           <Card
             title="Client Deployment"
-            subtitle="Where active allocation capacity is concentrated"
-          >
-            <div className="mt-4 space-y-4">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-2xl bg-slate-50 border border-slate-100 p-3">
-                  <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">Clients</p>
-                  <p className="text-xl font-black text-heading mt-1">{stats.clientDistribution.length}</p>
-                </div>
-                <div className="rounded-2xl bg-slate-50 border border-slate-100 p-3">
-                  <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">Alloc FTE</p>
-                  <p className="text-xl font-black text-heading mt-1 tabular-nums">{stats.totalClientFte.toFixed(1)}</p>
-                </div>
-                <div className="rounded-2xl bg-orange-50 border border-primary/20 p-3">
-                  <p className="text-[9px] font-bold uppercase tracking-widest text-primary">Top 3 Share</p>
-                  <p className="text-xl font-black text-heading mt-1 tabular-nums">{stats.topThreeClientShare}%</p>
-                </div>
-              </div>
-
-              <div className="space-y-2 max-h-[190px] overflow-y-auto pr-1">
-                {stats.clientDistribution.slice(0, 8).map((client, index) => (
-                  <Link
-                    key={client.client}
-                    to={`/projects?client=${encodeURIComponent(client.client)}`}
-                    className="block rounded-2xl border border-slate-100 bg-white p-3 hover:border-primary/40 hover:bg-orange-50/40 transition-all"
-                  >
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[9px] font-black text-primary tabular-nums">#{index + 1}</span>
-                          <p className="text-xs font-black text-heading truncate">{client.client}</p>
-                        </div>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400 mt-1">
-                          {client.people} people | {client.projects} process{client.projects === 1 ? '' : 'es'} | {client.peopleShare}% people share
-                        </p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="text-sm font-black text-heading tabular-nums">{client.allocatedFte.toFixed(1)} FTE</p>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{client.billableFte.toFixed(1)} billable</p>
-                      </div>
-                    </div>
-                    <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${Math.max(6, Math.round((client.allocatedFte / maxClientFte) * 100))}%` }}
-                      />
-                    </div>
-                  </Link>
-                ))}
-                {stats.clientDistribution.length === 0 && (
-                  <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center">
-                    <p className="text-xs font-bold text-slate-400">No active client allocations in this scope.</p>
-                  </div>
-                )}
-              </div>
-            </div>
+            subtitle="Eligible planned hours by client">
+            <ClientDeployment directorId={selectedCDId}/>
           </Card>
         </div>
 
