@@ -5524,6 +5524,7 @@ const qualityPageSize = 200;
 const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, offset = 0) => {
   const params = [];
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');
+  const projectScopeWhere = buildProjectScopeWhere(req, params, 'p');
   const result = await db.query(`
     with scoped_employees as (
       select e.*
@@ -5537,6 +5538,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
         and e.organization_id=pa.organization_id and e.legal_entity_id=pa.legal_entity_id
       join projects p on p.id = pa.project_id
         and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
+      where ${projectScopeWhere}
     ),
     issues as (
       select
