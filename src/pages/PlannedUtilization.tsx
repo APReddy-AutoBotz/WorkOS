@@ -40,7 +40,7 @@ import { productConfig } from '../config/productConfig';
 const COLORS = ['#EF7D00', '#1E293B', '#64748B', '#94A3B8', '#CBD5E1'];
 
 type PlannedStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type PlannedSnapshot = { employees: Employee[]; directors: CountryDirector[]; settings: SystemSettings };
+type PlannedSnapshot = { employees: Employee[]; directors: CountryDirector[]; settings: SystemSettings; unavailableCount: number };
 type PlannedResult = {
   generation: number;
 } & ({ status: 'ready'; snapshot: PlannedSnapshot } | { status: Exclude<PlannedStatus, 'ready'>; snapshot: null });
@@ -57,7 +57,7 @@ export const readPlannedUtilization = async (): Promise<PlannedSnapshot> => {
   if (!report || !Array.isArray(report.rows) || !Array.isArray(directors) || !settings) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees: report.rows, directors, settings };
+  return { employees: report.rows, directors, settings, unavailableCount: report.unavailablePlans?.length ?? 0 };
 };
 
 export const PlannedUtilizationStatus = ({ status, retry }: { status: PlannedStatus; retry: () => void }) => {
@@ -155,14 +155,14 @@ export const PlannedUtilization = () => {
     const bench = active.filter(e => e.plannedUtilization <= settings.benchThreshold).length;
 
     return [
-      { title: 'Avg. Planned Util.', value: formatPercent(avgPlanned), icon: 'Target' },
+      { title: 'Avg. Planned Util.', value: snapshot?.unavailableCount ? 'Unavailable' : formatPercent(avgPlanned), icon: 'Target' },
       { title: 'Overloaded', value: overAllocated, icon: 'AlertTriangle' },
       { title: 'Underutilized', value: underUtilized, icon: 'ArrowDownRight' },
       { title: 'Bench Count', value: bench, icon: 'Users' },
-      { title: 'Overload Density', value: active.length > 0 ? formatPercent(overAllocated / active.length * 100, 0) : '0%', icon: 'Activity' },
+      { title: 'Overload Density', value: snapshot?.unavailableCount ? 'Unavailable' : active.length > 0 ? formatPercent(overAllocated / active.length * 100, 0) : '0%', icon: 'Activity' },
       { title: 'Utilization FTE', value: active.length, icon: 'Users' }
     ];
-  }, [employees, settings]);
+  }, [employees, settings, snapshot?.unavailableCount]);
 
   const deptChartData = useMemo(() => {
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
@@ -245,8 +245,9 @@ export const PlannedUtilization = () => {
       />
 
       <PlannedUtilizationStatus status={status} retry={loadReport} />
+      {Boolean(snapshot?.unavailableCount) && <p role="status">Planned figures and exports cover workers with complete project visibility. Unavailable worker plans: {snapshot?.unavailableCount}.</p>}
 
-      {status === 'ready' && employees.length === 0 && (
+      {status === 'ready' && employees.length === 0 && !snapshot?.unavailableCount && (
         <div role="status" className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           No planned utilization data was returned.
         </div>

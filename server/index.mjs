@@ -5111,6 +5111,7 @@ const getUtilizationReport = async (req, res, mode) => {
 
   const params = [targetDate, expectedWeeklyHours, highThreshold, lowThreshold, benchThreshold, includeProposed, mode, reportDate];
   const scopeWhere = buildEmployeeScopeWhere(req, params, 'e');
+  const projectScope = buildProjectScopeWhere(req, params, 'p');
 
   try {
     const result = await pool.query(`
@@ -5144,6 +5145,11 @@ const getUtilizationReport = async (req, res, mode) => {
           e.leave_policy_id,
           e.entra_object_id,
           e.teams_user_id,
+          not coalesce(bool_or(
+            pa.status = 'Active' and (p.status = 'Active' or ($6::boolean and p.status='Proposed'))
+            and greatest(pa.start_date,p.start_date,$8::date) <= least(pa.end_date,p.end_date,$1::date)
+            and (${projectScope}) is not true
+          ) filter (where p.id is not null),false) as complete,
           coalesce(sum(pa.percentage) filter (
             where pa.status = 'Active'
               and p.id is not null
@@ -5163,8 +5169,8 @@ const getUtilizationReport = async (req, res, mode) => {
               and pa.end_date >= $1::date
           )::int as active_project_count
         from scoped_employees e
-        left join project_allocations pa on pa.employee_id = e.id
-        left join projects p on p.id = pa.project_id
+        left join project_allocations pa on pa.employee_id = e.id and pa.organization_id=e.organization_id and pa.legal_entity_id=e.legal_entity_id
+        left join projects p on p.id = pa.project_id and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
         where e.status = 'Active' and e.utilization_eligible = true
         group by e.id, e.employee_id, e.name, e.email, e.designation, e.department, e.country,
           e.reporting_manager_id, e.primary_country_director_id, e.mapped_country_director_ids, e.status,
@@ -5203,11 +5209,12 @@ const getUtilizationReport = async (req, res, mode) => {
         el.leave_policy_id,
         el.entra_object_id,
         el.teams_user_id,
-        el.planned_utilization,
+        case when el.complete then el.planned_utilization end as planned_utilization,
         coalesce(la.actual_utilization, 0) as actual_utilization,
         la.week_ending::timestamp at time zone 'UTC' as latest_approved_week,
-        el.active_project_count,
+        case when el.complete then el.active_project_count end as active_project_count,
         case
+          when not el.complete then 'Unavailable'
           when el.planned_utilization > $3::numeric then 'Overloaded'
           when el.planned_utilization <= $5::numeric then 'Bench'
           when el.planned_utilization < $4::numeric then 'Underutilized'
@@ -5217,14 +5224,16 @@ const getUtilizationReport = async (req, res, mode) => {
       left join latest_approved la on la.employee_id = el.id
       where (
         not (upper(el.employee_id) like 'PM-%' or el.designation = 'Project Manager')
+        or not el.complete
         or el.active_project_count > 0
         or el.planned_utilization > 0
       )
       order by
-        case when $7 = 'actual' then coalesce(la.actual_utilization, 0) else el.planned_utilization end desc,
+        case when $7 = 'actual' then coalesce(la.actual_utilization, 0) when el.complete then el.planned_utilization end desc nulls last,
         el.name
     `, params);
     const measured = result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0);
+    const complete = result.rows.filter(row => row.planned_utilization !== null);
     res.json({
       mode,
       asOfDate: targetDate,
@@ -5238,7 +5247,7 @@ const getUtilizationReport = async (req, res, mode) => {
       },
       summary: {
         rows: result.rows.length,
-        averagePlanned: result.rows.length
+        averagePlanned: complete.length !== result.rows.length ? null : result.rows.length
           ? Number((result.rows.reduce((sum, row) => sum + Number(row.planned_utilization), 0) / result.rows.length).toFixed(1))
           : 0,
         actualWorkerCount: measured.length,
@@ -5246,12 +5255,12 @@ const getUtilizationReport = async (req, res, mode) => {
         averageActual: measured.length
           ? Number((measured.reduce((sum, row) => sum + Number(row.actual_utilization), 0) / measured.length).toFixed(1))
           : null,
-        overloaded: result.rows.filter(row => Number(row.planned_utilization) > highThreshold).length,
-        underutilized: result.rows.filter(row => {
+        overloaded: complete.filter(row => Number(row.planned_utilization) > highThreshold).length,
+        underutilized: complete.filter(row => {
           const planned = Number(row.planned_utilization);
           return planned < lowThreshold && planned > benchThreshold;
         }).length,
-        bench: result.rows.filter(row => Number(row.planned_utilization) <= benchThreshold).length,
+        bench: complete.filter(row => Number(row.planned_utilization) <= benchThreshold).length,
       },
       rows: result.rows,
     });
