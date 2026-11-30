@@ -221,6 +221,7 @@ assertAllReaders(start);
 
 // Every combination of successful empty/mixed collections remains a complete success.
 const collections = ['employees', 'projects', 'allocations', 'report'];
+const collectionSizes = {employees: baseEmployees.length, projects: baseProjects.length, allocations: baseAllocations.length, report: 2};
 for (let mask = 0; mask < 16; mask += 1) {
   empty = Object.fromEntries(collections.map((collection, index) => [collection, Boolean(mask & (1 << index))]));
   start = calls.length;
@@ -229,7 +230,7 @@ for (let mask = 0; mask < 16; mask += 1) {
   assertAllReaders(start);
   for (const collection of collections) {
     const values = collection === 'report' ? snapshot.forecastReportEmployees : snapshot[collection];
-    assert.equal(values.length, empty[collection] ? 0 : 2, `${collection} empty does not erase independent returned collections`);
+    assert.equal(values.length, empty[collection] ? 0 : collectionSizes[collection], `${collection} empty does not erase independent returned collections`);
   }
 }
 empty = {employees: false, projects: false, allocations: false, report: false};
