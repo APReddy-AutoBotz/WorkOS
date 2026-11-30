@@ -126,6 +126,8 @@ On the dashboard, **Client Deployment** shows planned hours for the selected dat
 
 The active project count in workforce and utilization reports counts each project once per worker. Two assignments to the same project contribute both loads and appear as two rows in the planning detail.
 
+The Planning Workspace lists only projects visible to the reviewer. When a worker’s full assignment load cannot be shown, the workspace retains available capacity information and marks their load and project count as unavailable. Bench and overload signals cover workers with complete assignment visibility.
+
 A finance preparer can assess an empty T&M invoice draft and send an in-app notice to its recorded owner and preparer. When one person holds both roles, they receive one notice with both reasons. [Invoice action notices](docs/tasks/WOS-06-INVOICE-ACTION-REQUIRED.md)
 
 Milestone engagements can record acceptance evidence and route it to named independent reviewers. Final approval adds one item in the milestone’s currency to the approved-unbilled register. The reconciliation report follows an accepted milestone through its invoice history and shows the totals at each step. Finance can reserve an accepted item, review the batch, export its milestone CSV and attest to downstream billing against the retained artifact. [Invoice workflow](docs/tasks/WOS-06-MILESTONE-INVOICING.md) · [Milestone billing eligibility](docs/tasks/WOS-06-MILESTONE-ELIGIBILITY.md)

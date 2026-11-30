@@ -5298,6 +5298,7 @@ const readResourcePlanningPayload = async (client,req) => {
       summary: {
         people: 0,
         averagePlanned: 0,
+        unavailableLoadCount: 0,
         averageAvailabilityAdjustedCapacity: null,
         benchCount: 0,
         overloadedCount: 0,
@@ -5308,8 +5309,10 @@ const readResourcePlanningPayload = async (client,req) => {
     };
   }
 
+  const allocationParams = [employeeIds, asOfDate, req.organizationScope.organizationId, req.organizationScope.legalEntityId];
+  const projectVisibility = buildProjectScopeWhere(req, allocationParams, 'p');
   const allocationsResult = await client.query(`
-      select
+      with applicable as (select
         pa.id as allocation_id,
         pa.employee_id,
         pa.project_id,
@@ -5320,18 +5323,24 @@ const readResourcePlanningPayload = async (client,req) => {
         p.project_code,
         p.name as project_name,
         p.client,
-        p.manager_name
+        p.manager_name,
+        (${projectVisibility}) as visible
       from project_allocations pa
-      join projects p on p.id = pa.project_id
+      join projects p on p.id = pa.project_id and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
       where pa.employee_id = any($1)
+        and pa.organization_id=$3 and pa.legal_entity_id=$4
         and pa.status = 'Active'
         and p.status in ('Active', 'Proposed')
         and p.start_date <= $2::date
         and p.end_date >= $2::date
         and pa.start_date <= $2::date
         and pa.end_date >= $2::date
-      order by pa.percentage desc, p.name
-    `, [employeeIds, asOfDate]);
+      )
+      select employee_id, bool_and(visible is true) as complete,
+        coalesce(jsonb_agg(to_jsonb(applicable)-'employee_id'-'visible' order by percentage desc,project_name,allocation_id)
+          filter(where visible),'[]'::jsonb) as allocations
+      from applicable group by employee_id
+    `, allocationParams);
   const availabilityByEmployee = await annualPlanningAvailability(client,req,employees,asOfDate);
   const actualResult = await client.query(`
       select distinct on (employee_id)
@@ -5343,27 +5352,13 @@ const readResourcePlanningPayload = async (client,req) => {
       order by employee_id, week_ending desc
     `, [Number(settings.expectedWeeklyHours || 40), employeeIds, asOfDate, req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
 
-  const allocationsByEmployee = new Map();
-  allocationsResult.rows.forEach(allocation => {
-    const list = allocationsByEmployee.get(allocation.employee_id) || [];
-    list.push({
-      allocation_id: allocation.allocation_id,
-      project_id: allocation.project_id,
-      project_code: allocation.project_code,
-      project_name: allocation.project_name,
-      client: allocation.client,
-      manager_name: allocation.manager_name,
-      percentage: Number(allocation.percentage || 0),
-      billable: Boolean(allocation.billable),
-      start_date: toIsoDate(allocation.start_date),
-      end_date: toIsoDate(allocation.end_date),
-    });
-    allocationsByEmployee.set(allocation.employee_id, list);
-  });
+  const allocationsByEmployee = new Map(allocationsResult.rows.map(row=>[row.employee_id,row]));
   const actualByEmployee = new Map(actualResult.rows.map(row => [row.employee_id, Number(row.actual_utilization || 0)]));
 
   const rows = employees.map(employee => {
-    const allocations = allocationsByEmployee.get(employee.id) || [];
+    const source = allocationsByEmployee.get(employee.id);
+    const allocations = source?.allocations ?? [];
+    const complete = source?.complete ?? true;
     const availability = availabilityByEmployee.get(employee.id);
     const standardWeeklyHours = Number(employee.standard_weekly_hours || settings.expectedWeeklyHours || 40);
     const plannedUtilization = round1(allocations.reduce((sum, allocation) => sum + allocation.percentage, 0));
@@ -5378,30 +5373,32 @@ const readResourcePlanningPayload = async (client,req) => {
       capacity_type: employee.capacity_type,
       contract_type: employee.contract_type,
       standard_weekly_hours: standardWeeklyHours,
-      planned_utilization: plannedUtilization,
+      planned_utilization: complete ? plannedUtilization : null,
       actual_utilization: actualByEmployee.get(employee.id) || 0,
       availability_hours: availability.hours,
       availability_adjusted_capacity_percent: availability.percent,
       approved_leave_days: availability.leaveDays,
       holiday_days: availability.holidayDays,
-      active_project_count: new Set(allocations.map(allocation => allocation.project_id)).size,
-      billable_allocation_percent: billableAllocationPercent,
-      bench: plannedUtilization <= benchThreshold,
-      overloaded: plannedUtilization > highThreshold,
-      underloaded: plannedUtilization < lowThreshold && plannedUtilization > benchThreshold,
-      roll_off_date: rollOffDate,
+      active_project_count: complete ? new Set(allocations.map(allocation => allocation.project_id)).size : null,
+      billable_allocation_percent: complete ? billableAllocationPercent : null,
+      bench: complete && plannedUtilization <= benchThreshold,
+      overloaded: complete && plannedUtilization > highThreshold,
+      underloaded: complete && plannedUtilization < lowThreshold && plannedUtilization > benchThreshold,
+      roll_off_date: complete ? rollOffDate : null,
       allocations,
     };
-  }).sort((a, b) => b.planned_utilization - a.planned_utilization || a.employee_name.localeCompare(b.employee_name));
+  }).sort((a, b) => (b.planned_utilization ?? -1) - (a.planned_utilization ?? -1) || a.employee_name.localeCompare(b.employee_name));
 
   const rollOffSoonCount = rows.filter(row => rollsOffSoon(asOfDate, row.roll_off_date)).length;
+  const unavailableLoadCount = rows.filter(row => row.planned_utilization === null).length;
 
   return {
     generatedAt: new Date().toISOString(),
     asOfDate,
     summary: {
       people: rows.length,
-      averagePlanned: rows.length ? round1(rows.reduce((sum, row) => sum + row.planned_utilization, 0) / rows.length) : 0,
+      unavailableLoadCount,
+      averagePlanned: unavailableLoadCount ? null : round1(rows.reduce((sum, row) => sum + row.planned_utilization, 0) / rows.length),
       averageAvailabilityAdjustedCapacity: rows.every(row=>row.availability_adjusted_capacity_percent !== null) ? round1(rows.reduce((sum, row) => sum + row.availability_adjusted_capacity_percent, 0) / rows.length) : null,
       benchCount: rows.filter(row => row.bench).length,
       overloadedCount: rows.filter(row => row.overloaded).length,
@@ -5510,6 +5507,7 @@ app.get('/api/reports/workforce-command-center', requireDatabase, requireAuth, r
       missingTeamsLinks: integrations.rows[0]?.missing_teams_links || 0,
       projectStaffingRisks: staffingRiskResult.rows[0]?.staffing_risks || 0,
       benchCount: planning.summary.benchCount,
+      unavailableLoadCount: planning.summary.unavailableLoadCount ?? 0,
       overloadedCount: planning.summary.overloadedCount,
       underloadedCount: planning.summary.underloadedCount,
       topRisks,

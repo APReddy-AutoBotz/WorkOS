@@ -155,6 +155,25 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    return response.body;
  };
  const beforeQuality=await quality(scoped);
+ const planPath='/api/reports/resource-planning?date='+today;
+ const restrictedPlan=await request(planPath,scoped);
+ assert.equal(restrictedPlan.status,200,JSON.stringify(restrictedPlan.body));
+ const mixed=restrictedPlan.body.rows.find(row=>row.employee_id===f.ownerId);
+ assert.ok(mixed.allocations.some(a=>a.project_id===f.projectId));
+ assert.ok(mixed.allocations.every(a=>a.project_id===f.projectId));
+ assert.doesNotMatch(JSON.stringify(restrictedPlan.body),/SYN-HIDDEN|synthetic-hidden-forecast-project|Synthetic confidential hidden project/);
+ for(const field of ['planned_utilization','billable_allocation_percent','active_project_count','roll_off_date'])assert.equal(mixed[field],null,field);
+ for(const band of ['overloaded','bench','underloaded'])assert.equal(mixed[band],false,band);
+ assert.equal(restrictedPlan.body.summary.averagePlanned,null);
+ assert.ok(restrictedPlan.body.summary.unavailableLoadCount>0);
+ const fullPlan=await request(planPath);
+ assert.equal(fullPlan.status,200,JSON.stringify(fullPlan.body));
+ const fullWorker=fullPlan.body.rows.find(row=>row.employee_id===f.ownerId);
+ assert.ok(fullWorker.allocations.some(a=>a.project_id==='synthetic-hidden-forecast-project'));
+ assert.ok(fullWorker.planned_utilization>0);
+ const command=await request('/api/reports/workforce-command-center?date='+today,scoped);
+ assert.equal(command.status,200,JSON.stringify(command.body));
+ assert.equal(command.body.unavailableLoadCount,restrictedPlan.body.summary.unavailableLoadCount);
  await pool.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
    select 'quality-scope-'||id,$1,id,0,start_date-1,start_date,false,'Completed',organization_id,legal_entity_id
    from projects where id=any($2::text[])`,[f.ownerId,[f.projectId,'synthetic-hidden-forecast-project']]);

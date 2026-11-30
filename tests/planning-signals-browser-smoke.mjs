@@ -31,6 +31,15 @@ try {
   assert.deepEqual(await names.allTextContents(),ordered);
   const highlights = page.getByRole('heading',{name:'Upcoming roll-offs'}).locator('../..').locator('..');
   assert.deepEqual(await highlights.locator('button p:first-child').allTextContents(),ordered.slice(0,8));
+  await page.reload();
+  await page.evaluate(report=>window.showPlanningReport(report),{
+    asOfDate:day(0),rows:[{...rows[0],plannedUtilization:null,activeProjectCount:null,rollOffDate:null,bench:false}],
+    summary:{people:1,unavailableLoadCount:1,averagePlanned:null,averageAvailabilityAdjustedCapacity:null,
+      benchCount:0,overloadedCount:0,underloadedCount:0,rollOffSoonCount:0},
+  });
+  await page.getByText('Load unavailable',{exact:true}).waitFor();
+  await page.getByText('Planned percentage unavailable',{exact:true}).waitFor();
+  await page.getByText('Project count unavailable',{exact:true}).waitFor();
   console.log('Planning roll-off boundaries, report-relative ordering, highlights and complete drill-down passed.');
 } finally {
   await browser.close();
