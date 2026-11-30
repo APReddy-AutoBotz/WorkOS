@@ -51,13 +51,13 @@ const reportLenses: Array<{
 ];
 
 const getPrimaryMetric = (lens: ReportLens, report?: UtilizationReport) => {
-  if (!report || report.rows.length === 0) return '--';
+  if (!report || report.summary.rows === 0) return '--';
   if (lens === 'actual') return report.summary.averageActual == null ? 'Unavailable' : formatPercent(report.summary.averageActual);
-  return formatPercent(report.summary.averagePlanned);
+  return report.summary.averagePlanned === null ? 'Unavailable' : formatPercent(report.summary.averagePlanned);
 };
 
 const getExceptionCount = (lens: ReportLens, report?: UtilizationReport) => {
-  if (!report || report.rows.length === 0) return '--';
+  if (!report || report.summary.rows === 0) return '--';
   if (lens === 'actual') return report.summary.actualWorkerCount ? report.summary.actualBelowThreshold : 'Unavailable';
   return report.summary.overloaded;
 };
@@ -135,7 +135,7 @@ export const UtilizationReports = () => {
   const exceptionRows = useMemo(() => {
     if (!selectedReport) return [];
     if (selectedLens === 'actual') {
-      return selectedReport.rows
+      return [...selectedReport.rows,...(selectedReport.unavailablePlans ?? [])]
         .filter(row => row.latestApprovedWeek && selectedReport.expectedWeeklyHours > 0 &&
           (row.actualUtilization < selectedReport.thresholds.low || row.actualUtilization <= selectedReport.thresholds.bench))
         .sort((a, b) => a.actualUtilization - b.actualUtilization)
@@ -207,18 +207,19 @@ export const UtilizationReports = () => {
         })}
       </div>}
 
-      {selectedReport?.rows.length === 0 && (
+      {Boolean(selectedReport?.unavailablePlans?.length) && <p role="status">Planned bands cover workers with complete project visibility. Unavailable worker plans: {selectedReport?.unavailablePlans?.length}.</p>}
+      {selectedReport?.summary.rows === 0 && (
         <div role="status" className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           No utilization data was returned for the selected report.
         </div>
       )}
 
-      {selectedReport && selectedReport.rows.length > 0 && <div className="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr_1.1fr]">
+      {selectedReport && selectedReport.summary.rows > 0 && <div className="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr_1.1fr]">
         <Card title={`${selectedConfig.title} Snapshot`}>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {[
               { label: 'Population', value: selectedReport.summary.rows },
-              { label: 'Avg Planned', value: formatPercent(selectedReport.summary.averagePlanned) },
+              { label: 'Avg Planned', value: getPrimaryMetric('planned',selectedReport) },
               { label: 'Avg Current', value: getPrimaryMetric('actual', selectedReport) },
               { label: 'Planned bench', value: selectedReport.summary.bench },
             ].map(item => (

@@ -303,6 +303,7 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
   const thresholds = r.thresholds as Record<string, unknown> | undefined;
   const summary = r.summary as Record<string, unknown> | undefined;
   const rows = Array.isArray(r.rows) ? (r.rows as Record<string, unknown>[]) : [];
+  const incomplete = (row: Record<string, unknown>) => row.planned_utilization === null || row.active_project_count === null || row.utilization_band === 'Unavailable';
   return {
     mode: r.mode as UtilizationReport['mode'],
     asOfDate: String(r.asOfDate),
@@ -316,7 +317,7 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
     },
     summary: {
       rows: Number(summary?.rows ?? rows.length),
-      averagePlanned: Number(summary?.averagePlanned ?? 0),
+      averagePlanned: summary?.averagePlanned === null ? null : Number(summary?.averagePlanned ?? 0),
       averageActual: summary?.averageActual == null ? null : Number(summary.averageActual),
       actualWorkerCount: Number(summary?.actualWorkerCount ?? 0),
       actualBelowThreshold: Number(summary?.actualBelowThreshold ?? 0),
@@ -324,7 +325,12 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
       underutilized: Number(summary?.underutilized ?? 0),
       bench: Number(summary?.bench ?? 0),
     },
-    rows: rows.map(normalizeUtilizationReportEmployee),
+    rows: rows.filter(row => !incomplete(row)).map(normalizeUtilizationReportEmployee),
+    unavailablePlans: rows.filter(incomplete).map(row => ({
+      id: String(row.id), employeeId: String(row.employee_id), name: String(row.name), department: String(row.department),
+      actualUtilization: roundMetric(Number(row.actual_utilization ?? 0)),
+      latestApprovedWeek: row.latest_approved_week ? String(row.latest_approved_week).slice(0,10) : null,
+    })),
   };
 };
 
