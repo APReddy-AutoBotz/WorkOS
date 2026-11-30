@@ -192,8 +192,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await schedule.getByText('Verified schedule unavailable for this contract or access level.').waitFor();
       await pool.query("insert into user_permission_grants(user_id,permission_key) values($1,'commercial.fixed_fee_eligibility.issue')",[identities.manager.id]);
       await showSchedule();
-      await schedule.getByText('1 installment · GBP 10000',{exact:true}).waitFor();
-      await schedule.getByText('1 installment · GBP 15000.0001',{exact:true}).waitFor();
+      await schedule.getByText('1 installment Â· GBP 10000',{exact:true}).waitFor();
+      await schedule.getByText('1 installment Â· GBP 15000.0001',{exact:true}).waitFor();
       const readinessPromise = page.waitForResponse(response => new URL(response.url()).pathname === `${lifecyclePrefix}/Project/${promoted.id}/readiness`);
       await button(`Inspect closure dependencies for ${promoted.code}`).click();const readinessResponse = await readinessPromise;assert.equal(readinessResponse.status(), 200);const readiness = await readinessResponse.json();
       assert.equal(readiness.available, false);assert.equal(readiness.evidence.openAssignments, 0);assert.equal(readiness.evidence.draftSubmittedWorkLines, 0);assert.equal(readiness.evidence.ownerActive, true);
