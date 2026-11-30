@@ -34,6 +34,9 @@ export const getAllocationLoad = (
   return roundMetric(load);
 };
 
+export const countAssignedProjects = (allocations: ReadonlyArray<Pick<Allocation, 'projectId'>>) =>
+  new Set(allocations.map(allocation => allocation.projectId)).size;
+
 export const getActiveAllocationsForEmployee = (
   employeeId: string,
   allocations: Allocation[],
@@ -218,7 +221,7 @@ export const buildResourcePlanningReport = ({
       availabilityAdjustedCapacityPercent,
       approvedLeaveDays: availabilityEntry?.approvedLeaveDays || 0,
       holidayDays: availabilityEntry?.holidayDays || 0,
-      activeProjectCount: relevantAllocations.length,
+      activeProjectCount: countAssignedProjects(relevantAllocations),
       billableAllocationPercent,
       bench: plannedUtilization <= settings.benchThreshold,
       overloaded: plannedUtilization > settings.utilizationThresholdHigh,

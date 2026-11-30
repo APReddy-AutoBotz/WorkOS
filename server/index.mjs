@@ -5153,7 +5153,7 @@ const getUtilizationReport = async (req, res, mode) => {
               and pa.start_date <= $1::date
               and pa.end_date >= $1::date
           ), 0) as planned_utilization,
-          count(pa.id) filter (
+          count(distinct p.id) filter (
             where pa.status = 'Active'
               and p.id is not null
               and (p.status = 'Active' or ($6::boolean and p.status = 'Proposed'))
@@ -5384,7 +5384,7 @@ const readResourcePlanningPayload = async (client,req) => {
       availability_adjusted_capacity_percent: availability.percent,
       approved_leave_days: availability.leaveDays,
       holiday_days: availability.holidayDays,
-      active_project_count: allocations.length,
+      active_project_count: new Set(allocations.map(allocation => allocation.project_id)).size,
       billable_allocation_percent: billableAllocationPercent,
       bench: plannedUtilization <= benchThreshold,
       overloaded: plannedUtilization > highThreshold,

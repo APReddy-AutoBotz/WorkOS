@@ -28,7 +28,7 @@ import {
 } from './apiClient';
 import type { OrganizationScope } from './apiClient';
 import {canFetchScopedAuditHistory} from './accessControl';
-import { buildResourcePlanningReport, getAllocationLoad, getLatestApprovedActualUtilization, getActiveAllocationsForEmployee, getDefaultUtilizationEligible, getUtilizationEligibleEmployees } from './calculations';
+import { buildResourcePlanningReport, countAssignedProjects, getAllocationLoad, getLatestApprovedActualUtilization, getActiveAllocationsForEmployee, getDefaultUtilizationEligible, getUtilizationEligibleEmployees } from './calculations';
 import { roundMetric } from '../lib/format';
 import { validateDeactivateManager, validateEmployeeHierarchy } from './orgChart';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, hasPermission } from './permissions';
@@ -154,7 +154,7 @@ function enrichEmployees(employees: Employee[], allocations: Allocation[], proje
     ...emp,
     plannedUtilization: getAllocationLoad(emp.id, allocations, projects, today, today),
     actualUtilization: getLatestApprovedActualUtilization(emp.id, timesheets, settings),
-    activeProjectCount: getActiveAllocationsForEmployee(emp.id, allocations, projects, today, today).length,
+    activeProjectCount: countAssignedProjects(getActiveAllocationsForEmployee(emp.id, allocations, projects, today, today)),
   }));
 }
 
@@ -2709,7 +2709,7 @@ const buildLocalUtilizationReport = async (mode: UtilizationReportMode, months =
     ...employee,
     plannedUtilization: getAllocationLoad(employee.id, allocations, projects, asOfDate, asOfDate, includeProposed),
     actualUtilization: settings.expectedWeeklyHours > 0 ? roundMetric((latestByWorker.get(employee.id)?.billableHours ?? 0) * 100 / settings.expectedWeeklyHours) : 0,
-    activeProjectCount: getActiveAllocationsForEmployee(employee.id, allocations, projects, asOfDate, asOfDate, includeProposed).length,
+    activeProjectCount: countAssignedProjects(getActiveAllocationsForEmployee(employee.id, allocations, projects, asOfDate, asOfDate, includeProposed)),
   }));
   const measured = rows.filter(row => row.latestApprovedWeek && settings.expectedWeeklyHours > 0);
   return {

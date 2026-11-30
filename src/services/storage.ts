@@ -30,7 +30,7 @@ import {
   TeamsActionToken,
   IntegrationEventLog
 } from '../types';
-import { getActiveAllocationsForEmployee, getAllocationLoad, getLatestApprovedActualUtilization, overlapsDateRange } from './calculations';
+import { countAssignedProjects, getActiveAllocationsForEmployee, getAllocationLoad, getLatestApprovedActualUtilization, overlapsDateRange } from './calculations';
 import {
   createDefaultCatalog,
   DEFAULT_COUNTRIES,
@@ -588,7 +588,7 @@ export class DataStorage {
         ...emp,
         plannedUtilization: plannedUtil,
         actualUtilization: actualUtil,
-        activeProjectCount: empAlloc.length
+        activeProjectCount: countAssignedProjects(empAlloc)
       };
     });
 

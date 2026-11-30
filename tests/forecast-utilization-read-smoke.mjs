@@ -38,6 +38,7 @@ const baseProjects = [
   {id: 'project-synthetic-two', project_code: 'SYN-P2', name: 'Synthetic Proposed Project', client: 'Synthetic Client', manager_id: 'manager-synthetic', manager_name: 'Synthetic Manager', start_date: '2020-01-01', end_date: '2035-12-31', status: 'Proposed', billable: false},
 ];
 const baseAllocations = [
+  {id: 'allocation-synthetic-split', employee_id: 'worker-synthetic-one', project_id: 'project-synthetic-one', percentage: 5, start_date: '2020-01-01', end_date: '2035-12-31', status: 'Active', billable: false},
   {id: 'allocation-synthetic-one', employee_id: 'worker-synthetic-one', project_id: 'project-synthetic-one', percentage: '87.565', start_date: '2020-01-01T00:00:00Z', end_date: '2035-12-31T00:00:00Z', status: 'Active', billable: true, role_on_project: 'Synthetic Delivery'},
   {id: 'allocation-synthetic-two', employee_id: 'worker-synthetic-two', project_id: 'project-synthetic-two', percentage: 61.255, start_date: '2020-01-01', end_date: '2035-12-31', status: 'Active', billable: false},
 ];
@@ -131,7 +132,7 @@ const assertParity = (snapshot, months = 3) => {
   const employees = rawEmployees().map(normalizeEmployee).map(employee => ({...employee,
     plannedUtilization: getAllocationLoad(employee.id, allocations, projects, today, today),
     actualUtilization: getLatestApprovedActualUtilization(employee.id, timesheets, settings),
-    activeProjectCount: getActiveAllocationsForEmployee(employee.id, allocations, projects, today, today).length,
+    activeProjectCount: new Set(getActiveAllocationsForEmployee(employee.id, allocations, projects, today, today).map(a => a.projectId)).size,
   }));
   assert.deepEqual(snapshot.employees, employees, 'employee enrichment retains the existing normalizers, nested evidence and calculations');
   assert.deepEqual(snapshot.projects, projects, 'project normalizer, dates and ordering are unchanged');
@@ -220,6 +221,7 @@ assertAllReaders(start);
 
 // Every combination of successful empty/mixed collections remains a complete success.
 const collections = ['employees', 'projects', 'allocations', 'report'];
+const collectionSizes = {employees: baseEmployees.length, projects: baseProjects.length, allocations: baseAllocations.length, report: 2};
 for (let mask = 0; mask < 16; mask += 1) {
   empty = Object.fromEntries(collections.map((collection, index) => [collection, Boolean(mask & (1 << index))]));
   start = calls.length;
@@ -228,7 +230,7 @@ for (let mask = 0; mask < 16; mask += 1) {
   assertAllReaders(start);
   for (const collection of collections) {
     const values = collection === 'report' ? snapshot.forecastReportEmployees : snapshot[collection];
-    assert.equal(values.length, empty[collection] ? 0 : 2, `${collection} empty does not erase independent returned collections`);
+    assert.equal(values.length, empty[collection] ? 0 : collectionSizes[collection], `${collection} empty does not erase independent returned collections`);
   }
 }
 empty = {employees: false, projects: false, allocations: false, report: false};
