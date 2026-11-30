@@ -1003,3 +1003,5 @@ WOS-CORE-005 and WOS-RES-009. The [assignment version PostgreSQL suite](../../te
 WOS-ORG-007 and WOS-CORE-005. The [production identity suite](../../tests/production-identity-smoke.mjs) checks the recorded release owner, evidence, timestamp and state across activation, suspension and restoration. It exercises a retried suspension and a stale activation against the same authenticated session.
 
 WOS-IAM-005, WOS-RPT-005 and WOS-RPT-006. The scoped data-quality query applies both worker and project visibility to allocation timeline issues before pagination, counts and export. The [PostgreSQL integration test](../../tests/native-forecast-postgres-smoke.mjs) compares a team lead's visible assignment with the administrator's complete result and reconciles dashboard and CSV totals.
+
+For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.

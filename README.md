@@ -122,7 +122,7 @@ Buyers can require approval for changes to selected assignment fields. A pending
 
 Authorized operators can evaluate weekly submission deadlines and issue in-app notices to the affected worker and configured overdue contact. A submitted timesheet suppresses the missing-submission notice. [Weekly deadline notices](docs/tasks/WOS-04-DEADLINE-INAPP-NOTICES.md)
 
-On the dashboard, **Client Deployment** shows planned hours for the selected date, director and visible projects. Percentage assignments use eligible workers’ available hours after leave. Fixed-hour assignments distribute their total across the full assignment. The report shows each client’s billable planned hours and the share of hours assigned to the three largest clients.
+The planning workspace uses its report date for client planned hours. On the dashboard, **Client Deployment** shows planned hours for the selected date, director and visible projects. Percentage assignments use eligible workers’ available hours after leave. Fixed-hour assignments distribute their total across the full assignment. The report shows each client’s billable planned hours and the share of hours assigned to the three largest clients.
 
 The active project count in workforce and utilization reports counts each project once per worker. Two assignments to the same project contribute both loads and appear as two rows in the planning detail.
 
