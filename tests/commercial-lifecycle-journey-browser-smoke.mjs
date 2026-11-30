@@ -58,9 +58,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       const result = await apiRequest(path, {method: 'POST', body});assert.equal(result.status, 201, `real fixture setup ${path}`);return result.body;
     };
     const terms = {name: 'Synthetic lifecycle contract', model: 'fixed_fee', startsOn: '2020-01-01', endsOn: '2099-12-31', effectiveFrom: '2020-01-01', currency: 'GBP', value: '25000.0001', billingTerms: 'Synthetic protected billing terms', documents: [{name: 'Synthetic terms', url: 'https://example.test/synthetic-lifecycle.pdf'}]};
-    const contract = await command('/contracts', {...terms, number: 'SYN-LIFECYCLE-CONTRACT', clientId, reason: 'Synthetic lifecycle contract setup'});
+    const contract = await command('/contracts', {...terms, installments:[{dueOn:'2020-01-01',amount:'10000'},{dueOn:'2099-01-01',amount:'15000.0001'}], number: 'SYN-LIFECYCLE-CONTRACT', clientId, reason: 'Synthetic lifecycle contract setup'});
     const pin = contract.versions[0].id;
-    const revision = await command(`/contracts/${contract.id}/versions`, {...terms, effectiveFrom: future, expectedVersion: 1, value: '30000.0002', reason: 'Synthetic future terms setup'});
+    const revision = await command(`/contracts/${contract.id}/versions`, {...terms, effectiveFrom: future, expectedVersion: 1, installments:[{dueOn:'2099-01-01',amount:'30000.0002'}], value: '30000.0002', reason: 'Synthetic future terms setup'});
     const futurePin = revision.versions.find(version => version.version === 2).id;
     const engagementInput = {code: 'SYN-LIFECYCLE-ENGAGEMENT', name: 'Synthetic lifecycle engagement', model: 'fixed_fee', ownerId, startsOn: '2020-01-01', endsOn: '2099-12-31', currency: 'GBP', budget: '10000.0001', contractId: contract.id, contractVersionId: pin, clientId, attributionId: null, reason: 'Synthetic lifecycle engagement setup'};
     const engagement = await command('/engagements', engagementInput);
@@ -186,6 +186,14 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         assert.deepEqual(result.events.map(event => event.sequence), Array.from({length: count}, (_, index) => count - index));assert(result.events.every(event => event.contractVersionId === pin));
         await page.getByText(`Reason: ${privateReason}`, {exact: true}).first().waitFor();assert.equal(await page.locator('script').filter({hasText: 'syntheticLifecycleExecuted'}).count(), 0);
       }
+      const showSchedule=()=>button(`Inspect closure dependencies for ${contract.number}`).click();
+      await showSchedule();
+      const schedule=page.getByRole('region',{name:'Fixed-fee installments awaiting registration'});
+      await schedule.getByText('Verified schedule unavailable for this contract or access level.').waitFor();
+      await pool.query("insert into user_permission_grants(user_id,permission_key) values($1,'commercial.fixed_fee_eligibility.issue')",[identities.manager.id]);
+      await showSchedule();
+      await schedule.getByText('1 installment · GBP 10000',{exact:true}).waitFor();
+      await schedule.getByText('1 installment · GBP 15000.0001',{exact:true}).waitFor();
       const readinessPromise = page.waitForResponse(response => new URL(response.url()).pathname === `${lifecyclePrefix}/Project/${promoted.id}/readiness`);
       await button(`Inspect closure dependencies for ${promoted.code}`).click();const readinessResponse = await readinessPromise;assert.equal(readinessResponse.status(), 200);const readiness = await readinessResponse.json();
       assert.equal(readiness.available, false);assert.equal(readiness.evidence.openAssignments, 0);assert.equal(readiness.evidence.draftSubmittedWorkLines, 0);assert.equal(readiness.evidence.ownerActive, true);

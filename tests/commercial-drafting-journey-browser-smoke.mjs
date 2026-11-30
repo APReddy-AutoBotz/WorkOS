@@ -226,6 +226,13 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.deepEqual((await postRelease(identities.reader)).body,receipt.body);
     assert.equal((await postRelease(identities.reader,{...releaseCommand,reason:'Changed instructions'})).status,409);
     assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_id=$1 and action='Release'",[po.result.id])).rows[0].n,1);
+    const outstandingSchedule=async()=>{
+      const response=await apiRequest('/lifecycle/Contract/'+contractId+'/readiness',{identity:identities.reader});
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      return response.body.evidence.outstandingInstallments;
+    };
+    const scheduled={contractVersionId:versionId,currency:'GBP',dueCount:1,dueAmount:'12000',futureCount:1,futureAmount:'345.6789'};
+    if (reversalScenario==='stale reviewer') assert.equal(await outstandingSchedule(),null);
     const grant='commercial.fixed_fee_eligibility.issue';
     const path='/fixed-fee-schedules/'+versionId+'/register';
     const command={installment:1,engagementId:engagement.result.id,reason:'Reviewed contractually due installment'};
@@ -234,6 +241,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     for(const role of ['Employee','Admin']) await pool.query(
       'insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[role,grant]);
     assert.equal((await issue(identities.reader)).status,409);
+    if (reversalScenario==='stale reviewer') assert.deepEqual(await outstandingSchedule(),scheduled);
     const activation=await apiRequest('/lifecycle/Engagement/'+engagement.result.id+'/transitions',{method:'POST',
       body:{expectedSequence:0,state:'Active',contractVersionId:versionId,reason:'Synthetic engagement activation',approvalReference:null}});
     assert.equal(activation.status,201,JSON.stringify(activation.body));
@@ -267,6 +275,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     await schedule.getByText(/Installment 1 · GBP 12000.0000 · Approved/).waitFor();
     await schedule.getByText(/Approval identities verified/).waitFor();
     const registered=(await saved.json()).receipts[0];
+    if (reversalScenario==='stale reviewer') assert.deepEqual(await outstandingSchedule(),{...scheduled,dueCount:0,dueAmount:'0'});
     assert.equal((await issue(identities.reader)).body.receipts[0].itemId,registered.itemId);
     assert.equal((await issue(identities.reader,{...command,reason:'Changed reason'})).status,409);
     assert.equal((await apiRequest(path,{identity:identities.reader,headers:{'x-legal-entity-id':'other-synthetic-entity'}})).status,403);

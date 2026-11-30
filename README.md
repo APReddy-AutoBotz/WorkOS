@@ -86,6 +86,8 @@ Closure review counts assignments and unfinished work within the viewer’s allo
 
 Authorized reviewers can inspect committed, consumed and remaining purchase order amounts for the whole contract from any closure screen. Each currency has its own total. Invoice confirmation moves a committed amount to consumed, preserving the remaining balance.
 
+Contract closure review shows the count and value of unregistered fixed-fee installments due through the inspection date and those due later. Finance sees the adopted schedule in its own currency. Registration assigns an installment to an engagement and removes it from the outstanding schedule. Approval and invoice checks still apply.
+
 Milestone acceptance reviews can be cancelled at the stage a manager inspected. Finance can recover the cancellation receipt after a lost response. In closure inspection, milestone reviewers can see how many milestones still await final acceptance. For a project, this count covers the parent engagement. Final approval removes the milestone from the count even while billing is outstanding.
 
 Closure inspection also shows milestone charges and credits awaiting billing confirmation to users who can view milestone invoice reconciliation. Each registered item counts separately until its current invoice has a confirmation matching the exported artifact. Project inspections show this count for the parent engagement.
