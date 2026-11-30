@@ -76,6 +76,8 @@ The WOS-04 report checks exercise zero-valued bench, underutilization and overlo
 
 Reporting acceptance for WOS-RPT-005 includes a team lead whose worker has assignments on two differently scoped projects. The allocation timeline issues in the report, dashboard and exported CSV must reconcile to the visible project.
 
+Planning acceptance uses that mixed-project worker to check authorized detail, unavailable load, suppression of staffing signals and workforce command-center coverage. An administrator with complete visibility can still reconcile the worker’s combined load.
+
 | Issue | Evidence to reuse | Next action and exit condition | Accountable role |
 | --- | --- | --- | --- |
 | [WOS-01 #3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3) | Bootstrap import verified against all 118 included file hashes and five hosted acceptance jobs | Retain the historical import and reference-source attestations. [Buyer-configurable branding merged](https://github.com/APReddy-AutoBotz/WorkOS/pull/361). | Engineering release lead |

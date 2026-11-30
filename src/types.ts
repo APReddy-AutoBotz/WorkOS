@@ -536,14 +536,14 @@ export interface ResourcePlanningRow {
   capacityType?: string;
   contractType?: string;
   standardWeeklyHours: number;
-  plannedUtilization: number;
+  plannedUtilization: number | null;
   actualUtilization: number;
   availabilityHours: number | null;
   availabilityAdjustedCapacityPercent: number | null;
   approvedLeaveDays: number | null;
   holidayDays: number | null;
-  activeProjectCount: number;
-  billableAllocationPercent: number;
+  activeProjectCount: number | null;
+  billableAllocationPercent: number | null;
   bench: boolean;
   overloaded: boolean;
   underloaded: boolean;
@@ -556,7 +556,8 @@ export interface ResourcePlanningReport {
   asOfDate: string;
   summary: {
     people: number;
-    averagePlanned: number;
+    averagePlanned: number | null;
+    unavailableLoadCount?: number;
     averageAvailabilityAdjustedCapacity: number | null;
     benchCount: number;
     overloadedCount: number;
@@ -577,6 +578,7 @@ export interface WorkforceCommandCenterReport {
   missingTeamsLinks: number;
   projectStaffingRisks: number;
   benchCount: number;
+  unavailableLoadCount?: number;
   overloadedCount: number;
   underloadedCount: number;
   topRisks: Array<{

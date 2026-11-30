@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
+
 WOS-RPT-002 and WOS-RES-004 count distinct projects per worker across utilization reports, workforce records and planning detail. The [PostgreSQL forecast journey](../../tests/native-forecast-postgres-smoke.mjs) reconciles three active assignments on one project to one project and their combined utilization.
 
 WOS-RPT-001 and WOS-RES-004 use the same daily assignment calculation for the dashboard client distribution and worker forecast. The [PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) checks dated quantities and access. The [dashboard browser journey](../../tests/data-quality-export-browser-smoke.mjs) checks date selection and revocation. The report is read-only and requires no migration.

@@ -19,6 +19,7 @@ import { rollsOffSoon } from '../../shared/planning-roll-off.mjs';
 const byRollOffDate = (a: ResourcePlanningRow, b: ResourcePlanningRow) =>
   (a.rollOffDate ?? '').localeCompare(b.rollOffDate ?? '') || a.employeeCode.localeCompare(b.employeeCode);
 const bandForRow = (row: ResourcePlanningRow) => {
+  if (row.plannedUtilization === null) return { label: 'Load unavailable', variant: 'neutral' as const };
   if (row.overloaded) return { label: 'Overload', variant: 'danger' as const };
   if (row.bench) return { label: 'Bench', variant: 'warning' as const };
   if (row.underloaded) return { label: 'Underload', variant: 'info' as const };
@@ -78,7 +79,7 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
     return band === 'Roll-off' ? filtered.sort(byRollOffDate) : filtered;
   }, [report, search, band]);
 
-  const maxLoad = Math.max(...(report?.rows || []).map(row => row.plannedUtilization), 100);
+  const maxLoad = Math.max(...(report?.rows || []).map(row => row.plannedUtilization ?? 0), 100);
   const rollOffRows = (report?.rows || [])
     .filter(row => rollsOffSoon(report.asOfDate, row.rollOffDate))
     .sort(byRollOffDate)
@@ -116,13 +117,14 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-6">
         <Metric label="People" value={report.summary.people} sub="Planning population" icon={UsersRound} />
-        <Metric label="Avg Planned" value={`${report.summary.averagePlanned}%`} sub="Allocation load" icon={Gauge} />
+        <Metric label="Avg Planned" value={report.summary.averagePlanned === null ? 'Unavailable' : `${report.summary.averagePlanned}%`} sub="Allocation load" icon={Gauge} />
         <Metric label="Annual availability" value={report.summary.averageAvailabilityAdjustedCapacity === null ? 'Unavailable' : `${report.summary.averageAvailabilityAdjustedCapacity}%`} sub={`Share of scheduled hours in ${report.asOfDate.slice(0,4)}`} icon={ShieldCheck} />
         <Metric label="Bench" value={report.summary.benchCount} sub="Low load" icon={Layers3} />
         <Metric label="Overload" value={report.summary.overloadedCount} sub="Above threshold" icon={AlertTriangle} />
         <Metric label="Roll-off" value={report.summary.rollOffSoonCount} sub="Next 45 days" icon={CalendarClock} />
       </div>
 
+      {Boolean(report.summary.unavailableLoadCount) && <p role="status">Load is unavailable for {report.summary.unavailableLoadCount} {report.summary.unavailableLoadCount === 1 ? 'worker' : 'workers'}. Staffing signals cover workers with complete assignment visibility.</p>}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[0.8fr_1.2fr]">
         <Card title="Planning Actions" className="xl:sticky xl:top-24">
           <div className="space-y-3">
@@ -177,17 +179,17 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
                   </div>
                   <div>
                     <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-slate-400">
-                      <span>{row.plannedUtilization}% planned</span>
+                      <span>{row.plannedUtilization === null ? 'Planned percentage unavailable' : `${row.plannedUtilization}% planned`}</span>
                       <span>{row.availabilityHours === null ? 'Annual hours unavailable' : `${row.availabilityHours}h available in ${report.asOfDate.slice(0,4)}`}</span>
                     </div>
-                    <div className="mt-2 h-2 rounded-full bg-slate-100">
+                    {row.plannedUtilization !== null && <div className="mt-2 h-2 rounded-full bg-slate-100">
                       <div
                         className={cn('h-full rounded-full', row.overloaded ? 'bg-danger' : row.bench || row.underloaded ? 'bg-warning' : 'bg-primary')}
                         style={{ width: `${Math.min(100, Math.round((row.plannedUtilization / maxLoad) * 100))}%` }}
                       />
-                    </div>
+                    </div>}
                   </div>
-                  <p className="text-xs font-black uppercase tracking-widest text-slate-400">{row.activeProjectCount} projects</p>
+                  <p className="text-xs font-black uppercase tracking-widest text-slate-400">{row.activeProjectCount === null ? 'Project count unavailable' : `${row.activeProjectCount} projects`}</p>
                   {canFocusAllocationControl && (
                     <button
                       onClick={() => onFocusAllocation?.({
