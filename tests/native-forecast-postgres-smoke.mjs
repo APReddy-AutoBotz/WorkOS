@@ -29,6 +29,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    enabled:true,expectedRevision:0,evidence:'Synthetic utilization report boundary validation'
  }});
  assert.equal(planningRelease.status,201,JSON.stringify(planningRelease.body));
+ const splitPlan=await request('/api/reports/resource-planning?date='+today);
+ assert.equal(splitPlan.status,200,JSON.stringify(splitPlan.body));
+ const splitWorker=splitPlan.body.rows.find(row=>row.employee_id===f.ownerId);
+ assert.deepEqual(splitWorker.allocations.map(row=>row.allocation_id).sort(),[ids.primary,ids.split,ids.zero].sort());
+ assert.equal(splitWorker.active_project_count,1);
+ assert.equal(splitWorker.planned_utilization,25);
+ for(const mode of ['actual','planned','forecast']){
+   const report=await request('/api/reports/'+mode+'-utilization?date='+today+'&months=1');
+   assert.equal(report.status,200,JSON.stringify(report.body));
+   const worker=report.body.rows.find(row=>row.id===f.ownerId);
+   assert.equal(worker.active_project_count,1);
+   assert.equal(Number(worker.planned_utilization),25);
+ }
  await pool.query(`insert into timesheets(id,employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
    values(gen_random_uuid(),$1,'2020-03-22','Submitted',38,38,$2,$3),
          (gen_random_uuid(),$1,'2020-03-29','Approved',20,20,$2,$3),
