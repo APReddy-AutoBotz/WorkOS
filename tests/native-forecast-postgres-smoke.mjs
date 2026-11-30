@@ -113,6 +113,37 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  // no hidden record/count/quantity and never label the visible subset as bench.
  await pool.query("insert into projects(id,project_code,name,client,manager_id,manager_name,project_type,billable,start_date,end_date,status,country,organization_id,legal_entity_id)values('synthetic-hidden-forecast-project','SYN-HIDDEN','Synthetic confidential hidden project','Synthetic local client',$1,'Synthetic manager','Synthetic',false,$2::date-1,$2::date+400,'Active','US',$3,$4)",[f.otherOwnerId,today,f.organizationId,f.legalEntityId]);const hiddenCreated=await request('/api/allocations',{method:'POST',body:{employee_id:f.ownerId,project_id:'synthetic-hidden-forecast-project',percentage:7,start_date:today,end_date:nativeCheckpoint(today,3),billable:false,status:'Active'}});assert.equal(hiddenCreated.status,200,JSON.stringify(hiddenCreated.body));await pool.query("insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)values($1,'SYN-NATIVE-LEAD','Synthetic native team lead','synthetic-native-lead@example.test','Consultant','Delivery','US','director-commercial','Active',$2,$3)",[scopedLead,f.organizationId,f.legalEntityId]);await pool.query("insert into role_permissions(role_name,permission_key,enabled)select 'TeamLead',k,true from unnest($1::text[])k on conflict(role_name,permission_key)do update set enabled=true",[['employees.view','projects.view','allocations.view','reports.view_utilization','reports.export']]);identities.denied.employeeRecordId=scopedLead;identities.denied.employeeId=(await pool.query('select employee_id from employees where id=$1',[scopedLead])).rows[0].employee_id;await pool.query('update users set employee_record_id=$1,employee_id=$2 where id=$3',[scopedLead,identities.denied.employeeId,identities.denied.id]);await pool.query('update employees set reporting_manager_id=$1 where id=$2',[scopedLead,f.ownerId]);assert.equal((await request(base+f.ownerId+'/evidence?'+q(),{identity:identities.denied})).status,404,'historical project rows are re-scoped');const teamSource=await request('/api/allocations',{method:'POST',body:{employee_id:scopedLead,project_id:f.projectId,percentage:1,start_date:today,end_date:nativeCheckpoint(today,3),billable:true,status:'Active'}});assert.equal(teamSource.status,200,JSON.stringify(teamSource.body));const hidden=await get(3,f.ownerId,{identity:identities.denied});assert.equal(hidden.status,200,JSON.stringify(hidden.body));assert.equal(hidden.body.result.assignments,null);assert.equal(hidden.body.result.sourceReason,'SCOPED_SOURCE_UNAVAILABLE');assert.equal(hidden.body.result.points[0].declaredPercentageExact,null);assert.doesNotMatch(JSON.stringify(hidden.body),/SYN-HIDDEN|confidential|synthetic-hidden-forecast-project|"7"/);
  const history=await request(base+f.ownerId+'/evidence?'+q());assert.equal(history.status,200);assert.equal(history.body.evidence.length,2);const artifact=await request(base+f.ownerId+'/evidence/'+evidence.id+'/artifact?'+q());assert.equal(artifact.status,200);assert.equal(artifact.body.csv,csv);assert.deepEqual((await pool.query('select * from native_forecast_evidence where id=$1',[evidence.id])).rows[0],frozen);await pool.query('update projects set manager_id=$1 where id=$2',[f.otherOwnerId,f.projectId]);assert.equal((await request(base+f.ownerId+'/evidence?'+q(),{identity:identities.reader})).status,200,'own allocation still grants project read');assert.equal((await request(base+f.foreignOwnerId+'/evidence/'+evidence.id+'/artifact?'+q())).status,404);
+ // A team lead can see the worker and one of their two projects. Both assignments
+ // have timeline issues, but only the visible project contributes to scoped reporting.
+ await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('TeamLead','reports.data_quality',true) on conflict(role_name,permission_key) do update set enabled=true");
+ const issueType='Allocation outside project timeline';
+ const scoped={identity:identities.denied};
+ const quality=async(options)=>{
+   const response=await request('/api/reports/data-quality',options);
+   assert.equal(response.status,200,JSON.stringify(response.body));
+   return response.body;
+ };
+ const beforeQuality=await quality(scoped);
+ await pool.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
+   select 'quality-scope-'||id,$1,id,0,start_date-1,start_date,false,'Completed',organization_id,legal_entity_id
+   from projects where id=any($2::text[])`,[f.ownerId,[f.projectId,'synthetic-hidden-forecast-project']]);
+ const visibleIssue='quality-scope-'+f.projectId,hiddenIssue='quality-scope-synthetic-hidden-forecast-project';
+ const globalQuality=await quality();
+ assert.ok(globalQuality.issues.some(i=>i.entity_id===visibleIssue));
+ assert.ok(globalQuality.issues.some(i=>i.entity_id===hiddenIssue));
+ const scopedQuality=await quality(scoped);
+ assert.ok(scopedQuality.issues.some(i=>i.entity_id===visibleIssue));
+ assert.ok(!scopedQuality.issues.some(i=>i.entity_id===hiddenIssue));
+ assert.equal(scopedQuality.issueCount,beforeQuality.issueCount+1);
+ assert.equal(scopedQuality.byType[issueType],(beforeQuality.byType[issueType]??0)+1);
+ const dashboard=await request('/api/reports/dashboard',scoped);
+ assert.equal(dashboard.status,200);
+ assert.equal(dashboard.body.dataQuality.issueCount,scopedQuality.issueCount);
+ const exported=await request('/api/reports/data-quality/export',{...scoped,method:'POST',body:{}});
+ assert.equal(exported.status,200,JSON.stringify(exported.body));
+ assert.equal(exported.body.issueCount,scopedQuality.issueCount);
+ assert.ok(exported.body.csv.includes(visibleIssue));
+ assert.ok(!exported.body.csv.includes(hiddenIssue));
  // Explicit ambiguous existing legacy absence remains unavailable at a future
  // checkpoint. No days-to-hours allocation or zero-availability conclusion.
  const futurePoint=nativeCheckpoint(today,1);await pool.query("insert into leave_requests(id,employee_id,leave_type_id,start_date,end_date,total_days,status,reason)values('synthetic-native-legacy-absence',$1,'leave-type-annual',$2::date,$2::date+1,0.5,'Approved','Synthetic existing ambiguous legacy fixture')",[f.ownerId,futurePoint]);const unknown=(await get()).body.result;assert.equal(unknown.points[1].capacity.status,'unavailable');assert(unknown.points[1].capacity.reasonCodes.includes('LEGACY_ABSENCE_ALLOCATION_UNAVAILABLE'));assert.equal(unknown.points[1].band,null);assert.equal(unknown.physicalUtilization,null);
