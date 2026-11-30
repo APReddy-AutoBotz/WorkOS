@@ -320,6 +320,15 @@ export const CommercialLifecycleWorkspace = () => {
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
+          {inspection.type === 'Contract' && <section aria-label="Fixed-fee installments awaiting registration">
+            <h4 className="font-semibold">Fixed-fee installments awaiting registration</h4>
+            {inspection.readiness.evidence.outstandingInstallments ? <dl>
+              <dt>Due through {inspection.readiness.checkedOn} UTC</dt>
+              <dd>{inspection.readiness.evidence.outstandingInstallments.dueCount} {inspection.readiness.evidence.outstandingInstallments.dueCount === 1 ? 'installment' : 'installments'} · {inspection.readiness.evidence.outstandingInstallments.currency} {inspection.readiness.evidence.outstandingInstallments.dueAmount}</dd>
+              <dt>Due later</dt>
+              <dd>{inspection.readiness.evidence.outstandingInstallments.futureCount} {inspection.readiness.evidence.outstandingInstallments.futureCount === 1 ? 'installment' : 'installments'} · {inspection.readiness.evidence.outstandingInstallments.currency} {inspection.readiness.evidence.outstandingInstallments.futureAmount}</dd>
+            </dl> : <p>Verified schedule unavailable for this contract or access level.</p>}
+          </section>}
           <section className="overflow-x-auto" aria-label="Released purchase order balances for the contract">
             <h4 className="font-semibold">Released purchase order balances for the contract</h4>
             {inspection.readiness.evidence.purchaseOrderBalances === null ? <p>Balance review access required or unavailable.</p>

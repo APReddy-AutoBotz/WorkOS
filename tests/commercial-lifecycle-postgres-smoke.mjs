@@ -577,7 +577,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const [type,id] of [['Project',readinessProject.id],['Engagement',engagement.id],['Contract',contract.id]]){
       const readiness=await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader});assert.equal(readiness.status,200,JSON.stringify(readiness.body));
       assert.equal(readiness.body.entityType,type);assert.equal(readiness.body.entityId,id);assert.equal(readiness.body.available,false);assert.equal(readiness.body.checkedOn,today);
-      assert.deepEqual(readiness.body.evidence,{...expectedEvidence,ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
+      assert.deepEqual(readiness.body.evidence,{...expectedEvidence,...(type==='Contract'?{outstandingInstallments:null}:{}),ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
       assert.ok(readiness.body.unavailableEvidence.length>=3,'missing commercial closure domains are never treated as zero');
       assertError(await request(`/lifecycle/${type}/${id}/readiness?asOf=${today}`),400,'COMMERCIAL_INVALID_REQUEST');
     }

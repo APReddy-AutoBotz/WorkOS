@@ -56,7 +56,7 @@ export type LifecycleWorkspace = {
 export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: string; events: LifecycleEvent[]; limit: 200};
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
-  evidence: {openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
+  evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
@@ -186,12 +186,17 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const visibleCount = (value: unknown) => value === null ? null : count(value);
   const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
   const tmBilling = evidence.tmBilling == null ? null : object(evidence.tmBilling);
+  const installments = evidence.outstandingInstallments == null ? null : object(evidence.outstandingInstallments);
   const beforeRegistration = tmBilling?.beforeRegistration == null ? null : object(tmBilling.beforeRegistration);
   const unconfirmedContractItems = chargeCounts && Object.fromEntries(Object.keys(closureChargeLabels)
     .filter(source => Object.hasOwn(chargeCounts, source))
     .map(source => [source, chargeCounts[source] === null ? null : count(chargeCounts[source])]));
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), available: false,
-    checkedOn: date(item.checkedOn), evidence: {openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
+    checkedOn: date(item.checkedOn), evidence: {outstandingInstallments:installments ? {
+      contractVersionId:text(installments.contractVersionId), currency:currency(installments.currency),
+      dueCount:integer(installments.dueCount,0,120), dueAmount:decimal(installments.dueAmount),
+      futureCount:integer(installments.futureCount,0,120), futureAmount:decimal(installments.futureAmount),
+    } : null, openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
       pendingAssignmentApprovals: visibleCount(evidence.pendingAssignmentApprovals ?? null), pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
