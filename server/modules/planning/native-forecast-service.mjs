@@ -25,7 +25,7 @@ export const forecastProjectState=(loaded,date)=>{
  try{resolveProjectDate(loaded,date,{assignment:true});return'included';}catch(e){return['WORK_PROJECT_INACTIVE','WORK_PROJECT_DATES','WORK_LIFECYCLE_INACTIVE','WORK_TERMS_DATES'].includes(e.code)?'excluded':'unavailable';}
 };
 // Read complete assignment ranges so leave outside the reporting window can affect its daily shares.
-async function calculatePlannedLoad(rows, result, projectStates, readCapacity) {
+export async function calculatePlannedLoad(rows, result, projectStates, readCapacity, collectAssignmentLoads=false) {
  const fixedRows=rows.filter(row=>row.fixed_hours!==null);
  const fixedTotals=fixedRows.map(row=>({assignmentId:row.id,hours:row.fixed_hours}));
  const active=rows.filter(row=>row.status==='Active');
@@ -47,6 +47,8 @@ async function calculatePlannedLoad(rows, result, projectStates, readCapacity) {
   shares.set(row.id,distributeFixedHours(row.fixed_hours,range));
  }
  const dailyLoad=new Map(),eligibleCapacity=[],eligibleLoad=[];
+ const assignmentLoads=new Map();
+ let assignmentLoadsKnown=result.sourceReason===null;
  for(const [date,day] of days){
   if(date<result.startsOn || date>result.endsOn)continue;
   const amounts=[];
@@ -58,22 +60,29 @@ async function calculatePlannedLoad(rows, result, projectStates, readCapacity) {
    const state=states.get(row.project_id);
    if((row.version_id && row.source_revision!==row.revision) || state==='unavailable'){known=false;break;}
    if(state==='excluded')continue;
-   if(row.fixed_hours===null)amounts.push(multiplyCapacity(day.availableHoursExact,row.percentage,true));
+   let amount;
+   if(row.fixed_hours===null)amount=multiplyCapacity(day.availableHoursExact,row.percentage,true);
    else{
     const plan=shares.get(row.id);
     if(!plan){known=false;break;}
-    amounts.push(plan[capacityDateCount(row.start_date,date)-1]);
+    amount=plan[capacityDateCount(row.start_date,date)-1];
+   }
+   amounts.push(amount);
+   if(collectAssignmentLoads && day.eligibleHoursExact!=='0'){
+    assignmentLoads.set(row.id,sumHours([assignmentLoads.get(row.id)??'0',amount]));
    }
   }
   const hours=known?sumHours(amounts):null;
   dailyLoad.set(date,hours);
   eligibleCapacity.push(day.eligibleHoursExact);
   eligibleLoad.push(day.eligibleHoursExact==='0'?'0':hours);
+  if(!known && day.eligibleHoursExact!=='0')assignmentLoadsKnown=false;
  }
  const total=values=>values.includes(null)?null:sumHours(values);
  const planned=total(eligibleLoad),capacity=total(eligibleCapacity);
  const periodLoad={plannedHours:result.sourceReason?null:planned,eligibleHours:capacity};
- return {fixedTotals,plannedHours:result.points.map(point=>dailyLoad.get(point.date)),periodLoad,capacityTokens};
+ return {fixedTotals,plannedHours:result.points.map(point=>dailyLoad.get(point.date)),periodLoad,capacityTokens,
+  assignmentLoads:assignmentLoadsKnown?assignmentLoads:null};
 }
 export const calculateScopedNativeForecast=async(c,req,employeeId,startsOn,endsOn,months,buildEmployeeScopeWhere,buildProjectScopeWhere)=>{
  const capacities=[];let worker;const capacityInputs=[];

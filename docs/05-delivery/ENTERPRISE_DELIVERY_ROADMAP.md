@@ -87,6 +87,8 @@ The WOS-04 report checks exercise zero-valued bench, underutilization and overlo
 
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
+The client deployment dashboard uses dated assignments and leave-adjusted hours for WOS-RPT-001 and WOS-RES-004. The PostgreSQL forecast journey reconciles the dashboard’s change in total hours after a fixed assignment, approved leave and a future assignment. Buyer reporting acceptance remains open.
+
 Client Master import verification covers conflicting ID and name matches across preview, versioned apply and legacy apply. The import retains the rejected row number and continues processing independent valid rows. [Import specification](../03-specifications/IMPORT_MIGRATION_ONBOARDING_SPEC.md)
 
 Client ownership verification also covers renames through manual save and CSV. It checks that stored project links survive stale display names and that name-only legacy projects acquire the correct link. [Lifecycle API checks](../../tests/commercial-lifecycle-postgres-smoke.mjs)

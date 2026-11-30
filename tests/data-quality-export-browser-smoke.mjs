@@ -95,6 +95,9 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer}) => {
     assert.equal((await (await fetch(missingUrl+'&directorId=outside-director',{headers})).json()).total,0);
     assert.equal((await fetch(missingUrl,{headers:{...headers,'X-Legal-Entity-Id':journeyFixture.otherLegalEntityId}})).status,403);
     await page.goto(browserUrl+'/');
+    const deployment=page.getByRole('region',{name:'Client planned hours'});
+    await deployment.getByLabel('Planning date').fill('2100-01-04');
+    await deployment.getByText('No eligible hours planned in this scope on this date.').waitFor();
     const review=page.getByRole('region',{name:'Weekly missing timesheets'});
     await review.getByLabel('Week containing').fill('2031-01-08');
     await review.getByText('A dashboard worker quality-1',{exact:true}).waitFor();
@@ -111,6 +114,9 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer}) => {
     assert.equal((await fetch(missingUrl,{headers})).status,403);
     await review.getByLabel('Week containing').fill('2031-01-08');
     await review.getByText('Submission report unavailable.').waitFor();
+    await pool.query("update role_permissions set enabled=false where role_name=$1 and permission_key='allocations.view'",[producer.session.role]);
+    await deployment.getByRole('button',{name:'Refresh'}).click();
+    await deployment.getByText('Client deployment unavailable.').waitFor();
   } finally {
     await browser.close();
   }

@@ -103,6 +103,7 @@ import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
+import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
 import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation } from './worker-lifecycle.mjs';
@@ -5642,6 +5643,22 @@ app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermis
 app.post('/api/reports/data-quality/export', requireDatabase, requireAuth, requirePermission('reports.data_quality'),
   requirePermission('reports.export'), dataQualityExport({pool, getDataQualityPayload, audit}));
 
+app.get('/api/reports/dashboard/client-deployment',requireDatabase,requireAuth,
+  ...['reports.view_utilization','employees.view','projects.view','allocations.view'].map(p=>requirePermission(p)),async(req,res)=>{
+    const input=z.object({date:strictIsoDateSchema,directorId:z.string().min(1).max(200).optional()}).strict().safeParse(req.query);
+    if(!input.success)return res.status(400).json({error:'Choose a valid planning date and director.'});
+    let db;
+    try {
+      db=await pool.connect();
+      await db.query('begin isolation level repeatable read read only');
+      const report=await clientDeployment(db,req,input.data.date,input.data.directorId??null,buildEmployeeScopeWhere,buildProjectScopeWhere);
+      await db.query('commit');
+      res.json(report);
+    } catch {
+      if(db)await db.query('rollback').catch(()=>{});
+      res.status(503).json({error:'Client deployment report unavailable.'});
+    } finally {db?.release();}
+  });
 app.get('/api/reports/dashboard/missing-submissions',requireDatabase,requireAuth,requirePermission('reports.data_quality'),
   requirePermission('employees.view'),requirePermission('timesheets.submit'),async(req,res)=>{
     const input=z.object({date:strictIsoDateSchema,directorId:z.string().min(1).max(200).optional()}).strict().safeParse(req.query);
