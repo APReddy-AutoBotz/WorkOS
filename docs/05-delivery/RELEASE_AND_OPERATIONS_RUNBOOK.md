@@ -991,3 +991,9 @@ After migration `145_wos05_commercial_candidate_stage_deadlines.sql`, a policy m
 Keep migration 145 and the immutable policy, event, decision and audit history during rollback. Use a candidate-approval build that can decode timed policies. Adopt an untimed version prospectively to end the timing requirement for future reviews.
 
 Migration `146_wos05_commercial_candidate_stage_notices.sql` uses the approval worker and governed inbox for timed commercial reviews. A policy manager can enter a reminder lead, an escalation account that already has source access and a title and body in the policy locale. The built-in overdue message is English. In the candidate workspace, review **Stage delivery history** to find delivery attempts and recipient access failures. Correct the underlying scope to allow a retry. During rollback, retain migrations 145 and 146, policy audit and delivery receipts. Use a compatible worker and inbox for existing timed policies.
+
+## Invoice batch delegation
+
+Open **Prospective canonical approval delegation**, select **Invoice batches**, enter the scoped batch IDs, and choose an existing account with your held review role. Enter the prospective UTC window and reason. A grant binds when a new review opens on a selected batch. An older request keeps its original reviewer authority. The invoice review shows the retained delegation, held role and actual deciding account. Revoke the grant to end future delegated decisions.
+
+Retain migration 147 and all grants, bindings, decisions and audit history on rollback. Use an application that can validate delegated receipts for retained reviews.

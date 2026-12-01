@@ -11,6 +11,7 @@ import {
 } from '../services/invoiceBatchApprovals';
 import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import { OverdueMessageFields, StageDeadline } from './StageDeadline';
+import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
@@ -716,6 +717,7 @@ const InvoiceApprovalEngagement = ({
                 {chosen?.ownerUserId} · preparer {chosen?.preparerUserId}.
               </p>
               <StageDeadline deadline={chosen?.stageDeadline} />
+              {chosen && <CanonicalDelegationEvidence bindings={chosen.delegations} transitions={chosen.transitions}/>}
               {chosen?.stageNoticeDeliveries?.length ? <section aria-label="Invoice stage delivery history">
                 <h4>Invoice stage delivery history</h4>
                 {chosen.stageNoticeDeliveries.map(row => <p key={`${row.stage}/${row.kind}`}>
