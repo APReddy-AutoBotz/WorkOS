@@ -740,7 +740,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       }[sourceType];
       const countKey=sourceType==='FIXED_FEE_INSTALLMENT'?'installments':'charges';
       const chargeReport='/api/v1/invoice-drafts/reconciliation/'+reportPath+'?engagementId='+engagementId;
-      const checkChargeBalance=async (status,creditCount=1)=>{
+      const checkChargeBalance=async (status,creditCount=1,releasedHistory={count:1,amount})=>{
         const result=await apiRequest(chargeReport,{identity:finance});
         assert.equal(result.status,200,JSON.stringify(result.body));
         const charge={currency:a.currency,status:'Confirmed',[countKey]:1,credits:0,gross:amount,adjustments:'0',net:amount};
@@ -763,7 +763,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           return {currency:a.currency,boundary,expected:count,observed:count,amount:includesCredit ? '0' : amount,exceptions:0};
         });
         assert.deepEqual(details.body.controls,[...activeControls,{
-          currency:a.currency,boundary:'Released historical line',expected:creditCount===2?3:1,observed:creditCount===2?3:1,amount:creditCount===2?'0':amount,exceptions:0,
+          currency:a.currency,boundary:'Released historical line',expected:releasedHistory.count,observed:releasedHistory.count,amount:releasedHistory.amount,exceptions:0,
         }]);
       };
       await checkChargeBalance(null);
@@ -989,7 +989,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           checked(await attest({...attestationRequest,requestId:crypto.randomUUID(),batchId:correction.batchId,artifactId:artifact.id,
             artifactSha256:artifact.sha256,total:'-3500',reference:'Synthetic applied adjustments',reason:'Matched posted partial credits'}));
           const links=checked(await apiRequest(csv+'/batches/'+batchId+'/exported-credits',{identity:finance}),200).lines;
-          await checkChargeBalance('Confirmed',2);
+          await checkChargeBalance('Confirmed',2,{count:4,amount:'-2000'});
           assert.equal(links.length,2);
           assert(links.every(link=>link.applicationAttested && link.kind && link.originalLineId===lineId && link.sha256===artifact.sha256));
           assert.equal((await apiRequest(reversalPath,{identity:finance})).body.chargeBalance.remaining,'0');
