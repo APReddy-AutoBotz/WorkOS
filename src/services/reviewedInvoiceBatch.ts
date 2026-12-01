@@ -1,11 +1,11 @@
-import { ApiClientError } from './apiClient';
 import {
   invoiceBatchApprovals,
   type InvoiceApprovalSource,
   type InvoiceBatchApproval,
   type InvoiceApprovalOperation,
 } from './invoiceBatchApprovals';
-import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
+import { hasRatePermission, type RateContext } from './rateCandidates';
+import { ownsReviewedRateDecision, runReviewedRateDecisions, type ReviewedDecisionResult } from './reviewedRateDecisionQueue';
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { approvalUuid } from '../../shared/work-approval.mjs';
 
@@ -20,12 +20,7 @@ export type ReviewedInvoice = Readonly<{
   activeRole: string;
   ownerKey: string;
 }>;
-export type InvoiceBatchResult = {
-  requestId: string;
-  status: 'Confirmed' | 'Denied' | 'Uncertain' | 'NotAttempted';
-  httpStatus?: number;
-  approval?: InvoiceBatchApproval;
-};
+export type InvoiceBatchResult = ReviewedDecisionResult<InvoiceBatchApproval>;
 const freeze = <T>(value: T): T => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -86,66 +81,21 @@ export const reviewInvoiceDecision = (
     ) as ReviewedInvoice,
   );
 };
-export const executeReviewedInvoices = async (
+export const executeReviewedInvoices = (
   items: readonly ReviewedInvoice[],
   ctx: RateContext | null,
   live: () => boolean,
   report: (result: InvoiceBatchResult) => void,
-) => {
-  if (
-    !items.length ||
-    items.length > 20 ||
-    new Set(items.map((i) => i.approval.id)).size !== items.length ||
-    new Set(items.map((i) => i.operation.data.requestId)).size !== items.length
-  )
-    throw Error('Select one to twenty distinct reviewed invoice sources.');
-  let stopped = false;
-  const key = ctx
-    ? Array.from(
-        new Uint8Array(
-          await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(ctx.ownerIdentity))),
-        ),
-      )
-        .map((x) => x.toString(16).padStart(2, '0'))
-        .join('')
-    : null;
-  for (const item of items) {
-    const requestId = item.operation.data.requestId;
-    if (
-      stopped ||
-      !ctx ||
-      !live() ||
-      !isRateContextCurrent(ctx) ||
-      key !== item.ownerKey ||
-      ctx.activeRole !== item.activeRole
-    ) {
-      report({ requestId, status: 'NotAttempted' });
-      stopped = true;
-      continue;
-    }
-    try {
-      const approval = await invoiceBatchApprovals.run(item.operation, item.engagementId, ctx);
-      if (
-        !('batchId' in approval) ||
-        !matchesReviewedInvoice(item, approval) ||
-        !live() ||
-        !isRateContextCurrent(ctx)
-      ) {
-        report({ requestId, status: 'Uncertain' });
-        stopped = true;
-      } else report({ requestId, status: 'Confirmed', approval });
-    } catch (error) {
-      const httpStatus = error instanceof ApiClientError ? error.status : undefined;
-      const definitive =
-        live() &&
-        isRateContextCurrent(ctx) &&
-        httpStatus !== undefined &&
-        [400, 403, 404, 409, 422].includes(httpStatus);
-      report({ requestId, status: definitive ? 'Denied' : 'Uncertain', httpStatus });
-      if (!definitive) stopped = true;
-    }
-  }
-};
+) => runReviewedRateDecisions(items, ctx, 'invoice', item => ({
+  reviewId:item.approval.id,
+  requestId:item.operation.data.requestId,
+  ownerKey:item.ownerKey,
+  activeRole:item.activeRole,
+}), async (item, c) => {
+  const approval = await invoiceBatchApprovals.run(item.operation, item.engagementId, c);
+  return 'batchId' in approval && matchesReviewedInvoice(item, approval) ? approval : null;
+},live,report);
+
 const matchesReviewedInvoice = (item: ReviewedInvoice, approval: InvoiceBatchApproval) => {
   try {
     return (
@@ -164,16 +114,7 @@ export const reconcileReviewedInvoice = async (
   item: ReviewedInvoice,
   ctx: RateContext | null,
 ): Promise<InvoiceBatchApproval> => {
-  if (!ctx || !isRateContextCurrent(ctx) || ctx.activeRole !== item.activeRole)
-    throw Error('The original account, role and scope are required.');
-  const key = Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(ctx.ownerIdentity))),
-    ),
-  )
-    .map((x) => x.toString(16).padStart(2, '0'))
-    .join('');
-  if (key !== item.ownerKey || !isRateContextCurrent(ctx))
+  if (!ctx || !await ownsReviewedRateDecision(item,ctx))
     throw Error('The original account, role and scope are required.');
   const approval = await invoiceBatchApprovals.run(item.operation, item.engagementId, ctx, true);
   if (!('batchId' in approval) || !matchesReviewedInvoice(item, approval))

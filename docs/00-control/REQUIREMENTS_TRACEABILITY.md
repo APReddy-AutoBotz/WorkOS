@@ -1006,6 +1006,8 @@ Migration 129 and the organization setup API retain the approving account, deplo
 
 WOS-APR-008. The approval desk reuses the reviewed queue from drafts #82 and #86 for governed work, assignment changes, assignment creation and released leave. The existing reviewed approval browser journey checks each server decision, mixed outcomes, denials and recovery using the original request ID.
 
+WOS-APR-008, WOS-APR-006 and WOS-NFR-PRV-002. The [commercial bulk approval journey](../../tests/commercial-reviewed-decisions-browser-smoke.mjs) inspects billing-rate and confidential-cost candidates, refuses a stale stage in a mixed queue, pauses after a lost acknowledgement, hides the queue in another entity, and verifies the original receipt and independent database outcomes.
+
 WOS-CORE-005 deployment audit and identity administration. The [protected identity administration PostgreSQL suite](../../tests/protected-identity-administration-postgres-smoke.mjs) verifies competing group mapping saves, exact before and after values, actor and deployment scope, integration event contents and rollback if audit persistence fails. The mapping save uses an existing PostgreSQL table lock and requires no migration.
 
 WOS-CORE-005 and WOS-RES-009. The [assignment version PostgreSQL suite](../../tests/assignment-version-postgres-smoke.mjs) exercises project completion through the API, including rejected and repeated requests, the recorded actor, role and reason, and preservation of existing assignment and work evidence.

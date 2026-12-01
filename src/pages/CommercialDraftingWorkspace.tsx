@@ -14,6 +14,7 @@ import {MilestoneBillingWorkspace} from '../components/MilestoneBillingWorkspace
 import {InvoiceActionNotice} from '../components/InvoiceActionNotice';
 import {BillingReconciliation} from '../components/BillingReconciliation';
 import {ReviewedInvoiceBatch} from '../components/ReviewedInvoiceBatch';
+import {ReviewedCommercialDecisions} from '../components/ReviewedCommercialDecisions';
 import {InvoiceBillingConfirmation} from '../components/InvoiceBillingConfirmation';
 import {InvoiceNoticeRecovery} from '../components/InvoiceNoticeRecovery';
 import {InvoiceNoticeConfiguration} from '../components/InvoiceNoticeConfiguration';
@@ -297,6 +298,7 @@ export const CommercialDraftingWorkspace = () => {
     {(!owned && state.status !== 'loading') && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Content and draft cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status" className="mb-5">{state.message || 'Loading commercial drafting…'}</p>}
     {owned && state.message && state.status !== 'loading' && <p role={state.status === 'error' ? 'alert' : 'status'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
+    <ReviewedCommercialDecisions/>
     {workspace && <>
       <GovernedTmWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceNoticeConfiguration choices={deliveryChoices}/>

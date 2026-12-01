@@ -487,6 +487,7 @@ jobs:
       - name: Verify commercial reviewer, finance and billing browser journeys
         run: |
           node tests/commercial-approval-journey-browser-smoke.mjs
+          node tests/commercial-reviewed-decisions-browser-smoke.mjs
           node tests/commercial-owner-journey-browser-smoke.mjs
           node tests/governed-tm-journey-browser-smoke.mjs
           node tests/rate-adoption-journey-browser-smoke.mjs

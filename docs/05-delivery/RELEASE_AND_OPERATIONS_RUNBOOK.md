@@ -1005,3 +1005,11 @@ In **Prospective canonical delegation**, select **Billing rate candidates** or *
 Inspect the named reviewer, delegate and binding on the retained candidate review. The server revalidates both accounts and the current source at each delegated decision. When an account leaves the role or loses source scope, new decisions and applicable delegated notices are unavailable. Revoking a grant stops further delegated decisions and preserves earlier reviewer receipts. Review or adopt a new candidate through its existing commercial controls.
 
 During rollback, retain migration 148 and the original grants, bindings, audit and candidate decision receipts. Use a compatible application to inspect retained delegated decisions. Revoke active grants to stop new delegated work during the rollback.
+
+### Reviewed commercial decisions
+
+In Commercial drafting, open **Reviewed commercial decisions**. Choose the candidate type and paste the approval request reference from the candidate review. Inspect the retained amount, binding, effective dates and current stage. Choose and confirm a decision and reason for each item. The page holds up to twenty distinct selections.
+
+The decision API checks each item independently. A definite denial requires a new inspection before choosing a new decision. After an uncertain response, return to the original account, role and scope and use **Read original commercial decision receipt** before resuming. The queue is held on the current page. If the page has closed, inspect the candidate's retained approval history before sending another decision.
+
+Application rollback removes the reviewed queue. The single-review workflow and retained decisions stay available. This change adds no migration.
