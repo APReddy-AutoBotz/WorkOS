@@ -33,7 +33,8 @@ import {
   timesheetService,
 } from '../services/api';
 import { isEnterpriseFeatureEnabled } from '../config/featureFlags';
-import { getLatestApprovedActualUtilization, isProjectAvailableForPlanning, overlapsDateRange } from '../services/calculations';
+import { isProjectAvailableForPlanning, overlapsDateRange } from '../services/calculations';
+import { describeEmployeeActual, useEmployeeActual } from '../services/employeeActual';
 import { savedWorkWeekPath, useOwnWorkActions, type CurrentWorkWeek } from '../services/ownWorkActions';
 import type {
   Allocation,
@@ -243,6 +244,8 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
   const [activeSection, setActiveSection] = useState<EssSection>(initialSection);
   const workActions = useOwnWorkActions();
   const employee = getCurrentEmployee(state.employees);
+  const employeeActual = useEmployeeActual();
+  const actualUtilization = describeEmployeeActual(employeeActual.state, employee?.id);
   const manager = state.employees.find(row => row.id === employee?.reportingManagerId || row.employeeId === employee?.reportingManagerId);
   const directorById = useMemo(() => new Map(state.directors.map(director => [director.id, director])), [state.directors]);
   const primaryDirector = employee?.primaryCountryDirectorId ? directorById.get(employee.primaryCountryDirectorId) : undefined;
@@ -281,7 +284,6 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
     .slice(0, 4);
 
   const plannedUtilization = currentAllocations.reduce((sum, allocation) => sum + allocation.percentage, 0);
-  const actualUtilization = employee ? getLatestApprovedActualUtilization(employee.id, employeeTimesheets, state.settings) : 0;
   const utilStatus = getUtilLabel(plannedUtilization, state.settings);
   const availableLeaveDays = balances.reduce((sum, balance) => sum + balance.availableDays, 0);
   const startOrContinue = actionPage && (!currentTimesheet || currentTimesheet.status === 'Draft');
@@ -339,7 +341,6 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
         )}
       />
       {(activeSection==='overview'||activeSection==='work')&&<OwnWorkPlanning/>}
-      {(activeSection==='overview'||activeSection==='work')&&<p className="text-sm text-body/70">The overview figures below use existing compatibility calculations. Use the selected-period view above for dated capacity; unified utilization reconciliation remains pending.</p>}
       {loading ? <Card>Loading employee self-service data...</Card> : !employee ? (
         <Card>
           <div className="py-8 text-center">
@@ -352,7 +353,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
           {notice && <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm font-bold text-green-700">{notice}</div>}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6">
             <SummaryTile label="Planned Load" value={formatPercent(plannedUtilization)} sub="Active allocations" icon={Target} />
-            <SummaryTile label="Actual Utilization" value={formatPercent(actualUtilization)} sub="Latest approved week" icon={TrendingUp} />
+            <SummaryTile label="Actual Utilization" value={actualUtilization.value} sub={actualUtilization.detail} icon={TrendingUp} />
             <SummaryTile label="This Week" value={actionPage ? formatHours(Number(currentTimesheet?.totalHours ?? 0)) : '—'} sub={actionPage ? currentTimesheet?.status || 'Not started' : 'Week unavailable'} icon={Clock} />
             {leaveFeatureEnabled() && <SummaryTile label="Available Leave" value={availableLeaveDays.toFixed(1)} sub="Days across balances" icon={CalendarDays} />}
             {leaveFeatureEnabled() && <SummaryTile label="Availability" value={availability ? formatHours(availability.availabilityHours) : '-'} sub="Leave/holiday adjusted" icon={ShieldCheck} />}
@@ -386,6 +387,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
               projectById={projectById}
               plannedUtilization={plannedUtilization}
               actualUtilization={actualUtilization}
+              reloadActual={employeeActual.reload}
               utilStatus={utilStatus}
               actionItems={actionItems}
               workActions={workActions}
@@ -400,6 +402,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
               upcomingAllocations={upcomingAllocations}
               plannedUtilization={plannedUtilization}
               actualUtilization={actualUtilization}
+              reloadActual={employeeActual.reload}
               utilStatus={utilStatus}
               currentTimesheet={currentTimesheet}
               currentWeekEnding={actionPage?.weekEnding}
@@ -423,6 +426,34 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
   );
 };
 
+const AllocationLoad = ({value}: {value: number}) => (
+  <div>
+    <div className="mb-1.5 flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-400">
+      <span>Active allocation load</span><span>{formatPercent(value)}</span>
+    </div>
+    <div className="h-2 overflow-hidden rounded-full bg-gray-100">
+      <div className="h-full rounded-full bg-primary" style={{width:`${Math.min(value,100)}%`}} />
+    </div>
+  </div>
+);
+
+const EmployeeActualDetails = ({summary,reload}: {
+  summary: ReturnType<typeof describeEmployeeActual>;
+  reload: () => Promise<void>;
+}) => (
+  <section aria-label="Latest approved work utilization" className="space-y-1 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="font-semibold">Actual utilization</h4><strong>{summary.value}</strong>
+    </div>
+    <p>{summary.detail}</p>
+    {summary.result && (
+      <p>Approved included work: {summary.result.includedHoursExact===null ? 'Unavailable' : summary.result.includedHoursExact+'h'}
+        {' · '}Eligible available capacity: {summary.result.eligibleAvailableHoursExact===null ? 'Unavailable' : summary.result.eligibleAvailableHoursExact+'h'}</p>
+    )}
+    <button type="button" className="text-primary underline" onClick={()=>void reload()}>Refresh actual utilization</button>
+  </section>
+);
+
 const EssOverview = ({
   employee,
   managerName,
@@ -433,6 +464,7 @@ const EssOverview = ({
   projectById,
   plannedUtilization,
   actualUtilization,
+  reloadActual,
   utilStatus,
   actionItems,
   workActions,
@@ -446,7 +478,8 @@ const EssOverview = ({
   upcomingAllocations: Allocation[];
   projectById: Map<string, Project>;
   plannedUtilization: number;
-  actualUtilization: number;
+  actualUtilization: ReturnType<typeof describeEmployeeActual>;
+  reloadActual: () => Promise<void>;
   utilStatus: ReturnType<typeof getUtilLabel>;
   actionItems: EssActionItem[];
   workActions: ReturnType<typeof useOwnWorkActions>;
@@ -462,17 +495,8 @@ const EssOverview = ({
               <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
             </div>
             <div className="mt-5 space-y-4">
-              {[['Planned', plannedUtilization, 'bg-primary'], ['Actual', actualUtilization, 'bg-heading/60']].map(([label, value, color]) => (
-                <div key={String(label)}>
-                  <div className="mb-1.5 flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                    <span>{label}</span>
-                    <span>{formatPercent(Number(value))}</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-white">
-                    <div className={cn('h-full rounded-full transition-all', String(color))} style={{ width: `${Math.min(Number(value), 100)}%` }} />
-                  </div>
-                </div>
-              ))}
+              <AllocationLoad value={plannedUtilization} />
+              <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
             </div>
           </div>
           <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
@@ -633,6 +657,7 @@ const EssWorkPanel = ({
   upcomingAllocations,
   plannedUtilization,
   actualUtilization,
+  reloadActual,
   utilStatus,
   currentTimesheet,
   currentWeekEnding,
@@ -641,14 +666,15 @@ const EssWorkPanel = ({
   employeeTimesheets: TimesheetSummary[];
   upcomingAllocations: Allocation[];
   plannedUtilization: number;
-  actualUtilization: number;
+  actualUtilization: ReturnType<typeof describeEmployeeActual>;
+  reloadActual: () => Promise<void>;
   utilStatus: ReturnType<typeof getUtilLabel>;
   currentTimesheet?: CurrentWorkWeek | null;
   currentWeekEnding?: string;
 }) => (
   <div className="grid grid-cols-1 gap-6 xl:grid-cols-[0.85fr_1.15fr]">
     <div className="space-y-6">
-      <Card title="Utilization Snapshot" subtitle="Planned is allocation load; actual is approved timesheet effort." headerVariant="secondary">
+      <Card title="Utilization Snapshot" headerVariant="secondary">
         <div className="space-y-5">
           <div className="flex items-center justify-between">
             <div>
@@ -657,17 +683,8 @@ const EssWorkPanel = ({
             </div>
             <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
           </div>
-          {[['Planned', plannedUtilization, 'bg-primary'], ['Actual', actualUtilization, 'bg-heading/50']].map(([label, value, color]) => (
-            <div key={String(label)}>
-              <div className="mb-1.5 flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                <span>{label}</span>
-                <span>{formatPercent(Number(value))}</span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-gray-100">
-                <div className={cn('h-full rounded-full transition-all', String(color))} style={{ width: `${Math.min(Number(value), 100)}%` }} />
-              </div>
-            </div>
-          ))}
+          <AllocationLoad value={plannedUtilization} />
+          <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
         </div>
       </Card>
 
