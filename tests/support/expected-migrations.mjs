@@ -169,6 +169,7 @@ const expected = [
   '140_wos05_assignment_leave_escalation',
   '141_wos05_localized_stage_escalation',
   '143_wos05_invoice_review_stage_deadlines',
+  '144_wos05_invoice_stage_timed_notifications',
 ];
 
 export function expectedMigrationsFrom(first) {

@@ -11,16 +11,36 @@ export const setInvoiceBatchInboxContext = (c, r) =>
   ]);
 export const invoiceBatchInboxRows = async (c, r, { after = null, id = null } = {}) => {
   const availability = (await c.query(
-    "select to_regclass('public.invoice_batch_approval_recipients') as recipients, to_regprocedure('public.invoice_notice_source_authorized(invoice_draft_batches,uuid,text)') as source_guard"
+    "select to_regclass('public.invoice_batch_approval_recipients') as recipients, to_regprocedure('public.invoice_notice_source_authorized(invoice_draft_batches,uuid,text)') as source_guard, to_regclass('public.invoice_stage_notice_receipts') as timing_receipts"
   )).rows[0];
   if (!availability?.recipients) return [];
   const sourceScope = availability.source_guard
     ? 'invoice_notice_source_authorized(b,$1,$6)'
     : "coalesce(to_jsonb(b)->>'source_type','TM_SNAPSHOT')='TM_SNAPSHOT' and $6::text is not null";
-  return (
+  const args = [r.user.sub, r.organizationScope.organizationId, r.organizationScope.legalEntityId, after, id, r.user.activeRole];
+  const regular = (
     await c.query(
       `select 'invoice-batch-approval' kind,rec.id,rec.event_id "eventId",i.id "instanceId",i.batch_id "batchId",e.transition_sequence "transitionSequence",e.event_key "eventKey",e.policy_class "policyClass",e.policy_id "templateId",e.operation_id "operationId",e.locale,e.title,e.body,rec.reasons,rec.channel_decision "channelDecision",d.id "deliveryId",d.status "deliveryStatus",e.created_at "createdAt",rd.read_at "readAt" from invoice_batch_approval_recipients rec join invoice_batch_approval_notices e on e.id=rec.event_id join invoice_batch_approval_instances i on i.id=e.instance_id join invoice_draft_batches b on b.id=i.batch_id join invoice_batch_approval_deliveries d on d.recipient_id=rec.id left join invoice_batch_approval_reads rd on rd.recipient_id=rec.id and rd.user_id=rec.user_id where rec.user_id=$1 and i.organization_id=$2 and i.legal_entity_id=$3 and ${sourceScope} and rec.in_app and ($4::uuid is null or rec.id>$4) and ($5::uuid is null or rec.id=$5) order by rec.id limit 21`,
-      [r.user.sub, r.organizationScope.organizationId, r.organizationScope.legalEntityId, after, id, r.user.activeRole],
+      args,
     )
   ).rows;
+  if (!availability.timing_receipts) return regular;
+  const timing = (await c.query(`select 'invoice-batch-approval' kind,r.id,
+    'invoice-batch-approval/'||c.instance_id||'/'||c.stage||'/'||
+      case when e.kind='Overdue' then 'approval.overdue_or_escalated/deadline' else 'approval.action_required/reminder' end as "eventId",
+    c.instance_id as "instanceId",c.batch_id as "batchId",c.stage as "transitionSequence",
+    case when e.kind='Overdue' then 'approval.overdue_or_escalated' else 'approval.action_required' end as "eventKey",
+    case when e.kind='Overdue' then 'CONTROL_MANDATORY' else 'ACTION_REQUIRED' end as "policyClass",
+    case when e.kind='Overdue' then 'deadline' else 'reminder' end as "operationId",
+    r.template_id as "templateId",r.locale,r.title,r.body,r.reasons,'Required' as "channelDecision",
+    r.id as "deliveryId",'Delivered' as "deliveryStatus",a.created_at as "createdAt",rd.read_at as "readAt",
+    e.kind='Reminder' as reminder
+    from invoice_stage_notice_receipts r join invoice_stage_notice_events e on e.id=r.event_id
+    join invoice_stage_notice_attempts a on (a.event_id,a.attempt)=(r.event_id,r.attempt)
+    join invoice_stage_notice_clocks c on c.action_id=e.action_id join invoice_draft_batches b on b.id=c.batch_id
+    left join invoice_stage_notice_reads rd on rd.recipient_id=r.id
+    where r.user_id=$1 and c.organization_id=$2 and c.legal_entity_id=$3
+      and ($4::uuid is null or r.id>$4) and ($5::uuid is null or r.id=$5)
+      and invoice_timing_reader(b,$1,$6) order by r.id limit 21`,args)).rows;
+  return [...regular, ...timing.map(({reminder,...row}) => reminder ? {...row,reminder} : row)];
 };
