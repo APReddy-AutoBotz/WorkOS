@@ -14,6 +14,7 @@ import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext } from './router.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { commercialStageNoticeHistory } from './stage-notices.mjs';
+import { commercialDelegationEvidence, commercialStageDelegate } from './delegation.mjs';
 
 const uuid = z.string().uuid(),
   hash = z.string().regex(/^[a-f0-9]{64}$/),
@@ -80,6 +81,7 @@ const instanceView = async (c, i) => {
     stageTiming = timing;
   }
   const stageNotices = Object.hasOwn(p.definition,'stageDueMinutes') ? await commercialStageNoticeHistory(c,i.id) : [];
+  const delegations = await commercialDelegationEvidence(c,i.id,current && !cancel ? state.currentStage : null,transitions);
   return {
     id: i.id,
     candidateId: i.candidate_id,
@@ -96,6 +98,7 @@ const instanceView = async (c, i) => {
     cancellation: cancel,
     ...(stageTiming ? { stageTiming } : {}),
     ...(stageNotices.length ? { stageNotices } : {}),
+    ...(delegations.length ? { delegations } : {}),
   };
 };
 const eventId = (id, seq, key, op) =>
@@ -220,21 +223,10 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         throw err(409, 'COMMERCIAL_APPROVAL_RECIPIENT', 'Affected worker relationship is unavailable.');
       worker = rows[0].id;
     }
-    const entries =
-        key === 'approval.action_required'
-          ? [{ userId: p.definition.stages[stage].userId, reason: 'current_stage_approver' }]
-          : [
-              { userId: i.requester_user_id, reason: 'requester' },
-              ...(key === 'approval.rejected_or_correction_required'
-                ? [{ userId: owner.owner_user_id, reason: 'commercial_change_owner' }]
-                : []),
-              ...(worker ? [{ userId: worker, reason: 'affected_worker' }] : []),
-            ],
-      recipients = commercialApprovalRecipients(entries),
-      mandatory = key !== 'approval.completed',
+    const mandatory = key !== 'approval.completed',
       id = eventId(i.id, sequence, key, r.operationId);
-    await c.query(
-      'insert into commercial_candidate_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,policy_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+    const {rows:[event]} = await c.query(
+      'insert into commercial_candidate_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,policy_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning created_at',
       [
         id,
         i.id,
@@ -249,6 +241,15 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         rendered.body,
       ],
     );
+    const delegate = key === 'approval.action_required' ? await commercialStageDelegate(c,i.id,stage,event.created_at) : null;
+    const entries = key === 'approval.action_required'
+      ? [{ userId: p.definition.stages[stage].userId, reason: 'current_stage_approver' },
+          ...(delegate ? [{userId:delegate,reason:'current_stage_approver'}] : [])]
+      : [{ userId: i.requester_user_id, reason: 'requester' },
+          ...(key === 'approval.rejected_or_correction_required'
+            ? [{ userId: owner.owner_user_id, reason: 'commercial_change_owner' }] : []),
+          ...(worker ? [{ userId: worker, reason: 'affected_worker' }] : [])];
+    const recipients = commercialApprovalRecipients(entries);
     for (const item of recipients) {
       const pref = (
           await c.query(

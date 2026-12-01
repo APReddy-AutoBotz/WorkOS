@@ -173,6 +173,7 @@ const expected = [
   '145_wos05_commercial_candidate_stage_deadlines',
   '146_wos05_commercial_candidate_stage_notices',
   '147_wos05_invoice_batch_delegation',
+  '148_wos05_commercial_candidate_delegation',
 ];
 
 export function expectedMigrationsFrom(first) {

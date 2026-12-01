@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import {CanonicalDelegationEvidence} from './CanonicalDelegationEvidence';
 import { validCommercialCandidatePolicy } from '../../shared/commercial-candidate-approval.mjs';
 import { ApiClientError } from '../services/apiClient';
 import { candidateOwnerService, type RateKind } from '../services/rateCandidates';
@@ -566,6 +567,7 @@ export const CommercialCandidateApproval = ({
                   {chosen.stageTiming.overdue && ' · Overdue'}
                 </p>
               )}
+              <CanonicalDelegationEvidence bindings={chosen.delegations} transitions={chosen.transitions}/>
               {Boolean(chosen.stageNotices?.length) && <section aria-label="Commercial stage delivery history">
                 <h4>Stage delivery history</h4>
                 {chosen.stageNotices?.map(n => <p key={n.stage+':'+n.kind}>
@@ -581,7 +583,7 @@ export const CommercialCandidateApproval = ({
               </ul>
               {canDecide && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending || !chosen.current}>
-                  <legend>Current named-stage decision</legend>
+                  <legend>Current stage decision</legend>
                   <label>
                     Decision
                     <select

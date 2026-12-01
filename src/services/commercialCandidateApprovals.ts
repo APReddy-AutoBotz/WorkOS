@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import {delegationBindingSchema,validInstanceDelegations,validStageReceipt} from './canonicalDelegations';
 import {
   validCommercialCandidatePolicy,
   commercialApprovalState,
@@ -38,6 +39,7 @@ const transition = z
     requestId: uuid,
     reason,
     createdAt: instant,
+    delegationBindingId: uuid.optional(),
   })
   .strict();
 const cancellation = z
@@ -71,6 +73,7 @@ const approval = z
     current: z.boolean(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
+    delegations: z.array(delegationBindingSchema).max(10).optional(),
     stageTiming: z.object({ dueAt: instant, overdue: z.boolean() }).strict().optional(),
     stageNotices: z.array(z.object({
       stage:z.number().int().min(0).max(9),dueAt:instant,kind:z.enum(['Reminder','Overdue']),
@@ -88,10 +91,10 @@ const approval = z
       };
       const base = commercialApprovalState(d, v.transitions);
       return (
+        validInstanceDelegations(v,d.stages) &&
         v.transitions.every(
           (t) =>
-            d.stages[t.stage]?.userId === t.actorId &&
-            d.stages[t.stage]?.role === t.activeRole &&
+            validStageReceipt(d.stages,v.delegations,t) &&
             t.actorId !== v.requesterUserId,
         ) &&
         d.candidateId === v.candidateId &&

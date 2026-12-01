@@ -43,8 +43,11 @@ export async function commercialStageNoticeHistory(c, instanceId) {
     where clock.instance_id=$1 order by clock.stage,e.kind desc`, [instanceId])).rows;
 }
 
-export async function commercialStageNoticeInbox(c, r, parameters) {
+export async function commercialStageNoticeInbox(c, r, parameters, delegated) {
   if (!await timingReady(c)) return [];
+  const visibility = delegated
+    ? "and (not ('current_stage_approver'=any(rec.reasons)) or commercial_delegated_notice_visible(i,action.stage,rec.user_id,$6))"
+    : '';
   return (await c.query(`select 'commercial-candidate-approval' kind,rec.id,i.id as "instanceId",
     i.candidate_id as "candidateId",action.transition_sequence as "transitionSequence",
     'commercial-candidate-approval/'||i.id||'/'||action.transition_sequence||'/'||message.key||'/'||message.operation as "eventId",
@@ -63,7 +66,7 @@ export async function commercialStageNoticeInbox(c, r, parameters) {
       case when e.kind='Reminder' then 'ACTION_REQUIRED' else 'CONTROL_MANDATORY' end as class) message
     left join commercial_stage_notice_reads rd on rd.recipient_id=rec.id and rd.user_id=rec.user_id
     where rec.user_id=$1 and i.organization_id=$2 and i.legal_entity_id=$3 and ($4::uuid is null or rec.id>$4)
-      and ($5::uuid is null or rec.id=$5) and commercial_stage_notice_reader(candidate,rec.user_id,$6)
+      and ($5::uuid is null or rec.id=$5) and commercial_stage_notice_reader(candidate,rec.user_id,$6) ${visibility}
     order by rec.id limit 21`, [...parameters,r.user.activeRole])).rows.map(({reminder,...notice}) =>
     reminder ? {...notice,reminder:true} : notice);
 }
