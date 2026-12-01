@@ -23,6 +23,9 @@ const policy = {
   completionInApp: false,
 };
 assert(validCommercialCandidatePolicy(policy));
+for (const [stageDueMinutes, valid] of [[1, true], [2147483647, true], [0, false], [1.5, false], [2147483648, false], ['1', false], [null, false], [true, false]]) {
+  assert.equal(validCommercialCandidatePolicy({...policy, stageDueMinutes}), valid, String(stageDueMinutes));
+}
 assert(!validCommercialCandidatePolicy({ ...policy, extra: true }));
 assert(
   !validCommercialCandidatePolicy({

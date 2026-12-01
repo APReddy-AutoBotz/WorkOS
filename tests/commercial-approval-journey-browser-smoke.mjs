@@ -70,6 +70,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           return r.body;
         },
         last = shift(fx.today, 90);
+      const approvalRoot = '/api/v1/commercial-candidate-approvals';
+      const overdueRequests = (candidateId, identity) => request(
+        approvalRoot + '/requests?' + new URLSearchParams({candidateId, overdueOnly:'true'}), {identity});
+      const stageDueAt = async (approvalId, sequence) => (await pool.query(`select created_at+interval '5 minutes' as due_at
+        from commercial_candidate_approval_events where instance_id=$1 and transition_sequence=$2
+          and event_key='approval.action_required'`, [approvalId, sequence])).rows[0].due_at.toISOString();
+      const elapseStage = async (approvalId) => {
+        const c = await pool.connect();
+        try {
+          await c.query('begin');
+          await c.query('alter table commercial_candidate_approval_events disable trigger immutable_commercial_candidate_approval_events');
+          await c.query(`update commercial_candidate_approval_events set created_at=statement_timestamp()-interval '6 minutes'
+            where instance_id=$1 and transition_sequence=0 and event_key='approval.action_required'`, [approvalId]);
+          await c.query('alter table commercial_candidate_approval_events enable trigger immutable_commercial_candidate_approval_events');
+          await c.query('commit');
+        } catch (error) {
+          await c.query('rollback');
+          throw error;
+        } finally {
+          c.release();
+        }
+      };
       const contract = ok(
         await request('/contracts', {
           method: 'POST',
@@ -228,6 +250,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await review.getByRole('button', { name: 'Load approval and owner', exact: true }).click();
         await body(waitPolicy);
         await review.getByLabel('Policy effective date UTC', { exact: true }).fill(fx.today);
+        await review.getByLabel('Minutes allowed per stage (optional)').fill('1.5');
+        assert(await review.getByRole('button', {name:'Record approval policy', exact:true}).isDisabled());
+        await review.getByLabel('Minutes allowed per stage (optional)').fill('5');
         await review.getByLabel('Template locale', { exact: true }).fill('en-US');
         await review.getByLabel('Completion in-app preference', { exact: true }).selectOption('no');
         await review.getByLabel('Approver account 1', { exact: true }).fill(ids.denied.id);
@@ -247,9 +272,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         waitPolicy = reply('/api/v1/commercial-candidate-approvals/policies', 'POST');
         await review.getByRole('button', { name: 'Record approval policy', exact: true }).click();
         const configured = await body(waitPolicy, 201);
+        assert.equal(configured.policy.definition.stageDueMinutes, 5);
+        assert.deepEqual((await pool.query(`select user_id,active_role,old_value,new_value from audit_logs
+          where action='Configure Candidate Approval' and entity_id=$1`, [configured.policy.id])).rows, [{
+          user_id:ids.manager.id, active_role:'Admin', old_value:null,
+          new_value:{approvalEventId:configured.policy.id,instanceId:configured.policy.id,stageDueMinutes:5},
+        }]);
         const schedulePolicies = async (saved) => {
           let latest = saved.policy.id;
+          const {stageDueMinutes: originalDuration,...untimed} = saved.policy.definition;
           for (let day = 1; day <= 11; day++) {
+            const previous = latest;
             latest = ok(
               await request('/api/v1/commercial-candidate-approvals/policies', {
                 method: 'POST',
@@ -259,11 +292,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                   requestId: crypto.randomUUID(),
                   expectedLatestId: latest,
                   effectiveFrom: shift(fx.today, day),
-                  definition: saved.policy.definition,
+                  definition: day === 11 ? untimed : {...untimed, stageDueMinutes:7},
                   reason: 'Synthetic scheduled candidate policy',
                 },
               }),
             ).policy.id;
+            if (day === 1 || day === 11) {
+              const audit = (await pool.query('select old_value,new_value from audit_logs where entity_id=$1', [latest])).rows;
+              assert.deepEqual(audit, [{
+                old_value:{approvalEventId:previous,stageDueMinutes:day===1 ? originalDuration : 7},
+                new_value:{approvalEventId:latest,instanceId:latest,stageDueMinutes:day===1 ? 7 : null},
+              }]);
+            }
           }
         };
         const assertEffective = (page, id) => {
@@ -302,12 +342,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await review.getByText(/may still be in flight/).waitFor();
         assert(sentRequest && submitted);
         assert.equal(submitted.approval.state.status, 'Pending');
+        assert.deepEqual(submitted.approval.stageTiming, {dueAt:await stageDueAt(submitted.approval.id, 0),overdue:false});
+        assert.deepEqual(ok(await overdueRequests(configured.policy.candidateId, ids.denied), 200).approvals, []);
+        await elapseStage(submitted.approval.id);
         let waitRequest = reply(
           '/api/v1/commercial-candidate-approvals/receipts/request/' + sentRequest.requestId,
         );
         await review.getByRole('button', { name: 'Read original approval receipt', exact: true }).click();
         const recovered = await body(waitRequest);
         assert.equal(recovered.approval.id, submitted.approval.id);
+        assert.deepEqual(recovered.approval.stageTiming, {dueAt:await stageDueAt(submitted.approval.id, 0),overdue:true});
         await review.getByText('The original request was confirmed by read-only receipt. Reload.').waitFor();
         await review.getByRole('button', { name: 'Close commercial approval', exact: true }).click();
         const rc = await browser.newContext({
@@ -357,9 +401,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             new URL(r.url()).pathname === '/api/v1/commercial-candidate-approvals/requests' &&
             r.request().method() === 'GET',
         );
-        await rview.getByRole('button', { name: 'Load approval and owner', exact: true }).click();
-        assert.equal((await rw).status(), 200);
+        await rview.getByRole('button', { name: 'Load overdue approvals', exact: true }).click();
+        const overdue = await rw;
+        assert.equal(overdue.status(), 200);
+        assert.equal(new URL(overdue.url()).searchParams.get('overdueOnly'), 'true');
+        assert.deepEqual((await overdue.json()).approvals.map((x) => x.id), [submitted.approval.id]);
         await rview.getByLabel('Approval request', { exact: true }).selectOption(submitted.approval.id);
+        await rview.getByText(/Stage due.*UTC.*Overdue/).waitFor();
+        assert.equal(await rview.locator('time').getAttribute('datetime'), recovered.approval.stageTiming.dueAt);
         await rview.getByLabel('Commercial decision', { exact: true }).selectOption('Approved');
         await rview
           .getByLabel('Commercial decision reason', { exact: true })
@@ -373,11 +422,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await rview.getByRole('button', { name: 'Record commercial decision', exact: true }).click();
         const decided = await rw;
         assert.equal(decided.status(), 201, await decided.text());
-        assert.deepEqual((await decided.json()).approval.state, {
+        const advanced = (await decided.json()).approval;
+        assert.deepEqual(advanced.state, {
           status: 'Pending',
           sequence: 1,
           currentStage: 1,
         });
+        assert.deepEqual(advanced.stageTiming, {dueAt:await stageDueAt(advanced.id, 1),overdue:false});
+        assert.deepEqual(ok(await overdueRequests(configured.policy.candidateId, ids.denied), 200).approvals, []);
         await rc.close();
         const fc = await browser.newContext({
           viewport: { width: 1800, height: 1400 },
@@ -445,7 +497,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await fview.getByRole('button', { name: 'Record commercial decision', exact: true }).click();
         const finalDecision = await fw;
         assert.equal(finalDecision.status(), 201, await finalDecision.text());
-        assert.equal((await finalDecision.json()).approval.state.status, 'Approved');
+        const finished = (await finalDecision.json()).approval;
+        assert.equal(finished.state.status, 'Approved');
+        assert.equal(finished.stageTiming, undefined);
         await fc.close();
         await billing.getByLabel('Engagement for preview', { exact: true }).selectOption(engagement.id);
         await billing.getByLabel('Preview as-of UTC', { exact: true }).fill(fx.today);
@@ -497,6 +551,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await ca.getByRole('button', { name: 'Load approval and owner', exact: true }).click();
         await body(cp);
         await ca.getByLabel('Policy effective date UTC', { exact: true }).fill(fx.today);
+        await ca.getByLabel('Minutes allowed per stage (optional)').fill('5');
         await ca.getByLabel('Template locale', { exact: true }).fill('en-US');
         await ca.getByLabel('Completion in-app preference', { exact: true }).selectOption('no');
         await ca.getByLabel('Approver account 1', { exact: true }).fill(ids.denied.id);
@@ -531,6 +586,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         cp = reply('/api/v1/commercial-candidate-approvals/requests', 'POST');
         await ca.getByRole('button', { name: 'Request candidate approval', exact: true }).click();
         const costRequest = await body(cp, 201);
+        await elapseStage(costRequest.approval.id);
+        assert.equal((await overdueRequests(costPolicy.policy.candidateId, ids.denied)).status, 403);
         await ca.getByRole('button', { name: 'Close commercial approval', exact: true }).click();
         const crc = await browser.newContext({
           viewport: { width: 1800, height: 1400 },
@@ -592,11 +649,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             new URL(r.url()).pathname === '/api/v1/commercial-candidate-approvals/requests' &&
             r.request().method() === 'GET',
         );
-        await crApproval.getByRole('button', { name: 'Load approval and owner', exact: true }).click();
-        assert.equal((await crw).status(), 200);
+        await crApproval.getByRole('button', { name: 'Load overdue approvals', exact: true }).click();
+        const costOverdue = await crw;
+        assert.equal(costOverdue.status(), 200);
+        assert.deepEqual((await costOverdue.json()).approvals.map((x) => x.id), [costRequest.approval.id]);
         await crApproval
           .getByLabel('Approval request', { exact: true })
           .selectOption(costRequest.approval.id);
+        await crApproval.getByText(/Stage due.*UTC.*Overdue/).waitFor();
         await crApproval.getByLabel('Commercial decision', { exact: true }).selectOption('Rejected');
         await crApproval
           .getByLabel('Commercial decision reason', { exact: true })
@@ -610,7 +670,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await crApproval.getByRole('button', { name: 'Record commercial decision', exact: true }).click();
         const costDecided = await crw;
         assert.equal(costDecided.status(), 201, await costDecided.text());
-        assert.equal((await costDecided.json()).approval.state.status, 'Rejected');
+        const rejected = (await costDecided.json()).approval;
+        assert.equal(rejected.state.status, 'Rejected');
+        assert.equal(rejected.stageTiming, undefined);
+        assert.deepEqual(ok(await overdueRequests(costPolicy.policy.candidateId, costIdentity), 200).approvals, []);
         await crc.close();
         const wc = await browser.newContext({ viewport: { width: 1400, height: 1000 }, timezoneId: 'UTC' });
         await wc.addInitScript(

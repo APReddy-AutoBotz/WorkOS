@@ -29,9 +29,11 @@ export const CommercialCandidateApproval = ({
     [effectivePolicy, setEffectivePolicy] = useState<CommercialPolicy | null>(null),
     [approvals, setApprovals] = useState<CommercialApproval[]>([]),
     [truncated, setTruncated] = useState(false),
+    [overdueOnly, setOverdueOnly] = useState(false),
     [selected, setSelected] = useState(''),
     [policyId, setPolicyId] = useState(''),
     [from, setFrom] = useState(''),
+    [stageDueMinutes, setStageDueMinutes] = useState(''),
     [locale, setLocale] = useState(''),
     [completion, setCompletion] = useState(''),
     [stages, setStages] = useState([{ userId: '', role: '' }]),
@@ -56,9 +58,11 @@ export const CommercialCandidateApproval = ({
     setPolicies([]);
     setEffectivePolicy(null);
     setApprovals([]);
+    setOverdueOnly(false);
     setSelected('');
     setPolicyId('');
     setFrom('');
+    setStageDueMinutes('');
     setLocale('');
     setCompletion('');
     setStages([{ userId: '', role: '' }]);
@@ -127,18 +131,19 @@ export const CommercialCandidateApproval = ({
     setDecisionReason('');
     setCancelReason('');
   };
-  const load = () =>
+  const load = (onlyOverdue = false) =>
     void run(async (c) => {
       selectReview('');
       setOwner(undefined);
       const [o, v] = await Promise.all([
         candidateOwnerService.inspect(candidateId, kind, c),
-        commercialCandidateApprovals.load(candidateId, kind, c),
+        commercialCandidateApprovals.load(candidateId, kind, c, onlyOverdue),
       ]);
       setOwner(o.current);
       setPolicies(v.policies);
       setEffectivePolicy(v.effectivePolicy);
       setApprovals(v.approvals);
+      setOverdueOnly(onlyOverdue);
       setTruncated(v.truncated);
       setPolicyId('');
     });
@@ -197,6 +202,8 @@ export const CommercialCandidateApproval = ({
     'notifications.view',
     'approvals.view',
   ].every(hasRatePermission);
+  const stageDurationValid = stageDueMinutes === '' ||
+    (/^\d+$/.test(stageDueMinutes) && Number(stageDueMinutes) >= 1 && Number(stageDueMinutes) <= 2147483647);
   const chosen = approvals.find((x) => x.id === selected),
     makePolicy = () => {
       const definition = {
@@ -207,9 +214,11 @@ export const CommercialCandidateApproval = ({
         locale,
         templates,
         completionInApp: completion === 'yes',
+        ...(stageDueMinutes === '' ? {} : { stageDueMinutes: Number(stageDueMinutes) }),
       };
       if (
         !from ||
+        !stageDurationValid ||
         !['yes', 'no'].includes(completion) ||
         policyReason.trim().length < 3 ||
         !validCommercialCandidatePolicy(definition)
@@ -281,8 +290,11 @@ export const CommercialCandidateApproval = ({
       <button type="button" onClick={onClose} disabled={busy || !!pending}>
         Close commercial approval
       </button>
-      <button type="button" onClick={load} disabled={busy || !!pending}>
+      <button type="button" onClick={() => load()} disabled={busy || !!pending}>
         Load approval and owner
+      </button>
+      <button type="button" onClick={() => load(true)} disabled={busy || !!pending}>
+        Load overdue approvals
       </button>
       {notice && <p role="status">{notice}</p>}
       {pending && (
@@ -329,6 +341,16 @@ export const CommercialCandidateApproval = ({
                   onChange={(e) => setFrom(e.target.value)}
                 />
               </label>
+              <label>
+                Minutes allowed per stage (optional)
+                <input
+                  inputMode="numeric"
+                  value={stageDueMinutes}
+                  onChange={(e) => setStageDueMinutes(e.target.value)}
+                  aria-invalid={!stageDurationValid}
+                />
+              </label>
+              {!stageDurationValid && <p>Enter a whole number from 1 to 2147483647.</p>}
               <label>
                 Template locale
                 <input
@@ -428,7 +450,7 @@ export const CommercialCandidateApproval = ({
                   onChange={(e) => setPolicyReason(e.target.value)}
                 />
               </label>
-              <button type="button" onClick={makePolicy}>
+              <button type="button" onClick={makePolicy} disabled={!stageDurationValid}>
                 Record approval policy
               </button>
             </fieldset>
@@ -477,6 +499,7 @@ export const CommercialCandidateApproval = ({
               </button>
             </fieldset>
           )}
+          {overdueOnly && approvals.length === 0 && <p>No current overdue approvals for this candidate.</p>}
           <label>
             Approval request
             <select
@@ -489,6 +512,7 @@ export const CommercialCandidateApproval = ({
               {approvals.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.id} · {a.state.status} · {a.current ? 'current' : 'stale or closed'}
+                  {a.stageTiming?.overdue && ' · overdue'}
                 </option>
               ))}
             </select>
@@ -499,6 +523,15 @@ export const CommercialCandidateApproval = ({
                 Request {chosen.id} · {chosen.state.status} · stage sequence {chosen.state.sequence} · owner
                 version {chosen.ownerEventId} · {chosen.current ? 'current' : 'stale or closed'}
               </p>
+              {chosen.stageTiming && (
+                <p>
+                  Stage due{' '}
+                  <time dateTime={chosen.stageTiming.dueAt}>
+                    {new Date(chosen.stageTiming.dueAt).toISOString().slice(0, 19).replace('T', ' ')} UTC
+                  </time>
+                  {chosen.stageTiming.overdue && ' · Overdue'}
+                </p>
+              )}
               <ul>
                 {chosen.transitions.map((t) => (
                   <li key={t.id}>

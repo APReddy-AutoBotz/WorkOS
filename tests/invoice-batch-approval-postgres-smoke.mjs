@@ -1,4 +1,5 @@
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migration-runner.mjs';
@@ -843,7 +844,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           (select jsonb_agg(to_jsonb(o) order by o.line_id) from invoice_draft_occupancies o where o.batch_id=i.batch_id) as occupancy
           from invoice_batch_approval_instances i where i.id=$1`, [submitted.id]);
         const beforeUpgrade = (await retainedReview()).rows;
-        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['143_wos05_invoice_review_stage_deadlines', '144_wos05_invoice_stage_timed_notifications']);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('143_wos05_invoice_review_stage_deadlines'));
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
         assert.deepEqual((await retainedReview()).rows, beforeUpgrade);
         for (const [stageDueMinutes, expected] of [[1,true],[2147483647,true],[null,false],[true,false],['1',false],[0,false],[1.5,false],[2147483648,false]]) {

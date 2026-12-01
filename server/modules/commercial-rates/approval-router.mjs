@@ -69,6 +69,14 @@ const instanceView = async (c, i) => {
         [i.id],
       )
     ).rows[0].current;
+  let stageTiming;
+  if (current && state.status === 'Pending' && Object.hasOwn(p.definition, 'stageDueMinutes')) {
+    const { rows: [timing] } = await c.query(`select due_at as "dueAt",due_at<=transaction_timestamp() as overdue
+      from commercial_candidate_approval_instances i
+      cross join lateral (select commercial_candidate_stage_due_at(i) as due_at offset 0) clock
+      where i.id=$1 and due_at is not null`, [i.id]);
+    stageTiming = timing;
+  }
   return {
     id: i.id,
     candidateId: i.candidate_id,
@@ -83,6 +91,7 @@ const instanceView = async (c, i) => {
     current,
     transitions,
     cancellation: cancel,
+    ...(stageTiming ? { stageTiming } : {}),
   };
 };
 const eventId = (id, seq, key, op) =>
@@ -176,13 +185,14 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         instanceId: id,
       }),
     ]);
-  const audit = async (c, r, action, id, instanceId) =>
+  const audit = async (c, r, action, id, instanceId, timing) =>
     o.audit(c, r, {
       module: 'Commercial Approval',
       action,
       entityType: 'CommercialCandidateApproval',
       entityId: id,
-      newValue: { approvalEventId: id, instanceId },
+      ...(timing ? { oldValue: timing.before } : {}),
+      newValue: { approvalEventId: id, instanceId, ...(timing ? { stageDueMinutes: timing.after } : {}) },
       reason: 'Protected commercial approval evidence retained.',
       details: 'No rate or cost details are included in general audit.',
     });
@@ -327,7 +337,13 @@ export const createCommercialCandidateApprovalRouter = (o) => {
             ],
           )
         ).rows[0];
-      await audit(c, r, 'Configure Candidate Approval', id, id);
+      const previousDuration = prior?.definition.stageDueMinutes;
+      const duration = row.definition.stageDueMinutes;
+      const timing = previousDuration === undefined && duration === undefined ? undefined : {
+        before: prior ? { approvalEventId: prior.id, stageDueMinutes: previousDuration ?? null } : null,
+        after: duration ?? null,
+      };
+      await audit(c, r, 'Configure Candidate Approval', id, id, timing);
       return { ...(await rateCandidateContext(c, r)), policy: policyView(row), replayed: false };
     }),
   );
@@ -620,11 +636,14 @@ export const createCommercialCandidateApprovalRouter = (o) => {
   router.get(
     '/requests',
     handle(false, async (c, r) => {
-      const q = parse(z.object({ candidateId: uuid }).strict(), r.query);
+      const q = parse(z.object({ candidateId: uuid, overdueOnly: z.literal('true').optional() }).strict(), r.query);
       await candidate(c, r, q.candidateId);
+      const overdue = q.overdueOnly ? 'and commercial_candidate_stage_due_at(i)<=transaction_timestamp()' : '';
       const rows = (
         await c.query(
-          'select * from commercial_candidate_approval_instances where organization_id=$1 and legal_entity_id=$2 and candidate_id=$3 order by created_at desc,id desc limit 11',
+          `select i.* from commercial_candidate_approval_instances i
+           where i.organization_id=$1 and i.legal_entity_id=$2 and i.candidate_id=$3 ${overdue}
+           order by i.created_at desc,i.id desc limit 11`,
           [...scope(r), q.candidateId],
         )
       ).rows;
