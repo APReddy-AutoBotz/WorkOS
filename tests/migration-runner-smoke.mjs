@@ -5085,12 +5085,15 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
 
     const teamsReadA = await getScoped('/api/integrations/teams-user-links', token, 'org-default', 'legal-default');
     const teamsRowsA = await teamsReadA.json();
-    assert(teamsRowsA.some(row => row.teams_user_id === 'scope-a-teams-user'));
+    const teamsRowA = teamsRowsA.find(row => row.id === teamsA.id);
+    assert.equal(teamsRowA?.teams_user_id, teamsAUpdate.teams_user_id);
+    assert.equal(teamsRowA?.status, 'Disabled');
+    assert.equal(teamsRowA?.provenance_reference, undefined);
     assert(!teamsRowsA.some(row => row.teams_user_id === 'scope-b-teams-user'));
     const teamsReadB = await getScoped('/api/integrations/teams-user-links', multiScopeToken, 'org-scope-beta', 'legal-scope-beta');
     const teamsRowsB = await teamsReadB.json();
     assert(teamsRowsB.some(row => row.teams_user_id === 'scope-b-teams-user'));
-    assert(!teamsRowsB.some(row => row.teams_user_id === 'scope-a-teams-user'));
+    assert(!teamsRowsB.some(row => row.id === teamsA.id || row.teams_user_id === teamsAUpdate.teams_user_id));
 
     for (const path of [
       '/api/audit-logs', '/api/v1/audit-logs', '/api/import-export-logs', '/api/v1/import-export-logs',
