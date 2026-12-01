@@ -31,10 +31,12 @@ const pool = {
       async query(sql, params = []) {
         clientQueries.push({sql, params});
         if (['begin', 'commit', 'rollback'].includes(sql)) return {rows: []};
+        if (sql.includes('pg_advisory_xact_lock')) return {rows: []};
         if (sql.includes('from employees e') && sql.includes('e.id = $1 or e.employee_id = $1')) {
           return {rows: params[0] === 'E-1' ? [{id: 'employee-row-1', employee_id: 'E-1'}] : []};
         }
         if (sql.includes('select * from notification_preferences')) return {rows: []};
+        if (sql.includes('select * from notification_templates')) return {rows: []};
         if (sql.includes('insert into notification_preferences')) {
           return {rows: [{id: 'preference-created', employee_id: params[1], event_type: params[2], in_app: params[3], email: params[4], teams: params[5]}]};
         }
@@ -135,7 +137,7 @@ try {
   assert.equal((await ownPreference.json()).employee_id, 'employee-row-1');
   assert.deepEqual(clientQueries.find(({sql}) => sql.includes('select e.*') && sql.includes('from employees e')).params,
     ['E-1', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
-  assert.equal(auditEvents.at(-1).action, 'Update Notification Preference');
+  assert.equal(auditEvents.at(-1).action, 'Create Notification Preference');
   assert.equal(auditEvents.at(-1).newValue.id, 'preference-created');
 
   assert.equal((await request('/notification-delivery-attempts')).status, 200);
