@@ -133,8 +133,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    },{identity:identities.manager,token:tokenFor(identities.manager),permissions,scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}});
    const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='error')console.error('Browser console:',message.text());});
    const table=()=>page.locator('table').filter({has:page.getByRole('columnheader',{name:'Provider',exact:true})});
-   const response=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/notification-delivery-attempts',{timeout:60000});
-   let [result]=await Promise.all([response(),page.goto(`${fixtureServer.url}/tests/fixtures/notification-diagnostics.html`,{waitUntil:'domcontentloaded',timeout:60000})]);assert.equal(result.status(),200);let rows=await result.json();assert.deepEqual(rows.map(r=>r.id),['local']);assert.equal(JSON.stringify(rows).includes('synthetic-private-browser-diagnostic'),false);
+   // A refresh triggered by a settings save can still be completing when the entity changes.
+   const diagnosticsResponse = legalEntityId => page.waitForResponse(response => {
+     const request = response.request();
+     return request.method() === 'GET'
+       && new URL(request.url()).pathname === '/api/notification-delivery-attempts'
+       && request.headers()['x-organization-id'] === f.organizationId
+       && request.headers()['x-legal-entity-id'] === legalEntityId;
+   }, {timeout:60000});
+   const [initialDiagnostics] = await Promise.all([
+     diagnosticsResponse(f.legalEntityId),
+     page.goto(`${fixtureServer.url}/tests/fixtures/notification-diagnostics.html`, {waitUntil:'domcontentloaded',timeout:60000}),
+   ]);
+   assert.equal(initialDiagnostics.status(),200);
+   const initialRows = await initialDiagnostics.json();
+   assert.deepEqual(initialRows.map(row=>row.id),['local']);
+   assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');
    const [templateWrite] = await Promise.all([
@@ -163,7 +177,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(preferenceAudit.old_value,null);
    assert.equal(preferenceAudit.new_value.email,true);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId});
-   [result]=await Promise.all([response(),page.reload({waitUntil:'domcontentloaded'})]);assert.equal(result.status(),200);rows=await result.json();assert.deepEqual(rows.map(r=>r.id),['other']);assert.equal(JSON.stringify(rows).includes('synthetic-private-browser-diagnostic'),false);
+   const [switchedDiagnostics] = await Promise.all([
+     diagnosticsResponse(f.otherLegalEntityId),
+     page.reload({waitUntil:'domcontentloaded'}),
+   ]);
+   assert.equal(switchedDiagnostics.status(),200);
+   const switchedRows = await switchedDiagnostics.json();
+   assert.deepEqual(switchedRows.map(row=>row.id),['other']);
+   assert.equal(JSON.stringify(switchedRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Teams',exact:true}).waitFor();assert.equal(await table().getByRole('cell',{name:'Email',exact:true}).count(),0);assert.equal(await table().locator('tbody tr').count(),1);
    assert.deepEqual(errors,[]);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.legalEntityId});

@@ -22,6 +22,8 @@ In the shared approval inbox or team leave calendar, select Reject and enter the
 
 Use deployment audit history for notification templates and the selected legal entity's audit history for worker preferences. Match the saved row ID and compare the before and after values. A repeated save against the same event and channel can update a template even when the request omitted the row ID. If a save fails, reload the setting before retrying. Reverting this application change requires no migration and preserves retained audit history.
 
+Run `npm run test:notification-diagnostics-browser` against disposable PostgreSQL and Chromium for release verification. The journey checks the diagnostics request for each selected legal entity after navigation, then verifies its returned rows, redaction and corresponding table display.
+
 ## Interpreting forecast allocation pressure
 
 For each checkpoint, count the eligible workers and multiply by 100 to obtain capacity in allocation percentage points. Compare this with active allocations for those workers on active or proposed projects in term that day. The project indicator counts in-term projects below 100 allocated points at the final checkpoint. Diagnosing an actual staffing shortage requires the project's demand evidence. A zero eligible roster leaves pressure unavailable. Reverting the reporting change requires no migration.

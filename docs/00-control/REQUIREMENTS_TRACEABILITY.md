@@ -4,7 +4,7 @@ WOS-ENG-004 and WOS-IAM-005. Closure inspection includes approved managed-servic
 
 WOS-ENG-004 and WOS-IAM-005. Retainer contract closure inspection totals the latest approved, unregistered statements by currency for reviewers with contract-wide worker visibility and retainer billing access. The [retainer registration journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies the retained amount, worker and entity restrictions, persistence after an unsuccessful registration, and removal after successful registration.
 
-WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. The [notification settings PostgreSQL and Chromium journey](../../tests/notification-diagnostics-browser-smoke.mjs) checks deployment template updates by natural key, the sequence of scoped preference changes under concurrent saves, server-authored actor and role, scope denial and rollback when audit persistence fails.
+WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. The [notification settings PostgreSQL and Chromium journey](../../tests/notification-diagnostics-browser-smoke.mjs) checks deployment template updates by natural key, the sequence of scoped preference changes under concurrent saves, server-authored actor and role, scope denial and rollback when audit persistence fails. At each navigation the browser evidence matches the selected organization and legal entity before checking the returned rows and sanitized payload.
 
 WOS-RPT-006, WOS-CORE-005, WOS-GOV-002 and WOS-IAM-005. The [audit CSV Chromium and PostgreSQL journey](../../tests/import-audit-journey-browser-smoke.mjs) verifies Audit Trail and Full Traceability downloads, independent export permission, actor and scope attribution, file digest and rollback of export receipts and history on audit failure.
 
