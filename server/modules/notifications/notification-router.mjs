@@ -80,7 +80,12 @@ export const createNotificationRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query('select * from notification_templates where id = $1', [parsed.data.id])).rows[0] : null;
+      const key = [parsed.data.event_type, parsed.data.channel];
+      // Serialize saves through the same key as ON CONFLICT, including the first insert.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['notification-template', ...key])]);
+      const previous = (await client.query(`
+        select * from notification_templates where event_type = $1 and channel = $2 for update
+      `, key)).rows[0] ?? null;
       const result = await client.query(`
         insert into notification_templates (id, event_type, channel, subject, body, active)
         values (coalesce($1, 'notification-template-' || gen_random_uuid()::text), $2, $3, $4, $5, $6)
@@ -152,13 +157,18 @@ export const createNotificationRouter = ({
         from employees e
         where (e.id = $1 or e.employee_id = $1) and ${scopeWhere}
         limit 1
+        for share of e
       `, scopeParams)).rows[0];
       if (!targetEmployee) {
         await client.query('rollback');
         res.status(403).json({ error: 'Notification preference is outside active-role data scope' });
         return;
       }
-      const previous = (await client.query('select * from notification_preferences where employee_id = $1 and event_type = $2', [targetEmployee.id, parsed.data.event_type])).rows[0];
+      const key = [targetEmployee.id, parsed.data.event_type];
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['notification-preference', ...key])]);
+      const previous = (await client.query(`
+        select * from notification_preferences where employee_id = $1 and event_type = $2 for update
+      `, key)).rows[0] ?? null;
       const result = await client.query(`
         insert into notification_preferences (id, employee_id, event_type, in_app, email, teams)
         values (coalesce($1, 'notification-preference-' || gen_random_uuid()::text), $2, $3, $4, $5, $6)
@@ -171,12 +181,12 @@ export const createNotificationRouter = ({
       `, [parsed.data.id || null, targetEmployee.id, parsed.data.event_type, parsed.data.in_app, parsed.data.email, parsed.data.teams]);
       await audit(client, req, {
         module: 'Notifications',
-        action: 'Update Notification Preference',
+        action: previous ? 'Update Notification Preference' : 'Create Notification Preference',
         entityType: 'NotificationPreference',
         entityId: result.rows[0].id,
         oldValue: previous,
         newValue: result.rows[0],
-        details: `Updated notification preference ${result.rows[0].event_type}`,
+        details: `${previous ? 'Updated' : 'Created'} notification preference ${result.rows[0].event_type}`,
       });
       await client.query('commit');
       res.json(result.rows[0]);

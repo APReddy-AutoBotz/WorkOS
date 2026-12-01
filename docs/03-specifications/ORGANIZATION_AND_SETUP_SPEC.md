@@ -36,6 +36,8 @@ Readiness is server-derived from completed records and validated provider/config
 
 Organization configuration, legal entities, permission templates and release settings use separate protected permissions. Reads/writes are organization scoped. Audit captures actor, active role, prior/new version and reason for high-risk changes.
 
+Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.
+
 ## API/data rules
 
 - IDs in commands are verified against session organization.

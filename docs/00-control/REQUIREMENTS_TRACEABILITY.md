@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. The [notification settings PostgreSQL and Chromium journey](../../tests/notification-diagnostics-browser-smoke.mjs) checks deployment template updates by natural key, the sequence of scoped preference changes under concurrent saves, server-authored actor and role, scope denial and rollback when audit persistence fails.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
