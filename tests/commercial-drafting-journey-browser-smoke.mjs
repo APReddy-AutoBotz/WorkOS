@@ -34,6 +34,7 @@ const legacyState = async pool => {
   return output;
 };
 import {verifyFixedFeeBatchApproval} from './support/fixed-fee-approval-journey.mjs';
+import {executeReviewedInvoiceSource,queueInvoiceSource} from './support/reviewed-invoice-source-journey.mjs';
 const verifyCommercialDrafting = async reversalScenario => {
   let recoveryEvidence;
   await withCommercialDraftingApi(async ({pool, baseUrl: apiUrl, tokenFor, identities, actorId, scope, ownerId, clientId, request: apiRequest}) => {
@@ -732,6 +733,23 @@ const verifyCommercialDrafting = async reversalScenario => {
     };
     const verifyCorrection=async({exported,engagementId,ownerKey,batchId,lineId,policyId,original,sourceType,amount,act,reviewerKey,secondKey})=>{
       const {a,receipt,attest,attestationRequest,csv,sendExport,csvDesk,csvBrowser,exportCmd}=exported;
+      const correctionGrant={
+        FIXED_FEE_INSTALLMENT:grant,
+        RETAINER_PERIOD:issueGrant,
+        MANAGED_SERVICE_PERIOD:'commercial.service_periods.issue',
+        MANAGED_SERVICE_UNIT:'commercial.service_units.issue',
+      }[sourceType];
+      async function reviewCreditInBulk(approval, total) {
+        const reviewer=await createContext(identities.manager,[...draftGrants,correctionGrant,'approvals.view','commercial.invoice_approval.decide']);
+        try {
+          await reviewer.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
+          const selection=await queueInvoiceSource(reviewer.page,{engagementId,instance:approval.id,evidence:new RegExp(lineId)});
+          const result=await executeReviewedInvoiceSource(reviewer.page,selection);
+          assert.equal(result.approval.total,total);
+          assert.equal(result.approval.sourceType,'FULL_LINE_REVERSAL');
+          assert.equal(result.approval.transitions[0].actorId,identities.manager.id);
+        } finally {await reviewer.context.close();}
+      }
       const [reportPath,label,option]={
         FIXED_FEE_INSTALLMENT:['fixed-fee','Fixed-fee',engagementId],
         RETAINER_PERIOD:['retainer','Retainer',engagementId],
@@ -933,9 +951,9 @@ const verifyCommercialDrafting = async reversalScenario => {
           const approval=checked(await act('/requests',finance,{expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),
             batchId:correction.batchId,expectedPolicyId:policyId,expectedLineCount:2,expectedLineageHash:source.lineageHash,
             reason:'Review signed adjustment batch'})).approval;
-          for(const [n,who,key] of [[0,identities.manager,reviewerKey],[1,alias,secondKey]])
-            checked(await act('/instances/'+approval.id+'/decisions',who,{expectedOwnerKey:key,requestId:crypto.randomUUID(),
-              expectedSequence:n,decision:'Approved',reason:'Verified partial charge evidence'}));
+          await reviewCreditInBulk(approval,'-3500');
+          checked(await act('/instances/'+approval.id+'/decisions',alias,{expectedOwnerKey:secondKey,requestId:crypto.randomUUID(),
+            expectedSequence:1,decision:'Approved',reason:'Verified partial charge evidence'}));
           const reviewed=checked(await apiRequest(csv+'/batches/'+correction.batchId,{identity:finance}),200).batch;
           const artifact=checked(await sendExport({...exportCmd,requestId:crypto.randomUUID(),batchId:correction.batchId,
             approvalId:approval.id,finalTransitionId:reviewed.finalTransitionId,lineageHash:reviewed.lineageHash,
@@ -1021,10 +1039,9 @@ const verifyCommercialDrafting = async reversalScenario => {
         assert.equal(creditSource.lines[0].evidence.originalSourceType,sourceType);
         const creditApproval=ok(await act('/requests',finance,{expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),batchId:reserved.batchId,
           expectedPolicyId:policyId,expectedLineCount:1,expectedLineageHash:creditSource.lineageHash,reason:'Review service-period credit'})).approval;
-        for(const [n,who,key] of [[0,identities.manager,reviewerKey],[1,alias,secondKey]]){
-          ok(await act('/instances/'+creditApproval.id+'/decisions',who,{expectedOwnerKey:key,requestId:crypto.randomUUID(),expectedSequence:n,
-            decision:'Approved',reason:'Approved reviewed service-period credit'}));
-        }
+        await reviewCreditInBulk(creditApproval,credit.amount);
+        ok(await act('/instances/'+creditApproval.id+'/decisions',alias,{expectedOwnerKey:secondKey,requestId:crypto.randomUUID(),
+          expectedSequence:1,decision:'Approved',reason:'Approved reviewed service-period credit'}));
         const exportCredit=ok(await apiRequest(csv+'/batches/'+reserved.batchId,{identity:finance}),200).batch;
         const creditCmd={...exportCmd,requestId:crypto.randomUUID(),batchId:reserved.batchId,approvalId:creditApproval.id,
           finalTransitionId:exportCredit.finalTransitionId,lineageHash:exportCredit.lineageHash,schemaVersion:'workos.invoice-credit-csv/1',expectedTotal:credit.amount};
@@ -1099,11 +1116,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       await desk.getByLabel('Invoice batch review',{exact:true}).selectOption(instance);
       await desk.getByRole('button',{name:'Inspect invoice review'}).click();
       await desk.getByText(new RegExp(reviewId)).waitFor();
-      await desk.getByLabel('Invoice approval decision',{exact:true}).selectOption('Approved');
-      await desk.getByLabel('Invoice approval decision reason').fill('Verified the retained service charge and its approval evidence');
-      const outcome=reviewPage.waitForResponse(r=>r.url().endsWith('/instances/'+instance+'/decisions') && r.request().method()==='POST');
-      await desk.getByRole('button',{name:'Record invoice approval decision'}).click();
-      const decided=await outcome;assert.equal(decided.status(),201,await decided.text());
+      const reviewed=await queueInvoiceSource(reviewPage,{engagementId,instance,evidence:new RegExp(reviewId)});
+      await executeReviewedInvoiceSource(reviewPage,reviewed);
       await reviewBrowser.context.close();
     };
     const verifyContractChargeDraft=async({engagementId,receipt,reviewId,permissions,prefix,availablePath,expectedLineAmount=receipt.amount})=>{
@@ -1253,9 +1267,13 @@ const verifyCommercialDrafting = async reversalScenario => {
     const approved=await accepted;assert.equal(approved.status(),201,await approved.text());
     assert.equal((await act('/sources/'+batchId,finance)).body.batch.state,'Under Review');
     const secondKey=(await act('/sources/'+batchId,alias)).body.ownerKey;
-    const second=await act('/instances/'+instance+'/decisions',alias,{expectedOwnerKey:secondKey,requestId:crypto.randomUUID(),
-      expectedSequence:1,decision:'Approved',reason:'Verified second-stage control total'});
-    assert.equal(second.status,201,JSON.stringify(second.body));
+    const secondBrowser=await createContext(alias,decisionKeys);
+    try {
+      await secondBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
+      const reviewed=await queueInvoiceSource(secondBrowser.page,{engagementId:eng.body.id,instance,evidence:new RegExp(retainerCommand.statementId)});
+      const second=await executeReviewedInvoiceSource(secondBrowser.page,reviewed);
+      assert.equal(second.approval.transitions[1].actorId,alias.id);
+    } finally {await secondBrowser.context.close();}
     assert.equal((await act('/sources/'+batchId,finance)).body.batch.state,'Approved');
     const exported=await verifyInvoiceExport({
       engagementId:eng.body.id,batchId,ownerKey,instance,permissions:[issueGrant,grant],schema:'workos.invoice-retainer-csv/1',amount:'3500',

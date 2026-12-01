@@ -4,6 +4,7 @@ import {attestFixedFeeInBrowser,configureFixedFeeNotices,verifyFixedFeeExport} f
 import {runMigrations} from '../../server/migrate.mjs';
 import {withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
 import {randomUUID} from 'node:crypto';
+import {executeReviewedInvoiceSource,queueInvoiceSource} from './reviewed-invoice-source-journey.mjs';
 
 export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext,baseUrl,identities,engagementId,today,draftGrants,grant,createCommand,lineCommand,registered,reversalScenario,order,releaseCommand}) {
   const preparer=identities.reader,reviewer=identities.manager;
@@ -71,11 +72,16 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await desk.getByRole('button',{name:'Inspect invoice review'}).click();
       await desk.getByText(/installment 1 due/).first().waitFor();
       const decision=reversalScenario==='approved credit'?'Approved':'Rejected';
-      await desk.getByLabel('Invoice approval decision',{exact:true}).selectOption(decision);
-      await desk.getByLabel('Invoice approval decision reason').fill('Checked the installment amount, due date and original approval');
-      const response=page.waitForResponse(r=>r.url().endsWith('/instances/'+instance+'/decisions') && r.request().method()==='POST');
-      await desk.getByRole('button',{name:'Record invoice approval decision'}).click();
-      const r=await response;assert.equal(r.status(),201,await r.text());
+      const select=()=>queueInvoiceSource(page,{engagementId,instance,evidence:/installment 1 due/,decision});
+      let reviewed=await select();
+      await change(reviewer.role,[grant],false);
+      try {
+        await executeReviewedInvoiceSource(page,reviewed,{status:403,outcome:'Denied'});
+        assert.equal((await pool.query('select 1 from invoice_batch_approval_transitions where instance_id=$1',[instance])).rowCount,0);
+      } finally {await change(reviewer.role,[grant],true);}
+      await reviewed.row.getByRole('button',{name:'Remove reviewed invoice '+instance,exact:true}).click();
+      reviewed=await select();
+      await executeReviewedInvoiceSource(page,reviewed);
       assert.equal(ok(await act('/sources/'+batch.id,preparer),200).batch.state,decision==='Approved'?'Approved':'Draft');
       if (decision==='Approved') {
         const prior=ok(await act('/sources/'+batch.id,preparer),200).batch;

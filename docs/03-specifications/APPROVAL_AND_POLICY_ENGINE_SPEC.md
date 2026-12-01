@@ -93,6 +93,8 @@ Billing-rate and confidential-cost candidate policies can configure a reminder l
 
 Reviewed commercial decisions cover billing-rate and confidential-cost candidates. Inspect the exact candidate version, owner event, policy and stage before selecting the decision and reason. Each queued item uses the existing scoped decision transaction with its inspected version and stage. A definitive refusal leaves other items eligible for independent processing. An uncertain response stops further submissions until the reviewer confirms the original request under the same account, active role and scope. The decision receipt is pinned to the review and request. Candidate amounts are shown only in the scoped inspection.
 
+Reviewed invoice decisions use the same source-specific scope as individual decisions for time and materials, milestones, fixed-fee installments, retainer periods, managed-service units and periods, and eligible correction batches. The reviewer inspects the retained line evidence and the current stage before queuing a decision. Credit totals preserve their negative sign, and access to the original source is required. Receipt recovery matches the reviewed batch, lineage, policy, stage and actual decision actor.
+
 Decision authority combines active role, permission, organization/legal entity, source-entity relationship, policy stage and delegation. Decision, reassignment, escalation, delegation and reopen actions are audited.
 
 Each emitted approval notification retains the approval-instance/source version, stage or decision version, triggering operation ID, recipient relationship/reason, policy class, template version, organization/legal-entity scope and notification idempotency identity.

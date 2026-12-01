@@ -85,6 +85,17 @@ const serviceLine=milestoneLine.extend({sourceType:z.literal('MANAGED_SERVICE_UN
 const periodLine=milestoneLine.extend({sourceType:z.literal('MANAGED_SERVICE_PERIOD'),evidence:servicePeriodInvoiceEvidence});
 const installmentLine=milestoneLine.extend({sourceType:z.literal('FIXED_FEE_INSTALLMENT'),evidence:fixedFeeLine.shape.evidence});
 const line = z.union([tmLine, milestoneLine, retainerLine,serviceLine,periodLine,installmentLine]);
+const billingSourcePermission = {
+  TM_SNAPSHOT:'commercial.tm_billing.view',
+  MILESTONE_ACCEPTANCE:'commercial.milestone_billing.view',
+  FIXED_FEE_INSTALLMENT:'commercial.fixed_fee_eligibility.issue',
+  RETAINER_PERIOD:'commercial.retainer_eligibility.issue',
+  MANAGED_SERVICE_UNIT:'commercial.service_units.issue',
+  MANAGED_SERVICE_PERIOD:'commercial.service_periods.issue',
+};
+const hasBillingSourceAccess = (kind: keyof typeof billingSourcePermission) =>
+  Object.hasOwn(billingSourcePermission, kind) && hasRatePermission(billingSourcePermission[kind]);
+
 const sourceBase = z
   .object({
     id: uuid,
@@ -109,8 +120,7 @@ const standardSource=sourceBase.refine((v) => {
       const sum = invoiceDraftTotal(v.lines.map((x) => x.amount));
       return (
         v.lines.every((x) => ('sourceType' in x ? x.sourceType : undefined) === v.sourceType) &&
-        (!v.sourceType ||
-          (v.periodBasis === 'ELIGIBLE_DATE' && hasRatePermission(v.sourceType==='FIXED_FEE_INSTALLMENT'?'commercial.fixed_fee_eligibility.issue':v.sourceType==='MANAGED_SERVICE_PERIOD'?'commercial.service_periods.issue':v.sourceType==='MANAGED_SERVICE_UNIT'?'commercial.service_units.issue':v.sourceType==='RETAINER_PERIOD'?'commercial.retainer_eligibility.issue':'commercial.milestone_billing.view'))) &&
+        (!v.sourceType || (v.periodBasis === 'ELIGIBLE_DATE' && hasBillingSourceAccess(v.sourceType))) &&
         v.periodStart <= v.periodEnd &&
         sum.lineCount === v.lineCount &&
         canonicalHours(sum.amount) === canonicalHours(v.total) &&
@@ -151,10 +161,7 @@ const correctionSource=sourceBase.extend({sourceType:z.literal('FULL_LINE_REVERS
         ? l.evidence.approvedBalanceBefore !== undefined && compareHours(l.amount.slice(1),l.evidence.approvedBalanceBefore)<=0
           && compareHours(l.evidence.approvedBalanceBefore,l.evidence.originalAmount)<=0
         : l.evidence.approvedBalanceBefore===undefined && l.amount==='-'+l.evidence.originalAmount) && l.evidence.originalBatchId===first.originalBatchId && l.evidence.artifactSha256===first.artifactSha256
-      && (l.evidence.originalSourceType!=='FIXED_FEE_INSTALLMENT' || hasRatePermission('commercial.fixed_fee_eligibility.issue'))
-      && (l.evidence.originalSourceType!=='MANAGED_SERVICE_PERIOD' || hasRatePermission('commercial.service_periods.issue'))
-      && (l.evidence.originalSourceType!=='MANAGED_SERVICE_UNIT' || hasRatePermission('commercial.service_units.issue'))
-      && (l.evidence.originalSourceType!=='RETAINER_PERIOD' || hasRatePermission('commercial.retainer_eligibility.issue')))
+      && hasBillingSourceAccess(l.evidence.originalSourceType))
     && v.total==='-'+invoiceDraftTotal(v.lines.map(l=>l.amount.slice(1))).amount;
 });
 const source=z.union([standardSource,correctionSource]);
@@ -273,6 +280,9 @@ const envelope = {
 export type InvoiceBatchPolicy = z.infer<typeof policy>;
 export type InvoiceBatchApproval = z.infer<typeof approval>;
 export type InvoiceApprovalSource = z.infer<typeof source>;
+export const canReadInvoiceApprovalSource = (batch: InvoiceApprovalSource) => batch.sourceType === 'FULL_LINE_REVERSAL'
+  ? batch.lines.every(line => hasBillingSourceAccess(line.evidence.originalSourceType))
+  : hasBillingSourceAccess(batch.sourceType ?? 'TM_SNAPSHOT');
 export type InvoiceApprovalOperation =
   | {
       type: 'policy';

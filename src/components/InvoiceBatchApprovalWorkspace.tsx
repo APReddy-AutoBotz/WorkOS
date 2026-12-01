@@ -13,6 +13,7 @@ import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import { OverdueMessageFields, StageDeadline } from './StageDeadline';
 import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
@@ -617,9 +618,7 @@ const InvoiceApprovalEngagement = ({
                     {source.lines.map((x) => (
                       <li key={x.id}>
                         Item {x.itemId} version {x.itemVersion} · event {x.eventId} ·{' '}
-                        {'sourceType' in x && x.sourceType === 'FULL_LINE_REVERSAL' ? `${x.evidence.adjustmentKind ?? 'correction'} for line ${x.evidence.originalLineId} · reversal decision ${x.evidence.decisionId}` : 'sourceType' in x
-                          ? x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment} due ${x.evidence.dueOn} · contract version ${x.evidence.contractVersionId}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed period ${x.evidence.startsOn} through ${x.evidence.endsOn} · contract version ${x.evidence.contractVersionId} · review ${x.evidence.reviewId}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.quantity} at ${x.evidence.unitPrice} · acceptance ${x.evidence.reviewId}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn} · statement ${x.evidence.statementId} · review ${x.evidence.reviewId}` : `milestone ${x.evidence.milestoneId}`
-                          : `snapshot ${x.snapshotId}`}{' '}
+                        {invoiceReviewLineDescription(x)}{' '}
                         · {x.currency} {x.amount}
                       </li>
                     ))}
@@ -707,7 +706,7 @@ const InvoiceApprovalEngagement = ({
                 {inspected.batch.lines.map((x) => (
                   <li key={x.id}>
                     Item {x.itemId} · event {x.eventId} ·{' '}
-                    {'sourceType' in x && x.sourceType==='FULL_LINE_REVERSAL' ? `${x.evidence.adjustmentKind ?? 'correction'} for line ${x.evidence.originalLineId} · reversal decision ${x.evidence.decisionId}` : 'sourceType' in x ? x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment} due ${x.evidence.dueOn} · contract version ${x.evidence.contractVersionId}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed period ${x.evidence.startsOn} through ${x.evidence.endsOn} · contract version ${x.evidence.contractVersionId} · review ${x.evidence.reviewId}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.quantity} at ${x.evidence.unitPrice} · acceptance ${x.evidence.reviewId}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn} · statement ${x.evidence.statementId} · review ${x.evidence.reviewId}` : `milestone ${x.evidence.milestoneId}` : `snapshot ${x.snapshotId}`} ·{' '}
+                    {invoiceReviewLineDescription(x)} ·{' '}
                     {x.currency} {x.amount}
                   </li>
                 ))}
