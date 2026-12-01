@@ -123,8 +123,18 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
     await pool.query("delete from user_roles where user_id=$1 and role_id=(select id from roles where name='Admin')",[ordinaryUser.id]);
     await pool.query('delete from organization_audit_grants where user_id=$1',[ordinaryUser.id]);
-    const resetOrdinary=()=>request(`/api/users/${ordinaryUser.id}/password-reset`,{method:'POST',identity:identities.reader,body:{newPassword:replacementPassword}});
+    const resetOrdinary=()=>request(`/api/users/${ordinaryUser.id}/password-reset`,{
+      method:'POST',identity:identities.reader,body:{newPassword:replacementPassword},
+    });
+    const resetAudit=async()=>(await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,old_value,new_value
+      from audit_logs where entity_type='User' and action='Reset Password' and entity_id=$1`,[ordinaryUser.id])).rows;
     assert.equal((await resetOrdinary()).status,200,'Ordinary unbound Employee reset remains available');
+    const firstReset={
+      user_id:identities.reader.id,active_role:identities.reader.role,source:'Web',
+      organization_id:'org-default',legal_entity_id:'legal-default',
+      old_value:{mustChangePassword:false},new_value:{mustChangePassword:true},
+    };
+    assert.deepEqual(await resetAudit(),[firstReset]);
     const resetHash=async()=>(await pool.query('select password_hash from users where id=$1',[ordinaryUser.id])).rows[0].password_hash;
     const protectedHash=await resetHash();
     await pool.query("insert into organization_audit_grants(organization_id,user_id,granted_by_active_role) values ('org-default',$1,'Admin')",[ordinaryUser.id]);
@@ -148,8 +158,30 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
     await pool.query(`insert into identity_provider_links(id,employee_id,provider,provider_subject,status)
       values ('synthetic-reset-authorized',$1,'entra','synthetic-authorized-reset-subject','Linked')`,[ordinary.body.id]);
-    assert.equal((await request(`/api/users/${ordinaryUser.id}/password-reset`,{method:'POST',identity:identities.manager,body:{newPassword:replacementPassword}})).status,200,
+    assert.deepEqual(await resetAudit(),[firstReset],'denied requests must leave the successful audit history unchanged');
+    const resetAsAdmin=()=>request(`/api/users/${ordinaryUser.id}/password-reset`,{
+      method:'POST',identity:identities.manager,body:{newPassword:replacementPassword,mustChangePassword:false},
+    });
+    await pool.query(`create function reject_synthetic_password_audit() returns trigger language plpgsql as $$
+      begin if new.action='Reset Password' then raise exception 'Synthetic reset audit unavailable'; end if; return new; end $$;
+      create trigger reject_synthetic_password_audit before insert on audit_logs for each row execute function reject_synthetic_password_audit()`);
+    try {
+      assert.equal((await resetAsAdmin()).status,500);
+      assert.ok(await resetHash()===protectedHash,'audit persistence failure must roll back the stored credential');
+      const {rows:[retained]}=await pool.query('select must_change_password from users where id=$1',[ordinaryUser.id]);
+      assert.equal(retained.must_change_password,true);
+      assert.deepEqual(await resetAudit(),[firstReset]);
+    } finally {
+      await pool.query('drop trigger reject_synthetic_password_audit on audit_logs; drop function reject_synthetic_password_audit()');
+    }
+    assert.equal((await resetAsAdmin()).status,200,
       'Security administrator can reset a protected target');
+    const allResets=await resetAudit();
+    assert.equal(allResets.length,2);
+    assert.deepEqual(allResets.find(row=>row.user_id===identities.manager.id),{
+      ...firstReset,user_id:identities.manager.id,active_role:'Admin',
+      old_value:{mustChangePassword:true},new_value:{mustChangePassword:false},
+    });
     await pool.query('delete from identity_provider_links where employee_id=$1',[ordinary.body.id]);
     let result=await save({...profile,roles:['Admin']});
     assert.equal(result.status,403,JSON.stringify(result.body));
