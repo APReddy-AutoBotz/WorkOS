@@ -54,9 +54,14 @@ export type LifecycleWorkspace = {
   closure: {available: false; unavailableEvidence: string[]; message: string};
 };
 export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: string; events: LifecycleEvent[]; limit: 200};
+export type RegistrationTotals = {currency:string; count:number; amount:string}[];
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
+    unregisteredApprovedServicePeriods: RegistrationTotals | null;
+    unregisteredApprovedRetainerPeriods: RegistrationTotals | null;
+    overlappingApprovedRetainerPeriods: boolean;
+    unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
@@ -117,6 +122,16 @@ const rows = <T>(value: unknown, normalize: (row: unknown) => T): T[] => {
   if (!Array.isArray(value) || value.length > 200) throw invalid();
   return value.map(normalize);
 };
+function registrationTotals(value: unknown): RegistrationTotals | null {
+  if (value == null) return null;
+  const totals = rows(value, entry => {
+    const row = object(entry), amount = text(row.amount);
+    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(amount) || !/[1-9]/.test(amount)) throw invalid();
+    return {currency:currency(row.currency), count:integer(row.count,1,Number.MAX_SAFE_INTEGER), amount};
+  });
+  if (new Set(totals.map(row => row.currency)).size !== totals.length) throw invalid();
+  return totals;
+}
 const unique = <T extends {id: string}>(items: T[]) => {
   if (new Set(items.map(item => item.id)).size !== items.length) throw invalid(); return items;
 };
@@ -187,6 +202,9 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
   const tmBilling = evidence.tmBilling == null ? null : object(evidence.tmBilling);
   const installments = evidence.outstandingInstallments == null ? null : object(evidence.outstandingInstallments);
+  const retainerPeriods = registrationTotals(evidence.unregisteredApprovedRetainerPeriods);
+  const overlappingRetainerPeriods = flag(evidence.overlappingApprovedRetainerPeriods ?? false);
+  if (overlappingRetainerPeriods && retainerPeriods !== null) throw invalid();
   const beforeRegistration = tmBilling?.beforeRegistration == null ? null : object(tmBilling.beforeRegistration);
   const unconfirmedContractItems = chargeCounts && Object.fromEntries(Object.keys(closureChargeLabels)
     .filter(source => Object.hasOwn(chargeCounts, source))
@@ -196,7 +214,12 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       contractVersionId:text(installments.contractVersionId), currency:currency(installments.currency),
       dueCount:integer(installments.dueCount,0,120), dueAmount:decimal(installments.dueAmount),
       futureCount:integer(installments.futureCount,0,120), futureAmount:decimal(installments.futureAmount),
-    } : null, openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
+    } : null,
+      unregisteredApprovedServicePeriods:registrationTotals(evidence.unregisteredApprovedServicePeriods),
+      unregisteredApprovedRetainerPeriods:retainerPeriods,
+      overlappingApprovedRetainerPeriods:overlappingRetainerPeriods,
+      unregisteredServiceUnitCharges:registrationTotals(evidence.unregisteredServiceUnitCharges),
+      openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
       pendingAssignmentApprovals: visibleCount(evidence.pendingAssignmentApprovals ?? null), pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
