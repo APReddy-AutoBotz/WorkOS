@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import {
@@ -20,10 +20,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { adminService } from '../services/api';
 import { authService } from '../services/authService';
 import { hasPermission } from '../services/permissions';
-import { getOrganizationScope, isDemoFallbackAllowed } from '../services/apiClient';
+import { checkBackend, getOrganizationScope, getToken, isDemoFallbackAllowed } from '../services/apiClient';
 import { canFetchScopedAuditHistory } from '../services/accessControl';
 import { AuditLog, IntegrationEventLog } from '../types';
-import { downloadCsv } from '../lib/csv';
+import { downloadCsv, downloadCsvText } from '../lib/csv';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
 import { Link } from 'react-router-dom';
 import {ScopedAuditHistoryStatus, useScopedAuditHistory} from '../components/audit/ScopedAuditHistory';
@@ -86,7 +86,8 @@ export const AuditTrail = () => {
   );
   const scopedAudit = useScopedAuditHistory(canFetchScopedAudit, adminService.getScopedAuditHistory);
   const auditLogs = useMemo(() => scopedAudit.rows.map(formatLog), [scopedAudit.rows]);
-  const canExportScopedAudit = canFetchScopedAudit && scopedAudit.status === 'ready';
+  const canExportScopedAudit = canFetchScopedAudit && scopedAudit.status === 'ready'
+    && hasPermission(authService.getCurrentUser(), 'reports.export');
   const deploymentAudit = useDeploymentAuditHistory(canViewDeploymentAudit,
     adminService.getDeploymentAuditLogsForHistory, adminService.getDeploymentIntegrationEventsForHistory);
   const deploymentAuditLogs = useMemo(() => deploymentAudit.audit.rows.map(formatLog), [deploymentAudit.audit.rows]);
@@ -112,6 +113,21 @@ export const AuditTrail = () => {
   const [todayOnly, setTodayOnly] = useState(false);
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [notice, setNotice] = useState('');
+  const [exportError, setExportError] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const exportPending = useRef(false);
+  const exportGeneration = useRef(0);
+
+  useEffect(() => {
+    const discard = () => { exportGeneration.current += 1; setExportError(''); };
+    window.addEventListener('workos:organization-scope-switch-requested', discard);
+    window.addEventListener('workos:organization-scope-changed', discard);
+    return () => {
+      exportGeneration.current += 1;
+      window.removeEventListener('workos:organization-scope-switch-requested', discard);
+      window.removeEventListener('workos:organization-scope-changed', discard);
+    };
+  }, []);
 
   useEffect(() => {
     if (auditView === 'scope' && scopedAudit.status !== 'ready') {
@@ -126,21 +142,39 @@ export const AuditTrail = () => {
       ? canViewDeploymentAudit ? deploymentAuditLogs : []
       : auditView === 'organization' ? organizationAuditLogs : auditLogs;
 
-  const exportLogs = () => {
-    if (auditView !== 'scope' || !canExportScopedAudit || !scopedAudit.isCurrent()) return;
-    downloadCsv(`audit-logs-${new Date().toISOString().split('T')[0]}.csv`, filteredLogs.map(log => ({
-      timestamp: log.timestamp,
-      user: log.user,
-      role: log.role,
-      module: log.module,
-      action: log.action,
-      target: log.target,
-      oldValue: log.oldVal,
-      newValue: log.newVal,
-      details: log.details,
-    })));
-    adminService.logAction('Export', 'Audit Trail', `Exported ${filteredLogs.length} filtered audit log rows`).then(() => {});
-    setNotice(`Exported ${filteredLogs.length} audit rows from the current filter scope.`);
+  const exportLogs = async (logs: typeof auditLogs) => {
+    if (auditView !== 'scope' || !canExportScopedAudit || !scopedAudit.isCurrent()
+      || exportPending.current || !logs.length) return;
+    const scope = getOrganizationScope();
+    const token = getToken();
+    const generation = exportGeneration.current;
+    const current = () => scopedAudit.isCurrent() && generation === exportGeneration.current
+      && token === getToken() && hasPermission(authService.getCurrentUser(), 'reports.export');
+    exportPending.current = true;
+    setExporting(true);
+    setNotice('');
+    setExportError('');
+    try {
+      if (isDemoFallbackAllowed() && !await checkBackend()) {
+        if (!current()) return;
+        downloadCsv(`audit-logs-${new Date().toISOString().slice(0,10)}.csv`, logs.map(log => ({
+          timestamp: log.timestamp, user: log.user, role: log.role, module: log.module,
+          action: log.action, target: log.target, oldValue: log.oldVal, newValue: log.newVal, details: log.details,
+        })));
+        await adminService.logAction('Export', 'Audit Trail', `Exported ${logs.length} audit rows.`);
+      } else {
+        if (!scope) throw new Error('Scope unavailable');
+        const result = await adminService.exportScopedAuditHistory(logs.map(log=>log.id), {scope,token});
+        if (!current()) return;
+        downloadCsvText(result.fileName, result.csv);
+      }
+      if (current()) setNotice(`Exported ${logs.length} audit rows from the current selection.`);
+    } catch {
+      if (current()) setExportError('The audit export could not be confirmed. Check audit history before retrying.');
+    } finally {
+      exportPending.current = false;
+      setExporting(false);
+    }
   };
 
   const filteredLogs = useMemo(() => {
@@ -166,23 +200,6 @@ export const AuditTrail = () => {
     return '';
   };
 
-  const exportSelectedLog = () => {
-    if (!selectedLog || auditView !== 'scope' || !canExportScopedAudit || !scopedAudit.isCurrent()) return;
-    downloadCsv(`audit-log-${selectedLog.id}.csv`, [{
-      timestamp: selectedLog.timestamp,
-      user: selectedLog.user,
-      role: selectedLog.role,
-      module: selectedLog.module,
-      action: selectedLog.action,
-      target: selectedLog.target,
-      oldValue: selectedLog.oldVal,
-      newValue: selectedLog.newVal,
-      details: selectedLog.details,
-    }]);
-    adminService.logAction('Export', 'Audit Trail', `Exported single audit entry ${selectedLog.id}`).then(() => {});
-    setNotice(`Exported audit entry ${selectedLog.id}.`);
-  };
-
   return (
     <div className="animate-in fade-in duration-500 pb-12 relative h-full">
       <PageHeader
@@ -191,7 +208,7 @@ export const AuditTrail = () => {
         breadcrumb={['System', 'Traceability']}
         actions={
           auditView === 'scope' ? (
-            <button disabled={!canExportScopedAudit} onClick={exportLogs} className="disabled:opacity-40 btn-secondary py-2.5 px-6 flex items-center gap-2 shadow-sm uppercase tracking-widest text-[10px] font-bold">
+            <button disabled={!canExportScopedAudit || exporting || !filteredLogs.length} onClick={()=>void exportLogs(filteredLogs)} className="disabled:opacity-40 btn-secondary py-2.5 px-6 flex items-center gap-2 shadow-sm uppercase tracking-widest text-[10px] font-bold">
               <Download size={14} /> Export Logs
             </button>
           ) : undefined
@@ -319,6 +336,7 @@ export const AuditTrail = () => {
           </div>
        </div>
 
+      {exportError && <p role="alert" className="mb-8 text-sm text-red-700">{exportError}</p>}
       {notice && (
         <NoticeBanner
           type="success"
@@ -506,8 +524,8 @@ export const AuditTrail = () => {
                <div className="p-8 border-t border-slate-50 bg-slate-50/30 grid grid-cols-2 gap-4">
                   {auditView === 'scope' && (
                     <button
-                      onClick={exportSelectedLog}
-                      disabled={!canExportScopedAudit}
+                      onClick={()=>void exportLogs([selectedLog])}
+                      disabled={!canExportScopedAudit || exporting}
                       className="py-3 bg-white border border-slate-200 rounded-xl text-[10px] font-bold uppercase tracking-widest text-heading hover:bg-slate-50 transition-colors flex items-center justify-center gap-2"
                     >
                         <FileText size={14} /> Report

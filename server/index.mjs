@@ -5058,6 +5058,7 @@ const auditHistoryRouter = createAuditHistoryRouter({
   requireAuth,
   requireIdentity,
   requirePermission,
+  audit,
 });
 app.use('/api', auditHistoryRouter);
 app.use('/api/v1', auditHistoryRouter);

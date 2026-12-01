@@ -6,6 +6,8 @@ WOS-ENG-004 and WOS-IAM-005. Retainer contract closure inspection totals the lat
 
 WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. The [notification settings PostgreSQL and Chromium journey](../../tests/notification-diagnostics-browser-smoke.mjs) checks deployment template updates by natural key, the sequence of scoped preference changes under concurrent saves, server-authored actor and role, scope denial and rollback when audit persistence fails.
 
+WOS-RPT-006, WOS-CORE-005, WOS-GOV-002 and WOS-IAM-005. The [Audit Trail Chromium and PostgreSQL journey](../../tests/import-audit-journey-browser-smoke.mjs) verifies both selected-scope CSV actions, separate export permission, actor and scope attribution, file digest and complete rollback on audit failure.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-CORE-005, WOS-GOV-002/004 and WOS-NFR-PRV-002. The [migration and API journey](../../tests/migration-runner-smoke.mjs) checks that a Teams mapping update records the actor, active role, source, status change, and identity-field change flags under a stable opaque reference. It also checks cross-scope refusal, existing mapping upgrades, and rollback when the audit write fails.
