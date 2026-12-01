@@ -1457,7 +1457,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             method:'POST', identity, body:{expectedOwnerKey},
           });
           assert.equal((await readEscalation(ids.manager,named.ownerKey)).status,404);
-          assert(ok(await readEscalation(escalation,owner.ownerKey)).notification.readAt);
+          const escalationBrowser = await open(escalation);
+          const escalationInbox = escalationBrowser.p.getByRole('region',{name:'Canonical work approval notifications'});
+          await escalationInbox.getByRole('button',{name:'Load my governed notifications'}).click();
+          const overdueCard = escalationInbox.getByRole('article',{name:'Governed notification '+escalated.id});
+          await overdueCard.getByRole('heading',{name:'Facture en retard'}).waitFor();
+          const escalatedRead = wait(escalationBrowser.p,work+'/inbox/'+escalated.id+'/read','POST');
+          await overdueCard.getByRole('button',{name:'Mark governed notification read '+escalated.id}).click();
+          assert((await body(escalatedRead)).notification.readAt);
           assert.equal(ok(await request(work+'/inbox',{identity:ids.manager})).notifications.find(x=>x.id===namedNotice.id).readAt,null);
           const retainedTiming = ok(await request(approvalRoute+'/instances/'+timedReviewId)).approval.stageNoticeDeliveries;
           assert.deepEqual(retainedTiming.map(x=>[x.stage,x.kind,x.attempts,x.status]),
