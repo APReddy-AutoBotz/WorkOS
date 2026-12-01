@@ -86,8 +86,8 @@ export const AuditTrail = () => {
   );
   const scopedAudit = useScopedAuditHistory(canFetchScopedAudit, adminService.getScopedAuditHistory);
   const auditLogs = useMemo(() => scopedAudit.rows.map(formatLog), [scopedAudit.rows]);
-  const canExportScopedAudit = canFetchScopedAudit && scopedAudit.status === 'ready'
-    && hasPermission(authService.getCurrentUser(), 'reports.export');
+  const scopedAuditReady = canFetchScopedAudit && scopedAudit.status === 'ready';
+  const canExportScopedAudit = scopedAuditReady && hasPermission(authService.getCurrentUser(), 'reports.export');
   const deploymentAudit = useDeploymentAuditHistory(canViewDeploymentAudit,
     adminService.getDeploymentAuditLogsForHistory, adminService.getDeploymentIntegrationEventsForHistory);
   const deploymentAuditLogs = useMemo(() => deploymentAudit.audit.rows.map(formatLog), [deploymentAudit.audit.rows]);
@@ -429,7 +429,7 @@ export const AuditTrail = () => {
 
       {/* Detail Panel Placeholder (Simplified for prompt context) */}
       <AnimatePresence key={`${auditView}:${detailKey}`}>
-        {selectedLog && (auditView !== 'organization' || organizationAudit.ready) && (auditView !== 'scope' || canExportScopedAudit)
+           {selectedLog && (auditView !== 'organization' || organizationAudit.ready) && (auditView !== 'scope' || scopedAuditReady)
           && (auditView !== 'deployment' || canViewDeploymentAudit && deploymentAudit.audit.ready)
           && (auditView !== 'deployment-integration' || canViewDeploymentAudit && deploymentAudit.integration.ready) && (
           <>
