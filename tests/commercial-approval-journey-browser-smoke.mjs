@@ -437,11 +437,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await timingAttempts(submitted.approval.id)).filter(a=>a.kind==='Overdue').length,1);
         const instancePath = approvalRoot+'/instances/'+submitted.approval.id;
         const escalationOnly = ok(await request(instancePath,{identity:ids.reader}),200);
-        assert.equal((await request(instancePath+'/decisions',{identity:ids.reader,method:'POST',body:{
+        const deniedDecision = await request(instancePath+'/decisions',{identity:ids.reader,method:'POST',body:{
           expectedOwnerKey:escalationOnly.ownerKey,requestId:crypto.randomUUID(),
           expectedCandidateId:configured.policy.candidateId,expectedOwnerEventId:submitted.approval.ownerEventId,
           expectedPolicyId:configured.policy.id,expectedSequence:0,decision:'Approved',reason:'Synthetic scope refusal',
-        }})).status,403);
+        }});
+        assert.equal(deniedDecision.status,409,JSON.stringify(deniedDecision.body));
+        assert.equal(deniedDecision.body.error.code,'COMMERCIAL_APPROVAL_CONFLICT');
         assert.equal(ok(await request(instancePath,{identity:ids.denied}),200).approval.state.sequence,0);
         rp.setDefaultTimeout(25000);
         await rp.goto(origin + '/tests/fixtures/rate-candidates.html');
