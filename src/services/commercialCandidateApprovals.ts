@@ -5,7 +5,7 @@ import {
   commercialApprovalState,
 } from '../../shared/commercial-candidate-approval.mjs';
 import { api, ApiClientError } from './apiClient';
-import { captureRateContext, type RateKind } from './rateCandidates';
+import { captureRateContext, rateCandidateSchema, type RateKind } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
   date = z.string().date(),
@@ -284,6 +284,14 @@ const checked = (a: CommercialApproval, candidateId: string, k: RateKind) => {
 };
 export { captureRateContext };
 export const commercialCandidateApprovals = {
+  inspectReviewSource: async (id: string, k: RateKind, c: RateContext | null) => {
+    if (!uuid.safeParse(id).success) return bad();
+    const value = await call('GET', '/instances/' + id + '/review-source?' + new URLSearchParams({kind:k}), c, k, 'decide');
+    const parsed = z.object({...envelope, approval, candidate:rateCandidateSchema}).strict().safeParse(value);
+    if (!parsed.success || parsed.data.approval.id !== id || parsed.data.candidate.kind !== k) return bad();
+    checked(parsed.data.approval,parsed.data.candidate.id,k);
+    return parsed.data;
+  },
   load: async (candidateId: string, k: RateKind, c: RateContext | null, overdueOnly = false) => {
     if (!uuid.safeParse(candidateId).success) return bad();
     const q = '?' + new URLSearchParams({ candidateId });
@@ -352,7 +360,8 @@ export const commercialCandidateApprovals = {
       return bad();
     const mode = receipt ? 'read' : op.type === 'decision' ? 'decide' : 'manage',
       path = receipt
-        ? '/receipts/' + op.type + '/' + op.data.requestId
+        ? '/receipts/' + op.type + '/' + op.data.requestId +
+          (op.type === 'decision' ? '?' + new URLSearchParams({instanceId:op.id}) : '')
         : op.type === 'policy'
           ? '/policies'
           : op.type === 'request'
