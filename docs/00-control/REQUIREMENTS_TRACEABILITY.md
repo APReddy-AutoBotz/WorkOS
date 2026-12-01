@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-CORE-005, WOS-GOV-002/004 and WOS-NFR-PRV-002. The [migration and API journey](../../tests/migration-runner-smoke.mjs) checks that a Teams mapping update records the actor, active role, source, status change, and identity-field change flags under a stable opaque reference. It also checks cross-scope refusal, existing mapping upgrades, and rollback when the audit write fails.
+
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
 
 WOS-RPT-002 and WOS-RES-004 count distinct projects per worker across utilization reports, workforce records and planning detail. The [PostgreSQL forecast journey](../../tests/native-forecast-postgres-smoke.mjs) reconciles three active assignments on one project to one project and their combined utilization.

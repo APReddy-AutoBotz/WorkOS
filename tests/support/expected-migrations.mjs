@@ -168,6 +168,7 @@ const expected = [
   '139_wos05_open_stage_clocks',
   '140_wos05_assignment_leave_escalation',
   '141_wos05_localized_stage_escalation',
+  '142_wos03_teams_link_provenance_reference',
 ];
 
 export function expectedMigrationsFrom(first) {
