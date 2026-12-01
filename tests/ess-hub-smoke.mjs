@@ -141,7 +141,8 @@ assert.match(essPage, /type EssActionItem[\s\S]*href: '\/leave\/my'[\s\S]*href: 
 assert.match(essPage, /function useOwnWorkActions|useOwnWorkActions\(\)/, 'ESS gets timesheet actions from the scoped read');
 assert.match(essPage, /savedWorkWeekPath\(correction\.weekEnding\)/, 'correction links open their saved week');
 assert.match(essPage, /actionStyles[\s\S]*actionItems\.slice\(0, 6\)\.map[\s\S]*to=\{action\.href\}/, 'ESS personal actions should render as actionable severity-coded links');
-assert.match(essPage, /getLatestApprovedActualUtilization[\s\S]*currentAllocations\.reduce/, 'ESS should compose actual utilization and planned allocation load from shared logic');
+assert.match(essPage, /describeEmployeeActual\(employeeActual\.state, employee\?\.id\)/, 'ESS uses one employee-scoped actual result');
+assert.match(essPage, /currentAllocations\.reduce/, 'ESS still shows active allocation load');
 assert.match(requirements, /ESS \/ My WorkOS Hub[\s\S]*allocation-derived work[\s\S]*approved-timesheet actual utilization/, 'BRD source of truth should describe unified ESS relationships');
 
 console.log(JSON.stringify({
