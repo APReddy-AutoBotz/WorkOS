@@ -137,9 +137,31 @@ export type WorkApprovalNotification = {
     createdAt: string;
     readAt: string | null;
 };
-export type CommercialCandidateNotice={kind:'commercial-candidate-approval';id:string;eventId:string;instanceId:string;candidateId:string;transitionSequence:number;eventKey:string;policyClass:'ACTION_REQUIRED'|'INFORMATIONAL';templateId:string;operationId:string;locale:string;title:string;body:string;reasons:string[];channelDecision:'Required'|'Enabled';deliveryId:string;deliveryStatus:'Delivered';createdAt:string;readAt:string|null};
+export type CommercialCandidateNotice={kind:'commercial-candidate-approval';id:string;eventId:string;instanceId:string;candidateId:string;transitionSequence:number;eventKey:string;policyClass:'ACTION_REQUIRED'|'INFORMATIONAL'|'CONTROL_MANDATORY';reminder?:true;templateId:string;operationId:string;locale:string;title:string;body:string;reasons:string[];channelDecision:'Required'|'Enabled';deliveryId:string;deliveryStatus:'Delivered';createdAt:string;readAt:string|null};
 export type TmBillingNotice=Omit<CommercialCandidateNotice,'kind'|'candidateId'>&{kind:'tm-billing-eligibility';snapshotId:string};
-const commercialNotice=(v:unknown):CommercialCandidateNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','candidateId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='commercial-candidate-approval'||!uuid(v.id)||!uuid(v.instanceId)||!uuid(v.candidateId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,'commercial-candidate-approval/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','commercial_change_owner','affected_worker','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as CommercialCandidateNotice;};
+const commercialNotice = (v: unknown): CommercialCandidateNotice => {
+    if (!object(v) || v.kind !== 'commercial-candidate-approval') return invalid();
+    const reminder = v.reminder === true && v.eventKey === 'approval.action_required';
+    const overdue = v.eventKey === 'approval.overdue_or_escalated';
+    const fields = ['kind','id','eventId','instanceId','candidateId','transitionSequence','eventKey','policyClass',
+        'templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'];
+    if (!keys(v, reminder ? [...fields,'reminder'] : fields) || !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.candidateId) ||
+        !integer(v.transitionSequence,0,10) || (!overdue && !APPROVAL_EVENT_KEYS.includes(v.eventKey as string)) ||
+        !uuid(v.templateId) || !text(v.operationId) || (reminder && v.operationId !== 'reminder') ||
+        (overdue && v.operationId !== 'deadline') ||
+        v.eventId !== approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId)
+            .replace(/^work-approval\//,'commercial-candidate-approval/') ||
+        !text(v.locale,100) || !text(v.title,1200) || !text(v.body,12000) || !uuid(v.deliveryId) ||
+        v.deliveryStatus !== 'Delivered' || !instant(v.createdAt) || (v.readAt !== null && !instant(v.readAt))) return invalid();
+    const allowed = overdue ? ['current_stage_approver','escalation_target'] : reminder ? ['current_stage_approver'] :
+        ['requester','commercial_change_owner','affected_worker','current_stage_approver'];
+    if (!Array.isArray(v.reasons) || v.reasons.length < 1 || v.reasons.some(r => !allowed.includes(r)) ||
+        v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',')) return invalid();
+    const complete = v.eventKey === 'approval.completed';
+    if (v.policyClass !== (complete ? 'INFORMATIONAL' : overdue ? 'CONTROL_MANDATORY' : 'ACTION_REQUIRED') ||
+        v.channelDecision !== (complete ? 'Enabled' : 'Required')) return invalid();
+    return v as CommercialCandidateNotice;
+};
 const tmBillingNotice=(v:unknown):TmBillingNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','snapshotId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='tm-billing-eligibility'||!uuid(v.id)||!uuid(v.instanceId)||!uuid(v.snapshotId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,'tm-billing-eligibility/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','commercial_change_owner','affected_worker','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as TmBillingNotice;};
 export type InvoiceBatchNotice = Omit<CommercialCandidateNotice,'kind'|'candidateId'|'policyClass'> & {
     kind:'invoice-batch-approval'|'invoice-reversal-review'|'invoice-reversal-decision';
@@ -290,6 +312,7 @@ const policy = (v: unknown): WorkPolicy => { if (!object(v) || !keys(v, ['id', '
     return invalid(); return v as WorkPolicy; };
 const notification = (v: unknown): CanonicalWorkNotice => {
     if(object(v)&&(v.kind==='invoice-batch-approval'||v.kind==='invoice-reversal-review'||v.kind==='invoice-reversal-decision'))return invoiceBatchNotice(v);
+    if(object(v)&&v.kind==='commercial-candidate-approval')return commercialNotice(v);
     if (object(v) && 'reminder' in v) {
         const {reminder, ...original} = v;
         if (reminder !== true || 'kind' in original || original.eventKey !== 'approval.action_required') return invalid();
@@ -301,7 +324,6 @@ const notification = (v: unknown): CanonicalWorkNotice => {
     if(object(v)&&v.kind==='purchase-order-risk')return purchaseOrderRiskNotice(v);
     if(object(v)&&(v.kind==='fixed-fee-risk'||v.kind==='monthly-margin-risk'))return engagementRiskNotice(v);
     if(object(v)&&v.kind==='milestone-billing-eligibility')return milestoneBillingNotice(v); if(object(v)&&v.kind==='invoice-action')return invoiceActionNotice(v); if(object(v)&&v.kind==='invoice-export')return invoiceExportNotice(v);if(object(v)&&v.kind==='tm-billing-eligibility')return tmBillingNotice(v);
-    if(object(v)&&v.kind==='commercial-candidate-approval')return commercialNotice(v);
     if(object(v)&&v.kind==='leave-approval')return decodeLeaveNotice(v);
     if(object(v)&&(v.kind==='assignment-approval'||v.kind==='assignment-creation-approval'))return decodeAssignmentApprovalNotice(v); if(object(v)&&v.kind==='work-period')return decodePeriodNotice(v); if (!object(v) || !keys(v, ['id', 'eventId', 'instanceId', 'timesheetId', 'submissionId', 'transitionSequence', 'eventKey', 'policyClass', 'templateId', 'operationId', 'locale', 'title', 'body', 'reasons', 'channelDecision', 'createdAt', 'readAt']) || !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.transitionSequence, 0, 10) || (!APPROVAL_EVENT_KEYS.includes(v.eventKey as string) && v.eventKey!=='approval.overdue_or_escalated') || !uuid(v.templateId) || !text(v.operationId) || v.eventId !== approvalEventIdentity(v.instanceId, v.transitionSequence, v.eventKey, v.operationId) || !text(v.locale, 100) || !text(v.title, 1200) || !text(v.body, 12000) || !Array.isArray(v.reasons) || v.reasons.length < 1 || v.reasons.some(r => !(v.eventKey==='approval.overdue_or_escalated'?['current_stage_approver','escalation_target']:['requester','affected_worker','current_stage_approver']).includes(r)) || v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || !instant(v.createdAt) || v.readAt !== null && !instant(v.readAt) || (v.eventKey === 'approval.completed' ? v.policyClass !== 'INFORMATIONAL' || v.channelDecision !== 'Enabled' : v.policyClass !== (v.eventKey==='approval.overdue_or_escalated'?'CONTROL_MANDATORY':'ACTION_REQUIRED') || v.channelDecision !== 'Required'))
     return invalid(); return v as WorkApprovalNotification; };

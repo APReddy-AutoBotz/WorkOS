@@ -40,6 +40,11 @@ assert(
   }),
 );
 assert(!validCommercialCandidatePolicy({ ...policy, candidateId: 'not-an-id' }));
+const noticeTemplate = {key:'approval.overdue_or_escalated',subject:'Late stage {{stageNumber}}',body:'Review {{sourceRef}}'};
+assert(validCommercialCandidatePolicy({...policy,stageDueMinutes:5,reminderLeadMinutes:2,escalationUserId:two,overdueTemplate:noticeTemplate}));
+assert(!validCommercialCandidatePolicy({...policy,reminderLeadMinutes:2}));
+assert(!validCommercialCandidatePolicy({...policy,stageDueMinutes:5,reminderLeadMinutes:5}));
+assert(!validCommercialCandidatePolicy({...policy,stageDueMinutes:5,overdueTemplate:{...noticeTemplate,body:'{{decisionReason}}'}}));
 assert.deepEqual(commercialApprovalState(policy, []), { status: 'Pending', sequence: 0, currentStage: 0 });
 assert.deepEqual(commercialApprovalState(policy, [{ sequence: 1, stage: 0, decision: 'Approved' }]), {
   status: 'Pending',

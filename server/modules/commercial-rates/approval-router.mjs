@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   validCommercialCandidatePolicy,
+  commercialStageNoticeFields,
   commercialApprovalState,
   commercialApprovalRecipients,
   renderCommercialApproval,
@@ -12,6 +13,7 @@ import { capacityCanonical, capacityHash } from '../planning/worker-capacity-ser
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext } from './router.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { commercialStageNoticeHistory } from './stage-notices.mjs';
 
 const uuid = z.string().uuid(),
   hash = z.string().regex(/^[a-f0-9]{64}$/),
@@ -77,6 +79,7 @@ const instanceView = async (c, i) => {
       where i.id=$1 and due_at is not null`, [i.id]);
     stageTiming = timing;
   }
+  const stageNotices = Object.hasOwn(p.definition,'stageDueMinutes') ? await commercialStageNoticeHistory(c,i.id) : [];
   return {
     id: i.id,
     candidateId: i.candidate_id,
@@ -92,6 +95,7 @@ const instanceView = async (c, i) => {
     transitions,
     cancellation: cancel,
     ...(stageTiming ? { stageTiming } : {}),
+    ...(stageNotices.length ? { stageNotices } : {}),
   };
 };
 const eventId = (id, seq, key, op) =>
@@ -344,6 +348,18 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         after: duration ?? null,
       };
       await audit(c, r, 'Configure Candidate Approval', id, id, timing);
+      if (commercialStageNoticeFields.some(key => Object.hasOwn(row.definition,key) || (prior && Object.hasOwn(prior.definition,key)))) {
+        const settings = (definition) => ({
+          reminderLeadMinutes:definition.reminderLeadMinutes ?? null,
+          escalationUserId:definition.escalationUserId ?? null,
+          overdueTemplateConfigured:Object.hasOwn(definition,'overdueTemplate'),
+        });
+        await o.audit(c,r,{
+          module:'Commercial Approval',action:'Configure Stage Notifications',entityType:'CommercialCandidateApproval',entityId:id,
+          oldValue:prior ? settings(prior.definition) : null,newValue:settings(row.definition),
+          reason:'Configure timed commercial in-app notices.', details:'Message content stays on the protected policy version.',
+        });
+      }
       return { ...(await rateCandidateContext(c, r)), policy: policyView(row), replayed: false };
     }),
   );

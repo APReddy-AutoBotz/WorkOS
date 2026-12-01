@@ -10,6 +10,7 @@ import {
   type CommercialPolicy,
 } from '../services/commercialCandidateApprovals';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { OverdueMessageFields } from './StageDeadline';
 
 type Owner = Awaited<ReturnType<typeof candidateOwnerService.inspect>>['current'];
 type Template = { key: string; subject: string; body: string };
@@ -34,6 +35,10 @@ export const CommercialCandidateApproval = ({
     [policyId, setPolicyId] = useState(''),
     [from, setFrom] = useState(''),
     [stageDueMinutes, setStageDueMinutes] = useState(''),
+    [reminderLead, setReminderLead] = useState(''),
+    [escalation, setEscalation] = useState(''),
+    [overdueTitle, setOverdueTitle] = useState(''),
+    [overdueBody, setOverdueBody] = useState(''),
     [locale, setLocale] = useState(''),
     [completion, setCompletion] = useState(''),
     [stages, setStages] = useState([{ userId: '', role: '' }]),
@@ -63,6 +68,10 @@ export const CommercialCandidateApproval = ({
     setPolicyId('');
     setFrom('');
     setStageDueMinutes('');
+    setReminderLead('');
+    setEscalation('');
+    setOverdueTitle('');
+    setOverdueBody('');
     setLocale('');
     setCompletion('');
     setStages([{ userId: '', role: '' }]);
@@ -215,6 +224,11 @@ export const CommercialCandidateApproval = ({
         templates,
         completionInApp: completion === 'yes',
         ...(stageDueMinutes === '' ? {} : { stageDueMinutes: Number(stageDueMinutes) }),
+        ...(reminderLead ? {reminderLeadMinutes:Number(reminderLead)} : {}),
+        ...(escalation.trim() ? {escalationUserId:escalation.trim()} : {}),
+        ...(overdueTitle || overdueBody ? {overdueTemplate:{
+          key:'approval.overdue_or_escalated',subject:overdueTitle,body:overdueBody,
+        }} : {}),
       };
       if (
         !from ||
@@ -346,11 +360,31 @@ export const CommercialCandidateApproval = ({
                 <input
                   inputMode="numeric"
                   value={stageDueMinutes}
-                  onChange={(e) => setStageDueMinutes(e.target.value)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setStageDueMinutes(value);
+                    if (Number(value) <= 1) setReminderLead('');
+                    if (value === '') {
+                      setEscalation('');
+                      setOverdueTitle('');
+                      setOverdueBody('');
+                    }
+                  }}
                   aria-invalid={!stageDurationValid}
                 />
               </label>
               {!stageDurationValid && <p>Enter a whole number from 1 to 2147483647.</p>}
+              {stageDueMinutes && stageDurationValid && <>
+                {Number(stageDueMinutes) > 1 && <label>Remind commercial approver before the deadline (minutes)
+                  <input type="number" min={1} max={Number(stageDueMinutes)-1} step={1}
+                    value={reminderLead} onChange={e=>setReminderLead(e.target.value)}/>
+                </label>}
+                <label>Escalation account ID (optional)
+                  <input value={escalation} onChange={e=>setEscalation(e.target.value)}/>
+                </label>
+                <OverdueMessageFields enabled subject={overdueTitle} body={overdueBody}
+                  setSubject={setOverdueTitle} setBody={setOverdueBody}/>
+              </>}
               <label>
                 Template locale
                 <input
@@ -532,6 +566,12 @@ export const CommercialCandidateApproval = ({
                   {chosen.stageTiming.overdue && ' · Overdue'}
                 </p>
               )}
+              {Boolean(chosen.stageNotices?.length) && <section aria-label="Commercial stage delivery history">
+                <h4>Stage delivery history</h4>
+                {chosen.stageNotices?.map(n => <p key={n.stage+':'+n.kind}>
+                  Stage {n.stage+1} · {n.kind} · {n.status} · Attempts {n.attempts}
+                </p>)}
+              </section>}
               <ul>
                 {chosen.transitions.map((t) => (
                   <li key={t.id}>

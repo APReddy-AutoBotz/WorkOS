@@ -83,6 +83,8 @@ An invoice batch policy can set a reminder lead shorter than the stage duration,
 
 For billing-rate and confidential-cost candidate reviews, an authorized policy manager may set a positive whole-minute duration for each stage. The pending stage uses its retained opening action event and the duration from the pinned policy version. The candidate workspace displays the deadline in UTC and can load current overdue requests for the selected candidate. The server applies that candidate's organization, legal-entity and source access before evaluating the filter. A completed, cancelled or stale request leaves the overdue results. An overdue review follows the same named-stage decision rules.
 
+Billing-rate and confidential-cost candidate policies can configure a reminder lead shorter than the stage duration, a scoped escalation account and an overdue message in the policy locale. An open stage can send one reminder with its retained action message. A missed deadline or a retained late decision can generate one mandatory overdue event. The worker checks named review authority and source access for both recipients, and one identity receives one receipt with every applicable reason. A scope refusal records a failed attempt and creates zero receipts. The worker retries from one minute up to 64 minutes. Each recipient's inbox and acknowledgement recheck source access. The candidate workspace shows retained attempts after the stage closes. Named review authority governs all decisions.
+
 ## Authorization and audit
 
 Decision authority combines active role, permission, organization/legal entity, source-entity relationship, policy stage and delegation. Decision, reassignment, escalation, delegation and reopen actions are audited.
