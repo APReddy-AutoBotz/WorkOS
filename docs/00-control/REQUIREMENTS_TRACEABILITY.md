@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+WOS-ENG-004 and WOS-IAM-005. Closure inspection includes approved managed-service fixed-period reviews on the contract and accepted unit receipts on the contract or selected engagement. Currency totals for unit receipts use the same calculation as the registration preview. The [PostgreSQL and browser journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies the amounts, access boundaries, removal after issuance and exclusion of rejected and unpriced evidence.
+
+WOS-ENG-004 and WOS-IAM-005. Retainer contract closure inspection totals the latest approved, unregistered statements by currency for reviewers with contract-wide worker visibility and retainer billing access. The [retainer registration journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies the retained amount, worker and entity restrictions, persistence after an unsuccessful registration, and removal after successful registration.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.

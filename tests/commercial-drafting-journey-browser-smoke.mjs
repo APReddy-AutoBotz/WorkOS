@@ -5,6 +5,7 @@ import {verifyRetainerRiskDelivery} from './support/retainer-risk-delivery-journ
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
@@ -41,7 +42,7 @@ const verifyCommercialDrafting = async reversalScenario => {
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values('syn-installment-reviewer','SYN-INSTALLMENT','Synthetic installment reviewer','installment@example.test','Manager','Delivery','US','director-commercial','Active',$1,$2)`,[scope.organizationId,scope.legalEntityId]);
   const beforeLegacy = await legacyState(pool);
-  const fixtureServer = await startFixtureServer({root, fixtures: ['commercial-drafting','commercial-approval-inbox'], apiUrl});
+  const fixtureServer = await startFixtureServer({root, fixtures: ['commercial-drafting','commercial-approval-inbox','commercial-lifecycle'], apiUrl});
   let browser;
   try {
     const baseUrl = fixtureServer.url;
@@ -510,9 +511,60 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_type='Retainer Statement Review'")).rows[0].n,2);
     await assert.rejects(pool.query("update commercial_retainer_reviews set reason='Synthetic rewrite' where statement_id=$1",[third.id]));
     const registerPath=scopedStatementPath+'/register',issueGrant='commercial.retainer_eligibility.issue';
+    const retainerClosurePath='/lifecycle/Contract/'+savedRetainer.result.id+'/readiness';
+    const pendingRetainerPeriods=async(identity=finance)=>{
+      const response=await apiRequest(retainerClosurePath,{identity});
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      assert.equal(response.body.available,false);
+      assert.equal(response.body.evidence.overlappingApprovedRetainerPeriods,false);
+      return response.body.evidence.unregisteredApprovedRetainerPeriods;
+    };
+    assert.equal(await pendingRetainerPeriods(),null);
     assert.equal((await apiRequest(registerPath,{identity:finance})).status,403);
     await pool.query("insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true",[reviewRole,issueGrant]);
+    assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
+    assert.equal((await apiRequest(retainerClosurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
+    const temporaryGrants=(await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing returning permission_key`,[finance.id,[...reviewGrants,issueGrant]])).rows;
+    try {
+      assert.equal(await pendingRetainerPeriods(identities.reader),null,'retainer totals require contract-wide worker coverage even with billing grants');
+    } finally {
+      await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
+        [finance.id,temporaryGrants.map(row=>row.permission_key)]);
+    }
     const retainerVersion=savedRetainer.result.versions[0].id;
+    if (reversalScenario==='approved credit') {
+      const overlapReader=await pool.connect();
+      try {
+        await overlapReader.query('begin');
+        // Retained approvals on different contract versions can cover the same days.
+        // Shadow only the source tables in this disposable read-side fixture.
+        await overlapReader.query(`create temp table commercial_retainer_statements on commit drop as
+          select * from public.commercial_retainer_statements where false;
+          create temp table commercial_retainer_reviews on commit drop as
+          select * from public.commercial_retainer_reviews where false;
+          create temp table commercial_contract_versions on commit drop as
+          select * from public.commercial_contract_versions where false`);
+        const otherStatement=crypto.randomUUID();
+        const otherVersion=retainerVersion+'-overlap';
+        for (const [statementId,versionId] of [[third.id,retainerVersion],[otherStatement,otherVersion]]) {
+          await overlapReader.query(`insert into commercial_retainer_statements
+            (id,organization_id,legal_entity_id,contract_id,version_id,starts_on,ends_on,sequence,evidence,source_hash)
+            select $2,organization_id,legal_entity_id,contract_id,$3,starts_on,ends_on,sequence,evidence,source_hash
+            from public.commercial_retainer_statements where id=$1`,[third.id,statementId,versionId]);
+          await overlapReader.query(`insert into commercial_retainer_reviews
+            (statement_id,organization_id,legal_entity_id,source_hash,decision)
+            select $2,organization_id,legal_entity_id,source_hash,decision from public.commercial_retainer_reviews where statement_id=$1`,
+          [third.id,statementId]);
+          await overlapReader.query(`insert into commercial_contract_versions (id,organization_id,legal_entity_id,contract_id,model,currency)
+            select $2,organization_id,legal_entity_id,contract_id,model,currency from public.commercial_contract_versions where id=$1`,
+          [retainerVersion,versionId]);
+        }
+        assert.deepEqual(await readUnregisteredApprovedRetainerPeriods(overlapReader,
+          {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},savedRetainer.result.id,
+          (_req,_params,_alias,coverage)=>{coverage.entityWide=true;}),{overlappingPeriods:true,totals:null});
+      } finally {await overlapReader.query('rollback');overlapReader.release();}
+    }
     const eng=await apiRequest('/engagements',{method:'POST',body:{...engagement.body,model:'retainer',code:'SYN-RETAINER-BILL',
       name:'Synthetic retainer billing',contractId:savedRetainer.result.id,contractVersionId:retainerVersion,startsOn:'2020-01-01',endsOn:'2099-12-31'}});
     assert.equal(eng.status,201,JSON.stringify(eng.body));
@@ -559,6 +611,12 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await issueRetainer({...retainerCommand,engagementId:engagement.result.id})).status,409);
     assert.equal((await issueRetainer({...retainerCommand,amount:'0.01'})).status,400);
     const issuer=await createContext(finance,[...reviewGrants,issueGrant]);
+    const showRetainerClosure=async()=>{
+      await issuer.page.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+      await issuer.page.getByRole('button',{name:'Inspect closure dependencies for SYN-RETAINER-PERIOD',exact:true}).click();
+      return issuer.page.getByRole('region',{name:'Approved retainer statements awaiting billing registration'});
+    };
+    await (await showRetainerClosure()).getByText('1 statement · GBP 3500',{exact:true}).waitFor();
     await issuer.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
     const issueButton=name=>issuer.page.getByRole('button',{name,exact:true});
     await issueButton('Inspect SYN-RETAINER-PERIOD').click();await issueButton('Inspect approved retainer hours').click();
@@ -568,6 +626,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     await pool.query("create trigger reject_test_retainer_audit before insert on audit_logs for each row when(new.action='Issue Retainer Charge') execute function reject_test_po_audit()");
     assert.equal((await issueRetainer(retainerCommand)).status,503);
     assert.equal((await apiRequest(registerPath,{identity:finance})).body.receipt,null,'register membership rolls back with the audit');
+    assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
     await pool.query('drop trigger reject_test_retainer_audit on audit_logs');
     const registerLock=await pool.connect();let parallelIssue;
     try {
@@ -580,6 +639,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     await issuer.page.getByText(/Approved-unbilled · GBP 3500.0000/).waitFor();
     const issued=await issueRetainer(retainerCommand);
     assert.equal(issued.status,201,JSON.stringify(issued.body));assert.equal(issued.body.receipt.amount,'3500.0000');
+    assert.deepEqual(await pendingRetainerPeriods(),[]);
+    await (await showRetainerClosure()).getByText('No approved retainer statements awaiting registration.',{exact:true}).waitFor();
     assert.equal((await issueRetainer({...retainerCommand,reason:'Changed registration'})).status,409);
     assert.equal((await pool.query("select count(*)::int n from billing_eligibility_events where source_type='RETAINER_PERIOD'")).rows[0].n,1);
     // Exercise the installed exclusion constraint independently of the source guard.
@@ -1375,8 +1436,21 @@ const verifyCommercialDrafting = async reversalScenario => {
       const periodBillPath='/engagements/'+serviceEng.body.id+'/service-period-reviews/'+periodReview.id+'/billing';
       const issueBody={reviewId:periodReview.id,reason:'Issue the approved January fixed charge'};
       const issuePeriod=(body,who=finance)=>apiRequest(periodBillPath,body?{method:'POST',identity:who,body}:{identity:who});
+      const closurePath='/lifecycle/Contract/'+saved.result.id+'/readiness';
+      const pendingPeriodReviews=async()=>{
+        const response=await apiRequest(closurePath,{identity:finance});
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        assert.equal(response.body.available,false);
+        return response.body.evidence.unregisteredApprovedServicePeriods;
+      };
+      assert.equal(await pendingPeriodReviews(),null,'commercial view alone cannot read the approved review balances');
       assert.equal((await issuePeriod()).status,403);
       await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('HR',$1,true) on conflict(role_name,permission_key) do update set enabled=true",[periodIssueGrant]);
+      assert.deepEqual(await pendingPeriodReviews(),[{currency:'GBP',count:1,amount:'100.025'}]);
+      assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
+      const engagementClosure=await apiRequest('/lifecycle/Engagement/'+serviceEng.body.id+'/readiness',{identity:finance});
+      assert.equal(engagementClosure.status,200);
+      assert.equal(engagementClosure.body.evidence.unregisteredApprovedServicePeriods,undefined);
       assert.equal((await issuePeriod()).body.charge.amount,'100.025');
       assert.equal((await issuePeriod({...issueBody,amount:'100.03'})).status,400);
       assert.equal((await issuePeriod({...issueBody,reviewId:crypto.randomUUID()})).status,409);
@@ -1398,6 +1472,12 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await issuePeriod()).body.receipt,null);
       await pool.query('drop trigger reject_period_billing on audit_logs');
       const billBrowser=await createContext(finance,['commercial.contracts.view',periodIssueGrant]);
+      const showPeriodClosure=async()=>{
+        await billBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+        await billBrowser.page.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE',exact:true}).click();
+        return billBrowser.page.getByRole('region',{name:'Approved fixed-period reviews awaiting billing registration'});
+      };
+      await (await showPeriodClosure()).getByText('1 review · GBP 100.025',{exact:true}).waitFor();
       await billBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await billBrowser.page.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       const approvedDesk=billBrowser.page.getByRole('group',{name:'Fixed-period charge review'});
@@ -1410,6 +1490,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billDesk.getByRole('button',{name:'Register approved-period charge'}).click();
       await billDesk.getByText(/Approved unbilled · GBP 100.025/).waitFor();
       const issuedPeriod=(await issuePeriod()).body.receipt;
+      assert.deepEqual(await pendingPeriodReviews(),[],'registration removes the review from the contract queue');
+      await (await showPeriodClosure()).getByText('No approved reviews awaiting registration.',{exact:true}).waitFor();
       assert.equal((await issuePeriod(issueBody)).body.receipt.itemId,issuedPeriod.itemId);
       assert.equal((await issuePeriod({...issueBody,reason:'Changed decision'})).status,409);
       assert.equal((await pool.query("select count(*)::int n from commercial_service_period_valuations where review_id=$1",[periodReview.id])).rows[0].n,0);
@@ -1555,6 +1637,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal(declined.body.review.decision,'Rejected');
       await pool.query("update role_permissions set enabled=true where role_name='HR' and permission_key=$1",[periodIssueGrant]);
       assert.equal((await apiRequest(periodBillPath.replace(periodReview.id,declined.body.review.id),{identity:finance})).status,404);
+      assert.deepEqual(await pendingPeriodReviews(),[],'rejected reviews do not contribute to the outstanding count or value');
       await pool.query("update role_permissions set enabled=false where role_name='HR' and permission_key=$1",[periodIssueGrant]);
       assert.equal((await apiRequest(pvPath.replace(periodReview.id,declined.body.review.id),{identity:finance})).status,404);
       assert.equal((await decideOther(periods[1],finance,'Approved')).status,409);
@@ -1745,12 +1828,30 @@ const verifyCommercialDrafting = async reversalScenario => {
       const billPath=id=>capturePath+'/'+id+'/billing';
       const serviceBill=(id,reviewId,opts={})=>apiRequest(billPath(id),{method:'POST',identity:finance,body:{reviewId,reason:'Register verified support shift'},...opts});
       const issueKey='commercial.service_units.issue';
+      const pendingUnitCharges=async(type='Contract',id=saved.result.id)=>{
+        const response=await apiRequest('/lifecycle/'+type+'/'+id+'/readiness',{identity:finance});
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        assert.equal(response.body.available,false);
+        return response.body.evidence.unregisteredServiceUnitCharges;
+      };
+      assert.equal(await pendingUnitCharges(),null);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id)).status,403);
       await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('HR',$1,true) on conflict(role_name,permission_key) do update set enabled=true",[issueKey]);
+      const openUnitCharge=[{currency:'GBP',count:1,amount:'150'}];
+      assert.deepEqual(await pendingUnitCharges(),openUnitCharge);
+      assert.deepEqual(await pendingUnitCharges('Engagement',serviceEng.body.id),openUnitCharge);
+      assert.deepEqual(await pendingUnitCharges('Engagement',sibling.body.id),[]);
+      assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{body:{reviewId:accepted.body.id,amount:'9000',reason:'Invalid forged amount'}})).status,400);
       const billOperator=await createContext(finance,['commercial.contracts.view',issueKey]);
       const billPage=billOperator.page;
+      const showUnitClosure=async()=>{
+        await billPage.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+        await billPage.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE',exact:true}).click();
+        return billPage.getByRole('region',{name:'Accepted managed-service receipts awaiting billing registration'});
+      };
+      await (await showUnitClosure()).getByText('1 receipt · GBP 150',{exact:true}).waitFor();
       await billPage.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await billPage.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       await billPage.getByLabel('Service engagement').selectOption(serviceEng.body.id);
@@ -1759,6 +1860,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billPage.getByLabel('Billing decision reason').fill('Register verified support shift');
       await billPage.getByRole('button',{name:'Register accepted-unit charge',exact:true}).click();
       await billPage.getByText(/Approved unbilled · GBP 150.0000/).waitFor();
+      assert.deepEqual(await pendingUnitCharges(),[]);
+      await (await showUnitClosure()).getByText('No accepted receipts with current charge evidence awaiting registration.',{exact:true}).waitFor();
       await billOperator.context.close();
       const billReceipt=await serviceBill(replay.body.id,accepted.body.id);
       assert.equal(billReceipt.status,201,JSON.stringify(billReceipt.body));
@@ -1877,6 +1980,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       const concurrent=await Promise.all([reviewUnits(second.body.id,'Rejected'),reviewUnits(second.body.id,'Rejected')]);
       assert(concurrent.every(r=>r.status===201));assert.equal(concurrent[0].body.id,concurrent[1].body.id);
       assert.equal((await reviewUnits(second.body.id,'Accepted')).status,409);
+      assert.deepEqual(await pendingUnitCharges(),[],'unpriced and rejected receipts do not contribute to pending billing');
       assert.equal((await serviceBill(second.body.id,concurrent[0].body.id)).status,409);
       assert.equal((await valuePost(capturePath+'/'+second.body.id+'/valuation',{...valuateBody,reviewId:concurrent[0].body.id})).status,409);
       const lockReceipt=await capture({...serviceInput,sourceReference:'SYN-LOCKED-VALUE'});
