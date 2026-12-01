@@ -1226,14 +1226,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await bulk.getByRole('button', { name: 'Inspect invoice bulk source' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
-              const delegated = inspected.approval.delegations[0];
-              assert.equal(delegated.delegationId,grant.id);
-              assert.equal(delegated.delegateUserId,delegate.id);
-              assert.equal(delegated.eligible,true);
-              const delegatedInbox = ok(await request(work+'/inbox',{identity:delegate}));
-              assert(delegatedInbox.notifications.some(n=>n.instanceId===review.id &&
-                n.eventKey==='approval.action_required' && n.transitionSequence===1));
-              await a.getByRole('region',{name:'Retained canonical delegation evidence'}).getByText(/Stage 2: named account/).waitFor();
+              assert.equal(inspected.approval.delegations,undefined);
               await bulk.getByLabel('Invoice bulk decision').selectOption('Approved');
               await bulk.getByLabel('Invoice bulk reason').fill('Synthetic reviewed decision');
               await bulk.getByLabel('I inspected this retained source and stage').check();
@@ -1467,6 +1460,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await a.getByRole('button', { name: 'Inspect invoice review' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
+              const delegated = inspected.approval.delegations[0];
+              assert.equal(delegated.delegationId,grant.id);
+              assert.equal(delegated.delegateUserId,delegate.id);
+              assert.equal(delegated.eligible,true);
+              const delegatedInbox = ok(await request(work+'/inbox',{identity:delegate}));
+              assert(delegatedInbox.notifications.some(n=>n.instanceId===review.id &&
+                n.eventKey==='approval.action_required' && n.transitionSequence===1));
+              await a.getByRole('region',{name:'Retained canonical delegation evidence'}).getByText(/Stage 2: named account/).waitFor();
               const secondDeadline = new Date(Date.parse(inspected.approval.transitions[0].createdAt) + 120_000).toISOString();
               assert.deepEqual(inspected.approval.stageDeadline, {
                 stage:1, dueAt:secondDeadline, observedAt:inspected.approval.stageDeadline?.observedAt, overdue:false,
