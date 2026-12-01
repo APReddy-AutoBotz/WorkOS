@@ -1,5 +1,34 @@
 # Enterprise delivery and integration roadmap
 
+## Launch critical path
+
+**Checkpoint:** 1 December 2026. **Planning baseline:** `3b3b5e07a15f86cb6c88cd7bf303cdbf9367e0c8`. WOS-00 and WOS-02 account for 18% of formal launch acceptance. The remaining work includes engineering gaps, independent review and buyer decisions. Use the [launch roadmap](#launch-work-by-accountable-role) for accountable roles and the [release acceptance criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) for gate authority.
+
+### Start here
+
+| Order | Accountable role | Work and exit condition |
+| --- | --- | --- |
+| 1 | Release lead | Keep finance review tied to `53dbf2ce4ad91858b50af41aebc254cc26498cda`. A retained copy of the 88,267,687-byte archive was checked on 1 December against its published SHA-256, all seven contents, the source revision and the image-ID receipt. Confirm the reviewer can access a copy after GitHub retention ends on 5 December 2026 at 14:13 IST. [Artifact and retention](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/artifacts/15255903390) |
+| 2 | Independent finance reviewer, then product owner | Start the six synthetic cases and the PR-012 engineering review while engineering reconciles the other workstreams. Record each conclusion, exceptions and the exact revision in issue #8. The product owner verifies the required commercial merges and records Gate C after independent engineering acceptance. [Review worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) · [WOS-06 tracker](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) |
+| 3 | Engineering release lead | Reconcile the workstream trackers against integrated evidence. Start with the WOS-01 source attestations, WOS-03 remaining mutation audit coverage, and WOS-04/05/07 missing role or adapter evidence. Open a bounded implementation PR only for an unmet criterion with a named verification command. Record security and operations evidence on the candidate under WOS-08. [Open work by owner](#launch-work-by-accountable-role) |
+| 4 | Release lead and buyer owner | Assign the pilot buyer and UAT owner in parallel with the finance and engineering work. Select the buyer rehearsal revision and digest. Record identity, migration, role UAT, reconciliation, backup/restore and operational handover evidence. Record Gate D after the buyer and release decisions are available. [Buyer handover](https://github.com/APReddy-AutoBotz/WorkOS/issues/11) · [Handover checklist](BUYER_HANDOVER_CHECKLIST.md) |
+
+### Evidence to use first
+
+The finance candidate passed all four hosted jobs. Use the results below to locate exact assertions in the candidate workflow. Record the independent conclusion for each applicable lifecycle and source, and record any evidence gap against its requirement. [Candidate application job](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/job/140917395456) · [Pinned workflow commands](https://github.com/APReddy-AutoBotz/WorkOS/blob/53dbf2ce4ad91858b50af41aebc254cc26498cda/.github/workflows/workos-ci.yml)
+
+| Requirement area | Successful candidate steps | Independent review focus |
+| --- | --- | --- |
+| WOS-INV-001–003 and 005 | 91, 93, 99, 102–103 | Trace each supported source to one versioned eligibility event and one approved-unbilled item. Verify the raw-source bypass refusals, separate valuation and eligibility decisions, and retained authority and amount on each source. |
+| WOS-INV-003, 006 and 008 | 98–99, 102–103, 111 | Check fresh and populated upgrades, database uniqueness and concurrent acquisition. Reconcile same-key replay, conflicting retries, cross-batch and bulk/compatibility behavior, per-currency controls, cancellation and re-batching. Check split rejection and trace any separately authorized item portions. |
+| WOS-INV-004 and 006–008 | 92–100, 102–103 | Trace approved-only CSV and provider delivery, failure and recovery, permanent final occupancy, authority and period checks, forward corrections, audit evidence and control totals through confirmation. Record each delivery path separately. |
+
+### Current integration queue
+
+[PR #467](https://github.com/APReddy-AutoBotz/WorkOS/pull/467) at `b8718a0a882d9709764f6b6e0f3da418a88ea459` and [Draft PR #468](https://github.com/APReddy-AutoBotz/WorkOS/pull/468) at `b6ae0db5129cb3bc116864a63d80b6087c9a5ec0` each had six successful hosted check runs on 1 December. The GitHub combined commit-status endpoint returned `pending` with zero status records for each. PR #467 has a general Codex review summary. The owner’s exact-head review request and merge authorization were absent from the observed comments. PR #468 still needs its review and Ready decision. Sequence these candidates ahead of creating a competing report or planning branch. Recheck main, exact heads and applicable gates before promotion. [#467 CI](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46434436082) · [#468 CI](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46435914657) · [Merge policy](PR_REVIEW_AND_MERGE_POLICY.md)
+
+Use one outcome per implementation PR. Keep historical Draft stacks out of the release queue until their individual diffs establish a remaining requirement. Run independent evidence checks together and reuse the application, PostgreSQL and browser jobs already split in CI. Measure progress by accepted criteria, newly verified requirements and the remaining owner decisions. A candidate change requires the affected checks on the new revision before its evidence can be used for acceptance. [Delivery backlog](IMPLEMENTATION_BACKLOG.md)
+
 For WOS-RPT-005 and WOS-INT-004, Data Quality and Integration Health use the current Teams link status. The correction is read-only. Reverting the application restores the previous report calculation without changing employee profiles, links or earlier export receipts.
 
 The merged worklog adapter handles CSV intake. Operators can suspend new imports, retrieve prior receipts and inspect batch health within their authorized scope. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Merged PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
