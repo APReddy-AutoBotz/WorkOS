@@ -810,6 +810,12 @@ Revoke `commercial.service_periods.issue` to suspend period-charge registration.
 
 Inspect its reservation and use authorized cancellation to release the register item for rebatching. If rolling back the application, reconcile occupied period items before removing access to cancellation. Preserve migration 088, draft lines, cancellation and audit receipts.
 
+## Inspect overdue invoice reviews
+
+In Commercial Drafting, choose the engagement in **Invoice batch approvals**. On a prospective policy version, set **Invoice review stage duration in minutes** to a positive whole number, or leave it empty to omit the deadline. Use **Show overdue invoice reviews** to list current stages past the server-observed due time. Inspect a review to see its stage number, UTC deadline and observation time. Existing reviews use the policy version pinned at submission. This control covers deadline reporting. Invoice reminder delivery and escalation are separate approval work.
+
+When rolling back, retain migration 143, policy versions, transitions and audit evidence. Use a version that understands timed invoice policies for affected engagements. To stop setting deadlines on new reviews, adopt a prospective untimed policy.
+
 ## Recover a fixed-period invoice review
 
 Inspect the latest batch state and review receipt before retrying a decision. If an identity or source permission changes, inspect the policy and use the authorized withdrawal or cancellation workflow. A rollback requires a compatible application that preserves migration 089, approval history, occupancy and audit evidence.

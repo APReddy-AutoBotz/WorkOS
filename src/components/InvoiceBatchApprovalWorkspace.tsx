@@ -10,6 +10,7 @@ import {
   type InvoiceApprovalOperation,
 } from '../services/invoiceBatchApprovals';
 import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
+import { StageDeadline } from './StageDeadline';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
@@ -72,6 +73,7 @@ const InvoiceApprovalEngagement = ({
     [approvals, setApprovals] = useState<InvoiceBatchApproval[]>([]),
     [draftNext, setDraftNext] = useState<string | null>(null),
     [approvalNext, setApprovalNext] = useState<string | null>(null),
+    [overdueOnly, setOverdueOnly] = useState(false),
     [effectivePolicy, setEffectivePolicy] = useState<InvoiceBatchPolicy | null>(null),
     [loaded, setLoaded] = useState(false),
     [batchId, setBatchId] = useState(''),
@@ -89,6 +91,7 @@ const InvoiceApprovalEngagement = ({
     [withdrawReason, setWithdrawReason] = useState('');
   const [from, setFrom] = useState(''),
     [locale, setLocale] = useState(''),
+    [stageDuration, setStageDuration] = useState(''),
     [completion, setCompletion] = useState(''),
     [fullLineReversals, setFullLineReversals] = useState(false),
     [namedChargeAdjustments, setNamedChargeAdjustments] = useState(false),
@@ -115,6 +118,7 @@ const InvoiceApprovalEngagement = ({
     setApprovals([]);
     setDraftNext(null);
     setApprovalNext(null);
+    setOverdueOnly(false);
     setEffectivePolicy(null);
     setLoaded(false);
     setBatchId('');
@@ -129,6 +133,7 @@ const InvoiceApprovalEngagement = ({
     setWithdrawReason('');
     setFrom('');
     setLocale('');
+    setStageDuration('');
     setCompletion('');
     setFullLineReversals(false);
     setNamedChargeAdjustments(false);
@@ -204,6 +209,7 @@ const InvoiceApprovalEngagement = ({
       setEffectivePolicy(a.effectivePolicy);
       setPolicyId('');
       setApprovalNext(a.approvalsNext);
+      setOverdueOnly(false);
       setCorrections([]);setCorrectionNext(null);
       setDrafts(b.batches);
       setDraftNext(b.nextAfter);
@@ -222,14 +228,17 @@ const InvoiceApprovalEngagement = ({
         setDraftNext(x.nextAfter);
       });
   };
-  const moreApprovals = () => {
-    if (approvalNext)
-      void run(async (c) => {
-        const x = await invoiceBatchApprovals.page(engagementId, approvalNext, c);
-        setApprovals((old) => [...old, ...x.approvals]);
-        setApprovalNext(x.nextAfter);
-      });
-  };
+  const loadApprovals = (after: string | null, overdue: boolean) =>
+    void run(async (c) => {
+      const x = await invoiceBatchApprovals.page(engagementId, after, c, overdue);
+      setApprovals((old) => after ? [...old, ...x.approvals] : x.approvals);
+      setApprovalNext(x.nextAfter);
+      setOverdueOnly(overdue);
+      if (!after) {
+        setSelected('');
+        setInspected(null);
+      }
+    });
   const inspectSource = () => {
     if (batchId)
       void run(async (c) => {
@@ -305,6 +314,7 @@ const InvoiceApprovalEngagement = ({
       locale,
       templates,
       completionInApp: completion === 'yes',
+      ...(stageDuration ? { stageDueMinutes: Number(stageDuration) } : {}),
       ...(namedChargeAdjustments ? { namedChargeAdjustments:true } : {}),
       ...(fullLineReversals ? { fullLineReversals: true } : {}),
     };
@@ -431,6 +441,11 @@ const InvoiceApprovalEngagement = ({
                   value={locale}
                   onChange={(e) => setLocale(e.target.value)}
                 />
+              </label>
+              <label>
+                Invoice review stage duration in minutes (optional)
+                <input type="number" min="1" max="2147483647" step="1" value={stageDuration}
+                  onChange={(e) => setStageDuration(e.target.value)} />
               </label>
               <label>
                 Completion in-app
@@ -626,6 +641,10 @@ const InvoiceApprovalEngagement = ({
               </button>
             </fieldset>
           )}
+          <button type="button" disabled={busy || !!pending} onClick={() => loadApprovals(null, !overdueOnly)}>
+            {overdueOnly ? 'Show all invoice reviews' : 'Show overdue invoice reviews'}
+          </button>
+          {overdueOnly && <p role="status">{approvals.length ? 'Showing overdue invoice review stages.' : 'No overdue invoice reviews for this engagement.'}</p>}
           <label>
             Retained review
             <select
@@ -646,7 +665,7 @@ const InvoiceApprovalEngagement = ({
             </select>
           </label>
           {approvalNext && (
-            <button type="button" disabled={busy || !!pending} onClick={moreApprovals}>
+            <button type="button" disabled={busy || !!pending} onClick={() => loadApprovals(approvalNext, overdueOnly)}>
               More invoice reviews
             </button>
           )}
@@ -672,6 +691,7 @@ const InvoiceApprovalEngagement = ({
                 Review {chosen?.id} · {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
                 {chosen?.ownerUserId} · preparer {chosen?.preparerUserId}.
               </p>
+              <StageDeadline deadline={chosen?.stageDeadline} />
               {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Decide the inspected stage</legend>

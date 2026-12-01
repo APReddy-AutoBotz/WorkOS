@@ -15,7 +15,10 @@ export const validInvoiceBatchApprovalPolicy = (definition) => {
   if (Object.hasOwn(definition, 'namedChargeAdjustments') && namedChargeAdjustments !== true) return false;
   if (Object.hasOwn(definition, 'fullLineReversals') && fullLineReversals !== true) return false;
   if (
-    !approvalKeys(d, ['entityType', 'engagementId', 'stages', 'locale', 'templates', 'completionInApp']) ||
+    !approvalKeys(d, [
+      'entityType', 'engagementId', 'stages', 'locale', 'templates', 'completionInApp',
+      ...(Object.hasOwn(d, 'stageDueMinutes') ? ['stageDueMinutes'] : []),
+    ]) ||
     d.entityType !== 'InvoiceBatch' ||
     !approvalText(d.engagementId)
   )

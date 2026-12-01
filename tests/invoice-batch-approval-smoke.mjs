@@ -35,6 +35,13 @@ const actor = {
   inboxPermission: true,
 };
 assert.equal(validInvoiceBatchApprovalPolicy(policy), true);
+for (const stageDueMinutes of [1, 2147483647]) {
+  assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes }), true);
+}
+for (const stageDueMinutes of [null, true, '1', 0, 1.5, 2147483648]) {
+  assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes }), false);
+}
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes: 5, reminderLeadMinutes: 1 }), false);
 assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, fullLineReversals: true }), true);
 for (const value of [false, null, 'true', 1])
   assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, fullLineReversals: value }), false);
