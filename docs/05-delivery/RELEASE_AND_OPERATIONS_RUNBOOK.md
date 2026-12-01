@@ -1013,3 +1013,9 @@ In Commercial drafting, open **Reviewed commercial decisions**. Choose the candi
 The decision API checks each item independently. A definite denial requires a new inspection before choosing a new decision. After an uncertain response, return to the original account, role and scope and use **Read original commercial decision receipt** before resuming. The queue is held on the current page. If the page has closed, inspect the candidate's retained approval history before sending another decision.
 
 Application rollback removes the reviewed queue. The single-review workflow and retained decisions stay available. This change adds no migration.
+
+### Reviewed invoice decisions across billing models
+
+In Commercial drafting, use **Reviewed invoice bulk decisions** to choose a scoped engagement and inspect the review reference. Read the source evidence and signed total, then confirm a separate decision and reason for each review. Fixed-fee, retainer and managed-service sources require their existing billing permission. Correction batches require access to the original invoice lines.
+
+A permission or stage refusal leaves that item unchanged. Reload and inspect the source before adding a fresh decision. After an uncertain write, read the original receipt in the original account, role and entity before resuming. Application rollback can restore the prior queue source coverage while retaining the original decisions and data. This change adds no migration.

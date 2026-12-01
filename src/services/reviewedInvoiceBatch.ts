@@ -1,10 +1,11 @@
 import {
+  canReadInvoiceApprovalSource,
   invoiceBatchApprovals,
   type InvoiceApprovalSource,
   type InvoiceBatchApproval,
   type InvoiceApprovalOperation,
 } from './invoiceBatchApprovals';
-import { hasRatePermission, type RateContext } from './rateCandidates';
+import type { RateContext } from './rateCandidates';
 import { ownsReviewedRateDecision, runReviewedRateDecisions, type ReviewedDecisionResult } from './reviewedRateDecisionQueue';
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { approvalUuid } from '../../shared/work-approval.mjs';
@@ -28,6 +29,22 @@ const freeze = <T>(value: T): T => {
   }
   return value;
 };
+const invoiceAmount = (value: string) => value.startsWith('-')
+  ? '-' + canonicalHours(value.slice(1))
+  : canonicalHours(value);
+
+const sourceMatchesReview = (batch: InvoiceApprovalSource, approval: InvoiceBatchApproval) => {
+  const credit = batch.sourceType === 'FULL_LINE_REVERSAL';
+  return approval.batchId === batch.id &&
+    approval.policy.engagementId === batch.engagementId &&
+    approval.lineageHash === batch.lineageHash &&
+    approval.lineCount === batch.lineCount &&
+    approval.currency === batch.currency &&
+    approval.sourceType === (credit ? 'FULL_LINE_REVERSAL' : undefined) &&
+    batch.total.startsWith('-') === credit &&
+    invoiceAmount(approval.total) === invoiceAmount(batch.total);
+};
+
 export const reviewInvoiceDecision = (
   page: Awaited<ReturnType<typeof invoiceBatchApprovals.inspect>>,
   decision: Decision,
@@ -42,20 +59,13 @@ export const reviewInvoiceDecision = (
     stage === null ||
     !batch.current ||
     batch.state !== 'Under Review' ||
-    approval.batchId !== batch.id ||
-    approval.lineageHash !== batch.lineageHash ||
-    approval.lineCount !== batch.lineCount ||
-    approval.currency !== batch.currency ||
-    canonicalHours(approval.total) !== canonicalHours(batch.total) ||
+    !sourceMatchesReview(batch, approval) ||
     !Array.isArray(batch.lines) ||
     batch.lines.length !== batch.lineCount ||
-    batch.lines.some((line) =>
-      batch.sourceType === 'MILESTONE_ACCEPTANCE'
-        ? !('sourceType' in line) || line.sourceType !== 'MILESTONE_ACCEPTANCE' || line.snapshotId !== null
-        : 'sourceType' in line || typeof line.snapshotId !== 'string',
-    ) ||
-    (batch.sourceType === 'MILESTONE_ACCEPTANCE' &&
-      !hasRatePermission('commercial.milestone_billing.view')) ||
+    batch.lines.some(line => batch.sourceType
+      ? !('sourceType' in line) || line.sourceType !== batch.sourceType || line.snapshotId !== null
+      : 'sourceType' in line || !approvalUuid(line.snapshotId)) ||
+    !canReadInvoiceApprovalSource(batch) ||
     !approvalUuid(requestId) ||
     !['Approved', 'Rejected'].includes(decision) ||
     reason.trim().length < 3 ||
@@ -98,13 +108,13 @@ export const executeReviewedInvoices = (
 
 const matchesReviewedInvoice = (item: ReviewedInvoice, approval: InvoiceBatchApproval) => {
   try {
+    const transition = approval.transitions.find(row => row.requestId === item.operation.data.requestId);
     return (
       approval.id === item.approval.id &&
-      approval.batchId === item.batch.id &&
-      approval.lineageHash === item.batch.lineageHash &&
-      approval.lineCount === item.batch.lineCount &&
-      approval.currency === item.batch.currency &&
-      canonicalHours(approval.total) === canonicalHours(item.batch.total)
+      approval.policy.id === item.approval.policy.id &&
+      sourceMatchesReview(item.batch, approval) &&
+      Boolean(transition && transition.stage === item.approval.state.currentStage &&
+        transition.actorId === item.actorId && transition.activeRole === item.activeRole)
     );
   } catch {
     return false;
