@@ -4,6 +4,8 @@ WOS-ENG-004 and WOS-IAM-005. Closure inspection includes approved managed-servic
 
 WOS-ENG-004 and WOS-IAM-005. Retainer contract closure inspection totals the latest approved, unregistered statements by currency for reviewers with contract-wide worker visibility and retainer billing access. The [retainer registration journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies the retained amount, worker and entity restrictions, persistence after an unsuccessful registration, and removal after successful registration.
 
+WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. The [notification settings PostgreSQL and Chromium journey](../../tests/notification-diagnostics-browser-smoke.mjs) checks deployment template updates by natural key, the sequence of scoped preference changes under concurrent saves, server-authored actor and role, scope denial and rollback when audit persistence fails.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-CORE-005, WOS-GOV-002/004 and WOS-NFR-PRV-002. The [migration and API journey](../../tests/migration-runner-smoke.mjs) checks that a Teams mapping update records the actor, active role, source, status change, and identity-field change flags under a stable opaque reference. It also checks cross-scope refusal, existing mapping upgrades, and rollback when the audit write fails.
