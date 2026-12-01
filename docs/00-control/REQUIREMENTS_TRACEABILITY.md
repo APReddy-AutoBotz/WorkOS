@@ -1,6 +1,12 @@
 # WorkOS Requirements Traceability
 
+WOS-ENG-004 and WOS-IAM-005. Closure inspection includes approved managed-service fixed-period reviews on the contract and accepted unit receipts on the contract or selected engagement. Currency totals for unit receipts use the same calculation as the registration preview. The [PostgreSQL and browser journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies the amounts, access boundaries, removal after issuance and exclusion of rejected and unpriced evidence.
+
+WOS-ENG-004 and WOS-IAM-005. Retainer contract closure inspection totals the latest approved, unregistered statements by currency for reviewers with contract-wide worker visibility and retainer billing access. The [retainer registration journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies the retained amount, worker and entity restrictions, persistence after an unsuccessful registration, and removal after successful registration.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
+
+WOS-CORE-005, WOS-GOV-002/004 and WOS-NFR-PRV-002. The [migration and API journey](../../tests/migration-runner-smoke.mjs) checks that a Teams mapping update records the actor, active role, source, status change, and identity-field change flags under a stable opaque reference. It also checks cross-scope refusal, existing mapping upgrades, and rollback when the audit write fails.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
 
@@ -986,7 +992,7 @@ WOS-OPS-007 covers the progress-document CI path in `.github/workflows/workos-ci
 
 ### Discounts and write-offs against an original charge
 
-WOS-INV-001 and WOS-INV-004. Migrations 123 and 124 bind each request to an exported line and artifact, require independent approval under a policy enabled for adjustments, enforce the charge balance at final approval and issue one signed register item per approved decision. The existing commercial drafting journey exercises competing approvals, coexistence with a full reversal, and issuance replay. Migration 125 preserves the eligibility event type on each invoice line. The journey reserves two approved credits against one charge, approves their batch, exports both signed CSV lines, records downstream confirmation and reconciles the confirmed amounts.
+WOS-INV-001 and WOS-INV-004. Migrations 123 and 124 bind each request to an exported line and artifact, require independent approval under a policy enabled for adjustments, enforce the charge balance at final approval and issue one signed register item per approved decision. The existing commercial drafting journey exercises competing approvals, coexistence with a full reversal, and issuance replay. Migration 125 preserves the eligibility event type on each invoice line. The journey reserves two approved credits against one charge, approves their batch, exports both signed CSV lines, records downstream confirmation and reconciles the confirmed amounts. Under WOS-INV-003, it also checks that an occupied credit blocks the entire two-item reservation. The API refuses the request and PostgreSQL retains the same lines, occupancies and reservation audit without creating a batch for the refused request.
 
 WOS-RPT-007, WOS-INV-004 and WOS-NFR-DAT-007. T&M and milestone engagement and portfolio reconciliation includes signed issued corrections, attributed to the original charge. The existing billing reconciliation and milestone invoice journeys follow confirmed credits through report control totals. A milestone credit issued before the original invoice is confirmed retains its issuance evidence. Later confirmation preserves the signed balance and both CSV exports.
 
@@ -1007,6 +1013,8 @@ Migration 129 and the organization setup API retain the approving account, deplo
 WOS-APR-008. The approval desk reuses the reviewed queue from drafts #82 and #86 for governed work, assignment changes, assignment creation and released leave. The existing reviewed approval browser journey checks each server decision, mixed outcomes, denials and recovery using the original request ID.
 
 WOS-APR-008, WOS-APR-006 and WOS-NFR-PRV-002. The [commercial bulk approval journey](../../tests/commercial-reviewed-decisions-browser-smoke.mjs) inspects billing-rate and confidential-cost candidates, refuses a stale stage in a mixed queue, pauses after a lost acknowledgement, hides the queue in another entity, and verifies the original receipt and independent database outcomes.
+
+WOS-APR-008 and WOS-CORE-005. The [mixed invoice browser journey](../../tests/milestone-mixed-bulk-postgres-smoke.mjs) revokes milestone billing access after a named reviewer queues one milestone and one T&M decision within the active legal entity. It checks the API outcomes, the T&M approval and its audit, and the preserved milestone approval, reservation and notification records.
 
 WOS-CORE-005 deployment audit and identity administration. The [protected identity administration PostgreSQL suite](../../tests/protected-identity-administration-postgres-smoke.mjs) verifies competing group mapping saves, exact before and after values, actor and deployment scope, integration event contents and rollback if audit persistence fails. The mapping save uses an existing PostgreSQL table lock and requires no migration.
 

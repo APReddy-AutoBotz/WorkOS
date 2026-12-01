@@ -1,4 +1,7 @@
 import {readOutstandingInstallments} from './closure-installments.mjs';
+import {readUnregisteredApprovedRetainerPeriods} from './closure-retainer-periods.mjs';
+import {readUnregisteredApprovedServicePeriods} from './closure-service-periods.mjs';
+import {readUnregisteredServiceUnitCharges} from './closure-service-units.mjs';
 import {readClosureWorkforce} from './closure-workforce.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
@@ -234,9 +237,19 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
   const billing = await readClosureBillingCounts(client,req,engagementIds,type==='Project'?id:null,visibility.buildEmployeeScopeWhere);
-  const contractSchedule=type==='Contract' ? {outstandingInstallments:await readOutstandingInstallments(client,req,id,checkedOn)} : {};
+  const retainerPeriods=type==='Contract'
+    ? await readUnregisteredApprovedRetainerPeriods(client,req,id,visibility.buildEmployeeScopeWhere) : null;
+  const contractSchedules=type==='Contract' ? {
+    outstandingInstallments:await readOutstandingInstallments(client,req,id,checkedOn),
+    unregisteredApprovedRetainerPeriods:retainerPeriods?.totals ?? null,
+    overlappingApprovedRetainerPeriods:retainerPeriods?.overlappingPeriods ?? false,
+    unregisteredApprovedServicePeriods:await readUnregisteredApprovedServicePeriods(client,req,id),
+  } : {};
+  const serviceUnits=type==='Contract'||(type==='Engagement'&&root.model==='managed_service') ? {
+    unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,type==='Contract'?id:root.contract_id,engagementIds),
+  } : {};
   const {purchase_orders, ...dependencies}=result;
-  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedule,ownerActive,
+  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedules,...serviceUnits,ownerActive,
     ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
     unavailableEvidence:['complete approved-unbilled balance including work awaiting registration',purchase_orders?'other commercial balances':'commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
