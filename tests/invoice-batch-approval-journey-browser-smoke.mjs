@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -889,6 +890,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           let { p, ui } = requester;
           await ui.getByLabel('Invoice approval policy effective from').fill(fx.today);
           await ui.getByLabel('Invoice approval policy locale').fill('en-US');
+          await ui.getByLabel('Invoice review stage duration in minutes').fill('1');
           await ui.getByLabel('Invoice approval completion in-app').selectOption('yes');
           await ui.getByLabel('Invoice approval stage 1 user ID').fill(ids.manager.id);
           await ui.getByLabel('Invoice approval stage 1 role').fill('Admin');
@@ -904,6 +906,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByRole('button', { name: 'Record invoice approval policy' }).click();
           const savedPolicy = await body(policyWait, 201),
             policy = savedPolicy.policy;
+          assert.equal(policy.definition.stageDueMinutes, 1);
+          const deadlineAudit = async (policyId) => (await pool.query(`select user_id,active_role,organization_id,legal_entity_id,old_value,new_value
+            from audit_logs where module='Invoice Batch Approval' and action='Configure Policy' and entity_id=$1`, [policyId])).rows;
+          assert.deepEqual(await deadlineAudit(policy.id), [{
+            user_id:ids.requester.id, active_role:'Admin', organization_id:f.organizationId, legal_entity_id:f.legalEntityId,
+            old_value:null, new_value:{policyId:policy.id, engagementId:roots.engagement.id, stageDueMinutes:1},
+          }]);
           await ui
             .getByText('Operation recorded. Reload the current batch and reviews before another action.')
             .waitFor();
@@ -930,9 +939,35 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(scheduled.effectivePolicy.id, policy.id);
           assert.ok(scheduled.truncated && !scheduled.policies.some((row) => row.id === policy.id));
           await ui.getByLabel('Invoice approval policy effective from').fill(shift(fx.today, 22));
+          await ui.getByLabel('Invoice review stage duration in minutes').fill('');
           policyWait = wait(p, approvalRoute + '/policies', 'POST');
           await ui.getByRole('button', { name: 'Record invoice approval policy' }).click();
           const nextPolicy = (await body(policyWait, 201)).policy;
+          assert.equal(nextPolicy.definition.stageDueMinutes, undefined);
+          assert.deepEqual(await deadlineAudit(nextPolicy.id), [{
+            user_id:ids.requester.id, active_role:'Admin', organization_id:f.organizationId, legal_entity_id:f.legalEntityId,
+            old_value:{policyId:latest, stageDueMinutes:1},
+            new_value:{policyId:nextPolicy.id, engagementId:roots.engagement.id, stageDueMinutes:null},
+          }]);
+          const unauditedDeadlineRequest = randomUUID();
+          await pool.query(`create function omit_invoice_deadline_audit() returns trigger language plpgsql as $$
+            begin new.new_value := new.new_value - 'stageDueMinutes'; return new; end $$;
+            create trigger omit_invoice_deadline_audit before insert on audit_logs for each row
+              when (new.action='Configure Policy' and new.module='Invoice Batch Approval')
+              execute function omit_invoice_deadline_audit()`);
+          try {
+            const unaudited = await request(approvalRoute + '/policies', {
+              method:'POST', identity:ids.requester,
+              body:{expectedOwnerKey:await readApprovalOwner(request,ids.requester), requestId:unauditedDeadlineRequest,
+                engagementId:roots.engagement.id, expectedLatestId:nextPolicy.id, effectiveFrom:shift(fx.today,23),
+                definition:{...policy.definition,stageDueMinutes:2}, reason:'Synthetic missing deadline audit'},
+            });
+            assert.equal(unaudited.status, 409, JSON.stringify(unaudited.body));
+            const persisted = await pool.query('select 1 from invoice_batch_approval_policies where request_id=$1', [unauditedDeadlineRequest]);
+            assert.equal(persisted.rowCount, 0);
+          } finally {
+            await pool.query('drop trigger omit_invoice_deadline_audit on audit_logs; drop function omit_invoice_deadline_audit()');
+          }
           assert.equal(nextPolicy.previousId, latest);
           await ui
             .getByText('Operation recorded. Reload the current batch and reviews before another action.')
@@ -1016,6 +1051,31 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             1,
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
+          const firstDeadline = new Date(Date.parse(review.createdAt) + 60_000).toISOString();
+          assert.deepEqual(review.stageDeadline, {
+            stage:0, dueAt:firstDeadline, observedAt:review.stageDeadline?.observedAt, overdue:false,
+          });
+          const overduePath = approvalRoute + '/instances?' + new URLSearchParams({engagementId:roots.engagement.id, timing:'overdue'});
+          assert.deepEqual(ok(await request(overduePath)).approvals, []);
+          await delay(Math.max(0, Date.parse(firstDeadline) - Date.now() + 50));
+          await load(requester);
+          const overdueResponse = p.waitForResponse(response => {
+            const url = new URL(response.url());
+            return url.pathname === approvalRoute + '/instances' && url.searchParams.get('timing') === 'overdue';
+          });
+          await ui.getByRole('button', {name:'Show overdue invoice reviews'}).click();
+          const overdue = await body(overdueResponse);
+          assert.deepEqual(overdue.approvals.map(row => row.id), [review.id]);
+          assert.equal(overdue.approvals[0].stageDeadline.overdue, true);
+          assert.equal((await request(overduePath, {identity:ids.reader})).status, 403);
+          const outside = await request(overduePath, {scope:{organizationId:f.organizationId, legalEntityId:f.otherLegalEntityId}});
+          assert.equal(outside.status, 403);
+          assert.equal(outside.body.approvals, undefined);
+          await ui.getByText('Showing overdue invoice review stages.').waitFor();
+          await ui.getByLabel('Invoice batch review', {exact:true}).selectOption(review.id);
+          await ui.getByRole('button', {name:'Inspect invoice review'}).click();
+          await ui.getByRole('region', {name:'Inspected invoice review'}).getByText(/Stage 1 due.*Overdue/).waitFor();
+          assert.deepEqual(ok(await request(overduePath + '&after=' + review.id)).approvals, []);
           for (const [identity, sequence] of [
             [ids.manager, 0],
             [ids.second, 1],
@@ -1282,12 +1342,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await a.getByRole('button', { name: 'Inspect invoice review' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
+              const secondDeadline = new Date(Date.parse(inspected.approval.transitions[0].createdAt) + 60_000).toISOString();
+              assert.deepEqual(inspected.approval.stageDeadline, {
+                stage:1, dueAt:secondDeadline, observedAt:inspected.approval.stageDeadline?.observedAt, overdue:false,
+              });
+              assert.deepEqual(ok(await request(overduePath)).approvals, []);
               await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
               await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
               w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
               await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
               const decided = await body(w, 201);
               assert.equal(decided.approval.state.sequence, sequence + 1);
+              assert.equal(decided.approval.stageDeadline, undefined);
             }
             assert.equal(
               (

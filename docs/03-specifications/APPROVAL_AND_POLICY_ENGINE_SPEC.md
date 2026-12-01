@@ -77,6 +77,8 @@ A named work-stage approver and an eligible delegate each receive a reminder or 
 
 Assignment and leave policies may specify whole minutes per stage. The first stage starts when its approval instance is created. Subsequent stages start at the recorded decision that opened them. The inspector reports the deadline and overdue status at the server observation time for current pending stages. Closed, superseded and untimed instances have no current deadline.
 
+Invoice batch policies may also set the time allowed for each named stage in whole minutes. The policy version pinned at submission supplies the duration. The batch approval API uses the creation time for the first stage and the preceding decision time for each later stage. The overdue review filter applies the same engagement, legal-entity and source visibility as the review list before paging. A closed, superseded, untimed or stale-source review has no current deadline. The duration applies to invoice batch decisions, while the linked reversal request has its own review lifecycle.
+
 ## Authorization and audit
 
 Decision authority combines active role, permission, organization/legal entity, source-entity relationship, policy stage and delegation. Decision, reassignment, escalation, delegation and reopen actions are audited.

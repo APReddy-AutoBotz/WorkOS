@@ -6,6 +6,7 @@ import {
   invoiceBatchApprovalState,
 } from '../../shared/invoice-batch-approval.mjs';
 import { invoiceDraftTotal } from '../../shared/invoice-batch-draft.mjs';
+import { validStageDeadline } from '../../shared/approval-stage-deadline.mjs';
 import { canonicalHours, compareHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
@@ -217,6 +218,7 @@ const approval = z
       })
       .strict(),
     current: z.boolean(),
+    stageDeadline: z.object({ stage: z.number().int().nonnegative(), dueAt: instant, observedAt: instant, overdue: z.boolean() }).strict().optional(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
   })
@@ -225,6 +227,7 @@ const approval = z
     try {
       const d = v.policy.definition as {
           engagementId: string;
+          stageDueMinutes?: number;
           stages: Array<{ userId: string; role: string }>;
         },
         state = invoiceBatchApprovalState(d, v.transitions);
@@ -238,6 +241,7 @@ const approval = z
             t.actorId !== v.requesterUserId,
         ) &&
         v.state.sequence === state.sequence &&
+        validStageDeadline(v.stageDeadline, d.stageDueMinutes, v.current ? v.state.currentStage : null, v.createdAt, v.transitions) &&
         (v.cancellation
           ? v.state.status === 'Cancelled' && v.state.currentStage === null && !v.current
           : v.state.status === state.status && v.state.currentStage === state.currentStage)
@@ -443,13 +447,16 @@ export const invoiceBatchApprovals = {
       approvalsNext: i.data.nextAfter,
     };
   },
-  page: async (engagementId: string, after: string, c: RateContext | null) => {
-    if (!id.safeParse(engagementId).success || !uuid.safeParse(after).success) return bad();
+  page: async (engagementId: string, after: string | null, c: RateContext | null, overdueOnly = false) => {
+    if (!id.safeParse(engagementId).success || (after !== null && !uuid.safeParse(after).success)) return bad();
+    const params = new URLSearchParams({ engagementId });
+    if (after) params.set('after', after);
+    if (overdueOnly) params.set('timing', 'overdue');
     const out = z
       .object({ ...envelope, approvals: z.array(approval).max(50), nextAfter: uuid.nullable() })
       .strict()
-      .safeParse(await call('GET', '/instances?' + new URLSearchParams({ engagementId, after }), c, 'read'));
-    if (!out.success || out.data.approvals.some((x) => x.policy.engagementId !== engagementId)) return bad();
+      .safeParse(await call('GET', '/instances?' + params, c, 'read'));
+    if (!out.success || out.data.approvals.some((x) => x.policy.engagementId !== engagementId || (overdueOnly && !x.stageDeadline?.overdue))) return bad();
     return out.data;
   },
   correctionDrafts: async(engagementId:string,after:string|null,c:RateContext)=>{

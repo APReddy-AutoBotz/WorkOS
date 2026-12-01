@@ -1,9 +1,11 @@
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { runMigrations } from '../server/migration-runner.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
   migrateCommercialDatabase,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
@@ -29,7 +31,7 @@ const base = '/api/v1/governed-tm-valuations',
     return v.body;
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(142, rootDir => runMigrations({pool, rootDir, logger: {log() {}}}));
   assert.equal(
     (
       await pool.query(
@@ -835,6 +837,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             201,
           ).approval;
         assert.equal(submitted.state.status, 'Pending');
+        assert.equal(submitted.stageDeadline, undefined);
+        const retainedReview = () => pool.query(`select to_jsonb(i) as review,
+          (select to_jsonb(p) from invoice_batch_approval_policies p where p.id=i.policy_id) as policy,
+          (select jsonb_agg(to_jsonb(o) order by o.line_id) from invoice_draft_occupancies o where o.batch_id=i.batch_id) as occupancy
+          from invoice_batch_approval_instances i where i.id=$1`, [submitted.id]);
+        const beforeUpgrade = (await retainedReview()).rows;
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['143_wos05_invoice_review_stage_deadlines']);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
+        assert.deepEqual((await retainedReview()).rows, beforeUpgrade);
+        for (const [stageDueMinutes, expected] of [[1,true],[2147483647,true],[null,false],[true,false],['1',false],[0,false],[1.5,false],[2147483648,false]]) {
+          const checked = await pool.query('select valid_invoice_batch_approval_policy($1::jsonb) as valid', [{...policyInput, stageDueMinutes}]);
+          assert.equal(checked.rows[0].valid, expected, String(stageDueMinutes));
+        }
+        assert.equal(ok(await request(approvalRoute + '/instances/' + submitted.id)).approval.stageDeadline, undefined);
+        assert.deepEqual(ok(await request(approvalRoute + '/instances?' + new URLSearchParams({engagementId:roots.engagement.id,timing:'overdue'}))).approvals, []);
         assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
         assert.equal(
           (
