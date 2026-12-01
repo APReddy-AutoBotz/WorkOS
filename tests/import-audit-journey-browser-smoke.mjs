@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash, randomUUID} from 'node:crypto';
 import {withImportAuditJourney, journeyFixture as f} from './support/import-audit-journey.mjs';
 
 // This is deliberately not one of the mocked component fixtures. The actual
@@ -37,7 +38,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     // response. Keep interaction assertions short while allowing cold startup.
     page.setDefaultNavigationTimeout(60_000);
     page.on('pageerror', error => errors.push(error.message));
-    page.on('download', () => downloads.push('unexpected download'));
+    page.on('download', download => downloads.push(download.suggestedFilename()));
     page.on('request', request => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith('/api/')) requests.push({path, method: request.method()});
@@ -320,9 +321,98 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(appliedOwner.rows[0].old_value,null);
     assert.deepEqual(appliedOwner.rows[0].new_value.country_director_ids,['director-journey']);
     assert.deepEqual(await readMatchedClients(),clients);
+    assert.deepEqual(downloads, [], 'inspection and imports did not download a file');
+
+    await producerPage.goto(`${browserUrl}/audit-trail`);
+    const sheet = producerPage.getByRole('button',{name:'Export Logs',exact:true});
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
+    await producerPage.getByPlaceholder('Filter by user or target action...').fill(projectAudit.entity_id);
+    const endpoint = '/api/v1/audit-logs/export';
+    const exportResponse = () => producerPage.waitForResponse(response =>
+      new URL(response.url()).pathname === endpoint && response.request().method() === 'POST');
+    const assertExport = async button => {
+      const [response,file] = await Promise.all([exportResponse(),producerPage.waitForEvent('download'),button.click()]);
+      assert.equal(response.status(),200);
+      assert.equal(response.headers()['cache-control'],'no-store');
+      assert.deepEqual(response.request().postDataJSON(),{rowIds:[projectAudit.id]});
+      const body = await response.json();
+      const chunks = [];
+      for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+      const csv = Buffer.concat(chunks).toString('utf8');
+      assert.equal(csv,body.csv);
+      assert.equal(body.recordCount,1);
+      assert.equal(body.sha256,createHash('sha256').update(csv).digest('hex'));
+      assert.equal(file.suggestedFilename(),body.fileName);
+      assert.match(csv,/^"timestamp","user","role","module","action","target","oldValue","newValue","details"/);
+      assert(csv.includes(projectAudit.entity_id));
+      const {operationId} = references(response);
+      const receipt = (await pool.query("select * from audit_logs where action='Export Audit History' and entity_id=$1",[operationId])).rows[0];
+      assert.equal(receipt.user_id,producerId);
+      assert.equal(receipt.active_role,'Admin');
+      assert.equal(receipt.source,'Web');
+      assert.equal(receipt.organization_id,f.organizationId);
+      assert.equal(receipt.legal_entity_id,f.legalEntityId);
+      assert.deepEqual(receipt.new_value,{rowIds:[projectAudit.id],generatedAt:body.generatedAt,
+        recordCount:1,fileName:body.fileName,sha256:body.sha256,bytes:Buffer.byteLength(csv)});
+    };
+    await assertExport(sheet);
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).click();
+    await assertExport(producerPage.getByRole('button',{name:'Report',exact:true}));
+    await producerPage.locator('div.fixed.top-0.right-0').getByRole('button').first().click();
+
+    const postAudit = (data, legalEntityId=f.legalEntityId, identity=producer) => fetch(browserUrl+endpoint, {
+      method:'POST',headers:{Authorization:`Bearer ${identity.token}`, 'Content-Type':'application/json',
+        'X-Organization-Id':f.organizationId,'X-Legal-Entity-Id':legalEntityId},body:JSON.stringify(data),
+    });
+    for (const data of [{rowIds:[]},{rowIds:[projectAudit.id,projectAudit.id.toUpperCase()]},
+      {rowIds:[projectAudit.id],organizationId:'untrusted'}]) assert.equal((await postAudit(data)).status,400);
+    const stale = await postAudit({rowIds:[projectAudit.id,randomUUID()]});
+    assert.equal(stale.status,409);
+    assert.equal((await stale.text()).includes(projectAudit.entity_id),false);
+    assert.equal((await postAudit({rowIds:[projectAudit.id]},f.otherLegalEntityId,reviewer)).status,409);
+    assert.equal((await postAudit({rowIds:[projectAudit.id]},f.otherLegalEntityId)).status,403);
+
+    const safetyRowId = randomUUID();
+    await pool.query(`insert into audit_logs(id,user_id,user_name,user_role,active_role,source,module,action,details,
+      new_value,organization_id,legal_entity_id)
+      values($1,$2,'=synthetic literal','Admin','Admin','Web','Fixture','Inspect',
+      '/teams/actions/synthetic-placeholder',$3,$4,$5)`,[safetyRowId,producerId,
+      {provider_upn:'not-exported@example.test',status:'Linked'},f.organizationId,f.legalEntityId]);
+    const safetyExport = await postAudit({rowIds:[safetyRowId]});
+    assert.equal(safetyExport.status,200);
+    const safetyCsv = (await safetyExport.json()).csv;
+    assert(safetyCsv.includes('"\'=synthetic literal"'));
+    assert(safetyCsv.includes('[redacted action URL]'));
+    assert(!/synthetic-placeholder|not-exported@example\.test/.test(safetyCsv));
+
+    await pool.query("alter table audit_logs add constraint synthetic_refuse_audit_csv check(action<>'Export Audit History') not valid");
+    try {
+      const [failed] = await Promise.all([exportResponse(),sheet.click()]);
+      assert.equal(failed.status(),503);
+      assert.equal((await failed.text()).includes(projectAudit.entity_id),false);
+      await producerPage.getByRole('alert').filter({hasText:'The audit export could not be confirmed'}).waitFor();
+    } finally {
+      await pool.query('alter table audit_logs drop constraint synthetic_refuse_audit_csv');
+    }
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='reports.export'");
+    const deniedExport = await postAudit({rowIds:[projectAudit.id]});
+    assert.equal(deniedExport.status,403);
+    const currentIdentity = await fetch(browserUrl+'/api/auth/me',{headers:{Authorization:`Bearer ${producer.token}`}});
+    assert.equal(currentIdentity.status,200);
+    const {permissions} = await currentIdentity.json();
+    assert(permissions.includes('audit.view') && !permissions.includes('reports.export'));
+    await producerPage.evaluate(currentPermissions=>{
+      const session = JSON.parse(sessionStorage.getItem('workos_session'));
+      sessionStorage.setItem('workos_session',JSON.stringify({...session,permissions:currentPermissions}));
+    },permissions);
+    await producerPage.reload();
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
+    assert.equal(await sheet.isDisabled(),true);
+    assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,3);
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
-    assert.deepEqual(downloads, [], 'export is not part of this journey');
+    assert.equal(downloads.length,2,'only the successful authorized exports may download');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');
+    console.log('PASS both server-authorized Audit Trail CSV controls, scope and permission denial, formula neutralization, redaction and rollback.');
     console.log('PASS distinct named reviewer real Audit Trail saved producer/role/source/batch/project/trace provenance; dry-run versus success; other-legal exclusion, denied unassigned scope and zero inspection mutations.');
   } finally {
     try { await Promise.all(contexts.map(context => context.close())); } finally { await browser.close(); }

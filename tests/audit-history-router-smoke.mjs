@@ -34,6 +34,7 @@ const deploymentRows = [
 const poolQueries = [];
 let failQuery = false;
 const pool = {
+  async connect() { throw new Error('Read-only router fixture'); },
   async query(sql, params) {
     poolQueries.push({sql, params});
     if (failQuery) throw new Error('synthetic database detail');
@@ -116,6 +117,7 @@ const router = createAuditHistoryRouter({
   requireAuth,
   requireIdentity,
   requirePermission,
+  audit: async () => {},
   logError: () => {},
 });
 app.use('/api', router);
