@@ -57,6 +57,7 @@ export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: strin
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
+    unregisteredApprovedServicePeriods: {currency:string; count:number; amount:string}[] | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
@@ -187,6 +188,13 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
   const tmBilling = evidence.tmBilling == null ? null : object(evidence.tmBilling);
   const installments = evidence.outstandingInstallments == null ? null : object(evidence.outstandingInstallments);
+  const servicePeriods = evidence.unregisteredApprovedServicePeriods == null ? null
+    : rows(evidence.unregisteredApprovedServicePeriods, value => {
+      const row = object(value), amount = text(row.amount);
+      if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(amount) || !/[1-9]/.test(amount)) throw invalid();
+      return {currency:currency(row.currency), count:integer(row.count,1,Number.MAX_SAFE_INTEGER), amount};
+    });
+  if (servicePeriods && new Set(servicePeriods.map(row => row.currency)).size !== servicePeriods.length) throw invalid();
   const beforeRegistration = tmBilling?.beforeRegistration == null ? null : object(tmBilling.beforeRegistration);
   const unconfirmedContractItems = chargeCounts && Object.fromEntries(Object.keys(closureChargeLabels)
     .filter(source => Object.hasOwn(chargeCounts, source))
@@ -196,7 +204,8 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       contractVersionId:text(installments.contractVersionId), currency:currency(installments.currency),
       dueCount:integer(installments.dueCount,0,120), dueAmount:decimal(installments.dueAmount),
       futureCount:integer(installments.futureCount,0,120), futureAmount:decimal(installments.futureAmount),
-    } : null, openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
+    } : null, unregisteredApprovedServicePeriods:servicePeriods,
+      openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
       pendingAssignmentApprovals: visibleCount(evidence.pendingAssignmentApprovals ?? null), pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),

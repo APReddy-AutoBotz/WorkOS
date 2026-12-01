@@ -1,5 +1,7 @@
 # Enterprise delivery and integration roadmap
 
+Contract closure inspection shows authorized finance reviewers the count and amount of approved managed-service fixed-period reviews awaiting billing registration, grouped by their retained currency. An issued review leaves this list and follows the existing billing-confirmation evidence. Rejected reviews are excluded. [Charge review and eligibility](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#fixed-period-charge-eligibility)
+
 For WOS-RPT-005 and WOS-INT-004, Data Quality and Integration Health use the current Teams link status. The correction is read-only. Reverting the application restores the previous report calculation without changing employee profiles, links or earlier export receipts.
 
 The merged worklog adapter handles CSV intake. Operators can suspend new imports, retrieve prior receipts and inspect batch health within their authorized scope. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Merged PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)

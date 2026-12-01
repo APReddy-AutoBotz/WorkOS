@@ -46,6 +46,8 @@ Negative:
 - A contract/project with open work or approved-unbilled value cannot be silently closed/deleted.
 - Editing future terms does not change historical approved work/commercial snapshots.
 
+Contract closure inspection includes approved managed-service fixed-period reviews without a retained billing registration. It totals their recorded amounts separately by currency. The reviewer needs current access to the contract and service-period registration in the selected legal entity. Registration may select any eligible engagement on the contract. The recorded approval and these totals are inspection evidence for the contract.
+
 ## Migration and rollback
 
 Existing clients/projects migrate to neutral default engagements with preserved IDs/mappings where practical. The migration reconciles counts and dates. Rollback retains compatibility views until migrated records are proven; destructive removal waits for a later release.

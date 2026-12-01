@@ -329,6 +329,14 @@ export const CommercialLifecycleWorkspace = () => {
               <dd>{inspection.readiness.evidence.outstandingInstallments.futureCount} {inspection.readiness.evidence.outstandingInstallments.futureCount === 1 ? 'installment' : 'installments'} · {inspection.readiness.evidence.outstandingInstallments.currency} {inspection.readiness.evidence.outstandingInstallments.futureAmount}</dd>
             </dl> : <p>Verified schedule unavailable for this contract or access level.</p>}
           </section>}
+          {inspection.type === 'Contract' && inspection.readiness.evidence.unregisteredApprovedServicePeriods !== null &&
+            <section aria-label="Approved fixed-period reviews awaiting billing registration">
+              <h4 className="font-semibold">Approved fixed-period reviews awaiting billing registration</h4>
+              {inspection.readiness.evidence.unregisteredApprovedServicePeriods.length === 0 ? <p>No approved reviews awaiting registration.</p>
+                : <dl>{inspection.readiness.evidence.unregisteredApprovedServicePeriods.map(row => <div key={row.currency}>
+                  <dt>{row.currency}</dt><dd>{row.count} {row.count === 1 ? 'review' : 'reviews'} · {row.currency} {row.amount}</dd>
+                </div>)}</dl>}
+            </section>}
           <section className="overflow-x-auto" aria-label="Released purchase order balances for the contract">
             <h4 className="font-semibold">Released purchase order balances for the contract</h4>
             {inspection.readiness.evidence.purchaseOrderBalances === null ? <p>Balance review access required or unavailable.</p>

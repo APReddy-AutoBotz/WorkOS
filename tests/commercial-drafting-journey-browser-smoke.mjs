@@ -41,7 +41,7 @@ const verifyCommercialDrafting = async reversalScenario => {
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values('syn-installment-reviewer','SYN-INSTALLMENT','Synthetic installment reviewer','installment@example.test','Manager','Delivery','US','director-commercial','Active',$1,$2)`,[scope.organizationId,scope.legalEntityId]);
   const beforeLegacy = await legacyState(pool);
-  const fixtureServer = await startFixtureServer({root, fixtures: ['commercial-drafting','commercial-approval-inbox'], apiUrl});
+  const fixtureServer = await startFixtureServer({root, fixtures: ['commercial-drafting','commercial-approval-inbox','commercial-lifecycle'], apiUrl});
   let browser;
   try {
     const baseUrl = fixtureServer.url;
@@ -1375,8 +1375,21 @@ const verifyCommercialDrafting = async reversalScenario => {
       const periodBillPath='/engagements/'+serviceEng.body.id+'/service-period-reviews/'+periodReview.id+'/billing';
       const issueBody={reviewId:periodReview.id,reason:'Issue the approved January fixed charge'};
       const issuePeriod=(body,who=finance)=>apiRequest(periodBillPath,body?{method:'POST',identity:who,body}:{identity:who});
+      const closurePath='/lifecycle/Contract/'+saved.result.id+'/readiness';
+      const pendingPeriodReviews=async()=>{
+        const response=await apiRequest(closurePath,{identity:finance});
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        assert.equal(response.body.available,false);
+        return response.body.evidence.unregisteredApprovedServicePeriods;
+      };
+      assert.equal(await pendingPeriodReviews(),null,'commercial view alone cannot read the approved review balances');
       assert.equal((await issuePeriod()).status,403);
       await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('HR',$1,true) on conflict(role_name,permission_key) do update set enabled=true",[periodIssueGrant]);
+      assert.deepEqual(await pendingPeriodReviews(),[{currency:'GBP',count:1,amount:'100.025'}]);
+      assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
+      const engagementClosure=await apiRequest('/lifecycle/Engagement/'+serviceEng.body.id+'/readiness',{identity:finance});
+      assert.equal(engagementClosure.status,200);
+      assert.equal(engagementClosure.body.evidence.unregisteredApprovedServicePeriods,undefined);
       assert.equal((await issuePeriod()).body.charge.amount,'100.025');
       assert.equal((await issuePeriod({...issueBody,amount:'100.03'})).status,400);
       assert.equal((await issuePeriod({...issueBody,reviewId:crypto.randomUUID()})).status,409);
@@ -1398,6 +1411,12 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await issuePeriod()).body.receipt,null);
       await pool.query('drop trigger reject_period_billing on audit_logs');
       const billBrowser=await createContext(finance,['commercial.contracts.view',periodIssueGrant]);
+      const showPeriodClosure=async()=>{
+        await billBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+        await billBrowser.page.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE',exact:true}).click();
+        return billBrowser.page.getByRole('region',{name:'Approved fixed-period reviews awaiting billing registration'});
+      };
+      await (await showPeriodClosure()).getByText('1 review · GBP 100.025',{exact:true}).waitFor();
       await billBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await billBrowser.page.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       const approvedDesk=billBrowser.page.getByRole('group',{name:'Fixed-period charge review'});
@@ -1410,6 +1429,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billDesk.getByRole('button',{name:'Register approved-period charge'}).click();
       await billDesk.getByText(/Approved unbilled · GBP 100.025/).waitFor();
       const issuedPeriod=(await issuePeriod()).body.receipt;
+      assert.deepEqual(await pendingPeriodReviews(),[],'registration removes the review from the contract queue');
+      await (await showPeriodClosure()).getByText('No approved reviews awaiting registration.',{exact:true}).waitFor();
       assert.equal((await issuePeriod(issueBody)).body.receipt.itemId,issuedPeriod.itemId);
       assert.equal((await issuePeriod({...issueBody,reason:'Changed decision'})).status,409);
       assert.equal((await pool.query("select count(*)::int n from commercial_service_period_valuations where review_id=$1",[periodReview.id])).rows[0].n,0);
@@ -1555,6 +1576,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal(declined.body.review.decision,'Rejected');
       await pool.query("update role_permissions set enabled=true where role_name='HR' and permission_key=$1",[periodIssueGrant]);
       assert.equal((await apiRequest(periodBillPath.replace(periodReview.id,declined.body.review.id),{identity:finance})).status,404);
+      assert.deepEqual(await pendingPeriodReviews(),[],'rejected reviews do not contribute to the outstanding count or value');
       await pool.query("update role_permissions set enabled=false where role_name='HR' and permission_key=$1",[periodIssueGrant]);
       assert.equal((await apiRequest(pvPath.replace(periodReview.id,declined.body.review.id),{identity:finance})).status,404);
       assert.equal((await decideOther(periods[1],finance,'Approved')).status,409);
