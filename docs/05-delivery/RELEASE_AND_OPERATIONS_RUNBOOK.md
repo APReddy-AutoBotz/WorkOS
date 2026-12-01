@@ -1037,3 +1037,7 @@ A permission or stage refusal leaves that item unchanged. Reload and inspect the
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
+
+### Personal timesheet actions
+
+Open **Personal Actions** on the employee hub to resume the current Friday draft or correct a rejected saved Friday week. Select **Older timesheet corrections** to find earlier work. An unavailable list invites an explicit reload in the current scope. Earlier non-Friday records remain in work history. Work capture continues to enforce the current period and submission policy. Reverting the application restores the prior hub links and preserves all work and decisions. This change requires zero migrations.

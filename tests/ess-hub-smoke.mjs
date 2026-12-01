@@ -137,7 +137,9 @@ assert.match(employeeDetail, /isSelfServiceView \? '\/ess' : '\/employees'/, 'em
 assert.match(traceability, /module: `ESS \/ My \$\{productConfig\.productName\} Hub`[\s\S]*engineeringStatus: 'Prod Core RC'[\s\S]*\/my-workspace remains a compatibility route only/, 'BRD traceability should use the configured product label while preserving ESS lifecycle evidence');
 assert.match(essPage, /leaveFeatureEnabled\(\)[\s\S]*EmployeeLeavePanel/, 'leave-specific ESS section should remain release-gated');
 assert.match(essPage, /Primary CD[\s\S]*Mapped CDs[\s\S]*Employment[\s\S]*Leave Policy/, 'ESS profile should expose manager, Country Director, employment, capacity, and leave-policy relationships');
-assert.match(essPage, /type EssActionItem[\s\S]*href: '\/timesheets'[\s\S]*href: '\/leave\/my'[\s\S]*href: notificationsFeatureEnabled\(\) \? '\/notifications'/, 'ESS personal actions should be structured follow-ups with target routes');
+assert.match(essPage, /type EssActionItem[\s\S]*href: '\/leave\/my'[\s\S]*href: notificationsFeatureEnabled\(\) \? '\/notifications'/, 'ESS retains structured leave and notification follow-ups');
+assert.match(essPage, /function useOwnWorkActions|useOwnWorkActions\(\)/, 'ESS gets timesheet actions from the scoped read');
+assert.match(essPage, /savedWorkWeekPath\(correction\.weekEnding\)/, 'correction links open their saved week');
 assert.match(essPage, /actionStyles[\s\S]*actionItems\.slice\(0, 6\)\.map[\s\S]*to=\{action\.href\}/, 'ESS personal actions should render as actionable severity-coded links');
 assert.match(essPage, /getLatestApprovedActualUtilization[\s\S]*currentAllocations\.reduce/, 'ESS should compose actual utilization and planned allocation load from shared logic');
 assert.match(requirements, /ESS \/ My WorkOS Hub[\s\S]*allocation-derived work[\s\S]*approved-timesheet actual utilization/, 'BRD source of truth should describe unified ESS relationships');

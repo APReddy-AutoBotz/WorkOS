@@ -1,5 +1,6 @@
 import type {TimesheetEntry} from '../types';
 import {canonicalHours,compareHours} from '../../shared/work-hours.mjs';
+import {currentFridayWorkWeek} from '../../shared/own-work-actions.mjs';
 
 export const captureCalendarDate = (date: Date): string =>
   `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
@@ -42,9 +43,9 @@ export const hydrateWorkCaptureGrid = (entries: TimesheetEntry[], startsOn: stri
 };
 
 export const captureHeaderMonday=(date:string)=>{
-  const next=new Date(`${date}T00:00:00Z`);
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(next.getTime())||next.toISOString().slice(0,10)!==date)throw new Error('Invalid capture date.');
-  const day=next.getUTCDay();next.setUTCDate(next.getUTCDate()+(day===6?2:day===0?1:1-day));return next.toISOString().slice(0,10);
+  const monday = new Date(`${currentFridayWorkWeek(date)}T00:00:00Z`);
+  monday.setUTCDate(monday.getUTCDate() - 4);
+  return monday.toISOString().slice(0,10);
 };
 export const captureUtcDate=(date:Date)=>date.toISOString().slice(0,10);
 export const captureCellText=(row:any,index:number,drafts:Record<string,string>)=>
