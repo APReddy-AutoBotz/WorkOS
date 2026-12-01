@@ -1,8 +1,10 @@
 # WorkOS Release and Operations Runbook
 
-## Checking approved managed-service reviews awaiting billing registration
+## Checking managed-service evidence awaiting billing registration
 
 Open the managed-service contract's closure inspection with commercial view and service-period registration access. Check the count and retained amount for each currency. After issuing a review through the governed billing workflow, reopen closure inspection and follow the charge in the billing-confirmation counts. Separate eligibility and terminal-closure decisions continue to use their own controls. Application rollback restores the prior closure view without a database migration.
+
+For accepted unit receipts, open closure inspection for the contract or a single engagement with commercial view and service-unit registration access. Compare the currency total with the registration preview. The receipt count reflects charge records. Inspect the original receipts for delivered quantities.
 
 ### Rejecting a request
 

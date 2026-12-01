@@ -1767,12 +1767,30 @@ const verifyCommercialDrafting = async reversalScenario => {
       const billPath=id=>capturePath+'/'+id+'/billing';
       const serviceBill=(id,reviewId,opts={})=>apiRequest(billPath(id),{method:'POST',identity:finance,body:{reviewId,reason:'Register verified support shift'},...opts});
       const issueKey='commercial.service_units.issue';
+      const pendingUnitCharges=async(type='Contract',id=saved.result.id)=>{
+        const response=await apiRequest('/lifecycle/'+type+'/'+id+'/readiness',{identity:finance});
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        assert.equal(response.body.available,false);
+        return response.body.evidence.unregisteredServiceUnitCharges;
+      };
+      assert.equal(await pendingUnitCharges(),null);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id)).status,403);
       await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('HR',$1,true) on conflict(role_name,permission_key) do update set enabled=true",[issueKey]);
+      const openUnitCharge=[{currency:'GBP',count:1,amount:'150'}];
+      assert.deepEqual(await pendingUnitCharges(),openUnitCharge);
+      assert.deepEqual(await pendingUnitCharges('Engagement',serviceEng.body.id),openUnitCharge);
+      assert.deepEqual(await pendingUnitCharges('Engagement',sibling.body.id),[]);
+      assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{body:{reviewId:accepted.body.id,amount:'9000',reason:'Invalid forged amount'}})).status,400);
       const billOperator=await createContext(finance,['commercial.contracts.view',issueKey]);
       const billPage=billOperator.page;
+      const showUnitClosure=async()=>{
+        await billPage.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+        await billPage.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE',exact:true}).click();
+        return billPage.getByRole('region',{name:'Accepted managed-service receipts awaiting billing registration'});
+      };
+      await (await showUnitClosure()).getByText('1 receipt · GBP 150',{exact:true}).waitFor();
       await billPage.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await billPage.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       await billPage.getByLabel('Service engagement').selectOption(serviceEng.body.id);
@@ -1781,6 +1799,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billPage.getByLabel('Billing decision reason').fill('Register verified support shift');
       await billPage.getByRole('button',{name:'Register accepted-unit charge',exact:true}).click();
       await billPage.getByText(/Approved unbilled · GBP 150.0000/).waitFor();
+      assert.deepEqual(await pendingUnitCharges(),[]);
+      await (await showUnitClosure()).getByText('No accepted receipts with current charge evidence awaiting registration.',{exact:true}).waitFor();
       await billOperator.context.close();
       const billReceipt=await serviceBill(replay.body.id,accepted.body.id);
       assert.equal(billReceipt.status,201,JSON.stringify(billReceipt.body));
@@ -1899,6 +1919,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       const concurrent=await Promise.all([reviewUnits(second.body.id,'Rejected'),reviewUnits(second.body.id,'Rejected')]);
       assert(concurrent.every(r=>r.status===201));assert.equal(concurrent[0].body.id,concurrent[1].body.id);
       assert.equal((await reviewUnits(second.body.id,'Accepted')).status,409);
+      assert.deepEqual(await pendingUnitCharges(),[],'unpriced and rejected receipts do not contribute to pending billing');
       assert.equal((await serviceBill(second.body.id,concurrent[0].body.id)).status,409);
       assert.equal((await valuePost(capturePath+'/'+second.body.id+'/valuation',{...valuateBody,reviewId:concurrent[0].body.id})).status,409);
       const lockReceipt=await capture({...serviceInput,sourceReference:'SYN-LOCKED-VALUE'});

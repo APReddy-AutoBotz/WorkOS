@@ -577,7 +577,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const [type,id] of [['Project',readinessProject.id],['Engagement',engagement.id],['Contract',contract.id]]){
       const readiness=await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader});assert.equal(readiness.status,200,JSON.stringify(readiness.body));
       assert.equal(readiness.body.entityType,type);assert.equal(readiness.body.entityId,id);assert.equal(readiness.body.available,false);assert.equal(readiness.body.checkedOn,today);
-      assert.deepEqual(readiness.body.evidence,{...expectedEvidence,...(type==='Contract'?{outstandingInstallments:null,unregisteredApprovedServicePeriods:null}:{}),ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
+      assert.deepEqual(readiness.body.evidence,{...expectedEvidence,...(type==='Contract'?{outstandingInstallments:null,unregisteredApprovedServicePeriods:null,unregisteredServiceUnitCharges:null}:{}),ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
       assert.ok(readiness.body.unavailableEvidence.length>=3,'missing commercial closure domains are never treated as zero');
       assertError(await request(`/lifecycle/${type}/${id}/readiness?asOf=${today}`),400,'COMMERCIAL_INVALID_REQUEST');
     }
@@ -591,16 +591,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:null,draftPurchaseOrders:0,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true});
     assert.equal(zeroReadiness.body.available,false,'zero existing dependencies cannot manufacture unavailable closure authority');
     const managed=models.find(row=>row.model==='managed_service');
-    const managedCounts=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence.unconfirmedContractItems;
+    const managedClosure=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence;
     const noManagedAccess={MANAGED_SERVICE_UNIT:null,MANAGED_SERVICE_PERIOD:null};
-    assert.deepEqual(await managedCounts('Project',managed.project.id),noManagedAccess);
+    assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedContractItems,noManagedAccess);
     const reportGrants=['employees.view','notifications.view','commercial.invoice_drafts.view','commercial.tm_billing.view','commercial.invoice_export.view','commercial.service_units.issue'];
     await pool.query('insert into user_permission_grants(user_id, permission_key) select $1,unnest($2::text[]) on conflict do nothing',[identities.reader.id,reportGrants]);
     for(const [type,id] of [['Project',managed.project.id],['Engagement',managed.engagement.id],['Contract',managed.contract.id]]) {
-      assert.deepEqual(await managedCounts(type,id),{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
+      const evidence=await managedClosure(type,id);
+      assert.deepEqual(evidence.unconfirmedContractItems,{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
+      assert.deepEqual(evidence.unregisteredServiceUnitCharges,type==='Project'?undefined:[]);
     }
     await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[identities.reader.id,reportGrants]);
-    assert.deepEqual(await managedCounts('Project',managed.project.id),noManagedAccess);
+    assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedContractItems,noManagedAccess);
+    assert.equal((await managedClosure('Engagement',managed.engagement.id)).unregisteredServiceUnitCharges,null);
     for (const permission of ['commercial.contracts.manage','commercial.purchase_orders.release']) {
       await pool.query('insert into user_permission_grants(user_id, permission_key) values($1,$2) on conflict do nothing',[identities.reader.id,permission]);
     }
