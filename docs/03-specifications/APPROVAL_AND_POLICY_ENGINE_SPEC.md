@@ -112,7 +112,7 @@ Positive:
 Negative:
 
 - Stale/non-current stage, out-of-scope record, expired delegation, self-approval prohibition and financially locked change are denied.
-- Bulk selection cannot use one authorized record to authorize others.
+- Bulk selection cannot use one authorized record to authorize others. In a reviewed invoice queue, reevaluate each source grant at decision time. If access to a queued source was revoked after inspection, deny that row without changing its approval, reservation, notifications or decision audit. Other queued decisions can proceed when they independently pass their checks.
 - Changing a policy does not rewrite prior approval history.
 - Retrying the same transition cannot emit duplicate approval events or accepted deliveries.
 - A pending commercial or invoice-batch approval cannot also emit its domain-specific action-required event for the same operation.
