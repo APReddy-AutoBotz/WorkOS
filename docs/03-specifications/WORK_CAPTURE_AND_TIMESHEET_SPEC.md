@@ -2,6 +2,8 @@
 
 Employee self-service links editable saved Friday weeks to work capture. The editor resolves the selected week against the current worker’s scoped timesheets. An unavailable saved week cannot initialize a new draft through that action.
 
+Personal Actions uses the server's Saturday-through-Friday UTC work week. An unsaved current week opens regular work capture. A saved current draft or rejected Friday week links to that exact saved week. Older corrections are paged in descending week order and can show the retained reason to the linked worker. The editor rechecks permission, source state and period rules before accepting a write.
+
 **Governing requirements:** WOS-CORE-003 through WOS-CORE-005; WOS-IAM-003, WOS-IAM-005, WOS-IAM-010; WOS-TIM-001 through WOS-TIM-012; WOS-WKF-005, WOS-WKF-007.
 
 ## Outcome
