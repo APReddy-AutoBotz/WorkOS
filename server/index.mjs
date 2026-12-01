@@ -1710,21 +1710,23 @@ app.post('/api/auth/change-password', requireDatabase, requireIdentity, async (r
       return;
     }
     const passwordHash = await scryptHash(parsed.data.newPassword);
-    await client.query(
-      'update users set password_hash = $1, must_change_password = false, updated_at = now() where id = $2',
+    const changed = (await client.query(
+      'update users set password_hash = $1, must_change_password = false, updated_at = now() where id = $2 returning must_change_password',
       [passwordHash, user.id]
-    );
+    )).rows[0];
     await audit(client, req, {
       module: 'Auth',
       action: 'Change Password',
       entityType: 'User',
       entityId: user.id,
+      oldValue: { mustChangePassword: user.must_change_password },
+      newValue: { mustChangePassword: changed.must_change_password },
       details: `Changed password for ${user.username}`,
       // Password changes affect the account across organization scopes.
       organizationScope: null,
     });
     await client.query('commit');
-    res.json({ status: 'ok', mustChangePassword: false });
+    res.json({ status: 'ok', mustChangePassword: changed.must_change_password });
   } catch (error) {
     await client.query('rollback');
     console.error(error);
@@ -1771,20 +1773,22 @@ app.post('/api/users/:id/password-reset', requireDatabase, requireAuth, requireP
       return;
     }
     const passwordHash = await scryptHash(temporaryPassword);
-    const mustChangePassword = parsed.data.mustChangePassword ?? true;
-    await client.query(
+    const reset = (await client.query(
       `update users u set password_hash = $1, must_change_password = $2, updated_at = now()
        from employees e
        where u.id = $3 and e.id = u.employee_record_id
-         and e.organization_id = $4 and e.legal_entity_id = $5`,
-      [passwordHash, mustChangePassword, user.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
-    );
+         and e.organization_id = $4 and e.legal_entity_id = $5
+       returning u.must_change_password`,
+      [passwordHash, parsed.data.mustChangePassword ?? true, user.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
+    )).rows[0];
+    const mustChangePassword = reset.must_change_password;
     await audit(client, req, {
       module: 'Admin',
       action: 'Reset Password',
       entityType: 'User',
       entityId: user.id,
       details: `Reset password for ${user.username}`,
+      oldValue: { mustChangePassword: user.must_change_password },
       newValue: { mustChangePassword },
     });
     await client.query('commit');

@@ -10,7 +10,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
   await migrateCommercialDatabase(pool);
   const identities = await seedCommercialIdentities(pool);
   const password = randomBytes(24).toString('base64url') + '-Synthetic!92', salt = randomBytes(16).toString('hex');
-  await pool.query('update users set password_hash=$1,must_change_password=false where id=$2',
+  await pool.query('update users set password_hash=$1,must_change_password=true where id=$2',
     [`scrypt$${salt}$${scryptSync(password,salt,64).toString('hex')}`, identities.manager.id]);
   await withCommercialApi({databaseUrl,identities}, async ({baseUrl:apiUrl,request}) => {
     const fixtureServer = await startFixtureServer({root, application: true, apiUrl, modules: {authService: 'src/services/authService.ts'}});
@@ -28,16 +28,30 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         await warmPage.getByRole('button',{name:'Open Workspace',exact:true}).waitFor({timeout:60000});
       } finally { await warmPage.close(); }
       console.log('Compiled login page ready; interaction deadlines unchanged.');
-      const login = async () => {
+      const login = async passwordToUse => {
         await page.goto(`${origin}/login`);
         await page.getByLabel('Username',{exact:true}).fill(identities.manager.username);
-        await page.getByLabel('Password',{exact:true}).fill(password);
+        await page.getByLabel('Password',{exact:true}).fill(passwordToUse);
         await page.getByRole('button',{name:'Open Workspace',exact:true}).click();
         await page.getByTitle('Logout',{exact:true}).first().waitFor();
         return page.evaluate(() => sessionStorage.getItem('workos_api_token'));
       };
-      const first = await login();
+      const first = await login(password);
       assert.ok(first);
+      const nextPassword = randomBytes(24).toString('base64url') + '-Synthetic!93';
+      const passwordHeading = page.getByRole('heading',{name:'Change Password',exact:true});
+      await passwordHeading.waitFor();
+      await page.getByLabel('Current Password',{exact:true}).fill(password);
+      await page.getByLabel('New Password',{exact:true}).fill(nextPassword);
+      await page.getByLabel('Confirm New Password',{exact:true}).fill(nextPassword);
+      const changeResponse = page.waitForResponse(response => response.url() === `${origin}/api/auth/change-password`
+        && response.request().method() === 'POST');
+      await page.getByRole('button',{name:'Update Password',exact:true}).click();
+      assert.deepEqual(await (await changeResponse).json(),{status:'ok',mustChangePassword:false});
+      await passwordHeading.waitFor({state:'hidden'});
+      const {rows:changes}=await pool.query(`select old_value,new_value from audit_logs
+        where user_id=$1 and entity_id=$1 and action='Change Password'`,[identities.manager.id]);
+      assert.deepEqual(changes,[{old_value:{mustChangePassword:true},new_value:{mustChangePassword:false}}]);
       let releaseLogout, observeLogout;
       const logoutHeld = new Promise(resolve => {releaseLogout = resolve;});
       const logoutObserved = new Promise(resolve => {observeLogout = resolve;});
@@ -66,7 +80,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Logout'")).rows[0].n,1);
       await page.unroute('**/api/auth/logout');
 
-      const second = await login();
+      const second = await login(nextPassword);
       let releaseRefresh, observedRefresh;
       const heldRefresh = new Promise(resolve => {releaseRefresh = resolve;});
       const refreshObserved = new Promise(resolve => {observedRefresh = resolve;});
@@ -88,7 +102,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       assert.deepEqual(await page.evaluate(() => ['workos_api_token','workos_organization_scope','workos_session'].map(k=>sessionStorage.getItem(k))),[null,null,null]);
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${second}`}})).status,200,
         'failed delivery must not be misrepresented as server revocation');
-      console.log('Actual login/sidebar logout browser journey passed: persisted server revocation, cleared device credentials/scope, late refresh rejection, failed-delivery warning and honest server status.');
+      console.log('Actual login, password change and sidebar logout browser journey passed: audited password requirement change, sign-in with the new credential, persisted revocation, late refresh rejection and unconfirmed logout warning.');
     } finally {await browser?.close();await fixtureServer.close();}
   });
 });

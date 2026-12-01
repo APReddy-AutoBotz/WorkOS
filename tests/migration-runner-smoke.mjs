@@ -4256,38 +4256,59 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       && row.action === expected.action)),
     'the designated deployment reader must expose all leave-type, leave-policy and holiday-calendar create/update outcomes');
 
-    const scopeFreeWrongPassword = await fetch(`${baseUrl}/api/auth/change-password`, {
+    const changeScopeFreePassword = currentPassword => fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
       headers: {Authorization: `Bearer ${scopeFreeAuditorToken}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify({currentPassword: randomBytes(32).toString('base64url'), newPassword: updatedScopeFreeAuditorPassword}),
+      body: JSON.stringify({currentPassword, newPassword: updatedScopeFreeAuditorPassword}),
       signal: AbortSignal.timeout(5000),
     });
+    const scopeFreeWrongPassword = await changeScopeFreePassword(randomBytes(32).toString('base64url'));
     assert.equal(scopeFreeWrongPassword.status, 401,
       'scope-free auditors must reach current-password verification without bypassing it');
-    const unchangedScopeFreePassword = await pool.query(`select must_change_password from users where id=$1`, [scopeFreeAuditorId]);
-    assert.equal(unchangedScopeFreePassword.rows[0].must_change_password, true,
+    const credential = async () => (await pool.query('select password_hash,must_change_password from users where id=$1',
+      [scopeFreeAuditorId])).rows[0];
+    const previousCredential = await credential();
+    assert.equal(previousCredential.must_change_password, true,
       'an incorrect current password must not clear mandatory password change');
 
-    const scopeFreePasswordChange = await fetch(`${baseUrl}/api/auth/change-password`, {
-      method: 'POST',
-      headers: {Authorization: `Bearer ${scopeFreeAuditorToken}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify({currentPassword: scopeFreeAuditorPassword, newPassword: updatedScopeFreeAuditorPassword}),
-      signal: AbortSignal.timeout(5000),
-    });
+    const rejectedChange = (await pool.query(`select count(*)::int as count from audit_logs
+      where action='Change Password' and entity_id=$1`, [scopeFreeAuditorId])).rows[0];
+    assert.equal(rejectedChange.count, 0, 'an incorrect current password must not create a successful change audit');
+
+    await pool.query(`create function reject_test_password_change_audit() returns trigger language plpgsql as $$
+      begin if new.action='Change Password' then raise exception 'Synthetic password audit unavailable'; end if; return new; end $$;
+      create trigger reject_test_password_change_audit before insert on audit_logs
+      for each row execute function reject_test_password_change_audit()`);
+    try {
+      assert.equal((await changeScopeFreePassword(scopeFreeAuditorPassword)).status, 500);
+      const retainedCredential = await credential();
+      assert.ok(retainedCredential.password_hash === previousCredential.password_hash,
+        'audit persistence failure must roll back the stored credential');
+      assert.equal(retainedCredential.must_change_password, true);
+    } finally {
+      await pool.query('drop trigger reject_test_password_change_audit on audit_logs; drop function reject_test_password_change_audit()');
+    }
+    const scopeFreePasswordChange = await changeScopeFreePassword(scopeFreeAuditorPassword);
     assert.equal(scopeFreePasswordChange.status, 200,
       'a designated auditor without organization scope must complete a mandatory account password change');
     assert.deepEqual(await scopeFreePasswordChange.json(), {status: 'ok', mustChangePassword: false});
-    const changedScopeFreePassword = await pool.query(`select password_hash,must_change_password from users where id=$1`, [scopeFreeAuditorId]);
-    const [updatedPasswordScheme,updatedPasswordSalt,updatedPasswordHash] = changedScopeFreePassword.rows[0].password_hash.split('$');
+    const changedScopeFreePassword = await credential();
+    const [updatedPasswordScheme,updatedPasswordSalt,updatedPasswordHash] = changedScopeFreePassword.password_hash.split('$');
     assert.equal(updatedPasswordScheme, 'scrypt', 'scope-free password change must retain the existing password hash scheme');
-    assert.equal(changedScopeFreePassword.rows[0].must_change_password, false,
+    assert.equal(changedScopeFreePassword.must_change_password, false,
       'a successful password change must clear the mandatory-change flag');
     assert.equal(scryptSync(updatedScopeFreeAuditorPassword, updatedPasswordSalt, 64).toString('hex'), updatedPasswordHash,
       'scope-free password change must store a hash of the submitted new password');
-    const passwordChangeAudit = await pool.query(`select organization_id,legal_entity_id from audit_logs
+    const passwordChangeAudit = await pool.query(`select organization_id,legal_entity_id,active_role,source,old_value,new_value from audit_logs
       where user_id=$1 and action='Change Password' and entity_id=$1`, [scopeFreeAuditorId]);
-    assert.deepEqual(passwordChangeAudit.rows, [{organization_id: null, legal_entity_id: null}],
-      'account-wide password changes must be recorded without assigning them to one legal entity');
+    assert.deepEqual(passwordChangeAudit.rows, [{
+      organization_id: null,
+      legal_entity_id: null,
+      active_role: 'Employee',
+      source: 'Web',
+      old_value: {mustChangePassword: true},
+      new_value: {mustChangePassword: false},
+    }], 'account-wide audit records must retain only the nonsecret transition and server account context');
     const scopeFreeAuditorGlobalRead = await fetch(`${baseUrl}/api/deployment-audit-logs`, {
       headers: {Authorization: `Bearer ${scopeFreeAuditorToken}`},
       signal: AbortSignal.timeout(5000),
@@ -4295,8 +4316,10 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(scopeFreeAuditorGlobalRead.status, 200,
       'a designated scope-free auditor must retain access to the deployment audit reader after changing password');
     const scopeFreeAuditorRows = await scopeFreeAuditorGlobalRead.json();
-    assert(scopeFreeAuditorRows.some(row => row.entity_type === 'User' && row.entity_id === scopeFreeAuditorId
-      && row.action === 'Change Password'), 'the designated deployment reader must find the scope-free password audit event');
+    const visibleChange = scopeFreeAuditorRows.find(row => row.entity_type === 'User' && row.entity_id === scopeFreeAuditorId
+      && row.action === 'Change Password');
+    assert.deepEqual(visibleChange?.old_value, {mustChangePassword: true});
+    assert.deepEqual(visibleChange?.new_value, {mustChangePassword: false});
 
     const ordinaryUserRevoke = await fetch(`${baseUrl}/api/permissions/user-grants/${ordinaryUserGrant.id}`, {
       method: 'DELETE',
