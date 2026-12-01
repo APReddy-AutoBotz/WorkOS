@@ -89,6 +89,8 @@ The control rejects:
 
 An identical retry with the same idempotency key and canonical request returns the existing line/membership result. Reusing that key with changed input, using a different key while occupancy exists or racing a concurrent request returns a stable conflict.
 
+A correction draft selected from multiple whole credit items acquires their occupancies in one transaction. If one item is occupied, refuse the request without persisting a new batch, line, occupancy or successful reservation audit for any selected item.
+
 Historical line/membership records are immutable and remain available for audit and reconciliation. They do not replace the current-occupancy control.
 
 ### Canonical batch states and occupancy

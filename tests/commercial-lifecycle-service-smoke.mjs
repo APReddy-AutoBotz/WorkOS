@@ -30,7 +30,7 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
   choices: {legacyProjects: [{id: 'legacy-a', code: 'SYN-LEGACY', name: 'Synthetic Proposed project', clientId: 'client-a', managerId: 'owner-a', startsOn: '2020-01-01', endsOn: '2099-12-31', billable: true, neutralMapped: true}], owners: [{id: 'owner-a', name: 'Synthetic owner'}]},
   limits: {pageSize: 200, truncated: Object.fromEntries(['contracts','engagements','projects','legacyProjects','owners'].map(key => [key, false]))}, closure};
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
-const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
+const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
@@ -161,6 +161,24 @@ const normalizeSchedule=value=>normalizeReadiness({...readiness,entityType:'Cont
 assert.deepEqual(normalizeSchedule(scheduled),scheduled);
 assert.equal(normalizeSchedule(undefined),null);
 for(const bad of [{dueCount:-1},{futureCount:121},{dueAmount:1},{currency:'gbp'}]) assert.throws(()=>normalizeSchedule({...scheduled,...bad}),invalid);
+const normalizePeriodReviews=value=>normalizeReadiness({...readiness,entityType:'Contract',
+  evidence:{...readiness.evidence,unregisteredApprovedServicePeriods:value}}).evidence.unregisteredApprovedServicePeriods;
+const periods=[{currency:'EUR',count:2,amount:'100000000000000.0001'},{currency:'GBP',count:1,amount:'100.025'}];
+assert.deepEqual(normalizePeriodReviews(periods),periods);
+assert.deepEqual(normalizePeriodReviews([]),[]);
+assert.equal(normalizePeriodReviews(undefined),null);
+assert.deepEqual(normalizeReadiness({...readiness,entityType:'Engagement',
+  evidence:{...readiness.evidence,unregisteredServiceUnitCharges:periods}}).evidence.unregisteredServiceUnitCharges,periods);
+assert.deepEqual(normalizeReadiness({...readiness,entityType:'Contract',
+  evidence:{...readiness.evidence,unregisteredApprovedRetainerPeriods:periods}}).evidence.unregisteredApprovedRetainerPeriods,periods);
+const overlappingRetainers = {...readiness,entityType:'Contract',
+  evidence:{...readiness.evidence,overlappingApprovedRetainerPeriods:true}};
+assert.equal(normalizeReadiness(overlappingRetainers).evidence.unregisteredApprovedRetainerPeriods,null);
+assert.equal(normalizeReadiness(overlappingRetainers).evidence.overlappingApprovedRetainerPeriods,true);
+assert.throws(()=>normalizeReadiness({...overlappingRetainers,evidence:{...overlappingRetainers.evidence,
+  unregisteredApprovedRetainerPeriods:periods}}),invalid);
+for(const bad of [[periods[0],periods[0]],[{...periods[0],count:0}],[{...periods[0],amount:'0'}],[{...periods[0],amount:'2.12345'}]])
+  assert.throws(()=>normalizePeriodReviews(bad),invalid);
 const coverage=[{currency:'EUR',committed:'0',consumed:'1.1234',remaining:'99.0000'},
   {currency:'USD',committed:'100000000000000.0001',consumed:'0',remaining:'0'}];
 const normalizeBalances=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,purchaseOrderBalances:value}}).evidence.purchaseOrderBalances;
