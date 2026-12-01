@@ -385,12 +385,43 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert(safetyCsv.includes('[redacted action URL]'));
     assert(!/synthetic-placeholder|not-exported@example\.test/.test(safetyCsv));
 
+    const assertTraceability = async button => {
+      const [response,file] = await Promise.all([exportResponse(),producerPage.waitForEvent('download'),button.click()]);
+      assert.equal(response.status(),200);
+      assert.deepEqual(response.request().postDataJSON(),{mode:'traceability'});
+      const body = await response.json();
+      const chunks = [];
+      for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+      assert.equal(Buffer.concat(chunks).toString('utf8'),body.csv);
+      assert.match(body.csv,/^"id","userId","userName","userRole","activeRole","source","correlationId"/);
+      assert(body.csv.includes(projectAudit.id));
+      assert(!/synthetic-placeholder|not-exported@example\.test/.test(body.csv));
+      const receipt = (await pool.query("select new_value from audit_logs where action='Export Audit History' and entity_id=$1",
+        [references(response).operationId])).rows[0].new_value;
+      const history = (await pool.query('select * from import_export_logs where id=$1',[receipt.historyId])).rows[0];
+      assert.equal(history.channel,'Full Traceability Audit');
+      assert.equal(history.legal_entity_id,f.legalEntityId);
+      assert.equal(history.total_rows,body.recordCount);
+      assert.equal(history.file_name,file.suggestedFilename());
+      assert.equal(receipt.sha256,createHash('sha256').update(body.csv).digest('hex'));
+    };
+    await producerPage.goto(browserUrl+'/reports/center');
+    const report = producerPage.locator('.dashboard-card').filter({has:producerPage.getByRole('heading',{name:'Full Traceability Audit'})});
+    await assertTraceability(report.getByRole('button',{name:'CSV',exact:true}));
+    await producerPage.goto(browserUrl+'/import-export');
+    await producerPage.getByRole('button',{name:'Data Exports',exact:true}).click();
+    await assertTraceability(producerPage.getByTitle('Download Full Traceability Audit'));
+    await producerPage.goto(browserUrl+'/audit-trail');
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
+
     await pool.query("alter table audit_logs add constraint synthetic_refuse_audit_csv check(action<>'Export Audit History') not valid");
     try {
       const [failed] = await Promise.all([exportResponse(),sheet.click()]);
       assert.equal(failed.status(),503);
       assert.equal((await failed.text()).includes(projectAudit.entity_id),false);
       await producerPage.getByRole('alert').filter({hasText:'The audit export could not be confirmed'}).waitFor();
+      assert.equal((await postAudit({mode:'traceability'})).status,503);
+      assert.equal((await pool.query("select count(*)::int as n from import_export_logs where channel='Full Traceability Audit'")).rows[0].n,2);
     } finally {
       await pool.query('alter table audit_logs drop constraint synthetic_refuse_audit_csv');
     }
@@ -411,11 +442,11 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).click();
     await producerPage.getByRole('heading',{name:'Governance Review',exact:true}).waitFor();
     assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
-    assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,3);
+    assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,5);
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
-    assert.equal(downloads.length,2,'only the successful authorized exports may download');
+    assert.equal(downloads.length,4,'only the successful authorized UI exports may download');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');
-    console.log('PASS both server-authorized Audit Trail CSV controls, scope and permission denial, formula neutralization, redaction and rollback.');
+    console.log('PASS server-authorized Audit Trail and Full Traceability CSV controls, scope and permission denial, formula neutralization, redaction and rollback.');
     console.log('PASS distinct named reviewer real Audit Trail saved producer/role/source/batch/project/trace provenance; dry-run versus success; other-legal exclusion, denied unassigned scope and zero inspection mutations.');
   } finally {
     try { await Promise.all(contexts.map(context => context.close())); } finally { await browser.close(); }

@@ -164,7 +164,7 @@ export const AuditTrail = () => {
         await adminService.logAction('Export', 'Audit Trail', `Exported ${logs.length} audit rows.`);
       } else {
         if (!scope) throw new Error('Scope unavailable');
-        const result = await adminService.exportScopedAuditHistory(logs.map(log=>log.id), {scope,token});
+        const result = await adminService.exportScopedAuditHistory({rowIds:logs.map(log=>log.id)}, {scope,token});
         if (!current()) return;
         downloadCsvText(result.fileName, result.csv);
       }
