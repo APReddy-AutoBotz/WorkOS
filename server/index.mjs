@@ -3907,7 +3907,8 @@ app.post('/api/integrations/entra-role-mappings', requireDatabase, requireAuth, 
 
 app.get('/api/integrations/teams-user-links', requireDatabase, requireAuth, requirePermission('integrations.teams'), requireModuleRelease('teams'), (req, res) => {
   run(res, `
-    select tul.*, e.name as employee_name
+    select tul.id, tul.employee_id, tul.teams_user_id, tul.teams_upn, tul.teams_tenant_id,
+           tul.status, tul.linked_at, tul.updated_at, e.name as employee_name
     from teams_user_links tul
     join employees e on e.id = tul.employee_id
     where e.organization_id=$1 and e.legal_entity_id=$2
@@ -3963,29 +3964,40 @@ app.post('/api/integrations/teams-user-links', requireDatabase, requireAuth, req
       update employees set teams_user_id=$2, updated_at=now()
       where id=$1 and organization_id=$3 and legal_entity_id=$4
     `, [employee.id, parsed.data.teams_user_id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+    const {provenance_reference: provenanceReference, ...link} = result.rows[0];
+    const linkEvidence = {
+      provenanceReference,
+      status: link.status,
+      mutation: previous ? 'Updated' : 'Created',
+      providerIdentifierChanged: (previous?.teams_user_id ?? null) !== link.teams_user_id,
+      providerAccountChanged: (previous?.teams_upn ?? null) !== link.teams_upn,
+      providerTenantChanged: (previous?.teams_tenant_id ?? null) !== link.teams_tenant_id,
+    };
     await logIntegrationEvent(client, {
       provider: 'teams',
       eventType: 'TeamsUserLinkUpserted',
       entityType: 'TeamsUserLink',
-      entityId: result.rows[0].id,
-      responsePayload: result.rows[0],
+      entityId: provenanceReference,
+      responsePayload: linkEvidence,
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
       module: 'Integrations',
       action: previous ? 'Update Teams User Link' : 'Create Teams User Link',
       entityType: 'TeamsUserLink',
-      entityId: result.rows[0].id,
-      oldValue: previous,
-      newValue: result.rows[0],
+      entityId: provenanceReference,
+      oldValue: previous ? {provenanceReference, status: previous.status} : null,
+      newValue: linkEvidence,
       details: `${previous ? 'Updated' : 'Created'} Teams user link`,
-      source: 'System',
+      source: 'Teams',
+      sourceIdentifier: provenanceReference,
+      importProcessingResult: 'Success',
     });
     await client.query('commit');
-    res.json(result.rows[0]);
+    res.json(link);
   } catch (error) {
     await client.query('rollback');
-    console.error(error);
+    console.error('Teams user link save failed', {correlationId: req.correlationId, code: error.code});
     res.status(500).json({ error: 'Teams user link save failed' });
   } finally {
     client.release();

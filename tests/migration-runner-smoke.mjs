@@ -4628,6 +4628,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     'integration provenance payloads must not duplicate external identifiers already held in the protected identity-link row');
 
     const teamsAResponse = await postScopedJson('/api/integrations/teams-user-links', token, 'org-default', 'legal-default', {
+      id: 'scope-a-teams-user',
       employee_id: employeeA.id,
       teams_user_id: 'scope-a-teams-user',
       teams_upn: 'scope-a-teams@example.test',
@@ -4635,6 +4636,65 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       status: 'Linked',
     });
     assert.equal(teamsAResponse.status, 200, 'Teams link writes must retain existing behavior inside scope');
+    const teamsA = await teamsAResponse.json();
+    assert.equal(teamsA.id, 'scope-a-teams-user');
+    assert.equal(teamsA.provenance_reference, undefined);
+    const teamsAUpdateResponse = await postScopedJson('/api/integrations/teams-user-links', token, 'org-default', 'legal-default', {
+      id: teamsA.id,
+      employee_id: employeeA.id,
+      teams_user_id: 'scope-a-teams-replacement',
+      teams_upn: null,
+      teams_tenant_id: 'scope-a-tenant',
+      status: 'Disabled',
+    });
+    assert.equal(teamsAUpdateResponse.status, 200);
+    const teamsAUpdate = await teamsAUpdateResponse.json();
+    assert.equal(teamsAUpdate.id, teamsA.id);
+    assert.equal(teamsAUpdate.teams_user_id, 'scope-a-teams-replacement');
+    assert.equal(teamsAUpdate.provenance_reference, undefined);
+    const {rows: [teamsAStored]} = await pool.query('select provenance_reference from teams_user_links where id=$1', [teamsA.id]);
+    const teamsReference = teamsAStored.provenance_reference;
+    assert.match(teamsReference, /^teams-link-ref-[0-9a-f-]{36}$/);
+    const {rows: teamsAudits} = await pool.query(`select action,user_id,active_role,source,entity_id,source_identifier,
+        import_processing_result,correlation_id,operation_id,old_value,new_value
+      from audit_logs where entity_type='TeamsUserLink' and organization_id='org-default' and legal_entity_id='legal-default'`);
+    const {rows: teamsEvents} = await pool.query(`select entity_id,status,response_payload from integration_event_logs
+      where event_type='TeamsUserLinkUpserted' and organization_id='org-default' and legal_entity_id='legal-default'`);
+    assert.equal(teamsAudits.length, 2);
+    assert.equal(teamsEvents.length, 2);
+    assert.ok(teamsAudits.every(row => row.entity_id === teamsReference && row.source_identifier === teamsReference
+      && row.user_id === actorId && row.active_role === 'Admin' && row.source === 'Teams'
+      && row.import_processing_result === 'Success' && row.operation_id && row.correlation_id));
+    assert.ok(teamsEvents.every(row => row.entity_id === teamsReference && row.status === 'Success'));
+    const teamsCreated = teamsAudits.find(row => row.action === 'Create Teams User Link');
+    const teamsUpdated = teamsAudits.find(row => row.action === 'Update Teams User Link');
+    assert.equal(teamsCreated.old_value, null);
+    assert.equal(teamsCreated.new_value.status, 'Linked');
+    assert.deepEqual(teamsUpdated.old_value, {provenanceReference: teamsReference, status: 'Linked'});
+    assert.deepEqual(teamsUpdated.new_value, {provenanceReference: teamsReference, mutation: 'Updated', status: 'Disabled',
+      providerIdentifierChanged: true, providerAccountChanged: true, providerTenantChanged: false});
+    assert.deepEqual(teamsEvents.find(row => row.response_payload.mutation === 'Created').response_payload, teamsCreated.new_value);
+    assert.deepEqual(teamsEvents.find(row => row.response_payload.mutation === 'Updated').response_payload, teamsUpdated.new_value);
+    assert.doesNotMatch(JSON.stringify([teamsAudits, teamsEvents]), /scope-a-teams|scope-a-tenant/,
+      'the persisted history must not contain provider values or a legacy ID that embeds one');
+    await pool.query(`create function reject_test_teams_link_audit() returns trigger language plpgsql as $$
+      begin raise exception 'Synthetic audit unavailable'; end $$;
+      create trigger reject_test_teams_link_audit before insert on audit_logs for each row
+      when (new.entity_type='TeamsUserLink') execute function reject_test_teams_link_audit()`);
+    try {
+      const failed = await postScopedJson('/api/integrations/teams-user-links', token, 'org-default', 'legal-default', {
+        employee_id: employeeA.id, teams_user_id: 'synthetic-rolled-back-teams-link', status: 'Linked',
+      });
+      assert.equal(failed.status, 500);
+      const {rows: [retained]} = await pool.query(`select tul.status,tul.teams_user_id,e.teams_user_id as employee_teams_user_id
+        from teams_user_links tul join employees e on e.id=tul.employee_id where tul.id=$1`, [teamsA.id]);
+      assert.deepEqual(retained, {status: 'Disabled', teams_user_id: 'scope-a-teams-replacement',
+        employee_teams_user_id: 'scope-a-teams-replacement'});
+      assert.equal((await pool.query(`select count(*)::int as count from integration_event_logs
+        where event_type='TeamsUserLinkUpserted' and entity_id=$1`, [teamsReference])).rows[0].count, 2);
+    } finally {
+      await pool.query('drop trigger reject_test_teams_link_audit on audit_logs; drop function reject_test_teams_link_audit()');
+    }
     const teamsBResponse = await postScopedJson('/api/integrations/teams-user-links', multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {
       employee_id: 'employee-scope-beta',
       teams_user_id: 'scope-b-teams-user',
@@ -5170,6 +5230,8 @@ await withDisposableDatabase(async (pool) => {
         'Consultant','Legacy','US','legacy-link-director','Active','org-default','legal-default')`);
     await client.query(`insert into identity_provider_links (id,employee_id,provider,provider_subject,provider_upn,status)
       values ('legacy-link-id','legacy-link-employee','entra','legacy-provider-subject','legacy-provider@example.test','Linked')`);
+    await client.query(`insert into teams_user_links (id,employee_id,teams_user_id,teams_upn,teams_tenant_id,status)
+      values ('legacy-teams-link','legacy-link-employee','legacy-teams-account','legacy-teams@example.test','legacy-teams-tenant','Pending')`);
     await client.query('commit');
   } catch (error) {
     await client.query('rollback').catch(() => {});
@@ -5227,6 +5289,14 @@ await withDisposableDatabase(async (pool) => {
   ], 'migration 038 must preserve existing scoped and null-scope audit rows without rewriting their ownership');
   const upgradedIdentityLink = await pool.query(`select id,provider_subject,provider_upn,provenance_reference
     from identity_provider_links where id='legacy-link-id'`);
+  const {rows: [upgradedTeamsLink]} = await pool.query(`select id,teams_user_id,teams_upn,teams_tenant_id,status,provenance_reference
+    from teams_user_links where id='legacy-teams-link'`);
+  const {provenance_reference: teamsReference, ...legacyTeamsValues} = upgradedTeamsLink;
+  assert.match(teamsReference, /^teams-link-ref-[0-9a-f-]{36}$/);
+  assert.deepEqual(legacyTeamsValues, {id: 'legacy-teams-link', teams_user_id: 'legacy-teams-account',
+    teams_upn: 'legacy-teams@example.test', teams_tenant_id: 'legacy-teams-tenant', status: 'Pending'});
+  await assert.rejects(pool.query(`update teams_user_links set provenance_reference='synthetic-replacement'
+    where id='legacy-teams-link'`), error => error.code === '23514');
   assert.equal(upgradedIdentityLink.rowCount, 1, 'the identity-link upgrade fixture remains present');
   assert.equal(upgradedIdentityLink.rows[0].id, 'legacy-link-id');
   assert.equal(upgradedIdentityLink.rows[0].provider_subject, 'legacy-provider-subject',
