@@ -18,6 +18,7 @@ export const validCommercialCandidatePolicy = (d) => {
       'locale',
       'templates',
       'completionInApp',
+      ...(d && Object.hasOwn(d, 'stageDueMinutes') ? ['stageDueMinutes'] : []),
     ]) ||
     d.entityType !== 'CommercialCandidate' ||
     !['billing', 'cost'].includes(d.kind) ||

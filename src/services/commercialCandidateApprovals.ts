@@ -71,6 +71,7 @@ const approval = z
     current: z.boolean(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
+    stageTiming: z.object({ dueAt: instant, overdue: z.boolean() }).strict().optional(),
   })
   .strict()
   .refine((v) => {
@@ -79,6 +80,7 @@ const approval = z
         candidateId: string;
         kind: string;
         stages: Array<{ userId: string; role: string }>;
+        stageDueMinutes?: number;
       };
       const base = commercialApprovalState(d, v.transitions);
       return (
@@ -91,6 +93,7 @@ const approval = z
         d.candidateId === v.candidateId &&
         v.policy.candidateId === v.candidateId &&
         v.state.sequence === base.sequence &&
+        Boolean(v.stageTiming) === (v.current && base.status === 'Pending' && d.stageDueMinutes !== undefined) &&
         (v.cancellation
           ? v.state.status === 'Cancelled' && v.state.currentStage === null && !v.current
           : v.state.status === base.status && v.state.currentStage === base.currentStage)
@@ -272,12 +275,12 @@ const checked = (a: CommercialApproval, candidateId: string, k: RateKind) => {
 };
 export { captureRateContext };
 export const commercialCandidateApprovals = {
-  load: async (candidateId: string, k: RateKind, c: RateContext | null) => {
+  load: async (candidateId: string, k: RateKind, c: RateContext | null, overdueOnly = false) => {
     if (!uuid.safeParse(candidateId).success) return bad();
     const q = '?' + new URLSearchParams({ candidateId });
     const [a, b] = await Promise.all([
       call('GET', '/policies' + q + '&includeEffective=true', c, k, 'read'),
-      call('GET', '/requests' + q, c, k, 'read'),
+      call('GET', '/requests' + q + (overdueOnly ? '&overdueOnly=true' : ''), c, k, 'read'),
     ]);
     const p = z
         .object({
@@ -304,6 +307,7 @@ export const commercialCandidateApprovals = {
       p.data.actorUserId !== r.data.actorUserId ||
       p.data.candidateId !== candidateId ||
       r.data.candidateId !== candidateId ||
+      (overdueOnly && r.data.approvals.some((x) => x.stageTiming?.overdue !== true)) ||
       (p.data.effectivePolicy &&
         (p.data.effectivePolicy.candidateId !== candidateId ||
           (p.data.effectivePolicy.definition as { kind: string }).kind !== k ||
