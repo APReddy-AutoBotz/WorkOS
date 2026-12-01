@@ -60,7 +60,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[escalation.id]);
   await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
     [escalation.id,f.organizationId,f.legalEntityId]);
-  const delegate = {id:randomUUID(),username:'synthetic-invoice-delegate',role:'Admin',employeeRecordId:'synthetic-invoice-delegate-worker'};
+  const delegate = {
+    id:randomUUID(), username:'synthetic-invoice-delegate', role:'Admin',
+    employeeRecordId:'synthetic-invoice-delegate-worker', employeeId:'synthetic-invoice-delegate-worker',
+  };
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values($1,$1,'Synthetic invoice delegate','delegate@example.test','Reviewer','Finance','US','director-commercial','Active',$2,$3)`,
     [delegate.employeeRecordId,f.organizationId,f.legalEntityId]);
@@ -846,8 +849,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               },
               {
                 user: {
-                  id: identity.id,
-                  employeeId: identity.id,
+                  id: identity.employeeRecordId || identity.employeeId || identity.id,
+                  employeeId: identity.employeeId || identity.id,
                   userName: identity.username,
                   name: 'Synthetic invoice actor',
                   role: 'Admin',
