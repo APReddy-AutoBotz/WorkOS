@@ -45,6 +45,7 @@ A handover is complete only when product evidence and buyer-owned environment de
 - [ ] Approver/team lead.
 - [ ] Worker/contractor.
 - [ ] Executive reader and auditor.
+- [ ] Audit CSV controls, download checksums and export refusals reconciled for candidates with governed audit downloads. See [D-13 audit CSV checks](ENTERPRISE_DELIVERY_ROADMAP.md#audit-csv-checks).
 - [ ] Protected deep links and negative cross-scope cases.
 
 ## 6. Security and privacy
