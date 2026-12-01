@@ -155,7 +155,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const refused = await request(root+'/policies', {method:'POST',body:{...polCmd,requestId:randomUUID(),
           expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),definition:{...definition,stageDueMinutes:5}}});
         assert.equal(refused.status,409,JSON.stringify(refused.body));
-        assert.equal(refused.body.code,'COMMERCIAL_APPROVAL_CONFLICT');
+        assert.equal(refused.body.error.code,'COMMERCIAL_APPROVAL_CONFLICT');
         assert.equal((await pool.query('select count(*)::int n from commercial_candidate_approval_policies where candidate_id=$1',
           [rate.id])).rows[0].n,1);
       } finally {
