@@ -9,6 +9,7 @@ import { invoiceDraftTotal } from '../../shared/invoice-batch-draft.mjs';
 import { currentStageDeadline, validStageDeadline } from '../../shared/approval-stage-deadline.mjs';
 import { canonicalHours, compareHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
+import { validInstanceDelegations, validStageReceipt } from './canonicalDelegations';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
@@ -185,6 +186,7 @@ const policy = z
       requestId: uuid,
       reason,
       createdAt: instant,
+      delegationBindingId: uuid.optional(),
     })
     .strict(),
   cancellation = z
@@ -219,6 +221,10 @@ const approval = z
       .strict(),
     current: z.boolean(),
     stageDeadline: z.object({ stage: z.number().int().nonnegative(), dueAt: instant, observedAt: instant, overdue: z.boolean() }).strict().optional(),
+    delegations: z.array(z.object({id:uuid,delegationId:uuid,stage:z.number().int().min(0).max(9),
+      delegatorUserId:uuid,delegateUserId:uuid,role:id,startsAt:instant,endsAt:instant,revokedAt:instant.nullable(),
+      eligible:z.boolean()}).strict().refine(row=>Object.hasOwn(row,'revokedAt'))
+      .transform(row=>({...row,revokedAt:row.revokedAt??null}))).max(10).optional(),
     stageNoticeDeliveries: z.array(z.object({
       stage: z.number().int().min(0).max(9), dueAt: instant, kind: z.enum(['Reminder', 'Overdue']), attempts: z.number().int().nonnegative(),
       status: z.enum(['Pending', 'Delivered', 'Expired', 'Recipient unavailable']),
@@ -239,10 +245,10 @@ const approval = z
       return (
         v.total.startsWith('-') === (v.sourceType==='FULL_LINE_REVERSAL') &&
         d.engagementId === v.policy.engagementId &&
+        validInstanceDelegations(v,d.stages) &&
         v.transitions.every(
           (t) =>
-            d.stages[t.stage]?.userId === t.actorId &&
-            d.stages[t.stage]?.role === t.activeRole &&
+            validStageReceipt(d.stages,v.delegations,t) &&
             t.actorId !== v.requesterUserId,
         ) &&
         v.state.sequence === state.sequence &&

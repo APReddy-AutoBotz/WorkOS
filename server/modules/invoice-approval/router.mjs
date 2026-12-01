@@ -10,6 +10,7 @@ import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { currentStageDeadline } from '../../../shared/approval-stage-deadline.mjs';
 import { invoiceStageNoticeHistory } from './stage-notices.mjs';
+import { invoiceDelegationEvidence } from './delegation.mjs';
 import {
   validInvoiceBatchApprovalPolicy,
   invoiceBatchApprovalState,
@@ -366,6 +367,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       i.created_at, transitions, observedAt ?? observation.now,
     );
     const deliveries = p.definition.stageDueMinutes === undefined ? [] : await invoiceStageNoticeHistory(c, i.id);
+    const delegations = await invoiceDelegationEvidence(c,i.id,observation.current ? state.currentStage : null,transitions);
     return {
       id: i.id,
       batchId: i.batch_id,
@@ -389,6 +391,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       current: observation.current,
       ...(deadline ? { stageDeadline: deadline } : {}),
       ...(deliveries.length ? { stageNoticeDeliveries: deliveries } : {}),
+      ...(delegations.length ? { delegations } : {}),
       transitions,
       cancellation: cancel,
     };

@@ -33,6 +33,8 @@ Generic `Approved → Reopened` is available only when the governing source-type
 
 Delegations are time-bound, role/entity scoped and cannot exceed the delegator's current permission or data scope. Revocation and leaver changes invalidate future use. Under WOS-APR-004 a new grant applies only to approval instances created after the grant. A pending instance stays outside that grant across stage changes. Changing the delegate, role, effective dates or active status starts a new grant boundary. Editing the reason preserves the boundary.
 
+Invoice delegations identify selected batch IDs and one shared held role. Both accounts need authority over the full batch. A new review retains each eligible grant and the delegate's worker-link generation. A delegate cannot share a worker identity with the requester, owner, preparer or a named reviewer. Stage notices include the eligible delegate. Each decision rechecks the grant window and revocation, both actors and every line. The stage decision retains the actual actor and delegation binding. An employee-link change after a delegated decision invalidates the same identity check used by the protected review.
+
 ## Period policy
 
 Periods progress through Open, Submission Closed, Approval Closed and Financially Locked. Protected reopen requires reason, authority and audit; it does not erase prior decisions or snapshots and remains subject to the source-type state machine.

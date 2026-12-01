@@ -60,6 +60,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[escalation.id]);
   await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
     [escalation.id,f.organizationId,f.legalEntityId]);
+  const delegate = {
+    id:randomUUID(), username:'synthetic-invoice-delegate', role:'Admin',
+    employeeRecordId:'synthetic-invoice-delegate-worker', employeeId:'synthetic-invoice-delegate-worker',
+  };
+  await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
+    values($1,$1,'Synthetic invoice delegate','delegate@example.test','Reviewer','Finance','US','director-commercial','Active',$2,$3)`,
+    [delegate.employeeRecordId,f.organizationId,f.legalEntityId]);
+  await pool.query("insert into users(id,username,email,status,employee_record_id,employee_id) values($1,$2,$3,'Active',$4,$4)",
+    [delegate.id,delegate.username,delegate.username+'@example.test',delegate.employeeRecordId]);
+  await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[delegate.id]);
+  await pool.query("insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)",
+    [delegate.id,f.organizationId,f.legalEntityId]);
   for (const k of [
     'commercial.rate_candidates.view',
     'commercial.rate_candidates.manage',
@@ -837,8 +849,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               },
               {
                 user: {
-                  id: identity.id,
-                  employeeId: identity.id,
+                  id: identity.employeeRecordId || identity.employeeId || identity.id,
+                  employeeId: identity.employeeId || identity.id,
                   userName: identity.username,
                   name: 'Synthetic invoice actor',
                   role: 'Admin',
@@ -1077,6 +1089,42 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
           const timedReviewId = review.id;
+          const grantPath = '/api/v1/work-approvals/delegations';
+          const namedSecond = await open(ids.second);
+          const grantsUi = namedSecond.p.getByRole('region',{name:'Prospective canonical delegation'});
+          const grantChoices = wait(namedSecond.p,grantPath+'/choices');
+          await grantsUi.getByRole('button',{name:'Load canonical delegation configuration'}).click();
+          assert.equal((await body(grantChoices)).invoiceDelegation,true);
+          const since = new Date(Date.now()+45_000).toISOString();
+          const until = new Date(Date.now()+20*60_000).toISOString();
+          const grantDefinition = {
+            delegateUserId:delegate.id,role:'Admin',invoiceBatchIds:[draft.batch.id],sourceKinds:['Invoice'],
+            clockBasis:'UTC',cohort:'NewInstances',startsAt:since,endsAt:until,
+          };
+          const outOfScopeGrant = await request(grantPath,{method:'POST',identity:ids.second,body:{
+            expectedOwnerKey:await readApprovalOwner(request,ids.second),requestId:randomUUID(),
+            definition:{...grantDefinition,invoiceBatchIds:[randomUUID()]},reason:'Synthetic unscoped invoice delegation',
+          }});
+          assert.equal(outOfScopeGrant.status,422,JSON.stringify(outOfScopeGrant.body));
+          await grantsUi.getByLabel('Existing delegate account').selectOption(delegate.id);
+          await grantsUi.getByLabel('Delegated held role').selectOption('Admin');
+          await grantsUi.getByLabel('Delegation source kinds').selectOption('Invoice');
+          await grantsUi.getByLabel('Invoice batch IDs').fill(draft.batch.id);
+          await grantsUi.getByLabel('Delegation clock').selectOption('UTC');
+          await grantsUi.getByLabel('Delegation cohort').selectOption('NewInstances');
+          await grantsUi.getByLabel('Delegation starts UTC').fill(since);
+          await grantsUi.getByLabel('Delegation ends UTC').fill(until);
+          await grantsUi.getByLabel('Delegation adoption reason').fill('Synthetic prospective invoice delegation');
+          const grantWait = wait(namedSecond.p,grantPath,'POST');
+          await grantsUi.getByRole('button',{name:'Record prospective canonical delegation'}).click();
+          const grant = (await body(grantWait,201)).delegation;
+          assert.deepEqual(grant.definition,grantDefinition);
+          const duplicateGrant = await request(grantPath,{method:'POST',identity:ids.second,body:{
+            expectedOwnerKey:await readApprovalOwner(request,ids.second),requestId:randomUUID(),
+            definition:grantDefinition,reason:'Synthetic overlapping invoice delegation',
+          }});
+          assert.equal(duplicateGrant.status,409,JSON.stringify(duplicateGrant.body));
+          assert.equal(ok(await request(approvalRoute+'/instances/'+timedReviewId,{identity:delegate})).approval.delegations,undefined);
           const firstDeadline = new Date(Date.parse(review.createdAt) + 120_000).toISOString();
           assert.deepEqual(review.stageDeadline, {
             stage:0, dueAt:firstDeadline, observedAt:review.stageDeadline?.observedAt, overdue:false,
@@ -1143,7 +1191,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(ok(await request(overduePath + '&after=' + review.id)).approvals, []);
           for (const [identity, sequence] of [
             [ids.manager, 0],
-            [ids.second, 1],
+            [delegate, 1],
           ]) {
             const actor = await open(identity);
             await load(actor);
@@ -1181,6 +1229,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await bulk.getByRole('button', { name: 'Inspect invoice bulk source' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
+              assert.equal(inspected.approval.delegations,undefined);
               await bulk.getByLabel('Invoice bulk decision').selectOption('Approved');
               await bulk.getByLabel('Invoice bulk reason').fill('Synthetic reviewed decision');
               await bulk.getByLabel('I inspected this retained source and stage').check();
@@ -1414,17 +1463,33 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await a.getByRole('button', { name: 'Inspect invoice review' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
+              const delegated = inspected.approval.delegations[0];
+              assert.equal(delegated.delegationId,grant.id);
+              assert.equal(delegated.delegateUserId,delegate.id);
+              assert.equal(delegated.eligible,true);
+              const delegatedInbox = ok(await request(work+'/inbox',{identity:delegate}));
+              assert(delegatedInbox.notifications.some(n=>n.instanceId===review.id &&
+                n.eventKey==='approval.action_required' && n.transitionSequence===1));
+              await a.getByRole('region',{name:'Retained canonical delegation evidence'}).getByText(/Stage 2: named account/).waitFor();
               const secondDeadline = new Date(Date.parse(inspected.approval.transitions[0].createdAt) + 120_000).toISOString();
               assert.deepEqual(inspected.approval.stageDeadline, {
                 stage:1, dueAt:secondDeadline, observedAt:inspected.approval.stageDeadline?.observedAt, overdue:false,
               });
               assert.deepEqual(ok(await request(overduePath)).approvals, []);
+              await waitUntil(Date.parse(secondDeadline)-60_000);
+              await processInvoiceStageNotices(pool);
+              for (const receiptOwner of [ids.second,delegate]) {
+                const inbox = ok(await request(work+'/inbox',{identity:receiptOwner}));
+                assert(inbox.notifications.some(n=>n.instanceId===review.id && n.transitionSequence===1 && n.reminder===true));
+              }
               await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
               await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
               w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
               await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
               const decided = await body(w, 201);
               assert.equal(decided.approval.state.sequence, sequence + 1);
+              assert.equal(decided.approval.transitions[1].actorId,delegate.id);
+              assert.equal(decided.approval.transitions[1].delegationBindingId,delegated.id);
               assert.equal(decided.approval.stageDeadline, undefined);
             }
             assert.equal(
@@ -1439,6 +1504,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.deepEqual(actor.external, []);
           }
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Approved');
+          ok(await request(grantPath+'/'+grant.id+'/revoke',{method:'POST',identity:ids.second,body:{
+            expectedOwnerKey:await readApprovalOwner(request,ids.second),requestId:randomUUID(),reason:'Synthetic invoice delegation revoked',
+          }}),201);
+          const retainedReview = ok(await request(approvalRoute+'/instances/'+review.id,{identity:delegate})).approval;
+          assert.equal(retainedReview.delegations[0].eligible,false);
+          assert.equal(retainedReview.transitions[1].delegationBindingId,retainedReview.delegations[0].id);
           await waitUntil(failedDelivery.getTime()+60_000);
           await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
           assert.deepEqual((await attempts('Overdue')).map(x=>[x.attempt,x.failure,x.receipts]),
