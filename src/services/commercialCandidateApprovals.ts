@@ -72,6 +72,10 @@ const approval = z
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
     stageTiming: z.object({ dueAt: instant, overdue: z.boolean() }).strict().optional(),
+    stageNotices: z.array(z.object({
+      stage:z.number().int().min(0).max(9),dueAt:instant,kind:z.enum(['Reminder','Overdue']),
+      attempts:z.number().int().min(0),status:z.enum(['Delivered','Expired','Recipient unavailable','Pending']),
+    }).strict()).max(20).optional(),
   })
   .strict()
   .refine((v) => {
@@ -94,6 +98,8 @@ const approval = z
         v.policy.candidateId === v.candidateId &&
         v.state.sequence === base.sequence &&
         Boolean(v.stageTiming) === (v.current && base.status === 'Pending' && d.stageDueMinutes !== undefined) &&
+        (!v.stageNotices || (d.stageDueMinutes !== undefined && v.stageNotices.every(n => n.stage < d.stages.length) &&
+          new Set(v.stageNotices.map(n => n.stage + ':' + n.kind)).size === v.stageNotices.length)) &&
         (v.cancellation
           ? v.state.status === 'Cancelled' && v.state.currentStage === null && !v.current
           : v.state.status === base.status && v.state.currentStage === base.currentStage)

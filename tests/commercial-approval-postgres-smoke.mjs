@@ -142,6 +142,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         expectedMigrationsFrom('145_wos05_commercial_candidate_stage_deadlines'));
       assert.deepEqual(ok(await request(root + '/instances/' + req.id)).approval, req);
       assert.deepEqual(ok(await request(root + '/requests?' + new URLSearchParams({candidateId:rate.id,overdueOnly:'true'}))).approvals, []);
+      const deniedEscalation = await request(root+'/policies',{method:'POST',body:{...polCmd,requestId:randomUUID(),
+        expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),
+        definition:{...definition,stageDueMinutes:5,escalationUserId:fx.identities.reader.id}}});
+      assert.equal(deniedEscalation.status,403,JSON.stringify(deniedEscalation.body));
+      assert.equal(deniedEscalation.body.error.code,'COMMERCIAL_APPROVAL_AUTHORITY');
       for (const [stageDueMinutes, valid] of [[1,true],[2147483647,true],[0,false],[1.5,false],[2147483648,false],['1',false],[null,false],[true,false]]) {
         const checked = (await pool.query('select valid_commercial_approval_definition($1::jsonb) as valid',
           [{...definition,stageDueMinutes}])).rows[0];
