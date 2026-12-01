@@ -895,17 +895,59 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.equal(retained.rows[0].billing_evidence.originalLineId,lineId);
             assert.equal(retained.rows[0].billing_evidence.adjustmentKind,id===discount?'Discount':'Write-off');
           }
+          const reservePath=csv+'/batches/'+batchId+'/correction-drafts';
+          const reserveCredits = (body) => apiRequest(reservePath, {method:'POST', identity:finance, body});
+          const checked = (response, expected = 201) => {
+            assert.equal(response.status, expected, JSON.stringify(response.body));
+            return response.body;
+          };
+          const [occupiedItem, availableItem] = itemIds;
+          assert.notEqual(occupiedItem, availableItem);
+          const hold = checked(await reserveCredits({
+            expectedOwnerKey:ownerKey, requestId:crypto.randomUUID(), itemIds:[occupiedItem],
+            reason:'Hold one issued adjustment',
+          })).receipt;
+          assert.deepEqual(hold.itemIds, [occupiedItem]);
+          assert.equal(hold.total, '-2000');
+          const mixedRequestId = crypto.randomUUID();
+          const reservationEvidence = async () => (await pool.query(
+            `select
+              (select count(*)::int from invoice_draft_batches where request_id=$1) as attempted_batches,
+              (select jsonb_agg(to_jsonb(l) order by l.id) from invoice_draft_lines l
+                where l.item_id=any($2::uuid[])) as lines,
+              (select jsonb_agg(to_jsonb(o) order by o.item_id) from invoice_draft_occupancies o
+                where o.item_id=any($2::uuid[])) as occupancies,
+              (select count(*)::int from audit_logs where module='Invoice Corrections'
+                and action='Reserve Correction Credits' and (new_value->'itemIds') ?| $3::text[]) as reserve_audits`,
+            [mixedRequestId, itemIds, itemIds],
+          )).rows[0];
+          const beforeConflict = await reservationEvidence();
+          assert.equal(beforeConflict.attempted_batches, 0);
+          assert.equal(beforeConflict.reserve_audits, 1);
+          assert.deepEqual(beforeConflict.lines.map(line => line.item_id), [occupiedItem]);
+          assert.deepEqual(beforeConflict.occupancies.map(occupancy => occupancy.item_id), [occupiedItem]);
+          const conflict = checked(await reserveCredits({
+            expectedOwnerKey:ownerKey, requestId:mixedRequestId, itemIds,
+            reason:'Attempt to reserve an occupied and an available adjustment',
+          }), 409);
+          assert.equal(conflict.error?.code, 'CORRECTION_DRAFT');
+          assert.deepEqual(await reservationEvidence(), beforeConflict);
+          const released = checked(await apiRequest(reservePath+'/cancel', {
+            method:'POST', identity:finance,
+            body:{expectedOwnerKey:ownerKey, requestId:crypto.randomUUID(), batchId:hold.batchId,
+              reason:'Release the held adjustment for both credits to be reviewed'},
+          })).receipt;
+          assert.equal(released.state, 'Cancelled');
+
           await csvDesk.getByRole('button',{name:'View issued credits'}).click();
           for(const item of itemIds) await csvDesk.getByLabel('Select credit '+item).check();
           await csvDesk.getByLabel('Correction batch reason').fill('Apply both approved adjustments');
-          const reservePath=csv+'/batches/'+batchId+'/correction-drafts';
           const saving=csvBrowser.page.waitForResponse(r=>r.url().endsWith(reservePath) && r.request().method()==='POST');
           await csvDesk.getByRole('button',{name:'Reserve selected credits'}).click();
           const saved=await saving;
           assert.equal(saved.status(),201,await saved.text());
           let correction=(await saved.json()).receipt;
           assert.equal(correction.total,'-3500');
-          const checked=(response,expected=201)=>{assert.equal(response.status,expected,JSON.stringify(response.body));return response.body;};
           const pendingSource=checked(await act('/sources/'+correction.batchId,finance),200).batch;
           const pending=checked(await act('/requests',finance,{expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),
             batchId:correction.batchId,expectedPolicyId:policyId,expectedLineCount:2,expectedLineageHash:pendingSource.lineageHash,
