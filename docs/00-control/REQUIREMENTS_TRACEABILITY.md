@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-RPT-006, WOS-CORE-005, WOS-GOV-002 and WOS-IAM-005. The [audit CSV Chromium and PostgreSQL journey](../../tests/import-audit-journey-browser-smoke.mjs) verifies Audit Trail and Full Traceability downloads, independent export permission, actor and scope attribution, file digest and rollback of export receipts and history on audit failure.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.

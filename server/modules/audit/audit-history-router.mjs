@@ -1,9 +1,10 @@
 import {Router} from 'express';
 import {redactAuditHistoryRows} from './scoped-history-view.mjs';
+import {createAuditCsvExport} from './audit-csv.mjs';
 
 const auditHistoryQuery = `select * from audit_logs
   where organization_id=$1 and legal_entity_id=$2
-  order by created_at desc limit 500`;
+  order by created_at desc,id desc limit 500`;
 const deploymentAuditPermission = 'audit.deployment.view';
 const deploymentAuditHistoryQuery = `select al.* from audit_logs al
   where al.organization_id is null and al.legal_entity_id is null
@@ -22,9 +23,10 @@ export const createAuditHistoryRouter = ({
   requireAuth,
   requireIdentity,
   requirePermission,
+  audit,
   logError = error => console.error(error),
 }) => {
-  if (!pool || typeof pool.query !== 'function'
+  if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function' || typeof audit !== 'function'
       || ![requireDatabase, requireAuth, requireIdentity, requirePermission].every(value => typeof value === 'function')
       || typeof logError !== 'function') {
     throw new TypeError('Audit history routes require a database, identity guards, permission guard, and error logger.');
@@ -74,6 +76,9 @@ export const createAuditHistoryRouter = ({
       res.status(500).json({error: 'Database operation failed'});
     }
   });
+
+  router.post('/audit-logs/export', requireDatabase, requireAuth, requirePermission('audit.view'),
+    requirePermission('reports.export'), createAuditCsvExport({pool, audit, logError, auditHistoryQuery}));
 
   router.get('/deployment-audit-logs', requireDatabase, requireIdentity,
     requireActiveAssignedRole, requirePermission(deploymentAuditPermission), requireExplicitDeploymentAuditGrant,

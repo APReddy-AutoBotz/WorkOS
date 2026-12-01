@@ -36,6 +36,10 @@ Each signal has entity, severity, reason, owner, suggested action, as-of date an
 
 ## Read models and reconciliation
 
+The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. Organization-wide and deployment-wide audit views have read-only controls.
+
+Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
+
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
 
 Commercial reconciliation follows only this lineage:
