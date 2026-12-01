@@ -17,7 +17,7 @@ export const validInvoiceBatchApprovalPolicy = (definition) => {
   if (
     !approvalKeys(d, [
       'entityType', 'engagementId', 'stages', 'locale', 'templates', 'completionInApp',
-      ...(Object.hasOwn(d, 'stageDueMinutes') ? ['stageDueMinutes'] : []),
+      ...['stageDueMinutes', 'reminderLeadMinutes', 'escalationUserId', 'overdueTemplate'].filter(key => Object.hasOwn(d, key)),
     ]) ||
     d.entityType !== 'InvoiceBatch' ||
     !approvalText(d.engagementId)
@@ -27,7 +27,7 @@ export const validInvoiceBatchApprovalPolicy = (definition) => {
   return (
     validWorkApprovalPolicy({ ...shared, entityType: 'Timesheet', workerIds: [] }) &&
     (!(fullLineReversals || namedChargeAdjustments) || new Set(d.stages.map(s => s.userId.toLowerCase())).size === d.stages.length) &&
-    d.templates.every((t) =>
+    [...d.templates, ...(d.overdueTemplate ? [d.overdueTemplate] : [])].every((t) =>
       [t.subject, t.body].every((s) => !s.includes('{{decisionReason}}') && !s.includes('{{workerCode}}')),
     )
   );

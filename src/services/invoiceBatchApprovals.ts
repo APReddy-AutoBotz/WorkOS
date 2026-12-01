@@ -6,7 +6,7 @@ import {
   invoiceBatchApprovalState,
 } from '../../shared/invoice-batch-approval.mjs';
 import { invoiceDraftTotal } from '../../shared/invoice-batch-draft.mjs';
-import { validStageDeadline } from '../../shared/approval-stage-deadline.mjs';
+import { currentStageDeadline, validStageDeadline } from '../../shared/approval-stage-deadline.mjs';
 import { canonicalHours, compareHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
@@ -219,6 +219,10 @@ const approval = z
       .strict(),
     current: z.boolean(),
     stageDeadline: z.object({ stage: z.number().int().nonnegative(), dueAt: instant, observedAt: instant, overdue: z.boolean() }).strict().optional(),
+    stageNoticeDeliveries: z.array(z.object({
+      stage: z.number().int().min(0).max(9), dueAt: instant, kind: z.enum(['Reminder', 'Overdue']), attempts: z.number().int().nonnegative(),
+      status: z.enum(['Pending', 'Delivered', 'Expired', 'Recipient unavailable']),
+    }).strict()).max(20).optional(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
   })
@@ -228,6 +232,7 @@ const approval = z
       const d = v.policy.definition as {
           engagementId: string;
           stageDueMinutes?: number;
+          reminderLeadMinutes?: number;
           stages: Array<{ userId: string; role: string }>;
         },
         state = invoiceBatchApprovalState(d, v.transitions);
@@ -241,6 +246,10 @@ const approval = z
             t.actorId !== v.requesterUserId,
         ) &&
         v.state.sequence === state.sequence &&
+        (v.stageNoticeDeliveries ?? []).every((entry) => entry.stage < d.stages.length &&
+          (entry.kind === 'Overdue' || d.reminderLeadMinutes !== undefined) &&
+          (entry.stage === 0 || v.transitions[entry.stage-1]?.decision === 'Approved') &&
+          entry.dueAt === currentStageDeadline(d.stageDueMinutes, entry.stage, v.createdAt, v.transitions, entry.dueAt)?.dueAt) &&
         validStageDeadline(v.stageDeadline, d.stageDueMinutes, v.current ? v.state.currentStage : null, v.createdAt, v.transitions) &&
         (v.cancellation
           ? v.state.status === 'Cancelled' && v.state.currentStage === null && !v.current

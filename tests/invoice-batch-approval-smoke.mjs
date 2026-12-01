@@ -41,7 +41,13 @@ for (const stageDueMinutes of [1, 2147483647]) {
 for (const stageDueMinutes of [null, true, '1', 0, 1.5, 2147483648]) {
   assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes }), false);
 }
-assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes: 5, reminderLeadMinutes: 1 }), false);
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes: 5, reminderLeadMinutes: 1, escalationUserId: second }), true);
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes: 5, reminderLeadMinutes: 5 }), false);
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, reminderLeadMinutes: 1 }), false);
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, escalationUserId: second }), false);
+const overdueTemplate = { key: 'approval.overdue_or_escalated', subject:'Stage overdue', body:'Check {{sourceRef}}' };
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes: 5, overdueTemplate }), true);
+assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, stageDueMinutes: 5, overdueTemplate:{...overdueTemplate,body:'{{workerCode}}'} }), false);
 assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, fullLineReversals: true }), true);
 for (const value of [false, null, 'true', 1])
   assert.equal(validInvoiceBatchApprovalPolicy({ ...policy, fullLineReversals: value }), false);

@@ -812,9 +812,11 @@ Inspect its reservation and use authorized cancellation to release the register 
 
 ## Inspect overdue invoice reviews
 
-In Commercial Drafting, choose the engagement in **Invoice batch approvals**. On a prospective policy version, set **Invoice review stage duration in minutes** to a positive whole number, or leave it empty to omit the deadline. Use **Show overdue invoice reviews** to list current stages past the server-observed due time. Inspect a review to see its stage number, UTC deadline and observation time. Existing reviews use the policy version pinned at submission. This control covers deadline reporting. Invoice reminder delivery and escalation are separate approval work.
+In Commercial Drafting, choose the engagement in **Invoice batch approvals**. On a prospective policy version, set **Invoice review stage duration in minutes** to a positive whole number, or leave it empty to omit the deadline. Use **Show overdue invoice reviews** to list current stages past the server-observed due time. Inspect a review to see its stage number, UTC deadline and observation time. Existing reviews use the policy version pinned at submission. Migration 144 lets an administrator add a reminder lead, a scoped escalation account and an optional overdue title and body. The configured due time is a reporting clock. The reminder repeats the original in-app action before the deadline. Overdue messages use the policy locale when a title and body are supplied and English otherwise. Use `{{sourceRef}}` and `{{stageNumber}}` in the custom text.
 
-When rolling back, retain migration 143, policy versions, transitions and audit evidence. Use a version that understands timed invoice policies for affected engagements. To stop setting deadlines on new reviews, adopt a prospective untimed policy.
+Inspect **Invoice stage delivery history** when an alert is missing. If it reports **Recipient unavailable**, check the named reviewer's authority and the escalation account's access to the source and every applicable worker in the batch. Correct the role or scope through the normal administration path. The worker keeps the failed attempt and retries after an increasing delay, up to 64 minutes. The event's recipients can acknowledge only their own receipt. An unread escalation is separate from the review decision.
+
+When rolling back, retain migrations 143 and 144, policy versions, transitions, attempts, receipts and audit evidence. Use a compatible binary for engagements with timed policies. A prospective untimed policy omits deadlines and notifications for new reviews.
 
 ## Recover a fixed-period invoice review
 

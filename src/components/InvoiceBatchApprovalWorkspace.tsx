@@ -10,7 +10,7 @@ import {
   type InvoiceApprovalOperation,
 } from '../services/invoiceBatchApprovals';
 import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
-import { StageDeadline } from './StageDeadline';
+import { OverdueMessageFields, StageDeadline } from './StageDeadline';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
@@ -92,6 +92,10 @@ const InvoiceApprovalEngagement = ({
   const [from, setFrom] = useState(''),
     [locale, setLocale] = useState(''),
     [stageDuration, setStageDuration] = useState(''),
+    [reminderLead, setReminderLead] = useState(''),
+    [escalationUser, setEscalationUser] = useState(''),
+    [overdueTitle, setOverdueTitle] = useState(''),
+    [overdueBody, setOverdueBody] = useState(''),
     [completion, setCompletion] = useState(''),
     [fullLineReversals, setFullLineReversals] = useState(false),
     [namedChargeAdjustments, setNamedChargeAdjustments] = useState(false),
@@ -134,6 +138,10 @@ const InvoiceApprovalEngagement = ({
     setFrom('');
     setLocale('');
     setStageDuration('');
+    setReminderLead('');
+    setEscalationUser('');
+    setOverdueTitle('');
+    setOverdueBody('');
     setCompletion('');
     setFullLineReversals(false);
     setNamedChargeAdjustments(false);
@@ -315,6 +323,11 @@ const InvoiceApprovalEngagement = ({
       templates,
       completionInApp: completion === 'yes',
       ...(stageDuration ? { stageDueMinutes: Number(stageDuration) } : {}),
+      ...(stageDuration && reminderLead ? { reminderLeadMinutes: Number(reminderLead) } : {}),
+      ...(stageDuration && escalationUser.trim() ? { escalationUserId: escalationUser.trim() } : {}),
+      ...(stageDuration && (overdueTitle || overdueBody) ? {
+        overdueTemplate: { key: 'approval.overdue_or_escalated', subject: overdueTitle, body: overdueBody },
+      } : {}),
       ...(namedChargeAdjustments ? { namedChargeAdjustments:true } : {}),
       ...(fullLineReversals ? { fullLineReversals: true } : {}),
     };
@@ -447,6 +460,17 @@ const InvoiceApprovalEngagement = ({
                 <input type="number" min="1" max="2147483647" step="1" value={stageDuration}
                   onChange={(e) => setStageDuration(e.target.value)} />
               </label>
+              {stageDuration && <>
+                <label>Remind invoice approvers before the deadline (minutes, optional)
+                  <input type="number" min="1" max={Number(stageDuration)-1} step="1" disabled={Number(stageDuration)<=1}
+                    value={reminderLead} onChange={(e) => setReminderLead(e.target.value)} />
+                </label>
+                <label>Invoice escalation account ID (optional)
+                  <input value={escalationUser} onChange={(e) => setEscalationUser(e.target.value)} />
+                </label>
+                <OverdueMessageFields enabled subject={overdueTitle} body={overdueBody}
+                  setSubject={setOverdueTitle} setBody={setOverdueBody} />
+              </>}
               <label>
                 Completion in-app
                 <select
@@ -692,6 +716,12 @@ const InvoiceApprovalEngagement = ({
                 {chosen?.ownerUserId} · preparer {chosen?.preparerUserId}.
               </p>
               <StageDeadline deadline={chosen?.stageDeadline} />
+              {chosen?.stageNoticeDeliveries?.length ? <section aria-label="Invoice stage delivery history">
+                <h4>Invoice stage delivery history</h4>
+                {chosen.stageNoticeDeliveries.map(row => <p key={`${row.stage}/${row.kind}`}>
+                  Stage {row.stage+1} · {row.kind} · {row.status} · Attempts {row.attempts}
+                </p>)}
+              </section> : null}
               {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Decide the inspected stage</legend>

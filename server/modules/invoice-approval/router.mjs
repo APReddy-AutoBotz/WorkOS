@@ -9,6 +9,7 @@ import { approvalEventIdentity } from '../../../shared/work-approval.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { currentStageDeadline } from '../../../shared/approval-stage-deadline.mjs';
+import { invoiceStageNoticeHistory } from './stage-notices.mjs';
 import {
   validInvoiceBatchApprovalPolicy,
   invoiceBatchApprovalState,
@@ -272,6 +273,22 @@ export const createInvoiceBatchApprovalRouter = (o) => {
         reason: 'Prospective invoice batch policy.',
         details: 'No role or account grant was created.',
       });
+      const settings = (definition) => ({
+        reminderLeadMinutes: definition.reminderLeadMinutes ?? null,
+        escalationUserId: definition.escalationUserId ?? null,
+        overdueTemplateConfigured: Object.hasOwn(definition, 'overdueTemplate'),
+      });
+      if (['reminderLeadMinutes', 'escalationUserId', 'overdueTemplate'].some(
+        key => Object.hasOwn(p.definition, key) || (prior && Object.hasOwn(prior.definition, key)),
+      )) {
+        await o.audit(c, r, {
+          module: 'Invoice Batch Approval', action: 'Configure Stage Notifications',
+          entityType: 'InvoiceBatchPolicy', entityId: policyId,
+          oldValue: prior ? settings(prior.definition) : null, newValue: settings(p.definition),
+          reason: 'Prospective invoice stage notification policy.',
+          details: 'Deadline reminders and escalation use retained policy settings and current recipient scope.',
+        });
+      }
       return { ...(await envelope(c, r)), policy: policyView(p), replayed: false };
     }),
   );
@@ -348,6 +365,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       p.definition.stageDueMinutes, observation.current ? state.currentStage : null,
       i.created_at, transitions, observedAt ?? observation.now,
     );
+    const deliveries = p.definition.stageDueMinutes === undefined ? [] : await invoiceStageNoticeHistory(c, i.id);
     return {
       id: i.id,
       batchId: i.batch_id,
@@ -370,6 +388,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       state,
       current: observation.current,
       ...(deadline ? { stageDeadline: deadline } : {}),
+      ...(deliveries.length ? { stageNoticeDeliveries: deliveries } : {}),
       transitions,
       cancellation: cancel,
     };
