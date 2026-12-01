@@ -997,3 +997,11 @@ Migration `146_wos05_commercial_candidate_stage_notices.sql` uses the approval w
 Open **Prospective canonical approval delegation**, select **Invoice batches**, enter the scoped batch IDs, and choose an existing account with your held review role. Enter the prospective UTC window and reason. A grant binds when a new review opens on a selected batch. An older request keeps its original reviewer authority. The invoice review shows the retained delegation, held role and actual deciding account. Revoke the grant to end future delegated decisions.
 
 Retain migration 147 and all grants, bindings, decisions and audit history on rollback. Use an application that can validate delegated receipts for retained reviews.
+
+### Commercial candidate delegation
+
+In **Prospective canonical delegation**, select **Billing rate candidates** or **Confidential cost candidates** and enter the exact candidate version IDs from the candidate workspace. Choose the delegate, shared role, future UTC window and reason. Only reviews opened in that window can retain the grant. The two accounts must already have commercial decision and source access for every selected candidate.
+
+Inspect the named reviewer, delegate and binding on the retained candidate review. The server revalidates both accounts and the current source at each delegated decision. When an account leaves the role or loses source scope, new decisions and applicable delegated notices are unavailable. Revoking a grant stops further delegated decisions and preserves earlier reviewer receipts. Review or adopt a new candidate through its existing commercial controls.
+
+During rollback, retain migration 148 and the original grants, bindings, audit and candidate decision receipts. Use a compatible application to inspect retained delegated decisions. Revoke active grants to stop new delegated work during the rollback.
