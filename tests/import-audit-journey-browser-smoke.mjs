@@ -408,6 +408,9 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await producerPage.reload();
     await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
     assert.equal(await sheet.isDisabled(),true);
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).click();
+    await producerPage.getByRole('heading',{name:'Governance Review',exact:true}).waitFor();
+    assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
     assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,3);
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.equal(downloads.length,2,'only the successful authorized exports may download');
