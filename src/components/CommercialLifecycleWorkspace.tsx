@@ -32,7 +32,7 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => {
 };
 const recordLabel = (row: RecordRow) => 'number' in row ? row.number : row.code;
 function PendingRegistration({heading, noun, empty, totals}: {
-  heading: string; noun: 'review' | 'receipt'; empty: string; totals: RegistrationTotals | null;
+  heading: string; noun: 'review' | 'receipt' | 'statement'; empty: string; totals: RegistrationTotals | null;
 }) {
   if (totals === null) return null;
   return <section aria-label={heading}>
@@ -342,6 +342,11 @@ export const CommercialLifecycleWorkspace = () => {
           </section>}
           {inspection.type === 'Contract' && <PendingRegistration heading="Approved fixed-period reviews awaiting billing registration"
             noun="review" empty="No approved reviews awaiting registration." totals={inspection.readiness.evidence.unregisteredApprovedServicePeriods} />}
+          {inspection.type === 'Contract' && <PendingRegistration heading="Approved retainer statements awaiting billing registration"
+            noun="statement" empty="No approved retainer statements awaiting registration."
+            totals={inspection.readiness.evidence.unregisteredApprovedRetainerPeriods} />}
+          {inspection.type === 'Contract' && inspection.readiness.evidence.overlappingApprovedRetainerPeriods &&
+            <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>}
           {inspection.type !== 'Project' && <PendingRegistration heading="Accepted managed-service receipts awaiting billing registration"
             noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
             totals={inspection.readiness.evidence.unregisteredServiceUnitCharges} />}

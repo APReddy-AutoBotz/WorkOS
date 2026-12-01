@@ -5,6 +5,7 @@ import {verifyRetainerRiskDelivery} from './support/retainer-risk-delivery-journ
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
@@ -510,9 +511,60 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_type='Retainer Statement Review'")).rows[0].n,2);
     await assert.rejects(pool.query("update commercial_retainer_reviews set reason='Synthetic rewrite' where statement_id=$1",[third.id]));
     const registerPath=scopedStatementPath+'/register',issueGrant='commercial.retainer_eligibility.issue';
+    const retainerClosurePath='/lifecycle/Contract/'+savedRetainer.result.id+'/readiness';
+    const pendingRetainerPeriods=async(identity=finance)=>{
+      const response=await apiRequest(retainerClosurePath,{identity});
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      assert.equal(response.body.available,false);
+      assert.equal(response.body.evidence.overlappingApprovedRetainerPeriods,false);
+      return response.body.evidence.unregisteredApprovedRetainerPeriods;
+    };
+    assert.equal(await pendingRetainerPeriods(),null);
     assert.equal((await apiRequest(registerPath,{identity:finance})).status,403);
     await pool.query("insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true",[reviewRole,issueGrant]);
+    assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
+    assert.equal((await apiRequest(retainerClosurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
+    const temporaryGrants=(await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing returning permission_key`,[finance.id,[...reviewGrants,issueGrant]])).rows;
+    try {
+      assert.equal(await pendingRetainerPeriods(identities.reader),null,'retainer totals require contract-wide worker coverage even with billing grants');
+    } finally {
+      await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
+        [finance.id,temporaryGrants.map(row=>row.permission_key)]);
+    }
     const retainerVersion=savedRetainer.result.versions[0].id;
+    if (reversalScenario==='approved credit') {
+      const overlapReader=await pool.connect();
+      try {
+        await overlapReader.query('begin');
+        // Retained approvals on different contract versions can cover the same days.
+        // Shadow only the source tables in this disposable read-side fixture.
+        await overlapReader.query(`create temp table commercial_retainer_statements on commit drop as
+          select * from public.commercial_retainer_statements where false;
+          create temp table commercial_retainer_reviews on commit drop as
+          select * from public.commercial_retainer_reviews where false;
+          create temp table commercial_contract_versions on commit drop as
+          select * from public.commercial_contract_versions where false`);
+        const otherStatement=crypto.randomUUID();
+        const otherVersion=retainerVersion+'-overlap';
+        for (const [statementId,versionId] of [[third.id,retainerVersion],[otherStatement,otherVersion]]) {
+          await overlapReader.query(`insert into commercial_retainer_statements
+            (id,organization_id,legal_entity_id,contract_id,version_id,starts_on,ends_on,sequence,evidence,source_hash)
+            select $2,organization_id,legal_entity_id,contract_id,$3,starts_on,ends_on,sequence,evidence,source_hash
+            from public.commercial_retainer_statements where id=$1`,[third.id,statementId,versionId]);
+          await overlapReader.query(`insert into commercial_retainer_reviews
+            (statement_id,organization_id,legal_entity_id,source_hash,decision)
+            select $2,organization_id,legal_entity_id,source_hash,decision from public.commercial_retainer_reviews where statement_id=$1`,
+          [third.id,statementId]);
+          await overlapReader.query(`insert into commercial_contract_versions (id,organization_id,legal_entity_id,contract_id,model,currency)
+            select $2,organization_id,legal_entity_id,contract_id,model,currency from public.commercial_contract_versions where id=$1`,
+          [retainerVersion,versionId]);
+        }
+        assert.deepEqual(await readUnregisteredApprovedRetainerPeriods(overlapReader,
+          {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},savedRetainer.result.id,
+          (_req,_params,_alias,coverage)=>{coverage.entityWide=true;}),{overlappingPeriods:true,totals:null});
+      } finally {await overlapReader.query('rollback');overlapReader.release();}
+    }
     const eng=await apiRequest('/engagements',{method:'POST',body:{...engagement.body,model:'retainer',code:'SYN-RETAINER-BILL',
       name:'Synthetic retainer billing',contractId:savedRetainer.result.id,contractVersionId:retainerVersion,startsOn:'2020-01-01',endsOn:'2099-12-31'}});
     assert.equal(eng.status,201,JSON.stringify(eng.body));
@@ -559,6 +611,12 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await issueRetainer({...retainerCommand,engagementId:engagement.result.id})).status,409);
     assert.equal((await issueRetainer({...retainerCommand,amount:'0.01'})).status,400);
     const issuer=await createContext(finance,[...reviewGrants,issueGrant]);
+    const showRetainerClosure=async()=>{
+      await issuer.page.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+      await issuer.page.getByRole('button',{name:'Inspect closure dependencies for SYN-RETAINER-PERIOD',exact:true}).click();
+      return issuer.page.getByRole('region',{name:'Approved retainer statements awaiting billing registration'});
+    };
+    await (await showRetainerClosure()).getByText('1 statement · GBP 3500',{exact:true}).waitFor();
     await issuer.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
     const issueButton=name=>issuer.page.getByRole('button',{name,exact:true});
     await issueButton('Inspect SYN-RETAINER-PERIOD').click();await issueButton('Inspect approved retainer hours').click();
@@ -568,6 +626,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     await pool.query("create trigger reject_test_retainer_audit before insert on audit_logs for each row when(new.action='Issue Retainer Charge') execute function reject_test_po_audit()");
     assert.equal((await issueRetainer(retainerCommand)).status,503);
     assert.equal((await apiRequest(registerPath,{identity:finance})).body.receipt,null,'register membership rolls back with the audit');
+    assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
     await pool.query('drop trigger reject_test_retainer_audit on audit_logs');
     const registerLock=await pool.connect();let parallelIssue;
     try {
@@ -580,6 +639,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     await issuer.page.getByText(/Approved-unbilled · GBP 3500.0000/).waitFor();
     const issued=await issueRetainer(retainerCommand);
     assert.equal(issued.status,201,JSON.stringify(issued.body));assert.equal(issued.body.receipt.amount,'3500.0000');
+    assert.deepEqual(await pendingRetainerPeriods(),[]);
+    await (await showRetainerClosure()).getByText('No approved retainer statements awaiting registration.',{exact:true}).waitFor();
     assert.equal((await issueRetainer({...retainerCommand,reason:'Changed registration'})).status,409);
     assert.equal((await pool.query("select count(*)::int n from billing_eligibility_events where source_type='RETAINER_PERIOD'")).rows[0].n,1);
     // Exercise the installed exclusion constraint independently of the source guard.

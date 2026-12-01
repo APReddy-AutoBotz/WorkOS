@@ -59,6 +59,8 @@ export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
     unregisteredApprovedServicePeriods: RegistrationTotals | null;
+    unregisteredApprovedRetainerPeriods: RegistrationTotals | null;
+    overlappingApprovedRetainerPeriods: boolean;
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
@@ -200,6 +202,9 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
   const chargeCounts = evidence.unconfirmedContractItems == null ? null : object(evidence.unconfirmedContractItems);
   const tmBilling = evidence.tmBilling == null ? null : object(evidence.tmBilling);
   const installments = evidence.outstandingInstallments == null ? null : object(evidence.outstandingInstallments);
+  const retainerPeriods = registrationTotals(evidence.unregisteredApprovedRetainerPeriods);
+  const overlappingRetainerPeriods = flag(evidence.overlappingApprovedRetainerPeriods ?? false);
+  if (overlappingRetainerPeriods && retainerPeriods !== null) throw invalid();
   const beforeRegistration = tmBilling?.beforeRegistration == null ? null : object(tmBilling.beforeRegistration);
   const unconfirmedContractItems = chargeCounts && Object.fromEntries(Object.keys(closureChargeLabels)
     .filter(source => Object.hasOwn(chargeCounts, source))
@@ -211,6 +216,8 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       futureCount:integer(installments.futureCount,0,120), futureAmount:decimal(installments.futureAmount),
     } : null,
       unregisteredApprovedServicePeriods:registrationTotals(evidence.unregisteredApprovedServicePeriods),
+      unregisteredApprovedRetainerPeriods:retainerPeriods,
+      overlappingApprovedRetainerPeriods:overlappingRetainerPeriods,
       unregisteredServiceUnitCharges:registrationTotals(evidence.unregisteredServiceUnitCharges),
       openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
       pendingAssignmentApprovals: visibleCount(evidence.pendingAssignmentApprovals ?? null), pendingTimesheetApprovals: visibleCount(evidence.pendingTimesheetApprovals), unacceptedMilestones: evidence.unacceptedMilestones === null ? null : count(evidence.unacceptedMilestones),

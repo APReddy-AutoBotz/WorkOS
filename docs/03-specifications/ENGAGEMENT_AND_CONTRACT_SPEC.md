@@ -50,6 +50,8 @@ Contract closure inspection includes approved managed-service fixed-period revie
 
 Contract and engagement closure inspection also includes accepted unit receipts that resolve to a current billable charge and have no billing registration. The same server-side source calculation supplies amounts for the registration preview and the closure totals. The reviewer needs current access to the contract and service-unit registration in the selected legal entity. Contract inspection covers the contract's engagements. Engagement inspection covers only the selected engagement. The count measures accepted receipts because each receipt can contain a fractional quantity.
 
+Retainer contract closure inspection includes the latest approved statements with a positive retained charge and no covering billing registration. Superseded statement revisions and overlapping registered periods are excluded. Retainer billing access and contract-wide worker visibility are required. The view withholds totals when approved statements overlap and asks the reviewer to reconcile the dates. Registration separately verifies the current work, terms and responsible engagement.
+
 ## Migration and rollback
 
 Existing clients/projects migrate to neutral default engagements with preserved IDs/mappings where practical. The migration reconciles counts and dates. Rollback retains compatibility views until migrated records are proven; destructive removal waits for a later release.
