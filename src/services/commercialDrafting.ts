@@ -4,6 +4,7 @@ import {canonicalHours,decimalQuantity,formatQuantity,sumHours as sumExactAmount
 import {authService} from './authService';
 import {api, ApiClientError, getOrganizationScope, getToken, type ApiRequestContext} from './apiClient';
 import {getEffectivePermissions} from './permissions';
+import {commercialStageDeadline,commercialStageDueMinutes} from './commercialReviewTiming';
 
 const costDecimal=z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
 const fixedFeeCostEntry=z.object({
@@ -336,11 +337,11 @@ const poReviewTerms=z.object({orderId:z.string(),contractId:z.string(),contractV
   value:costDecimal,startsOn:z.string().date(),endsOn:z.string().date(),warningThresholdPercent:costDecimal,
   lifecycleId:z.string(),amendmentId:z.string().nullable()}).strict();
 const poReviewReceipt=z.object({id:poReviewId,policyId:poReviewId,status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),
-  stage:z.number().int().min(0).max(9).nullable(),terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
+  stage:z.number().int().min(0).max(9).nullable(),stageDeadline:commercialStageDeadline,terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
   history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
     actorId:poReviewId,role:z.string(),reason:z.string()}).strict()).max(11)}).strict();
 const poReviewWorkspace=z.object({currentPolicyId:poReviewId.nullable(),latestPolicyId:poReviewId.nullable(),today:z.string().date(),
-  canPropose:z.boolean(),drafts:z.array(poReviewReceipt).max(20)}).strict();
+  canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,drafts:z.array(poReviewReceipt).max(20)}).strict();
 export type PurchaseOrderReviewWorkspace=z.infer<typeof poReviewWorkspace>;
 export type PurchaseOrderReview=z.infer<typeof poReviewReceipt>;
 const reviewPath=(order:PurchaseOrder)=>`/purchase-orders/${encodeURIComponent(order.id)}/release-reviews`;
@@ -350,7 +351,7 @@ const reviewReceipt=(value:unknown,order:PurchaseOrder,id?:string)=>{
   return review;
 };
 const contractReview=z.object({contractId:z.string(),id:poReviewId,policyId:poReviewId,status:poReviewReceipt.shape.status,
-  stage:poReviewReceipt.shape.stage,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
+  stage:poReviewReceipt.shape.stage,stageDeadline:commercialStageDeadline,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
   previousTerms:z.record(z.string(),z.unknown()),reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),publishedVersionId:z.string().nullable()}).strict();
 const contractReviewWorkspace=poReviewWorkspace.extend({drafts:z.array(contractReview).max(20)});
 export type ContractTermReview=Omit<z.infer<typeof contractReview>,'terms'|'previousTerms'>&{terms:ContractTerms;previousTerms:ContractTerms};
@@ -1018,13 +1019,14 @@ export const commercialDraftingService = {
     request(context,'GET',`/purchase-orders/${encodeURIComponent(order.id)}/release`,undefined,value=>({
       release:releaseResponse(value,order),reviewRequired:object(value).reviewRequired===true,
     })),
-  purchaseOrderReviews:(order:PurchaseOrder,context:CommercialDraftingContext)=>request(context,'GET',reviewPath(order),undefined,value=>{
+  purchaseOrderReviews:(order:PurchaseOrder,context:CommercialDraftingContext,overdueOnly=false)=>request(context,'GET',
+    reviewPath(order)+(overdueOnly?'?overdueOnly=true':''),undefined,value=>{
     const workspace=poReviewWorkspace.parse(value);
     for (const review of workspace.drafts) reviewReceipt(review,order);
     return workspace;
   }),
   savePurchaseOrderReviewPolicy:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;effectiveFrom:string;
-    enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string})=>
+    enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string;stageDueMinutes?:number})=>
     request(context,'POST',`${reviewPath(order)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
   savePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{draftId:string;expectedPolicyId:string;reason:string})=>
     request(context,'POST',reviewPath(order),{...payload,contractVersionId:order.contractVersionId},value=>reviewReceipt(value,order,payload.draftId)),
@@ -1052,12 +1054,13 @@ export const commercialDraftingService = {
       if (contract.id !== id || contract.latestVersion !== input.expectedVersion + 1) throw invalid();
       return contract;
     }),
-  contractTermReviews:(id:string,context:CommercialDraftingContext)=>request(context,'GET',contractReviewPath(id),undefined,value=>{
+  contractTermReviews:(id:string,context:CommercialDraftingContext,overdueOnly=false)=>request(context,'GET',
+    contractReviewPath(id)+(overdueOnly?'?overdueOnly=true':''),undefined,value=>{
     const workspace=contractReviewWorkspace.parse(value);
     return {...workspace,drafts:workspace.drafts.map(row=>contractReviewReceipt(row,id))};
   }),
   saveContractTermReviewPolicy:(id:string,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;
-    effectiveFrom:string;enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string})=>
+    effectiveFrom:string;enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string;stageDueMinutes?:number})=>
     request(context,'POST',`${contractReviewPath(id)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
   saveContractTermReview:(id:string,input:AppendContractVersionInput,draftId:string,expectedPolicyId:string,context:CommercialDraftingContext)=>
     request(context,'POST',contractReviewPath(id),{draftId,expectedPolicyId,revision:{...termsBody(input),expectedVersion:input.expectedVersion,reason:input.reason}},

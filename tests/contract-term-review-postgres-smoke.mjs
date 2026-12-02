@@ -39,7 +39,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,termReviewPermissions.denied]);
     assert.equal(check(await post(`/contracts/${legacy.contract.id}/versions`,legacy.revision),201).latestVersion,2);
     assert.deepEqual(check(await get(base),200).versions,[prior]);
-    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],reason:'Synthetic effective contract control'};
+    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,reason:'Synthetic effective contract control'};
     check(await post(`${path}/policy`,policy,first),403);
     check(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
     const policyId=check(await post(`${path}/policy`,policy),201).id;
@@ -65,8 +65,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const submit=async route=>{
       const command={requestId:randomUUID()};
       check(await post(`${route}/submit`,command,owner),403);
-      assert.equal(check(await post(`${route}/submit`,command),201).stage,0);
-      assert.equal(check(await post(`${route}/submit`,command),201).stage,0);
+      const started=check(await post(`${route}/submit`,command),201);
+      assert.equal(started.stageDeadline?.stage,0);
+      assert.equal(started.stageDeadline?.overdue,false);
+      assert.equal(check(await post(`${route}/submit`,command),201).stageDeadline?.dueAt,started.stageDeadline.dueAt);
     };
     const decision=async(route,stage,outcome,who,status=201,requestId=randomUUID())=>
       check(await post(`${route}/decide`,{requestId,expectedStage:stage,outcome,reason:'Synthetic independent decision'},who),status);
@@ -117,7 +119,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await amendmentWorkspace(request,'Contract',contract.id)).lifecycle.contractVersionId,prior.id);
     const next={...revision,expectedVersion:2,effectiveFrom:addUtcDays(revision.effectiveFrom,1)};
     check(await post(`${base}/versions`,next),409);
-    check(await post(`${path}/policy`,{...policy,expectedPolicyId:policyId,enabled:false,reason:'Synthetic authorized rollback'}),201);
+    check(await post(`${path}/policy`,{...policy,expectedPolicyId:policyId,enabled:false,stageDueMinutes:undefined,reason:'Synthetic authorized rollback'}),201);
     assert.equal(check(await post(`${base}/versions`,next),201).latestVersion,3);
     assert.deepEqual(check(await post(`${approvedRoute}/publish`,{}),201),receipt);
     assert((await notices(owner)).some(n=>n.id===notice.id&&n.readAt));

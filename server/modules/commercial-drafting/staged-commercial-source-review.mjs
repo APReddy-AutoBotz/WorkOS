@@ -9,11 +9,12 @@ const inbox=['commercial.contracts.view','notifications.view'];
 const uuid=z.string().uuid();
 const reason=z.string().trim().min(3).max(1000);
 const person=z.object({userId:uuid,role:z.string().trim().min(1).max(80)}).strict();
+const {history,transition,emit,submitInput,decisionInput,stageDueMinutes,reviewQuery}=stagedCommercialReview;
 const policySchema=z.object({expectedPolicyId:uuid.nullable(),effectiveFrom:z.string().date(),enabled:z.boolean(),
-  owner:person,stages:z.array(person).min(1).max(10),reason}).strict()
-  .refine(x=>new Set(x.stages.map(stage=>stage.userId)).size===x.stages.length);
+  owner:person,stages:z.array(person).min(1).max(10),reason,stageDueMinutes}).strict()
+  .refine(x=>new Set(x.stages.map(stage=>stage.userId)).size===x.stages.length
+    && (x.enabled || x.stageDueMinutes===undefined));
 const empty=z.object({}).strict();
-const {history,transition,emit,submitInput,decisionInput}=stagedCommercialReview;
 const keys=r=>[r.organizationScope.organizationId,r.organizationScope.legalEntityId,r.params.id];
 const actor=r=>({userId:r.user.sub,role:r.user.activeRole});
 const one=async(c,sql,args)=>(await c.query(sql,args)).rows[0];
@@ -28,7 +29,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
 
   async function policy(c,r) {
     const active=await one(c,'select budget_approval_current_policy($1,$2,$4,$3) id',[...keys(r),kind]);
-    const latest=await one(c,`select id,version,effective_from::text effective_date,enabled from budget_approval_policies
+    const latest=await one(c,`select id,version,effective_from::text effective_date,enabled,stage_due_minutes from budget_approval_policies
       where (organization_id,legal_entity_id,entity_type,entity_id)=($1,$2,$4,$3) order by version desc limit 1`,[...keys(r),kind]);
     return {active:active.id,latest};
   }
@@ -59,7 +60,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     }
   }
 
-  const selectReview=`select d.*,p.owner_role,p.owner_user_id,p.stages,${linkedColumns}
+  const selectReview=`select d.*,p.organization_id,p.legal_entity_id,p.owner_role,p.owner_user_id,p.stages,${linkedColumns}
     from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
     ${join}
     where (p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)=($1,$2,'${kind}',$3)`;
@@ -77,6 +78,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
       ...source.reviewFields?.(r,row),
       owns:row.proposer_id===r.user.sub&&row.proposer_role===r.user.activeRole,
       canDecide:current?.userId===r.user.sub&&current.role===r.user.activeRole,
+      ...(state.stageDeadline?{stageDeadline:state.stageDeadline}:{}),
       history:state.rows.map(({sequence,outcome,actor_id,active_role,reason})=>({sequence,outcome,actorId:actor_id,role:active_role,reason}))};
   }
 
@@ -101,7 +103,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     details:'Scoped commercial review evidence retained.',reason:'See the protected review record.'});
 
 
-  router.get(path,handle(empty,false,async(c,r)=>{
+  router.get(path,handle(reviewQuery,false,async(c,r,query)=>{
     const record=await readSource(c,r), configured=await policy(c,r), person=actor(r);
     const ownerWorker=source.ownerWorker?await source.ownerWorker(c,r):null;
     const {rows}=await c.query(`${selectReview} and ((d.proposer_id=$4 and d.proposer_role=$5) or
@@ -111,12 +113,14 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
         and exists(select from budget_approval_transitions where draft_id=d.id and sequence=0)) or
         ($9 and budget_approval_actor_valid($1,$2,$4,$5,$8) and exists(select from budget_approval_transitions
         where draft_id=d.id and sequence=jsonb_array_length(p.stages) and outcome='Approved')))
+      and (not $12::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
       order by d.created_at desc,d.id limit 20`,[...keys(r),person.userId,person.role,JSON.stringify([person]),
         reviewerPermissions,['commercial.contracts.view',...new Set([manage,finalPermission])],source.canFinalizeOtherProposals===true,
-        ownerWorker,Boolean(source.ownerWorker)]);
+        ownerWorker,Boolean(source.ownerWorker),query.overdueOnly==='true']);
     const drafts=[];
     for (const row of rows) drafts.push(await view(c,r,row));
     return {currentPolicyId:configured.active,latestPolicyId:configured.latest?.id??null,today:record.today,
+      ...(configured.latest?.stage_due_minutes!=null?{latestStageDueMinutes:configured.latest.stage_due_minutes}:{}),
       canPropose:!record.released&&canPropose(record,r.user.sub),drafts};
   }));
 
@@ -132,11 +136,14 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     }
     const id=randomUUID();
     await c.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,
-      effective_from,enabled,owner_user_id,owner_role,stages,actor_id,active_role,reason)
-      values($1,$2,$3,$14,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)`,
+      effective_from,enabled,owner_user_id,owner_role,stages,actor_id,active_role,reason,stage_due_minutes)
+      values($1,$2,$3,$14,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$15)`,
     [id,...keys(r),(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.owner.userId,input.owner.role,
-      JSON.stringify(input.stages),r.user.sub,r.user.activeRole,input.reason,kind]);
-    await recordAudit(c,r,audit,`Configure ${label}`,id,configured.latest?{policyId:configured.latest.id}:null,{policyId:id,enabled:input.enabled});
+      JSON.stringify(input.stages),r.user.sub,r.user.activeRole,input.reason,kind,input.stageDueMinutes??null]);
+    const timed=input.stageDueMinutes!==undefined || configured.latest?.stage_due_minutes!=null;
+    await recordAudit(c,r,audit,`Configure ${label}`,id,
+      configured.latest?{policyId:configured.latest.id,...(timed?{stageDueMinutes:configured.latest.stage_due_minutes}:{})}:null,
+      {policyId:id,enabled:input.enabled,...(timed?{stageDueMinutes:input.stageDueMinutes??null}:{})});
     return {id};
   },configure));
 
@@ -163,7 +170,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     const row=await one(c,`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
       command,before_terms,after_terms,witness) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
     [input.draftId,active.id,r.user.sub,r.user.activeRole,changeOwner.id,changeOwner.employee_record_id,command,terms.before,terms.after,witness]);
-    const saved={...row,owner_role:active.owner_role,stages:active.stages};
+    const saved={...row,organization_id:active.organization_id,legal_entity_id:active.legal_entity_id,owner_role:active.owner_role,stages:active.stages};
     await emit(c,r,saved,'commercial.approval_required',null,null,eventOptions);
     await recordAudit(c,r,audit,`Save ${label}`,row.id,null,{status:'Draft'});
     return view(c,r,saved);

@@ -182,6 +182,7 @@ const expected = [
   '153_wos06_contract_term_reviews',
   '154_wos06_tm_valuation_policy_reviews',
   '155_wos06_budget_approval_value_thresholds',
+  '156_wos05_commercial_review_stage_deadlines',
 ];
 
 export function expectedMigrationsFrom(first) {

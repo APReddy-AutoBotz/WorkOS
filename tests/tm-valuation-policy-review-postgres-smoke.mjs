@@ -38,7 +38,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,tmPolicyReviewPermissions.denied]);
     ownerKeys.set(second.id,checked(await get(policies+'?engagementId='+engagement.id,second),200).ownerKey);
     const path=base+'/engagements/'+engagement.id+'/valuation-policy-reviews';
-    const config={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(reviewer),account(second)],reason:'Synthetic prospective review'};
+    const config={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(reviewer),account(second)],stageDueMinutes:30,reason:'Synthetic prospective review'};
     checked(await postReview(path+'/policy',config,reviewer),403);
     checked(await postReview(path+'/policy',{...config,owner:account(reviewer)}),409);
     checked(await request(path,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
@@ -68,7 +68,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const other=checked(await postReview(path,{...proposal,draftId:randomUUID(),policy:{...next,requestId:randomUUID(),
       definition:{...next.definition,rounding:'DOWN'},reason:'Synthetic correction case'}}),201);
     const correctionRoute=path+'/'+other.id;
-    checked(await postReview(correctionRoute+'/submit',{requestId:randomUUID()}),201);
+    assert.equal(checked(await postReview(correctionRoute+'/submit',{requestId:randomUUID()}),201).stageDeadline?.stage,0);
+    assert.deepEqual(checked(await get(path+'?overdueOnly=true',reviewer),200).drafts,[]);
     const correction={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic correction required'};
     await pool.query(`create function fail_synthetic_tm_policy_notice() returns trigger language plpgsql as $$ begin
       if new.event_key='approval.rejected_or_correction_required' then raise exception 'Synthetic send failure'; end if;

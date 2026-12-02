@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {StageDeadline,StageDurationInput} from './StageDeadline';
 import {commercialDraftingService as service,isCommercialDraftingContextCurrent,
   type PurchaseOrder,type CommercialDraftingContext,type PurchaseOrderReviewWorkspace} from '../services/commercialDrafting';
 
@@ -13,6 +14,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   const [workspace,setWorkspace]=useState<PurchaseOrderReviewWorkspace|null>(null);
   const [enabled,setEnabled]=useState(true),[owner,setOwner]=useState(emptyPerson),[stages,setStages]=useState([emptyPerson()]);
   const [effectiveFrom,setEffectiveFrom]=useState(''),[policyReason,setPolicyReason]=useState('');
+  const [duration,setDuration]=useState('');
   const [selected,setSelected]=useState(''),[reason,setReason]=useState(''),[comment,setComment]=useState('');
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const active=workspace?.drafts.find(item=>item.id===selected);
@@ -23,10 +25,11 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   const user=authService.getCurrentUser();
   const canConfigure=Boolean(user && getEffectivePermissions(user).includes('commercial.purchase_order_reviews.configure'));
 
-  async function refresh() {
-    const next=await service.purchaseOrderReviews(order,context);
+  async function refresh(overdueOnly=false) {
+    const next=await service.purchaseOrderReviews(order,context,overdueOnly);
     if (!isCurrent()) return;
     setWorkspace(next);
+    setDuration(String(next.latestStageDueMinutes??''));
     setEffectiveFrom(previous=>previous||next.today);
     onPolicy(Boolean(next.currentPolicyId));
   }
@@ -45,7 +48,8 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     event.preventDefault();
     if (!workspace||!canConfigure) return;
     void run(async()=>{
-      await service.savePurchaseOrderReviewPolicy(order,context,{expectedPolicyId:workspace.latestPolicyId,effectiveFrom,enabled,owner,stages,reason:policyReason.trim()});
+      await service.savePurchaseOrderReviewPolicy(order,context,{expectedPolicyId:workspace.latestPolicyId,effectiveFrom,enabled,owner,stages,
+        reason:policyReason.trim(),...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{})});
       if (isCurrent()) await refresh();
     });
   }
@@ -75,10 +79,12 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   return <fieldset disabled={busy}>
     <legend>Purchase order release review</legend>
     <button type="button" onClick={()=>void run(refresh)}>Load release reviews</button>
+    <button type="button" onClick={()=>void run(()=>refresh(true))}>Load overdue release reviews</button>
     {message&&<p role="alert">{message}</p>}
     {workspace&&!released&&<p>{workspace.currentPolicyId?'Staged release review is required.':'External release evidence can be recorded.'}</p>}
     {workspace&&!released&&canConfigure&&<form onSubmit={savePolicy} aria-label="Purchase order review policy">
       <label><input type="checkbox" checked={enabled} onChange={event=>setEnabled(event.target.checked)}/>Require staged release review</label>
+      {enabled&&<StageDurationInput value={duration} onChange={setDuration}/>}
       <label>Review policy effective date <input type="date" required value={effectiveFrom} onChange={event=>setEffectiveFrom(event.target.value)}/></label>
       <label>Change owner account ID <input required value={owner.userId} onChange={event=>setOwner({...owner,userId:event.target.value.trim()})}/></label>
       <label>Change owner role <input required value={owner.role} onChange={event=>setOwner({...owner,role:event.target.value})}/></label>
@@ -102,6 +108,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     </select></div>}
     {active&&<section aria-label="Selected purchase order release proposal">
       <p>{active.status}{active.stage!==null&&` · Stage ${active.stage+1}`}</p>
+      <StageDeadline deadline={active.stageDeadline}/>
       <p>{active.terms.currency} {active.terms.value} · {active.terms.startsOn} to {active.terms.endsOn} · Warning threshold {active.terms.warningThresholdPercent}%</p>
       <p>Contract version {active.terms.contractVersionId}</p>
       <ol>{active.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

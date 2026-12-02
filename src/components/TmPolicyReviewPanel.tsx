@@ -1,6 +1,7 @@
 import {useState,type FormEvent} from 'react';
 import {tmPolicyReviews,type TmPolicyReview,type TmPolicyReviewWorkspace} from '../services/governedTmValuations';
 import {hasRatePermission,type RateContext} from '../services/rateCandidates';
+import {StageDeadline,StageDurationInput} from './StageDeadline';
 
 const emptyPerson=()=>({userId:'',role:''});
 
@@ -17,11 +18,13 @@ function ReviewTerms({label,terms}:{label:string;terms:TmPolicyReview['terms']})
 export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelection,disabled,canPublish,run,refresh,onPublished}:{
   engagementId:string;workspace:TmPolicyReviewWorkspace;selection:string;setSelection:(value:string)=>void;
   disabled:boolean;canPublish:boolean;run:(action:(c:RateContext)=>Promise<void>)=>Promise<void>;
-  refresh:(c:RateContext)=>Promise<void>;onPublished:(id:string)=>void;
+  refresh:(c:RateContext,overdueOnly?:boolean)=>Promise<void>;onPublished:(id:string)=>void;
 }) {
   const [owner,setOwner]=useState(emptyPerson),[stages,setStages]=useState([emptyPerson()]);
   const [enabled,setEnabled]=useState(true),[effectiveFrom,setEffectiveFrom]=useState(''),[policyReason,setPolicyReason]=useState('');
   const [comment,setComment]=useState('');
+  const [durationEdit,setDurationEdit]=useState<string|null>(null);
+  const duration=durationEdit??String(workspace.latestStageDueMinutes??'');
   const row=workspace.drafts.find(d=>d.id===selection);
   const current=row?.policyId===workspace.currentPolicyId;
   const canConfigure=hasRatePermission('commercial.tm_policy_reviews.configure');
@@ -30,8 +33,10 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
     event.preventDefault();
     void run(async(c)=>{
       await tmPolicyReviews.configure(engagementId,{expectedPolicyId:workspace.latestPolicyId,enabled,owner,stages,
-        effectiveFrom:effectiveFrom||workspace.today,reason:policyReason.trim()},c);
+        effectiveFrom:effectiveFrom||workspace.today,reason:policyReason.trim(),
+        ...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{})},c);
       await refresh(c);
+      setDurationEdit(null);
     });
   }
 
@@ -47,9 +52,11 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
 
   return <fieldset disabled={disabled} className="space-y-2">
     <legend>Valuation policy review</legend>
+    <button type="button" onClick={()=>void run(c=>refresh(c,true))}>Load overdue valuation policy reviews</button>
     {workspace.currentPolicyId&&<p>Staged review is required before publishing valuation policies.</p>}
     {canConfigure&&<form aria-label="Valuation policy review configuration" onSubmit={configure} className="space-y-2">
       <label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Require staged review for this engagement</label>
+      {enabled&&<StageDurationInput value={duration} onChange={setDurationEdit}/>}
       <label>Valuation policy review effective date <input type="date" required value={effectiveFrom||workspace.today} onChange={e=>setEffectiveFrom(e.target.value)}/></label>
       <label>Valuation change owner account ID <input required value={owner.userId} onChange={e=>setOwner({...owner,userId:e.target.value.trim()})}/></label>
       <label>Valuation change owner role <input required value={owner.role} onChange={e=>setOwner({...owner,role:e.target.value})}/></label>
@@ -70,6 +77,7 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
     </select></label>}
     {row&&<section aria-label="Selected valuation policy proposal">
       <p>{row.status==='Applied'?'Published':row.status}{row.stage!==null&&` · Stage ${row.stage+1}`}</p>
+      <StageDeadline deadline={row.stageDeadline}/>
       {row.previousPolicy&&<ReviewTerms label="Published valuation policy" terms={row.previousPolicy}/>}
       <ReviewTerms label="Proposed valuation policy" terms={row.terms}/>
       <ol>{row.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

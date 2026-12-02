@@ -226,8 +226,8 @@ const TmEngagement = ({
       setRates(null);
       setSnapshot(null);
     });
-  const refreshPolicyReviews=async(c:RateContext)=>{
-    const reviews=await tmPolicyReviews.load(engagementId,c);
+  const refreshPolicyReviews=async(c:RateContext,overdueOnly=false)=>{
+    const reviews=await tmPolicyReviews.load(engagementId,c,overdueOnly);
     setReviewWorkspace(reviews);
     setPublicationReviewPolicyId(reviews.currentPolicyId);
     return reviews;
@@ -513,7 +513,7 @@ const TmEngagement = ({
       </button>
       {reviewWorkspace&&<TmPolicyReviewPanel engagementId={engagementId} workspace={reviewWorkspace} selection={reviewSelection}
         setSelection={setReviewSelection} disabled={busy||!!pending} canPublish={canPolicy} run={run}
-        refresh={async(c)=>{await refreshPolicyReviews(c);}} onPublished={id=>{
+        refresh={async(c,overdueOnly)=>{await refreshPolicyReviews(c,overdueOnly);}} onPublished={id=>{
           setPolicies(null);
           setSources([]);
           setEffectivePolicy(null);
