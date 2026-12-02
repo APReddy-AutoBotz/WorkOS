@@ -139,6 +139,9 @@ jobs:
           npm run test:assignment-approval-postgres
           npm run test:assignment-creation-postgres
 
+      - name: Verify effective assignment notices and delivery in PostgreSQL
+        run: node tests/assignment-effective-notice-journey.mjs
+
       - name: Verify scoped workforce directory postgres
         run: npm run test:workforce-directory-postgres
 

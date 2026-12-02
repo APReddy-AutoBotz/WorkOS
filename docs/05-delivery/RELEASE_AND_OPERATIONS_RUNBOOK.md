@@ -248,6 +248,14 @@ The stage opening uses the current named or eligible delegated approver. The ove
 
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
 
+### Effective assignment notices
+
+Apply migrations 164 and 165. The scheduler records new active assignments at the effective business date, or immediately for a version already effective. It uses the organization time zone for the start date. Final approved material changes use the saved assignment version and final decision. A prospective creation or change that is superseded before it takes effect is evaluated against the later saved version. Versions written before migration 165 do not create a schedule.
+
+The affected worker and the distinct scoped project manager can read and acknowledge the mandatory in-app notice in Notifications. The in-app template uses the versioned English copy. In **External delivery event**, select **Assignment or approved change takes effect**. Authorized settings operators can publish localized plain-text Email and Teams copy for the selected legal entity. Required channels override recipient preferences, and optional channels follow them. The worker rechecks the recipient, project scope, release, channel policy and pinned destination before dispatch.
+
+For a pending source, an authorized operations reader can join `assignment_notice_schedule.version_id` to `assignment_versions.id` and filter on organization and legal entity. A `RECIPIENT_UNAVAILABLE` issue calls for checking the existing worker or manager account link, active role and scoped permissions. The scheduler retries a due source after five minutes. Inspect external attempts through the event selector. Disable the affected external channel policies for rollback and retain source, schedule, in-app and attempt evidence. Reconcile uncertain provider acceptance before taking another delivery action.
+
 ### Provider degradation alerts
 
 Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.

@@ -97,6 +97,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     assert.equal(await countPending(pool),0,'final approval removes the proposal');
     const source = (await pool.query('select * from project_allocations where id=$1', [v.assignmentId])).rows[0]; assert(source); assert.equal(String(source.percentage), '20');
     const versions = (await pool.query('select * from assignment_versions where assignment_id=$1', [v.assignmentId])).rows; assert.equal(versions.length, 1); assert.equal(versions[0].sequence, 1); assert.equal(versions[0].change_kind, 'Created');
+    const finalRequest = finalRace.find(r => r.status === 201);
+    assert.deepEqual((await pool.query('select operation_id, correlation_id, approval_transition_id from assignment_notice_sources where version_id=$1', [versions[0].id])).rows[0], {
+      operation_id: decision.body.receipt.operationId,
+      correlation_id: finalRequest.response.headers.get('x-correlation-id'),
+      approval_transition_id: decision.body.receipt.id,
+    });
     assert.equal((await request(base + '/instances')).body.instances.length, 0, 'creation requests do not contaminate old material-only list DTOs');
     const rejected = await create(), rejectedSource = JSON.stringify(rejected.proposed);
     assert.equal((await decideAssignment(request, ids.manager, rejected, 'Rejected')).status, 201); await noSource(rejected.assignmentId); assert.equal((await get(rejected.id)).state.status, 'Rejected'); assert.equal(JSON.stringify((await get(rejected.id)).proposed), rejectedSource);

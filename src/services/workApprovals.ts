@@ -1,3 +1,4 @@
+import {assignmentEffectiveNoticeKey, assignmentEffectiveTemplateId} from '../../shared/assignment-effective-notice.mjs';
 import {createCanonicalDelegationClient,validInstanceDelegations,validStageReceipt,type DelegationBinding} from './canonicalDelegations';
 import {createLeaveApprovalClient,decodeLeaveNotice,type LeaveApprovalNotice} from './leaveApprovals';
 import { reversalDecisionClient } from './reversalReviewDecisions';
@@ -299,7 +300,26 @@ const stagedCommercialNotice = (v: unknown): StagedCommercialNotice => {
         v.deliveryId!==v.id || v.deliveryStatus!=='Delivered' || !instant(v.createdAt) || (v.readAt!==null && !instant(v.readAt))) return invalid();
     return v as StagedCommercialNotice;
 };
-export type CanonicalWorkNotice=StagedCommercialNotice|CommercialApprovalPromptNotice|IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
+type AssignmentEffectiveNotice = Omit<InvoiceExportNotice,'kind'|'batchId'|'eventKey'|'policyClass'|'channelDecision'> & {
+    kind:'assignment-effective';
+    assignmentId:string;
+    sourceVersion:string;
+    eventKey:'assignment.created_or_materially_changed';
+    policyClass:'ACTION_REQUIRED';
+    channelDecision:'Required';
+};
+const assignmentEffectiveNotice = (v:unknown):AssignmentEffectiveNotice => {
+    if (!object(v) || !keys(v,['kind','id','eventId','assignmentId','sourceVersion','eventKey','policyClass','templateId',
+        'operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt']) ||
+        v.kind!=='assignment-effective' || !uuid(v.id) || !uuid(v.sourceVersion) || v.eventId!==v.sourceVersion ||
+        !text(v.assignmentId) || v.eventKey!==assignmentEffectiveNoticeKey || v.templateId!==assignmentEffectiveTemplateId ||
+        !text(v.operationId) || !text(v.locale,100) || !text(v.title,200) || !text(v.body,2000) ||
+        !Array.isArray(v.reasons) || !['affected_worker','assignment_manager','affected_worker,assignment_manager'].includes(v.reasons.join(',')) ||
+        v.policyClass!=='ACTION_REQUIRED' || v.channelDecision!=='Required' || v.deliveryId!==v.id ||
+        v.deliveryStatus!=='Delivered' || !instant(v.createdAt) || (v.readAt!==null && !instant(v.readAt))) return invalid();
+    return v as AssignmentEffectiveNotice;
+};
+export type CanonicalWorkNotice=AssignmentEffectiveNotice|StagedCommercialNotice|CommercialApprovalPromptNotice|IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
 export type WorkApprovalContext = ApiRequestContext & {
     mode: 'read' | 'configure' | 'decide' | 'inbox' | 'assignment' | 'assignment-decide' | 'leave' | 'leave-decide' | 'delegation';
     identityKey: string;
@@ -397,7 +417,7 @@ const notification = (v: unknown): CanonicalWorkNotice => {
     if(object(v)&&v.kind==='retainer-risk')return retainerRiskNotice(v);
     if(object(v)&&v.kind==='purchase-order-risk')return purchaseOrderRiskNotice(v);
     if(object(v)&&(v.kind==='fixed-fee-risk'||v.kind==='monthly-margin-risk'))return engagementRiskNotice(v);
-    if(object(v)&&v.kind==='milestone-billing-eligibility')return milestoneBillingNotice(v); if(object(v)&&v.kind==='invoice-action')return invoiceActionNotice(v); if(object(v)&&v.kind==='invoice-export')return invoiceExportNotice(v);if(object(v)&&v.kind==='tm-billing-eligibility')return tmBillingNotice(v);
+    if(object(v)&&v.kind==='milestone-billing-eligibility')return milestoneBillingNotice(v); if(object(v)&&v.kind==='assignment-effective')return assignmentEffectiveNotice(v); if(object(v)&&v.kind==='invoice-action')return invoiceActionNotice(v); if(object(v)&&v.kind==='invoice-export')return invoiceExportNotice(v);if(object(v)&&v.kind==='tm-billing-eligibility')return tmBillingNotice(v);
     if(object(v)&&v.kind==='work-period')return decodePeriodNotice(v); if (!object(v) || !keys(v, ['id', 'eventId', 'instanceId', 'timesheetId', 'submissionId', 'transitionSequence', 'eventKey', 'policyClass', 'templateId', 'operationId', 'locale', 'title', 'body', 'reasons', 'channelDecision', 'createdAt', 'readAt']) || !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.transitionSequence, 0, 10) || (!APPROVAL_EVENT_KEYS.includes(v.eventKey as string) && v.eventKey!=='approval.overdue_or_escalated') || !uuid(v.templateId) || !text(v.operationId) || v.eventId !== approvalEventIdentity(v.instanceId, v.transitionSequence, v.eventKey, v.operationId) || !text(v.locale, 100) || !text(v.title, 1200) || !text(v.body, 12000) || !Array.isArray(v.reasons) || v.reasons.length < 1 || v.reasons.some(r => !(v.eventKey==='approval.overdue_or_escalated'?['current_stage_approver','escalation_target']:['requester','affected_worker','current_stage_approver']).includes(r)) || v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || !instant(v.createdAt) || v.readAt !== null && !instant(v.readAt) || (v.eventKey === 'approval.completed' ? v.policyClass !== 'INFORMATIONAL' || v.channelDecision !== 'Enabled' : v.policyClass !== (v.eventKey==='approval.overdue_or_escalated'?'CONTROL_MANDATORY':'ACTION_REQUIRED') || v.channelDecision !== 'Required'))
     return invalid(); return v as WorkApprovalNotification; };
 const request = async (method: 'GET' | 'POST', tail: string, c: WorkApprovalContext | null, body?: Record<string, unknown>) => { const captured = owner(c), expected = await ownerKey(captured); owner(captured); const raw = await api.requestWithContext<unknown>(method, '/api/v1/work-approvals' + tail, body ? { ...body, expectedOwnerKey: expected } : undefined, captured); owner(captured); if (!object(raw) || raw.contractVersion !== WORK_APPROVAL_VERSION || raw.organizationId !== captured.scope.organizationId || raw.legalEntityId !== captured.scope.legalEntityId || raw.ownerKey !== expected || !uuid(raw.actorUserId) || captured.actorId !== undefined && raw.actorUserId !== captured.actorId)

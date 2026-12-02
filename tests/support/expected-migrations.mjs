@@ -190,6 +190,8 @@ const expected = [
   '161_wos07_invoice_operational_alert_delivery',
   '162_wos07_work_period_external_channels',
   '163_wos07_approval_stage_external_channels',
+  '164_wos07_assignment_notice_source',
+  '165_wos07_effective_assignment_notices',
 ];
 
 export function expectedMigrationsFrom(first) {
