@@ -63,6 +63,8 @@ export function budgetApprovalEventIdentity(instance, sequence, key, operationId
 }
 export const purchaseOrderReviewEventIdentity = (...args) =>
     budgetApprovalEventIdentity(...args).replace(/^budget-approval\//, 'purchase-order-review/');
+export const contractTermReviewEventIdentity = (...args) =>
+    budgetApprovalEventIdentity(...args).replace(/^budget-approval\//, 'contract-term-review/');
 export const approvalRecipients = rows => {
     const map = new Map();
     for (const r of rows) {

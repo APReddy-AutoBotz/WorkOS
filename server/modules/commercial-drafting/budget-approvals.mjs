@@ -81,7 +81,7 @@ function participants(row) {
   return {author:{userId:row.proposer_id,role:row.proposer_role},owner:{userId:row.owner_id,role:row.owner_role}};
 }
 
-async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,eventIdentity=budgetApprovalEventIdentity,authorize=identity,purchaseOrder=false}={}) {
+async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,eventIdentity=budgetApprovalEventIdentity,authorize=identity,noticeSource}={}) {
   const {author,owner}=participants(row);
   const deliveries=key==='approval.action_required' ? [[stage,'current_stage_approver']] :
     [[author,'requester'],...(key==='approval.completed'?[]:[[owner,'commercial_change_owner']])];
@@ -94,11 +94,11 @@ async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,event
     recipients.set(person.userId,previous);
   }
   const eventId=eventIdentity(row.id,sequence,key,r.operationId);
+  const table=noticeSource==='PurchaseOrder'?'po_release_review_notices':noticeSource==='ContractTerms'?'contract_term_review_notices':'budget_approval_notices';
   for (const [recipient,details] of recipients) {
     const pref=key==='approval.completed' ? await one(c,`select p.in_app from notification_preferences p
       join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2`,[recipient,key]) : null;
     const decision=key!=='approval.completed'?'Required':pref?.in_app===false?'SuppressedPreference':'Enabled';
-    const table=purchaseOrder?'po_release_review_notices':'budget_approval_notices';
     await c.query(`insert into ${table}(draft_id,event_id,operation_id,event_key,transition_sequence,
       recipient_id,roles,reasons,channel_decision,template_version)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,1)`,[row.id,eventId,r.operationId,key,sequence,recipient,[...details.roles],details.reasons.sort(),decision]);
@@ -124,7 +124,7 @@ async function history(c,row) {
     from budget_approval_transitions where draft_id=$1 order by sequence`,[row.id]);
   if (!rows.length) return {rows,status:'Draft',stage:null};
   const {status,currentStage}=approvalState(row.stages,rows.slice(1).map(t=>({sequence:t.sequence,stage:t.sequence-1,decision:t.outcome})));
-  return {rows,status:row.amendment_id||row.released_order_id?'Applied':status,stage:currentStage};
+  return {rows,status:row.amendment_id||row.released_order_id||row.published_version_id?'Applied':status,stage:currentStage};
 }
 
 function view(row,state,actor) {

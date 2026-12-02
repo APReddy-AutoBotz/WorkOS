@@ -53,7 +53,7 @@ const auditCommand = async (audit,client,req,type,id,before,after,reason) => {
     newValue:{commercialEventId:eventId,snapshot:'after'},reason:'Commercial operation; protected material evidence retained.',
     source:'Web',details:'Draft only; no acceptance or billing eligibility. Material evidence requires commercial access.'});
 };
-const insertTerms = async (client,req,id,version,data) => {
+const insertTerms = async (client,req,id,version,data,reviewId=null) => {
   const columns = [], extraValues = [];
   for (const [column, rows] of [['service_period_charges', data.servicePeriodCharges], ['service_dimensions', data.serviceDimensions], ['installments', data.installments], ['retainer_periods', data.retainerPeriods]]) {
     if (rows?.length) {
@@ -73,8 +73,13 @@ const insertTerms = async (client,req,id,version,data) => {
     columns.push('retainer_capacity_policy');
     extraValues.push(data.retainerCapacityPolicy);
   }
+  if (reviewId) {
+    columns.push('term_review_id');
+    extraValues.push(reviewId);
+  }
   const extraColumns = columns.map(column => ',' + column).join('');
-  const extraParameters = columns.map((column, index) => ',$' + (16 + index) + (column.endsWith('_policy') ? '::text' : '::jsonb')).join('');
+  const extraParameters = columns.map((column, index) => ',$' + (16 + index) +
+    (column==='term_review_id'?'::uuid':column.endsWith('_policy')?'::text':'::jsonb')).join('');
   const result=await client.query(`insert into commercial_contract_versions
     (organization_id,legal_entity_id,contract_id,version,effective_from,name,model,starts_on,ends_on,currency,value,billing_terms,documents,reason,created_by${extraColumns})
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15${extraParameters}) returning ${termsProjection}`,
@@ -94,22 +99,28 @@ export const createContract = async (client,req,data,audit) => {
   await auditCommand(audit,client,req,'Contract',id,null,result,data.reason);
   return result;
 };
-export const appendContractVersion = async (client,req,id,data,audit) => {
-  const before=await getContract(client,req,id,{lock:true});
+export const prepareContractRevision = async (client,req,id,data,{lock=false}={}) => {
+  const before=await getContract(client,req,id,{lock});
   if(before.latestVersion!==data.expectedVersion)fail(409,'COMMERCIAL_VERSION_CONFLICT','Contract terms changed. Reload the latest version before revising.');
   const latest=before.versions[0];
   if(data.effectiveFrom<=latest.effectiveFrom || data.effectiveFrom<=await utcToday(client))
     fail(409,'COMMERCIAL_EFFECTIVE_DATE_CONFLICT','A revision must start after both the latest version and the current UTC date.');
   if(data.model!==latest.model || data.currency!==latest.currency)
     fail(409,'COMMERCIAL_IDENTITY_CONFLICT','Changing a contract model or currency requires a separate contract, not a draft revision.');
-  const installments = data.installments ?? before.versions[0].installments;
-  await insertTerms(client,req,id,before.latestVersion+1,{...data,installments,
+  const terms={...data,installments:data.installments ?? latest.installments,
     retainerRounding:data.retainerRounding === undefined ? latest.retainerRounding : data.retainerRounding,
     retainerOveragePolicy:data.retainerOveragePolicy === undefined ? latest.retainerOveragePolicy : data.retainerOveragePolicy,
     retainerCapacityPolicy:data.retainerCapacityPolicy === undefined ? latest.retainerCapacityPolicy : data.retainerCapacityPolicy,
     servicePeriodCharges:data.servicePeriodCharges ?? latest.servicePeriodCharges,
     serviceDimensions:data.serviceDimensions ?? latest.serviceDimensions,
-    retainerPeriods:data.retainerPeriods ?? latest.retainerPeriods});
+    retainerPeriods:data.retainerPeriods ?? latest.retainerPeriods};
+  return {before,terms};
+};
+export const appendContractVersion = async (client,req,id,data,audit,reviewId=null) => {
+  const {before,terms}=await prepareContractRevision(client,req,id,data,{lock:true});
+  if (reviewId) await client.query("select set_config('workos.contract_term_review_context',$1,true)",
+    [JSON.stringify({reviewId,actorId:req.user.sub,role:req.user.activeRole,operationId:req.operationId})]);
+  await insertTerms(client,req,id,before.latestVersion+1,terms,reviewId);
   await client.query(`update commercial_contracts set latest_version=latest_version+1 where ${scopeWhere} and id=$3`,[...scopeValues(req),id]);
   const result=await getContract(client,req,id);
   await auditCommand(audit,client,req,'Contract',id,before,result,data.reason);
