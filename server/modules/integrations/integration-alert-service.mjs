@@ -4,6 +4,7 @@ import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 export const integrationAlertProviders = ['graph_email', 'graph_teams', 'finance_https'];
 const providerNames = {graph_email: 'Graph Email', graph_teams: 'Graph Teams', finance_https: 'HTTPS finance'};
 const graphEvents = {graph_email: 'EmailNotificationFailed', graph_teams: 'TeamsNotificationFailed'};
+const graphChannels = {graph_email: 'Email', graph_teams: 'Teams'};
 export const integrationAlertEventKey = 'integration.delivery_failed_or_degraded';
 export const allowedAlertTemplate = text => !/[{}]/.test(text.replace(/\{\{(?:provider|failureCount|windowMinutes)\}\}/g, ''));
 
@@ -57,6 +58,8 @@ export async function integrationAlertRecipientsCurrent(client, policy) {
 const scopeOf = policy => ({organizationId: policy.organization_id, legalEntityId: policy.legal_entity_id});
 async function failureSample(client, policy, source) {
   const finance = policy.provider === 'finance_https';
+  const parameters = [policy.organization_id, policy.legal_entity_id, policy.window_minutes,
+    finance ? source : graphEvents[policy.provider]];
   // Keep sampling time and window edges in PostgreSQL, including microseconds.
   const counts = finance
     ? `from invoice_provider_attempts a join invoice_provider_exports e on e.id = a.export_id
@@ -65,10 +68,20 @@ async function failureSample(client, policy, source) {
     : `from integration_event_logs e where (e.organization_id, e.legal_entity_id, e.event_type) = ($1,$2,$4)
          and e.status = 'Failed' and e.response_payload->>'mode' = 'graph'
          and e.created_at > since and e.created_at <= sampled`;
+  let protectedFailures = '';
+  if (!finance) {
+    const {rows:[schema]} = await client.query("select to_regclass('public.protected_approval_graph_failures') as available");
+    if (schema.available) {
+      parameters.push(graphChannels[policy.provider]);
+      protectedFailures = ` + (select count(*) from protected_approval_graph_failures p
+        where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
+          and p.observed_at > since and p.observed_at <= sampled)`;
+    }
+  }
   const {rows:[sample]} = await client.query(`with bounds as (select statement_timestamp() sampled,
         statement_timestamp() - make_interval(mins => $3::int) since)
-    select sampled::text, since::text, (select count(*)::int ${counts}) failures from bounds`,
-  [policy.organization_id, policy.legal_entity_id, policy.window_minutes, finance ? source : graphEvents[policy.provider]]);
+    select sampled::text, since::text, ((select count(*) ${counts})${protectedFailures})::int failures from bounds`,
+  parameters);
   return sample;
 }
 

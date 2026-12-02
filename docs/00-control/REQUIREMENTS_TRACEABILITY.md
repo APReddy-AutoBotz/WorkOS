@@ -386,6 +386,8 @@ For Gate C, the independent reviewer still needs to record findings against the 
 
 WOS-INT-002/003/004/005, WOS-CORE-005 and WOS-NFR-REL-004. Migration 159 adds optional and required external channels for the single protected correction event. The [PostgreSQL and producer/worker journey](../../tests/protected-approval-channel-postgres-smoke.mjs) covers policy scope, prospective adoption, whole-set rollback, exact replay, preference and required channel behavior, current recipient scope, provider refusal and retry, unconfirmed send retention and sanitized operational evidence. [Graph and mock contract](../../tests/notification-providers-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#protected-approval-correction-channels)
 
+WOS-INT-002/004/005 and WOS-NFR-OBS-003. Migration 160 includes observed Graph failures from the protected delivery ledger in the existing degradation alert policy. The [provider and operations journey](../../tests/protected-approval-channel-postgres-smoke.mjs) verifies the protected Email retry and Teams timeout, window and legal-entity scope, evidence retained before the migration, idempotent incidents, the operations inbox, and accepted operational alert delivery.
+
 ### PR-014 evidence minimum
 
 - Production startup/readiness rejects missing, invalid or unavailable required OIDC configuration.

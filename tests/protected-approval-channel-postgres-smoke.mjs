@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {commercialFixture as f, withCommercialApi, withCommercialDatabase, migrateCommercialDatabase} from './support/commercial-drafting-test.mjs';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
+import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
+import {runMigrations} from '../server/migrate.mjs';
+import {commercialFixture as f, withCommercialApi, withCommercialDatabase, migrateCommercialDatabase,
+  withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
 import {
   WORK_APPROVAL_BASE, adoptStagedPolicy, prepareStagedWork, readApprovalOwner,
   seedWorkApproval, submitStagedWork, workApprovalWorkers,
@@ -11,16 +16,126 @@ const settingsPath = '/api/notifications/protected-approval-channels';
 const eventKey = 'approval.rejected_or_correction_required';
 const externalCopy = 'Open the signed-in workspace to review your approval notification.';
 const operationReason = 'Synthetic private correction reason';
+const alertsPath = '/api/v1/integration-alerts';
+
+async function verifyPopulatedProviderUpgrade(pool, manager) {
+  const {rows:[before]} = await pool.query(`
+    with policy as (
+      insert into protected_approval_channel_policies
+        (organization_id, legal_entity_id, revision, channel, mode, locale, subject, body, actor_id, active_role, reason)
+      values ($1,$2,1,'Email','Required','en','Synthetic earlier notice','Synthetic body',$3,'Admin','Synthetic upgrade case')
+      returning id
+    ), delivery as (
+      insert into protected_approval_channel_deliveries (
+        organization_id, legal_entity_id, policy_id, channel, source_kind, event_id, in_app_recipient_id,
+        account_id, link_generation, operation_id, canonical_template_id, canonical_locale, recipient_reasons,
+        channel_decision, status, attempt_count
+      ) select $1,$2,policy.id,'Email','Work',$4,gen_random_uuid(),$3,0,$4,'synthetic-template','en',
+        array['requester'],'Required','Failed',1 from policy returning id
+    ), attempt as (
+      insert into protected_approval_channel_attempts
+        (delivery_id, attempt, provider, outcome, code, status_code, started_at, settled_at)
+      select delivery.id,1,'graph','NotDelivered','PROVIDER_REJECTED',429,clock_timestamp()-interval '1 second',clock_timestamp()
+      from delivery returning *
+    )
+    select a.id, to_jsonb(a) as evidence from attempt a
+  `, [f.organizationId, f.otherLegalEntityId, manager.id, randomUUID()]);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['160_wos07_protected_notification_provider_alerts']);
+  const {rows:[after]} = await pool.query(`
+    select to_jsonb(a) - 'graph_failure_observed' as evidence, graph_failure_observed
+    from protected_approval_channel_attempts a where a.id = $1
+  `, [before.id]);
+  assert.deepEqual(after.evidence,before.evidence);
+  assert.equal(after.graph_failure_observed,false);
+  const {rows:[retained]} = await pool.query(`
+    select legal_entity_id, channel from protected_approval_graph_failures where legal_entity_id = $1
+  `, [f.otherLegalEntityId]);
+  assert.deepEqual(retained,{legal_entity_id:f.otherLegalEntityId,channel:'Email'});
+}
+
+async function verifyProviderAlerts(pool, databaseUrl, identities) {
+  await pool.query(`insert into user_permission_grants(user_id, permission_key)
+    values ($1,'integrations.identity'),($1,'settings.manage') on conflict do nothing`, [identities.manager.id]);
+  const {rows:[localPolicy]} = await pool.query(`
+    select id from protected_approval_channel_policies where (organization_id, legal_entity_id, channel) = ($1,$2,'Email')
+  `, [f.organizationId, f.legalEntityId]);
+  for (const observation of [
+    {policy:localPolicy.id, entity:f.legalEntityId, provider:'graph', status:429, age:0, observed:false, code:'PROVIDER_REJECTED'},
+    {policy:localPolicy.id, entity:f.legalEntityId, provider:'graph', status:null, age:6, observed:true, code:'PROVIDER_UNCONFIRMED'},
+    {policy:localPolicy.id, entity:f.legalEntityId, provider:'graph', status:null, age:0, observed:false, code:'ATTEMPT_EXPIRED'},
+    {policy:localPolicy.id, entity:f.legalEntityId, provider:'graph', status:null, age:0, observed:false, code:'PROVIDER_REJECTED'},
+    {policy:localPolicy.id, entity:f.legalEntityId, provider:'mock', status:429, age:0, observed:false, code:'PROVIDER_REJECTED'},
+  ]) {
+    await pool.query(`
+      with delivery as (
+        insert into protected_approval_channel_deliveries (
+          organization_id, legal_entity_id, policy_id, channel, source_kind, event_id, in_app_recipient_id,
+          account_id, link_generation, operation_id, canonical_template_id, canonical_locale,
+          recipient_reasons, channel_decision, status, attempt_count
+        ) values ($1,$2,$3,'Email','Work',$4,gen_random_uuid(),$5,0,$4,'synthetic-template','en',
+          array['requester'],'Required','Unconfirmed',1) returning id
+      )
+      insert into protected_approval_channel_attempts (
+        delivery_id, attempt, provider, started_at, outcome, code, status_code, settled_at, graph_failure_observed
+      ) select delivery.id,1,$6,now()-make_interval(mins=>$7::int)-interval '1 second',
+        'Unconfirmed',$8,$9,now()-make_interval(mins=>$7::int),$10
+      from delivery
+    `, [f.organizationId, observation.entity, observation.policy, randomUUID(), identities.manager.id,
+      observation.provider, observation.age, observation.code, observation.status, observation.observed]);
+  }
+
+  const messages = [];
+  const route = createOperationalAlertRoute({endpoint:'https://operations.example.invalid/alerts', token:randomUUID(),
+    async fetchImpl(_target, request) {
+      const message = JSON.parse(request.body);
+      assert.equal(request.headers['idempotency-key'], message.operationId);
+      messages.push(message);
+      return Response.json({status:'accepted', operationId:message.operationId});
+    }});
+  const run = () => processIntegrationAlerts(pool, {
+    route, sources:{graph_email:true, graph_teams:true}, audit:recordAuditEvent,
+    logError:code => {throw new Error(code);},
+  });
+  await withCommercialApi({databaseUrl, identities, emailProvider:'graph', teamsProviderFixture:true, opsAlertReceiver:true}, async ({request}) => {
+    const assignment = identity => ({userId:identity.id, role:identity.role});
+    for (const provider of ['graph_email', 'graph_teams']) {
+      const result = await request(alertsPath + '/policies/' + provider, {
+        method:'PUT', body:{requestId:randomUUID(), expectedPolicyId:null, enabled:true, failureLimit:1, windowMinutes:5,
+          integrationAdministrator:assignment(identities.manager), operationsOwner:assignment(identities.correction),
+          locale:'en-GB', subject:'{{provider}} requires attention', message:'{{failureCount}} failures observed.',
+          reason:'Synthetic protected delivery health check'},
+      });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    }
+    const legacy = await request('/api/notifications/test-delivery', {method:'POST',
+      body:{employee_id:f.ownerId, title:'Synthetic rejected mail', channels:['Email']}});
+    assert.equal(legacy.status,200,JSON.stringify(legacy.body));
+    await Promise.all([run(), run()]);
+    await run();
+    const response = await request(alertsPath + '/incidents');
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.deepEqual(response.body.incidents.map(row => [row.provider,row.failures]).sort(), [['graph_email',3],['graph_teams',1]]);
+    assert(response.body.incidents.every(row => row.accepted_at && row.attempt_count === 1));
+    assert.deepEqual(messages.map(message => [message.provider,message.failures]).sort(), [['graph_email',3],['graph_teams',1]]);
+    assert(messages.every(message => message.legalEntityId === f.legalEntityId && message.policyClass === 'OPERATIONAL_CRITICAL'));
+    const operationsInbox = await request(WORK_APPROVAL_BASE + '/inbox',{identity:identities.correction});
+    assert.equal(operationsInbox.status,200);
+    assert.equal(operationsInbox.body.notifications.filter(row => row.eventKey === 'integration.delivery_failed_or_degraded').length,2);
+  });
+}
 
 await withCommercialDatabase(async ({pool, databaseUrl}) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(159, rootDir => runMigrations({pool,rootDir,logger:{log(){}}}));
   const {identities, today} = await seedWorkApproval(pool);
-  const deliveries = () => pool.query('select * from protected_approval_channel_deliveries order by id').then(result => result.rows);
+  await verifyPopulatedProviderUpgrade(pool, identities.manager);
+  const deliveries = () => pool.query(`select * from protected_approval_channel_deliveries
+    where (organization_id, legal_entity_id) = ($1, $2) order by id`, [f.organizationId,f.legalEntityId]).then(result => result.rows);
   const attempts = () => pool.query(`
     select a.*, d.channel, d.account_id, d.status, d.next_attempt_at
     from protected_approval_channel_attempts a join protected_approval_channel_deliveries d on d.id = a.delivery_id
+    where (d.organization_id, d.legal_entity_id) = ($1, $2)
     order by a.started_at, a.id
-  `).then(result => result.rows);
+  `, [f.organizationId,f.legalEntityId]).then(result => result.rows);
 
   await withCommercialApi({databaseUrl, identities}, async ({request}) => {
     for (const module of ['notifications', 'teams']) {
@@ -46,7 +161,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       mode, locale:'en-GB', subject, body:externalCopy, reason:'Synthetic notification program',
     });
     const emailPolicy = configuration('Optional', 'Synthetic protected approval email');
-    const teamsPolicy = configuration('Required', 'Synthetic rejected Teams activity');
+    const teamsPolicy = configuration('Required', 'Synthetic protected Teams timeout');
     assert.equal((await request(settingsPath + '/Email', {
       method:'PUT', identity:identities.correction, body:emailPolicy,
     })).status, 403);
@@ -145,6 +260,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert(email[1].started_at - email[0].settled_at >= 59_000, 'a confirmed refusal observes the one-minute backoff');
     const teams = observed.filter(row => row.account_id === identities.correction.id && row.channel === 'Teams');
     assert.deepEqual(teams.map(row => [row.attempt, row.outcome, row.code]), [[1, 'Unconfirmed', 'PROVIDER_UNCONFIRMED']]);
+    assert.equal(email[0].graph_failure_observed,true);
+    assert.equal(teams[0].graph_failure_observed,true);
+    assert.equal(teams[0].status_code,null);
     const denied = observed.filter(row => row.account_id === identities.first.id);
     assert.equal(denied.length, 2);
     assert(denied.every(row => row.outcome === 'Suppressed' && row.code === 'RECIPIENT_NOT_AUTHORIZED'));
@@ -163,5 +281,6 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await assert.rejects(pool.query("update protected_approval_channel_attempts set code = 'ATTEMPT_EXPIRED' where id = $1",
       [teams[0].id]), {code:'23514'});
   });
+  await verifyProviderAlerts(pool, databaseUrl, identities);
 });
-console.log('Protected approval channels passed prospective policy, atomic rollback, replay, selected recipient, authorized dispatch, retry, unconfirmed hold and scoped diagnostics.');
+console.log('Protected approval channels passed prospective policy, atomic rollback, replay, scoped dispatch, retry, unconfirmed hold, scoped diagnostics and provider degradation alerts.');
