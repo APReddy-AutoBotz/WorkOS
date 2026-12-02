@@ -1133,12 +1133,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           });
           const overduePath = approvalRoute + '/instances?' + new URLSearchParams({engagementId:roots.engagement.id, timing:'overdue'});
           assert.deepEqual(ok(await request(overduePath)).approvals, []);
-          const attempts = async (kind) => (await pool.query(`select a.attempt,a.failure,a.created_at,count(r.id)::int as receipts
+          const attempts = async (kind, instanceId = timedReviewId, stage = 0) => (await pool.query(`select a.attempt,a.failure,a.created_at,count(r.id)::int as receipts
             from invoice_stage_notice_clocks c join invoice_stage_notice_events e on e.action_id=c.action_id
             join invoice_stage_notice_attempts a on a.event_id=e.id
             left join invoice_stage_notice_receipts r on (r.event_id,r.attempt)=(a.event_id,a.attempt)
-            where c.instance_id=$1 and c.stage=0 and e.kind=$2 group by a.event_id,a.attempt order by a.attempt`,
-          [timedReviewId,kind])).rows;
+            where c.instance_id=$1 and c.stage=$2 and e.kind=$3 group by a.event_id,a.attempt order by a.attempt`,
+          [instanceId,stage,kind])).rows;
           const waitUntil = async (time) => {
             const remaining = time-Date.now()+80;
             if (remaining>0) await delay(remaining);
@@ -1191,6 +1191,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByRole('button', {name:'Inspect invoice review'}).click();
           await ui.getByRole('region', {name:'Inspected invoice review'}).getByText(/Stage 1 due.*Overdue/).waitFor();
           assert.deepEqual(ok(await request(overduePath + '&after=' + review.id)).approvals, []);
+          const loadInbox = async identity => {
+            const notifications=[];
+            let after, ownerKey;
+            do {
+              const page=ok(await request(`${work}/inbox${after?`?after=${encodeURIComponent(after)}`:''}`,{identity}));
+              notifications.push(...page.notifications);
+              ownerKey=page.ownerKey;
+              after=page.nextAfter;
+            } while (after);
+            return {notifications,ownerKey};
+          };
+          let delegatedOverdue;
           for (const [identity, sequence] of [
             [ids.manager, 0],
             [delegate, 1],
@@ -1484,6 +1496,29 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 const inbox = ok(await request(work+'/inbox',{identity:receiptOwner}));
                 assert(inbox.notifications.some(n=>n.instanceId===review.id && n.transitionSequence===1 && n.reminder===true));
               }
+              assert.deepEqual(await attempts('Overdue',review.id,1),[]);
+              await waitUntil(Date.parse(secondDeadline));
+              await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
+              assert.deepEqual((await attempts('Overdue',review.id,1)).map(row=>[row.attempt,row.failure,row.receipts]),[[1,null,3]]);
+              const overdueReceipts=await Promise.all([
+                [ids.second,'current_stage_approver'],[delegate,'current_stage_approver'],[escalation,'escalation_target'],
+              ].map(async ([recipient,reason])=>{
+                const currentInbox=await loadInbox(recipient);
+                const matches=currentInbox.notifications.filter(n=>n.instanceId===review.id&&
+                  n.transitionSequence===1&&n.eventKey==='approval.overdue_or_escalated');
+                assert.equal(matches.length,1);
+                const [receipt]=matches;
+                assert.deepEqual(receipt.reasons,[reason]);
+                assert.equal(receipt.policyClass,'CONTROL_MANDATORY');
+                assert.equal(receipt.locale,'fr');
+                await assertApprovalStageIntent(pool,receipt,recipient.id,'InvoiceBatch');
+                return receipt;
+              }));
+              assert.equal(new Set(overdueReceipts.map(row=>row.eventId)).size,1);
+              assert.equal(new Set(overdueReceipts.map(row=>row.operationId)).size,1);
+              assert.equal(new Set(overdueReceipts.map(row=>row.deliveryId)).size,3);
+              [,delegatedOverdue]=overdueReceipts;
+              assert.deepEqual(ok(await request(overduePath,{identity:delegate})).approvals.map(row=>row.id),[review.id]);
               await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
               await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
               w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
@@ -1512,6 +1547,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const retainedReview = ok(await request(approvalRoute+'/instances/'+review.id,{identity:delegate})).approval;
           assert.equal(retainedReview.delegations[0].eligible,false);
           assert.equal(retainedReview.transitions[1].delegationBindingId,retainedReview.delegations[0].id);
+          const revokedInbox=await loadInbox(delegate);
+          assert(revokedInbox.notifications.some(row=>row.id===delegatedOverdue.id));
+          const readDelegate=expectedOwnerKey=>request(`${work}/inbox/${delegatedOverdue.id}/read`,{method:'POST',identity:delegate,
+            body:{expectedOwnerKey}});
+          const setDelegateScope=active=>pool.query(`update user_organization_scopes set active=$1
+            where user_id=$2 and (organization_id,legal_entity_id)=($3,$4)`,[active,delegate.id,f.organizationId,f.legalEntityId]);
+          await setDelegateScope(false);
+          try {
+            assert.equal((await readDelegate(revokedInbox.ownerKey)).status,403);
+          } finally { await setDelegateScope(true); }
+          assert(ok(await readDelegate(await readApprovalOwner(request,delegate))).notification.readAt);
+          const namedAfterRevocation=await loadInbox(ids.second);
+          const retainedOverdue=namedAfterRevocation.notifications.find(row=>row.eventId===delegatedOverdue.eventId);
+          assert(retainedOverdue);
+          const readNamed=ok(await request(`${work}/inbox/${retainedOverdue.id}/read`,{method:'POST',identity:ids.second,
+            body:{expectedOwnerKey:namedAfterRevocation.ownerKey}}));
+          assert(readNamed.notification.readAt);
+          console.log('Delegated invoice stage overdue produced one event, three scoped Email intents and scope-checked historical receipts.');
           await waitUntil(failedDelivery.getTime()+60_000);
           await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
           assert.deepEqual((await attempts('Overdue')).map(x=>[x.attempt,x.failure,x.receipts]),
