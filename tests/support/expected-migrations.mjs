@@ -188,6 +188,7 @@ const expected = [
   '159_wos07_protected_approval_channels',
   '160_wos07_protected_notification_provider_alerts',
   '161_wos07_invoice_operational_alert_delivery',
+  '162_wos07_work_period_external_channels',
 ];
 
 export function expectedMigrationsFrom(first) {

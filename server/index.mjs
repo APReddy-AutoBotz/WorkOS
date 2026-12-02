@@ -33,7 +33,7 @@ import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegat
 import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
 import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
-import {startProtectedApprovalChannelWorker} from './modules/notifications/protected-approval-channel-worker.mjs';
+import {startProtectedApprovalChannelWorker, startWorkPeriodChannelWorker} from './modules/notifications/protected-approval-channel-worker.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './modules/leave/decision-independence.mjs';
@@ -6654,6 +6654,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startIntegrationAlertWorker(pool,server,integrationAlertOptions),
   startInvoiceOperationalAlertWorker(pool,server,{route:operationalAlertRoute,audit}),
   startProtectedApprovalChannelWorker(pool,server,notificationProviders,workApprovalOptions),
+  startWorkPeriodChannelWorker(pool,server,notificationProviders,workApprovalOptions),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {

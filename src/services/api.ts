@@ -1316,6 +1316,7 @@ export const approvalService = {
 
 type ApprovalDeliveryChannel = 'Email' | 'Teams';
 type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
+export type WorkPeriodChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue';
 export type ProtectedApprovalChannelPolicy = {
   id: string;
   channel: ApprovalDeliveryChannel;
@@ -1348,9 +1349,12 @@ export type ProtectedApprovalChannelAttempt = {
   nextAttemptAt: string | null;
 };
 const protectedApprovalChannelsPath = '/api/notifications/protected-approval-channels';
+const retainedChannelPath = (event?: WorkPeriodChannelEvent) =>
+  event ? `/api/notifications/work-period-channels/${encodeURIComponent(event)}` : protectedApprovalChannelsPath;
 
 export const notificationService = {
-  getProtectedApprovalChannels: () => api.get<ProtectedApprovalChannelSettings>(protectedApprovalChannelsPath),
+  getProtectedApprovalChannels: (event?: WorkPeriodChannelEvent) =>
+    api.get<ProtectedApprovalChannelSettings>(retainedChannelPath(event)),
   saveProtectedApprovalChannel: (channel: ApprovalDeliveryChannel, command: {
     expectedOrganizationId: string;
     expectedLegalEntityId: string;
@@ -1360,9 +1364,9 @@ export const notificationService = {
     subject: string;
     body: string;
     reason: string;
-  }) => api.put<ProtectedApprovalChannelPolicy>(`${protectedApprovalChannelsPath}/${channel}`, command),
-  getProtectedApprovalAttempts: () =>
-    api.get<{attempts: ProtectedApprovalChannelAttempt[]}>(`${protectedApprovalChannelsPath}/attempts`),
+  }, event?: WorkPeriodChannelEvent) => api.put<ProtectedApprovalChannelPolicy>(`${retainedChannelPath(event)}/${channel}`, command),
+  getProtectedApprovalAttempts: (event?: WorkPeriodChannelEvent) =>
+    api.get<{attempts: ProtectedApprovalChannelAttempt[]}>(`${retainedChannelPath(event)}/attempts`),
   getAll: async (): Promise<NotificationEvent[]> => {
     if (await checkBackend()) {
       const raw = await api.get<Record<string, unknown>[]>('/api/notifications');

@@ -1,8 +1,10 @@
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import { runMigrations } from '../server/migrate.mjs';
-import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
+import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi,
+    withCommercialMigrationsThrough } from './support/commercial-drafting-test.mjs';
 import { NOTICE_BASE as base, noticeDefinition, seedPeriodNotices, configurePeriodNotices, previewPeriodNotice, evaluatePeriodNotice, withPrePeriodNoticeMigrations } from './support/work-period-notice-test.mjs';
 import { readApprovalOwner, prepareStagedWork, submitStagedWork, adoptStagedPolicy, workApprovalWorkers as workers, stagedWorkEntries } from './support/work-approval-test.mjs';
 const table = async (p, t) => (await p.query(`select to_jsonb(t)v from ${t} t order by to_jsonb(t)::text`)).rows, tables = ['work_period_notice_policies', 'work_period_notice_templates', 'work_period_notice_runs', 'work_period_notice_events', 'work_period_notice_recipients', 'work_period_notice_deliveries', 'work_period_notice_reads'];
@@ -15,7 +17,31 @@ for (const mode of ['due', 'overdue'])
     await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await migrateCommercialDatabase(pool);
         const fx = await seedPeriodNotices(pool, mode), { identities } = fx, diagnostics = [];
+        const eventKey = 'work_period.submission_' + mode;
+        const channelPath = '/api/notifications/work-period-channels/' + eventKey;
         await withCommercialApi({ databaseUrl, identities, onServerError: s => diagnostics.push(s), timeZone: 'Pacific/Kiritimati' }, async ({ request }) => {
+            const release = await request('/api/organization-setup/module-releases/notifications', {
+                method: 'PUT', body: { enabled: true, expectedRevision: 0, evidence: 'Synthetic release rehearsal' },
+            });
+            assert.equal(release.status, 201, JSON.stringify(release.body));
+            const writePolicy = (channel, body, options = {}) =>
+                request(channelPath + '/' + channel, { method: 'PUT', body, ...options });
+            const policy = {
+                expectedOrganizationId: f.organizationId, expectedLegalEntityId: f.legalEntityId, expectedRevision: 0,
+                mode: mode === 'due' ? 'Optional' : 'Required', locale: 'en-GB',
+                subject: 'Work-period notice', body: 'Open the signed-in workspace for your work-period notice.',
+                reason: 'Synthetic work-period channel policy',
+            };
+            assert.equal((await writePolicy('Email', policy, { identity: identities.first })).status, 403);
+            assert.equal((await writePolicy('Email', { ...policy, expectedLegalEntityId: f.otherLegalEntityId })).status, 409);
+            assert.equal((await writePolicy('Email', { ...policy, body: '{{workerCode}}' })).status, 400);
+            assert.equal((await writePolicy('Email', policy)).status, 201);
+            assert.equal((await writePolicy('Email', policy)).status, 409);
+            assert.equal((await writePolicy('Teams', { ...policy, mode: 'Optional' })).status, 201);
+            assert.equal((await request(channelPath)).body.policies.length, 2);
+            const otherEvent = mode === 'due' ? 'overdue' : 'due';
+            assert.deepEqual((await request('/api/notifications/work-period-channels/work_period.submission_' + otherEvent)).body.policies, []);
+            assert.deepEqual((await request('/api/notifications/protected-approval-channels')).body.policies, []);
             const none = await previewPeriodNotice(request, fx);
             assert.equal(none.status, 200, JSON.stringify(none.body));
             assert.equal(none.body.preview.state, 'unconfigured');
@@ -50,11 +76,12 @@ for (const mode of ['due', 'overdue'])
             const ambiguousId = randomUUID();
             await assert.rejects(pool.query("insert into users(id,username,email,status,employee_record_id,employee_id)values($1,$2,$3,'Active',$4,$4)", [ambiguousId, 'synthetic-ambiguous-' + ambiguousId, 'synthetic-' + ambiguousId + '@example.test', fx.workerId]), { code: '23505' });
             assert.deepEqual(await counts(), empty, 'existing unique worker-account relationship prevents ambiguous linking');
-            await pool.query("insert into notification_preferences(employee_id,event_type,in_app,email,teams)values($1,$2,false,true,true)", [fx.workerId, p.eventKey]);
+            await pool.query("insert into notification_preferences(employee_id,event_type,in_app,email,teams)values($1,$2,false,$3,false)", [fx.workerId, p.eventKey, mode === 'due']);
             await pool.query(`create function synthetic_notice_delivery_failure()returns trigger language plpgsql as $$begin raise exception 'Synthetic protected InApp delivery persistence failure';end$$;create trigger synthetic_notice_delivery_failure before insert on work_period_notice_deliveries for each row execute function synthetic_notice_delivery_failure()`);
             try {
                 assert.equal((await evaluatePeriodNotice(request, fx, p, key)).status, 503);
                 assert.deepEqual(await counts(), empty);
+                assert.deepEqual(await table(pool, 'work_period_channel_deliveries'), []);
             }
             finally {
                 await pool.query('drop trigger synthetic_notice_delivery_failure on work_period_notice_deliveries');
@@ -66,6 +93,7 @@ for (const mode of ['due', 'overdue'])
             try {
                 assert.equal((await evaluatePeriodNotice(request, fx, p, key)).status, 503);
                 assert.deepEqual(await counts(), empty);
+                assert.deepEqual(await table(pool, 'work_period_channel_deliveries'), []);
             }
             finally {
                 await pool.query('drop trigger synthetic_notice_recipient_failure on work_period_notice_recipients');
@@ -79,6 +107,23 @@ for (const mode of ['due', 'overdue'])
             assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
             assert.equal((await table(pool, 'work_period_notice_recipients')).length, mode === 'due' ? 1 : 2);
             assert.equal((await table(pool, 'work_period_notice_deliveries')).length, mode === 'due' ? 1 : 2);
+            const { rows: workerChannels } = await pool.query(
+                `select channel, channel_decision, status from work_period_channel_deliveries
+                  where event_id=$1 and account_id=$2 order by channel`, [emitted.outcome.eventId, identities.first.id],
+            );
+            assert.deepEqual(workerChannels, [
+                { channel: 'Email', channel_decision: mode === 'due' ? 'Enabled' : 'Required', status: 'Pending' },
+                { channel: 'Teams', channel_decision: 'SuppressedPreference', status: 'Suppressed' },
+            ]);
+            const channelRows = await table(pool, 'work_period_channel_deliveries');
+            assert.equal(channelRows.length, mode === 'due' ? 2 : 4);
+            assert(channelRows.every(row => row.v.event_id === emitted.outcome.eventId));
+            await assert.rejects(pool.query(`
+                insert into work_period_channel_deliveries
+                select (jsonb_populate_record(null::work_period_channel_deliveries,
+                    to_jsonb(d) || jsonb_build_object('id', gen_random_uuid(), 'account_id', $2::uuid))).*
+                from work_period_channel_deliveries d where event_id=$1 limit 1
+            `, [emitted.outcome.eventId, identities.manager.id]), { code: 'WDN03' });
             assert.deepEqual(await snapshot(), old);
             assert.equal((await evaluatePeriodNotice(request, fx, p, key, { reason: 'Different intent' })).status, 409);
             assert.equal((await evaluatePeriodNotice(request, fx, p)).status, 409);
@@ -88,6 +133,7 @@ for (const mode of ['due', 'overdue'])
             assert.equal(again.body.receipt.outcome.disposition, 'Existing');
             assert.equal(again.body.receipt.outcome.eventId, emitted.outcome.eventId);
             assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
+            assert.deepEqual(await table(pool, 'work_period_channel_deliveries'), channelRows);
             const inbox = await request('/api/v1/work-approvals/inbox', { identity: identities.first });
             assert.equal(inbox.status, 200, JSON.stringify(inbox.body));
             const notice = inbox.body.notifications.find(n => n.kind === 'work-period');
@@ -186,6 +232,75 @@ for (const mode of ['due', 'overdue'])
             }
             console.log(JSON.stringify({ mode, sourcePolicy: configured.capture.id, noticePolicy: configured.policy.id, emitted: emitted.id, pendingAcceptedSuppressed: true, zeroImportAliasesSuppressed: true, sourceRaceSuppressed: true, sourceUnchangedByProducer: true }));
         }).catch(e => { console.error('Synthetic deadline notice API diagnostic:', diagnostics.join('').slice(-2600)); throw e; });
+        if (mode === 'overdue') {
+            await withCommercialApi({ databaseUrl, identities, runBackgroundWorkers: true,
+                onServerError: s => diagnostics.push(s) }, async ({ request }) => {
+                const finished = () => pool.query(`
+                    select account_id, channel, status from work_period_channel_deliveries
+                    where channel='Email' order by status
+                `).then(result => result.rows);
+                const deadline = Date.now() + 45_000;
+                let email = await finished();
+                while (Date.now() < deadline && email.some(row => row.status === 'Pending' || row.status === 'Sending')) {
+                    await wait(400);
+                    email = await finished();
+                }
+                assert.deepEqual(email, [
+                    { account_id: identities.first.id, channel: 'Email', status: 'Accepted' },
+                    { account_id: identities.second.id, channel: 'Email', status: 'Suppressed' },
+                ]);
+                const monitored = await request(channelPath + '/attempts');
+                assert.equal(monitored.status, 200, JSON.stringify(monitored.body));
+                assert.equal(monitored.body.attempts.length, 1);
+                assert.equal(monitored.body.attempts[0].outcome, 'Accepted');
+                assert.equal((await request(channelPath)).body.unroutableAttempts, 1);
+                assert.equal((await request(channelPath + '/attempts', { identity: identities.first })).status, 403);
+                console.log('Required work-period Email dispatched once through the normal mock provider; an unlinked owner retained the protected in-app notice.');
+            }).catch(e => { console.error('Synthetic deadline channel API diagnostic:', diagnostics.join('').slice(-2600)); throw e; });
+        }
     });
-await withCommercialDatabase(async ({ pool, databaseUrl }) => { await migrateCommercialDatabase(pool); const fx = await seedPeriodNotices(pool, 'overdue'), { identities } = fx; await withCommercialApi({ databaseUrl, identities }, async ({ request }) => { const definition = { ...noticeDefinition(identities, 'overdue'), escalationOwner: { userId: identities.first.id, role: 'Employee' } }; await configurePeriodNotices(request, fx, definition); assert.equal((await pool.query('select valid_work_period_notice_definition($1::jsonb)ok', [JSON.stringify({ ...definition, escalationOwner: { ...definition.escalationOwner, userId: 'ABCDEF01-1111-4111-8111-111111111111' } })])).rows[0].ok, false); const p = (await previewPeriodNotice(request, fx)).body.preview; assert.deepEqual(p.recipientReasons, [{ userId: identities.first.id, reasons: ['affected_worker', 'configured_escalation_owner'] }]); assert.equal((await evaluatePeriodNotice(request, fx, p)).status, 201); assert.equal((await table(pool, 'work_period_notice_recipients')).length, 1); assert.equal((await table(pool, 'work_period_notice_deliveries')).length, 1); await pool.query("update reporting_periods set code=code||'-changed'where id=$1",[fx.periodId]);const changed=(await previewPeriodNotice(request,fx)).body.preview;assert.equal(changed.state,'unavailable');assert.match(changed.unavailableReason,/lineage changed/);assert.equal((await evaluatePeriodNotice(request,fx,changed)).status,409);await pool.query("update reporting_periods set status='Approval Closed'where id=$1", [fx.periodId]); const closed = (await previewPeriodNotice(request, fx)).body.preview; assert.equal(closed.state, 'unavailable'); assert.match(closed.unavailableReason, /closed-period/); assert.equal((await evaluatePeriodNotice(request, fx, closed)).status, 409); assert.equal((await table(pool, 'work_period_notice_events')).length, 1); }); });
+await withCommercialDatabase(async ({ pool, databaseUrl }) => {
+    await withCommercialMigrationsThrough(161, rootDir => runMigrations({ pool, rootDir, logger: { log() {} } }));
+    const fx = await seedPeriodNotices(pool, 'overdue'), { identities } = fx;
+    await withCommercialApi({ databaseUrl, identities }, async ({ request }) => {
+        const definition = {
+            ...noticeDefinition(identities, 'overdue'),
+            escalationOwner: { userId: identities.first.id, role: 'Employee' },
+        };
+        await configurePeriodNotices(request, fx, definition);
+        const invalidDefinition = {
+            ...definition,
+            escalationOwner: { ...definition.escalationOwner, userId: 'ABCDEF01-1111-4111-8111-111111111111' },
+        };
+        const { rows: [valid] } = await pool.query(
+            'select valid_work_period_notice_definition($1::jsonb) as ok', [JSON.stringify(invalidDefinition)],
+        );
+        assert.equal(valid.ok, false);
+        const p = (await previewPeriodNotice(request, fx)).body.preview;
+        assert.deepEqual(p.recipientReasons, [
+            { userId: identities.first.id, reasons: ['affected_worker', 'configured_escalation_owner'] },
+        ]);
+        assert.equal((await evaluatePeriodNotice(request, fx, p)).status, 201);
+        assert.equal((await table(pool, 'work_period_notice_recipients')).length, 1);
+        assert.equal((await table(pool, 'work_period_notice_deliveries')).length, 1);
+        const snapshot = () => Promise.all(tables.map(name => table(pool, name)));
+        const before = await snapshot();
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
+            expectedMigrationsFrom('162_wos07_work_period_external_channels'));
+        assert.deepEqual(await snapshot(), before);
+        assert.deepEqual(await table(pool, 'work_period_channel_deliveries'), []);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
+        await pool.query("update reporting_periods set code=code||'-changed' where id=$1", [fx.periodId]);
+        const changed = (await previewPeriodNotice(request, fx)).body.preview;
+        assert.equal(changed.state, 'unavailable');
+        assert.match(changed.unavailableReason, /lineage changed/);
+        assert.equal((await evaluatePeriodNotice(request, fx, changed)).status, 409);
+        await pool.query("update reporting_periods set status='Approval Closed' where id=$1", [fx.periodId]);
+        const closed = (await previewPeriodNotice(request, fx)).body.preview;
+        assert.equal(closed.state, 'unavailable');
+        assert.match(closed.unavailableReason, /closed-period/);
+        assert.equal((await evaluatePeriodNotice(request, fx, closed)).status, 409);
+        assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
+    });
+});
 console.log('Work-period notice PostgreSQL fresh/063 upgrade/replay, real UTC due/overdue, protected atomic recipient failure/recovery/concurrency/dedup, source neutrality, owned canonical inbox/read and accepted pending-stage suppression passed.');

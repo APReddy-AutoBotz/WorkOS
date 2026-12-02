@@ -5,7 +5,8 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { allocationService, employeeService, notificationService, projectService,
-  type ProtectedApprovalChannelAttempt, type ProtectedApprovalChannelPolicy, type ProtectedApprovalChannelSettings } from '../services/api';
+  type ProtectedApprovalChannelAttempt, type ProtectedApprovalChannelPolicy, type ProtectedApprovalChannelSettings,
+  type WorkPeriodChannelEvent } from '../services/api';
 import { authService } from '../services/authService';
 import { canManageNotifications } from '../services/accessControl';
 import { hasPermission } from '../services/permissions';
@@ -29,7 +30,45 @@ const protectedDeliveryReasons: Record<string, string> = {
   ATTEMPT_EXPIRED: 'Acceptance requires provider reconciliation',
 };
 
+const retainedChannelEventLabels = {
+  [protectedCorrectionEvent]: 'Approval corrections',
+  'work_period.submission_due': 'Work-period submission due',
+  'work_period.submission_overdue': 'Work-period submission overdue',
+};
+
 const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
+  const [eventKey, setEventKey] = useState<keyof typeof retainedChannelEventLabels>(protectedCorrectionEvent);
+  const [scopeVersion, setScopeVersion] = useState(0);
+  useEffect(() => {
+    const refreshScope = () => setScopeVersion(version => version + 1);
+    window.addEventListener('workos:organization-scope-switch-requested', refreshScope);
+    window.addEventListener('workos:organization-scope-changed', refreshScope);
+    return () => {
+      window.removeEventListener('workos:organization-scope-switch-requested', refreshScope);
+      window.removeEventListener('workos:organization-scope-changed', refreshScope);
+    };
+  }, []);
+  return (
+    <>
+      <label className="mb-3 block text-sm">
+        External delivery event
+        <select className="input-field" value={eventKey}
+          onChange={event => setEventKey(event.target.value as keyof typeof retainedChannelEventLabels)}>
+          {Object.entries(retainedChannelEventLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <div key={`${scopeVersion}/${eventKey}`}>
+        <RetainedChannelSettings canConfigure={canConfigure}
+          workPeriodEvent={eventKey === protectedCorrectionEvent ? undefined : eventKey} />
+      </div>
+    </>
+  );
+};
+
+const RetainedChannelSettings = ({canConfigure, workPeriodEvent}: {
+  canConfigure: boolean;
+  workPeriodEvent?: WorkPeriodChannelEvent;
+}) => {
   const [settings, setSettings] = useState<ProtectedApprovalChannelSettings>();
   const [deliveries, setDeliveries] = useState<ProtectedApprovalChannelAttempt[]>([]);
   const [status, setStatus] = useState('');
@@ -39,8 +78,8 @@ const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
     setBusy(true);
     try {
       const [attempts, policySettings] = await Promise.all([
-        notificationService.getProtectedApprovalAttempts(),
-        canConfigure ? notificationService.getProtectedApprovalChannels() : undefined,
+        notificationService.getProtectedApprovalAttempts(workPeriodEvent),
+        canConfigure ? notificationService.getProtectedApprovalChannels(workPeriodEvent) : undefined,
       ]);
       setDeliveries(attempts.attempts);
       setSettings(policySettings);
@@ -48,7 +87,7 @@ const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
     } catch {
       setSettings(undefined);
       setDeliveries([]);
-      setStatus('Protected approval channels are unavailable in this scope.');
+      setStatus('External delivery settings are unavailable in this scope.');
     } finally {
       setBusy(false);
     }
@@ -71,9 +110,9 @@ const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
         subject: String(form.get('subject') ?? ''),
         body: String(form.get('body') ?? ''),
         reason: String(form.get('reason') ?? ''),
-      });
+      }, workPeriodEvent);
       setSettings({...settings, policies: [...settings.policies.filter(row => row.channel !== channel), policy]});
-      setStatus(`${channel} policy saved for new approval corrections.`);
+      setStatus(workPeriodEvent ? `${channel} policy saved for new work-period notices.` : `${channel} policy saved for new approval corrections.`);
     } catch {
       setStatus('Save failed. Refresh and verify the selected scope and policy.');
     } finally {
@@ -82,7 +121,7 @@ const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
   };
 
   return (
-    <Card title="External delivery for approval corrections">
+    <Card title={workPeriodEvent ? retainedChannelEventLabels[workPeriodEvent] : 'External delivery for approval corrections'}>
       <button type="button" className="btn-secondary mb-3 px-3 py-2 text-sm" onClick={load} disabled={busy}>
         Refresh protected delivery status
       </button>
