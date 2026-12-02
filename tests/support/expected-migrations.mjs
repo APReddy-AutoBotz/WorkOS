@@ -178,6 +178,7 @@ const expected = [
   '149_wos07_integration_provider_alerts',
   '150_wos07_commercial_approval_prompts',
   '151_wos06_budget_amendment_approvals',
+  '152_wos06_purchase_order_release_reviews',
 ];
 
 export function expectedMigrationsFrom(first) {

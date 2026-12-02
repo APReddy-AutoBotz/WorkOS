@@ -61,6 +61,8 @@ export function budgetApprovalEventIdentity(instance, sequence, key, operationId
         throw TypeError('Invalid budget approval prompt identity.');
     return `budget-approval/${instance}/draft/${key}/${encodeURIComponent(operationId)}`;
 }
+export const purchaseOrderReviewEventIdentity = (...args) =>
+    budgetApprovalEventIdentity(...args).replace(/^budget-approval\//, 'purchase-order-review/');
 export const approvalRecipients = rows => {
     const map = new Map();
     for (const r of rows) {

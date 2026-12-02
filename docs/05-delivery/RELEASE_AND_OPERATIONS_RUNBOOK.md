@@ -996,6 +996,14 @@ For governed timesheets, set the optional time allowed per stage in the approval
 
 Timesheet bulk approval uses the same scoped decision API as individual review. Admins, Country Directors, Project Managers and Team Leads with approval permission can preview submitted rows. If a reporting relationship changes before confirmation, inspect the per-item outcomes. A denied row that has left the reviewer’s scope appears without its worker name. Reload current records before retrying an unacknowledged decision.
 
+## Purchase order release reviews
+
+In the purchase order list, inspect an unreleased order and load its release reviews. A scoped operator with `commercial.purchase_order_reviews.configure` can select the effective date, active change owner and independent reviewers. The order creator needs commercial management and notification access. Reviewers need purchase-order release, approval and notification access. The final release uses the existing independent release permission and commercial management check.
+
+When a policy is active, the creator saves and submits the exact order proposal. Verify its retained contract version, amount, currency and dates before deciding. If the contract or owner changes, inspect the source and start a current proposal. Rejected proposals remain in review history. A correctable notification failure rolls back the decision so the reviewer can retry after the cause is cleared.
+
+For rollback, retain migration 152 and the linked reviews. If a preceding release path is required, use a compatible application to disable the affected policies before switching versions. Verify readiness and the legacy release path against a populated upgrade while retaining the release and review receipts.
+
 ## CI for progress updates
 
 On a full run, **Verify application contracts and PostgreSQL** and **Verify browser and integration journeys** each start with a clean checkout, locked Node dependencies and their own PostgreSQL service. **Run application and deployment checks** waits for both, then builds the frontend, exercises the container, migrations and recovery, and uploads the tested image. A failed, cancelled or skipped prerequisite on a full run prevents packaging and fails the final validation gate. The full-history secret scan remains a separate required result.

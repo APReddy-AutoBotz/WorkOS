@@ -1,11 +1,13 @@
 import {PurchaseOrderNoticePolicy} from '../pages/PurchaseOrderNoticePolicy';
 import {PurchaseOrderAlertAssignments} from './PurchaseOrderAlertAssignments';
+import {PurchaseOrderReviewPanel} from './PurchaseOrderReviewPanel';
 import {useRef, useState} from 'react';
 import {commercialDraftingService, isCommercialDraftingContextCurrent,
   type CommercialDraftingContext, type Engagement, type PurchaseOrder, type PurchaseOrderRelease} from '../services/commercialDrafting';
 
 export function PurchaseOrderReleasePanel({order,context,engagements}:{order:PurchaseOrder;context:CommercialDraftingContext;engagements:Engagement[]}) {
   const [release,setRelease]=useState<PurchaseOrderRelease | null | undefined>(undefined);
+  const [reviewRequired,setReviewRequired]=useState(false);
   const [balance,setBalance]=useState<Awaited<ReturnType<typeof commercialDraftingService.purchaseOrderBalance>> | null>(null);
   const [history,setHistory]=useState<Awaited<ReturnType<typeof commercialDraftingService.purchaseOrderRiskHistory>>|null>(null);
   const [reference,setReference]=useState('');
@@ -20,9 +22,11 @@ export function PurchaseOrderReleasePanel({order,context,engagements}:{order:Pur
     setError('');
     setBalance(null);
     try {
-      const result=await commercialDraftingService.purchaseOrderRelease(order,context,
-        write?{approvalReference:reference.trim(),reason:reason.trim()}:undefined);
-      if (isCommercialDraftingContextCurrent(context)) setRelease(result);
+      const detail=write?{release:await commercialDraftingService.purchaseOrderRelease(order,context,
+        {approvalReference:reference.trim(),reason:reason.trim()}),reviewRequired:false}:
+        await commercialDraftingService.inspectPurchaseOrderRelease(order,context);
+      const result=detail.release;
+      if (isCommercialDraftingContextCurrent(context)) {setRelease(result);setReviewRequired(detail.reviewRequired);}
       if (result && context.canManage && context.canReleasePurchaseOrder) {
         try {
           const amounts=await commercialDraftingService.purchaseOrderBalance(order,context);
@@ -68,7 +72,9 @@ export function PurchaseOrderReleasePanel({order,context,engagements}:{order:Pur
         {history.nextAfter && <button type="button" onClick={()=>void readHistory(history.nextAfter)}>Load more risk evidence</button>}
       </div>}</>}
     {release === null && <p>Awaiting release</p>}
-    {release === null && context.canManage && context.canReleasePurchaseOrder && <>
+    {release === null && <PurchaseOrderReviewPanel key={`${context.identityKey}:${order.id}`} order={order} context={context}
+      onPolicy={setReviewRequired} onRelease={()=>void inspect(false)}/>}
+    {release === null && !reviewRequired && context.canManage && context.canReleasePurchaseOrder && <>
       <label>Approval reference <input value={reference} maxLength={200} onChange={e=>setReference(e.target.value)}/></label>
       <label>Release reason <input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
       <button type="button" disabled={reference.trim().length<3 || reason.trim().length<3}
