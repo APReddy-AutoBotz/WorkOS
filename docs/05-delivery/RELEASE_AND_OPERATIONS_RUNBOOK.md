@@ -57,6 +57,8 @@ This read-only report adds no migration. Reverting its application release prese
 
 Run `node scripts/scan-bootstrap.mjs --self-test` as a required gate. It scans the candidate and checks adversarial fixtures; passing dependency audit alone does not satisfy it. Test credentials must remain ephemeral or explicitly approved placeholders. Keep the validation runner on Ubuntu24.04 while using the current Playwright lock; Ubuntu26.04 browser installation failed before tests in run43557067008. Changing the runner or browser version requires fresh browser acceptance.
 
+When a setup operator publishes a new organization catalog version that ends its predecessor, check **Close Superseded Catalog Version** and **Create Catalog Item** in the selected legal entity's audit history. Both rows share one operation ID. The closure record retains the old and new end dates. An audit failure rolls back both catalog writes. Application rollback requires no migration and preserves the catalog history and recorded audit.
+
 Before accepting PR41 against updated main, run its existing browser, migration, identity and API checks plus `npm run test:import-audit-journey` with a disposable local PostgreSQL service and installed Chromium. The journey uses two synthetic named accounts and the actual UI/API/database; it must not reach external providers. See [integration acceptance](../tasks/WOS-03-INTEGRATION-ACCEPTANCE.md). This increment adds no migration. A code rollback must preserve existing audit/import evidence and migration history; do not erase evidence to restore an older UI. Passing this journey does not establish retention-policy or buyer OIDC acceptance.
 
 ## Purpose
