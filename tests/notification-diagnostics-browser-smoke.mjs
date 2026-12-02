@@ -109,6 +109,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);const identities=await seedCommercialIdentities(pool);
  const preferenceOwner = await linkInvoiceSuccessRecipient(pool,identities.manager);
  Object.assign(identities.manager,{employeeId:preferenceOwner,employeeRecordId:preferenceOwner});
+ await pool.query(`insert into approval_completion_channel_enqueue_failures
+   (organization_id,legal_entity_id,source_kind,operation_id,code)
+   values($1,$2,'Work','synthetic-local-queue-failure','COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE'),
+         ($1,$3,'Work','synthetic-other-queue-failure','COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE')`,
+ [f.organizationId,f.legalEntityId,f.otherLegalEntityId]);
  await checkTeamsRecipient(pool,f.ownerId);
  const permissions=['notifications.view','notifications.manage','settings.manage','employees.view','allocations.view','projects.view',
    'integrations.teams','integrations.teams_actions','integrations.identity'];
@@ -264,6 +269,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByText('Email policy saved for new invoice remediation notices.',{exact:true}).waitFor();
    await deliveryEvent.selectOption('approval.completed');
    await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await page.getByText('Queue recovery · 1 pending · 0 recovered · 0 exhausted',{exact:true}).waitFor();
    await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
    assert.equal(await externalPolicy.getByLabel('Delivery mode').getByRole('option',{name:'Required',exact:true}).count(),0);
    await externalPolicy.getByLabel('Locale').fill('en-GB');

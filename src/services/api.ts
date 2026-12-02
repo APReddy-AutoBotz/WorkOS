@@ -1337,6 +1337,7 @@ export type ProtectedApprovalChannelSettings = {
   policies: ProtectedApprovalChannelPolicy[];
   unroutableAttempts: number;
   enqueueFailures?: number;
+  enqueueRecovery?: {pending: number; recovered: number; exhausted: number};
   providers: Record<ApprovalDeliveryChannel, {mode: string; ready: boolean}>;
 };
 export type ProtectedApprovalChannelAttempt = {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
+import {processApprovalCompletionQueueRecovery} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {
   commercialFixture as scope, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
@@ -14,6 +15,8 @@ import {
 const key = 'approval.completed';
 const settings = '/api/notifications/approval-completion-channels/' + key;
 const privateReason = 'Synthetic private approval evidence';
+const preRecoveryMigration = '171_wos07_informational_digests';
+const recoveryMigration = '172_wos07_approval_completion_queue_recovery';
 const ok = (response, status = 200) => {
   assert.equal(response.status, status, JSON.stringify(response.body));
   return response.body;
@@ -32,11 +35,31 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     join approval_completion_channel_sources r on (r.source_kind,r.recipient_id)=(d.source_kind,d.in_app_recipient_id)
     left join approval_completion_channel_attempts a on a.delivery_id=d.id
     where r.source_id=$1 order by d.account_id,d.channel`, [instanceId])).rows;
-  const evidence = async instanceId => (await pool.query(`select e.id,r.user_id,r.in_app,r.channel_decision
+  const evidence = async instanceId => (await pool.query(`select e.id,e.operation_id,r.user_id,r.in_app,r.channel_decision
     from work_approval_events e join work_approval_recipients r on r.event_id=e.id
     where e.instance_id=$1 and e.event_key=$2 order by r.user_id`, [instanceId,key])).rows;
 
-  let opted, withdrawn, revoked;
+  const recoveryState = async failureId => (await pool.query(`
+    select attempts,status,next_attempt_at from approval_completion_queue_recovery_state where id=$1
+  `,[failureId])).rows[0];
+  async function makeRecoveryDue(failureId) {
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('alter table approval_completion_queue_recovery_attempts disable trigger retain_approval_completion_queue_recovery_attempt');
+      await client.query(`update approval_completion_queue_recovery_attempts
+        set attempted_at=clock_timestamp()-interval '1 day' where failure_id=$1`,[failureId]);
+      await client.query('alter table approval_completion_queue_recovery_attempts enable trigger retain_approval_completion_queue_recovery_attempt');
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  let opted, withdrawn, revoked, failed, retainedFailure, failureId;
   await withCommercialApi({databaseUrl, identities:ids}, async ({request}) => {
     for (const module of ['notifications','teams']) {
       ok(await request('/api/organization-setup/module-releases/' + module, {
@@ -69,10 +92,12 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await decide(historical,ids.second);
     const retainedBeforeUpgrade = await evidence(historical);
     assert.equal(retainedBeforeUpgrade.length,1);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
-      expectedMigrationsFrom('169_wos07_approval_completion_channels'));
+    const migrateThroughDigest = () => withCommercialMigrationsThrough(preRecoveryMigration,
+      rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+    assert.deepEqual((await migrateThroughDigest()).applied,
+      expectedMigrationsFrom('169_wos07_approval_completion_channels').filter(version=>version<=preRecoveryMigration));
     assert.deepEqual(await evidence(historical),retainedBeforeUpgrade);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    assert.deepEqual((await migrateThroughDigest()).applied,[]);
     const policy = {
       expectedOrganizationId:scope.organizationId,expectedLegalEntityId:scope.legalEntityId,expectedRevision:0,
       mode:'Optional',locale:'en-GB',subject:'Approval completed',body:'Review your approvals in the signed-in workspace.',
@@ -131,19 +156,54 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.deepEqual(await evidence(rejected),[]);
 
     await preference(ids.versionedImport,true,true,false);
-    const failure = await create(ids.versionedImport);
+    failed = await create(ids.versionedImport);
     await pool.query(`create function refuse_completion_channel() returns trigger language plpgsql as $$
       begin raise exception 'Synthetic queue refusal'; end $$;
       create trigger refuse_completion_channel before insert on approval_completion_channel_deliveries
       for each row execute function refuse_completion_channel()`);
     try {
-      await pass(failure);
-      assert.deepEqual(await deliveries(failure),[]);
-      assert.deepEqual((await evidence(failure)).map(row => row.in_app),[true]);
+      const replayFailedApproval = await pass(failed);
+      assert.deepEqual(await deliveries(failed),[]);
+      retainedFailure = await evidence(failed);
+      assert.deepEqual(retainedFailure.map(row => row.in_app),[true]);
+      assert.equal(ok(await request(settings)).enqueueFailures,1);
+      assert.equal(ok(await request(settings)).enqueueRecovery,undefined);
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(recoveryMigration));
+      assert.deepEqual(ok(await request(settings)).enqueueRecovery,{pending:1,recovered:0,exhausted:0});
+      const {rows:[original]} = await pool.query(`select id, operation_id from approval_completion_channel_enqueue_failures
+        where organization_id=$1 and legal_entity_id=$2`,[scope.organizationId,scope.legalEntityId]);
+      failureId = original.id;
+      assert.equal(original.operation_id,retainedFailure[0].operation_id);
+      await Promise.all(Array.from({length:3},()=>processApprovalCompletionQueueRecovery(pool)));
+      const state = await recoveryState(failureId);
+      assert.deepEqual([state.attempts,state.status],[1,'Pending']);
+      assert(state.next_attempt_at.getTime()>Date.now());
+      await processApprovalCompletionQueueRecovery(pool);
+      assert.deepEqual(await recoveryState(failureId),state);
+      assert.deepEqual(await deliveries(failed),[]);
+      ok(await replayFailedApproval());
+      assert.deepEqual(await evidence(failed),retainedFailure);
       assert.equal(ok(await request(settings)).enqueueFailures,1);
     } finally {
       await pool.query('drop trigger refuse_completion_channel on approval_completion_channel_deliveries; drop function refuse_completion_channel()');
     }
+    const {rows:[foreign]} = await pool.query(`
+      insert into approval_completion_channel_enqueue_failures(organization_id,legal_entity_id,source_kind,operation_id,code)
+      values($1,$2,'Work',$3,'COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE') returning id
+    `,[scope.organizationId,scope.otherLegalEntityId,retainedFailure[0].operation_id]);
+    for (let attempt=1;attempt<=8;attempt++) {
+      await processApprovalCompletionQueueRecovery(pool);
+      const state = await recoveryState(foreign.id);
+      assert.equal(state.attempts,attempt);
+      assert.equal(state.status,attempt===8 ? 'Exhausted' : 'Pending');
+      if (attempt<8) await makeRecoveryDue(foreign.id);
+    }
+    assert.equal((await recoveryState(foreign.id)).next_attempt_at,null);
+    await processApprovalCompletionQueueRecovery(pool);
+    assert.equal((await recoveryState(foreign.id)).attempts,8);
+    assert.deepEqual(await deliveries(failed),[]);
+    assert.deepEqual(ok(await request(settings)).enqueueRecovery,{pending:1,recovered:0,exhausted:0});
+    await makeRecoveryDue(failureId);
     console.log('Final-only completion, prospective configuration, required-mode denial, scoped source, independent preferences, exact replay and isolated enqueue refusal passed.');
   });
 
@@ -151,8 +211,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     const deadline = Date.now() + 65_000;
     let rows;
     do {
-      rows = (await Promise.all([opted,withdrawn,revoked].map(deliveries))).flat();
-      if (rows.every(row => !['Pending','Sending'].includes(row.status))) break;
+      rows = (await Promise.all([opted,withdrawn,revoked,failed].map(deliveries))).flat();
+      if (rows.some(row=>row.account_id===ids.versionedImport.id) &&
+          rows.every(row => !['Pending','Sending'].includes(row.status))) break;
       await delay(350);
     } while (Date.now() < deadline);
     assert.deepEqual(rows.filter(row => row.account_id === ids.first.id)
@@ -166,9 +227,20 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       ['Email','Suppressed','RECIPIENT_NOT_AUTHORIZED'],['Teams','Suppressed',null],
     ]);
     assert(rows.filter(row => row.account_id === ids.requester.id).every(row => row.status === 'Suppressed' && !row.outcome));
+    assert.deepEqual(rows.filter(row=>row.account_id===ids.versionedImport.id)
+      .map(row=>[row.channel,row.status,row.outcome,row.operation_id]),[
+      ['Email','Accepted','Accepted',retainedFailure[0].operation_id],
+      ['Teams','Suppressed',null,retainedFailure[0].operation_id],
+    ]);
+    assert.deepEqual(await evidence(failed),retainedFailure);
+    assert.deepEqual(await recoveryState(failureId),{attempts:2,status:'Recovered',next_attempt_at:null});
+    assert.deepEqual(ok(await request(settings)).enqueueRecovery,{pending:0,recovered:1,exhausted:0});
+    await processApprovalCompletionQueueRecovery(pool);
+    assert.equal((await recoveryState(failureId)).attempts,2);
     const {attempts} = ok(await request(settings + '/attempts'));
-    assert.equal(attempts.filter(item => item.outcome === 'Accepted').length,2);
+    assert.equal(attempts.filter(item => item.outcome === 'Accepted').length,3);
     assert(!JSON.stringify(attempts).includes(privateReason));
     console.log('Email and Teams accepted exactly once with In-app disabled. Preference withdrawal and scope revocation suppressed dispatch.');
+    console.log('Approval enqueue recovery passed populated upgrade, concurrent claim, backoff, scope isolation, exhaustion and exact delivery.');
   });
 });

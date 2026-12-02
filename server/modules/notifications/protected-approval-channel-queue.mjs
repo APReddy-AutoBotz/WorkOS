@@ -101,35 +101,48 @@ export function enqueueInvoiceSuccessChannels(client, req, eventId, operationId)
   }, invoiceSuccessChannelLedger);
 }
 
-async function enqueueOptionalNotice(client, req, {
-  kind, recipientId = null, sourceId = null, operationId, requireSource = Boolean(recipientId),
-}, ledger) {
+async function enqueueOptionalNotice(client, req, notice, ledger) {
   const {rows:[schema]} = await client.query('select to_regclass($1) as ready', [`public.${ledger.sources}`]);
   if (!schema.ready) return;
   const {organizationId, legalEntityId} = req.organizationScope;
   await client.query('savepoint optional_notice_channel_projection');
   try {
-    const {rows} = await client.query(`select recipient_id,user_id,event_id,operation_id,template_id,locale,reasons,
-        created_at::text as policy_as_of from ${ledger.sources}
-      where (organization_id,legal_entity_id,source_kind,operation_id)=($1,$2,$3,$4)
-        and (($5::uuid is not null and recipient_id=$5) or ($6::uuid is not null and source_id=$6))
-      order by recipient_id`, [organizationId,legalEntityId,kind,operationId,recipientId,sourceId]);
-    if (!rows.length && requireSource) throw new Error('Completion receipt unavailable.');
-    for (const row of rows) {
-      await enqueue(client, req, {
-        sourceKind:kind, eventId:row.event_id, recipientId:row.recipient_id, accountId:row.user_id,
-        operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
-        policyAsOf:row.policy_as_of,
-      }, ledger.eventKeys[0], ledger);
-    }
+    await projectOptionalNotice(client, req, notice, ledger);
   } catch {
     await client.query('rollback to savepoint optional_notice_channel_projection');
     await client.query(`insert into ${ledger.enqueueFailures}
       (organization_id,legal_entity_id,source_kind,operation_id,code)
       values($1,$2,$3,$4,'COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE') on conflict do nothing`,
-    [organizationId,legalEntityId,kind,operationId]);
+    [organizationId,legalEntityId,notice.kind,notice.operationId]);
   }
   await client.query('release savepoint optional_notice_channel_projection');
+}
+
+async function projectOptionalNotice(client, req, {
+  kind, recipientId = null, sourceId = null, operationId, requireSource = Boolean(recipientId), operationRecovery = false,
+}, ledger) {
+  const {organizationId,legalEntityId} = req.organizationScope;
+  const {rows} = await client.query(`select recipient_id,user_id,event_id,operation_id,template_id,locale,reasons,
+      created_at::text as policy_as_of from ${ledger.sources}
+    where (organization_id,legal_entity_id,source_kind,operation_id)=($1,$2,$3,$4)
+      and ($7::boolean or ($5::uuid is not null and recipient_id=$5) or ($6::uuid is not null and source_id=$6))
+    order by recipient_id`, [organizationId,legalEntityId,kind,operationId,recipientId,sourceId,operationRecovery]);
+  if (!rows.length && requireSource) throw new Error('Completion receipt unavailable.');
+  for (const row of rows) {
+    await enqueue(client, req, {
+      sourceKind:kind, eventId:row.event_id, recipientId:row.recipient_id, accountId:row.user_id,
+      operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
+      policyAsOf:row.policy_as_of,
+    }, ledger.eventKeys[0], ledger);
+  }
+}
+
+export function restoreApprovalCompletionProjection(client, failure) {
+  return projectOptionalNotice(client, {organizationScope:{
+    organizationId:failure.organization_id,legalEntityId:failure.legal_entity_id,
+  }}, {
+    kind:failure.source_kind,operationId:failure.operation_id,requireSource:true,operationRecovery:true,
+  }, approvalCompletionChannelLedger);
 }
 
 export async function enqueueCandidatePromptChannels(client, req, promptId) {
