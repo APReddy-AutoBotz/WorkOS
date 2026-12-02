@@ -165,7 +165,10 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
       ['Email',1,'NotDelivered'],['Email',2,'Accepted'],['Teams',1,'Unconfirmed'],
     ]);
     const approval = ok(await request(approvalSettings + '/attempts')).attempts;
-    assert.equal(approval.filter(a=>a.outcome==='Accepted').length,1);
+    assert.deepEqual(approval.filter(a=>a.digestId).map(a=>[a.channel,a.attempt,a.outcome]).sort(),[
+      ['Email',1,'NotDelivered'],['Email',2,'Accepted'],['Teams',1,'Unconfirmed'],
+    ]);
+    assert(approval.some(a=>!a.digestId && a.outcome==='Accepted'),'Upgraded immediate delivery remains available');
   });
   assert(!stderr.join('').includes('MaxListenersExceededWarning'),'The digest shares the existing worker lifecycle');
 
@@ -181,7 +184,9 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
   ]);
   assert(payloads[0].payload_sha256.equals(payloads[1].payload_sha256));
   assert.equal((await pool.query('select 1 from informational_digest_graph_failures')).rowCount,2);
-  assert.equal((await pool.query('select 1 from approval_completion_channel_attempts')).rowCount,0);
+  assert.equal((await pool.query(`select 1 from approval_completion_channel_attempts a
+    join approval_completion_channel_deliveries d on d.id=a.delivery_id where d.account_id=$1`,
+  [ids.requester.id])).rowCount,0);
   assert.equal((await pool.query('select 1 from invoice_success_channel_attempts')).rowCount,0);
   console.log('Real approval and accepted invoice share one daily digest per channel with exact retry and suppression evidence.');
 }
