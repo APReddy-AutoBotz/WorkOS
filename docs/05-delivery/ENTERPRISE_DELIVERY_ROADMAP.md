@@ -110,6 +110,12 @@ On a candidate with migration 153, configure a contract with a current change ow
 
 On a candidate with migration 154, configure a governed T&M engagement whose named change owner links to its current worker owner. During review and after rejection, confirm that future work dates still select the prior policy. After independent approval, verify that the proposer publishes the exact definition and effective date. Compare the prior policy and retained valuation references, and acknowledge the owner's canonical notice. Local PostgreSQL, Chromium, production startup and rollback passed. Hosted verification is running. [Valuation policy review draft #497](https://github.com/APReddy-AutoBotz/WorkOS/pull/497) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46878771517)
 
+#### Budget value routing checks
+
+On a candidate with migration 155, configure an engagement or project threshold in its source currency. Verify that a total-budget change one ten-thousandth below the threshold requires a direct approval reference and that the exact threshold requires a separate reviewer and a separate proposer adoption. Repeat the lower amount with a change to hours, expenses or labor cost and check that it still requires stages. Confirm the configuration audit retains the previous and new policy values and currency. Without a threshold, every budget change remains subject to the configured stages. [Budget threshold draft #498](https://github.com/APReddy-AutoBotz/WorkOS/pull/498) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46882073215)
+
+Review the commercial drafts in dependency order. Run the #498 checks while #497 completes, then record each candidate's hosted results and tested artifact before integration review. Pilot thresholds are buyer configuration. [Budget approval operations and rollback](https://github.com/APReddy-AutoBotz/WorkOS/blob/6ea785c023df6a2ae67d064bebd8984bde5a9d35/docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#engagement-and-project-budget-amendment-review)
+
 #### Audit CSV checks
 
 1. Use a pilot account with `audit.view` and without `reports.export`. Confirm it can read the selected entity's audit history. Verify that export controls are unavailable and that a direct export request is denied without creating an export receipt.
