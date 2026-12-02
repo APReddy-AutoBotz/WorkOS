@@ -10,6 +10,7 @@ import {commercialFixture, withCommercialDatabase, withCommercialMigrationsThrou
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
 import {actualCatalog} from './support/actual-work-test.mjs';
 import {amendmentContractInput, amendmentTransition, createAmendmentHierarchy, grantAmendmentPermissions, addUtcDays} from './support/commercial-amendments-test.mjs';
+import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './support/commercial-risk-channels-test.mjs';
 
 const historyEntries=Array.from({length:103},(_,entryId)=>({entryId}));
 const paged={periods:[{entries:historyEntries.slice(0,97)},{entries:historyEntries.slice(97)}]};
@@ -87,9 +88,11 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     assert.equal(full[1].capacity,undefined);
     await migrateCommercialDatabase(pool);
     await Promise.all([processRetainerRisks(pool),processRetainerRisks(pool)]);
-    const observed=await pool.query(`select e.kind,e.hours::text,d.failure,d.attempts from retainer_risk_events e
+    const observed=await pool.query(`select e.id,e.kind,e.hours::text,d.failure,d.attempts from retainer_risk_events e
       join retainer_risk_dispatch d on e.id=d.event_id where version_id=$1`,[pin]);
-    assert.deepEqual(observed.rows,[{kind:'overconsumption',hours:'2.7499',failure:'POLICY_UNAVAILABLE',attempts:1}]);
+    assert.equal(observed.rowCount,1);
+    const {id:eventId,...firstAttempt}=observed.rows[0];
+    assert.deepEqual(firstAttempt,{kind:'overconsumption',hours:'2.7499',failure:'POLICY_UNAVAILABLE',attempts:1});
     await pool.query('update retainer_risk_scans set next_check=now() where version_id=$1',[pin]);
     await processRetainerRisks(pool);
     assert.equal((await pool.query('select from retainer_risk_events where version_id=$1',[pin])).rowCount,1);
@@ -148,6 +151,31 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const planned=await post(pathFor(futurePin),{expectedVersion:0,engagementIds:[engagement.id],reason:'Assign before the upcoming version is adopted'});
     assert.equal(planned.assignments[0].engagementId,engagement.id);
     assert.deepEqual((await request(pathFor(pin))).body.assignments,[]);
+
+    await seedCommercialRiskEmailPolicy(pool,identities.manager.id);
+    await post(pathFor(pin),{expectedVersion:0,engagementIds:[engagement.id],reason:'Assign the current overconsumption recipient'});
+    const owner=identities.reader;
+    const named={userId:owner.id,role:owner.role};
+    await post(`/retainer-versions/${pin}/risk-policy`,{expectedVersion:0,effectiveFrom:today,manager:named,finance:named,
+      locale:'en-GB',title:'Retainer capacity exceeded',body:'Review the retained approved work.',reason:'Configure required retainer recipients'});
+    await pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[eventId]);
+    await Promise.all([processRetainerRisks(pool),processRetainerRisks(pool)]);
+    const receipts=await pool.query('select id,user_id,reasons from retainer_risk_inbox where event_id=$1',[eventId]);
+    assert.equal(receipts.rowCount,1);
+    const [receipt]=receipts.rows;
+    assert.equal(receipt.user_id,owner.id);
+    assert.deepEqual(receipt.reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+    await assertCommercialRiskIntent(pool,'RetainerRisk',receipt.id,owner.id,eventId,receipt.reasons);
+    const acknowledge=async identity=>request(`${WORK_APPROVAL_BASE}/inbox/${receipt.id}/read`,{method:'POST',identity,
+      body:{expectedOwnerKey:await readApprovalOwner(request,identity)}});
+    assert.equal((await acknowledge(identities.first)).status,404);
+    const readNotice=await acknowledge(owner);
+    assert.equal(readNotice.status,200,JSON.stringify(readNotice.body));
+    assert.deepEqual([readNotice.body.notification.eventId,readNotice.body.notification.metric],[eventId,'overconsumption']);
+    await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind:'RetainerRisk',eventId,
+      expected:[[owner.id,'Accepted','Accepted',null]]});
+    console.log('Retainer overconsumption sent one required Email for the original 2.7499-hour event.');
+
     await amendmentTransition(request,'Project',project.id,1,pin,'On Hold');
     await amendmentTransition(request,'Engagement',engagement.id,1,pin,'On Hold');
     await amendmentTransition(request,'Contract',contract.id,1,pin,'On Hold');
