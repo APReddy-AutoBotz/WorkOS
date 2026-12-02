@@ -234,6 +234,9 @@ jobs:
       - name: Verify scoped purchase order release reviews and populated upgrade
         run: node tests/purchase-order-release-review-postgres-smoke.mjs
 
+      - name: Verify contract term review guard and populated upgrade
+        run: node tests/contract-term-review-postgres-smoke.mjs
+
       - name: Verify scoped client profiles PostgreSQL migration and API acceptance
         run: npm run test:client-profiles-postgres
 
@@ -376,6 +379,9 @@ jobs:
 
       - name: Verify purchase order policy, review and release in Chromium
         run: node tests/purchase-order-release-review-browser-smoke.mjs
+
+      - name: Verify contract review, inbox and publication in Chromium
+        run: node tests/contract-term-review-browser-smoke.mjs
 
       - name: Verify workforce capabilities React/API/PostgreSQL journey
         run: npm run test:workforce-capabilities-journey

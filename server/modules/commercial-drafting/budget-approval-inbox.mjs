@@ -10,12 +10,22 @@ const orderMessages={
   'approval.rejected_or_correction_required':['Purchase order review returned','Inspect the protected decision before preparing a replacement proposal.'],
   'approval.completed':['Purchase order review complete','An authorized reviewer can now release the reviewed order.'],
 };
+const contractMessages={
+  'commercial.approval_required':['Contract term review required','Submit the saved contract revision for review.'],
+  'approval.action_required':['Contract term review assigned','Review the current stage for the saved contract revision.'],
+  'approval.rejected_or_correction_required':['Contract term review returned','Inspect the protected decision before preparing a replacement revision.'],
+  'approval.completed':['Contract term review complete','The proposer can publish the reviewed revision.'],
+};
+const noticeStores={
+  budget:{kind:'budget-approval',notices:'budget_approval_notices',reads:'budget_approval_notice_reads',
+    source:"p.entity_type in ('Engagement','Project')",templates:messages},
+  order:{kind:'purchase-order-review',notices:'po_release_review_notices',reads:'po_release_review_notice_reads',
+    source:"p.entity_type='PurchaseOrder'",templates:orderMessages},
+  contract:{kind:'contract-term-review',notices:'contract_term_review_notices',reads:'contract_term_review_notice_reads',
+    source:"p.entity_type='ContractTerms'",templates:contractMessages},
+};
 
-async function readNotices(c,req,after,id,purchaseOrder=false) {
-  const kind=purchaseOrder?'purchase-order-review':'budget-approval';
-  const notices=purchaseOrder?'po_release_review_notices':'budget_approval_notices';
-  const reads=purchaseOrder?'po_release_review_notice_reads':'budget_approval_notice_reads';
-  const source=purchaseOrder?"p.entity_type='PurchaseOrder'":"p.entity_type in ('Engagement','Project')";
+async function readNotices(c,req,after,id,{kind,notices,reads,source,templates}) {
   const {rows}=await c.query(`select n.id,$7::text kind,n.event_id as "eventId",n.draft_id as "draftId",
     n.operation_id as "operationId",n.event_key as "eventKey",n.transition_sequence as "transitionSequence",
     n.template_version as "templateVersion",p.entity_type as "sourceType",p.entity_id as "sourceId",
@@ -28,17 +38,20 @@ async function readNotices(c,req,after,id,purchaseOrder=false) {
     and budget_approval_actor_valid($2,$3,$1,$6,array['commercial.contracts.view','notifications.view']) order by n.id limit 21`,
   [req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,after,id,req.user.activeRole,kind]);
   return rows.map(row=>{
-    const [title,body]=(row.sourceType==='PurchaseOrder'?orderMessages:messages)[row.eventKey];
+    const [title,body]=templates[row.eventKey];
     return {...row,locale:'en',policyClass:row.eventKey==='approval.completed'?'INFORMATIONAL':'ACTION_REQUIRED',title,body};
   });
 }
 
 export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
   const {rows:[schema]}=await c.query(`select to_regclass('public.budget_approval_notices') is not null ready,
-    to_regclass('public.po_release_review_notices') is not null "purchaseOrderReady"`);
+    to_regclass('public.po_release_review_notices') is not null "purchaseOrderReady",
+    to_regclass('public.contract_term_review_notices') is not null "contractTermReady"`);
   if (!schema.ready) return [];
-  const budget=await readNotices(c,req,after,id);
-  if (!schema.purchaseOrderReady) return budget;
-  const purchaseOrders=await readNotices(c,req,after,id,true);
-  return [...budget,...purchaseOrders].sort((a,b)=>a.id.localeCompare(b.id)).slice(0,21);
+  const stores=[noticeStores.budget];
+  if (schema.purchaseOrderReady) stores.push(noticeStores.order);
+  if (schema.contractTermReady) stores.push(noticeStores.contract);
+  const rows=[];
+  for (const store of stores) rows.push(...await readNotices(c,req,after,id,store));
+  return rows.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,21);
 }

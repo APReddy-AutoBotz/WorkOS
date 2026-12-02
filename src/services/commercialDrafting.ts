@@ -63,7 +63,7 @@ export type ContractTermsInput = {
 };
 export type ContractTerms = ContractTermsInput & {id: string; version: number};
 export type ContractSummary = {id: string; number: string; clientId: string; latestVersion: number; terms: ContractTerms; currentTerms: ContractTerms | null};
-export type ContractDetail = {id: string; number: string; clientId: string; latestVersion: number; versions: ContractTerms[]};
+export type ContractDetail = {id: string; number: string; clientId: string; latestVersion: number; versions: ContractTerms[]; termReviewPolicyId?:string};
 export type CreateContractInput = ContractTermsInput & {number: string; clientId: string; reason: string};
 export type AppendContractVersionInput = ContractTermsInput & {expectedVersion: number; reason: string};
 export type CreateEngagementInput = {
@@ -271,7 +271,8 @@ export const normalizeCommercialContract = (value: unknown): ContractDetail => {
   const item = object(value); const versions = rows(item.versions, normalizeTerms); const latestVersion = integer(item.latestVersion, 1);
   if (!versions.length || versions.length !== latestVersion || latestVersion > 200 || !versions.some(version => version.version === latestVersion)
     || new Set(versions.map(version => version.version)).size !== versions.length) throw invalid();
-  return {id: text(item.id), number: text(item.number), clientId: text(item.clientId), latestVersion, versions};
+  return {id: text(item.id), number: text(item.number), clientId: text(item.clientId), latestVersion, versions,
+    ...(item.termReviewPolicyId===undefined?{}:{termReviewPolicyId:z.string().uuid().parse(item.termReviewPolicyId)})};
 };
 const normalizeEngagement = (value: unknown): Engagement => {
   const item = object(value);
@@ -347,6 +348,26 @@ const reviewReceipt=(value:unknown,order:PurchaseOrder,id?:string)=>{
   const review=poReviewReceipt.parse(value);
   if (review.terms.orderId!==order.id || review.terms.contractVersionId!==order.contractVersionId || (id&&review.id!==id)) throw invalid();
   return review;
+};
+const contractReview=z.object({contractId:z.string(),id:poReviewId,policyId:poReviewId,status:poReviewReceipt.shape.status,
+  stage:poReviewReceipt.shape.stage,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
+  previousTerms:z.record(z.string(),z.unknown()),reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),publishedVersionId:z.string().nullable()}).strict();
+const contractReviewWorkspace=poReviewWorkspace.extend({drafts:z.array(contractReview).max(20)});
+export type ContractTermReview=Omit<z.infer<typeof contractReview>,'terms'|'previousTerms'>&{terms:ContractTerms;previousTerms:ContractTerms};
+export type ContractTermReviewWorkspace=Omit<z.infer<typeof contractReviewWorkspace>,'drafts'>&{drafts:ContractTermReview[]};
+const contractReviewPath=(id:string)=>`/contracts/${encodeURIComponent(id)}/term-reviews`;
+const contractReviewReceipt=(value:unknown,contractId:string,id?:string):ContractTermReview=>{
+  const row=contractReview.parse(value);
+  if (row.contractId!==contractId || (id&&row.id!==id)) throw invalid();
+  const reviewTerms=(material:Record<string,unknown>)=>{
+    const {serviceDimensions,servicePeriodCharges,...terms}=material;
+    if (terms.model==='managed_service') return normalizeTerms({...terms,serviceDimensions,servicePeriodCharges});
+    if (![serviceDimensions,servicePeriodCharges].every(items=>Array.isArray(items)&&items.length===0)) throw invalid();
+    return normalizeTerms(terms);
+  };
+  const previousTerms=reviewTerms(row.previousTerms);
+  const terms=reviewTerms({...row.terms,id:row.publishedVersionId??row.id,version:previousTerms.version+1});
+  return {...row,previousTerms,terms};
 };
 const releaseResponse = (value:unknown, order:PurchaseOrder): PurchaseOrderRelease | null => {
   const row=object(value);
@@ -1031,6 +1052,22 @@ export const commercialDraftingService = {
       if (contract.id !== id || contract.latestVersion !== input.expectedVersion + 1) throw invalid();
       return contract;
     }),
+  contractTermReviews:(id:string,context:CommercialDraftingContext)=>request(context,'GET',contractReviewPath(id),undefined,value=>{
+    const workspace=contractReviewWorkspace.parse(value);
+    return {...workspace,drafts:workspace.drafts.map(row=>contractReviewReceipt(row,id))};
+  }),
+  saveContractTermReviewPolicy:(id:string,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;
+    effectiveFrom:string;enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string})=>
+    request(context,'POST',`${contractReviewPath(id)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
+  saveContractTermReview:(id:string,input:AppendContractVersionInput,draftId:string,expectedPolicyId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',contractReviewPath(id),{draftId,expectedPolicyId,revision:{...termsBody(input),expectedVersion:input.expectedVersion,reason:input.reason}},
+      value=>contractReviewReceipt(value,id,draftId)),
+  submitContractTermReview:(id:string,draftId:string,requestId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/submit`,{requestId},value=>contractReviewReceipt(value,id,draftId)),
+  decideContractTermReview:(id:string,draftId:string,payload:{requestId:string;expectedStage:number;outcome:'Approved'|'Rejected';reason:string},context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/decide`,payload,value=>contractReviewReceipt(value,id,draftId),false),
+  publishContractTermReview:(id:string,draftId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/publish`,{},value=>z.object({publishedVersionId:z.string().min(1)}).strict().parse(value)),
   createEngagement: (input: CreateEngagementInput, context: CommercialDraftingContext | null) => request(context, 'POST', '/engagements', {
     code: input.code, name: input.name, model: input.model, ownerId: input.ownerId, startsOn: input.startsOn, endsOn: input.endsOn, currency: input.currency,
     budget: input.budget, contractId: input.contractId, contractVersionId: input.contractVersionId, clientId: input.clientId, attributionId: input.attributionId, reason: input.reason,

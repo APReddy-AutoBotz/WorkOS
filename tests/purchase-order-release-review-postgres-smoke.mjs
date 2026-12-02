@@ -5,6 +5,8 @@ import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercial
 import {amendmentTransition} from './support/commercial-amendments-test.mjs';
 import {poReviewPermissions,seedPurchaseOrderReview,setupReviewOrders} from './support/purchase-order-review-test.mjs';
 
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+
 const migration='152_wos06_purchase_order_release_reviews';
 const inbox='/api/v1/work-approvals/inbox';
 const ok=(response,status)=>{
@@ -29,7 +31,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const external={contractVersionId:pin,approvalReference:'SYN-EXTERNAL-PO',reason:'Synthetic external review'};
     const post=(route,body,identity=author)=>request(route,{method:'POST',body,identity});
     const legacyReceipt=ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[migration]);
+    assert.deepEqual((await withCommercialMigrationsThrough(152,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     assert.deepEqual(ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201),legacyReceipt);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key='commercial.purchase_order_reviews.configure'")).rows[0].n,0);
