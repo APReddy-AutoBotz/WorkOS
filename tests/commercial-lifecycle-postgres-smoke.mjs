@@ -120,7 +120,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await client.query('commit');
     }catch(error){await client.query('rollback');throw error;}finally{client.release();}
     const immutable040=await snapshot(pool,draftTables);
-    for (const row of immutable040.commercial_contract_versions) Object.assign(row.snapshot, {installments: [], retainer_periods: [], service_dimensions: [], service_period_charges: [], retainer_capacity_policy: null, retainer_overage_policy: null, retainer_rounding: null});
+    for (const row of immutable040.commercial_contract_versions) Object.assign(row.snapshot, {installments: [], retainer_periods: [], service_dimensions: [], service_period_charges: [], retainer_capacity_policy: null, retainer_overage_policy: null, retainer_rounding: null, term_review_id: null});
     const upgraded=await migrateCommercialDatabase(pool);assert.deepEqual(upgraded.applied,expectedMigrationsFrom(migration041));assert.equal(upgraded.status.isCurrent,true);
     assert.deepEqual(await snapshot(pool,legacyTables),oldLegacy,'041 upgrade must not change old project/work/client/employee identities or fields');
     assert.deepEqual(await snapshot(pool,draftTables),immutable040,'041 upgrade never converts or edits 040 drafts, terms, events or neutral mappings');
