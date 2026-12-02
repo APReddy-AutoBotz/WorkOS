@@ -325,6 +325,8 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                         key={x.id}
                         candidateId={x.id}
                         kind={kind}
+                        proposerId={x.actorId}
+                        proposerRole={x.activeRole}
                         onClose={() => setApprovalCandidate(null)}
                       />
                     )}

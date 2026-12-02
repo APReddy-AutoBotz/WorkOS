@@ -15,6 +15,7 @@ import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { commercialStageNoticeHistory } from './stage-notices.mjs';
 import { commercialDelegationEvidence, commercialStageDelegate } from './delegation.mjs';
+import { registerCommercialApprovalPrompts } from './pre-submission-prompts.mjs';
 
 const uuid = z.string().uuid(),
   hash = z.string().regex(/^[a-f0-9]{64}$/),
@@ -292,6 +293,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
     }
   };
   const bodyFence = { expectedOwnerKey: hash, requestId: uuid };
+  registerCommercialApprovalPrompts(router, {handle, parse, fence, candidate, scope, ctx, bodyFence, err, audit: o.audit});
   router.post(
     '/policies',
     handle(true, async (c, r) => {

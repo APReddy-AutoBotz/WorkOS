@@ -1069,3 +1069,11 @@ Open **Personal Actions** on the employee hub to resume the current Friday draft
 ### Employee actual utilization
 
 The employee overview and **Work & Utilization** show the latest approved week's date range, approved included hours and effective eligible available hours. Choose **Refresh actual utilization** after an approval or capacity correction. Use the selected-period panel to inspect another range. An unavailable result needs complete dated capacity and approved category evidence. A code revert restores the previous employee display and preserves all source, approval and retained report evidence. This change requires zero migrations.
+
+### Commercial approval prompts before submission
+
+In a billing-rate or confidential-cost candidate, open **Review approval for version**, load approval and owner, and select the effective policy. The proposer or assigned change owner with current management access can select **Send pre-submission approval prompt**. Resolve any stale owner, version or policy by reloading. If the write could have committed, use **Read original approval receipt** from the same account, role and legal entity.
+
+The scoped governed inbox delivers one mandatory in-app item per recipient and retains both reasons when the proposer and owner share an account. Version 1 resolves English, Spanish and French copy by policy language and falls back to English. The notice contains the proposal reference and generic copy. An acknowledgement affects only its recipient. After review starts, check the current approval record for the pending stage or decision. This path delivers in-app only.
+
+For rollback, retain migration `150_wos07_commercial_approval_prompts.sql` and all prompt, delivery and read evidence. Build the prior application with the exact migration 150 file present so its migration manifest recognizes the upgraded database. Verify readiness and the existing approval journey before switching traffic. The reverted application no longer exposes the prompt action or inbox item.

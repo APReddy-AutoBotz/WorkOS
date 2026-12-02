@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {CanonicalDelegationEvidence} from './CanonicalDelegationEvidence';
 import { validCommercialCandidatePolicy } from '../../shared/commercial-candidate-approval.mjs';
 import { ApiClientError } from '../services/apiClient';
+import { authService } from '../services/authService';
 import { candidateOwnerService, type RateKind } from '../services/rateCandidates';
 import {
   captureRateContext,
@@ -19,10 +20,14 @@ const events = ['approval.action_required', 'approval.rejected_or_correction_req
 export const CommercialCandidateApproval = ({
   candidateId,
   kind,
+  proposerId,
+  proposerRole,
   onClose,
 }: {
   candidateId: string;
   kind: RateKind;
+  proposerId: string;
+  proposerRole: string;
   onClose: () => void;
   key?: string;
 }) => {
@@ -50,6 +55,7 @@ export const CommercialCandidateApproval = ({
     [decisionReason, setDecisionReason] = useState(''),
     [cancelReason, setCancelReason] = useState(''),
     [pending, setPending] = useState<ApprovalOperation | null>(null),
+    [notified, setNotified] = useState(''),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
   const mounted = useRef(false),
@@ -83,6 +89,7 @@ export const CommercialCandidateApproval = ({
     setDecisionReason('');
     setCancelReason('');
     setPending(null);
+    setNotified('');
     setBusy(false);
     setNotice(message);
   };
@@ -164,6 +171,11 @@ export const CommercialCandidateApproval = ({
       try {
         await commercialCandidateApprovals.run(op, candidateId, kind, c);
         setPending(null);
+        if (op.type === 'prompt') {
+          setNotified(`${op.data.expectedOwnerEventId}/${op.data.expectedPolicyId}`);
+          setNotice('The in-app approval prompt was sent. You can continue preparing the request.');
+          return;
+        }
         setOwner(undefined);
         setPolicies([]);
         setEffectivePolicy(null);
@@ -193,6 +205,11 @@ export const CommercialCandidateApproval = ({
     void run(async (c) => {
       await commercialCandidateApprovals.run(pending, candidateId, kind, c, true);
       setPending(null);
+      if (pending.type === 'prompt') {
+        setNotified(`${pending.data.expectedOwnerEventId}/${pending.data.expectedPolicyId}`);
+        setNotice('The original in-app prompt was confirmed. You can continue preparing the request.');
+        return;
+      }
       setOwner(undefined);
       setPolicies([]);
       setEffectivePolicy(null);
@@ -206,6 +223,11 @@ export const CommercialCandidateApproval = ({
       kind === 'billing' ? 'commercial.rate_candidates.manage' : 'commercial.cost_candidates.manage',
     ) &&
     (kind !== 'billing' || hasRatePermission('commercial.contracts.manage'));
+  const user = authService.getCurrentUser();
+  const canPrompt = canManage && user && ((user.id === proposerId && user.role === proposerRole) ||
+    (user.id === owner?.ownerUserId && user.role === owner.ownerRole));
+  const promptReady = owner?.eligible && policyId && policyId === effectivePolicy?.id && !overdueOnly &&
+    notified !== `${owner.id}/${policyId}` && !approvals.some(approval => approval.ownerEventId === owner.id && approval.policy.id === policyId);
   const canDecide = [
     kind === 'billing' ? 'commercial.rate_approvals.decide' : 'commercial.cost_approvals.decide',
     'employees.view',
@@ -263,6 +285,12 @@ export const CommercialCandidateApproval = ({
         reason: requestReason.trim(),
       },
     });
+  };
+  const sendPrompt = () => {
+    if (!canPrompt || !promptReady || !owner) return;
+    perform({type: 'prompt', data: {
+      requestId: crypto.randomUUID(), candidateId, expectedOwnerEventId: owner.id, expectedPolicyId: policyId,
+    }});
   };
   const makeDecision = () => {
     if (
@@ -520,6 +548,9 @@ export const CommercialCandidateApproval = ({
                   onChange={(e) => setRequestReason(e.target.value)}
                 />
               </label>
+              {canPrompt && <button type="button" onClick={sendPrompt} disabled={!promptReady}>
+                Send pre-submission approval prompt
+              </button>}
               <button
                 type="button"
                 onClick={makeRequest}
