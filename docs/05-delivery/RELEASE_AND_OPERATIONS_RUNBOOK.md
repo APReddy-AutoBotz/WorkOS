@@ -83,6 +83,18 @@ This read-only report adds no migration. Reverting its application release prese
 
 Run `node scripts/scan-bootstrap.mjs --self-test` as a required gate. It scans the candidate and checks adversarial fixtures; passing dependency audit alone does not satisfy it. Test credentials must remain ephemeral or explicitly approved placeholders. Keep the validation runner on Ubuntu24.04 while using the current Playwright lock; Ubuntu26.04 browser installation failed before tests in run43557067008. Changing the runner or browser version requires fresh browser acceptance.
 
+When a setup operator publishes a new organization catalog version that ends its predecessor, check **Close Superseded Catalog Version** and **Create Catalog Item** in the selected legal entity's audit history. Both rows share one operation ID. The closure record retains the old and new end dates. An audit failure rolls back both catalog writes. Application rollback requires no migration and preserves the catalog history and recorded audit.
+
+When a working calendar or holiday revision ends its predecessor, check **Close Superseded Calendar Version** or **Close Superseded Calendar Holiday Version** in the selected legal entity's audit history. Match its operation ID to the new version's audit record and verify that the preceding version ends the day before the successor takes effect. An audit failure rolls back both versions and their audit writes. Application rollback requires no migration and preserves the retained versions and audit.
+
+Use designated organization audit access to inspect **Close Superseded Organization Profile** and **Close Superseded Terminology Version**. The publication and predecessor closure share an operation ID. In the profile publication payload, `name` identifies the profile version and `organizationName` shows the live organization name at that point in the transaction. An audit failure rolls back publication and its associated writes. Reverting the application preserves the versions and audit records already stored.
+
+Use the selected legal entity's audit history to inspect **Close Superseded Legal Entity Profile** and **Update Legal Entity**. Match the shared operation ID. Compare the predecessor ID and its inclusive end date in the closure receipt with the successor's first effective date. An audit failure rolls back the version changes. Application rollback preserves the retained profiles and audit records.
+
+In the selected legal entity, match **Close Superseded Worker History** and **Worker Lifecycle Transition** by operation ID. Compare the predecessor ID, status and inclusive end date with the successor history record. The setup transition and its replay require the active role's worker relationship. A failed audit write rolls back both history and status changes. Preserve the history and written audit when reverting the application.
+
+For worker exits and reactivations through employee save, deactivation or Employee Master import, match **Close Superseded Worker History** to the employee mutation by operation ID and employee ID. For imports, match the batch and source record as well. An audit failure rolls back the history and related worker and identity changes. Preserve retained history and audit records when reverting the application.
+
 Before accepting PR41 against updated main, run its existing browser, migration, identity and API checks plus `npm run test:import-audit-journey` with a disposable local PostgreSQL service and installed Chromium. The journey uses two synthetic named accounts and the actual UI/API/database; it must not reach external providers. See [integration acceptance](../tasks/WOS-03-INTEGRATION-ACCEPTANCE.md). This increment adds no migration. A code rollback must preserve existing audit/import evidence and migration history; do not erase evidence to restore an older UI. Passing this journey does not establish retention-policy or buyer OIDC acceptance.
 
 ## Purpose
@@ -1008,7 +1020,11 @@ For rollback, retain migration 152 and the linked reviews. If a preceding releas
 
 ## CI for progress updates
 
-On a full run, **Verify application contracts and PostgreSQL** and **Verify browser and integration journeys** each start with a clean checkout, locked Node dependencies and their own PostgreSQL service. **Run application and deployment checks** waits for both, then builds the frontend, exercises the container, migrations and recovery, and uploads the tested image. A failed, cancelled or skipped prerequisite on a full run prevents packaging and fails the final validation gate. The full-history secret scan remains a separate required result.
+On a full run, application contracts, general browser journeys, commercial and invoice journeys, and deployment verification start in parallel. Each job uses its own checkout, locked Node dependencies and PostgreSQL service. The deployment job builds and tests the container, migrations and recovery, then uploads `ci-container-handoff-<commit>-<attempt>` for transfer within the workflow.
+
+The final validation job waits for all four jobs and the full-history secret scan. It downloads the exact handoff by its artifact ID, verifies the tested revision and seven payload checksums, then uploads `tested-image-<commit>-<attempt>`. Use this artifact from a successful workflow for release evidence. A failed, cancelled or skipped prerequisite on a full run prevents that publication. A partial rerun can reuse the successful deployment job's handoff. Rerun the deployment job if the handoff has expired. Documentation-only runs require the scope check and full-history secret scan, with all four jobs skipped.
+
+Revert the journey split with its verification checks to restore the single browser and integration job. The prior workflow uses the same image format, checkout revision and migration procedure.
 
 PRs targeting main that only modify existing text in the changelog, implementation status, or enterprise delivery roadmap run a whitespace check and the full-history secret scan. Other PR changes, main pushes and manual runs select the application and deployment suite. The secret job checks for a complete clone and runs the checksum-pinned Gitleaks release against all fetched refs, including merge changes. Earlier green PR scans from the Gitleaks action covered the PR commit range. Use a manual run to obtain full evidence for a release revision. Revert the workflow change to restore full application validation on every eligible progress PR.
 
@@ -1071,6 +1087,8 @@ A permission or stage refusal leaves that item unchanged. Reload and inspect the
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
+
+In an approved environment with local authentication, the password-change form submits the values currently in the fields, including a current password supplied by autofill. The API verifies that credential and applies the existing password policy before committing the change.
 
 ### Personal timesheet actions
 
