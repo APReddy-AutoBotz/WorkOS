@@ -1,6 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
-import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -47,7 +47,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,termReviewPermissions.denied]);
     assert.equal(check(await post(`/contracts/${legacy.contract.id}/versions`,legacy.revision),201).latestVersion,2);
     assert.deepEqual(check(await get(base),200).versions,[prior]);
-    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',escalation:account(owner)},reason:'Synthetic effective contract control'};
+    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',reminderLeadMinutes:10,escalation:account(owner)},reason:'Synthetic effective contract control'};
     check(await post(`${path}/policy`,policy,first),403);
     check(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
     const policyId=check(await post(`${path}/policy`,policy),201).id;
@@ -95,6 +95,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await assertApprovalStageIntent(pool,overdue,first.id,'ContractTerms');
     await assertApprovalStageIntent(pool,escalated,owner.id,'ContractTerms');
     assert.equal((await notices(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
+    await verifyDelegatedCommercialReviewTiming(pool,{request,draftId:draft.id,reviewer:first,delegate,sourceKind:'ContractTerms',escalation:owner});
     await decision(route,1,'Approved',second,409);
     assert.equal(check(await get(path,delegate),200).drafts.find(row=>row.id===draft.id)?.canDecide,true);
     const delegated=await decision(route,0,'Approved',delegate);

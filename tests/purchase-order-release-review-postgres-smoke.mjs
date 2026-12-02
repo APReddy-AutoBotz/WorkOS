@@ -1,6 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
-import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -46,7 +46,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key='commercial.purchase_order_reviews.configure'")).rows[0].n,0);
     await pool.query("insert into user_permission_grants(user_id,permission_key)values($1,'commercial.purchase_order_reviews.configure')",[author.id]);
     const base=`/purchase-orders/${po.id}`, path=`${base}/release-reviews`;
-    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',escalation:account(owner)},reason:'Synthetic prospective order control'};
+    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',reminderLeadMinutes:10,escalation:account(owner)},reason:'Synthetic prospective order control'};
     ok(await post(`${path}/policy`,policy,first),403);
     ok(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
     const configured=ok(await post(`${path}/policy`,policy),201).id;
@@ -104,6 +104,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await assertApprovalStageIntent(pool,escalated,owner.id,'PurchaseOrder');
     assert.deepEqual(ok(await request(path+'?overdueOnly=true',{identity:first}),200).drafts,[]);
     assert.equal((await notices(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
+    await verifyDelegatedCommercialReviewTiming(pool,{request,draftId:draft.id,reviewer:first,delegate,sourceKind:'PurchaseOrder',escalation:owner});
     ok(await decide(route,1,'Approved',second),409);
     ok(await decide(route,0,'Approved',author),403);
     assert.equal(ok(await request(path,{identity:delegate}),200).drafts.find(row=>row.id===draft.id)?.canDecide,true);
