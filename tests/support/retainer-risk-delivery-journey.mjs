@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {processRetainerRisks} from '../../server/modules/commercial-drafting/retainer-risk-worker.mjs';
-import {assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
+import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
-export async function verifyRetainerRiskDelivery({pool,request,manager,finance,contract,versionId,engagement,otherEngagementId,
+export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,request,manager,finance,contract,versionId,engagement,otherEngagementId,
   siblingInput,createContext,baseUrl}) {
   const prefix='/retainer-versions/'+versionId;
   await seedCommercialRiskEmailPolicy(pool,manager.id);
@@ -106,5 +106,10 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   assert.equal((await post(assignments,{...body,expectedVersion:3})).status,201);
   assert.equal((await read()).status,404);
   await viewer.context.close();
-  return {eventId:event.id,managerId:manager.id,removedOwnerId:finance.id};
+  // Dispatch before the later invoice scenarios change workforce link generations.
+  await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind:'RetainerRisk',eventId:event.id,expected:[
+    [manager.id,'Accepted','Accepted',null],
+    [finance.id,'Suppressed','Suppressed','RECIPIENT_NOT_AUTHORIZED'],
+  ]});
+  console.log('Retainer expiry Email sent once and was withheld from the removed engagement owner.');
 }

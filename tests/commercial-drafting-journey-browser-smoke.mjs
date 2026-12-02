@@ -3,7 +3,6 @@ import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import {verifyRecoveredCredit} from './support/retainer-credit-recovery.mjs';
 import {INVOICE_EXPORT_EVENT_KEYS} from '../shared/invoice-export-notification.mjs';
 import {verifyRetainerRiskDelivery} from './support/retainer-risk-delivery-journey.mjs';
-import {assertCommercialRiskEmailDispatch} from './support/commercial-risk-channels-test.mjs';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
@@ -39,8 +38,8 @@ const legacyState = async pool => {
 import {verifyFixedFeeBatchApproval} from './support/fixed-fee-approval-journey.mjs';
 import {executeReviewedInvoiceSource,queueInvoiceSource} from './support/reviewed-invoice-source-journey.mjs';
 const verifyCommercialDrafting = async reversalScenario => {
-  let recoveryEvidence, retainerRiskEvidence;
-  await withCommercialDraftingApi(async ({pool, baseUrl: apiUrl, tokenFor, identities, actorId, scope, ownerId, clientId, request: apiRequest}) => {
+  let recoveryEvidence;
+  await withCommercialDraftingApi(async ({pool, databaseUrl, baseUrl: apiUrl, tokenFor, identities, actorId, scope, ownerId, clientId, request: apiRequest}) => {
   await pool.query('update users set employee_record_id=$1 where id=$2',[ownerId,identities.manager.id]);
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values('syn-installment-reviewer','SYN-INSTALLMENT','Synthetic installment reviewer','installment@example.test','Manager','Delivery','US','director-commercial','Active',$1,$2)`,[scope.organizationId,scope.legalEntityId]);
@@ -606,7 +605,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     await retainerRisksUi.getByText(/40.125 unused hours expired/).waitFor();
     const scoped=await apiRequest(riskRegisterPath,{identity:identities.reader});
     assert.equal(scoped.status,403,JSON.stringify(scoped.body));
-    if (reversalScenario==='stale reviewer') retainerRiskEvidence=await verifyRetainerRiskDelivery({pool,request:apiRequest,manager:identities.manager,finance,
+    if (reversalScenario==='stale reviewer') await verifyRetainerRiskDelivery({pool,databaseUrl,identities,request:apiRequest,manager:identities.manager,finance,
       contract:savedRetainer.result,versionId:retainerVersion,engagement:eng.body,otherEngagementId:engagement.result.id,createContext,baseUrl,
       siblingInput:{...engagement.body,model:'retainer',code:'SYN-SHARED-RETAINER',name:'Synthetic second shared retainer',
         contractId:savedRetainer.result.id,contractVersionId:retainerVersion,startsOn:'2020-01-01',endsOn:'2099-12-31',ownerId:'syn-retainer-reviewer'}});
@@ -2115,19 +2114,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     console.log('Retainer reversal scenario passed:',reversalScenario);
     console.log('Commercial drafting real React -> API -> disposable PostgreSQL journey passed: exact commands, persisted contract/engagement/PO/milestone, immutable future revision and pinned old terms, approved retainer invoice export and downstream billing attestation, independent retainer reversal review, completion notices, rollback and replay, protected full audit/general redaction, reload persistence, unchanged legacy work, read-only and no-access behavior.');
   } finally {try {if (browser) await browser.close();} finally {await fixtureServer.close();}}
-}, {upgrade:true,financeProviderFixture:reversalScenario==='stale reviewer',through:reversalScenario==='approved credit'?95:undefined,
-  afterApi:async source=>{
-    if (retainerRiskEvidence) {
-      const {eventId,managerId,removedOwnerId}=retainerRiskEvidence;
-      await assertCommercialRiskEmailDispatch({...source,sourceKind:'RetainerRisk',eventId,expected:[
-        [managerId,'Accepted','Accepted',null],
-        [removedOwnerId,'Suppressed','Suppressed','RECIPIENT_NOT_AUTHORIZED'],
-      ]});
-      console.log('Retainer expiry Email sent once and was withheld from the removed engagement owner.');
-    } else if (process.argv.includes('--restore-credit')) {
-      await verifyRecoveredCredit(source,recoveryEvidence);
-    }
-  }});
+}, {upgrade: true, financeProviderFixture:reversalScenario==='stale reviewer', through:reversalScenario==='approved credit'?95:undefined, afterApi: reversalScenario === 'approved credit' && process.argv.includes('--restore-credit')
+    ? source => verifyRecoveredCredit(source,recoveryEvidence) : undefined});
 };
 if (!process.argv.includes('--stale-reviewer-only')) await verifyCommercialDrafting('approved credit');
 await verifyCommercialDrafting('stale reviewer');
