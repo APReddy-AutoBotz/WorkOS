@@ -5,6 +5,8 @@ const stagedCommercialDefinitions=[
  {permission_key:'commercial.purchase_order_reviews.configure',module:'Commercial',label:'Configure purchase order reviews',description:'Set the scoped owner and independent review stages for a purchase order release.',protected:false},
  {permission_key:'commercial.contract_term_reviews.configure',module:'Commercial',label:'Configure contract term reviews',description:'Set the scoped owner and independent review stages for contract term publication.',protected:false},
  {permission_key:'commercial.contract_term_reviews.decide',module:'Commercial',label:'Decide contract term reviews',description:'Review an exact contract term proposal at an assigned scoped stage.',protected:false},
+ {permission_key:'commercial.tm_policy_reviews.configure',module:'Commercial',label:'Configure T&M valuation policy reviews',description:'Set the scoped engagement owner and independent stages for valuation policy publication.',protected:false},
+ {permission_key:'commercial.tm_policy_reviews.decide',module:'Commercial',label:'Decide T&M valuation policy reviews',description:'Review an exact valuation policy proposal at an assigned scoped stage.',protected:false},
 ];
 export const stagedCommercialPermissionKeys=Object.freeze(stagedCommercialDefinitions.map(definition=>definition.permission_key));
 const expected=[

@@ -56,5 +56,6 @@ export function registerContractTermReviewRoutes(router,handle,audit) {
     eventIdentity:contractTermReviewEventIdentity,readSource,canPropose:()=>true,proposalSchema,
     proposalCommand:({revision})=>revision,reason:command=>command.reason,evidence,
     join:'left join commercial_contract_versions v on v.term_review_id=d.id',linkedColumns:'v.id published_version_id',finalize:publish,
+    reviewFields:(r,row)=>({contractId:r.params.id,previousTerms:row.before_terms,publishedVersionId:row.published_version_id??null}),
   });
 }

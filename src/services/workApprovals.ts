@@ -3,7 +3,7 @@ import {createLeaveApprovalClient,decodeLeaveNotice,type LeaveApprovalNotice} fr
 import { reversalDecisionClient } from './reversalReviewDecisions';
 import {createAssignmentApprovalClient,decodeAssignmentApprovalNotice,type AssignmentApprovalNotice} from './assignmentApprovals';
 import {createPeriodNoticeClient,decodePeriodNotice,type PeriodNotice} from './workPeriodNotices';
-import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
+import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, tmValuationPolicyReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
 import { canonicalHours, sumHours } from '../../shared/work-hours.mjs';
 import { evidenceUrlIsValid } from '../../shared/work-evidence.mjs';
 import { validCapabilityDate, compareCapabilityIds } from '../../shared/workforce-capabilities.mjs';
@@ -274,16 +274,16 @@ const commercialApprovalPromptNotice = (v: unknown): CommercialApprovalPromptNot
 type StagedCommercialNotice = Omit<CommercialApprovalPromptNotice,'kind'|'eventKey'|'candidateId'|'policyClass'|'channelDecision'> & {
     draftId:string; sourceId:string; transitionSequence:number|null;
     eventKey:string; policyClass:'ACTION_REQUIRED'|'INFORMATIONAL'; channelDecision:'Required'|'Enabled';
-} & ({kind:'budget-approval';sourceType:'Engagement'|'Project'}|{kind:'purchase-order-review';sourceType:'PurchaseOrder'}|{kind:'contract-term-review';sourceType:'ContractTerms'});
+} & ({kind:'budget-approval';sourceType:'Engagement'|'Project'}|{kind:'purchase-order-review';sourceType:'PurchaseOrder'}|{kind:'contract-term-review';sourceType:'ContractTerms'}|{kind:'tm-valuation-policy-review';sourceType:'TmValuationPolicy'});
 const stagedCommercialNotice = (v: unknown): StagedCommercialNotice => {
     if (!object(v) || !keys(v,['kind','id','eventId','draftId','sourceType','sourceId','eventKey','policyClass','templateVersion','operationId','transitionSequence',
         'locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt']) ||
-        (v.kind!=='budget-approval' && v.kind!=='purchase-order-review' && v.kind!=='contract-term-review') || !uuid(v.id) || !uuid(v.draftId) ||
-        (v.kind==='purchase-order-review' ? v.sourceType!=='PurchaseOrder' : v.kind==='contract-term-review' ? v.sourceType!=='ContractTerms' : v.sourceType!=='Engagement' && v.sourceType!=='Project') || !text(v.sourceId,200) ||
+        (v.kind!=='budget-approval' && v.kind!=='purchase-order-review' && v.kind!=='contract-term-review' && v.kind!=='tm-valuation-policy-review') || !uuid(v.id) || !uuid(v.draftId) ||
+        (v.kind==='purchase-order-review' ? v.sourceType!=='PurchaseOrder' : v.kind==='contract-term-review' ? v.sourceType!=='ContractTerms' : v.kind==='tm-valuation-policy-review' ? v.sourceType!=='TmValuationPolicy' : v.sourceType!=='Engagement' && v.sourceType!=='Project') || !text(v.sourceId,200) ||
         (v.eventKey!=='commercial.approval_required' && !APPROVAL_EVENT_KEYS.includes(v.eventKey as string)) ||
         (v.eventKey==='commercial.approval_required' ? v.transitionSequence!==null : !integer(v.transitionSequence,0,10)) ||
         v.templateVersion!==1 || v.locale!=='en' || !text(v.operationId) || !text(v.title,200) || !text(v.body,2000) ||
-        v.eventId!==(v.kind==='purchase-order-review'?purchaseOrderReviewEventIdentity:v.kind==='contract-term-review'?contractTermReviewEventIdentity:budgetApprovalEventIdentity)(v.draftId,v.transitionSequence,v.eventKey,v.operationId) ||
+        v.eventId!==(v.kind==='purchase-order-review'?purchaseOrderReviewEventIdentity:v.kind==='contract-term-review'?contractTermReviewEventIdentity:v.kind==='tm-valuation-policy-review'?tmValuationPolicyReviewEventIdentity:budgetApprovalEventIdentity)(v.draftId,v.transitionSequence,v.eventKey,v.operationId) ||
         !Array.isArray(v.reasons) || !v.reasons.length || v.reasons.some(r=>!['commercial_change_owner','requester','current_stage_approver'].includes(r)) ||
         v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',') ||
         (v.eventKey==='approval.completed' ? v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled' : v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required') ||
@@ -382,7 +382,7 @@ const notification = (v: unknown): CanonicalWorkNotice => {
     }
     if (object(v) && v.kind === 'integration-alert') return integrationAlertNotice(v);
     if (object(v) && v.kind === 'commercial-approval-prompt') return commercialApprovalPromptNotice(v);
-    if (object(v) && (v.kind==='budget-approval' || v.kind==='purchase-order-review' || v.kind==='contract-term-review')) return stagedCommercialNotice(v);
+    if (object(v) && (v.kind==='budget-approval' || v.kind==='purchase-order-review' || v.kind==='contract-term-review' || v.kind==='tm-valuation-policy-review')) return stagedCommercialNotice(v);
     if(object(v)&&v.kind==='retainer-risk')return retainerRiskNotice(v);
     if(object(v)&&v.kind==='purchase-order-risk')return purchaseOrderRiskNotice(v);
     if(object(v)&&(v.kind==='fixed-fee-risk'||v.kind==='monthly-margin-risk'))return engagementRiskNotice(v);

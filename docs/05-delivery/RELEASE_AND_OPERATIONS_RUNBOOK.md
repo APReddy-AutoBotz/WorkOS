@@ -1101,3 +1101,11 @@ Apply migration 153 with the usual backup and migration gates. Open **Commercial
 Use the proposal and notice IDs to investigate delivery or replay. Ask proposers to reload after a conflict, role change or uncertain response. A source revision, an expired proposed effective date or a superseded policy requires a fresh proposal. Check the published version ID before starting the separate lifecycle adoption.
 
 For application rollback, keep migration 153, its guard and all history. A previous build cannot publish revisions governed by an active policy. Use the compatible build to resume reviews. If the authorized policy owner approves resuming direct publication, record an effective disabled policy through that build before reverting. Escalate a scheduled policy whose effective date prevents immediate disablement. Preserve pending proposals, decisions, notices, acknowledgement records and published-version links.
+
+## T&M valuation policy publication reviews
+
+Apply migration 154 and open **Load valuation policy reviews** for the governed T&M engagement. A scoped policy operator needs `commercial.tm_policy_reviews.configure`. The configured change owner must hold a current role on an account linked to the engagement's worker owner. Each named reviewer needs existing valuation read access, approvals, notifications and `commercial.tm_policy_reviews.decide`. A proposer keeps the existing publication permissions and notification access.
+
+Compare the proposed currency, rounding, exclusions, ceiling and effective date with the review receipt and prior policy. Check the policy ID selected for the affected work date after publication. Historical valuation records retain their original policy IDs. Resolve uncertain commands by reading the proposal and decision history.
+
+For application rollback, keep migration 154, its guard and review history. Use the compatible build to finish pending approvals. With authorization, record a disabled policy that takes effect before reverting to resume direct publication. The database blocks direct changes while the policy is active. Retain versions, links, notices and read receipts for reconciliation.
