@@ -43,9 +43,11 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await passwordHeading.waitFor();
       const updatePassword = page.getByRole('button',{name:'Update Password',exact:true});
       await updatePassword.waitFor();
+      await updatePassword.focus();
       // Model a password manager populating the live form without input events.
       // Collect only field names and validity so failures cannot expose credentials.
       const formReady = await updatePassword.evaluate((button, credentials) => {
+        if (document.activeElement !== button || button.disabled) return false;
         const form = button.form;
         const fields = ['currentPassword', 'newPassword', 'confirmPassword'];
         const inputs = fields.map(name => form?.elements.namedItem(name));
@@ -58,7 +60,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         inputs.forEach((input, index) => { input.value = values[index]; });
         return inputs.every(input => input.validity.valid);
       }, {current:password,next:nextPassword});
-      assert.ok(formReady, 'the mandatory password form has three valid password fields');
+      assert.ok(formReady, 'the focused mandatory password form has three valid password fields');
       const isPasswordChange = request => request.url() === `${origin}/api/auth/change-password`
         && request.method() === 'POST';
       const network = {requested: false, failed: false, status: null};
@@ -68,9 +70,11 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       const changeResponse = page.waitForResponse(response => isPasswordChange(response.request()))
         .catch(error => ({error}));
       try {
-        await updatePassword.click();
+        // Activate the native submit button without relying on the modal's pointer geometry.
+        await page.keyboard.press('Space');
         const response = await changeResponse;
         if ('error' in response) throw response.error;
+        assert.equal(await page.evaluate(() => window.passwordChangeTestEvents?.submitted),true);
         assert.equal(response.status(),200);
         const body = await response.json();
         assert.ok(Object.keys(body).length === 2, 'password change response has only the expected fields');
