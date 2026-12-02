@@ -952,7 +952,11 @@ Timesheet bulk approval uses the same scoped decision API as individual review. 
 
 ## CI for progress updates
 
-On a full run, **Verify application contracts and PostgreSQL** and **Verify browser and integration journeys** each start with a clean checkout, locked Node dependencies and their own PostgreSQL service. **Run application and deployment checks** waits for both, then builds the frontend, exercises the container, migrations and recovery, and uploads the tested image. A failed, cancelled or skipped prerequisite on a full run prevents packaging and fails the final validation gate. The full-history secret scan remains a separate required result.
+On a full run, the application contracts, browser journeys and deployment jobs start in parallel. Each uses its own checkout, locked Node dependencies and PostgreSQL service. The deployment job builds and tests the container, migrations and recovery, then uploads `ci-container-handoff-<commit>-<attempt>` for transfer within the workflow.
+
+The final validation job waits for all three jobs and the full-history secret scan. It downloads the exact handoff by its artifact ID, verifies the tested revision and seven payload checksums, then uploads `tested-image-<commit>-<attempt>`. Use this artifact from a successful workflow for release evidence. A failed, cancelled or skipped prerequisite on a full run prevents that publication. A partial rerun can reuse the successful deployment job's handoff. Rerun the deployment job if the handoff has expired. Documentation-only runs require the scope check and full-history secret scan, with the application jobs skipped.
+
+Revert the workflow and its timing-specific checks together to restore serial deployment verification. The existing image format, checkout revision and migration procedure apply to either workflow.
 
 PRs targeting main that only modify existing text in the changelog, implementation status, or enterprise delivery roadmap run a whitespace check and the full-history secret scan. Other PR changes, main pushes and manual runs select the application and deployment suite. The secret job checks for a complete clone and runs the checksum-pinned Gitleaks release against all fetched refs, including merge changes. Earlier green PR scans from the Gitleaks action covered the PR commit range. Use a manual run to obtain full evidence for a release revision. Revert the workflow change to restore full application validation on every eligible progress PR.
 
