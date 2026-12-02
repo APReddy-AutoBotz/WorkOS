@@ -152,6 +152,8 @@ WOS-APR-004 named-stage delegation merged at `0e423dd0` in [PR #413](https://git
 
 WOS-03 deployment settings saves now serialize the audit before-image, update and response. The permission registry also serializes concurrent first-time edits to the same role and permission, so both audit records retain the committed predecessor. Regression coverage includes competing administrators’ saves and rollback when audit persistence fails. Concurrent Entra group-to-role mapping edits preserve their committed predecessor and the acting administrator in both audit and integration history. [PR #422](https://github.com/APReddy-AutoBotz/WorkOS/pull/422) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46149830119).
 
+WOS-CORE-005 and WOS-ORG-003. Publishing a successor in an organization catalog now records the predecessor's changed end date and the successor's creation in the same scoped operation. PostgreSQL verified alias parity, concurrent publication, negative scope checks and rollback after audit failure. Review this work after the lockfile fix in #471. [Catalog audit draft #499](https://github.com/APReddy-AutoBotz/WorkOS/pull/499) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46883812251)
+
 WOS-04 employee self-service now connects selected-period draft and rejection actions to the worker’s saved timesheet. The governed period calculation supplies employee utilization, and the employee browser journey verifies the correction path across approval states.
 
 WOS-04 utilization coverage is visible in the overview. Current exceptions and the current average use workers with a qualifying approved week and positive configured weekly hours.
