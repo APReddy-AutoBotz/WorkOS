@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {runMigrations} from '../server/migration-runner.mjs';
+import {addUtcDays} from './support/commercial-amendments-test.mjs';
+import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
+
+const inbox='/api/v1/work-approvals/inbox';
+const migration='154_wos06_tm_valuation_policy_reviews';
+const checked=(response,status)=>{
+  assert.equal(response.status,status,JSON.stringify(response.body));
+  return response.body;
+};
+
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await withCommercialMigrationsThrough(153,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  const {identities,today}=await seedTmPolicyReview(pool);
+  const {manager:author,reader:owner,denied:reviewer}=identities;
+  const second={id:randomUUID(),username:'synthetic-valuation-second-reviewer',role:reviewer.role};
+  await pool.query("insert into users(id,username,email,status) values($1,$2,$2||'@example.test','Active')",[second.id,second.username]);
+  await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',[second.id,f.organizationId,f.legalEntityId]);
+  await withCommercialApi({databaseUrl,identities,onServerError:s=>process.stderr.write(s)},async({request})=>{
+    const {engagement,first,initial}=await createTmReviewEngagement(request,today,'SYN-TM-POLICY');
+    const get=(path,identity=author)=>request(path,{identity});
+    const post=(path,body,identity=author)=>request(path,{method:'POST',body,identity});
+    const policies=base+'/policies';
+    const current=checked(await get(policies+'?engagementId='+engagement.id),200);
+    const reviewerContext=checked(await get(policies+'?engagementId='+engagement.id,reviewer),200);
+    const ownerKeys=new Map([[author.id,current.ownerKey],[reviewer.id,reviewerContext.ownerKey]]);
+    const postReview=(path,body,identity=author)=>post(path,{...body,expectedOwnerKey:ownerKeys.get(identity.id)},identity);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[migration]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[initial.id])).rows[0].policy_review_id,null);
+    await grantTmPolicyReviewPermissions(pool,identities);
+    await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,tmPolicyReviewPermissions.denied]);
+    ownerKeys.set(second.id,checked(await get(policies+'?engagementId='+engagement.id,second),200).ownerKey);
+    const path=base+'/engagements/'+engagement.id+'/valuation-policy-reviews';
+    const config={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(reviewer),account(second)],reason:'Synthetic prospective review'};
+    checked(await postReview(path+'/policy',config,reviewer),403);
+    checked(await postReview(path+'/policy',{...config,owner:account(reviewer)}),409);
+    checked(await request(path,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
+    checked(await post(path+'/policy',config),409);
+    const policyId=checked(await postReview(path+'/policy',config),201).id;
+    assert.equal(checked(await get(policies+'?engagementId='+engagement.id),200).publicationReviewPolicyId,policyId);
+    const {expectedOwnerKey,engagementId,...firstTerms}=first;
+    const next={...firstTerms,requestId:randomUUID(),expectedLatestId:initial.id,effectiveFrom:addUtcDays(today,3),
+      definition:{...first.definition,rounding:'HALF_EVEN'},reason:'Synthetic proposed rounding policy'};
+    assert.equal(checked(await post(policies,{...next,expectedOwnerKey,engagementId}),409).error.code,'TM_POLICY_REVIEW_REQUIRED');
+    await assert.rejects(pool.query(`insert into commercial_tm_policy_versions
+      (id,organization_id,legal_entity_id,engagement_id,sequence,previous_id,effective_from,definition,actor_id,active_role,request_id,reason,operation_id)
+      values($1,$2,$3,$4,2,$5,$6,$7,$8,$9,$10,'Synthetic SQL guard check','synthetic-guard-check')`,
+    [randomUUID(),f.organizationId,f.legalEntityId,engagement.id,initial.id,next.effectiveFrom,next.definition,author.id,author.role,randomUUID()]),{code:'TMP04'});
+    const effective=async workDate=>checked(await get(base+'/effective-policy?engagementId='+engagement.id+'&workDate='+workDate),200).policy;
+    assert.equal((await effective(next.effectiveFrom)).id,initial.id);
+    const proposal={draftId:randomUUID(),expectedPolicyId:policyId,policy:next};
+    const saved=checked(await postReview(path,proposal),201);
+    assert.equal(saved.previousPolicy.id,initial.id);
+    assert.deepEqual(saved.terms.definition,next.definition);
+    assert.deepEqual(checked(await postReview(path,proposal),201),saved);
+    const ownerInbox=checked(await get(inbox,owner),200);
+    const card=ownerInbox.notifications.find(n=>n.kind==='tm-valuation-policy-review'&&n.draftId===saved.id);
+    assert(card);
+    assert.deepEqual(card.reasons,['commercial_change_owner']);
+    assert(checked(await post(inbox+'/'+card.id+'/read',{expectedOwnerKey:ownerInbox.ownerKey},owner),200).notification.readAt);
+    const other=checked(await postReview(path,{...proposal,draftId:randomUUID(),policy:{...next,requestId:randomUUID(),
+      definition:{...next.definition,rounding:'DOWN'},reason:'Synthetic correction case'}}),201);
+    const correctionRoute=path+'/'+other.id;
+    checked(await postReview(correctionRoute+'/submit',{requestId:randomUUID()}),201);
+    const correction={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic correction required'};
+    await pool.query(`create function fail_synthetic_tm_policy_notice() returns trigger language plpgsql as $$ begin
+      if new.event_key='approval.rejected_or_correction_required' then raise exception 'Synthetic send failure'; end if;
+      return new; end $$;
+      create trigger fail_synthetic_tm_policy_notice before insert on tm_valuation_policy_review_notices
+        for each row execute function fail_synthetic_tm_policy_notice()`);
+    checked(await postReview(correctionRoute+'/decide',correction,reviewer),503);
+    assert.equal(checked(await get(path,reviewer),200).drafts.find(d=>d.id===other.id).status,'Pending');
+    await pool.query('drop trigger fail_synthetic_tm_policy_notice on tm_valuation_policy_review_notices');
+    assert.equal(checked(await postReview(correctionRoute+'/decide',correction,reviewer),201).status,'Rejected');
+    assert.equal(checked(await postReview(correctionRoute+'/decide',correction,reviewer),201).status,'Rejected');
+    for (const person of [owner,author]) assert(checked(await get(inbox,person),200).notifications
+      .some(n=>n.draftId===other.id&&n.eventKey==='approval.rejected_or_correction_required'));
+    checked(await postReview(correctionRoute+'/publish',{}),409);
+    const competing=checked(await postReview(path,{...proposal,draftId:randomUUID(),policy:{...next,requestId:randomUUID(),
+      effectiveFrom:addUtcDays(today,4),reason:'Synthetic competing policy'}}),201);
+    const competingRoute=path+'/'+competing.id;
+    checked(await postReview(competingRoute+'/submit',{requestId:randomUUID()}),201);
+    const route=path+'/'+saved.id;
+    checked(await postReview(route+'/submit',{requestId:randomUUID()}),201);
+    const decision={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic independent review'};
+    const finalDecision={...decision,requestId:randomUUID(),expectedStage:1};
+    checked(await postReview(route+'/decide',decision,author),403);
+    checked(await postReview(route+'/decide',finalDecision,second),409);
+    const nextStage=checked(await postReview(route+'/decide',decision,reviewer),201);
+    assert.equal(nextStage.status,'Pending');
+    assert.equal(nextStage.stage,1);
+    checked(await postReview(route+'/publish',{}),409);
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[second.id,decideTmReview]);
+    checked(await postReview(route+'/decide',finalDecision,second),403);
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[second.id,decideTmReview]);
+    assert.equal(checked(await postReview(route+'/decide',finalDecision,second),201).status,'Approved');
+    assert.equal((await effective(next.effectiveFrom)).id,initial.id);
+    checked(await postReview(route+'/publish',{},reviewer),403);
+    const published=checked(await postReview(route+'/publish',{}),201);
+    assert.deepEqual(checked(await postReview(route+'/publish',{}),201),published);
+    assert.equal((await effective(today)).id,initial.id);
+    const exact=await effective(next.effectiveFrom);
+    assert.equal(exact.id,published.publishedPolicyId);
+    assert.deepEqual(exact.definition,next.definition);
+    assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[exact.id])).rows[0].policy_review_id,saved.id);
+    assert.equal(checked(await get(path,reviewer),200).drafts.find(row=>row.id===saved.id).status,'Applied');
+    checked(await postReview(competingRoute+'/decide',{...decision,requestId:randomUUID()},reviewer),409);
+  });
+});
+console.log('T&M valuation policy review populated upgrade, exact scoped notices, separate publication and effective-date selection passed.');

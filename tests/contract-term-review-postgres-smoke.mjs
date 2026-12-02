@@ -5,6 +5,8 @@ import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercial
 import {addUtcDays,amendmentWorkspace,seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
 import {termReviewPermissions,seedContractTermReview,grantContractTermReviewPermissions,setupTermReviewContract} from './support/contract-term-review-test.mjs';
 
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+
 const migration='153_wos06_contract_term_reviews';
 const inbox='/api/v1/work-approvals/inbox';
 const check=(response,status)=>{
@@ -29,7 +31,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const base=`/contracts/${contract.id}`, path=`${base}/term-reviews`;
     const at=async date=>check(await get(`/workspace?asOf=${date}`),200).contracts.find(row=>row.id===contract.id);
     const prior=contract.versions[0];
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[migration]);
+    assert.deepEqual((await withCommercialMigrationsThrough(153,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key like 'commercial.contract_term_reviews.%'")).rows[0].n,0);
     await grantContractTermReviewPermissions(pool,identities);

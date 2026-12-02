@@ -237,6 +237,9 @@ jobs:
       - name: Verify contract term review guard and populated upgrade
         run: node tests/contract-term-review-postgres-smoke.mjs
 
+      - name: Verify staged T&M valuation policy publication and populated upgrade
+        run: node tests/tm-valuation-policy-review-postgres-smoke.mjs
+
       - name: Verify scoped client profiles PostgreSQL migration and API acceptance
         run: npm run test:client-profiles-postgres
 
@@ -382,6 +385,9 @@ jobs:
 
       - name: Verify contract review, inbox and publication in Chromium
         run: node tests/contract-term-review-browser-smoke.mjs
+
+      - name: Verify T&M valuation policy review and publication in Chromium
+        run: node tests/tm-valuation-policy-review-browser-smoke.mjs
 
       - name: Verify workforce capabilities React/API/PostgreSQL journey
         run: npm run test:workforce-capabilities-journey

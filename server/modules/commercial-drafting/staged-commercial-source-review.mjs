@@ -6,7 +6,6 @@ import {stagedCommercialReview} from './budget-approvals.mjs';
 
 const manage='commercial.contracts.manage';
 const inbox=['commercial.contracts.view','notifications.view'];
-const proposerPermissions=[...inbox,manage];
 const uuid=z.string().uuid();
 const reason=z.string().trim().min(3).max(1000);
 const person=z.object({userId:uuid,role:z.string().trim().min(1).max(80)}).strict();
@@ -21,7 +20,8 @@ const one=async(c,sql,args)=>(await c.query(sql,args)).rows[0];
 export function registerStagedCommercialSourceReview(router,handle,audit,source) {
   const {kind,path,configure,decidePermission,finalPermission,finalAction,finalSchema,
     label,errorPrefix,readSource,canPropose,proposalSchema,proposalCommand,evidence,join,linkedColumns,finalize}=source;
-  const reviewerPermissions=[...inbox,decidePermission,'approvals.view'];
+  const proposerPermissions=[...new Set([...inbox,manage,...(source.proposerPermissions??[])])];
+  const reviewerPermissions=[...new Set([...inbox,decidePermission,'approvals.view',...(source.reviewerPermissions??[])])];
   const eventOptions={reviewPermissions:reviewerPermissions,eventIdentity:source.eventIdentity,authorize:identity,noticeSource:kind};
   const stale=()=>fail(409,errorPrefix+'_STALE','Reload the current commercial terms, policy and stage before continuing.');
   const denied=()=>fail(403,errorPrefix+'_DENIED','Current scoped '+label.toLowerCase()+' authority is required.');
@@ -46,7 +46,9 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     const [org,legal]=keys(r);
     const account=await identity(c,r,{userId,role},inbox);
     const valid=await one(c,'select po_release_review_owner_valid($1,$2,$3,$4,$5) valid',[org,legal,userId,role,account.employee_record_id]);
-    if (!valid.valid) fail(409,(kind==='PurchaseOrder'?'PURCHASE_ORDER_OWNER_UNAVAILABLE':errorPrefix+'_OWNER_UNAVAILABLE'),'The change owner needs a current worker link in this legal entity.');
+    const worker=source.ownerWorker?await source.ownerWorker(c,r):account.employee_record_id;
+    if (!valid.valid || worker!==account.employee_record_id)
+      fail(409,source.ownerError??errorPrefix+'_OWNER_UNAVAILABLE','The change owner needs a current worker link in this legal entity.');
     return account;
   }
 
@@ -72,7 +74,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   async function view(c,r,row) {
     const state=await history(c,row), current=row.stages[state.stage];
     return {id:row.id,policyId:row.policy_id,status:state.status,stage:state.stage,terms:row.after_terms,reason:source.reason(row.command),
-      ...(kind==='ContractTerms'?{contractId:r.params.id,previousTerms:row.before_terms,publishedVersionId:row.published_version_id??null}:{}),
+      ...source.reviewFields?.(r,row),
       owns:row.proposer_id===r.user.sub&&row.proposer_role===r.user.activeRole,
       canDecide:current?.userId===r.user.sub&&current.role===r.user.activeRole,
       history:state.rows.map(({sequence,outcome,actor_id,active_role,reason})=>({sequence,outcome,actorId:actor_id,role:active_role,reason}))};
@@ -101,16 +103,21 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
 
   router.get(path,handle(empty,false,async(c,r)=>{
     const record=await readSource(c,r), configured=await policy(c,r), person=actor(r);
+    const ownerWorker=source.ownerWorker?await source.ownerWorker(c,r):null;
     const {rows}=await c.query(`${selectReview} and ((d.proposer_id=$4 and d.proposer_role=$5) or
-      (d.owner_id=$4 and p.owner_role=$5 and po_release_review_owner_valid($1,$2,$4,$5,d.owner_employee_id)) or
+      (d.owner_id=$4 and p.owner_role=$5 and (not $11::boolean or d.owner_employee_id=$10::text)
+        and po_release_review_owner_valid($1,$2,$4,$5,d.owner_employee_id)) or
       (p.stages @> $6::jsonb and budget_approval_actor_valid($1,$2,$4,$5,$7)
         and exists(select from budget_approval_transitions where draft_id=d.id and sequence=0)) or
         ($9 and budget_approval_actor_valid($1,$2,$4,$5,$8) and exists(select from budget_approval_transitions
         where draft_id=d.id and sequence=jsonb_array_length(p.stages) and outcome='Approved')))
       order by d.created_at desc,d.id limit 20`,[...keys(r),person.userId,person.role,JSON.stringify([person]),
-        reviewerPermissions,['commercial.contracts.view',...new Set([manage,finalPermission])],kind==='PurchaseOrder']);
+        reviewerPermissions,['commercial.contracts.view',...new Set([manage,finalPermission])],source.canFinalizeOtherProposals===true,
+        ownerWorker,Boolean(source.ownerWorker)]);
+    const drafts=[];
+    for (const row of rows) drafts.push(await view(c,r,row));
     return {currentPolicyId:configured.active,latestPolicyId:configured.latest?.id??null,today:record.today,
-      canPropose:!record.released&&canPropose(record,r.user.sub),drafts:await Promise.all(rows.map(row=>view(c,r,row)))};
+      canPropose:!record.released&&canPropose(record,r.user.sub),drafts};
   }));
 
   router.post(`${path}/policy`,handle(policySchema,true,async(c,r,input)=>{
@@ -198,7 +205,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
 
   router.post(`${path}/:draftId/${finalAction}`,handle(finalSchema,true,async(c,r,input)=>{
     const row=await review(c,r);
-    if (kind==='ContractTerms' && (row.proposer_id!==r.user.sub || row.proposer_role!==r.user.activeRole)) denied();
+    if (source.canFinalizeOtherProposals!==true && (row.proposer_id!==r.user.sub || row.proposer_role!==r.user.activeRole)) denied();
     const state=await history(c,row);
     if (state.status==='Approved') await checkCurrent(c,r,row);
     else if (state.status!=='Applied') stale();

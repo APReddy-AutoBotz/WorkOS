@@ -32,6 +32,7 @@ export function registerPurchaseOrderReviewRoutes(router,handle,audit) {
     kind:'PurchaseOrder',path:'/purchase-orders/:id/release-reviews',configure:'commercial.purchase_order_reviews.configure',
     decidePermission:release,finalPermission:release,finalAction:'release',finalSchema:z.object({reason}).strict(),
     label:'Purchase Order Review',errorPrefix:'PURCHASE_ORDER_REVIEW',eventIdentity:purchaseOrderReviewEventIdentity,
+    ownerError:'PURCHASE_ORDER_OWNER_UNAVAILABLE',canFinalizeOtherProposals:true,
     readSource,canPropose:(record,userId)=>record.created_by===userId,proposalSchema,
     proposalCommand:({contractVersionId,reason})=>({contractVersionId,reason}),reason:command=>command.reason,evidence,
     join:'left join commercial_purchase_order_releases rel on rel.release_review_id=d.id',

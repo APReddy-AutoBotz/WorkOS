@@ -16,6 +16,12 @@ const contractMessages={
   'approval.rejected_or_correction_required':['Contract term review returned','Inspect the protected decision before preparing a replacement revision.'],
   'approval.completed':['Contract term review complete','The proposer can publish the reviewed revision.'],
 };
+const tmPolicyMessages={
+  'commercial.approval_required':['Valuation policy review required','Submit the saved T&M valuation policy proposal.'],
+  'approval.action_required':['Valuation policy review assigned','Review the current stage for the saved valuation policy.'],
+  'approval.rejected_or_correction_required':['Valuation policy review returned','Inspect the protected decision before preparing a replacement policy.'],
+  'approval.completed':['Valuation policy review complete','The proposer can publish the reviewed policy.'],
+};
 const noticeStores={
   budget:{kind:'budget-approval',notices:'budget_approval_notices',reads:'budget_approval_notice_reads',
     source:"p.entity_type in ('Engagement','Project')",templates:messages},
@@ -23,6 +29,8 @@ const noticeStores={
     source:"p.entity_type='PurchaseOrder'",templates:orderMessages},
   contract:{kind:'contract-term-review',notices:'contract_term_review_notices',reads:'contract_term_review_notice_reads',
     source:"p.entity_type='ContractTerms'",templates:contractMessages},
+  tmPolicy:{kind:'tm-valuation-policy-review',notices:'tm_valuation_policy_review_notices',reads:'tm_valuation_policy_review_notice_reads',
+    source:"p.entity_type='TmValuationPolicy'",templates:tmPolicyMessages},
 };
 
 async function readNotices(c,req,after,id,{kind,notices,reads,source,templates}) {
@@ -46,11 +54,13 @@ async function readNotices(c,req,after,id,{kind,notices,reads,source,templates})
 export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
   const {rows:[schema]}=await c.query(`select to_regclass('public.budget_approval_notices') is not null ready,
     to_regclass('public.po_release_review_notices') is not null "purchaseOrderReady",
-    to_regclass('public.contract_term_review_notices') is not null "contractTermReady"`);
+    to_regclass('public.contract_term_review_notices') is not null "contractTermReady",
+    to_regclass('public.tm_valuation_policy_review_notices') is not null "tmPolicyReady"`);
   if (!schema.ready) return [];
   const stores=[noticeStores.budget];
   if (schema.purchaseOrderReady) stores.push(noticeStores.order);
   if (schema.contractTermReady) stores.push(noticeStores.contract);
+  if (schema.tmPolicyReady) stores.push(noticeStores.tmPolicy);
   const rows=[];
   for (const store of stores) rows.push(...await readNotices(c,req,after,id,store));
   return rows.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,21);

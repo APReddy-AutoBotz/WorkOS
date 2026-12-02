@@ -94,7 +94,8 @@ async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,event
     recipients.set(person.userId,previous);
   }
   const eventId=eventIdentity(row.id,sequence,key,r.operationId);
-  const table=noticeSource==='PurchaseOrder'?'po_release_review_notices':noticeSource==='ContractTerms'?'contract_term_review_notices':'budget_approval_notices';
+  const table=noticeSource==='PurchaseOrder'?'po_release_review_notices':noticeSource==='ContractTerms'?'contract_term_review_notices':
+    noticeSource==='TmValuationPolicy'?'tm_valuation_policy_review_notices':'budget_approval_notices';
   for (const [recipient,details] of recipients) {
     const pref=key==='approval.completed' ? await one(c,`select p.in_app from notification_preferences p
       join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2`,[recipient,key]) : null;
