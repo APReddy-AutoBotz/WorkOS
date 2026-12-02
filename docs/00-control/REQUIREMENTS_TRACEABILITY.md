@@ -10,6 +10,8 @@ WOS-CORE-004/005, WOS-ORG-001 and WOS-ORG-006. Organization profile and terminol
 
 WOS-CORE-004/005 and WOS-ORG-002. Legal-entity profile publication records the predecessor's changed end date under the same operation ID as the successor. The closure receipt carries the profile ID and effective dates. The [settings audit PostgreSQL journey](../../tests/settings-audit-postgres-smoke.mjs) checks selected-entity visibility, rollback on publication audit failure, scheduled authority, and the inclusive UTC end-date boundary in an Asia/Kolkata API process.
 
+WOS-CORE-004/005, WOS-IAM-005 and WOS-WKF-006. The organization setup worker transition checks the active role's worker relationship again after taking the worker lock. Replay and history writes use the exact legal entity. Predecessor closure and publication share an audit operation and record the history ID, dates and status. The [setup PostgreSQL journey](../../tests/setup-read-boundaries-postgres-smoke.mjs) verifies both API aliases, a relationship change while the write waits, scoped replay and rollback on audit failure.
+
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
 
 WOS-RPT-002 and WOS-RES-004 count distinct projects per worker across utilization reports, workforce records and planning detail. The [PostgreSQL forecast journey](../../tests/native-forecast-postgres-smoke.mjs) reconciles three active assignments on one project to one project and their combined utilization.

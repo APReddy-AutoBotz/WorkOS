@@ -65,6 +65,8 @@ Use designated organization audit access to inspect **Close Superseded Organizat
 
 Use the selected legal entity's audit history to inspect **Close Superseded Legal Entity Profile** and **Update Legal Entity**. Match the shared operation ID. Compare the predecessor ID and its inclusive end date in the closure receipt with the successor's first effective date. An audit failure rolls back the version changes. Application rollback preserves the retained profiles and audit records.
 
+In the selected legal entity, match **Close Superseded Worker History** and **Worker Lifecycle Transition** by operation ID. Compare the predecessor ID, status and inclusive end date with the successor history record. The setup transition and its replay require the active role's worker relationship. A failed audit write rolls back both history and status changes. Preserve the history and written audit when reverting the application.
+
 Before accepting PR41 against updated main, run its existing browser, migration, identity and API checks plus `npm run test:import-audit-journey` with a disposable local PostgreSQL service and installed Chromium. The journey uses two synthetic named accounts and the actual UI/API/database; it must not reach external providers. See [integration acceptance](../tasks/WOS-03-INTEGRATION-ACCEPTANCE.md). This increment adds no migration. A code rollback must preserve existing audit/import evidence and migration history; do not erase evidence to restore an older UI. Passing this journey does not establish retention-policy or buyer OIDC acceptance.
 
 ## Purpose

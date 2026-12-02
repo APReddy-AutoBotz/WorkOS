@@ -682,21 +682,24 @@ export const registerOrganizationSetupRoutes = ({
     const client=await pool.connect();
     try {
       await client.query('begin');
-      const employeeKey=(await client.query(`select employee_id from employees
-        where id=$1 and organization_id=$2 and legal_entity_id=$3`,
-      [req.params.id,req.organizationScope.organizationId,req.organizationScope.legalEntityId])).rows[0];
+      const workerParams=[req.params.id];
+      const visible=buildEmployeeScopeWhere(req,workerParams,'e');
+      const employeeKey=(await client.query(`select e.employee_id from employees e
+        where e.id=$1 and (${visible})`,workerParams)).rows[0];
       if(!employeeKey){await client.query('rollback');return res.status(404).json({error:'Worker not found'});}
       await client.query('select pg_advisory_xact_lock(hashtext($1))',[
         `employee:${req.organizationScope.organizationId}:${employeeKey.employee_id}`,
       ]);
-      const worker=(await client.query(`select e.*,wp.lifecycle_status from employees e join worker_profiles wp on wp.employee_id=e.id
-        where e.id=$1 and e.organization_id=$2 and e.legal_entity_id=$3 and wp.organization_id=$2 and wp.legal_entity_id=$3 for update`,
-      [req.params.id,req.organizationScope.organizationId,req.organizationScope.legalEntityId])).rows[0];
+      const worker=(await client.query(`select e.*,wp.lifecycle_status,wp.effective_from::text lifecycle_effective_from
+        from employees e join worker_profiles wp on wp.employee_id=e.id and wp.organization_id=e.organization_id and wp.legal_entity_id=e.legal_entity_id
+        where e.id=$1 and (${visible}) for update`,workerParams)).rows[0];
       if(!worker){await client.query('rollback');return res.status(404).json({error:'Worker not found'});}
-      const replay=await client.query("select snapshot from worker_history where employee_id=$1 and snapshot->>'idempotencyKey'=$2",[worker.id,parsed.data.idempotencyKey]);
+      const historyScope=[worker.id,req.organizationScope.organizationId,req.organizationScope.legalEntityId];
+      const replay=await client.query(`select snapshot from worker_history where employee_id=$1 and organization_id=$2
+        and legal_entity_id=$3 and snapshot->>'idempotencyKey'=$4`,[...historyScope,parsed.data.idempotencyKey]);
       if(replay.rowCount){await client.query('rollback');return res.json({worker:replay.rows[0].snapshot,replayed:true});}
-      const latestHistory=(await client.query(`select effective_from from worker_history where employee_id=$1
-        and organization_id=$2 order by effective_from desc limit 1 for update`,[worker.id,req.organizationScope.organizationId])).rows[0];
+      const latestHistory=(await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1
+        and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1 for update`,historyScope)).rows[0];
       if(latestHistory && parsed.data.effectiveFrom <= dateOnly(latestHistory.effective_from)) {
         await client.query('rollback');
         return res.status(409).json({error:'Worker transition conflicts with existing history',code:'WORKER_VERSION_CONFLICT'});
@@ -712,9 +715,18 @@ export const registerOrganizationSetupRoutes = ({
         [worker.id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,MAX_DEPENDENCIES+1]);
         if(deps.rowCount){await client.query('rollback');return res.status(409).json({error:'Worker has active dependencies',code:'WORKER_DEPENDENCY_CONFLICT',dependencies:deps.rows.slice(0,MAX_DEPENDENCIES),truncated:deps.rows.length>MAX_DEPENDENCIES});}
       }
-      await client.query('update worker_history set effective_to=$2::date-1 where employee_id=$1 and effective_to is null',[worker.id,parsed.data.effectiveFrom]);
+      const {rows:[closed]}=await client.query(`update worker_history set effective_to=$4::date-1
+        where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null
+        returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
+      [...historyScope,parsed.data.effectiveFrom]);
+      if(closed){
+        await audit(client,req,{module:'Workforce',action:'Close Superseded Worker History',entityType:'Employee',entityId:worker.id,
+          oldValue:{...closed,effective_to:null},newValue:closed,reason:parsed.data.reason,details:'Closed the preceding worker lifecycle version'});
+      }
       const snapshot={status:parsed.data.status,reason:parsed.data.reason,idempotencyKey:parsed.data.idempotencyKey};
-      await client.query('insert into worker_history(employee_id,organization_id,legal_entity_id,effective_from,status,snapshot,actor_id) values($1,$2,$3,$4,$5,$6,$7)',[worker.id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.effectiveFrom,parsed.data.status,JSON.stringify(snapshot),req.user.sub]);
+      const {rows:[history]}=await client.query(`insert into worker_history(employee_id,organization_id,legal_entity_id,effective_from,status,snapshot,actor_id)
+        values($1,$2,$3,$4,$5,$6,$7) returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
+      [...historyScope,parsed.data.effectiveFrom,parsed.data.status,JSON.stringify(snapshot),req.user.sub]);
       await client.query('update worker_profiles set lifecycle_status=$2,effective_from=$3,updated_at=now() where employee_id=$1',[worker.id,parsed.data.status,parsed.data.effectiveFrom]);
       await client.query('update employees set status=$2,exit_date=case when $2=\'Exited\' then $3 else exit_date end,updated_at=now() where id=$1',[worker.id,parsed.data.status==='Disabled'?'Exited':parsed.data.status,parsed.data.effectiveFrom]);
       if(['Disabled','Exited'].includes(parsed.data.status)) {
@@ -730,7 +742,9 @@ export const registerOrganizationSetupRoutes = ({
           legalEntityId: req.organizationScope.legalEntityId,
         });
       }
-      await audit(client,req,{module:'Workforce',action:'Worker Lifecycle Transition',entityType:'Employee',entityId:worker.id,oldValue:{status:worker.lifecycle_status},newValue:snapshot,reason:parsed.data.reason,details:'Applied dependency-safe worker transition'});
+      await audit(client,req,{module:'Workforce',action:'Worker Lifecycle Transition',entityType:'Employee',entityId:worker.id,
+        oldValue:{status:worker.lifecycle_status,effective_from:worker.lifecycle_effective_from},newValue:history,
+        reason:parsed.data.reason,details:'Applied dependency-safe worker transition'});
       await client.query('commit');res.json({worker:snapshot,replayed:false});
     } catch(error){await client.query('rollback');if(error.code==='WORKER_IDENTITY_SYNC_CONFLICT')return res.status(409).json({error:'Linked worker identity scope synchronization failed',code:'WORKER_IDENTITY_SYNC_CONFLICT'});if(['23P01','23505','23514'].includes(error.code))return res.status(409).json({error:'Worker transition conflicts with existing history',code:'WORKER_VERSION_CONFLICT'});console.error(error);res.status(500).json({error:'Worker transition failed'});}finally{client.release();}
   }));
