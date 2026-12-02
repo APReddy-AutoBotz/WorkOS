@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {CanonicalDelegationEvidence} from './CanonicalDelegationEvidence';
 import { validCommercialCandidatePolicy } from '../../shared/commercial-candidate-approval.mjs';
-import { ApiClientError } from '../services/apiClient';
+import { ApiClientError, decodeToken } from '../services/apiClient';
 import { authService } from '../services/authService';
 import { candidateOwnerService, type RateKind } from '../services/rateCandidates';
 import {
@@ -224,8 +224,9 @@ export const CommercialCandidateApproval = ({
     ) &&
     (kind !== 'billing' || hasRatePermission('commercial.contracts.manage'));
   const user = authService.getCurrentUser();
-  const canPrompt = canManage && user && ((user.id === proposerId && user.role === proposerRole) ||
-    (user.id === owner?.ownerUserId && user.role === owner.ownerRole));
+  const accountId = decodeToken()?.sub ?? user?.id;
+  const canPrompt = canManage && user && ((accountId === proposerId && user.role === proposerRole) ||
+    (accountId === owner?.ownerUserId && user.role === owner.ownerRole));
   const promptReady = owner?.eligible && policyId && policyId === effectivePolicy?.id && !overdueOnly &&
     notified !== `${owner.id}/${policyId}` && !approvals.some(approval => approval.ownerEventId === owner.id && approval.policy.id === policyId);
   const canDecide = [
