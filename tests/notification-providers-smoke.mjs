@@ -89,9 +89,10 @@ await assert.rejects(graph.sendTeams('graph', teams), {message:'Graph request co
 assert.equal(payloads.length, 6, 'delivery failures must not automatically repeat a send');
 
 let oversizedRequests = 0;
+const oversizedToken = serviceToken.padEnd(65_536, serviceToken);
 const oversized = createNotificationProviders({env, async fetchImpl() {
   oversizedRequests++;
-  return Response.json({access_token:'x'.repeat(65_536)});
+  return Response.json({access_token:oversizedToken});
 }});
 await assert.rejects(oversized.sendEmail('graph', email), {message:'Graph token response was invalid'});
 assert.equal(oversizedRequests, 1, 'an invalid token must prevent delivery');
