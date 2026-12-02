@@ -1057,3 +1057,7 @@ WOS-CTR-003, WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and 
 ### T&M valuation policy publication reviews
 
 WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005. Migration 154 guards the existing valuation policy writer when an effective review policy applies. It links the exact reviewed definition to the published policy and requires the review owner account to match the scoped engagement owner. The workflow retains effective-date selection and the policy references on historical valuations. [PostgreSQL acceptance](../../tests/tm-valuation-policy-review-postgres-smoke.mjs) · [Chromium journey](../../tests/tm-valuation-policy-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#tm-valuation-policy-publication-reviews)
+
+### Budget value thresholds
+
+WOS-APR-002 and WOS-COM-014. Migration 155 adds exact native-currency value routing for engagement and project total budgets. The preview pins the current policy and the database enforces the same inclusive threshold. Other budget fields keep their configured review requirement. Tests cover populated upgrade, scoped enforcement, below-threshold direct adoption and staged approval at the boundary. [PostgreSQL acceptance](../../tests/budget-approval-value-threshold-postgres-smoke.mjs) · [Chromium journey](../../tests/budget-approval-journey-browser-smoke.mjs)

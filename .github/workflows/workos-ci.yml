@@ -231,6 +231,9 @@ jobs:
       - name: Verify staged budget amendment approvals and populated upgrade
         run: node tests/budget-approval-postgres-smoke.mjs
 
+      - name: Verify budget approval thresholds in PostgreSQL
+        run: node tests/budget-approval-value-threshold-postgres-smoke.mjs
+
       - name: Verify scoped purchase order release reviews and populated upgrade
         run: node tests/purchase-order-release-review-postgres-smoke.mjs
 

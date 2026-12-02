@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
 import {approvalState,budgetApprovalEventIdentity} from '../../../shared/work-approval.mjs';
-import {fail} from './contracts.mjs';
-import {amendmentCommandSchema} from './amendment-contracts.mjs';
+import {decimalAmount,fail} from './contracts.mjs';
+import {amendmentCommandSchema,stagedBudgetReference as reference} from './amendment-contracts.mjs';
 import {appendAmendment,getAmendmentWorkspace,validateAmendment} from './amendment-service.mjs';
 
 const manage = 'commercial.amendments.manage';
@@ -12,14 +12,13 @@ const decide = 'commercial.budget_approvals.decide';
 const inbox = ['commercial.contracts.view','notifications.view'];
 const requester = [...inbox,manage,'commercial.lifecycle.manage'];
 const reviewer = [...inbox,decide,'approvals.view'];
-const reference = 'Staged budget review';
 const uuid = z.string().uuid();
 const role = z.string().trim().min(1).max(80);
 const reason = z.string().trim().min(3).max(1000);
 const empty = z.object({}).strict();
 const policyInput = z.object({expectedPolicyId:uuid.nullable(),effectiveFrom:z.string().date(),enabled:z.boolean(),
-  ownerRole:role,stages:z.array(z.object({userId:uuid,role}).strict()).min(1).max(10),reason}).strict()
-  .refine(x=>new Set(x.stages.map(stage=>stage.userId)).size===x.stages.length);
+  ownerRole:role,stages:z.array(z.object({userId:uuid,role}).strict()).min(1).max(10),reason,minimumBudgetValue:decimalAmount.optional()}).strict()
+  .refine(x=>new Set(x.stages.map(stage=>stage.userId)).size===x.stages.length && (x.enabled || x.minimumBudgetValue===undefined));
 const draftInput = z.object({draftId:uuid,expectedPolicyId:uuid,amendment:amendmentCommandSchema}).strict();
 const submitInput = z.object({requestId:uuid}).strict();
 const decisionInput = z.object({requestId:uuid,expectedStage:z.number().int().min(0).max(9),
@@ -143,7 +142,7 @@ async function checkCurrent(c,r,row) {
   const {owner,employeeId}=await resolveOwner(c,r,row.owner_role);
   if (owner.userId!==row.owner_id || employeeId!==row.owner_employee_id) stale();
   const preview=await validateAmendment(c,r,r.params.type,r.params.id,row.command);
-  if (preview.witness!==row.witness) stale();
+  if (preview.witness!==row.witness || preview.preview.budgetReview?.required===false) stale();
   return preview;
 }
 
@@ -177,7 +176,7 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
   const path='/amendments/:type/:id';
   router.get(`${path}/budget-approvals`,handle(empty,false,async(c,r)=>{
     const keys=source(r);
-    await getAmendmentWorkspace(c,r,r.params.type,r.params.id);
+    const record=await getAmendmentWorkspace(c,r,r.params.type,r.params.id);
     const configured=await policy(c,r), actor=currentActor(r);
     const {rows}=await c.query(`${selectDraft} and ((d.proposer_id=$5 and d.proposer_role=$6) or
       (d.owner_id=$5 and p.owner_role=$6) or (p.stages @> $7::jsonb
@@ -185,6 +184,8 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
         and exists(select 1 from budget_approval_transitions t where t.draft_id=d.id and t.sequence=0)))
       order by d.created_at desc,d.id limit 20`,[...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer]);
     return {currentPolicyId:configured.current,latestPolicyId:configured.latest?.id??null,
+      ...(record.minimumBudgetValue!==undefined?{minimumBudgetValue:record.minimumBudgetValue}:{}),
+      ...(configured.latest?.minimum_budget_value!=null?{latestMinimumBudgetValue:configured.latest.minimum_budget_value}:{}),
       drafts:await Promise.all(rows.map(async row=>view(row,await history(c,row),actor)))};
   }));
 
@@ -200,19 +201,21 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       for (const stage of input.stages) await ensureReviewer(c,r,stage,{...owner,employeeId});
     }
     const id=randomUUID();
+    const threshold=input.minimumBudgetValue===undefined?[]:[input.minimumBudgetValue,record.identity.currency];
     await c.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,effective_from,
-      enabled,owner_role,stages,actor_id,active_role,reason) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)`,
-    [id,...keys,(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.ownerRole,JSON.stringify(input.stages),r.user.sub,r.user.activeRole,input.reason]);
+      enabled,owner_role,stages,actor_id,active_role,reason${threshold.length?',minimum_budget_value,minimum_budget_currency':''})
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13${threshold.length?',$14,$15':''})`,
+    [id,...keys,(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.ownerRole,JSON.stringify(input.stages),r.user.sub,r.user.activeRole,input.reason,...threshold]);
     await writeAudit(c,r,audit,'Configure Budget Approval',id,
-      configured.latest?{policyId:configured.latest.id,enabled:configured.latest.enabled}:null,
-      {policyId:id,enabled:input.enabled});
+      configured.latest?{policyId:configured.latest.id,enabled:configured.latest.enabled,
+        minimumBudgetValue:configured.latest.minimum_budget_value??null,minimumBudgetCurrency:configured.latest.minimum_budget_currency??null}:null,
+      {policyId:id,enabled:input.enabled,minimumBudgetValue:threshold[0]??null,minimumBudgetCurrency:threshold[1]??null});
     return {id};
   },configure));
 
   router.post(`${path}/budget-drafts`,handle(draftInput,true,async(c,r,input)=>{
     const keys=source(r);
     const {previewToken,...command}=input.amendment;
-    if (command.approvalReference!==reference) stale();
     const existing=await one(c,`${selectDraft} and d.id=$5`,[...keys,input.draftId]);
     if (existing) {
       owns(existing,r);
@@ -225,8 +228,10 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const {owner,employeeId}=await resolveOwner(c,r,active.owner_role);
     const {preview,witness}=await validateAmendment(c,r,r.params.type,r.params.id,command);
     if (preview.previewToken!==previewToken) stale();
+    if (!preview.budgetReview && command.approvalReference!==reference) stale();
     const change=await one(c,'select budget_approval_changed($1::jsonb,$2::jsonb) changed',[preview.before,preview.after]);
-    if (!change.changed) fail(422,'BUDGET_APPROVAL_CHANGE_REQUIRED','The amendment must change a budget to use this review.');
+    if (!change.changed || preview.budgetReview?.required===false)
+      fail(422,'BUDGET_APPROVAL_CHANGE_REQUIRED','The proposed terms do not meet the effective budget review policy.');
     await rejectConcurrentReview(c,r,active.id,command,input.draftId);
     const conflicts=await c.query(`${selectDraft} and d.policy_id=$5 and d.witness=$6 and a.id is null`,[...keys,active.id,witness]);
     for (const prior of conflicts.rows) if ((await history(c,prior)).status!=='Rejected') stale();

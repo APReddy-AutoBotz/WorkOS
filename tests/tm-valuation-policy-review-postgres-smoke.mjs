@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {addUtcDays} from './support/commercial-amendments-test.mjs';
 import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
@@ -29,7 +30,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const reviewerContext=checked(await get(policies+'?engagementId='+engagement.id,reviewer),200);
     const ownerKeys=new Map([[author.id,current.ownerKey],[reviewer.id,reviewerContext.ownerKey]]);
     const postReview=(path,body,identity=author)=>post(path,{...body,expectedOwnerKey:ownerKeys.get(identity.id)},identity);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[migration]);
+    assert.deepEqual((await withCommercialMigrationsThrough(154,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[initial.id])).rows[0].policy_review_id,null);
     await grantTmPolicyReviewPermissions(pool,identities);

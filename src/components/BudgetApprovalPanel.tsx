@@ -22,12 +22,13 @@ export const budgetTermsChanged = (before:AmendmentTerms,after:AmendmentTerms) =
 
 export function BudgetApprovalPanel({type,id,context,today,currency,canManage,onPolicy,proposal,onAdopt}: {
   key?:string; type:BudgetSource; id:string; context:CommercialAmendmentContext|null; today:string; currency:string; canManage:boolean;
-  onPolicy:(policyId:string|null)=>void; proposal:BudgetProposal|null; onAdopt:()=>void;
+  onPolicy:(policyId:string|null,minimumBudgetValue?:string)=>void; proposal:BudgetProposal|null; onAdopt:()=>void;
 }) {
   const [record,setRecord]=useState<BudgetApprovalWorkspace|null>(null);
   const [busy,setBusy]=useState(false), operation=useRef(false), mounted=useRef(false), [message,setMessage]=useState('');
   const [ownerRole,setOwnerRole]=useState(''), [effectiveFrom,setEffectiveFrom]=useState(today);
   const [enabled,setEnabled]=useState(true), [policyReason,setPolicyReason]=useState('');
+  const [minimumBudgetValue,setMinimumBudgetValue]=useState('');
   const [stages,setStages]=useState([{userId:'',role:''}]);
   const [selected,setSelected]=useState(''), [comment,setComment]=useState('');
   const active=record?.drafts.find(row=>row.id===selected);
@@ -40,7 +41,8 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
     const next=await budgetApprovalRequest(context,type,id,'budget-approvals',budgetApprovals.workspace);
     if (!current()) return;
     setRecord(next);
-    onPolicy(next.currentPolicyId);
+    setMinimumBudgetValue(next.latestMinimumBudgetValue??'');
+    onPolicy(next.currentPolicyId,next.minimumBudgetValue);
   };
   const execute=async(command:()=>Promise<void>)=>{
     if (operation.current || !current()) return;
@@ -62,7 +64,8 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
     if (!record || !canConfigure) return;
     void execute(async()=>{
       await budgetApprovalRequest(context,type,id,'budget-policy',budgetApprovals.policyReceipt,
-        {expectedPolicyId:record.latestPolicyId,effectiveFrom,enabled,ownerRole,stages,reason:policyReason});
+        {expectedPolicyId:record.latestPolicyId,effectiveFrom,enabled,ownerRole,stages,reason:policyReason,
+          ...(enabled&&minimumBudgetValue!==''?{minimumBudgetValue}:{})});
       if (!current()) return;
       await load();
       if (current()) setMessage('Budget approval policy recorded.');
@@ -106,12 +109,15 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
     {message && <p role="status">{message}</p>}
     {record && <>
       <p>{record.currentPolicyId ? 'A staged policy is effective for budget changes.' : 'There is no effective staged budget policy on this source.'}</p>
+      {record.minimumBudgetValue!==undefined&&<p>Review starts at {currency} {record.minimumBudgetValue} for changes to the total budget alone. Changes to hours, expenses or labor-cost budgets require review.</p>}
       {canConfigure && <details>
         <summary>Configure budget approval policy</summary>
         <form onSubmit={savePolicy} className="space-y-2">
           <fieldset disabled={busy} className="grid gap-2">
             <label>Policy effective date <input required type="date" min={today} value={effectiveFrom} onChange={e=>setEffectiveFrom(e.target.value)} /></label>
             <label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} /> Require review for budget changes</label>
+            {enabled&&<label>Minimum resulting total budget for review ({currency}) <input inputMode="decimal"
+              pattern="(0|[1-9]\d{0,13})(\.\d{1,4})?" maxLength={19} value={minimumBudgetValue} onChange={e=>setMinimumBudgetValue(e.target.value)} /></label>}
             <label>Source owner active role <input required value={ownerRole} onChange={e=>setOwnerRole(e.target.value)} /></label>
             {stages.map((stage,index)=><div key={index} className="flex flex-wrap gap-2">
               <label>Reviewer account {index+1} <input required value={stage.userId} onChange={e=>setStages(stages.map((value,i)=>i===index?{...value,userId:e.target.value}:value))} /></label>
