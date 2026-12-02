@@ -1,6 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
+import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -24,6 +25,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(151,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const {identities,today}=await seedPurchaseOrderReview(pool);
   const {manager:author,reader:owner,denied:first}=identities;
+  await linkCorrectionRecipients(pool,author,owner);
   const second={id:randomUUID(),username:'synthetic-order-second-reviewer',role:first.role};
   await pool.query("insert into users(id,username,email,status) values($1,$2,$2||'@example.test','Active')",[second.id,second.username]);
   await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
@@ -40,6 +42,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedRequiredCommercialCorrectionEmail(pool,author);
     await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.deepEqual(ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201),legacyReceipt);
@@ -132,6 +135,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const correction=(await notices(owner)).find(item=>item.draftId===draft.id&&item.eventKey==='approval.rejected_or_correction_required');
     assert.equal(correction.transitionSequence,2);
     assert.equal((await notices(author)).find(item=>item.eventId===correction.eventId).eventKey,correction.eventKey);
+    const delegatedDraft=ok(await post(path,{...proposal,draftId:randomUUID()}),201);
+    const delegatedRoute=`${path}/${delegatedDraft.id}`;
+    await propose(delegatedRoute);
+    const rejectCommand={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic delegated release correction'};
+    const rejectAsDelegate=()=>post(`${delegatedRoute}/decide`,rejectCommand,delegate);
+    const returned=ok(await rejectAsDelegate(),201);
+    assert.deepEqual(ok(await rejectAsDelegate(),201).history,returned.history);
+    const deliveryIds=await inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'PurchaseOrder',author,owner,delegate,grant:delegation});
+    await verifyCommercialCorrectionEmails(pool,{databaseUrl,identities,deliveryIds});
     ok(await post(`${route}/release`,{reason:'Synthetic rejected release'},first),409);
 
     const replacement=ok(await post(path,{...proposal,draftId:randomUUID()}),201);

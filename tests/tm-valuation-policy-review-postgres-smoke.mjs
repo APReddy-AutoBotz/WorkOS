@@ -1,6 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
+import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -22,6 +23,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(153,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const {identities,today}=await seedTmPolicyReview(pool);
   const {manager:author,reader:owner,denied:reviewer}=identities;
+  await linkCorrectionRecipients(pool,author,owner);
   const second={id:randomUUID(),username:'synthetic-valuation-second-reviewer',role:reviewer.role};
   await pool.query("insert into users(id,username,email,status) values($1,$2,$2||'@example.test','Active')",[second.id,second.username]);
   await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
@@ -39,6 +41,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedRequiredCommercialCorrectionEmail(pool,author);
     await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[initial.id])).rows[0].policy_review_id,null);
@@ -101,11 +104,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       return new; end $$;
       create trigger fail_synthetic_tm_policy_notice before insert on tm_valuation_policy_review_notices
         for each row execute function fail_synthetic_tm_policy_notice()`);
-    checked(await postReview(correctionRoute+'/decide',correction,reviewer),503);
+    checked(await postReview(correctionRoute+'/decide',correction,delegate),503);
     assert.equal(checked(await get(path,reviewer),200).drafts.find(d=>d.id===other.id).status,'Pending');
     await pool.query('drop trigger fail_synthetic_tm_policy_notice on tm_valuation_policy_review_notices');
-    assert.equal(checked(await postReview(correctionRoute+'/decide',correction,reviewer),201).status,'Rejected');
-    assert.equal(checked(await postReview(correctionRoute+'/decide',correction,reviewer),201).status,'Rejected');
+    const returned=checked(await postReview(correctionRoute+'/decide',correction,delegate),201);
+    assert.deepEqual(checked(await postReview(correctionRoute+'/decide',correction,delegate),201).history,returned.history);
+    const deliveryIds=await inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'TmValuationPolicy',author,owner,delegate,grant:delegation});
+    await verifyCommercialCorrectionEmails(pool,{databaseUrl,identities,deliveryIds});
     for (const person of [owner,author]) assert(checked(await get(inbox,person),200).notifications
       .some(n=>n.draftId===other.id&&n.eventKey==='approval.rejected_or_correction_required'));
     checked(await postReview(correctionRoute+'/publish',{}),409);
