@@ -992,6 +992,8 @@ To publish the effective product name, login logo, favicon and accents before au
 
 For governed timesheets, set the optional time allowed per stage in the approval policy editor. Each pending stage gets its own UTC deadline. Leaving the field blank keeps the stage untimed. Migration 119 accepts the optional field on work policies. Preserve the migration and retained policies during rollback. An older application cannot read a policy containing this field, so verify reader compatibility before reverting after adoption.
 
+For material assignment, assignment creation and leave reminders, open **My governed work notifications** under the assigned account and legal entity. Acknowledging the reminder records the read on that receipt. Inspect the original action separately. For an isolated rollout check with Chromium available, run `npm run test:assignment-leave-deadlines -- --browser` against disposable PostgreSQL.
+
 ### Scoped bulk timesheet approval
 
 Timesheet bulk approval uses the same scoped decision API as individual review. Admins, Country Directors, Project Managers and Team Leads with approval permission can preview submitted rows. If a reporting relationship changes before confirmation, inspect the per-item outcomes. A denied row that has left the reviewer’s scope appears without its worker name. Reload current records before retrying an unacknowledged decision.
