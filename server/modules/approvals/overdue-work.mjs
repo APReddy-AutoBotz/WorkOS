@@ -1,6 +1,7 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {processInvoiceStageNotices} from '../invoice-approval/stage-notices.mjs';
 import {processCommercialStageNotices} from '../commercial-rates/stage-notices.mjs';
+import {processCommercialReviewStageNotices} from '../commercial-drafting/review-stage-notices.mjs';
 import {collectAssignmentLeaveBreaches,dispatchAssignmentLeaveOverdue} from './assignment-leave-escalation.mjs';
 import {randomUUID} from 'node:crypto';
 import {OVERDUE_KEY, renderApprovalTemplate} from '../../../shared/work-approval.mjs';
@@ -117,6 +118,7 @@ export async function processOverdueWork(pool,o) {
   }
   await processInvoiceStageNotices(pool);
   await processCommercialStageNotices(pool);
+  await processCommercialReviewStageNotices(pool);
 }
 
 export async function timedWorkInboxRows(c,req,o,{after=null,id=null}={}) {

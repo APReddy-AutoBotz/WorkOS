@@ -3,6 +3,8 @@ import {budgetApprovalRequest,budgetApprovals,type BudgetSource,type BudgetAppro
 import {isCommercialAmendmentContextCurrent,type AmendmentTerms,type CommercialAmendmentContext} from '../services/commercialAmendments';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
+import {StageDeadline,StageDurationInput} from './StageDeadline';
 
 const fields: [keyof AmendmentTerms,string][] = [
   ['contractVersionId','Contract version'],['startsOn','Start date'],['endsOn','End date'],['budget','Budget'],
@@ -29,6 +31,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   const [ownerRole,setOwnerRole]=useState(''), [effectiveFrom,setEffectiveFrom]=useState(today);
   const [enabled,setEnabled]=useState(true), [policyReason,setPolicyReason]=useState('');
   const [minimumBudgetValue,setMinimumBudgetValue]=useState('');
+  const [duration,setDuration]=useState('');
   const [stages,setStages]=useState([{userId:'',role:''}]);
   const [selected,setSelected]=useState(''), [comment,setComment]=useState('');
   const active=record?.drafts.find(row=>row.id===selected);
@@ -37,11 +40,12 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   const current=()=>mounted.current && Boolean(context && isCommercialAmendmentContextCurrent(context));
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
 
-  const load=async()=>{
-    const next=await budgetApprovalRequest(context,type,id,'budget-approvals',budgetApprovals.workspace);
+  const load=async(overdueOnly=false)=>{
+    const next=await budgetApprovalRequest(context,type,id,overdueOnly?'budget-approvals?overdueOnly=true':'budget-approvals',budgetApprovals.workspace);
     if (!current()) return;
     setRecord(next);
     setMinimumBudgetValue(next.latestMinimumBudgetValue??'');
+    setDuration(String(next.latestStageDueMinutes??''));
     onPolicy(next.currentPolicyId,next.minimumBudgetValue);
   };
   const execute=async(command:()=>Promise<void>)=>{
@@ -59,13 +63,16 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
       if (current()) setBusy(false);
     }
   };
-  const savePolicy=(event:FormEvent)=>{
+  const savePolicy=(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault();
+    const stageNotices=enabled&&duration!==''?commercialStageNoticesFromForm(event.currentTarget):undefined;
     if (!record || !canConfigure) return;
     void execute(async()=>{
       await budgetApprovalRequest(context,type,id,'budget-policy',budgetApprovals.policyReceipt,
         {expectedPolicyId:record.latestPolicyId,effectiveFrom,enabled,ownerRole,stages,reason:policyReason,
-          ...(enabled&&minimumBudgetValue!==''?{minimumBudgetValue}:{})});
+          ...(enabled&&minimumBudgetValue!==''?{minimumBudgetValue}:{}),
+          ...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{}),
+          ...(stageNotices?{stageNotices}:{})});
       if (!current()) return;
       await load();
       if (current()) setMessage('Budget approval policy recorded.');
@@ -106,6 +113,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   return <section aria-label="Budget amendment approvals" className="mt-5 space-y-3 rounded border p-4">
     <h3 className="font-semibold">Budget amendment approvals</h3>
     <button type="button" disabled={busy} onClick={()=>void execute(load)}>{record?'Reload budget approvals':'Load budget approvals'}</button>
+    <button type="button" disabled={busy} onClick={()=>void execute(()=>load(true))}>Load overdue budget approvals</button>
     {message && <p role="status">{message}</p>}
     {record && <>
       <p>{record.currentPolicyId ? 'A staged policy is effective for budget changes.' : 'There is no effective staged budget policy on this source.'}</p>
@@ -116,6 +124,9 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
           <fieldset disabled={busy} className="grid gap-2">
             <label>Policy effective date <input required type="date" min={today} value={effectiveFrom} onChange={e=>setEffectiveFrom(e.target.value)} /></label>
             <label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} /> Require review for budget changes</label>
+            {enabled&&<StageDurationInput value={duration} onChange={setDuration}/>}
+            {enabled&&duration!==''&&<CommercialReviewNoticeFields duration={duration} key={record.latestPolicyId}
+              settings={record.latestStageNotices}/>}
             {enabled&&<label>Minimum resulting total budget for review ({currency}) <input inputMode="decimal"
               pattern="(0|[1-9]\d{0,13})(\.\d{1,4})?" maxLength={19} value={minimumBudgetValue} onChange={e=>setMinimumBudgetValue(e.target.value)} /></label>}
             <label>Source owner active role <input required value={ownerRole} onChange={e=>setOwnerRole(e.target.value)} /></label>
@@ -139,6 +150,8 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
       </select></label>
       {active && <div className="space-y-2">
         <p>{active.status} · Effective {active.effectiveOn} · {currency}</p>
+        <StageDeadline deadline={active.stageDeadline}/>
+        <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
         <p>{active.reason}</p>
         <table className="w-full text-left text-sm"><thead><tr><th>Terms</th><th>Before</th><th>Proposed</th></tr></thead>
           <tbody>{fields.filter(([key])=>active.before[key]!==undefined||active.after[key]!==undefined).map(([key,label])=><tr key={key}>
