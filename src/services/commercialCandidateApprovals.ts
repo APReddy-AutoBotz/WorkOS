@@ -127,6 +127,20 @@ export type RequestCommand = {
   expectedPolicyId: string;
   reason: string;
 };
+const promptCommand = z.object({
+  requestId: uuid,
+  candidateId: uuid,
+  expectedOwnerEventId: uuid,
+  expectedPolicyId: uuid,
+}).strict();
+const promptReceipt = z.object({
+  id: uuid,
+  candidateId: uuid,
+  ownerEventId: uuid,
+  policyId: uuid,
+  requestId: uuid,
+  createdAt: instant,
+}).strict();
 export type DecisionCommand = {
   requestId: string;
   expectedCandidateId: string;
@@ -139,10 +153,12 @@ export type DecisionCommand = {
 export type CancellationCommand = { requestId: string; expectedSequence: number; reason: string };
 export type ApprovalOperation =
   | { type: 'policy'; data: PolicyCommand }
+  | { type: 'prompt'; data: z.infer<typeof promptCommand> }
   | { type: 'request'; data: RequestCommand }
   | { type: 'decision'; id: string; data: DecisionCommand }
   | { type: 'cancellation'; id: string; data: CancellationCommand };
 const operation = z.discriminatedUnion('type', [
+  z.object({type: z.literal('prompt'), data: promptCommand}).strict(),
   z
     .object({
       type: z.literal('policy'),
@@ -354,7 +370,7 @@ export const commercialCandidateApprovals = {
       (op.type === 'policy' &&
         ((op.data.definition as { candidateId: string; kind: string }).candidateId !== candidateId ||
           (op.data.definition as { kind: string }).kind !== k)) ||
-      (op.type === 'request' && op.data.candidateId !== candidateId) ||
+      ((op.type === 'request' || op.type === 'prompt') && op.data.candidateId !== candidateId) ||
       (op.type === 'decision' && op.data.expectedCandidateId !== candidateId)
     )
       return bad();
@@ -364,10 +380,24 @@ export const commercialCandidateApprovals = {
           (op.type === 'decision' ? '?' + new URLSearchParams({instanceId:op.id}) : '')
         : op.type === 'policy'
           ? '/policies'
+          : op.type === 'prompt'
+            ? '/prompts'
           : op.type === 'request'
             ? '/requests'
             : '/instances/' + op.id + '/' + (op.type === 'decision' ? 'decisions' : 'cancellations'),
       raw = await call(receipt ? 'GET' : 'POST', path, c, k, mode, receipt ? undefined : op.data);
+    if (op.type === 'prompt') {
+      const response = z.object({
+        ...envelope,
+        ...(receipt ? {type: z.literal('prompt')} : {replayed: z.boolean()}),
+        prompt: promptReceipt,
+      }).strict().safeParse(raw);
+      if (!response.success) return bad();
+      const prompt = response.data.prompt;
+      if (prompt.candidateId !== candidateId || prompt.ownerEventId !== op.data.expectedOwnerEventId ||
+        prompt.policyId !== op.data.expectedPolicyId || prompt.requestId !== op.data.requestId) return bad();
+      return prompt;
+    }
     if (op.type === 'policy') {
       const p = z
         .object({

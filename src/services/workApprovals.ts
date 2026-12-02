@@ -251,7 +251,27 @@ const integrationAlertNotice = (v: unknown): IntegrationAlertNotice => {
         (v.readAt !== null && !instant(v.readAt))) return invalid();
     return v as IntegrationAlertNotice;
 };
-export type CanonicalWorkNotice=IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
+type CommercialApprovalPromptNotice = Omit<InvoiceExportNotice, 'kind' | 'batchId' | 'eventKey' | 'policyClass' | 'channelDecision' | 'templateId'> & {
+    kind: 'commercial-approval-prompt';
+    candidateId: string;
+    templateVersion: 1;
+    eventKey: 'commercial.approval_required';
+    policyClass: 'ACTION_REQUIRED';
+    channelDecision: 'Required';
+};
+const commercialApprovalPromptNotice = (v: unknown): CommercialApprovalPromptNotice => {
+    if (!object(v) || !keys(v, ['kind', 'id', 'eventId', 'candidateId', 'eventKey', 'policyClass', 'templateVersion', 'operationId',
+        'locale', 'title', 'body', 'reasons', 'channelDecision', 'deliveryId', 'deliveryStatus', 'createdAt', 'readAt']) ||
+        v.kind !== 'commercial-approval-prompt' || !uuid(v.id) || !uuid(v.eventId) || !uuid(v.candidateId) ||
+        v.eventKey !== 'commercial.approval_required' || v.policyClass !== 'ACTION_REQUIRED' || v.templateVersion !== 1 ||
+        !text(v.operationId) || !['en', 'es', 'fr'].includes(v.locale as string) || !text(v.title, 200) || !text(v.body, 2000) ||
+        !Array.isArray(v.reasons) || !v.reasons.length || v.reasons.some(r => !['commercial_change_owner', 'requester'].includes(r)) ||
+        v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || v.channelDecision !== 'Required' ||
+        v.deliveryId !== v.id || v.deliveryStatus !== 'Delivered' || !instant(v.createdAt) ||
+        (v.readAt !== null && !instant(v.readAt))) return invalid();
+    return v as CommercialApprovalPromptNotice;
+};
+export type CanonicalWorkNotice=CommercialApprovalPromptNotice|IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
 export type WorkApprovalContext = ApiRequestContext & {
     mode: 'read' | 'configure' | 'decide' | 'inbox' | 'assignment' | 'assignment-decide' | 'leave' | 'leave-decide' | 'delegation';
     identityKey: string;
@@ -342,6 +362,7 @@ const notification = (v: unknown): CanonicalWorkNotice => {
         return {...decoded, reminder: true};
     }
     if (object(v) && v.kind === 'integration-alert') return integrationAlertNotice(v);
+    if (object(v) && v.kind === 'commercial-approval-prompt') return commercialApprovalPromptNotice(v);
     if(object(v)&&v.kind==='retainer-risk')return retainerRiskNotice(v);
     if(object(v)&&v.kind==='purchase-order-risk')return purchaseOrderRiskNotice(v);
     if(object(v)&&(v.kind==='fixed-fee-risk'||v.kind==='monthly-margin-risk'))return engagementRiskNotice(v);

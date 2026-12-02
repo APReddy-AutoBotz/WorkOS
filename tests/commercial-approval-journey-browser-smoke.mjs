@@ -222,6 +222,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 'commercial.contracts.view',
                 'commercial.contracts.manage',
                 'employees.manage',
+                'notifications.view',
                 ...keys,
               ],
             },
@@ -387,6 +388,40 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await review.getByRole('button', { name: 'Load approval and owner', exact: true }).click();
         assertEffective(await body(waitPolicy), configured.policy.id);
         await review.getByLabel('Approval policy', { exact: true }).selectOption(configured.policy.id);
+        const promptPath = approvalRoot + '/prompts';
+        let promptRequest;
+        await p.route('**' + promptPath, async route => {
+          promptRequest = route.request().postDataJSON();
+          const accepted = await route.fetch();
+          assert.equal(accepted.status(), 201, await accepted.text());
+          await route.abort('failed');
+        }, {times: 1});
+        const sendPrompt = review.getByRole('button', {name: 'Send pre-submission approval prompt'});
+        await sendPrompt.click();
+        await review.getByText(/may still be in flight/).waitFor();
+        assert(promptRequest);
+        const promptReceipt = reply(approvalRoot + '/receipts/prompt/' + promptRequest.requestId);
+        await review.getByRole('button', {name: 'Read original approval receipt'}).click();
+        const prompt = (await body(promptReceipt)).prompt;
+        await review.getByText(/The original in-app prompt was confirmed/).waitFor();
+        assert(await sendPrompt.isDisabled());
+        const requesterInbox = ok(await request(inboxRoute), 200);
+        const preSubmissionCard = requesterInbox.notifications.find(n => n.eventId === prompt.id);
+        assert(preSubmissionCard);
+        assert.equal(preSubmissionCard.eventKey, 'commercial.approval_required');
+        assert.deepEqual(preSubmissionCard.reasons, ['commercial_change_owner', 'requester']);
+        assert.equal(preSubmissionCard.locale, 'fr');
+        const approverInbox = ok(await request(inboxRoute, {identity:ids.denied}), 200);
+        assert(!approverInbox.notifications.some(n => n.eventId === prompt.id || n.candidateId === prompt.candidateId));
+        const requesterPage = await ctx.newPage();
+        await requesterPage.goto(origin + '/tests/fixtures/commercial-approval-inbox.html');
+        const requesterRegion = requesterPage.getByRole('region',{name:'Canonical work approval notifications'});
+        await requesterRegion.getByRole('button',{name:'Load my governed notifications'}).click();
+        const promptCard = requesterRegion.getByRole('article',{name:'Governed notification '+preSubmissionCard.id});
+        await promptCard.getByRole('heading', {name:'Approbation commerciale requise'}).waitFor();
+        await promptCard.getByRole('button', {name:'Mark governed notification read ' + preSubmissionCard.id}).click();
+        await promptCard.getByText(/Read \d{4}-/).waitFor();
+        await requesterPage.close();
         await review
           .getByLabel('Approval request reason', { exact: true })
           .fill('Synthetic approval request');
