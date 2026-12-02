@@ -5,6 +5,9 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {runMigrations} from '../server/migrate.mjs';
+import {adoptDelegation,decideDelegationInstance,delegationDefinition,delegationOk,readDelegationInstance,
+  revokeDelegation,waitForDelegationStart} from './support/canonical-delegation-test.mjs';
+import {seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {commercialFixture as f, withCommercialApi, withCommercialDatabase, migrateCommercialDatabase,
   withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
@@ -132,10 +135,12 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   await withCommercialMigrationsThrough(159, rootDir => runMigrations({pool,rootDir,logger:{log(){}}}));
   const {identities, today} = await seedWorkApproval(pool);
   await verifyPopulatedProviderUpgrade(pool, identities.manager);
+  const delegate = await seedCommercialReviewDelegate(pool,'Admin',[]);
+  let correctionReceipt;
   const deliveries = () => pool.query(`select * from protected_approval_channel_deliveries
     where (organization_id, legal_entity_id) = ($1, $2) order by id`, [f.organizationId,f.legalEntityId]).then(result => result.rows);
   const attempts = () => pool.query(`
-    select a.*, d.channel, d.account_id, d.status, d.next_attempt_at
+    select a.*, d.channel, d.account_id, d.status, d.next_attempt_at, d.event_id, d.operation_id
     from protected_approval_channel_attempts a join protected_approval_channel_deliveries d on d.id = a.delivery_id
     where (d.organization_id, d.legal_entity_id) = ($1, $2)
     order by a.started_at, a.id
@@ -202,8 +207,20 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         values ($1, $2, 'tenant-fixture')
       `, [worker, randomUUID()]);
     }
+    const definition = delegationDefinition({identities:{...identities,delegate}}, {
+      sourceKinds:['Work'], workerIds:[workApprovalWorkers.correction],
+    });
+    const {delegation} = delegationOk(await adoptDelegation(request,identities.manager,definition),201);
+    await waitForDelegationStart(delegation.definition);
     const correction = await submitStagedWork(request, identities.requester, today, {employee_id:workApprovalWorkers.correction});
+    const pending = await readDelegationInstance(request,'Work',correction.instance.id,delegate);
+    const [binding] = pending.delegations;
+    assert.equal(binding.delegationId,delegation.id);
+    assert.equal(binding.eligible,true);
     const requestId = randomUUID();
+    const rejectAsDelegate = () => decideDelegationInstance(request,delegate,'Work',pending,'Rejected',requestId,operationReason);
+    const correctionEvents = () => pool.query(`select id,operation_id,event_key,transition_sequence from work_approval_events
+      where instance_id=$1 and transition_sequence>0`,[pending.id]).then(result=>result.rows);
     await pool.query(`
       create function fail_synthetic_second_protected_recipient() returns trigger language plpgsql as $$
       begin
@@ -218,17 +235,48 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       for each row execute function fail_synthetic_second_protected_recipient()
     `);
     try {
-      assert.equal((await reject(correction.instance, requestId)).status, 503);
+      assert.equal((await rejectAsDelegate()).status, 503);
       assert.deepEqual(await deliveries(), [], 'the failure must roll back any projected delivery');
+      assert.deepEqual(await correctionEvents(), []);
+      assert.deepEqual((await readDelegationInstance(request,'Work',pending.id,delegate)).transitions, []);
     } finally {
       await pool.query('drop trigger fail_synthetic_second_protected_recipient on work_approval_recipients');
       await pool.query('drop function fail_synthetic_second_protected_recipient()');
     }
-    assert.equal((await reject(correction.instance, requestId)).status, 201);
-    assert.equal((await reject(correction.instance, requestId)).status, 200);
+    const {receipt} = delegationOk(await rejectAsDelegate(),201);
+    assert.equal(receipt.actorId,delegate.id);
+    assert.equal(receipt.delegationBindingId,binding.id);
+    assert.equal(receipt.requestId,requestId);
+    assert.equal(receipt.outcome.status,'Rejected');
+    assert.deepEqual(delegationOk(await rejectAsDelegate()).receipt,receipt);
+    const events = await correctionEvents();
+    assert.equal(events.length,1);
+    const [event] = events;
+    assert.equal(event.event_key,eventKey);
+    assert.equal(event.operation_id,receipt.operationId);
+    assert.equal(event.transition_sequence,receipt.sequence);
+    correctionReceipt = {eventId:event.id,operationId:event.operation_id};
+    const {rows:recipients} = await pool.query(`select user_id,reasons,in_app,channel_decision
+      from work_approval_recipients where event_id=$1`,[event.id]);
+    assert.equal(recipients.length,2);
+    for (const [identity,reason] of [[identities.requester,'requester'],[identities.correction,'affected_worker']]) {
+      assert.deepEqual(recipients.find(row=>row.user_id===identity.id),{
+        user_id:identity.id,reasons:[reason],in_app:true,channel_decision:'Required',
+      });
+      const inbox = delegationOk(await request(WORK_APPROVAL_BASE + '/inbox',{identity}));
+      const matching = inbox.notifications.filter(row=>row.eventId===event.id);
+      assert.equal(matching.length,1);
+      assert.equal(matching[0].operationId,receipt.operationId);
+      assert.deepEqual(matching[0].reasons,[reason]);
+    }
+    delegationOk(await revokeDelegation(request,identities.manager,delegation.id),201);
+    const history = await readDelegationInstance(request,'Work',pending.id,identities.manager);
+    assert.equal(history.transitions[0].actorId,delegate.id);
+    assert.equal(history.transitions[0].delegationBindingId,binding.id);
+    assert(history.delegations[0].revokedAt);
     const retained = await deliveries();
     assert.equal(retained.length, 4);
-    assert.equal(new Set(retained.map(row => row.operation_id)).size, 1);
+    assert(retained.every(row=>row.operation_id===receipt.operationId&&row.event_id===event.id));
     assert.deepEqual(retained.filter(row => row.account_id === identities.correction.id)
       .map(row => [row.channel, row.channel_decision, row.recipient_reasons]).sort(),
     [['Email', 'Enabled', ['affected_worker']], ['Teams', 'Required', ['affected_worker']]]);
@@ -255,7 +303,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     let observed;
     while (Date.now() < deadline) {
       observed = await attempts();
-      if (observed.some(row => row.account_id === identities.correction.id && row.channel === 'Email' && row.outcome === 'Accepted')) break;
+      if (observed.some(row => row.event_id===correctionReceipt.eventId && row.account_id === identities.correction.id && row.channel === 'Email' && row.outcome === 'Accepted')) break;
       await delay(500);
     }
     const email = observed.filter(row => row.account_id === identities.correction.id && row.channel === 'Email');
@@ -264,6 +312,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert(email[1].started_at - email[0].settled_at >= 59_000, 'a confirmed refusal observes the one-minute backoff');
     const teams = observed.filter(row => row.account_id === identities.correction.id && row.channel === 'Teams');
     assert.deepEqual(teams.map(row => [row.attempt, row.outcome, row.code]), [[1, 'Unconfirmed', 'PROVIDER_UNCONFIRMED']]);
+    assert([...email,...teams].every(row=>row.event_id===correctionReceipt.eventId&&row.operation_id===correctionReceipt.operationId));
     assert.equal(email[0].graph_failure_observed,true);
     assert.equal(teams[0].graph_failure_observed,true);
     assert.equal(teams[0].status_code,null);
@@ -288,3 +337,4 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   await verifyProviderAlerts(pool, databaseUrl, identities);
 });
 console.log('Protected approval channels passed prospective policy, atomic rollback, replay, scoped dispatch, retry, unconfirmed hold, scoped diagnostics and provider degradation alerts.');
+console.log('Delegated submitted-work correction retained its decision, required requester and worker receipts, and provider attempts under the original operation.');
