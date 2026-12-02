@@ -171,7 +171,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await pool.query("select to_regclass('invoice_action_events') t")).rows[0].t, null);
         await withCommercialMigrationsThrough(167, async rootDir => {
           assert.deepEqual((await runMigrations({pool,rootDir,logger:{log(){}}})).applied,
-            expectedMigrationsFrom('065l_wos06_invoice_action_required').slice(0,-1));
+            expectedMigrationsFrom('065l_wos06_invoice_action_required')
+              .filter(version => version <= '167_wos07_commercial_risk_channels'));
         });
         await includeReleaseGrant(pool, before.role_permissions);
         assert.deepEqual(await snapshot(), expectedMilestoneUpgradeSnapshot(before));
