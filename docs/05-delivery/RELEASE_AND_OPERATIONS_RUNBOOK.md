@@ -218,7 +218,8 @@ For Email and Teams, Integration Health reports `mock` for simulated delivery, `
 Run `npm run --silent ops:delivery-health` once per buyer database from the application runtime with its normal database TLS settings. Use a dedicated monitoring identity with CONNECT on the buyer database, USAGE on schema public and only these column grants (substitute the buyer's role name).
 
 ```sql
-GRANT SELECT (status, created_at) ON public.invoice_export_alert_outbox TO delivery_monitor;
+GRANT SELECT (id, status, created_at) ON public.invoice_export_alert_outbox TO delivery_monitor;
+GRANT SELECT (outbox_id, result) ON public.invoice_export_operational_alert_attempts TO delivery_monitor;
 GRANT SELECT (status, created_at) ON public.integration_event_logs TO delivery_monitor;
 GRANT SELECT (status, attempted_at) ON public.notification_delivery_attempts TO delivery_monitor;
 GRANT SELECT (created_at) ON public.invoice_export_notice_producer_failures TO delivery_monitor;
@@ -226,6 +227,8 @@ GRANT SELECT (created_at) ON public.invoice_export_notice_failures TO delivery_m
 ```
 
 Each invocation returns one JSON sample. `sampledAt` uses database time. `pendingInvoiceAlerts` counts outbox entries awaiting a receiver acceptance, including routes configured for the internal outbox. `oldestPendingSeconds` measures the oldest one's age and is null for an empty queue. The four failure counts cover occurrences in the preceding 15 minutes, including failures subsequently recovered. Some signals can describe the same incident. Compare consecutive samples individually because their windows overlap.
+
+### Invoice export operational alerts
 
 For invoice export failures, apply migration 161 and configure the deployment HTTPS receiver. An authorized invoice alert route manager chooses **Configured HTTPS receiver** and publishes the route version. The invoice notification policy must select that exact route. Previously queued entries retain their original route version and destination binding.
 
