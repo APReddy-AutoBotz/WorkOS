@@ -103,10 +103,54 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const future = await request('/api/allocations', {method:'POST', body:legacy(dates[5], dates[6])});
   assert.equal(future.status, 200, JSON.stringify(future.body));
   const workEvidence = await table(pool, 'work_submission_evidence');
+  const projectState=async ()=>(await pool.query('select id,status,end_date::text from projects where id=$1',[f.projectId])).rows[0];
+  const projectAudit=async ()=>(await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,
+      operation_id,correlation_id,created_at,reason,old_value,new_value from audit_logs
+    where entity_id=$1 and entity_type='Project' and action='Update Project Status'`,[f.projectId])).rows;
+  const previousProject=await projectState();
+  const previousAudit=await projectAudit();
   assert.equal((await complete({identity:identities.reader})).status, 403);
   assert.deepEqual(await history(id), prior);
+  assert.deepEqual(await projectAudit(),previousAudit);
+  const previousCascade={assignments:await table(pool,'project_allocations'),versions:await table(pool,'assignment_versions'),
+    operations:await table(pool,'assignment_notice_sources')};
+  await pool.query(`create function reject_synthetic_project_completion_audit() returns trigger language plpgsql as $$
+    begin if new.action='Update Project Status' then raise exception 'Synthetic project status audit failure'; end if;
+    return new; end $$;
+    create trigger reject_synthetic_project_completion_audit before insert on audit_logs
+    for each row execute function reject_synthetic_project_completion_audit()`);
+  try {
+    assert.equal((await complete()).status,500);
+    assert.deepEqual(await projectState(),previousProject);
+    assert.deepEqual(await projectAudit(),previousAudit);
+    assert.deepEqual(await table(pool,'project_allocations'),previousCascade.assignments);
+    assert.deepEqual(await table(pool,'assignment_versions'),previousCascade.versions);
+    assert.deepEqual(await table(pool,'assignment_notice_sources'),previousCascade.operations);
+    assert.deepEqual(await table(pool,'work_submission_evidence'),workEvidence);
+  } finally {
+    await pool.query(`drop trigger reject_synthetic_project_completion_audit on audit_logs;
+      drop function reject_synthetic_project_completion_audit()`);
+  }
   const completion = await complete();
   assert.equal(completion.status, 200, JSON.stringify(completion.body));
+  const operationId=completion.response.headers.get('x-operation-id');
+  const correlationId=completion.response.headers.get('x-correlation-id');
+  assert(operationId&&correlationId);
+  const auditRows=(await projectAudit()).filter(row=>row.operation_id===operationId);
+  assert.equal(auditRows.length,1);
+  const [event]=auditRows;
+  assert.deepEqual([event.user_id,event.active_role,event.source,event.organization_id,event.legal_entity_id,event.reason,event.correlation_id],
+    [identities.manager.id,'Admin','Web',f.organizationId,f.legalEntityId,reason,correlationId]);
+  assert(event.created_at instanceof Date);
+  const material=project=>({id:project.id,status:project.status,end_date:String(project.end_date).slice(0,10)});
+  assert.deepEqual(material(event.old_value),previousProject);
+  assert.deepEqual(material(event.new_value),await projectState());
+  assert.equal(event.new_value.status,'Completed');
+  const {rows:cascade}=await pool.query(`select v.assignment_id,s.operation_id,s.correlation_id,s.approval_transition_id
+    from assignment_notice_sources s join assignment_versions v on v.id=s.version_id where s.operation_id=$1`,[operationId]);
+  assert.deepEqual(cascade.sort((a,b)=>a.assignment_id.localeCompare(b.assignment_id)),[id,future.body.id].sort().map(assignment_id=>({
+    assignment_id,operation_id:operationId,correlation_id:correlationId,approval_transition_id:null,
+  })));
   const after = await history(id);
   assert.deepEqual(after.slice(0, -1), prior);
   assert.equal(after.length, prior.length + 1);
