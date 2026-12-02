@@ -40,6 +40,9 @@ const base = '/api/v1/governed-tm-valuations',
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   const historicalOrder=process.argv.includes('--reject-reversal');
+  const orderLimit=historicalOrder?100:80;
+  const orderNumber=`SYN-PO-${orderLimit}`;
+  const orderRemaining=orderLimit-80;
   if (historicalOrder) await withCommercialMigrationsThrough(109,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   else await migrateCommercialDatabase(pool);
   assert.equal(
@@ -108,7 +111,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           project: { startsOn: fx.today, endsOn: end },
         });
       const amendment=await adoptTmHierarchyAmendment(pool, request, ids.manager, roots, fx.today, end);
-      for (const [number,value] of [['SYN-PO-100','100'],['SYN-PO-79','79']]) {
+      for (const [number,value] of [[orderNumber,String(orderLimit)],['SYN-PO-79','79']]) {
         const po=ok(await request('/purchase-orders',{method:'POST',body:{number,value,contractId:roots.contract.id,
           contractVersionId:amendment.version.id,currency:'USD',startsOn:fx.today,endsOn:end,warningThresholdPercent:'80',
           reason:'Synthetic purchase order'}}),201);
@@ -1153,26 +1156,26 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const assignPo=(number,fields={})=>request(poPath,{method:'POST',identity:ids.requester,
             body:{expectedOwnerKey:requesterKey,number,reason:'Allocate approved line',...fields}});
           assert.equal((await assignPo('SYN-PO-79')).status,409);
-          assert.equal((await assignPo('SYN-PO-100',{amount:'1'})).status,400);
+          assert.equal((await assignPo(orderNumber,{amount:'1'})).status,400);
           assert.equal((await assignPo('SYN-ABSENT')).status,404);
           await pool.query("create function synthetic_po_audit_refusal() returns trigger language plpgsql as $$begin raise exception 'Synthetic refusal';end$$");
           await pool.query("create trigger synthetic_po_audit_refusal before insert on audit_logs for each row when (new.action='Commit purchase order') execute function synthetic_po_audit_refusal()");
-          assert.equal((await assignPo('SYN-PO-100')).status,503);
+          assert.equal((await assignPo(orderNumber)).status,503);
           assert.equal(ok(await request(poPath,{identity:ids.requester})).commitment,null);
           await pool.query("drop trigger synthetic_po_audit_refusal on audit_logs");
           await exportUi.getByRole('button',{name:'Inspect order allocation'}).first().click();
-          await exportUi.getByLabel('Released order number').fill('SYN-PO-100');
+          await exportUi.getByLabel('Released order number').fill(orderNumber);
           await exportUi.getByLabel('Allocation reason').fill('Allocate approved line');
           await exportUi.getByRole('button',{name:'Commit invoice line'}).click();
-          await exportUi.getByText(/Order committed 80.*Gross consumed 0.*Available 20.*Warning threshold reached/).waitFor();
+          await exportUi.getByText(new RegExp(`Order committed 80.*Gross consumed 0.*Available ${orderRemaining}.*Warning threshold reached`)).waitFor();
           const riskRegister=ok(await request('/purchase-order-risks?expiresBy='+fx.today,{identity:ids.requester}));
           assert.deepEqual(riskRegister.orders.map(row=>[row.number,row.warning,row.exhausted,row.expiresInWindow,Number(row.remaining)]),
-            [['SYN-PO-100',true,false,false,20]]);
+            [[orderNumber,true,!historicalOrder,false,orderRemaining]]);
           if (historicalOrder) await migrateCommercialDatabase(pool);
           const history=ok(await request('/purchase-orders/'+riskRegister.orders[0].id+'/risk-history',{identity:ids.requester}));
-          assert.deepEqual(history.movements.map(m=>[Number(m.availableBefore),Number(m.availableAfter),m.warning,m.exhausted]),historicalOrder?[]:[[100,20,true,false]]);
+          assert.deepEqual(history.movements.map(m=>[Number(m.availableBefore),Number(m.availableAfter),m.warning,m.exhausted]),historicalOrder?[]:[[orderLimit,orderRemaining,true,true]]);
           assert.equal(history.priorCommitments,historicalOrder?1:0);
-          const initial=ok(await assignPo('SYN-PO-100'));
+          const initial=ok(await assignPo(orderNumber));
           assert.equal(initial.replayed,true);
           assert.equal((await assignPo('SYN-PO-79')).status,409);
           assert.equal((await request(poPath,{identity:ids.denied})).status,403);
@@ -1783,7 +1786,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               {currency: creditRow.currency, boundary: 'MANUALLY_CONFIRMED_LINE', lineCount: 2, amount: '0'});
             assert.deepEqual(ok(await request(pricingPath,{identity:ids.requester})).pricing,pricing);
             const consumed=ok(await request(poPath,{identity:ids.requester})).commitment;
-            assert.deepEqual([consumed.committed,consumed.consumed,consumed.remaining,consumed.warning],['0','80.0000','20.0000',true]);
+            assert.deepEqual([consumed.committed,consumed.consumed,consumed.remaining,consumed.warning],['0','80.0000',`${orderRemaining.toFixed(4)}`,true]);
             assert.equal((await request('/api/v1/invoice-csv/batches/'+draft.batch.id+'/exported-credits',{identity:ids.denied})).status,404);
             assert.equal(receipt.originalEventId,inspectedCredit.source.originalEventId);
             assert.equal(ok(await issueCredit()).replayed,true);
@@ -1841,7 +1844,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await exportUi.getByRole('region', { name: 'Verified invoice CSV' }).count(), 0);
           assert.deepEqual(requester.errors, []);
           assert.deepEqual(requester.external, []);
-          await verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId:riskRegister.orders[0].id,scope:f,today:fx.today,work,open,historicalOrder,origin});
+          await verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId:riskRegister.orders[0].id,orderNumber,
+            commitmentLineId:line.lineId,scope:f,today:fx.today,work,open,historicalOrder,origin});
           console.log('real React/API/PostgreSQL approved invoice CSV download passed.');
         } finally {
           for (const ctx of contexts) await ctx.close();
