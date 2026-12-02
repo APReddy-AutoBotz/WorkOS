@@ -1,6 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
-import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, invoiceSuccessChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, invoiceSuccessChannelLedger, protectedApprovalChannelLedger, restoreApprovalCompletionProjection, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
 import {assembleInformationalDigest, informationalDigestLedger, informationalDigestMessage} from './informational-digest-queue.mjs';
 
@@ -144,6 +144,47 @@ export function processProtectedApprovalChannels(pool, options, limit = 10) {
   return processChannels(pool, options, protectedApprovalChannelLedger, limit);
 }
 
+async function retryCompletionProjection(client) {
+  const {rows:[failure]} = await client.query(`
+    select f.id,f.organization_id,f.legal_entity_id,f.source_kind,f.operation_id
+    from approval_completion_channel_enqueue_failures f
+    join approval_completion_queue_recovery_state state on state.id=f.id
+    where state.status='Pending' and state.next_attempt_at<=clock_timestamp()
+    order by state.next_attempt_at,f.id limit 1 for update of f skip locked
+  `);
+  if (!failure) return false;
+  // Another recovery can commit while this statement acquires its row lock.
+  // Recheck the latest state under that lock before making any projection.
+  const {rows:[state]} = await client.query(`
+    select attempts from approval_completion_queue_recovery_state
+    where id=$1 and status='Pending' and next_attempt_at<=clock_timestamp()
+  `, [failure.id]);
+  if (!state) return true;
+
+  await client.query('savepoint retry_completion_projection');
+  let outcome = 'Recovered';
+  try {
+    await restoreApprovalCompletionProjection(client, failure);
+  } catch {
+    await client.query('rollback to savepoint retry_completion_projection');
+    outcome = 'Unavailable';
+  }
+  await client.query('release savepoint retry_completion_projection');
+  await client.query(`
+    insert into approval_completion_queue_recovery_attempts(failure_id,attempt,outcome)
+    values($1,$2,$3)
+  `, [failure.id, state.attempts + 1, outcome]);
+  return true;
+}
+
+export async function processApprovalCompletionQueueRecovery(pool, limit = 5) {
+  const {rows:[schema]} = await pool.query("select to_regclass('public.approval_completion_queue_recovery_state') as ready");
+  if (!schema.ready) return;
+  for (let count = 0; count < limit; count++) {
+    if (!await transact(pool, retryCompletionProjection)) break;
+  }
+}
+
 function startChannelWorker(pool, server, providers, approvalOptions, ...definitions) {
   const tasks = definitions.map(([ledger, name, options]) => ({ledger, name, options:options ?? {
     providers, authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger),
@@ -151,6 +192,9 @@ function startChannelWorker(pool, server, providers, approvalOptions, ...definit
   const stop = startPeriodicWorker(async () => {
     if (!pool) return;
     await Promise.all(tasks.map(async ({ledger, name, options}) => {
+      if (options.recoverProjection) {
+        await options.recoverProjection(pool).catch(() => console.error('Approval completion queue recovery unavailable.'));
+      }
       try {
         await processChannels(pool, options, ledger, 10);
       } catch (error) {
@@ -174,10 +218,13 @@ export function startWorkPeriodChannelWorker(pool, server, providers, approvalOp
 export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
   const digestOptions = {providers, authorize:informationalDigestMessage(providers, approvalOptions),
     assemble:assembleInformationalDigest};
+  const completionOptions = {providers,
+    authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, approvalCompletionChannelLedger),
+    recoverProjection:processApprovalCompletionQueueRecovery};
   return startChannelWorker(pool, server, providers, approvalOptions,
     [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
     [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
-    [approvalCompletionChannelLedger, 'Approval completion'], [invoiceSuccessChannelLedger, 'Invoice completion'],
+    [approvalCompletionChannelLedger, 'Approval completion', completionOptions], [invoiceSuccessChannelLedger, 'Invoice completion'],
     [informationalDigestLedger, 'Informational digest', digestOptions]);
 }
 

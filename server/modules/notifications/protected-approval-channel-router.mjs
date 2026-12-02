@@ -62,10 +62,19 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
       select count(*)::int as count from ${ledger.enqueueFailures}
       where (organization_id, legal_entity_id)=($1,$2)
     `, [organizationId, legalEntityId])).rows[0].count;
+    const recoveryReady = ledger === approvalCompletionChannelLedger && (await pool.query(
+      "select to_regclass('public.approval_completion_queue_recovery_state') as ready")).rows[0]?.ready;
+    const enqueueRecovery = recoveryReady ? (await pool.query(`
+      select count(*) filter(where status='Pending')::int as pending,
+        count(*) filter(where status='Recovered')::int as recovered,
+        count(*) filter(where status='Exhausted')::int as exhausted
+      from approval_completion_queue_recovery_state
+      where (organization_id,legal_entity_id)=($1,$2)
+    `,[organizationId,legalEntityId])).rows[0] : undefined;
     const readiness = (mode, ready) => ready && (mode !== 'mock' || process.env.APP_MODE !== 'production');
     const health = providers?.health;
     res.set('Cache-Control','no-store').json({
-      organizationId, legalEntityId, policies, unroutableAttempts:unroutable.count, enqueueFailures,
+      organizationId, legalEntityId, policies, unroutableAttempts:unroutable.count, enqueueFailures, enqueueRecovery,
       providers:{
         Email:{mode:health?.emailProvider ?? 'unknown', ready:readiness(health?.emailProvider, health?.emailCredentialReady ?? false)},
         Teams:{mode:health?.teamsProvider ?? 'unknown', ready:readiness(health?.teamsProvider, health?.teamsCredentialReady ?? false)},

@@ -198,6 +198,7 @@ const expected = [
   '169_wos07_approval_completion_channels',
   '170_wos07_invoice_success_channels',
   '171_wos07_informational_digests',
+  '172_wos07_approval_completion_queue_recovery',
 ];
 
 export function expectedMigrationsFrom(first) {

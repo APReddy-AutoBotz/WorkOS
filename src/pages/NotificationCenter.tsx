@@ -147,6 +147,11 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
       {Boolean(settings?.enqueueFailures) && (
         <p className="mb-3 text-sm text-body">Completion deliveries that could not be queued in this scope: {settings?.enqueueFailures}</p>
       )}
+      {settings?.enqueueRecovery && Boolean(settings.enqueueFailures) && (
+        <p className="mb-3 text-sm text-body">
+          Queue recovery · {settings.enqueueRecovery.pending} pending · {settings.enqueueRecovery.recovered} recovered · {settings.enqueueRecovery.exhausted} exhausted
+        </p>
+      )}
       {settings && (
         <div className="mb-4 grid gap-4 lg:grid-cols-2">
           {(['Email', 'Teams'] as const).map(channel => {

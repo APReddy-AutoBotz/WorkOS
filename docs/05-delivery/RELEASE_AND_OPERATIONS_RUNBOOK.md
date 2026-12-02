@@ -286,6 +286,8 @@ The completion notification uses the retained final approval and its canonical r
 
 Inspect sanitized attempts and the scoped enqueue-failure count in the event selector. A queue failure preserves the recorded decision and its canonical recipient history. Confirmed provider refusals retry with bounded backoff. Reconcile an unconfirmed attempt before sending again. Disable the external policies for rollback and retain the migration, scope-specific policy versions, recipient records and attempt history. Use a rollback image that supports the applied migration ledger.
 
+Migration 172 enables automatic recovery of recorded queue failures. The worker uses the original final receipt and its effective channel policy. Each failed recovery waits at least 60 seconds, doubling the delay before the next attempt, up to eight recovery attempts. **Approval completed** settings reports pending, recovered and exhausted counts for the selected legal entity. A recovered projection can result in a suppressed channel if the recipient withdrew the preference or lost authority. Investigate exhausted entries using the retained operation and scoped failure evidence. On rollback, keep the original failure and recovery receipts and apply the usual channel disablement instructions.
+
 ### Invoice export and billing success notices
 
 Apply migration 170. Under **External delivery event**, select **Invoice exported or billing confirmed**. Publish Optional Email and Teams policies for the selected legal entity. Each channel follows the recipient's preference independently of In-app. The retained batch owner and the finance/billing owner are the recipients. One account that holds both relationships retains both reasons.
