@@ -234,6 +234,12 @@ For invoice export failures, apply migration 161 and configure the deployment HT
 
 The receiver accepts `workos-invoice-export-alert/1` with the event key, policy class, scope, observation time, operation ID and correlation ID. It must durably deduplicate by `Idempotency-Key` and acknowledge the same operation ID using the operational alert receipt format below. The worker retries uncertain responses with bounded backoff and reports acceptance through the original export's notification status. Replacing the receiver or deactivating the route prevents automatic rerouting of existing alerts. Retain migration 161, the original routes, outbox entries and attempt evidence during application rollback.
 
+### External work-period notices
+
+Apply migration 162 before enabling external work-period notices. In Notifications, select **Work-period submission due** or **Work-period submission overdue** under **External delivery event**. An authorized settings operator can publish an independent Email or Teams policy for each event and legal entity. Enter plain subject and message text that directs recipients to the signed-in workspace. The operator's existing deadline evaluation records the in-app notice for the required relationships and queues the configured external channels in the same transaction.
+
+Recipients manage optional Email and Teams delivery under Notification Preferences. In-app delivery stays required for both work-period events. The worker verifies the current recipient role, linked account, entity, release and originally pinned destination. Confirmed provider refusals retry with bounded backoff. Indeterminate or expired attempts remain held for provider reconciliation. Switch to the affected event and refresh delivery status to inspect scoped attempts. For rollback, disable the affected channels and retain the migration, channel policies, queue and attempts with the canonical in-app evidence.
+
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
 
 ### Provider degradation alerts

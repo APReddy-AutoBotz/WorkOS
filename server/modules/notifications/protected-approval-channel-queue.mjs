@@ -1,18 +1,39 @@
 export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
 
+export const protectedApprovalChannelLedger = Object.freeze({
+  policies: 'protected_approval_channel_policies',
+  deliveries: 'protected_approval_channel_deliveries',
+  attempts: 'protected_approval_channel_attempts',
+});
+
+export const workPeriodChannelLedger = Object.freeze({
+  policies: 'work_period_channel_policies',
+  deliveries: 'work_period_channel_deliveries',
+  attempts: 'work_period_channel_attempts',
+});
+
+export function enqueueProtectedApprovalChannels(client, req, notice) {
+  return enqueue(client, req, notice, protectedApprovalCorrectionKey, protectedApprovalChannelLedger);
+}
+
+export function enqueueWorkPeriodChannels(client, req, notice) {
+  return enqueue(client, req, { ...notice, sourceKind: 'WorkPeriod' }, notice.eventKey, workPeriodChannelLedger);
+}
+
 // This projection is written inside the protected inbox transaction. It
 // carries authority and correlation only. The worker supplies external copy
 // from the retained channel policy after committing the claim.
-export async function enqueueProtectedApprovalChannels(client, req, notice) {
-  const availability = await client.query("select to_regclass('public.protected_approval_channel_deliveries') as ready");
+async function enqueue(client, req, notice, eventKey, ledger) {
+  const availability = await client.query('select to_regclass($1) as ready', [`public.${ledger.deliveries}`]);
   if (!availability.rows[0]?.ready) return;
 
   const {organizationId, legalEntityId} = req.organizationScope;
   await client.query(`
     with current_policies as (
       select distinct on (channel) id, channel, mode
-      from protected_approval_channel_policies
+      from ${ledger.policies}
       where organization_id = $1 and legal_entity_id = $2 and effective_at <= clock_timestamp()
+      ${ledger === workPeriodChannelLedger ? 'and event_key = $3' : ''}
       order by channel, revision desc
     ), recipient as (
       select u.id, e.id as employee_id, pref.email, pref.teams,
@@ -37,7 +58,7 @@ export async function enqueueProtectedApprovalChannels(client, req, notice) {
         end as decision
       from current_policies p cross join recipient r where p.mode <> 'Disabled'
     )
-    insert into protected_approval_channel_deliveries (
+    insert into ${ledger.deliveries} (
       organization_id, legal_entity_id, policy_id, channel, source_kind, event_id, in_app_recipient_id,
       account_id, employee_id, link_generation, operation_id, canonical_template_id, canonical_locale,
       recipient_reasons, destination_fingerprint, channel_decision, status, next_attempt_at
@@ -49,7 +70,7 @@ export async function enqueueProtectedApprovalChannels(client, req, notice) {
     from delivery
     on conflict (organization_id, legal_entity_id, event_id, account_id, channel) do nothing
   `, [
-    organizationId, legalEntityId, protectedApprovalCorrectionKey, notice.accountId,
+    organizationId, legalEntityId, eventKey, notice.accountId,
     notice.sourceKind, notice.eventId, notice.recipientId, notice.operationId,
     String(notice.templateId), notice.locale, notice.reasons,
   ]);

@@ -171,6 +171,24 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(channelAudit.length,1);
    assert.deepEqual([channelAudit[0].organization_id,channelAudit[0].legal_entity_id,channelAudit[0].active_role],
      [f.organizationId,f.legalEntityId,'Admin']);
+   const deliveryEvent = page.getByLabel('External delivery event');
+   await deliveryEvent.selectOption('work_period.submission_overdue');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Required');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic overdue reminder');
+   await externalPolicy.getByLabel('External message').fill('Check your work-period notice in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic reminder policy change evidence');
+   const [periodPolicyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/work-period-channels/work_period.submission_overdue/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(periodPolicyResponse.status(),201);
+   await page.getByText('Email policy saved for new work-period notices.',{exact:true}).waitFor();
+   await deliveryEvent.selectOption('approval.rejected_or_correction_required');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   assert.equal(await externalPolicy.getByLabel('External subject').inputValue(),'Synthetic correction channel');
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');
@@ -199,6 +217,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const [preferenceAudit] = await settingsHistory(pool,savedPreference.id);
    assert.equal(preferenceAudit.old_value,null);
    assert.equal(preferenceAudit.new_value.email,true);
+   const dueKey = 'work_period.submission_due';
+   const duePreference = preferenceCard.getByText(dueKey,{exact:true}).locator('..');
+   assert.equal(await duePreference.getByRole('button',{name:'In-app required',exact:true}).isDisabled(),true);
+   const [dueWrite] = await Promise.all([
+     page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
+     duePreference.getByRole('button',{name:'Email',exact:true}).click(),
+   ]);
+   assert.equal(dueWrite.status(),200);
+   const dueSaved = await dueWrite.json();
+   assert.deepEqual([dueSaved.event_type,dueSaved.in_app,dueSaved.email],[dueKey,true,true]);
+   const refusal = await request('/api/notification-preferences',{method:'POST', body:{
+     employee_id:f.ownerId,event_type:dueKey,in_app:false,email:false,teams:false,
+   }});
+   assert.equal(refusal.status,200,JSON.stringify(refusal.body));
+   assert.equal(refusal.body.in_app,true);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId});
    const [switchedDiagnostics] = await Promise.all([
      diagnosticsResponse(f.otherLegalEntityId),

@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
+import {protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 
 const channel = z.enum(['Email', 'Teams']);
 const plainCopy = (maximum) => z.string().trim().min(1).max(maximum)
@@ -15,36 +17,49 @@ const command = z.object({
 }).strict();
 const scope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 const policyFields = 'id, channel, revision, mode, locale, subject, body, reason, effective_at as "effectiveAt"';
-const guarded = handler => async (req, res) => {
-  try {
-    await handler(req, res);
-  } catch (error) {
-    const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
-    console.error('Protected approval channel settings or evidence unavailable.', code);
-    if (!res.headersSent) res.status(503).json({error:'Protected approval channel settings or evidence are unavailable.'});
-  }
-};
-
-export function registerProtectedApprovalChannelRoutes(router, options) {
+function registerChannelRoutes(router, options, path, ledger) {
   const {pool, requireDatabase, requireAuth, requirePermission, requireNotificationRelease,
     buildEmployeeScopeWhere, getEffectivePermissionsForUser, audit, providers} = options;
-  const manage = [requireDatabase, requireAuth, requirePermission('notifications.manage'), requireNotificationRelease];
+  const byEvent = ledger === workPeriodChannelLedger;
+  const label = byEvent ? 'Work-period channel' : 'Protected approval channel';
+  const guarded = handler => async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (error) {
+      const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
+      console.error(`${label} settings or evidence unavailable.`, code);
+      if (!res.headersSent) res.status(503).json({error:`${label} settings or evidence are unavailable.`});
+    }
+  };
+  const selectEvent = (req, res, next) => {
+    if (!PERIOD_NOTICE_KEYS.includes(req.params.eventKey)) {
+      return res.status(400).json({error:'Select a supported work-period notice.'});
+    }
+    next();
+  };
+  const manage = [requireDatabase, requireAuth, requirePermission('notifications.manage'), requireNotificationRelease,
+    ...(byEvent ? [selectEvent] : [])];
   const settings = requirePermission('settings.manage');
-  const path = '/notifications/protected-approval-channels';
+  const eventParameters = (req, args) => byEvent ? [...args, req.params.eventKey] : args;
+  const eventClause = (position, prefix = '') => byEvent ? `and ${prefix}event_key = $${position}` : '';
+  const eventJoin = byEvent ? `join ${ledger.policies} p on p.id = d.policy_id` : '';
 
   router.get(path, ...manage, settings, guarded(async (req, res) => {
     const [organizationId, legalEntityId] = scope(req);
+    const parameters = eventParameters(req, [organizationId, legalEntityId]);
     const {rows:policies} = await pool.query(`
-      select distinct on (channel) ${policyFields} from protected_approval_channel_policies
+      select distinct on (channel) ${policyFields} from ${ledger.policies}
       where (organization_id, legal_entity_id) = ($1, $2) and effective_at <= clock_timestamp()
+        ${eventClause(3)}
       order by channel, revision desc
-    `, [organizationId, legalEntityId]);
+    `, parameters);
     const {rows:[unroutable]} = await pool.query(`
-      select count(*)::int as count from protected_approval_channel_deliveries d
-      join protected_approval_channel_attempts a on a.delivery_id = d.id and a.attempt = d.attempt_count
+      select count(*)::int as count from ${ledger.deliveries} d
+      join ${ledger.attempts} a on a.delivery_id = d.id and a.attempt = d.attempt_count
+      ${eventJoin}
       where (d.organization_id, d.legal_entity_id) = ($1, $2) and d.employee_id is null
-        and a.code = 'RECIPIENT_NOT_AUTHORIZED'
-    `, [organizationId, legalEntityId]);
+        and a.code = 'RECIPIENT_NOT_AUTHORIZED' ${eventClause(3, 'p.')}
+    `, parameters);
     const readiness = (mode, ready) => ready && (mode !== 'mock' || process.env.APP_MODE !== 'production');
     const health = providers?.health;
     res.set('Cache-Control','no-store').json({
@@ -92,25 +107,28 @@ export function registerProtectedApprovalChannelRoutes(router, options) {
       }
       const parameters = [organizationId, legalEntityId, selectedChannel.data];
       const {rows:[previous]} = await client.query(`
-        select ${policyFields} from protected_approval_channel_policies
-        where (organization_id, legal_entity_id, channel) = ($1, $2, $3)
+        select ${policyFields} from ${ledger.policies}
+        where (organization_id, legal_entity_id, channel) = ($1, $2, $3) ${eventClause(4)}
         order by revision desc limit 1
-      `, parameters);
+      `, eventParameters(req, parameters));
       if ((previous?.revision ?? 0) !== fields.expectedRevision) {
         await client.query('rollback');
         return res.status(409).json({error:'The channel policy changed. Reload before saving.'});
       }
       const {rows:[policy]} = await client.query(`
-        insert into protected_approval_channel_policies (
+        insert into ${ledger.policies} (
           organization_id, legal_entity_id, channel, revision, mode, locale, subject, body, actor_id, active_role, reason
-        ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          ${byEvent ? ', event_key' : ''}
+        ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 ${byEvent ? ', $12' : ''})
         returning ${policyFields}
-      `, [...parameters, fields.expectedRevision + 1, fields.mode, fields.locale, fields.subject, fields.body,
-        req.user.sub, req.user.activeRole, fields.reason]);
+      `, eventParameters(req, [...parameters, fields.expectedRevision + 1, fields.mode, fields.locale, fields.subject,
+        fields.body, req.user.sub, req.user.activeRole, fields.reason]));
       await audit(client, req, {
-        module:'Notifications', action:'Change Protected Approval Channel Policy', entityType:'NotificationChannelPolicy',
-        entityId:policy.id, oldValue:previous ?? null, newValue:policy, reason:fields.reason, source:'Web',
-        details:'Published a prospective channel policy for protected approval corrections.',
+        module:'Notifications', action:byEvent ? 'Change Work Period Channel Policy' : 'Change Protected Approval Channel Policy',
+        entityType:'NotificationChannelPolicy', entityId:policy.id, oldValue:previous ?? null,
+        newValue:byEvent ? { ...policy, eventKey: req.params.eventKey } : policy, reason:fields.reason, source:'Web',
+        details:byEvent ? 'Published a prospective channel policy for a work-period notice.'
+          : 'Published a prospective channel policy for protected approval corrections.',
       });
       await client.query('commit');
       return res.status(201).json(policy);
@@ -123,17 +141,23 @@ export function registerProtectedApprovalChannelRoutes(router, options) {
   }));
 
   router.get(path + '/attempts', ...manage, guarded(async (req, res) => {
-    const parameters = scope(req);
+    const parameters = eventParameters(req, scope(req));
     const workerScope = buildEmployeeScopeWhere(req, parameters, 'e');
     const {rows:attempts} = await pool.query(`
       select d.id as "deliveryId", a.id as "attemptId", d.channel, a.provider, d.status, a.attempt,
         a.outcome, a.code, a.status_code as "statusCode", a.started_at as "attemptedAt", d.next_attempt_at as "nextAttemptAt"
-      from protected_approval_channel_deliveries d
+      from ${ledger.deliveries} d
       join employees e on e.id = d.employee_id
-      join protected_approval_channel_attempts a on a.delivery_id = d.id
-      where (d.organization_id, d.legal_entity_id) = ($1, $2) and ${workerScope}
+      join ${ledger.attempts} a on a.delivery_id = d.id
+      ${eventJoin}
+      where (d.organization_id, d.legal_entity_id) = ($1, $2) and ${workerScope} ${eventClause(3, 'p.')}
       order by a.started_at desc, a.id limit 100
     `, parameters);
     res.set('Cache-Control','no-store').json({attempts});
   }));
+}
+
+export function registerProtectedApprovalChannelRoutes(router, options) {
+  registerChannelRoutes(router, options, '/notifications/protected-approval-channels', protectedApprovalChannelLedger);
+  registerChannelRoutes(router, options, '/notifications/work-period-channels/:eventKey', workPeriodChannelLedger);
 }
