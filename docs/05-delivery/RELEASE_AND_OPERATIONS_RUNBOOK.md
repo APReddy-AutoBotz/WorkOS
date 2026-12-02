@@ -1173,6 +1173,8 @@ Use deployment audit history for **Change Password** and the worker's legal-enti
 
 In an approved environment with local authentication, the password-change form submits the values currently in the fields, including a current password supplied by autofill. The API verifies that credential and applies the existing password policy before committing the change.
 
+Run `npm run test:session-logout-browser` to verify the mandatory change and durable sign-out. The browser fixture focuses the submit control, models password-manager entry into the fields and uses the Space key to submit. It checks native form submission, the committed audit receipt, sign-in with the revised credential and both confirmed and unconfirmed logout outcomes. Its failure diagnostics record only event and response metadata.
+
 ### Personal timesheet actions
 
 Open **Personal Actions** on the employee hub to resume the current Friday draft or correct a rejected saved Friday week. Select **Older timesheet corrections** to find earlier work. An unavailable list invites an explicit reload in the current scope. Earlier non-Friday records remain in work history. Work capture continues to enforce the current period and submission policy. Reverting the application restores the prior hub links and preserves all work and decisions. This change requires zero migrations.
