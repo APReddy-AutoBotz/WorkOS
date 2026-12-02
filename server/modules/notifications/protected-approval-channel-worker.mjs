@@ -185,11 +185,11 @@ export async function processApprovalCompletionQueueRecovery(pool, limit = 5) {
   }
 }
 
-function startChannelWorker(pool, server, providers, approvalOptions, ...definitions) {
+function startChannelWorker(pool, providers, approvalOptions, ...definitions) {
   const tasks = definitions.map(([ledger, name, options]) => ({ledger, name, options:options ?? {
     providers, authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger),
   }}));
-  const stop = startPeriodicWorker(async () => {
+  return startPeriodicWorker(async () => {
     if (!pool) return;
     await Promise.all(tasks.map(async ({ledger, name, options}) => {
       if (options.recoverProjection) {
@@ -203,29 +203,26 @@ function startChannelWorker(pool, server, providers, approvalOptions, ...definit
       }
     }));
   });
-  server.once('close', stop);
-  return stop;
 }
 
-export function startProtectedApprovalChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, [protectedApprovalChannelLedger, 'Protected approval']);
-}
-
-export function startWorkPeriodChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, [workPeriodChannelLedger, 'Work-period']);
-}
-
-export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
+export function startNotificationChannelWorkers(pool, server, providers, approvalOptions) {
   const digestOptions = {providers, authorize:informationalDigestMessage(providers, approvalOptions),
     assemble:assembleInformationalDigest};
   const completionOptions = {providers,
     authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, approvalCompletionChannelLedger),
     recoverProjection:processApprovalCompletionQueueRecovery};
-  return startChannelWorker(pool, server, providers, approvalOptions,
-    [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
-    [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
-    [approvalCompletionChannelLedger, 'Approval completion', completionOptions], [invoiceSuccessChannelLedger, 'Invoice completion'],
-    [informationalDigestLedger, 'Informational digest', digestOptions]);
+  const workers = [
+    startChannelWorker(pool, providers, approvalOptions, [protectedApprovalChannelLedger, 'Protected approval']),
+    startChannelWorker(pool, providers, approvalOptions, [workPeriodChannelLedger, 'Work-period']),
+    startChannelWorker(pool, providers, approvalOptions,
+      [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
+      [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
+      [approvalCompletionChannelLedger, 'Approval completion', completionOptions], [invoiceSuccessChannelLedger, 'Invoice completion'],
+      [informationalDigestLedger, 'Informational digest', digestOptions]),
+  ];
+  const stop = () => Promise.all(workers.map(stopWorker => stopWorker()));
+  server.once('close', stop);
+  return stop;
 }
 
 export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {

@@ -170,7 +170,8 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
     ]);
     assert(approval.some(a=>!a.digestId && a.outcome==='Accepted'),'Upgraded immediate delivery remains available');
   });
-  assert(!stderr.join('').includes('MaxListenersExceededWarning'),'The digest shares the existing worker lifecycle');
+  const listenerWarning = stderr.join('').split('\n').find(line=>line.includes('MaxListenersExceededWarning'));
+  assert.equal(listenerWarning,undefined,listenerWarning);
 
   assert.equal(await transact(pool,assembleInformationalDigest),false,'Restart cannot re-bundle assigned items');
   assert.equal((await pool.query('select 1 from informational_digest_members')).rowCount,4);
