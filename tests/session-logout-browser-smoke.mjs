@@ -41,16 +41,46 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       const nextPassword = randomBytes(24).toString('base64url') + '-Synthetic!93';
       const passwordHeading = page.getByRole('heading',{name:'Change Password',exact:true});
       await passwordHeading.waitFor();
-      await page.getByLabel('New Password',{exact:true}).fill(nextPassword);
-      await page.getByLabel('Confirm New Password',{exact:true}).fill(nextPassword);
-      // Model a password manager filling this field without an input event.
-      await page.getByLabel('Current Password',{exact:true}).evaluate((input, value) => {
-        input.value = value;
-      }, password);
-      const changeResponse = page.waitForResponse(response => response.url() === `${origin}/api/auth/change-password`
-        && response.request().method() === 'POST');
-      await page.getByRole('button',{name:'Update Password',exact:true}).click();
-      assert.deepEqual(await (await changeResponse).json(),{status:'ok',mustChangePassword:false});
+      const updatePassword = page.getByRole('button',{name:'Update Password',exact:true});
+      await updatePassword.waitFor();
+      // Model a password manager populating the live form without input events.
+      // Collect only field names and validity so failures cannot expose credentials.
+      const formReady = await updatePassword.evaluate((button, credentials) => {
+        const form = button.form;
+        const fields = ['currentPassword', 'newPassword', 'confirmPassword'];
+        const inputs = fields.map(name => form?.elements.namedItem(name));
+        if (!inputs.every(input => input instanceof HTMLInputElement && input.type === 'password')) return false;
+        const events = {submitted: false, invalidFields: []};
+        window.passwordChangeTestEvents = events;
+        form.addEventListener('invalid', event => events.invalidFields.push(event.target.name), true);
+        form.addEventListener('submit', () => { events.submitted = true; }, {once:true});
+        const values = [credentials.current, credentials.next, credentials.next];
+        inputs.forEach((input, index) => { input.value = values[index]; });
+        return inputs.every(input => input.validity.valid);
+      }, {current:password,next:nextPassword});
+      assert.ok(formReady, 'the mandatory password form has three valid password fields');
+      const isPasswordChange = request => request.url() === `${origin}/api/auth/change-password`
+        && request.method() === 'POST';
+      const network = {requested: false, failed: false, status: null};
+      page.on('request', request => { if (isPasswordChange(request)) network.requested = true; });
+      page.on('requestfailed', request => { if (isPasswordChange(request)) network.failed = true; });
+      page.on('response', response => { if (isPasswordChange(response.request())) network.status = response.status(); });
+      const changeResponse = page.waitForResponse(response => isPasswordChange(response.request()))
+        .catch(error => ({error}));
+      try {
+        await updatePassword.click();
+        const response = await changeResponse;
+        if ('error' in response) throw response.error;
+        assert.equal(response.status(),200);
+        const body = await response.json();
+        assert.ok(Object.keys(body).length === 2, 'password change response has only the expected fields');
+        const {status,mustChangePassword} = body;
+        assert.deepEqual({status,mustChangePassword},{status:'ok',mustChangePassword:false});
+      } catch (error) {
+        const formEvents = await page.evaluate(() => window.passwordChangeTestEvents ?? null).catch(() => null);
+        console.error('Password change browser diagnostics', JSON.stringify({formEvents,network}));
+        throw error;
+      }
       await passwordHeading.waitFor({state:'hidden'});
       const {rows:changes}=await pool.query(`select old_value,new_value from audit_logs
         where user_id=$1 and entity_id=$1 and action='Change Password'`,[identities.manager.id]);
