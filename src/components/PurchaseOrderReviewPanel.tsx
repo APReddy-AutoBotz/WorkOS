@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 import {commercialDraftingService as service,isCommercialDraftingContextCurrent,
@@ -85,6 +86,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     <button type="button" onClick={()=>void run(()=>refresh(true))}>Load overdue release reviews</button>
     {message&&<p role="alert">{message}</p>}
     {workspace&&!released&&<p>{workspace.currentPolicyId?'Staged release review is required.':'External release evidence can be recorded.'}</p>}
+    {workspace?.currentPolicyId&&<p>Review policy ID {workspace.currentPolicyId}</p>}
     {workspace&&!released&&canConfigure&&<form onSubmit={savePolicy} aria-label="Purchase order review policy">
       <label><input type="checkbox" checked={enabled} onChange={event=>setEnabled(event.target.checked)}/>Require staged release review</label>
       {enabled&&<StageDurationInput value={duration} onChange={setDuration}/>}
@@ -115,6 +117,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
       <p>{active.status}{active.stage!==null&&` · Stage ${active.stage+1}`}</p>
       <StageDeadline deadline={active.stageDeadline}/>
       <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
+      <CommercialReviewDelegationEvidence review={active}/>
       <p>{active.terms.currency} {active.terms.value} · {active.terms.startsOn} to {active.terms.endsOn} · Warning threshold {active.terms.warningThresholdPercent}%</p>
       <p>Contract version {active.terms.contractVersionId}</p>
       <ol>{active.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

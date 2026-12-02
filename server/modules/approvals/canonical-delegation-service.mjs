@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {COMMERCIAL_DELEGATION_KINDS,validDelegationDefinition} from '../../../shared/canonical-delegation.mjs';
+import {COMMERCIAL_DELEGATION_KINDS,COMMERCIAL_REVIEW_DELEGATION_KIND,validDelegationDefinition} from '../../../shared/canonical-delegation.mjs';
 import {capacityHash} from '../planning/worker-capacity-service.mjs';
 const scope=req=>[req.organizationScope.organizationId,req.organizationScope.legalEntityId];
 const fail=(message,status=409)=>{throw Object.assign(new Error(message),{code:'CANONICAL_DELEGATION_CONFLICT',statusCode:status});};
@@ -7,10 +7,12 @@ const iso=v=>v==null?null:new Date(v).toISOString();
 export const delegationAvailable=async c=>Boolean((await c.query("select to_regclass('public.canonical_delegations')t")).rows[0].t);
 export const delegationView=r=>({revocation:r.revocation?{id:r.revocation.id,actorId:r.revocation.actor_id,activeRole:r.revocation.active_role,requestId:r.revocation.request_id,reason:r.revocation.reason,operationId:r.revocation.operation_id,createdAt:iso(r.revocation.created_at)}:null,id:r.id,delegatorUserId:r.delegator_user_id,definition:r.definition,requestId:r.request_id,reason:r.reason,operationId:r.operation_id,createdAt:iso(r.created_at),revokedAt:iso(r.revoked_at??null)});
 function delegationAudit(view, reason) {
- if (!COMMERCIAL_DELEGATION_KINDS.includes(view.definition.sourceKinds[0])) return {newValue:view,reason};
+ const sourceKind=view.definition.sourceKinds[0];
+ const reviewPolicies=sourceKind===COMMERCIAL_REVIEW_DELEGATION_KIND;
+ if (!reviewPolicies && !COMMERCIAL_DELEGATION_KINDS.includes(sourceKind)) return {newValue:view,reason};
  return {
   newValue:{delegationId:view.id,delegatorUserId:view.delegatorUserId,delegateUserId:view.definition.delegateUserId,
-    role:view.definition.role,sourceCount:view.definition.commercialCandidateIds.length,
+    role:view.definition.role,sourceCount:(reviewPolicies?view.definition.commercialReviewPolicyIds:view.definition.commercialCandidateIds).length,
     startsAt:view.definition.startsAt,endsAt:view.definition.endsAt,revokedAt:view.revokedAt},
   reason:'Protected commercial delegation evidence retained.',
  };

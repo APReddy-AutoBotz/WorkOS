@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,
   commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
+import {seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
 import {amendmentPermissions,amendmentScope,createAmendmentHierarchy,grantAmendmentPermissions,seedApplicableAmendmentVersion,
   amendmentWorkspace,amendmentInput,amendmentApply,addUtcDays} from './support/commercial-amendments-test.mjs';
@@ -21,6 +23,7 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
   for (const [person,permissions] of [[identities.manager,managerPermissions],[identities.reader,ownerPermissions],[identities.denied,reviewerPermissions]]) {
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',[person.id,permissions]);
   }
+  const delegate=threshold?null:await seedCommercialReviewDelegate(pool,identities.denied.role,reviewerPermissions);
   await withCommercialApi({databaseUrl,identities},async({request,baseUrl:apiUrl,tokenFor})=>{
     const {contract,engagement,project}=await createAmendmentHierarchy(request,'SYN-BUDGET-BROWSER');
     const version=await seedApplicableAmendmentVersion(pool,identities.manager,contract,today);
@@ -72,6 +75,30 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
         await manager.getByText('Budget approval policy recorded.',{exact:true}).waitFor();
       };
       await configure(threshold?'9200.0417':null);
+      if (delegate) {
+        const policy=(await request(`/amendments/Engagement/${engagement.id}/budget-approvals`)).body.currentPolicyId;
+        await manager.getByText('Review policy ID '+policy,{exact:true}).waitFor();
+        const delegator=await pageFor(identities.denied,reviewerPermissions,'commercial-approval-inbox');
+        const controls=delegator.getByRole('region',{name:'Prospective canonical delegation'});
+        await button(controls,'Load canonical delegation configuration').click();
+        await controls.getByLabel('Delegation source kinds').selectOption('CommercialReview');
+        await controls.getByLabel('Existing delegate account ID').fill(delegate.id);
+        await controls.getByLabel('Delegated held role').selectOption(identities.denied.role);
+        await controls.getByLabel('Commercial review policy IDs').fill(policy);
+        await controls.getByLabel('Delegation clock').selectOption('UTC');
+        await controls.getByLabel('Delegation cohort').selectOption('NewInstances');
+        await controls.getByLabel('Delegation adoption reason').fill('Synthetic budget review cover');
+        const starts=Date.now()+5000;
+        await controls.getByLabel('Delegation starts UTC').fill(new Date(starts).toISOString());
+        await controls.getByLabel('Delegation ends UTC').fill(new Date(starts+300000).toISOString());
+        const adoption=delegator.waitForResponse(response=>response.request().method()==='POST'
+          && new URL(response.url()).pathname==='/api/v1/work-approvals/delegations');
+        await button(controls,'Record prospective canonical delegation').click();
+        const response=await adoption;
+        assert.equal(response.status(),201,await response.text());
+        await controls.getByText(/Exact canonical delegation operation receipt confirmed/).waitFor();
+        await delay(Math.max(0,starts-Date.now()+30));
+      }
       await manager.getByLabel('Target contract version',{exact:true}).selectOption(version.id);
       await manager.getByLabel('Effective on (UTC)',{exact:true}).fill(effectiveOn);
       await manager.getByLabel('Amended budget (decimal)',{exact:true}).fill('9200.0417');
@@ -133,12 +160,20 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
         await button(reviewer,'Reload budget approvals').click();
         await reviewer.getByLabel('Review a saved budget proposal').selectOption(reviewId);
       }
-      await reviewer.getByLabel('Budget decision reason').fill('Synthetic reviewed budget terms');
-      await button(reviewer,'Approve budget stage').click();
-      await reviewer.getByText('Decision recorded.',{exact:true}).waitFor();
+      const actingReviewer=delegate?await pageFor(delegate,reviewerPermissions):reviewer;
+      if (delegate) {
+        await actingReviewer.getByLabel('Review a saved budget proposal').selectOption(reviewId);
+        await actingReviewer.getByRole('region',{name:'Retained canonical delegation evidence'})
+          .getByText(/Currently eligible/).waitFor();
+      }
+      await actingReviewer.getByLabel('Budget decision reason').fill('Synthetic reviewed budget terms');
+      await button(actingReviewer,'Approve budget stage').click();
+      await actingReviewer.getByText('Decision recorded.',{exact:true}).waitFor();
       const before=(await request(`/amendments/Engagement/${engagement.id}`)).body;
       assert.deepEqual(before.history,[]);
       await button(manager,'Reload budget approvals').click();
+      if (delegate) await manager.getByRole('region',{name:'Retained canonical delegation evidence'})
+        .getByText(new RegExp('Actual actor '+delegate.id)).waitFor();
       await button(manager,'Adopt approved budget amendment').click();
       await manager.getByText(/Approved budget terms were adopted/).waitFor();
       const after=(await request(`/amendments/Engagement/${engagement.id}`)).body;

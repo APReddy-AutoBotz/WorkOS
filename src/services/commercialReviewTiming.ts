@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {delegationBindingSchema,type DelegationBinding} from './canonicalDelegations';
 
 const timestamp = z.string().datetime({offset:true});
 export const commercialStageDeadline = z.object({
@@ -21,3 +22,18 @@ export const commercialStageNoticeHistory = z.array(z.object({
   status:z.enum(['Delivered','Expired','Recipient unavailable','Template unavailable','Pending']),
 }).strict()).max(20).optional();
 export type CommercialStageNoticeHistory = z.infer<typeof commercialStageNoticeHistory>;
+
+export const commercialReviewDelegationEvidence = z.array(delegationBindingSchema).min(1).max(10).optional();
+export const commercialReviewDelegationReference = z.string().uuid().optional();
+
+export function validCommercialReviewDelegationHistory(value:{
+  delegations?:DelegationBinding[];
+  history:{sequence:number;actorId:string;role:string;createdAt?:string;delegationBindingId?:string}[];
+}) {
+  const bindings=value.delegations??[];
+  if (new Set(bindings.map(row=>row.stage)).size!==bindings.length ||
+      new Set(bindings.map(row=>row.id)).size!==bindings.length) return false;
+  return value.history.every(row=>!row.delegationBindingId || (row.createdAt!==undefined && bindings.some(binding=>
+    binding.id===row.delegationBindingId && binding.stage+1===row.sequence &&
+    binding.delegateUserId===row.actorId && binding.role===row.role)));
+}

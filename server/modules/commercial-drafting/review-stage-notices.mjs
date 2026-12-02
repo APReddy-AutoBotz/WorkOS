@@ -6,6 +6,7 @@ import {
 } from '../../../shared/work-approval.mjs';
 import {fail} from './contracts.mjs';
 import {processRiskTransaction} from './fixed-fee-risk-worker.mjs';
+import {commercialReviewDelegationAvailable} from './review-delegation.mjs';
 
 const locale = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,4}$/;
 export const commercialReviewNoticeSettings = z.object({
@@ -95,6 +96,10 @@ const noticeIdentity = {
 
 export async function commercialReviewStageNoticeInboxRows(c,req,after,id) {
   if (!await timingReady(c)) return [];
+  const delegation=await commercialReviewDelegationAvailable(c)
+    ? `and (('escalation_target'=any(r.reasons) and ($1,$6)=(clock.escalation_id,clock.escalation_role))
+      or ('current_stage_approver'=any(r.reasons) and $6=clock.approver_role
+        and ($1=clock.approver_id or $1=commercial_review_stage_delegate(clock.draft_id,clock.stage,statement_timestamp()))))` : '';
   const {rows}=await c.query(`select r.id,e.id as "operationId",e.draft_id as "draftId",
     e.stage as "transitionSequence",e.kind as "noticeKind",clock.entity_type as "sourceType",clock.entity_id as "sourceId",
     r.locale,r.title,r.body,r.reasons,r.id as "deliveryId",a.created_at as "createdAt",rd.read_at as "readAt"
@@ -106,6 +111,7 @@ export async function commercialReviewStageNoticeInboxRows(c,req,after,id) {
     where r.user_id=$1 and (clock.organization_id,clock.legal_entity_id)=($2,$3) and $6=any(r.roles)
       and ($4::uuid is null or r.id>$4) and ($5::uuid is null or r.id=$5)
       and commercial_review_notice_reader($2,$3,clock.entity_type,clock.entity_id,$1,$6)
+      ${delegation}
     order by r.id limit 21`,[req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,
     after,id,req.user.activeRole]);
   return rows.map(({noticeKind,...row})=>{

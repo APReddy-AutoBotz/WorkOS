@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {fail} from './contracts.mjs';
 import {stagedCommercialReview} from './budget-approvals.mjs';
 import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
+import {commercialReviewCanDecide,commercialReviewStageDelegate} from './review-delegation.mjs';
 
 const manage='commercial.contracts.manage';
 const inbox=['commercial.contracts.view','notifications.view'];
@@ -74,14 +75,17 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   }
 
   async function view(c,r,row) {
-    const state=await history(c,row), current=row.stages[state.stage];
+    const state=await history(c,row);
     return {id:row.id,policyId:row.policy_id,status:state.status,stage:state.stage,terms:row.after_terms,reason:source.reason(row.command),
       ...source.reviewFields?.(r,row),
       owns:row.proposer_id===r.user.sub&&row.proposer_role===r.user.activeRole,
-      canDecide:current?.userId===r.user.sub&&current.role===r.user.activeRole,
+      canDecide:commercialReviewCanDecide(state,row.stages,actor(r)),
       ...(state.stageDeadline?{stageDeadline:state.stageDeadline}:{}),
       ...(state.noticeHistory?.length?{stageNoticeHistory:state.noticeHistory}:{}),
-      history:state.rows.map(({sequence,outcome,actor_id,active_role,reason})=>({sequence,outcome,actorId:actor_id,role:active_role,reason}))};
+      ...(state.delegations?.length?{delegations:state.delegations}:{}),
+      history:state.rows.map(({sequence,outcome,actor_id,active_role,reason,delegation_binding_id,created_at})=>(
+        {sequence,outcome,actorId:actor_id,role:active_role,reason,
+          ...(delegation_binding_id?{delegationBindingId:delegation_binding_id,createdAt:created_at}:{})}))};
   }
 
   async function checkCurrent(c,r,row) {
@@ -113,6 +117,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
         and po_release_review_owner_valid($1,$2,$4,$5,d.owner_employee_id)) or
       (p.stages @> $6::jsonb and budget_approval_actor_valid($1,$2,$4,$5,$7)
         and exists(select from budget_approval_transitions where draft_id=d.id and sequence=0)) or
+        commercial_review_delegated_pending_access(d.id,$4,$5) or
         ($9 and budget_approval_actor_valid($1,$2,$4,$5,$8) and exists(select from budget_approval_transitions
         where draft_id=d.id and sequence=jsonb_array_length(p.stages) and outcome='Approved')))
       and (not $12::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
@@ -204,7 +209,8 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
 
   router.post(`${path}/:draftId/decide`,handle(decisionInput,true,async(c,r,input)=>{
     const row=await review(c,r), state=await history(c,row), reviewer=row.stages[input.expectedStage];
-    if (reviewer?.userId!==r.user.sub || reviewer.role!==r.user.activeRole) denied();
+    if (reviewer?.role!==r.user.activeRole ||
+      (reviewer.userId!==r.user.sub && await commercialReviewStageDelegate(c,row.id,input.expectedStage)!==r.user.sub)) denied();
     await identity(c,r,reviewer,reviewerPermissions);
     const sequence=input.expectedStage+1, previous=state.rows.find(item=>item.request_id===input.requestId);
     if (previous) {assertReplay(previous,r,sequence,input.outcome,input.reason);return view(c,r,row);}
@@ -217,7 +223,9 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     const key=input.outcome==='Rejected'?'approval.rejected_or_correction_required':next?'approval.action_required':'approval.completed';
     await emit(c,r,row,key,sequence,next,eventOptions);
     const saved=await view(c,r,row);
-    await recordAudit(c,r,audit,`Decide ${label}`,row.id,{status:state.status,stage:state.stage},{status:saved.status,stage:saved.stage});
+    const {delegationBindingId}=saved.history.at(-1);
+    await recordAudit(c,r,audit,`Decide ${label}`,row.id,{status:state.status,stage:state.stage},
+      {status:saved.status,stage:saved.stage,...(delegationBindingId?{delegationBindingId}:{})});
     return saved;
   },decidePermission));
 

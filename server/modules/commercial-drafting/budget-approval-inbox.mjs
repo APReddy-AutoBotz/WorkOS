@@ -1,4 +1,5 @@
 import {commercialReviewStageNoticeInboxRows} from './review-stage-notices.mjs';
+import {commercialReviewDelegationAvailable} from './review-delegation.mjs';
 
 const messages = {
   'commercial.approval_required':['Budget approval required','Complete and submit the saved budget proposal.'],
@@ -36,6 +37,8 @@ const noticeStores={
 };
 
 async function readNotices(c,req,after,id,{kind,notices,reads,source,templates}) {
+  const delegation=await commercialReviewDelegationAvailable(c)
+    ? `and (n.event_key<>'approval.action_required' or commercial_review_action_visible(d.id,n.transition_sequence,$1,$6))` : '';
   const {rows}=await c.query(`select n.id,$7::text kind,n.event_id as "eventId",n.draft_id as "draftId",
     n.operation_id as "operationId",n.event_key as "eventKey",n.transition_sequence as "transitionSequence",
     n.template_version as "templateVersion",p.entity_type as "sourceType",p.entity_id as "sourceId",
@@ -45,7 +48,8 @@ async function readNotices(c,req,after,id,{kind,notices,reads,source,templates})
     join budget_approval_policies p on p.id=d.policy_id left join ${reads} rd on rd.recipient_id=n.id
     where ${source} and n.recipient_id=$1 and (p.organization_id,p.legal_entity_id)=($2,$3) and $6=any(n.roles)
     and n.channel_decision<>'SuppressedPreference' and ($4::uuid is null or n.id>$4) and ($5::uuid is null or n.id=$5)
-    and budget_approval_actor_valid($2,$3,$1,$6,array['commercial.contracts.view','notifications.view']) order by n.id limit 21`,
+    and budget_approval_actor_valid($2,$3,$1,$6,array['commercial.contracts.view','notifications.view'])
+    ${delegation} order by n.id limit 21`,
   [req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,after,id,req.user.activeRole,kind]);
   return rows.map(row=>{
     const [title,body]=templates[row.eventKey];

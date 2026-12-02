@@ -3,6 +3,7 @@ import {compareCapabilityIds} from './workforce-capabilities.mjs';
 
 export const DELEGATION_KINDS = Object.freeze(['Creation', 'Leave', 'Material', 'Work']);
 export const INVOICE_DELEGATION_KIND = 'Invoice';
+export const COMMERCIAL_REVIEW_DELEGATION_KIND = 'CommercialReview';
 export const COMMERCIAL_DELEGATION_KINDS = Object.freeze(['CommercialBilling', 'CommercialCost']);
 
 export function delegationInstant(value) {
@@ -15,6 +16,7 @@ export function delegationInstant(value) {
 export function validDelegationDefinition(definition) {
   const kind = definition?.sourceKinds?.[0];
   const exactIds = kind === INVOICE_DELEGATION_KIND ? 'invoiceBatchIds'
+    : kind === COMMERCIAL_REVIEW_DELEGATION_KIND ? 'commercialReviewPolicyIds'
     : COMMERCIAL_DELEGATION_KINDS.includes(kind) ? 'commercialCandidateIds' : null;
   if (exactIds) {
     if (!approvalKeys(definition, ['delegateUserId','role',exactIds,'sourceKinds','clockBasis','cohort','startsAt','endsAt'])) return false;
