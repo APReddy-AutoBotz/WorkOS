@@ -79,11 +79,15 @@ export async function verifyDelegatedCommercialReviewTiming(pool,{request,draftI
   const overdueKey='approval.overdue_or_escalated';
   const timedNotices=async identity=>(await inbox(identity)).filter(n=>n.reminder||n.eventKey===overdueKey);
   const [delegated,named]=await Promise.all([timedNotices(delegate),timedNotices(reviewer)]);
-  for (const receipts of [delegated,named]) {
+  for (const [actor,receipts] of [[delegate,delegated],[reviewer,named]]) {
     assert.equal(receipts.length,2);
     assert.equal(receipts.filter(n=>n.reminder).length,1);
     assert(receipts.every(n=>n.transitionSequence===action.transitionSequence));
-    assert(receipts.every(n=>n.reasons.length===1&&n.reasons[0]==='current_stage_approver'));
+    for (const receipt of receipts) {
+      const reasons=['current_stage_approver'];
+      if (actor.id===escalation?.id&&receipt.eventKey===overdueKey) reasons.push('escalation_target');
+      assert.deepEqual(receipt.reasons,reasons);
+    }
   }
   for (const receipt of delegated) {
     const original=named.find(n=>n.eventId===receipt.eventId);
@@ -93,7 +97,8 @@ export async function verifyDelegatedCommercialReviewTiming(pool,{request,draftI
   }
   const overdue=delegated.find(n=>n.eventKey===overdueKey);
   await assertApprovalStageIntent(pool,overdue,delegate.id,sourceKind);
-  if (escalation) {
+  await assertApprovalStageIntent(pool,named.find(n=>n.eventId===overdue.eventId),reviewer.id,sourceKind);
+  if (escalation&&![delegate.id,reviewer.id].includes(escalation.id)) {
     const target=await timedNotices(escalation);
     assert.equal(target.length,1);
     assert.equal(target[0].eventId,overdue.eventId);

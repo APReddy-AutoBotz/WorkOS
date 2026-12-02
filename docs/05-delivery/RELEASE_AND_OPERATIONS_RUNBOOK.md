@@ -1209,7 +1209,7 @@ To delegate a stage after applying migration 158, copy the current **Review poli
 
 For purchase-order release, contract-term publication and T&M valuation policy publication, compare the named reviewer and delegate's governed inbox receipts while the grant and source access are current. Each person has a separate receipt under the same reminder and the same overdue operation. Check one accepted in-app attempt per operation and the required overdue Email intent when Email is configured. If the stage has an escalation account, match its overdue receipt and escalation reason to the original overdue event.
 
-Run `node tests/budget-approval-postgres-smoke.mjs --delegated-timing` against disposable PostgreSQL to check an actual reminder window and deadline. Confirm an independent receipt for each eligible stage reviewer.
+Run `node tests/budget-approval-postgres-smoke.mjs` against disposable PostgreSQL to verify engagement-budget timing, required overdue Email intents and retained delegated decisions after revocation. Check the named approver's single overdue receipt for both the approval and escalation reasons when those roles overlap. Add `--delegated-timing` to exercise the project budget's actual reminder window and deadline and confirm the two reviewer receipts.
 
 When rehearsing the integrated delegation candidate, record the migration 158 and delegated approval evidence against its exact tested image. Include `npm run test:session-logout-browser` for the mandatory temporary-password change and sign-out used by a newly provisioned reviewer. The verified integration draft provides that workflow and the inherited password form. [Integration draft](https://github.com/APReddy-AutoBotz/WorkOS/pull/510)
 
