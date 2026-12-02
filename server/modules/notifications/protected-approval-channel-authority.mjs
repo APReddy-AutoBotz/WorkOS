@@ -195,10 +195,14 @@ async function currentRouting(client, intent, providers, ledger) {
 
   if (intent.channel_decision === 'Enabled') {
     const {rows:[preference]} = await client.query(`
-      select email, teams from notification_preferences
+      select p.email, p.teams, to_jsonb(p)->>'email_frequency' as email_frequency,
+        to_jsonb(p)->>'teams_frequency' as teams_frequency from notification_preferences p
       where employee_id = $1 and event_type = $2 for share
     `, [intent.employee_id, intent.event_key ?? protectedApprovalCorrectionKey]);
-    if (!preference?.[intent.channel.toLowerCase()]) return {code:'PREFERENCE_WITHDRAWN'};
+    const channel = intent.channel.toLowerCase();
+    if (!preference?.[channel] || (preference[channel + '_frequency'] === 'Daily') !== Boolean(intent.digest_due_at)) {
+      return {code:'PREFERENCE_WITHDRAWN'};
+    }
   }
 
   if (intent.channel === 'Email') {

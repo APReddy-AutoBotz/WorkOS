@@ -64,6 +64,7 @@ export const approvalCompletionChannelLedger = Object.freeze({
   attempts:'approval_completion_channel_attempts',
   sources:'approval_completion_channel_sources',
   enqueueFailures:'approval_completion_channel_enqueue_failures',
+  digestSource:'ApprovalCompletion',
   eventKeys:Object.freeze([approvalCompletionKey]),
 });
 
@@ -73,6 +74,7 @@ export const invoiceSuccessChannelLedger = Object.freeze({
   attempts:'invoice_success_channel_attempts',
   sources:'invoice_success_channel_sources',
   enqueueFailures:'invoice_success_channel_enqueue_failures',
+  digestSource:'InvoiceSuccess',
   eventKeys:Object.freeze([invoiceExportSuccessKey]),
 });
 

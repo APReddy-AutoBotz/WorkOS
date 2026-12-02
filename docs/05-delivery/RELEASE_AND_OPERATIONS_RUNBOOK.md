@@ -296,6 +296,16 @@ Inspect sanitized attempts and the scoped enqueue-failure count in the event sel
 
 Disable the channel policies to stop new sends and retain the original invoice, notification and delivery evidence. Use an application rollback image compatible with the applied migration ledger.
 
+### Informational notification digests
+
+Apply migration 171 before starting the application. A recipient can enable Email or Teams and select **Daily digest (UTC)** for approval completion or invoice success in Notification Center. The choice applies prospectively to each channel. In-app delivery remains independent. The scope's Optional channel policy and verified destination are required.
+
+At 00:00 UTC the previous day's items become eligible for delivery. Items recovered after their original window join the next eligible UTC window using the preference effective at their original event. Each message holds up to 12 items from one recipient, legal entity, channel and locale. It contains approved notification titles and the signed-in Notification Center link. The worker validates each item again before sending. A changed channel choice, policy, destination or recipient authority can remove an item from a scheduled digest.
+
+Use the selected event's attempt history to find the digest attempt and the status of its individual items. Confirmed refusals retry with backoff. Reconcile ambiguous acceptance by the retained attempt ID. The worker keeps the included-item count and payload checksum, and records only sanitized status and reason codes in diagnostics.
+
+For rollback, publish Disabled external policies for the affected event and channel, then use an application image compatible with the migration ledger. Retain the preference versions, source receipts, digests and attempts. Older immediate workers cannot claim the scheduled items.
+
 ### Provider degradation alerts
 
 Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.

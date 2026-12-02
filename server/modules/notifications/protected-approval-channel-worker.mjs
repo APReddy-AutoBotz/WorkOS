@@ -2,6 +2,7 @@ import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
 import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, invoiceSuccessChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
+import {assembleInformationalDigest, informationalDigestLedger, informationalDigestMessage} from './informational-digest-queue.mjs';
 
 const leaseSeconds = 120;
 const maxAttempts = 8;
@@ -83,11 +84,12 @@ async function recoverExpiredAttempt(pool, ledger) {
 async function dispatch(pool, receipt, {providers, authorize}, ledger) {
   return transact(pool, async client => {
     const {rows:[attempt]} = await client.query(`
-      select d.*, a.id as attempt_id, a.provider, p.subject, p.body
+      select d.*, a.id as attempt_id, a.provider
+        ${ledger.policies ? ', p.subject, p.body' : ''}
         ${ledger.eventKeys ? ', p.event_key' : ''}
       from ${ledger.deliveries} d
       join ${ledger.attempts} a on (a.delivery_id, a.attempt) = (d.id, d.attempt_count)
-      join ${ledger.policies} p on p.id = d.policy_id
+      ${ledger.policies ? `join ${ledger.policies} p on p.id = d.policy_id` : ''}
       where d.id = $1 and a.id = $2 and d.status = 'Sending' and a.outcome is null
       for update of d, a
     `, [receipt.deliveryId, receipt.attemptId]);
@@ -101,7 +103,8 @@ async function dispatch(pool, receipt, {providers, authorize}, ledger) {
       await settle(client, attempt, ledger, {outcome:'Suppressed', code:identity.code});
       return;
     }
-    const message = {subject:attempt.subject, body:attempt.body, requestId:attempt.attempt_id};
+    const message = {subject:identity.subject ?? attempt.subject, body:identity.body ?? attempt.body,
+      requestId:attempt.attempt_id};
     let outcome;
     try {
       const sent = attempt.channel === 'Email'
@@ -128,7 +131,10 @@ async function processChannels(pool, options, ledger, limit) {
     return;
   for (let count = 0; count < limit; count++) {
     if (await recoverExpiredAttempt(pool, ledger)) continue;
-    const receipt = await claim(pool, options.providers, ledger);
+    let receipt = await claim(pool, options.providers, ledger);
+    if (!receipt && options.assemble && await transact(pool, options.assemble)) {
+      receipt = await claim(pool, options.providers, ledger);
+    }
     if (!receipt) break;
     await dispatch(pool, receipt, options, ledger);
   }
@@ -138,37 +144,38 @@ export function processProtectedApprovalChannels(pool, options, limit = 10) {
   return processChannels(pool, options, protectedApprovalChannelLedger, limit);
 }
 
-function startChannelWorker(pool, server, providers, approvalOptions, ...definitions) {
-  const tasks = definitions.map(([ledger, name]) => ({ledger, name,
-    authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger)}));
-  const stop = startPeriodicWorker(async () => {
+function startChannelWorker(pool, providers, approvalOptions, ...definitions) {
+  const tasks = definitions.map(([ledger, name, options]) => ({ledger, name, options:options ?? {
+    providers, authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger),
+  }}));
+  return startPeriodicWorker(async () => {
     if (!pool) return;
-    await Promise.all(tasks.map(async ({ledger, name, authorize}) => {
+    await Promise.all(tasks.map(async ({ledger, name, options}) => {
       try {
-        await processChannels(pool, {providers, authorize}, ledger, 10);
+        await processChannels(pool, options, ledger, 10);
       } catch (error) {
         const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
         console.error(`${name} channel processing unavailable.`, code);
       }
     }));
   });
+}
+
+export function startNotificationChannelWorkers(pool, server, providers, approvalOptions) {
+  const digestOptions = {providers, authorize:informationalDigestMessage(providers, approvalOptions),
+    assemble:assembleInformationalDigest};
+  const workers = [
+    startChannelWorker(pool, providers, approvalOptions, [protectedApprovalChannelLedger, 'Protected approval']),
+    startChannelWorker(pool, providers, approvalOptions, [workPeriodChannelLedger, 'Work-period']),
+    startChannelWorker(pool, providers, approvalOptions,
+      [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
+      [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
+      [approvalCompletionChannelLedger, 'Approval completion'], [invoiceSuccessChannelLedger, 'Invoice completion'],
+      [informationalDigestLedger, 'Informational digest', digestOptions]),
+  ];
+  const stop = () => Promise.all(workers.map(stopWorker => stopWorker()));
   server.once('close', stop);
   return stop;
-}
-
-export function startProtectedApprovalChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, [protectedApprovalChannelLedger, 'Protected approval']);
-}
-
-export function startWorkPeriodChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, [workPeriodChannelLedger, 'Work-period']);
-}
-
-export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions,
-    [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
-    [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
-    [approvalCompletionChannelLedger, 'Approval completion'], [invoiceSuccessChannelLedger, 'Invoice completion']);
 }
 
 export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {

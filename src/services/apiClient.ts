@@ -683,6 +683,8 @@ export const normalizeNotificationPreference = (r: Record<string, unknown>): Not
   inApp: r.in_app === undefined ? Boolean(r.inApp ?? true) : Boolean(r.in_app),
   email: r.email === undefined ? false : Boolean(r.email),
   teams: r.teams === undefined ? false : Boolean(r.teams),
+  emailFrequency: (r.email_frequency ?? r.emailFrequency) === 'Daily' ? 'Daily' : 'Immediate',
+  teamsFrequency: (r.teams_frequency ?? r.teamsFrequency) === 'Daily' ? 'Daily' : 'Immediate',
   updatedAt: r.updated_at ? String(r.updated_at) : r.updatedAt ? String(r.updatedAt) : undefined,
 });
 

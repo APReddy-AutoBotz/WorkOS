@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
+import {runMigrations} from '../server/migrate.mjs';
 import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
 import {processInvoiceOperationalAlerts} from '../server/modules/invoice-export/operational-alert-worker.mjs';
 import {assertInvoiceSuccessDispatch,assertInvoiceSuccessProjection,configureInvoiceSuccessChannels,
   linkInvoiceSuccessRecipient,invoiceSuccessProjection} from './support/invoice-success-channel-test.mjs';
+import {assertInformationalDigestDispatch, configureInformationalDigests} from './support/informational-digest-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
   migrateCommercialDatabase,
+  withCommercialMigrationsThrough,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
 import {
@@ -26,8 +29,10 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 const permanentRejection = process.argv.includes('--provider-rejected');
-const providerJourney = permanentRejection || process.argv.includes('--provider');
+const digestJourney = process.argv.includes('--digest');
+const providerJourney = permanentRejection || digestJourney || process.argv.includes('--provider');
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -37,7 +42,11 @@ const base = '/api/v1/governed-tm-valuations',
     return v.body;
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
-  await migrateCommercialDatabase(pool);
+  if (digestJourney) {
+    await withCommercialMigrationsThrough(170,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  } else {
+    await migrateCommercialDatabase(pool);
+  }
   assert.equal(
     (
       await pool.query(
@@ -56,8 +65,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   );
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  if (digestJourney) {
+    const {rows:[preference]} = await pool.query(`insert into notification_preferences
+      (employee_id,event_type,in_app,email,teams) values($1,'approval.completed',false,true,false) returning *`,
+    [ids.reader.employeeRecordId]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
+      expectedMigrationsFrom('171_wos07_informational_digests'));
+    assert.equal((await pool.query('select 1 from informational_preference_versions')).rowCount,0);
+    const {rows:[upgraded]} = await pool.query('select * from notification_preferences where id=$1',[preference.id]);
+    assert.deepEqual(upgraded,{...preference,email_frequency:'Immediate',teams_frequency:'Immediate'});
+  }
   let providerSuccess;
-  if (providerJourney && !permanentRejection) await linkInvoiceSuccessRecipient(pool,ids.manager);
+  if (digestJourney) {
+    const employee = await linkInvoiceSuccessRecipient(pool,ids.requester);
+    Object.assign(ids.requester,{employeeId:employee,employeeRecordId:employee});
+  } else if (providerJourney && !permanentRejection) await linkInvoiceSuccessRecipient(pool,ids.manager);
   await grantAmendmentPermissions(pool);
   for (const k of [
     'commercial.rate_candidates.view',
@@ -917,6 +939,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).rows[0].n,
           1,
         );
+        if (digestJourney) await configureInformationalDigests(pool,request,ids);
         const final = ok(await decision(ids.second, 1), 201);
         assert.equal(final.approval.state.status, 'Approved');
         assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Approved');
@@ -942,7 +965,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           noticeDefinition = {
             entityType: 'InvoiceExport',
             engagementId: roots.engagement.id,
-            financeOwner: { userId: providerJourney && !permanentRejection ? ids.second.id : ids.manager.id, role: 'Admin' },
+            financeOwner: {userId:digestJourney ? ids.requester.id :
+              providerJourney && !permanentRejection ? ids.second.id : ids.manager.id, role:'Admin'},
             integrationAdmin: { userId: ids.second.id, role: 'Admin' },
             alertRouteId: routeConfig.id,
             locale: 'en-US',
@@ -1022,7 +1046,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           expectedTotal: sourceCsv.control.total,
           reason: 'Synthetic invoice export',
         };
-        await configureInvoiceSuccessChannels(pool,request,ids.manager,{
+        if (!digestJourney) await configureInvoiceSuccessChannels(pool,request,ids.manager,{
           optIn:providerJourney && !permanentRejection, denied:ids.reader,
         });
         if (providerJourney) {
@@ -1123,7 +1147,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(pendingCancellation.status,409);
           assert.equal(pendingCancellation.body.error.code,'INVOICE_PROVIDER_PENDING');
           const accepted = ok(await deliver(),201);
-          const projected = await assertInvoiceSuccessProjection(pool,accepted.artifact.id,'FinanceAcceptance',ids.manager.id,true,ids.second.id);
+          const projected = digestJourney ? await invoiceSuccessProjection(pool,accepted.artifact.id)
+            : await assertInvoiceSuccessProjection(pool,accepted.artifact.id,'FinanceAcceptance',ids.manager.id,true,ids.second.id);
           assert.equal(ok(await deliver()).artifact.id,accepted.artifact.id);
           assert.deepEqual((await invoiceSuccessProjection(pool,accepted.artifact.id)).map(row=>row.id),projected.map(row=>row.id));
           assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Exported');
@@ -1132,9 +1157,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await pool.query('select id from invoice_export_notice_events where artifact_id=$1',
             [accepted.artifact.id])).rowCount,1);
           const visible = ok(await request(work + '/inbox',{identity:ids.manager})).notifications;
-          assert(!visible.some(item=>item.eventId===projected[0].event_id));
-          const financeInbox = ok(await request(work + '/inbox',{identity:ids.second})).notifications;
-          assert(financeInbox.some(item=>item.eventId===projected[0].event_id));
+          assert.equal(visible.some(item=>item.eventId===projected[0].event_id),digestJourney);
+          const financeInbox = ok(await request(work + '/inbox',{identity:digestJourney ? ids.requester : ids.second})).notifications;
+          assert.equal(financeInbox.some(item=>item.eventId===projected[0].event_id),!digestJourney);
           providerSuccess = accepted.artifact.id;
           console.log('Provider receipt loss, protected retry, CSV/cancellation exclusion and final replay passed.');
           return;
@@ -1328,7 +1353,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       }
     },
   );
-  if (providerSuccess) {
+  if (providerSuccess && digestJourney) {
+    await assertInformationalDigestDispatch(pool,databaseUrl,ids,providerSuccess);
+  } else if (providerSuccess) {
     await assertInvoiceSuccessDispatch(pool,databaseUrl,ids,providerSuccess);
     console.log('Accepted finance result delivered opt-in Email and Teams once with in-app disabled.');
   }

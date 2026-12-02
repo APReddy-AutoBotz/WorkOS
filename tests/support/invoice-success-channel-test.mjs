@@ -19,6 +19,7 @@ export async function linkInvoiceSuccessRecipient(pool, actor) {
   await pool.query('update users set employee_record_id=$1,employee_id=$1 where id=$2',[employeeId,actor.id]);
   await pool.query(`insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id)
     values($1,$2,'tenant-fixture')`,[employeeId,randomUUID()]);
+  return employeeId;
 }
 
 export async function configureInvoiceSuccessChannels(pool, request, manager, {optIn=false, denied=null}={}) {
