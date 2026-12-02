@@ -46,6 +46,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await tm.getByLabel('Valuation stage 1 reviewer account ID').fill(identities.denied.id);
       await tm.getByLabel('Valuation stage 1 reviewer role').fill(identities.denied.role);
       await tm.getByLabel('Valuation review configuration reason').fill('Synthetic valuation policy controls');
+      await tm.getByLabel('Time allowed per stage (minutes, optional)').fill('30');
       await button(tm,'Save valuation review configuration').click();
       await tm.getByText('Staged review is required before publishing valuation policies.',{exact:true}).waitFor();
       await button(tm,'Load T&M policy and approved work').click();
@@ -85,6 +86,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
 
       await button(tm,'Submit valuation policy proposal').click();
       await tm.getByText('Pending · Stage 1',{exact:true}).waitFor();
+      await tm.getByText(/^Stage 1 due /).waitFor();
       const reviewer=await signIn('denied');
       const selected=reviewer.getByRole('region',{name:'Selected valuation policy proposal'});
       await reviewer.getByLabel('Valuation policy proposal',{exact:true}).selectOption(proposal);

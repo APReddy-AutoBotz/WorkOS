@@ -43,6 +43,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await manager.getByLabel('Contract stage 1 reviewer account ID').fill(identities.denied.id);
       await manager.getByLabel('Contract stage 1 reviewer role').fill(identities.denied.role);
       await manager.getByLabel('Contract review policy reason').fill('Synthetic contract publication policy');
+      await manager.getByLabel('Time allowed per stage (minutes, optional)').fill('30');
       await button(manager,'Save contract review policy').click();
       await manager.getByText('Staged review is required before publishing revisions.',{exact:true}).waitFor();
       await button(manager,'Append effective revision').click();
@@ -62,6 +63,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await card.getByText(/In-app Required.*Read /).waitFor();
       await button(manager,'Submit contract term proposal').click();
       await manager.getByText('Pending · Stage 1',{exact:true}).waitFor();
+      await manager.getByText(/^Stage 1 due /).waitFor();
 
       const reviewer=await pageFor('denied');
       await reviewer.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);

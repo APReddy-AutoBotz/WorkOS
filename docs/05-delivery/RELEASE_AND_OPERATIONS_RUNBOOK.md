@@ -1088,6 +1088,10 @@ For rollback, retain migration `150_wos07_commercial_approval_prompts.sql` and a
 
 ### Engagement and project budget amendment review
 
+To set a deadline on a new budget, purchase-order release, contract-term or T&M valuation review policy, enter **Time allowed per stage** when saving the version. Leave the field blank for an untimed version. Open a submitted review for its server-calculated deadline and observation time. Use the workspace's overdue load action to inspect overdue stages for that source before paging. A changed policy can supersede an open review under the existing review rules.
+
+Migration 156 adds an optional duration to each immutable commercial review policy version. Historic policies remain untimed. Keep the migration, policy versions and review histories during rollback. A newly configured untimed policy ends stage timing for future reviews. Automated reminders and escalation for these four workflows are pending separate acceptance.
+
 In the commercial amendment workspace, select an engagement or project and load **Budget amendment approvals**. Grant `commercial.budget_approvals.configure` to the scoped policy operator and `commercial.budget_approvals.decide` to the named reviewers, along with the corresponding commercial, approval and notification access. Migration 151 adds the permission definitions and starts with no configured policy. An effective policy covers budget, budget hours, expense budget and labor-cost budget changes supported by the selected source.
 
 Migration 155 lets an operator enter a **Minimum resulting total budget for review** in the source currency. For a total-budget-only change, the preview routes the amendment to staged review at or above that amount. Below the threshold, enter the direct approval reference and confirm a fresh preview. Changes to hours, expenses or labor cost still use staged review. Leave the threshold blank to review every budget change under the policy.

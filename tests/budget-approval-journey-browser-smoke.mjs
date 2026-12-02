@@ -56,6 +56,7 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
         await manager.getByLabel('Reviewer account 1').fill(identities.denied.id);
         await manager.getByLabel('Reviewer active role 1').fill(identities.denied.role);
         await manager.getByLabel('Policy reason').fill('Synthetic approver assignment');
+        await manager.getByLabel('Time allowed per stage (minutes, optional)').fill('30');
         if(amount) await manager.getByLabel('Minimum resulting total budget for review (GBP)',{exact:true}).fill(amount);
         await button(manager,'Save budget policy').click();
         await manager.getByText('Budget approval policy recorded.',{exact:true}).waitFor();
@@ -81,8 +82,19 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
       await button(manager,'Submit budget proposal').click();
       await manager.getByText('Budget proposal submitted.',{exact:true}).waitFor();
       const reviewer=await pageFor(identities.denied,reviewerPermissions);
+      const reviewOption=reviewer.getByLabel('Review a saved budget proposal').locator(`option[value="${reviewId}"]`);
+      await reviewOption.waitFor({state:'attached'});
+      const overdueResponse=reviewer.waitForResponse(response=>response.url().endsWith('/budget-approvals?overdueOnly=true')
+        && response.request().method()==='GET');
+      await button(reviewer,'Load overdue budget approvals').click();
+      const overdue=await overdueResponse;
+      assert.equal(overdue.status(),200);
+      assert.deepEqual((await overdue.json()).drafts,[]);
+      await reviewOption.waitFor({state:'detached'});
+      await button(reviewer,'Reload budget approvals').click();
       await reviewer.getByLabel('Review a saved budget proposal').selectOption(reviewId);
       await reviewer.getByRole('cell',{name:'9200.0417',exact:true}).waitFor();
+      await reviewer.getByText(/^Stage 1 due /).waitFor();
       await reviewer.getByLabel('Budget decision reason').fill('Synthetic reviewed budget terms');
       await button(reviewer,'Approve budget stage').click();
       await reviewer.getByText('Decision recorded.',{exact:true}).waitFor();

@@ -43,6 +43,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await manager.getByLabel('Stage 1 reviewer account ID').fill(identities.denied.id);
       await manager.getByLabel('Stage 1 reviewer role').fill(identities.denied.role);
       await manager.getByLabel('Review policy reason').fill('Synthetic staged release policy');
+      await manager.getByLabel('Time allowed per stage (minutes, optional)').fill('30');
       await button(manager,'Save review policy').click();
       await manager.getByText('Staged release review is required.',{exact:true}).waitFor();
       await manager.getByLabel('Release proposal reason').fill('Synthetic browser order terms');
@@ -57,6 +58,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await card.getByText(/In-app Required.*Read /).waitFor();
       await button(manager,'Submit release proposal').click();
       await manager.getByText('Pending · Stage 1',{exact:true}).waitFor();
+      await manager.getByText(/^Stage 1 due /).waitFor();
 
       const reviewer=await pageFor('denied');
       await reviewer.getByLabel('Release proposal',{exact:true}).selectOption(reviewId);
