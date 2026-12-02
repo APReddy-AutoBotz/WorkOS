@@ -1087,6 +1087,8 @@ For governed timesheets, set the optional time allowed per stage in the approval
 
 For material assignment, assignment creation and leave reminders, open **My governed work notifications** under the assigned account and legal entity. Acknowledging the reminder records the read on that receipt. Inspect the original action separately. For an isolated rollout check with Chromium available, run `npm run test:assignment-leave-deadlines -- --browser` against disposable PostgreSQL.
 
+The same check follows an eligible delegate through both assignment deadlines. Match each reminder to the original action and compare the overdue event shown to the named approver and the delegate. When the delegate is also the escalation account, confirm one overdue receipt retains both reasons and one required Email attempt preserves the event identity. The test uses the mock adapter. Record live provider evidence in the buyer pilot.
+
 ### Scoped bulk timesheet approval
 
 Timesheet bulk approval uses the same scoped decision API as individual review. Admins, Country Directors, Project Managers and Team Leads with approval permission can preview submitted rows. If a reporting relationship changes before confirmation, inspect the per-item outcomes. A denied row that has left the reviewer’s scope appears without its worker name. Reload current records before retrying an unacknowledged decision.

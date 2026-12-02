@@ -13,6 +13,7 @@ import {createApprovalAssignment,assignmentApprovalDefinition,adoptAssignmentApp
 import {adoptLeavePolicy,leaveDefinition} from './support/leave-approval-test.mjs';
 import {validStageDeadline} from '../shared/approval-stage-deadline.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {verifyEligibleAssignmentDelegateTiming} from './support/assignment-delegated-timing.mjs';
 
 async function verifyReminderInbox({apiUrl,identity,token,notices}) {
   const {chromium}=await import('playwright');
@@ -49,7 +50,7 @@ async function verifyReminderInbox({apiUrl,identity,token,notices}) {
   }
 }
 
-await withCommercialDatabase(async ({pool,databaseUrl})=>{
+await Promise.all([verifyEligibleAssignmentDelegateTiming(),withCommercialDatabase(async ({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(136,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const fx=await seedDelegationFixture(pool);
   const ids=fx.identities;
@@ -256,7 +257,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     }
     assert.ok((await visible(ids.delegate)).every(n=>n.readAt===null));
   });
-});
+})]);
 console.log('Pinned assignment change, creation and leave stage clocks, real UTC expiry, next-stage reset, terminal suppression and migration replay passed.');
 await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(136,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
