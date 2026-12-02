@@ -10,7 +10,7 @@ import {assertCommercialPromptCurrent,assertCommercialPromptIntent,seedCommercia
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
   seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
-import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {grantAmendmentPermissions,createAmendmentHierarchy,seedApplicableAmendmentVersion,amendmentWorkspace,
   amendmentApply,amendmentInput,amendmentPreview,addUtcDays} from './support/commercial-amendments-test.mjs';
 
@@ -164,7 +164,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert((await notify(owner)).filter(n=>n.draftId===draft.id&&n.operationId===correction.operationId).every(n=>n.eventKey===correction.eventKey));
     expect(await post(`${action}/adopt`,{}),409);
 
-    async function submitAndAdopt(path,proposal,stages,{grant=grantReceipt,timing=false}={}) {
+    async function submitAndAdopt(path,proposal,stages,{grant=grantReceipt,timing=false,engagementTiming=false}={}) {
       const saved=expect(await post(`${path}/budget-drafts`,proposal),201);
       const base=`${path}/budget-drafts/${saved.id}`;
       const submittedReview=expect(await post(`${base}/submit`,{requestId:randomUUID()}),201);
@@ -177,6 +177,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         const notice=delegateInbox.notifications.find(row=>row.draftId===saved.id&&row.eventKey==='approval.action_required');
         assert.deepEqual(notice.reasons,['current_stage_approver']);
         expect(await post(`${inboxPath}/${notice.id}/read`,{expectedOwnerKey:delegateInbox.ownerKey},delegate),200);
+      }
+      if (engagementTiming) {
+        await verifyDelegatedCommercialReviewTiming(pool,{request,draftId:saved.id,reviewer:first,delegate,
+          sourceKind:'Budget',escalation:first});
       }
       if (timing) {
         const due=Date.parse(submittedReview.stageDeadline.dueAt);
@@ -212,13 +216,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(row.budget,proposal.amendment.budget);
       return saved.id;
     }
-    const delegated=await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[delegate,second]);
+    const delegated=await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[delegate,second],{engagementTiming:true});
     expect(await grantReceipt.revoke(),201);
     assert(!(await notify(delegate)).some(notice=>notice.draftId===delegated));
     const retained=(await scoped(engagementPath,applicant)).drafts.find(row=>row.id===delegated);
     assert.equal(retained.delegations[0].eligible,false);
     assert(retained.delegations[0].revokedAt);
     assert.equal(retained.history[1].delegationBindingId,retained.delegations[0].id);
+    assert.equal(retained.history[1].actorId,delegate.id);
+    console.log('Engagement budget timing retained distinct eligible-delegate receipts, both named escalation reasons and the actual decision actor after revocation.');
     const projectId=roots.project.id, projectPath=route('Project',projectId);
     const project=await amendmentWorkspace(request,'Project',projectId);
     const projectPolicy=expect(await post(`${projectPath}/budget-policy`,{...config([first]),
