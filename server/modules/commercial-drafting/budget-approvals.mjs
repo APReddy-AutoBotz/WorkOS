@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
-import {approvalState} from '../../../shared/work-approval.mjs';
+import {approvalState,budgetApprovalEventIdentity} from '../../../shared/work-approval.mjs';
 import {fail} from './contracts.mjs';
 import {amendmentCommandSchema} from './amendment-contracts.mjs';
 import {appendAmendment,getAmendmentWorkspace,validateAmendment} from './amendment-service.mjs';
@@ -81,7 +81,7 @@ function participants(row) {
   return {author:{userId:row.proposer_id,role:row.proposer_role},owner:{userId:row.owner_id,role:row.owner_role}};
 }
 
-async function emit(c,r,row,key,stage) {
+async function emit(c,r,row,key,sequence,stage) {
   const {author,owner}=participants(row);
   const deliveries=key==='approval.action_required' ? [[stage,'current_stage_approver']] :
     [[author,'requester'],...(key==='approval.completed'?[]:[[owner,'commercial_change_owner']])];
@@ -93,13 +93,14 @@ async function emit(c,r,row,key,stage) {
     previous.reasons.push(why);
     recipients.set(person.userId,previous);
   }
-  const eventId=randomUUID();
+  const eventId=budgetApprovalEventIdentity(row.id,sequence,key,r.operationId);
   for (const [recipient,details] of recipients) {
     const pref=key==='approval.completed' ? await one(c,`select p.in_app from notification_preferences p
       join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2`,[recipient,key]) : null;
     const decision=key!=='approval.completed'?'Required':pref?.in_app===false?'SuppressedPreference':'Enabled';
-    await c.query(`insert into budget_approval_notices(draft_id,event_id,operation_id,event_key,recipient_id,roles,reasons,channel_decision)
-      values($1,$2,$3,$4,$5,$6,$7,$8)`,[row.id,eventId,r.operationId,key,recipient,[...details.roles],details.reasons.sort(),decision]);
+    await c.query(`insert into budget_approval_notices(draft_id,event_id,operation_id,event_key,transition_sequence,
+      recipient_id,roles,reasons,channel_decision,template_version)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,1)`,[row.id,eventId,r.operationId,key,sequence,recipient,[...details.roles],details.reasons.sort(),decision]);
   }
 }
 
@@ -231,7 +232,7 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,[input.draftId,active.id,r.user.sub,r.user.activeRole,
        owner.userId,employeeId,command,preview.before,preview.after,witness]);
     const row={...saved,owner_role:active.owner_role,stages:active.stages};
-    await emit(c,r,row,'commercial.approval_required');
+    await emit(c,r,row,'commercial.approval_required',null);
     await writeAudit(c,r,audit,'Save Budget Approval Draft',row.id,null,{status:'Draft'});
     return view(row,await history(c,row),currentActor(r));
   },manage));
@@ -251,7 +252,7 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const {owner}=participants(row);
     for (const stage of row.stages) await ensureReviewer(c,r,stage,{...owner,employeeId:row.owner_employee_id},author);
     await transition(c,r,row,0,'Submitted',input.requestId,'Submit budget proposal');
-    await emit(c,r,row,'approval.action_required',row.stages[0]);
+    await emit(c,r,row,'approval.action_required',0,row.stages[0]);
     await writeAudit(c,r,audit,'Submit Budget Approval',row.id,{status:'Draft'},{status:'Pending',stage:0});
     return view(row,await history(c,row),currentActor(r));
   },manage));
@@ -272,7 +273,7 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const next=row.stages[input.expectedStage+1];
     if (input.outcome==='Approved'&&next) await ensureReviewer(c,r,next,{...owner,employeeId:row.owner_employee_id},proposer);
     await transition(c,r,row,input.expectedStage+1,input.outcome,input.requestId,input.reason);
-    await emit(c,r,row,input.outcome==='Rejected'?'approval.rejected_or_correction_required':next?'approval.action_required':'approval.completed',next);
+    await emit(c,r,row,input.outcome==='Rejected'?'approval.rejected_or_correction_required':next?'approval.action_required':'approval.completed',input.expectedStage+1,next);
     const result=await history(c,row);
     await writeAudit(c,r,audit,input.outcome==='Approved'?'Approve Budget Stage':'Reject Budget Proposal',row.id,
       {status:state.status,stage:state.stage},{status:result.status,stage:result.stage});

@@ -62,6 +62,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const proposerNotice=(await notify(applicant)).find(n=>n.draftId===draft.id);
     const ownerNotice=(await notify(owner)).find(n=>n.draftId===draft.id);
     assert.equal(proposerNotice.eventKey,'commercial.approval_required');
+    assert.equal(proposerNotice.eventId,`budget-approval/${draft.id}/draft/commercial.approval_required/${encodeURIComponent(proposerNotice.operationId)}`);
+    assert.equal(proposerNotice.transitionSequence,null);
+    assert.equal(proposerNotice.templateVersion,1);
     assert.equal(ownerNotice.eventId,proposerNotice.eventId);
     assert.deepEqual(ownerNotice.reasons,['commercial_change_owner']);
     assert(!JSON.stringify(ownerNotice).includes('9000.0123'));
@@ -79,7 +82,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(expect(await post(`${action}/submit`,submit),201).stage,0);
     assert.equal(expect(await post(`${action}/submit`,submit),201).stage,0);
     expect(await post(`${engagementPath}/budget-drafts`,{...command,draftId:randomUUID()}),409);
-    assert.equal((await notify(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
+    const firstStageNotices=(await notify(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required');
+    assert.equal(firstStageNotices.length,1);
+    const [stageNotice]=firstStageNotices;
+    assert.equal(stageNotice.eventId,`budget-approval/${draft.id}/0/approval.action_required/${encodeURIComponent(stageNotice.operationId)}`);
+    assert.equal(stageNotice.transitionSequence,0);
     assert(!(await notify(second)).some(n=>n.draftId===draft.id));
     const approve={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic first stage decision'};
     expect(await post(`${action}/decide`,approve,applicant),403);
@@ -103,6 +110,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(expect(await post(`${action}/decide`,reject,second),201).status,'Rejected');
     const correction=(await notify(owner)).find(n=>n.draftId===draft.id&&n.eventKey==='approval.rejected_or_correction_required');
     assert(correction);
+    assert.equal(correction.eventId,`budget-approval/${draft.id}/2/approval.rejected_or_correction_required/${encodeURIComponent(correction.operationId)}`);
+    assert.equal(correction.transitionSequence,2);
+    assert.equal(correction.templateVersion,1);
     assert((await notify(owner)).filter(n=>n.draftId===draft.id&&n.operationId===correction.operationId).every(n=>n.eventKey===correction.eventKey));
     expect(await post(`${action}/adopt`,{}),409);
 

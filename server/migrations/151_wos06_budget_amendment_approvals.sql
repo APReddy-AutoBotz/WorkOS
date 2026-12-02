@@ -31,12 +31,15 @@ create table budget_approval_transitions (
 
 create table budget_approval_notices (
   id uuid primary key default gen_random_uuid(), draft_id uuid not null references budget_approval_drafts(id),
-  event_id uuid not null, operation_id text not null,
+  event_id text not null, operation_id text not null, transition_sequence integer,
   event_key text not null check (event_key in ('commercial.approval_required','approval.action_required',
     'approval.rejected_or_correction_required','approval.completed')),
   recipient_id uuid not null references users(id), roles text[] not null, reasons text[] not null,
+  template_version integer not null check (template_version > 0),
   channel_decision text not null check (channel_decision in ('Required','Enabled','SuppressedPreference')),
-  created_at timestamptz not null default clock_timestamp(), unique (draft_id,operation_id,recipient_id)
+  created_at timestamptz not null default clock_timestamp(), unique (draft_id,operation_id,recipient_id),
+  foreign key (draft_id,transition_sequence) references budget_approval_transitions(draft_id,sequence),
+  check ((transition_sequence is null) = (event_key='commercial.approval_required'))
 );
 create index budget_approval_notice_inbox on budget_approval_notices(recipient_id,id);
 create table budget_approval_notice_reads (

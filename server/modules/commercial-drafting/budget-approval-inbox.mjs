@@ -9,7 +9,8 @@ export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
   const {rows:[schema]}=await c.query("select to_regclass('public.budget_approval_notices') is not null ready");
   if (!schema.ready) return [];
   const {rows}=await c.query(`select n.id,'budget-approval' as kind,n.event_id as "eventId",n.draft_id as "draftId",
-    n.operation_id as "operationId",n.event_key as "eventKey",p.entity_type as "sourceType",p.entity_id as "sourceId",
+    n.operation_id as "operationId",n.event_key as "eventKey",n.transition_sequence as "transitionSequence",
+    n.template_version as "templateVersion",p.entity_type as "sourceType",p.entity_id as "sourceId",
     n.reasons,n.channel_decision as "channelDecision",n.id as "deliveryId",'Delivered' as "deliveryStatus",
     n.created_at as "createdAt",rd.read_at as "readAt"
     from budget_approval_notices n join budget_approval_drafts d on d.id=n.draft_id
@@ -18,7 +19,7 @@ export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
     and n.channel_decision<>'SuppressedPreference' and ($4::uuid is null or n.id>$4) and ($5::uuid is null or n.id=$5)
     and budget_approval_actor_valid($2,$3,$1,$6,array['commercial.contracts.view','notifications.view']) order by n.id limit 21`,
   [req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,after,id,req.user.activeRole]);
-  return rows.map(row=>({...row,templateVersion:1,locale:'en',
+  return rows.map(row=>({...row,locale:'en',
     policyClass:row.eventKey==='approval.completed'?'INFORMATIONAL':'ACTION_REQUIRED',
     title:messages[row.eventKey][0],body:messages[row.eventKey][1]}));
 }
