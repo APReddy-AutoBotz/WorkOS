@@ -33,7 +33,7 @@ import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegat
 import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
 import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
-import {startApprovalStageChannelWorker, startProtectedApprovalChannelWorker, startWorkPeriodChannelWorker} from './modules/notifications/protected-approval-channel-worker.mjs';
+import {startNotificationChannelWorkers} from './modules/notifications/protected-approval-channel-worker.mjs';
 import {startAssignmentEffectiveNoticeWorker} from './modules/notifications/assignment-effective-service.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
@@ -6654,9 +6654,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startRetainerRiskWorker(pool,server),
   startIntegrationAlertWorker(pool,server,integrationAlertOptions),
   startInvoiceOperationalAlertWorker(pool,server,{route:operationalAlertRoute,audit}),
-  startProtectedApprovalChannelWorker(pool,server,notificationProviders,workApprovalOptions),
-  startWorkPeriodChannelWorker(pool,server,notificationProviders,workApprovalOptions),
-  startApprovalStageChannelWorker(pool,server,notificationProviders,workApprovalOptions),
+  startNotificationChannelWorkers(pool,server,notificationProviders,workApprovalOptions),
   startAssignmentEffectiveNoticeWorker(pool,server,notificationProviders,workApprovalOptions),
 ];
 const stopRuntime = () => {
