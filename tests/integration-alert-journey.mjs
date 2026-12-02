@@ -7,6 +7,7 @@ import {runMigrations} from '../server/migrate.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {integrationAlertEventKey, processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {commercialFixture as f, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences,
   withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
 
@@ -56,7 +57,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   const {rows:[oldFailure]} = await pool.query(`insert into integration_event_logs
     (provider,event_type,status,organization_id,legal_entity_id) values('email','EmailNotificationFailed','Failed',$1,$2)
     returning id,response_payload,created_at`, [f.organizationId,f.legalEntityId]);
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['149_wos07_integration_provider_alerts']);
+  const providerMigration = '149_wos07_integration_provider_alerts';
+  const checkpoint = await withCommercialMigrationsThrough(providerMigration, rootDir => runMigrations({pool, rootDir, logger:{log(){}}}));
+  assert.deepEqual(checkpoint.applied, [providerMigration]);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom(providerMigration).slice(1));
   const retained = await pool.query('select id,response_payload,created_at from integration_event_logs where id=$1', [oldFailure.id]);
   assert.deepEqual(retained.rows, [oldFailure]);
   const ids = await seedCommercialIdentities(pool);
