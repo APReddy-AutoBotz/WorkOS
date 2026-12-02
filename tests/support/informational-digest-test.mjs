@@ -138,8 +138,9 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
     ok(await request(preferencesPath,{method:'POST',identity:ids.requester,
       body:preferences(ids.requester,invoiceSuccessEventKey,{teams_frequency:'Immediate'})}));
   });
+  const stderr = [];
   const providerOptions = {databaseUrl,identities:ids,runBackgroundWorkers:true,teamsProviderFixture:true,emailProvider:'graph',
-    onServerError:message=>process.stderr.write(message)};
+    onServerError:message=>stderr.push(message)};
   await withCommercialApi(providerOptions,async({request})=>{
     const first = await waitForAttempts(pool,state=>state.length===2 && state.every(a=>a.outcome));
     assert.deepEqual(first.map(a=>[a.channel,a.status,a.outcome,a.code,a.status_code]),[
@@ -166,6 +167,7 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
     const approval = ok(await request(approvalSettings + '/attempts')).attempts;
     assert.equal(approval.filter(a=>a.outcome==='Accepted').length,1);
   });
+  assert(!stderr.join('').includes('MaxListenersExceededWarning'),'The digest shares the existing worker lifecycle');
 
   assert.equal(await transact(pool,assembleInformationalDigest),false,'Restart cannot re-bundle assigned items');
   assert.equal((await pool.query('select 1 from informational_digest_members')).rowCount,4);

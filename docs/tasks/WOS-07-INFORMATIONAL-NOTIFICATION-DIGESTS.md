@@ -21,7 +21,7 @@ The delivery schedule for this package is a daily UTC digest. The recipient expl
 - A separate recipient, legal entity, channel, locale or scheduling window produces a separate bundle. Work and billing control alerts continue their existing immediate behavior.
 - A revoked role or data scope, preference withdrawal, disabled policy or changed destination suppresses the affected item. The payload and operational diagnostics omit private source fields.
 - Concurrent workers, a scheduler restart, a confirmed refusal and unknown provider acceptance preserve one delivery identity and exact sanitized attempt evidence.
-- Chromium covers independent In-app, Email and Teams settings. Production checks exercise fail-closed startup and the new worker with mock providers. Hosted acceptance publishes the tested image for the exact draft tree.
+- Chromium covers independent In-app, Email and Teams settings. Production checks cover fail-closed startup. The digest worker uses synthetic Graph responses in its isolated test journey. Hosted acceptance publishes the tested image for the exact draft tree.
 
 ## Execution
 

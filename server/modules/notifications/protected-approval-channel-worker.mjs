@@ -144,33 +144,15 @@ export function processProtectedApprovalChannels(pool, options, limit = 10) {
   return processChannels(pool, options, protectedApprovalChannelLedger, limit);
 }
 
-export function processInformationalDigests(pool, providers, approvalOptions) {
-  return processChannels(pool, {providers, authorize:informationalDigestMessage(providers, approvalOptions),
-    assemble:assembleInformationalDigest}, informationalDigestLedger, 10);
-}
-
-export function startInformationalDigestWorker(pool, server, providers, approvalOptions) {
-  const stop = startPeriodicWorker(async () => {
-    if (!pool) return;
-    try {
-      await processInformationalDigests(pool, providers, approvalOptions);
-    } catch (error) {
-      const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
-      console.error('Informational digest processing unavailable.', code);
-    }
-  });
-  server.once('close', stop);
-  return stop;
-}
-
 function startChannelWorker(pool, server, providers, approvalOptions, ...definitions) {
-  const tasks = definitions.map(([ledger, name]) => ({ledger, name,
-    authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger)}));
+  const tasks = definitions.map(([ledger, name, options]) => ({ledger, name, options:options ?? {
+    providers, authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger),
+  }}));
   const stop = startPeriodicWorker(async () => {
     if (!pool) return;
-    await Promise.all(tasks.map(async ({ledger, name, authorize}) => {
+    await Promise.all(tasks.map(async ({ledger, name, options}) => {
       try {
-        await processChannels(pool, {providers, authorize}, ledger, 10);
+        await processChannels(pool, options, ledger, 10);
       } catch (error) {
         const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
         console.error(`${name} channel processing unavailable.`, code);
@@ -190,10 +172,13 @@ export function startWorkPeriodChannelWorker(pool, server, providers, approvalOp
 }
 
 export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
+  const digestOptions = {providers, authorize:informationalDigestMessage(providers, approvalOptions),
+    assemble:assembleInformationalDigest};
   return startChannelWorker(pool, server, providers, approvalOptions,
     [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
     [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
-    [approvalCompletionChannelLedger, 'Approval completion'], [invoiceSuccessChannelLedger, 'Invoice completion']);
+    [approvalCompletionChannelLedger, 'Approval completion'], [invoiceSuccessChannelLedger, 'Invoice completion'],
+    [informationalDigestLedger, 'Informational digest', digestOptions]);
 }
 
 export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {
