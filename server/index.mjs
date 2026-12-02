@@ -106,7 +106,7 @@ import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
-import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation } from './worker-lifecycle.mjs';
+import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
 import { assertReportingPeriodAllows, REPORTING_PERIOD_OPERATIONS, ReportingPeriodError, sendReportingPeriodError } from './reporting-periods.mjs';
 
 const { Pool } = pg;
@@ -594,7 +594,7 @@ const isoDateOnly = value => typeof value === 'string' ? value.slice(0, 10) : va
 const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simulatedDirectReportIds} = {}) => {
   if (!employee) return effectiveFrom;
   if (employee.status === 'Exited') {
-    const terminal = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Exited' order by effective_from desc limit 1 for update`,
+    const terminal = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Exited' order by worker_history.effective_from desc limit 1 for update`,
       [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
     if (!terminal) {
       const error = new Error('Worker exit conflicts with existing history');
@@ -617,7 +617,7 @@ const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simu
     error.truncated = dependencies.rows.length > 100;
     throw error;
   }
-  const latest = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by effective_from desc limit 1`,
+  const latest = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1`,
     [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
   if (latest && effectiveFrom <= isoDateOnly(latest.effective_from)) {
     const error = new Error('Worker exit conflicts with existing history');
@@ -627,21 +627,27 @@ const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simu
   return effectiveFrom;
 };
 
-const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reason) => {
+const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reason, importBatchId) => {
   const scope = req.organizationScope;
   const profile = (await client.query(`select * from worker_profiles where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 for update`,
     [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
   if (!profile) throw new Error('Worker profile synchronization failed');
   if (profile.lifecycle_status !== 'Exited') {
-    const latest = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by effective_from desc limit 1 for update`,
+    const latest = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1 for update`,
       [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
     if (latest && effectiveFrom <= isoDateOnly(latest.effective_from)) {
       const error = new Error('Worker exit conflicts with existing history');
       error.code = 'WORKER_VERSION_CONFLICT';
       throw error;
     }
-    await client.query(`update worker_history set effective_to=$4::date-1 where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null`,
-      [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom]);
+    const {rows:[closed]} = await client.query(`update worker_history set effective_to=$4::date-1
+      where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null
+      returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
+    [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom]);
+    if (closed) await audit(client, req, {
+      ...workerHistoryClosureAudit(employee.id, closed, importBatchId ? 'Exited through Employee Master import' : reason),
+      ...(importBatchId ? {source:'Employee Master CSV', importBatchId, sourceIdentifier:employee.employee_id, importProcessingResult:'Success'} : {}),
+    });
     const snapshot = { status: 'Exited', reason, source: 'canonical-employee-exit' };
     await client.query(`insert into worker_history(employee_id,organization_id,legal_entity_id,effective_from,status,snapshot,actor_id) values($1,$2,$3,$4,'Exited',$5,$6)`,
       [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom, JSON.stringify(snapshot), req.user.sub]);
@@ -2091,7 +2097,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     if (!userResult.rowCount) throw Object.assign(new Error('The generated login name is already bound to another account.'), {statusCode: 409, code: 'LOGIN_BINDING_CONFLICT'});
     await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,$4) on conflict(user_id,organization_id,legal_entity_id) do update set active=excluded.active`,[userResult.rows[0].id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,employee.status !== 'Exited']);
     if (previous?.status === 'Exited' && employee.status !== 'Exited') {
-      await synchronizeWorkerReactivation(client, {
+      const closed = await synchronizeWorkerReactivation(client, {
         employeeId: employee.id,
         organizationId: req.organizationScope.organizationId,
         legalEntityId: req.organizationScope.legalEntityId,
@@ -2101,6 +2107,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
         reason: 'Reactivated through employee save',
         source: 'Employee save',
       });
+      await audit(client, req, workerHistoryClosureAudit(employee.id, closed, 'Reactivated through employee save'));
     }
     await assignEmployeeRoles(client, req, {
       userId: userResult.rows[0].id, requestedRoles: parsed.data.roles, newAccount: !existingUser,
@@ -6177,7 +6184,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,$4) on conflict(user_id,organization_id,legal_entity_id) do update set active=excluded.active`,[userResult.rows[0].id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,employee.status !== 'Exited']);
       if (previous?.status === 'Exited' && employee.status !== 'Exited') {
         try {
-          await synchronizeWorkerReactivation(client, {
+          const closed = await synchronizeWorkerReactivation(client, {
             employeeId: employee.id,
             organizationId: req.organizationScope.organizationId,
             legalEntityId: req.organizationScope.legalEntityId,
@@ -6186,6 +6193,10 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
             status: employee.status,
             reason: `Reactivated through employee import ${fileName}`,
             source: 'Employee import',
+          });
+          await audit(client, req, {
+            ...workerHistoryClosureAudit(employee.id, closed, 'Reactivated through Employee Master import'),
+            source:'Employee Master CSV', importBatchId, sourceIdentifier:employee.employee_id, importProcessingResult:'Success',
           });
           await client.query(`release savepoint ${reactivationSavepoint}`);
         } catch (error) {
@@ -6209,7 +6220,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         getPermissions: getEffectivePermissionsForUser, audit,
       });
       if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
-        await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`);
+        await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`, importBatchId);
       }
       await audit(client, req, {
         module: 'Import',

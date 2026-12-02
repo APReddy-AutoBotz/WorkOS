@@ -483,8 +483,11 @@ const makeReactivationClient = ({
       if (sql.includes('select lifecycle_status, effective_from')) {
         return profileMissing ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ lifecycle_status: lifecycleStatus, effective_from: profileEffectiveFrom }] };
       }
-      if (sql.includes('select status, effective_from, effective_to')) {
+      if (sql.includes('select status, effective_from::text effective_from, effective_to::text effective_to')) {
         return historyMissing ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ status: historyStatus, effective_from: historyEffectiveFrom, effective_to: historyEffectiveTo }] };
+      }
+      if (sql.includes('update worker_history')) {
+        return {rowCount:1,rows:[{id:'synthetic-worker-history',status:historyStatus,effective_from:historyEffectiveFrom,effective_to:'2026-10-02'}]};
       }
       if (sql.includes('update user_organization_scopes')) return { rowCount: scopeRowCount, rows: [] };
       if (sql.includes('update users')) return { rowCount: 1, rows: [{ id: 'user-a' }] };
@@ -494,13 +497,13 @@ const makeReactivationClient = ({
 };
 for (const [previousStatus, nextStatus] of [['Exited', 'Active'], ['Disabled', 'On Leave']]) {
   const { client: reactivationClient, queries: reactivationQueries } = makeReactivationClient({ lifecycleStatus: previousStatus });
-  assert.equal(await synchronizeWorkerReactivation(reactivationClient, {
+  assert.deepEqual(await synchronizeWorkerReactivation(reactivationClient, {
     ...workerInput,
     effectiveFrom: '2026-10-03',
     status: nextStatus,
     reason: 'Reactivation regression test',
     source: 'Employee save',
-  }), true);
+  }), {id:'synthetic-worker-history',status:previousStatus,effective_from:'2026-09-01',effective_to:'2026-10-02'});
   assert.equal(reactivationQueries.length, 7, 'reactivation must close history, append a version, update profile, and restore identity/scope');
   assert.match(reactivationQueries[0].sql, /worker_profiles[\s\S]*for update/);
   assert.match(reactivationQueries[1].sql, /worker_history[\s\S]*for update/);
