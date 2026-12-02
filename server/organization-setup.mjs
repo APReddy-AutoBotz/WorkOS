@@ -209,10 +209,16 @@ export const registerOrganizationSetupRoutes = ({
     const client=await pool.connect();try{
       await client.query('begin');await client.query('select pg_advisory_xact_lock(hashtext($1))',[`organization-profile:${req.organizationScope.organizationId}`]);
       const organization=(await client.query('select * from organizations where id=$1 for update',[req.organizationScope.organizationId])).rows[0];
+      const organizationScope={organizationId:organization.id,legalEntityId:null};
       const latest=(await client.query('select *,effective_from::text effective_from,effective_to::text effective_to from organization_profile_versions where organization_id=$1 order by organization_profile_versions.effective_from desc limit 1 for update',[req.organizationScope.organizationId])).rows[0];
       if(latest&&parsed.data.effectiveFrom<dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Organization profile version is stale',code:'ORGANIZATION_PROFILE_VERSION_CONFLICT'});}
-      if(latest&&parsed.data.effectiveFrom>dateOnly(latest.effective_from)&&latest.effective_to==null)
-        await client.query('update organization_profile_versions set effective_to=$2::date-1 where id=$1',[latest.id,parsed.data.effectiveFrom]);
+      if(latest&&parsed.data.effectiveFrom>dateOnly(latest.effective_from)&&latest.effective_to==null){
+        const {rows:[closed]}=await client.query(`update organization_profile_versions set effective_to=$2::date-1
+          where id=$1 returning *,effective_from::text effective_from,effective_to::text effective_to`,[latest.id,parsed.data.effectiveFrom]);
+        await audit(client,req,{module:'Organization Setup',action:'Close Superseded Organization Profile',entityType:'Organization',
+          entityId:organization.id,oldValue:latest,newValue:closed,reason:'New organization profile version takes effect.',
+          details:'Closed the preceding version when publishing its successor',organizationScope});
+      }
       const values=[req.organizationScope.organizationId,parsed.data.name,parsed.data.legalName,parsed.data.productDisplayName,parsed.data.supportContact,
         parsed.data.defaultLocale,parsed.data.defaultTimeZone,parsed.data.baseCurrency,parsed.data.fiscalYearStart,parsed.data.defaultWeekStart,parsed.data.effectiveFrom,req.user.sub,
         parsed.data.branding ?? latest?.branding ?? null];
@@ -222,12 +228,13 @@ export const registerOrganizationSetupRoutes = ({
         branding=excluded.branding,
         name=excluded.name,legal_name=excluded.legal_name,product_display_name=excluded.product_display_name,support_contact=excluded.support_contact,
         default_locale=excluded.default_locale,default_time_zone=excluded.default_time_zone,base_currency=excluded.base_currency,
-        fiscal_year_start=excluded.fiscal_year_start,default_week_start=excluded.default_week_start returning *`,values);
-      await client.query(`update organizations set name=$2,updated_at=now()
-        where id=$1 and $3::date <= current_date`,[req.organizationScope.organizationId,parsed.data.name,parsed.data.effectiveFrom]);
+        fiscal_year_start=excluded.fiscal_year_start,default_week_start=excluded.default_week_start
+        returning *,effective_from::text effective_from,effective_to::text effective_to`,values);
+      const {rows:[updatedOrganization]}=await client.query(`update organizations set name=$2,updated_at=now()
+        where id=$1 and $3::date <= current_date returning name`,[req.organizationScope.organizationId,parsed.data.name,parsed.data.effectiveFrom]);
       await audit(client,req,{module:'Organization Setup',action:'Update Organization Profile',entityType:'Organization',entityId:req.organizationScope.organizationId,
-        oldValue:{...latest,name:organization.name},newValue:{...result.rows[0],name:parsed.data.name},details:'Versioned organization profile using authoritative request scope',
-        organizationScope:{organizationId:req.organizationScope.organizationId,legalEntityId:null}});
+        oldValue:{...latest,organizationName:organization.name},newValue:{...result.rows[0],organizationName:updatedOrganization?.name??organization.name},
+        details:'Versioned organization profile using authoritative request scope',organizationScope});
       const response=await client.query(`${profileSelect} where o.id=$1 and p.id=$2`,[req.organizationScope.organizationId,result.rows[0].id]);
       await client.query('commit');res.json(response.rows[0]);
     }catch(error){await client.query('rollback');if(['23P01','23505'].includes(error.code))return res.status(409).json({error:'Organization profile version conflicts with existing history',code:'ORGANIZATION_PROFILE_VERSION_CONFLICT'});console.error(error);res.status(500).json({error:'Organization profile mutation failed',code:'ORGANIZATION_PROFILE_MUTATION_FAILED'});}finally{client.release();}
@@ -569,13 +576,27 @@ export const registerOrganizationSetupRoutes = ({
     const parsed=validateTerminology(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.flatten(),code:'TERMINOLOGY_INVALID'});
     const client=await pool.connect();try{
       await client.query('begin');await client.query('select pg_advisory_xact_lock(hashtext($1))',[`terminology:${req.organizationScope.organizationId}`]);
+      const organizationScope={organizationId:req.organizationScope.organizationId,legalEntityId:null};
       const versions=(await client.query('select *,effective_from::text effective_from,effective_to::text effective_to from terminology_versions where organization_id=$1 order by terminology_versions.effective_from desc for update',[req.organizationScope.organizationId])).rows;
       const exact=versions.find(row=>dateOnly(row.effective_from)===parsed.data.effectiveFrom);const latest=versions[0];
       if(!exact&&latest&&parsed.data.effectiveFrom<dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Terminology version is stale',code:'TERMINOLOGY_VERSION_CONFLICT'});}
       let result;if(exact) result=await client.query('update terminology_versions set terms=$3,created_by=$4 where organization_id=$1 and effective_from=$2 returning *,effective_from::text effective_from,effective_to::text effective_to',[req.organizationScope.organizationId,parsed.data.effectiveFrom,JSON.stringify(parsed.data.terms),req.user.sub]);
-      else {if(latest)await client.query("update terminology_versions set effective_to=($2::date-interval '1 day')::date where organization_id=$1 and effective_to is null",[req.organizationScope.organizationId,parsed.data.effectiveFrom]);result=await client.query('insert into terminology_versions(organization_id,terms,effective_from,created_by) values($1,$2,$3,$4) returning *,effective_from::text effective_from,effective_to::text effective_to',[req.organizationScope.organizationId,JSON.stringify(parsed.data.terms),parsed.data.effectiveFrom,req.user.sub]);}
+      else {
+        if(latest){
+          const {rows:closedVersions}=await client.query(`update terminology_versions set effective_to=$2::date-1
+            where organization_id=$1 and effective_to is null returning *,effective_from::text effective_from,effective_to::text effective_to`,
+          [req.organizationScope.organizationId,parsed.data.effectiveFrom]);
+          const beforeById=new Map(versions.map(version=>[version.id,version]));
+          for(const closed of closedVersions){
+            await audit(client,req,{module:'Organization Setup',action:'Close Superseded Terminology Version',entityType:'Terminology',
+              entityId:`${req.organizationScope.organizationId}:${closed.effective_from}`,oldValue:beforeById.get(closed.id),newValue:closed,
+              reason:'New terminology version takes effect.',details:'Closed the preceding version when publishing its successor',organizationScope});
+          }
+        }
+        result=await client.query('insert into terminology_versions(organization_id,terms,effective_from,created_by) values($1,$2,$3,$4) returning *,effective_from::text effective_from,effective_to::text effective_to',[req.organizationScope.organizationId,JSON.stringify(parsed.data.terms),parsed.data.effectiveFrom,req.user.sub]);
+      }
       await audit(client,req,{module:'Organization Setup',action:exact?'Update Terminology':'Version Terminology',entityType:'Terminology',entityId:`${req.organizationScope.organizationId}:${parsed.data.effectiveFrom}`,oldValue:exact||null,newValue:result.rows[0],details:'Updated effective-dated terminology labels and help text',
-        organizationScope:{organizationId:req.organizationScope.organizationId,legalEntityId:null}});
+        organizationScope});
       await client.query('commit');res.status(exact?200:201).json(result.rows[0]);
     }catch(error){await client.query('rollback');if(['23P01','23505'].includes(error.code))return res.status(409).json({error:'Terminology version conflicts with existing history',code:'TERMINOLOGY_VERSION_CONFLICT'});console.error(error);res.status(500).json({error:'Terminology mutation failed'});}finally{client.release();}
   }));
