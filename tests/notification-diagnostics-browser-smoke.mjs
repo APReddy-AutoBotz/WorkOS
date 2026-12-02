@@ -245,6 +245,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    ]);
    assert.equal(riskPolicyResponse.status(),201);
    await page.getByText('Email policy saved for new commercial risk notices.',{exact:true}).waitFor();
+   await deliveryEvent.selectOption('invoice_batch.action_required');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic invoice remediation notice');
+   await externalPolicy.getByLabel('External message').fill('Check the invoice draft in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic invoice remediation policy evidence');
+   const [invoicePolicyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/invoice-action-channels/invoice_batch.action_required/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(invoicePolicyResponse.status(),201);
+   await page.getByText('Email policy saved for new invoice remediation notices.',{exact:true}).waitFor();
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');

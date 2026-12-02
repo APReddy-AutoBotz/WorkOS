@@ -39,6 +39,7 @@ const retainedChannelEventLabels = {
   'assignment.created_or_materially_changed': 'Assignment or approved change takes effect',
   'commercial.approval_required': 'Commercial draft requires approval submission',
   'commercial.risk_threshold_breached': 'Commercial threshold breached',
+  'invoice_batch.action_required': 'Invoice draft needs remediation',
 };
 
 const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
@@ -121,7 +122,8 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
         deliveryEvent.startsWith('work_period.') ? 'work-period notices' :
         deliveryEvent.startsWith('assignment.') ? 'assignment notices' :
         deliveryEvent === 'commercial.approval_required' ? 'commercial pre-submission prompts' :
-        deliveryEvent === 'commercial.risk_threshold_breached' ? 'commercial risk notices' : 'approval stage notices';
+        deliveryEvent === 'commercial.risk_threshold_breached' ? 'commercial risk notices' :
+        deliveryEvent === 'invoice_batch.action_required' ? 'invoice remediation notices' : 'approval stage notices';
       setStatus(`${channel} policy saved for new ${notices}.`);
     } catch {
       setStatus('Save failed. Refresh and verify the selected scope and policy.');
