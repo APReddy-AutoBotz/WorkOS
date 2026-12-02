@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
-import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {amendmentTransition} from './support/commercial-amendments-test.mjs';
 import {poReviewPermissions,seedPurchaseOrderReview,setupReviewOrders} from './support/purchase-order-review-test.mjs';
 
@@ -38,7 +39,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key='commercial.purchase_order_reviews.configure'")).rows[0].n,0);
     await pool.query("insert into user_permission_grants(user_id,permission_key)values($1,'commercial.purchase_order_reviews.configure')",[author.id]);
     const base=`/purchase-orders/${po.id}`, path=`${base}/release-reviews`;
-    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],reason:'Synthetic prospective order control'};
+    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',escalation:account(owner)},reason:'Synthetic prospective order control'};
     ok(await post(`${path}/policy`,policy,first),403);
     ok(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
     const configured=ok(await post(`${path}/policy`,policy),201).id;
@@ -73,11 +74,23 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const propose=async(id)=>{
       const command={requestId:randomUUID()};
       ok(await post(`${id}/submit`,command,owner),403);
-      assert.equal(ok(await post(`${id}/submit`,command),201).stage,0);
-      assert.equal(ok(await post(`${id}/submit`,command),201).stage,0);
+      const started=ok(await post(`${id}/submit`,command),201);
+      assert.equal(started.stageDeadline?.stage,0);
+      assert.equal(started.stageDeadline?.overdue,false);
+      assert.equal(ok(await post(`${id}/submit`,command),201).stageDeadline?.dueAt,started.stageDeadline.dueAt);
     };
     const decide=(id,expectedStage,outcome,identity)=>post(`${id}/decide`,{requestId:randomUUID(),expectedStage,outcome,reason:'Synthetic independent decision'},identity);
     await propose(route);
+    const overdueDraft=await seedElapsedCommercialReviewStage(pool,draft.id,author,31);
+    assert.equal(ok(await decide(`${path}/${overdueDraft}`,0,'Rejected',first),201).status,'Rejected');
+    await processCommercialReviewStageNotices(pool);
+    const overdue=(await notices(first)).find(n=>n.draftId===overdueDraft&&n.eventKey==='approval.overdue_or_escalated');
+    const escalated=(await notices(owner)).find(n=>n.draftId===overdueDraft&&n.eventKey==='approval.overdue_or_escalated');
+    assert.deepEqual(overdue.reasons,['current_stage_approver']);
+    assert.deepEqual(escalated.reasons,['escalation_target']);
+    assert.equal(escalated.eventId,overdue.eventId);
+    assert.notEqual(escalated.id,overdue.id);
+    assert.deepEqual(ok(await request(path+'?overdueOnly=true',{identity:first}),200).drafts,[]);
     assert.equal((await notices(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
     ok(await decide(route,1,'Approved',second),409);
     ok(await decide(route,0,'Approved',author),403);

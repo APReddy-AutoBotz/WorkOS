@@ -1004,6 +1004,8 @@ To publish the effective product name, login logo, favicon and accents before au
 
 For governed timesheets, set the optional time allowed per stage in the approval policy editor. Each pending stage gets its own UTC deadline. Leaving the field blank keeps the stage untimed. Migration 119 accepts the optional field on work policies. Preserve the migration and retained policies during rollback. An older application cannot read a policy containing this field, so verify reader compatibility before reverting after adoption.
 
+For material assignment, assignment creation and leave reminders, open **My governed work notifications** under the assigned account and legal entity. Acknowledging the reminder records the read on that receipt. Inspect the original action separately. For an isolated rollout check with Chromium available, run `npm run test:assignment-leave-deadlines -- --browser` against disposable PostgreSQL.
+
 ### Scoped bulk timesheet approval
 
 Timesheet bulk approval uses the same scoped decision API as individual review. Admins, Country Directors, Project Managers and Team Leads with approval permission can preview submitted rows. If a reporting relationship changes before confirmation, inspect the per-item outcomes. A denied row that has left the reviewer’s scope appears without its worker name. Reload current records before retrying an unacknowledged decision.
@@ -1105,6 +1107,14 @@ The scoped governed inbox delivers one mandatory in-app item per recipient and r
 For rollback, retain migration `150_wos07_commercial_approval_prompts.sql` and all prompt, delivery and read evidence. Build the prior application with the exact migration 150 file present so its migration manifest recognizes the upgraded database. Verify readiness and the existing approval journey before switching traffic. The reverted application no longer exposes the prompt action or inbox item.
 
 ### Engagement and project budget amendment review
+
+To set a deadline on a new budget, purchase-order release, contract-term or T&M valuation review policy, enter **Time allowed per stage** when saving the version. Leave the field blank for an untimed version. Open a submitted review for its server-calculated deadline and observation time. Use the workspace's overdue load action to inspect overdue stages for that source before paging. A changed policy can supersede an open review under the existing review rules.
+
+Migration 156 adds an optional duration to each immutable commercial review policy version. To enable in-app notifications under migration 157, set a duration and select **Send overdue notifications to the work inbox** when saving a prospective policy. The reminder lead must be shorter than the duration. If escalation is required, enter the account ID and held role and confirm that the account has current source access in the selected legal entity. Fill the overdue title and body together to use custom text in the policy locale. Leave both blank for the standard English message.
+
+Inspect **Stage notification history** on the review when delivery is uncertain. A failed recipient check produces zero receipts for that attempt. Restore authorized source access in the correct account and role. The first retry is after one minute, with later intervals up to 64 minutes. If a reminder window closes, the reminder expires. Each accepted receipt has an independent read acknowledgement in the work inbox.
+
+To end notifications for future reviews, adopt a prospective policy with the notification option cleared. To end timing as well, leave the duration blank for that version. For rollback, retain the exact migration 156 and 157 files, policy versions, attempts and receipts. Keep a compatible worker and reader available for outstanding deliveries and acknowledgements. Before switching application traffic, verify readiness and rehearse a pending review, an overdue delivery and a scoped acknowledgement.
 
 In the commercial amendment workspace, select an engagement or project and load **Budget amendment approvals**. Grant `commercial.budget_approvals.configure` to the scoped policy operator and `commercial.budget_approvals.decide` to the named reviewers, along with the corresponding commercial, approval and notification access. Migration 151 adds the permission definitions and starts with no configured policy. An effective policy covers budget, budget hours, expense budget and labor-cost budget changes supported by the selected source.
 

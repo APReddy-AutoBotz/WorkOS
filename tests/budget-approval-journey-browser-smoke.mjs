@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
-import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,
+  commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
 import {amendmentPermissions,amendmentScope,createAmendmentHierarchy,grantAmendmentPermissions,seedApplicableAmendmentVersion,
   amendmentWorkspace,amendmentInput,amendmentApply,addUtcDays} from './support/commercial-amendments-test.mjs';
@@ -56,6 +58,15 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
         await manager.getByLabel('Reviewer account 1').fill(identities.denied.id);
         await manager.getByLabel('Reviewer active role 1').fill(identities.denied.role);
         await manager.getByLabel('Policy reason').fill('Synthetic approver assignment');
+        await manager.getByLabel('Time allowed per stage (minutes, optional)').fill('30');
+        if(!amount) {
+          await manager.getByLabel('Send overdue notifications to the work inbox').check();
+          await manager.getByLabel('Remind approver before the deadline (minutes, optional)').fill('10');
+          await manager.getByLabel('Escalation account ID (optional)').fill(identities.denied.id);
+          await manager.getByLabel('Escalation active role (optional)').fill(identities.denied.role);
+          await manager.getByLabel('Overdue notification title').fill('Synthetic review deadline');
+          await manager.getByLabel('Overdue notification body').fill('Review {{sourceRef}} at stage {{stageNumber}}.');
+        }
         if(amount) await manager.getByLabel('Minimum resulting total budget for review (GBP)',{exact:true}).fill(amount);
         await button(manager,'Save budget policy').click();
         await manager.getByText('Budget approval policy recorded.',{exact:true}).waitFor();
@@ -81,8 +92,47 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
       await button(manager,'Submit budget proposal').click();
       await manager.getByText('Budget proposal submitted.',{exact:true}).waitFor();
       const reviewer=await pageFor(identities.denied,reviewerPermissions);
+      const reviewOption=reviewer.getByLabel('Review a saved budget proposal').locator(`option[value="${reviewId}"]`);
+      await reviewOption.waitFor({state:'attached'});
+      const overdueResponse=reviewer.waitForResponse(response=>response.url().endsWith('/budget-approvals?overdueOnly=true')
+        && response.request().method()==='GET');
+      await button(reviewer,'Load overdue budget approvals').click();
+      const overdue=await overdueResponse;
+      assert.equal(overdue.status(),200);
+      assert.deepEqual((await overdue.json()).drafts,[]);
+      await reviewOption.waitFor({state:'detached'});
+      await button(reviewer,'Reload budget approvals').click();
       await reviewer.getByLabel('Review a saved budget proposal').selectOption(reviewId);
       await reviewer.getByRole('cell',{name:'9200.0417',exact:true}).waitFor();
+      await reviewer.getByText(/^Stage 1 due /).waitFor();
+      if(!threshold) {
+        const late=await seedElapsedCommercialReviewStage(pool,reviewId,identities.manager,31);
+        const upcoming=await seedElapsedCommercialReviewStage(pool,reviewId,identities.manager,24);
+        await processOverdueWork(pool,{});
+        const inbox=await pageFor(identities.denied,reviewerPermissions,'commercial-approval-inbox');
+        const receipt=inbox.waitForResponse(response=>response.url().endsWith('/api/v1/work-approvals/inbox'));
+        await button(inbox,'Load my governed notifications').click();
+        const response=await receipt;
+        assert.equal(response.status(),200);
+        const {notifications}=await response.json();
+        const timed=notifications.find(notice=>notice.draftId===late&&notice.eventKey==='approval.overdue_or_escalated');
+        assert.equal(timed?.title,'Synthetic review deadline');
+        assert(notifications.some(notice=>notice.draftId===upcoming&&notice.reminder));
+        const overdueCard=inbox.getByRole('article').filter({hasText:late});
+        await overdueCard.getByRole('heading',{name:'Synthetic review deadline',exact:true}).waitFor();
+        await overdueCard.getByText(`Review Engagement/${engagement.id} at stage 1.`,{exact:true}).waitFor();
+        await overdueCard.getByText(/current_stage_approver, escalation_target/).waitFor();
+        await overdueCard.getByRole('button',{name:/Mark governed notification read/}).click();
+        await overdueCard.getByText(/In-app Required.*Read /).waitFor();
+        await inbox.getByRole('article').filter({hasText:upcoming})
+          .getByRole('heading',{name:'Reminder - Commercial review assigned',exact:true}).waitFor();
+        await button(reviewer,'Load overdue budget approvals').click();
+        await reviewer.getByLabel('Review a saved budget proposal').selectOption(late);
+        await reviewer.getByRole('region',{name:'Stage notification history'})
+          .getByText('Stage 1 · Overdue · Delivered · Attempts 1',{exact:true}).waitFor();
+        await button(reviewer,'Reload budget approvals').click();
+        await reviewer.getByLabel('Review a saved budget proposal').selectOption(reviewId);
+      }
       await reviewer.getByLabel('Budget decision reason').fill('Synthetic reviewed budget terms');
       await button(reviewer,'Approve budget stage').click();
       await reviewer.getByText('Decision recorded.',{exact:true}).waitFor();
@@ -122,4 +172,4 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
     }
   });
 });
-console.log('Budget policy, exact threshold review, below-threshold direct adoption, inbox acknowledgement and independent approval passed in Chromium.');
+console.log('Budget policy, threshold routing, deadline notices, independent acknowledgement and approval passed in Chromium.');

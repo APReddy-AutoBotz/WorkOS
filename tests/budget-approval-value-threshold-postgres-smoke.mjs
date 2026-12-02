@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
   commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
@@ -37,11 +38,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const projectPath='/amendments/Project/'+projectRoot.root.project.id;
     const config={expectedPolicyId:null,effectiveFrom:today,enabled:true,ownerRole:owner.role,
       stages:[{userId:reviewer.id,role:reviewer.role}],reason:'Synthetic budget value policy'};
-    const previous=checked(await post(path+'/budget-policy',config),201).id;
+    // Preserve a real pre-threshold policy row without calling the current API against the historical schema.
+    const previous=randomUUID();
+    await pool.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,
+      effective_from,enabled,owner_role,stages,actor_id,active_role,reason) values($1,$2,$3,'Engagement',$4,1,$5,true,$6,$7,$8,$9,$10)`,
+    [previous,f.organizationId,f.legalEntityId,root.engagement.id,today,owner.role,JSON.stringify(config.stages),manager.id,manager.role,config.reason]);
     const old=await pool.query('select to_jsonb(p) policy from budget_approval_policies p where id=$1',[previous]);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[thresholdMigration]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(thresholdMigration));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
-    assert.deepEqual((await pool.query("select to_jsonb(p)-'minimum_budget_value'-'minimum_budget_currency' policy from budget_approval_policies p where id=$1",[previous])).rows,old.rows);
+    const {rows:[retained]}=await pool.query('select to_jsonb(p) policy from budget_approval_policies p where id=$1',[previous]);
+    const {minimum_budget_value,minimum_budget_currency,stage_due_minutes,stage_notices,...original}=retained.policy;
+    assert.deepEqual([minimum_budget_value,minimum_budget_currency,stage_due_minutes,stage_notices],[null,null,null,null]);
+    assert.deepEqual(original,old.rows[0].policy);
     const workspace=await amendmentWorkspace(request,'Engagement',root.engagement.id);
     const input=(budget,more={})=>amendmentInput(workspace,version,{effectiveOn,budget,approvalReference:'SYN-DIRECT',...more});
     const preview=fields=>amendmentPreview(request,'Engagement',root.engagement.id,fields);
