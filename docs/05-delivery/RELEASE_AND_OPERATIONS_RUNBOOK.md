@@ -69,6 +69,8 @@ The bundle includes the installed application's production npm dependency graph 
 
 The frontend build records the installed Tailwind versions and their licence texts in `dist/stylesheet-notices.txt`. Release packaging extracts that file from the tested image and includes it in `SHA256SUMS` alongside the runtime npm notices.
 
+Run `node tests/production-frontend-browser.mjs` with Chromium available to exercise the compiled preview. The test also stops its synthetic upstream and checks for HTTP 502 over a new client connection.
+
 ## Maintaining a standing margin threshold
 
 In Commercial Amendments select the managed-service engagement and a newer contract version adopted by its parent. Enter the threshold, effective date, reason and approval reference. Review the before and after terms, confirm, and verify the saved version in protected history. Clear an existing threshold to disable it through a subsequent amendment. Roll back the setting with a later effective amendment so the prior approval remains auditable. No schema migration is required.

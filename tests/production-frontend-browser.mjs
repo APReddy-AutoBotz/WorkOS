@@ -60,7 +60,12 @@ try {
   await page.locator('img[src="/workos-mark.svg?buyer"]').first().waitFor();
   assert.deepEqual(errors, []);
   await new Promise(resolve => server.close(resolve));
-  assert.equal((await fetch(origin + '/api/preview-check', {signal: AbortSignal.timeout(5000)})).status, 502);
+  // Use a fresh client connection to check the proxy after the upstream has closed.
+  const [unavailable] = await once(get(origin + '/api/preview-check', {
+    agent: false, signal: AbortSignal.timeout(5000),
+  }), 'response');
+  unavailable.resume();
+  assert.equal(unavailable.statusCode, 502);
 } finally {
   await browser?.close();
   lines.close();
