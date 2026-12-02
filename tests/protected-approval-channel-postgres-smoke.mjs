@@ -34,11 +34,11 @@ async function verifyPopulatedProviderUpgrade(pool, manager) {
         array['requester'],'Required','Failed',1 from policy returning id
     ), attempt as (
       insert into protected_approval_channel_attempts
-        (delivery_id, attempt, provider, outcome, code, status_code, settled_at)
-      select delivery.id,1,'graph','NotDelivered','PROVIDER_REJECTED',429,clock_timestamp()
+        (delivery_id, attempt, provider, outcome, code, status_code, started_at, settled_at)
+      select delivery.id,1,'graph','NotDelivered','PROVIDER_REJECTED',429,clock_timestamp()-interval '1 second',clock_timestamp()
       from delivery returning *
     )
-    select id, to_jsonb(attempt) as evidence from attempt
+    select a.id, to_jsonb(a) as evidence from attempt a
   `, [f.organizationId, f.otherLegalEntityId, manager.id, randomUUID()]);
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['160_wos07_protected_notification_provider_alerts']);
   const {rows:[after]} = await pool.query(`
