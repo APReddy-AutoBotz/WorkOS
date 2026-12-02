@@ -4,6 +4,9 @@ import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {adoptDelegation,revokeDelegation,waitForDelegationStart} from './support/canonical-delegation-test.mjs';
+import {seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import { runMigrations } from '../server/migration-runner.mjs';
 import {
   commercialFixture as f,
@@ -53,6 +56,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   );
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  for (const account of [ids.manager,ids.requester]) {
+    const workerId = `${account.username}-notification-worker`;
+    await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
+      values($1,$1,'Synthetic invoice notification worker',$2,'Finance reviewer','Finance','US','director-commercial','Active',$3,$4)`,
+    [workerId,`${workerId}@example.test`,f.organizationId,f.legalEntityId]);
+    await pool.query('update users set employee_record_id=$2,employee_id=$2 where id=$1',[account.id,workerId]);
+    Object.assign(account,{employeeRecordId:workerId,employeeId:workerId});
+  }
   await grantAmendmentPermissions(pool);
   for (const k of [
     'commercial.rate_candidates.view',
@@ -1054,6 +1065,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           pool, request, identity: ids.requester, batchId: draft2.batch.id,
           engagementId: roots.engagement.id, today: fx.today,
         });
+        const delegate = await seedCommercialReviewDelegate(pool,'Admin',[]);
+        const {delegation} = ok(await adoptDelegation(request,ids.manager,{
+          sourceKinds:['Invoice'],invoiceBatchIds:[draft2.batch.id],delegateUserId:delegate.id,role:'Admin',
+          clockBasis:'UTC',cohort:'NewInstances',startsAt:new Date(Date.now()+2500).toISOString(),
+          endsAt:new Date(Date.now()+10*60_000).toISOString(),
+        }),201);
+        await waitForDelegationStart(delegation.definition);
+        ok(await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{
+          enabled:true,expectedRevision:0,evidence:'Synthetic invoice correction transport rehearsal',
+        }}),201);
+        ok(await request('/api/notifications/protected-approval-channels/Email',{method:'PUT',body:{
+          expectedOrganizationId:f.organizationId,expectedLegalEntityId:f.legalEntityId,expectedRevision:0,
+          mode:'Required',locale:'en-US',subject:'Synthetic invoice approval notice',
+          body:'Open the signed-in workspace to review your notice.',reason:'Synthetic invoice correction rehearsal',
+        }}),201);
         const review2 = ok(
             await request(approvalRoute + '/requests', {
               method: 'POST',
@@ -1062,25 +1088,27 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }),
             201,
           ).approval,
-          review2Manager = ok(
-            await request(approvalRoute + '/instances/' + review2.id, { identity: ids.manager }),
+          review2Delegate = ok(
+            await request(approvalRoute + '/instances/' + review2.id, { identity: delegate }),
           ),
           rejectCmd = {
-            expectedOwnerKey: review2Manager.ownerKey,
+            expectedOwnerKey: review2Delegate.ownerKey,
             requestId: randomUUID(),
             expectedSequence: 0,
             decision: 'Rejected',
             reason: 'Synthetic reviewed rejection',
           };
+        const [binding] = review2Delegate.approval.delegations;
+        assert.equal(binding.delegationId,delegation.id);
+        assert.equal(binding.eligible,true);
+        const rejectAsDelegate = () => request(approvalRoute + '/instances/' + review2.id + '/decisions', {
+          method:'POST',identity:delegate,body:rejectCmd,
+        });
         await assertRemediationExcluded('Under Review');
         await pool.query("update users set status='Inactive' where id=$1", [ids.reader.id]);
         assert.equal(
           (
-            await request(approvalRoute + '/instances/' + review2.id + '/decisions', {
-              method: 'POST',
-              identity: ids.manager,
-              body: rejectCmd,
-            })
+            await rejectAsDelegate()
           ).status,
           409,
           'A missing affected-worker relationship fails closed',
@@ -1109,11 +1137,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         assert.equal(
           (
-            await request(approvalRoute + '/instances/' + review2.id + '/decisions', {
-              method: 'POST',
-              identity: ids.manager,
-              body: rejectCmd,
-            })
+            await rejectAsDelegate()
           ).status,
           409,
         );
@@ -1146,15 +1170,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await pool.query(
           'drop trigger synthetic_invoice_recipient_refusal on invoice_batch_approval_recipients;drop function synthetic_invoice_recipient_refusal()',
         );
-        const rejected = ok(
-          await request(approvalRoute + '/instances/' + review2.id + '/decisions', {
-            method: 'POST',
-            identity: ids.manager,
-            body: rejectCmd,
-          }),
-          201,
-        );
+        const rejected = ok(await rejectAsDelegate(),201);
         assert.equal(rejected.approval.state.status, 'Rejected');
+        const [correctionDecision] = rejected.approval.transitions;
+        assert.equal(correctionDecision.actorId,delegate.id);
+        assert.equal(correctionDecision.delegationBindingId,binding.id);
         assert.equal(ok(await request(route + '/batches/' + draft2.batch.id)).batch.state, 'Draft');
         await assertRemediationExcluded('Draft');
         console.log('Nonempty invoice remediation pins evidence, reconciliation, reservations and CSV preparation, and excludes pending and rejected approval.');
@@ -1164,26 +1184,46 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             [review2.id],
           )
         ).rows;
-        assert(reasons.some((x) => x.user_id === ids.requester.id && x.reasons.includes('requester')));
-        assert(
-          reasons.some(
-            (x) =>
-              x.user_id === ids.manager.id &&
-              x.reasons.includes('invoice_batch_owner') &&
-              x.reasons.includes('finance_preparer'),
-          ),
-        );
-        assert(reasons.some((x) => x.user_id === ids.reader.id && x.reasons.includes('affected_worker')));
-        assert.equal(
-          ok(
-            await request(approvalRoute + '/instances/' + review2.id + '/decisions', {
-              method: 'POST',
-              identity: ids.manager,
-              body: rejectCmd,
-            }),
-          ).replayed,
-          true,
-        );
+        assert.equal(ok(await rejectAsDelegate()).replayed,true);
+        const {rows:correctionEvents} = await pool.query(`select n.id,n.operation_id,t.operation_id as decision_operation_id
+          from invoice_batch_approval_notices n join invoice_batch_approval_transitions t
+            on t.instance_id=n.instance_id and t.sequence=n.transition_sequence
+          where t.id=$1 and n.event_key='approval.rejected_or_correction_required'`,[correctionDecision.id]);
+        assert.equal(correctionEvents.length,1);
+        const [event] = correctionEvents;
+        assert.equal(event.operation_id,event.decision_operation_id);
+        const expectedRecipients = new Map([
+          [ids.manager.id,['finance_preparer','invoice_batch_owner']], [ids.requester.id,['requester']],
+          [ids.reader.id,['affected_worker']],
+        ]);
+        assert.equal(reasons.length,expectedRecipients.size);
+        for (const {user_id, reasons:retainedReasons} of reasons) assert.deepEqual(retainedReasons,expectedRecipients.get(user_id));
+        const {rows:intents} = await pool.query(`select account_id,operation_id,recipient_reasons,channel,channel_decision,status
+          from protected_approval_channel_deliveries where event_id=$1 and source_kind='InvoiceBatch'`,[event.id]);
+        assert.equal(intents.length,expectedRecipients.size);
+        for (const intent of intents) assert.deepEqual(intent,{
+          account_id:intent.account_id,operation_id:event.operation_id,recipient_reasons:expectedRecipients.get(intent.account_id),
+          channel:'Email',channel_decision:'Required',status:'Pending',
+        });
+        ok(await revokeDelegation(request,ids.manager,delegation.id),201);
+        const history = ok(await request(approvalRoute + '/instances/' + review2.id,{identity:ids.manager})).approval;
+        assert.equal(history.transitions[0].actorId,delegate.id);
+        assert.equal(history.transitions[0].delegationBindingId,binding.id);
+        await withCommercialApi({databaseUrl,identities:ids,runBackgroundWorkers:true},async ()=>{
+          let attempts;
+          const deadline = Date.now()+68000;
+          do {
+            ({rows:attempts} = await pool.query(`select d.account_id,d.status,a.attempt,a.provider,a.outcome
+              from protected_approval_channel_deliveries d left join protected_approval_channel_attempts a on a.delivery_id=d.id
+              where d.event_id=$1 order by d.account_id,a.attempt`,[event.id]));
+            if (attempts.length===expectedRecipients.size&&attempts.every(row=>row.status==='Accepted')) break;
+            await delay(300);
+          } while (Date.now()<deadline);
+          assert.deepEqual(attempts,[...expectedRecipients.keys()].sort().map(account_id=>({
+            account_id,status:'Accepted',attempt:1,provider:'mock',outcome:'Accepted',
+          })));
+        });
+        console.log('Delegated invoice rejection retained all required correction recipients and their single-attempt mock Emails.');
         const current2 = ok(
             await request(approvalRoute + '/sources/' + draft2.batch.id, { identity: ids.requester }),
           ).batch,

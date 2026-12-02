@@ -1145,6 +1145,8 @@ Open **Prospective canonical approval delegation**, select **Invoice batches**, 
 
 For a timed delegated stage, check the overdue event in the review's delivery history. Confirm the named approver, eligible delegate and configured escalation account received the applicable in-app receipt and channel decision under the original event and operation. After revocation, verify the recorded delegated decision identifies the original binding. Historical acknowledgements require the held role and current invoice source scope. [Invoice acceptance procedure](../tasks/WOS-06-INVOICE-BATCH-APPROVAL.md#delegated-invoice-stage-deadline-acceptance)
 
+For a delegated rejection, match the retained decision and binding to the correction operation. Verify the requester and affected worker receipts where applicable. One receipt carries both owner and finance preparer reasons when the same account fills both roles. With required Email configured, match the transport attempt to each original recipient and event. Run `node tests/invoice-batch-approval-postgres-smoke.mjs` against disposable PostgreSQL to rehearse this flow with the mock adapter.
+
 Retain migration 147 and all grants, bindings, decisions and audit history on rollback. Use an application that can validate delegated receipts for retained reviews.
 
 ### Commercial candidate delegation
