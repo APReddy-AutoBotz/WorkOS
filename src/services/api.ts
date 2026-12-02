@@ -26,7 +26,7 @@ import {
   normalizeTeamsActionToken, normalizeIntegrationEventLog, normalizeIntegrationHealthReport,
   normalizeResourcePlanningReport, normalizeWorkforceCommandCenterReport,
 } from './apiClient';
-import type { OrganizationScope } from './apiClient';
+import type { ApiRequestContext, OrganizationScope } from './apiClient';
 import {canFetchScopedAuditHistory} from './accessControl';
 import { buildResourcePlanningReport, countAssignedProjects, getAllocationLoad, getLatestApprovedActualUtilization, getActiveAllocationsForEmployee, getDefaultUtilizationEligible, getUtilizationEligibleEmployees } from './calculations';
 import { roundMetric } from '../lib/format';
@@ -1818,6 +1818,18 @@ export const adminService = {
     }
     // Local evidence is permitted only in explicitly configured test/demo mode.
     return DataStorage.get<AuditLog[]>(STORAGE_KEYS.AUDIT_LOGS, []);
+  },
+  exportScopedAuditHistory: async (selection: {rowIds: string[]} | {mode:'traceability'}, context: ApiRequestContext) => {
+    const result = await api.requestWithContext<{fileName:string; generatedAt:string; recordCount:number; sha256:string; csv:string}>(
+      'POST', '/api/v1/audit-logs/export', selection, context,
+    );
+    if (!/^audit-logs-\d{4}-\d{2}-\d{2}\.csv$/.test(result?.fileName)
+      || !Number.isInteger(result.recordCount) || result.recordCount < 0 || result.recordCount > 500
+      || ('rowIds' in selection && result.recordCount !== selection.rowIds.length) || !/^[a-f0-9]{64}$/.test(result.sha256)
+      || typeof result.csv !== 'string' || !result.csv) {
+      throw new ApiClientError('Audit export response is unavailable.', {status: 503});
+    }
+    return result;
   },
   getAuditLogs: async (): Promise<AuditLog[]> => {
     if (!hasPermission(authService.getCurrentUser(), 'audit.view')) {

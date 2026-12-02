@@ -168,6 +168,13 @@ const expected = [
   '139_wos05_open_stage_clocks',
   '140_wos05_assignment_leave_escalation',
   '141_wos05_localized_stage_escalation',
+  '142_wos03_teams_link_provenance_reference',
+  '143_wos05_invoice_review_stage_deadlines',
+  '144_wos05_invoice_stage_timed_notifications',
+  '145_wos05_commercial_candidate_stage_deadlines',
+  '146_wos05_commercial_candidate_stage_notices',
+  '147_wos05_invoice_batch_delegation',
+  '148_wos05_commercial_candidate_delegation',
 ];
 
 export function expectedMigrationsFrom(first) {

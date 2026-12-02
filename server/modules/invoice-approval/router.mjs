@@ -8,6 +8,9 @@ import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { approvalEventIdentity } from '../../../shared/work-approval.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { currentStageDeadline } from '../../../shared/approval-stage-deadline.mjs';
+import { invoiceStageNoticeHistory } from './stage-notices.mjs';
+import { invoiceDelegationEvidence } from './delegation.mjs';
 import {
   validInvoiceBatchApprovalPolicy,
   invoiceBatchApprovalState,
@@ -258,15 +261,35 @@ export const createInvoiceBatchApprovalRouter = (o) => {
           ],
         )
       ).rows[0];
+      const previousDuration = prior?.definition.stageDueMinutes ?? null;
+      const duration = p.definition.stageDueMinutes ?? null;
+      const timed = previousDuration !== null || duration !== null;
       await o.audit(c, r, {
         module: 'Invoice Batch Approval',
         action: 'Configure Policy',
         entityType: 'InvoiceBatchPolicy',
         entityId: policyId,
-        newValue: { policyId, engagementId: d.engagementId },
+        oldValue: timed && prior ? { policyId: prior.id, stageDueMinutes: previousDuration } : null,
+        newValue: { policyId, engagementId: d.engagementId, ...(timed ? { stageDueMinutes: duration } : {}) },
         reason: 'Prospective invoice batch policy.',
         details: 'No role or account grant was created.',
       });
+      const settings = (definition) => ({
+        reminderLeadMinutes: definition.reminderLeadMinutes ?? null,
+        escalationUserId: definition.escalationUserId ?? null,
+        overdueTemplateConfigured: Object.hasOwn(definition, 'overdueTemplate'),
+      });
+      if (['reminderLeadMinutes', 'escalationUserId', 'overdueTemplate'].some(
+        key => Object.hasOwn(p.definition, key) || (prior && Object.hasOwn(prior.definition, key)),
+      )) {
+        await o.audit(c, r, {
+          module: 'Invoice Batch Approval', action: 'Configure Stage Notifications',
+          entityType: 'InvoiceBatchPolicy', entityId: policyId,
+          oldValue: prior ? settings(prior.definition) : null, newValue: settings(p.definition),
+          reason: 'Prospective invoice stage notification policy.',
+          details: 'Deadline reminders and escalation use retained policy settings and current recipient scope.',
+        });
+      }
       return { ...(await envelope(c, r)), policy: policyView(p), replayed: false };
     }),
   );
@@ -311,7 +334,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
     const source = await batch(c, r, i.batch_id, lock);
     return { i, source };
   };
-  const approvalView = async (c, i) => {
+  const approvalView = async (c, i, observedAt) => {
     const p = (
         await c.query('select *,effective_from::text from invoice_batch_approval_policies where id=$1', [
           i.policy_id,
@@ -330,12 +353,21 @@ export const createInvoiceBatchApprovalRouter = (o) => {
             [i.id],
           )
         ).rows[0] ?? null,
-      current = (
+      observation = (
         await c.query(
-          'select invoice_batch_approval_review_current(i) current from invoice_batch_approval_instances i where id=$1',
+          'select invoice_batch_approval_review_current(i) current, statement_timestamp() as now from invoice_batch_approval_instances i where id=$1',
           [i.id],
         )
-      ).rows[0].current;
+      ).rows[0];
+    const state = cancel
+      ? { status: 'Cancelled', sequence: transitions.length, currentStage: null }
+      : invoiceBatchApprovalState(p.definition, transitions);
+    const deadline = currentStageDeadline(
+      p.definition.stageDueMinutes, observation.current ? state.currentStage : null,
+      i.created_at, transitions, observedAt ?? observation.now,
+    );
+    const deliveries = p.definition.stageDueMinutes === undefined ? [] : await invoiceStageNoticeHistory(c, i.id);
+    const delegations = await invoiceDelegationEvidence(c,i.id,observation.current ? state.currentStage : null,transitions);
     return {
       id: i.id,
       batchId: i.batch_id,
@@ -355,10 +387,11 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       total: String(i.total),
       createdAt: i.created_at,
       policy: policyView(p),
-      state: cancel
-        ? { status: 'Cancelled', sequence: transitions.length, currentStage: null }
-        : invoiceBatchApprovalState(p.definition, transitions),
-      current,
+      state,
+      current: observation.current,
+      ...(deadline ? { stageDeadline: deadline } : {}),
+      ...(deliveries.length ? { stageNoticeDeliveries: deliveries } : {}),
+      ...(delegations.length ? { delegations } : {}),
       transitions,
       cancellation: cancel,
     };
@@ -467,7 +500,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
   router.get(
     '/instances',
     handle(false, async (c, r) => {
-      const q = parse(z.object({ engagementId: id, after: uuid.optional() }).strict(), r.query);
+      const q = parse(z.object({ engagementId: id, after: uuid.optional(), timing: z.literal('overdue').optional() }).strict(), r.query);
       await authorize(c, r);
       const target = await engagement(c, r, q.engagementId);
       const args = [...scope(r), q.engagementId],
@@ -482,15 +515,34 @@ export const createInvoiceBatchApprovalRouter = (o) => {
         args.push(r.user.sub,r.user.activeRole);
         managedScope=`(b.source_type='FULL_LINE_REVERSAL' or (b.source_type in ('MANAGED_SERVICE_PERIOD','MANAGED_SERVICE_UNIT') and invoice_notice_source_authorized(b,$${args.length-1},$${args.length})))`;
       }
+      let observedAt;
+      let timingFilter = '';
+      if (q.timing === 'overdue') {
+        observedAt = (await c.query("select date_trunc('milliseconds', statement_timestamp()) as now")).rows[0].now;
+        args.push(observedAt);
+        timingFilter = `and exists (
+          select 1 from invoice_batch_approval_policies p where p.id=i.policy_id and p.definition ? 'stageDueMinutes'
+            and invoice_batch_approval_review_current(i)
+            and date_trunc('milliseconds', coalesce((select t.created_at from invoice_batch_approval_transitions t
+              where t.instance_id=i.id order by t.sequence desc limit 1), i.created_at))
+              + make_interval(mins => (p.definition->>'stageDueMinutes')::numeric::integer) < $${args.length}::timestamptz
+        )`;
+      }
       args.push(q.after ?? null);
       const rows = (
         await c.query(
-          `select i.* from invoice_batch_approval_instances i join invoice_draft_batches b on b.id=i.batch_id where i.organization_id=$1 and i.legal_entity_id=$2 and b.engagement_id=$3 and ${correctionScope} and ${managedScope} and ($${args.length}::uuid is null or i.id>$${args.length}::uuid) and not exists(select 1 from invoice_draft_lines l join commercial_tm_valuations v on v.id=l.snapshot_id join work_submission_evidence e on e.id=v.submission_id join timesheets h on h.id=e.timesheet_id left join employees worker on worker.id=h.employee_id where l.batch_id=b.id and not coalesce((${workerWhere}),false)) order by i.id limit 51`,
+          `select i.* from invoice_batch_approval_instances i join invoice_draft_batches b on b.id=i.batch_id
+           where i.organization_id=$1 and i.legal_entity_id=$2 and b.engagement_id=$3 and ${correctionScope} and ${managedScope}
+             and ($${args.length}::uuid is null or i.id>$${args.length}::uuid) ${timingFilter}
+             and not exists(select 1 from invoice_draft_lines l join commercial_tm_valuations v on v.id=l.snapshot_id
+               join work_submission_evidence e on e.id=v.submission_id join timesheets h on h.id=e.timesheet_id
+               left join employees worker on worker.id=h.employee_id where l.batch_id=b.id and not coalesce((${workerWhere}),false))
+           order by i.id limit 51`,
           args,
         )
       ).rows;
       const approvals = [];
-      for (const row of rows.slice(0, 50)) approvals.push(await approvalView(c, row));
+      for (const row of rows.slice(0, 50)) approvals.push(await approvalView(c, row, observedAt));
       return {
         ...(await envelope(c, r)),
         approvals,

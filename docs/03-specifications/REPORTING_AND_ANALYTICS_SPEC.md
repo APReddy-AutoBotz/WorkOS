@@ -4,6 +4,8 @@ The overview reports the arithmetic mean of the measured worker percentages and 
 
 Weekly actuals in the planning and utilization report APIs use the most recent currently approved timesheet with a week ending on or before the source date. Forecast allocation uses the horizon end independently. This cutoff compares work dates. Historical approval status at the time of the report is outside this calculation.
 
+Employee self-service uses the latest currently approved week ending on or before the server's UTC date. For the seven dates through that week end, it uses the same approved category inclusion and effective eligible available capacity as the governed selected-period report. The summary shows the range and known hour totals. An absent approved week, incomplete evidence, zero eligible capacity and a measured zero are distinct outcomes.
+
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.
@@ -35,6 +37,10 @@ Deterministic signals include missing/late timesheets, unapproved work, source e
 Each signal has entity, severity, reason, owner, suggested action, as-of date and source evidence. Signals do not autonomously create eligibility events, register items, invoice-ready lines, occupancy records or finance/approval state.
 
 ## Read models and reconciliation
+
+The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. Organization-wide and deployment-wide audit views have read-only controls.
+
+Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
 

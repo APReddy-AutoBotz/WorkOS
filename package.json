@@ -187,7 +187,7 @@
     "test:session-revocation-postgres": "node tests/session-revocation-postgres-smoke.mjs",
     "test:session-logout-browser": "node tests/session-logout-browser-smoke.mjs",
     "test:leave-decision-independence": "node tests/leave-decision-independence-postgres-smoke.mjs",
-    "test:notification-diagnostics": "node tests/notification-diagnostics-smoke.mjs",
+    "test:notification-diagnostics": "node tests/notification-diagnostics-smoke.mjs && node tests/notification-providers-smoke.mjs",
     "test:notification-delivery-scope": "node tests/notification-delivery-scope-postgres-smoke.mjs",
     "test:notification-diagnostics-browser": "node tests/notification-diagnostics-browser-smoke.mjs",
     "test:csv-output-safety": "node --import tsx tests/csv-output-safety-smoke.mjs",
@@ -256,7 +256,7 @@
     "pg": "^8.20.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "7.18.2",
+    "react-router-dom": "7.18.7",
     "recharts": "^3.8.1",
     "tailwind-merge": "^3.5.0",
     "zod": "^4.3.6"

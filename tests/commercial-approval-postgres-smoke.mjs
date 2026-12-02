@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { runMigrations } from '../server/migration-runner.mjs';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
   migrateCommercialDatabase,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
@@ -14,7 +17,7 @@ const root = '/api/v1/commercial-candidate-approvals',
     return v.body;
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(144, (rootDir) => runMigrations({pool, rootDir, logger: {log() {}}}));
   const fx = await seedCapacity(pool),
     admin = fx.identities.manager,
     reviewer = fx.identities.denied;
@@ -132,8 +135,37 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         },
         req = ok(await request(root + '/requests', { method: 'POST', body: reqCmd }), 201).approval;
       assert.equal(req.state.status, 'Pending');
+      assert.equal(req.stageTiming, undefined);
       assert.equal(ok(await request(root + '/requests', { method: 'POST', body: reqCmd })).replayed, true);
-      assert.equal(ok(await request(root + '/receipts/request/' + reqCmd.requestId)).approval.id, req.id);
+      assert.deepEqual(ok(await request(root + '/receipts/request/' + reqCmd.requestId)).approval, req);
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
+        expectedMigrationsFrom('145_wos05_commercial_candidate_stage_deadlines'));
+      assert.deepEqual(ok(await request(root + '/instances/' + req.id)).approval, req);
+      assert.deepEqual(ok(await request(root + '/requests?' + new URLSearchParams({candidateId:rate.id,overdueOnly:'true'}))).approvals, []);
+      const deniedEscalation = await request(root+'/policies',{method:'POST',body:{...polCmd,requestId:randomUUID(),
+        expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),
+        definition:{...definition,stageDueMinutes:5,escalationUserId:fx.identities.reader.id}}});
+      assert.equal(deniedEscalation.status,403,JSON.stringify(deniedEscalation.body));
+      assert.equal(deniedEscalation.body.error.code,'COMMERCIAL_APPROVAL_AUTHORITY');
+      for (const [stageDueMinutes, valid] of [[1,true],[2147483647,true],[0,false],[1.5,false],[2147483648,false],['1',false],[null,false],[true,false]]) {
+        const checked = (await pool.query('select valid_commercial_approval_definition($1::jsonb) as valid',
+          [{...definition,stageDueMinutes}])).rows[0];
+        assert.equal(checked.valid, valid, String(stageDueMinutes));
+      }
+      await pool.query(`create function strip_synthetic_commercial_deadline_audit() returns trigger language plpgsql as $$
+        begin new.new_value:=new.new_value-'stageDueMinutes'; return new; end $$;
+        create trigger strip_synthetic_commercial_deadline_audit before insert on audit_logs
+        for each row when(new.action='Configure Candidate Approval') execute function strip_synthetic_commercial_deadline_audit()`);
+      try {
+        const refused = await request(root+'/policies', {method:'POST',body:{...polCmd,requestId:randomUUID(),
+          expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),definition:{...definition,stageDueMinutes:5}}});
+        assert.equal(refused.status,409,JSON.stringify(refused.body));
+        assert.equal(refused.body.error.code,'COMMERCIAL_APPROVAL_CONFLICT');
+        assert.equal((await pool.query('select count(*)::int n from commercial_candidate_approval_policies where candidate_id=$1',
+          [rate.id])).rows[0].n,1);
+      } finally {
+        await pool.query('drop trigger strip_synthetic_commercial_deadline_audit on audit_logs; drop function strip_synthetic_commercial_deadline_audit()');
+      }
       const inbox = ok(await request('/api/v1/work-approvals/inbox', { identity: reviewer })),
         notice = inbox.notifications.find(
           (n) => n.kind === 'commercial-candidate-approval' && n.instanceId === req.id,
@@ -711,7 +743,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         "update projects set manager_id=null where id='" + f.projectId + "'",
         'lock_commercial_candidate_worker_witness',
       );
-      const createReview = async (suffix, stages = definition.stages) => {
+      const createReview = async (suffix, stages = definition.stages, timing = {}) => {
         const candidate = ok(
             await request('/api/v1/rate-candidates/candidates', {
               method: 'POST',
@@ -753,7 +785,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               body: {
                 ...polCmd,
                 requestId: randomUUID(),
-                definition: { ...definition, stages, candidateId: candidate.id },
+                definition: { ...definition, ...timing, stages, candidateId: candidate.id },
               },
             }),
             201,
@@ -767,11 +799,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           };
         return { candidate, owner, policy, command };
       };
-      const loss = await createReview('owner-loss'),
+      const loss = await createReview('owner-loss', definition.stages, {stageDueMinutes:5}),
         lossReq = ok(await request(root + '/requests', { method: 'POST', body: loss.command }), 201).approval,
         lossView = ok(await request(root + '/instances/' + lossReq.id, { identity: reviewer }));
+      assert.equal(lossView.approval.stageTiming.overdue,false);
       await pool.query("update users set status='Inactive' where id=$1", [admin.id]);
       try {
+        const stale = ok(await request(root + '/instances/' + lossReq.id, {identity:reviewer})).approval;
+        assert.equal(stale.current,false);
+        assert.equal(stale.stageTiming,undefined);
         const denied = await request(root + '/instances/' + lossReq.id + '/decisions', {
           method: 'POST',
           identity: reviewer,

@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import {delegationBindingSchema,validInstanceDelegations,validStageReceipt} from './canonicalDelegations';
 import {
   validCommercialCandidatePolicy,
   commercialApprovalState,
 } from '../../shared/commercial-candidate-approval.mjs';
 import { api, ApiClientError } from './apiClient';
-import { captureRateContext, type RateKind } from './rateCandidates';
+import { captureRateContext, rateCandidateSchema, type RateKind } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
   date = z.string().date(),
@@ -38,6 +39,7 @@ const transition = z
     requestId: uuid,
     reason,
     createdAt: instant,
+    delegationBindingId: uuid.optional(),
   })
   .strict();
 const cancellation = z
@@ -71,6 +73,12 @@ const approval = z
     current: z.boolean(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
+    delegations: z.array(delegationBindingSchema).max(10).optional(),
+    stageTiming: z.object({ dueAt: instant, overdue: z.boolean() }).strict().optional(),
+    stageNotices: z.array(z.object({
+      stage:z.number().int().min(0).max(9),dueAt:instant,kind:z.enum(['Reminder','Overdue']),
+      attempts:z.number().int().min(0),status:z.enum(['Delivered','Expired','Recipient unavailable','Pending']),
+    }).strict()).max(20).optional(),
   })
   .strict()
   .refine((v) => {
@@ -79,18 +87,22 @@ const approval = z
         candidateId: string;
         kind: string;
         stages: Array<{ userId: string; role: string }>;
+        stageDueMinutes?: number;
       };
       const base = commercialApprovalState(d, v.transitions);
       return (
+        validInstanceDelegations(v,d.stages) &&
         v.transitions.every(
           (t) =>
-            d.stages[t.stage]?.userId === t.actorId &&
-            d.stages[t.stage]?.role === t.activeRole &&
+            validStageReceipt(d.stages,v.delegations,t) &&
             t.actorId !== v.requesterUserId,
         ) &&
         d.candidateId === v.candidateId &&
         v.policy.candidateId === v.candidateId &&
         v.state.sequence === base.sequence &&
+        Boolean(v.stageTiming) === (v.current && base.status === 'Pending' && d.stageDueMinutes !== undefined) &&
+        (!v.stageNotices || (d.stageDueMinutes !== undefined && v.stageNotices.every(n => n.stage < d.stages.length) &&
+          new Set(v.stageNotices.map(n => n.stage + ':' + n.kind)).size === v.stageNotices.length)) &&
         (v.cancellation
           ? v.state.status === 'Cancelled' && v.state.currentStage === null && !v.current
           : v.state.status === base.status && v.state.currentStage === base.currentStage)
@@ -272,12 +284,20 @@ const checked = (a: CommercialApproval, candidateId: string, k: RateKind) => {
 };
 export { captureRateContext };
 export const commercialCandidateApprovals = {
-  load: async (candidateId: string, k: RateKind, c: RateContext | null) => {
+  inspectReviewSource: async (id: string, k: RateKind, c: RateContext | null) => {
+    if (!uuid.safeParse(id).success) return bad();
+    const value = await call('GET', '/instances/' + id + '/review-source?' + new URLSearchParams({kind:k}), c, k, 'decide');
+    const parsed = z.object({...envelope, approval, candidate:rateCandidateSchema}).strict().safeParse(value);
+    if (!parsed.success || parsed.data.approval.id !== id || parsed.data.candidate.kind !== k) return bad();
+    checked(parsed.data.approval,parsed.data.candidate.id,k);
+    return parsed.data;
+  },
+  load: async (candidateId: string, k: RateKind, c: RateContext | null, overdueOnly = false) => {
     if (!uuid.safeParse(candidateId).success) return bad();
     const q = '?' + new URLSearchParams({ candidateId });
     const [a, b] = await Promise.all([
       call('GET', '/policies' + q + '&includeEffective=true', c, k, 'read'),
-      call('GET', '/requests' + q, c, k, 'read'),
+      call('GET', '/requests' + q + (overdueOnly ? '&overdueOnly=true' : ''), c, k, 'read'),
     ]);
     const p = z
         .object({
@@ -304,6 +324,7 @@ export const commercialCandidateApprovals = {
       p.data.actorUserId !== r.data.actorUserId ||
       p.data.candidateId !== candidateId ||
       r.data.candidateId !== candidateId ||
+      (overdueOnly && r.data.approvals.some((x) => x.stageTiming?.overdue !== true)) ||
       (p.data.effectivePolicy &&
         (p.data.effectivePolicy.candidateId !== candidateId ||
           (p.data.effectivePolicy.definition as { kind: string }).kind !== k ||
@@ -339,7 +360,8 @@ export const commercialCandidateApprovals = {
       return bad();
     const mode = receipt ? 'read' : op.type === 'decision' ? 'decide' : 'manage',
       path = receipt
-        ? '/receipts/' + op.type + '/' + op.data.requestId
+        ? '/receipts/' + op.type + '/' + op.data.requestId +
+          (op.type === 'decision' ? '?' + new URLSearchParams({instanceId:op.id}) : '')
         : op.type === 'policy'
           ? '/policies'
           : op.type === 'request'

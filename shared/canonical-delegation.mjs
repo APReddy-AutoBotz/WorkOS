@@ -2,6 +2,8 @@ import {approvalKeys, approvalUuid, approvalText} from './work-approval.mjs';
 import {compareCapabilityIds} from './workforce-capabilities.mjs';
 
 export const DELEGATION_KINDS = Object.freeze(['Creation', 'Leave', 'Material', 'Work']);
+export const INVOICE_DELEGATION_KIND = 'Invoice';
+export const COMMERCIAL_DELEGATION_KINDS = Object.freeze(['CommercialBilling', 'CommercialCost']);
 
 export function delegationInstant(value) {
   return typeof value === 'string'
@@ -11,6 +13,15 @@ export function delegationInstant(value) {
 }
 
 export function validDelegationDefinition(definition) {
+  const kind = definition?.sourceKinds?.[0];
+  const exactIds = kind === INVOICE_DELEGATION_KIND ? 'invoiceBatchIds'
+    : COMMERCIAL_DELEGATION_KINDS.includes(kind) ? 'commercialCandidateIds' : null;
+  if (exactIds) {
+    if (!approvalKeys(definition, ['delegateUserId','role',exactIds,'sourceKinds','clockBasis','cohort','startsAt','endsAt'])) return false;
+    const {[exactIds]:ids,sourceKinds,...shared} = definition;
+    return Array.isArray(sourceKinds) && sourceKinds.length === 1 && Array.isArray(ids)
+      && ids.every(approvalUuid) && validDelegationDefinition({...shared,workerIds:ids,sourceKinds:['Work']});
+  }
   if (!approvalKeys(definition, ['delegateUserId','role','workerIds','sourceKinds','clockBasis','cohort','startsAt','endsAt'])) return false;
   const {delegateUserId,role,workerIds,sourceKinds,clockBasis,cohort,startsAt,endsAt} = definition;
   return approvalUuid(delegateUserId) && approvalText(role,100)

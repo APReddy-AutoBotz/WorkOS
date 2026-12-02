@@ -14,6 +14,7 @@ import {MilestoneBillingWorkspace} from '../components/MilestoneBillingWorkspace
 import {InvoiceActionNotice} from '../components/InvoiceActionNotice';
 import {BillingReconciliation} from '../components/BillingReconciliation';
 import {ReviewedInvoiceBatch} from '../components/ReviewedInvoiceBatch';
+import {ReviewedCommercialDecisions} from '../components/ReviewedCommercialDecisions';
 import {InvoiceBillingConfirmation} from '../components/InvoiceBillingConfirmation';
 import {InvoiceNoticeRecovery} from '../components/InvoiceNoticeRecovery';
 import {InvoiceNoticeConfiguration} from '../components/InvoiceNoticeConfiguration';
@@ -297,6 +298,7 @@ export const CommercialDraftingWorkspace = () => {
     {(!owned && state.status !== 'loading') && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Content and draft cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status" className="mb-5">{state.message || 'Loading commercial drafting…'}</p>}
     {owned && state.message && state.status !== 'loading' && <p role={state.status === 'error' ? 'alert' : 'status'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
+    <ReviewedCommercialDecisions/>
     {workspace && <>
       <GovernedTmWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceNoticeConfiguration choices={deliveryChoices}/>
@@ -306,7 +308,7 @@ export const CommercialDraftingWorkspace = () => {
       <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceCsvWorkspace choices={deliveryChoices}/>
       <InvoiceNoticeRecovery choices={deliveryChoices}/>
-      <ReviewedInvoiceBatch choices={invoiceChoices}/>
+      <ReviewedInvoiceBatch choices={deliveryChoices}/>
       <InvoiceBatchApprovalWorkspace choices={deliveryChoices}/>
       <InvoiceDraftWorkspace choices={[...draftEngagements.flatMap(x=>x.clientId&&x.contractId&&x.currency?[{id:x.id,label:x.name,clientId:x.clientId,contractId:x.contractId,currency:x.currency,...(x.model==='managed_service'?{sourceType:'MANAGED_SERVICE_UNIT' as const}:x.model==='retainer'?{sourceType:'RETAINER_PERIOD' as const}:x.model==='fixed_fee'?{sourceType:'FIXED_FEE_INSTALLMENT' as const}:x.model==='milestone'?{sourceType:'MILESTONE_ACCEPTANCE' as const}:{})}]:[]),...workspace.engagements.flatMap(x=>x.model==='managed_service' && state.context?.canIssuePeriods && x.clientId && x.contractId && x.currency ? [{id:x.id,label:x.name+' · fixed-period charges',clientId:x.clientId,contractId:x.contractId,currency:x.currency,sourceType:'MANAGED_SERVICE_PERIOD' as const}]:[])]}/>
       <TmBillingEligibilityWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
