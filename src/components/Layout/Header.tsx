@@ -1,5 +1,5 @@
 import { Search, Bell, User, Settings as SettingsIcon, LogOut, Users, BriefcaseBusiness, Building2, BarChart3, ShieldCheck, Database, KeyRound, X, ClipboardCheck, CalendarDays, CheckCircle2, MailCheck, Link as LinkIcon, Download, type LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { authService } from '../../services/authService';
 import { useNavigate } from 'react-router-dom';
 import { adminService, allocationService, clientService, employeeService, projectService } from '../../services/api';
@@ -28,9 +28,7 @@ export const Header = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isPasswordOpen, setIsPasswordOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const passwordForm = useRef<HTMLFormElement>(null);
   const [passwordNotice, setPasswordNotice] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [switchingRole, setSwitchingRole] = useState<string | null>(null);
@@ -221,9 +219,7 @@ export const Header = () => {
   };
 
   const resetPasswordForm = () => {
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    passwordForm.current?.reset();
     setPasswordNotice(null);
     setIsChangingPassword(false);
   };
@@ -236,7 +232,14 @@ export const Header = () => {
     setIsPasswordOpen(false);
   };
 
-  const submitPasswordChange = async () => {
+  const submitPasswordChange = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isChangingPassword) return;
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const currentPassword = String(values.get('currentPassword') ?? '');
+    const newPassword = String(values.get('newPassword') ?? '');
+    const confirmPassword = String(values.get('confirmPassword') ?? '');
     if (newPassword !== confirmPassword) {
       setPasswordNotice({ type: 'danger', message: 'New password and confirmation do not match.' });
       return;
@@ -253,9 +256,7 @@ export const Header = () => {
       return;
     }
     setPasswordNotice({ type: 'success', message: 'Password changed successfully.' });
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    form.reset();
     setIsPasswordOpen(false);
   };
 
@@ -426,7 +427,7 @@ export const Header = () => {
       </header>
       {isPasswordOpen && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-dark/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-border-light bg-white shadow-2xl animate-in zoom-in-95 duration-200">
+          <form ref={passwordForm} onSubmit={submitPasswordChange} className="w-full max-w-md overflow-hidden rounded-3xl border border-border-light bg-white shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-6">
               <div className="flex items-start gap-4">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-primary">
@@ -456,18 +457,17 @@ export const Header = () => {
                 <span className="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-400">Current Password</span>
                 <input
                   type="password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  name="currentPassword"
                   className="w-full rounded-xl border border-border-light px-4 py-3 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:ring-4 focus:ring-primary/10"
                   autoComplete="current-password"
+                  required
                 />
               </label>
               <label className="block">
                 <span className="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-400">New Password</span>
                 <input
                   type="password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
+                  name="newPassword"
                   className="w-full rounded-xl border border-border-light px-4 py-3 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:ring-4 focus:ring-primary/10"
                   autoComplete="new-password"
                 />
@@ -476,8 +476,7 @@ export const Header = () => {
                 <span className="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-400">Confirm New Password</span>
                 <input
                   type="password"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  name="confirmPassword"
                   className="w-full rounded-xl border border-border-light px-4 py-3 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:ring-4 focus:ring-primary/10"
                   autoComplete="new-password"
                 />
@@ -492,15 +491,14 @@ export const Header = () => {
                 {isPasswordChangeRequired ? 'Secure Sign Out' : 'Close'}
               </button>
               <button
-                type="button"
-                onClick={submitPasswordChange}
+                type="submit"
                 disabled={isChangingPassword}
                 className="rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-200 transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isChangingPassword ? 'Updating...' : 'Update Password'}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </>
