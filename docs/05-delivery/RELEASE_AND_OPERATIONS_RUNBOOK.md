@@ -1120,6 +1120,8 @@ To delegate a stage after applying migration 158, copy the current **Review poli
 
 Run `node tests/budget-approval-postgres-smoke.mjs --delegated-timing` against disposable PostgreSQL to check an actual reminder window and deadline. Confirm an independent receipt for each eligible stage reviewer.
 
+When rehearsing the integrated delegation candidate, record the migration 158 and delegated approval evidence against its exact tested image. Include `npm run test:session-logout-browser` for the mandatory temporary-password change and sign-out used by a newly provisioned reviewer. The verified integration draft provides that workflow and the inherited password form. [Integration draft](https://github.com/APReddy-AutoBotz/WorkOS/pull/510)
+
 For application rollback, retain migration 158 with the grant, binding and decision records. Revoke active grants through a compatible application when ending delegation coverage. Keep a compatible reader for protected history and check named approval and pending notice delivery before switching traffic.
 
 In the commercial amendment workspace, select an engagement or project and load **Budget amendment approvals**. Grant `commercial.budget_approvals.configure` to the scoped policy operator and `commercial.budget_approvals.decide` to the named reviewers, along with the corresponding commercial, approval and notification access. Migration 151 adds the permission definitions and starts with no configured policy. An effective policy covers budget, budget hours, expense budget and labor-cost budget changes supported by the selected source.
