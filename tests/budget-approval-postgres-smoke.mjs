@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
   seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
@@ -30,6 +31,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;
+    await seedRequiredApprovalStageChannels(pool,applicant.id);
     const second={id:randomUUID(),username:'synthetic-budget-stage-two',role:first.role};
     await pool.query("insert into users(id,username,email,status) values($1,$2,'synthetic-budget-stage-two@example.test','Active')",[second.id,second.username]);
     await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
@@ -248,6 +250,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual(reminders[0].reasons,['current_stage_approver']);
     assert.equal(reminders[0].eventKey,'approval.action_required');
     assert.equal(lateNotice.policyClass,'CONTROL_MANDATORY');
+    await assertApprovalStageIntent(pool,lateNotice,first.id,'Budget');
     assert.equal(lateNotice.locale,'fr-CA');
     assert.equal(lateNotice.title,'Délai dépassé');
     assert.equal(lateNotice.body,`Étape 1 pour Engagement/${engagementId}.`);
