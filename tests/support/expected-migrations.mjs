@@ -192,6 +192,7 @@ const expected = [
   '163_wos07_approval_stage_external_channels',
   '164_wos07_assignment_notice_source',
   '165_wos07_effective_assignment_notices',
+  '166_wos07_commercial_prompt_channels',
 ];
 
 export function expectedMigrationsFrom(first) {
