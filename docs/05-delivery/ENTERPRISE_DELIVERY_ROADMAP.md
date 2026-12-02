@@ -94,7 +94,7 @@ The prompt and provider-upgrade checkpoint are on Draft #491 at `85a46e03c40cc7f
 
 #### Budget amendment approval checks
 
-On a candidate that includes migration 151, use a configured engagement or project with a scoped change owner and independent reviewers. Save the budget preview and check the proposer and owner notices. Submit the proposal and have each named reviewer decide in order. Compare the retained decimal terms and effective date after the proposer separately adopts the approved proposal. Record a rejection and verify that the rejected proposal cannot be adopted. Record the selected policy version and each scoped receipt in the buyer evidence. [Budget approval draft #493](https://github.com/APReddy-AutoBotz/WorkOS/pull/493) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46805522096)
+On a candidate that includes migration 151, use a configured engagement or project with a scoped change owner and independent reviewers. Save the budget preview and check the proposer and owner notices. Submit the proposal and have each named reviewer decide in order. Compare the retained decimal terms and effective date after the proposer separately adopts the approved proposal. Record a rejection and verify that the rejected proposal cannot be adopted. Record the selected policy version and each scoped receipt in the buyer evidence. [Budget approval draft #493](https://github.com/APReddy-AutoBotz/WorkOS/pull/493) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46806099872)
 
 #### Audit CSV checks
 
