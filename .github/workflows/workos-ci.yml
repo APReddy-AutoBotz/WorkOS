@@ -250,7 +250,8 @@ jobs:
       - *install
       - *build
 
-      - name: Install Chromium for synthetic browser checks
+      - &chromium
+        name: Install Chromium for synthetic browser checks
         run: |
           npx --no-install playwright install chromium
           if ! node --input-type=module -e "import {chromium} from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
@@ -411,6 +412,34 @@ jobs:
           test:client-profiles-browser
           BROWSER_JOURNEYS
 
+      - name: Verify real import-to-audit browser and PostgreSQL journey
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: npm run test:import-audit-journey
+
+      - name: Verify audited Data Quality downloads in Chromium
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/data-quality-export-browser-smoke.mjs
+
+      - name: Verify real scoped client profiles PostgreSQL browser journey
+        run: npm run test:client-profiles-journey
+
+  commercial-journeys:
+    name: Verify commercial and invoice journeys
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - *chromium
+
       - name: Verify commercial ownership, approvals, adopted rates, valuation and eligibility in PostgreSQL
         run: |
           node tests/commercial-approval-postgres-smoke.mjs
@@ -492,16 +521,6 @@ jobs:
           node tests/rate-adoption-journey-browser-smoke.mjs
           node tests/tm-billing-eligibility-journey-browser-smoke.mjs
 
-      - name: Verify real import-to-audit browser and PostgreSQL journey
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: npm run test:import-audit-journey
-
-      - name: Verify audited Data Quality downloads in Chromium
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: node tests/data-quality-export-browser-smoke.mjs
-
       - name: Verify commercial drafting PostgreSQL migration and API acceptance
         run: npm run test:commercial-drafting-postgres
 
@@ -513,9 +532,6 @@ jobs:
 
       - name: Verify real governed lifecycle PostgreSQL browser journey
         run: npm run test:commercial-lifecycle-journey
-
-      - name: Verify real scoped client profiles PostgreSQL browser journey
-        run: npm run test:client-profiles-journey
 
   application:
     name: Run application and deployment checks
@@ -619,7 +635,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, journeys, application, secret-scan]
+    needs: [scope, database, journeys, commercial-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -629,6 +645,7 @@ jobs:
           PROSE: ${{ needs.scope.outputs.prose }}
           DATABASE: ${{ needs.database.result }}
           JOURNEYS: ${{ needs.journeys.result }}
+          COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
           APPLICATION: ${{ needs.application.result }}
           SECRETS: ${{ needs.secret-scan.result }}
           CONTAINER_ARTIFACT_ID: ${{ needs.application.outputs.container-artifact-id }}
@@ -639,9 +656,9 @@ jobs:
             exit 1
           fi
           if [[ "$PROSE" == true ]]; then
-            [[ "$DATABASE" == skipped && "$JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
+            [[ "$DATABASE" == skipped && "$JOURNEYS" == skipped && "$COMMERCIAL_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
           else
-            [[ "$DATABASE" == success && "$JOURNEYS" == success && "$APPLICATION" == success ]]
+            [[ "$DATABASE" == success && "$JOURNEYS" == success && "$COMMERCIAL_JOURNEYS" == success && "$APPLICATION" == success ]]
             [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           fi
 

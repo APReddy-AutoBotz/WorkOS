@@ -976,7 +976,7 @@ WOS-APR-005. Migration 121 and the overdue worker retain elapsed stage deadlines
 
 WOS-OPS-007 covers the progress-document CI path in `.github/workflows/workos-ci.yml`. The pinned Gitleaks CLI scans all fetched refs for every event. The release runbook describes the scope and full-validation fallback.
 
-WOS-OPS-007 and WOS-NFR-RELSE-001 cover concurrent deployment and application verification and publication of the tested container. The [container checks](../../tests/container-inputs-smoke.mjs) exercise the final gate for successful, failed, cancelled and skipped job results and verify the scoped artifact ID, exact source revision and complete payload checksums before publication.
+WOS-OPS-007 and WOS-NFR-RELSE-001 cover concurrent deployment, application verification and publication of the tested container. The [container checks](../../tests/container-inputs-smoke.mjs) exercise the final gate for successful, failed, cancelled and skipped job results across both journey jobs and verify the scoped artifact ID, exact source revision and complete payload checksums before publication.
 
 ### Discounts and write-offs against an original charge
 
