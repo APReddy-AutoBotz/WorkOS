@@ -160,6 +160,8 @@ WOS-CORE-004/005, WOS-ORG-001 and WOS-ORG-006. Organization profile and terminol
 
 WOS-CORE-004/005 and WOS-ORG-002. Legal-entity profile publication now records the predecessor's exact end-date change under the selected entity's audit scope. In an Asia/Kolkata API process, PostgreSQL verified the inclusive UTC end-date boundary, scoped receipt visibility and rollback on publication audit failure. Review this draft after #501. [Legal-entity profile audit draft #502](https://github.com/APReddy-AutoBotz/WorkOS/pull/502) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46889778246)
 
+WOS-CORE-004/005, WOS-IAM-005 and WOS-WKF-006. The setup worker transition now rechecks the active role's worker relationship after taking the worker lock. The PostgreSQL journey verified both API aliases, loss of scope while waiting, exact-entity replay and atomic history and status rollback after audit failure. Review this draft after #502. [Worker lifecycle scope and audit draft #503](https://github.com/APReddy-AutoBotz/WorkOS/pull/503) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46891197136)
+
 WOS-04 employee self-service now connects selected-period draft and rejection actions to the worker’s saved timesheet. The governed period calculation supplies employee utilization, and the employee browser journey verifies the correction path across approval states.
 
 WOS-04 utilization coverage is visible in the overview. Current exceptions and the current average use workers with a qualifying approved week and positive configured weekly hours.
