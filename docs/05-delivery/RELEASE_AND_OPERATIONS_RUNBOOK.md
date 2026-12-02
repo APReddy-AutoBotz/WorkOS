@@ -278,6 +278,14 @@ Under **External delivery event**, select **Invoice draft needs remediation**. A
 
 Inspect sanitized attempts in the event selector. Confirmed provider refusal follows bounded retry rules. Reconcile unconfirmed acceptance against the retained attempt before sending again. Disable the affected policies to stop external delivery. Keep the migration, assessments, required in-app receipts and attempt records. If an application rollback is needed, compare the image's migration manifest with the applied ledger and use a compatible image or a forward correction.
 
+### External approval completion notices
+
+Apply migration 169 before starting the application. Under **External delivery event**, select **Approval completed**. A settings operator can publish localized plain-text Email and Teams policies for the current legal entity. Select Optional to send only to recipients who selected the channel. Each recipient can turn In-app, Email and Teams on or off independently. To turn off an external channel for new completion notices and suppress its outstanding attempts, publish a Disabled version. Policies apply prospectively.
+
+The completion notification uses the retained final approval and its canonical recipient reasons. Eligible sources include work, assignments, leave, rate and cost candidates, budgets, purchase-order release, contract terms, T&M valuation policy, T&M and milestone eligibility, invoice batches and line reversal reviews. The worker checks current scope, channel preference, policy, release and destination before each attempt. Use external copy that directs recipients to the signed-in workspace.
+
+Inspect sanitized attempts and the scoped enqueue-failure count in the event selector. A queue failure preserves the recorded decision and its canonical recipient history. Confirmed provider refusals retry with bounded backoff. Reconcile an unconfirmed attempt before sending again. Disable the external policies for rollback and retain the migration, scope-specific policy versions, recipient records and attempt history. Use a rollback image that supports the applied migration ledger.
+
 ### Provider degradation alerts
 
 Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.

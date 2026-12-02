@@ -1,6 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
-import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
 
 const leaseSeconds = 120;
@@ -167,7 +167,8 @@ export function startWorkPeriodChannelWorker(pool, server, providers, approvalOp
 export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
   return startChannelWorker(pool, server, providers, approvalOptions,
     [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
-    [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation']);
+    [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
+    [approvalCompletionChannelLedger, 'Approval completion']);
 }
 
 export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {

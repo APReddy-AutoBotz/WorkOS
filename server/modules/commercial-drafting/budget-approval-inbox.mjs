@@ -36,7 +36,7 @@ const noticeStores={
     source:"p.entity_type='TmValuationPolicy'",templates:tmPolicyMessages},
 };
 
-async function readNotices(c,req,after,id,{kind,notices,reads,source,templates}) {
+async function readNotices(c,req,after,id,completionOnly,{kind,notices,reads,source,templates}) {
   const delegation=await commercialReviewDelegationAvailable(c)
     ? `and (n.event_key<>'approval.action_required' or commercial_review_action_visible(d.id,n.transition_sequence,$1,$6))` : '';
   const {rows}=await c.query(`select n.id,$7::text kind,n.event_id as "eventId",n.draft_id as "draftId",
@@ -47,7 +47,8 @@ async function readNotices(c,req,after,id,{kind,notices,reads,source,templates})
     from ${notices} n join budget_approval_drafts d on d.id=n.draft_id
     join budget_approval_policies p on p.id=d.policy_id left join ${reads} rd on rd.recipient_id=n.id
     where ${source} and n.recipient_id=$1 and (p.organization_id,p.legal_entity_id)=($2,$3) and $6=any(n.roles)
-    and n.channel_decision<>'SuppressedPreference' and ($4::uuid is null or n.id>$4) and ($5::uuid is null or n.id=$5)
+    and ${completionOnly ? "n.event_key='approval.completed'" : "n.channel_decision<>'SuppressedPreference'"}
+    and ($4::uuid is null or n.id>$4) and ($5::uuid is null or n.id=$5)
     and budget_approval_actor_valid($2,$3,$1,$6,array['commercial.contracts.view','notifications.view'])
     ${delegation} order by n.id limit 21`,
   [req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,after,id,req.user.activeRole,kind]);
@@ -57,7 +58,8 @@ async function readNotices(c,req,after,id,{kind,notices,reads,source,templates})
   });
 }
 
-export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
+export async function budgetApprovalInboxRows(c,req,{after=null,id=null,completionReceipt=false}={}) {
+  const completionOnly = completionReceipt && id;
   const {rows:[schema]}=await c.query(`select to_regclass('public.budget_approval_notices') is not null ready,
     to_regclass('public.po_release_review_notices') is not null "purchaseOrderReady",
     to_regclass('public.contract_term_review_notices') is not null "contractTermReady",
@@ -67,7 +69,7 @@ export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
   if (schema.purchaseOrderReady) stores.push(noticeStores.order);
   if (schema.contractTermReady) stores.push(noticeStores.contract);
   if (schema.tmPolicyReady) stores.push(noticeStores.tmPolicy);
-  const rows=await commercialReviewStageNoticeInboxRows(c,req,after,id);
-  for (const store of stores) rows.push(...await readNotices(c,req,after,id,store));
+  const rows=completionOnly ? [] : await commercialReviewStageNoticeInboxRows(c,req,after,id);
+  for (const store of stores) rows.push(...await readNotices(c,req,after,id,completionOnly,store));
   return rows.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,21);
 }

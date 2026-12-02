@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -25,6 +26,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  await seedApprovalCompletionPolicy(pool,ids.manager.id);
   await grantAmendmentPermissions(pool);
   for (const permission of [
     'commercial.milestone_billing.view',
@@ -302,6 +304,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .getByText(new RegExp(final.eventId))
           .waitFor();
         assert.equal(final.approval.state.status, 'Approved');
+        await assertApprovalCompletionProjection(pool,'Milestone');
         assert(final.eventId && final.itemId);
         assert.equal(await readUnaccepted(), 0);
         await pool.query("update reporting_periods set status='Closed' where id='synthetic-eligibility-fiscal'");

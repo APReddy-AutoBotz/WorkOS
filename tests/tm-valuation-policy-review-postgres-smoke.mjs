@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
@@ -38,6 +39,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[initial.id])).rows[0].policy_review_id,null);
     await grantTmPolicyReviewPermissions(pool,identities);
@@ -129,6 +131,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     checked(await postReview(route+'/decide',finalDecision,second),403);
     await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[second.id,decideTmReview]);
     assert.equal(checked(await postReview(route+'/decide',finalDecision,second),201).status,'Approved');
+    await assertApprovalCompletionProjection(pool,'TmValuationPolicy');
     assert.equal((await effective(next.effectiveFrom)).id,initial.id);
     checked(await postReview(route+'/publish',{},reviewer),403);
     const published=checked(await postReview(route+'/publish',{}),201);

@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -47,6 +48,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   );
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  await seedApprovalCompletionPolicy(pool,ids.manager.id);
   await grantAmendmentPermissions(pool);
   for (const k of [
     'commercial.rate_candidates.view',
@@ -738,6 +740,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         201,
       );
       assert.equal(final.approval.state.status, 'Approved');
+      await assertApprovalCompletionProjection(pool,'TmBilling');
       const reg = ok(await request(b + '/register'));
       assert.equal(reg.items.length, 1);
       assert.equal(reg.items[0].evidence.amount, '125.15');

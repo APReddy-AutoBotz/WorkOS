@@ -5,6 +5,7 @@ import {INVOICE_ACTION_REQUIRED} from '../../../shared/invoice-action-required.m
 export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
 export const approvalStageActionKey = 'approval.action_required';
 export const approvalStageOverdueKey = 'approval.overdue_or_escalated';
+export const approvalCompletionKey = 'approval.completed';
 export const commercialPromptKey = 'commercial.approval_required';
 export const commercialRiskKey = 'commercial.risk_threshold_breached';
 
@@ -56,6 +57,13 @@ export const invoiceActionChannelLedger = Object.freeze({
   eventKeys:Object.freeze([INVOICE_ACTION_REQUIRED]),
 });
 
+export const approvalCompletionChannelLedger = Object.freeze({
+  policies:'approval_completion_channel_policies',
+  deliveries:'approval_completion_channel_deliveries',
+  attempts:'approval_completion_channel_attempts',
+  eventKeys:Object.freeze([approvalCompletionKey]),
+});
+
 export function enqueueApprovalNoticeChannels(client, req, notice) {
   if (notice.eventKey === protectedApprovalCorrectionKey)
     return enqueue(client, req, notice, notice.eventKey, protectedApprovalChannelLedger);
@@ -63,6 +71,39 @@ export function enqueueApprovalNoticeChannels(client, req, notice) {
     return enqueue(client, req, notice, notice.eventKey, approvalStageChannelLedger);
   if (notice.eventKey === commercialPromptKey)
     return enqueue(client, req, notice, notice.eventKey, commercialPromptChannelLedger);
+  if (notice.eventKey === approvalCompletionKey)
+    return enqueueApprovalCompletionChannels(client, req, {
+      kind:notice.sourceKind, recipientId:notice.recipientId, operationId:notice.operationId,
+    });
+}
+
+export async function enqueueApprovalCompletionChannels(client, req, {kind, recipientId = null, sourceId = null, operationId}) {
+  const {rows:[schema]} = await client.query("select to_regclass('public.approval_completion_channel_sources') as ready");
+  if (!schema.ready) return;
+  const {organizationId, legalEntityId} = req.organizationScope;
+  await client.query('savepoint approval_completion_channel_projection');
+  try {
+    const {rows} = await client.query(`select recipient_id,user_id,event_id,operation_id,template_id,locale,reasons,
+        created_at::text as policy_as_of from approval_completion_channel_sources
+      where (organization_id,legal_entity_id,source_kind,operation_id)=($1,$2,$3,$4)
+        and (($5::uuid is not null and recipient_id=$5) or ($6::uuid is not null and source_id=$6))
+      order by recipient_id`, [organizationId,legalEntityId,kind,operationId,recipientId,sourceId]);
+    if (!rows.length && recipientId) throw new Error('Completion receipt unavailable.');
+    for (const row of rows) {
+      await enqueue(client, req, {
+        sourceKind:kind, eventId:row.event_id, recipientId:row.recipient_id, accountId:row.user_id,
+        operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
+        policyAsOf:row.policy_as_of,
+      }, approvalCompletionKey, approvalCompletionChannelLedger);
+    }
+  } catch {
+    await client.query('rollback to savepoint approval_completion_channel_projection');
+    await client.query(`insert into approval_completion_channel_enqueue_failures
+      (organization_id,legal_entity_id,source_kind,operation_id,code)
+      values($1,$2,$3,$4,'COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE') on conflict do nothing`,
+    [organizationId,legalEntityId,kind,operationId]);
+  }
+  await client.query('release savepoint approval_completion_channel_projection');
 }
 
 export async function enqueueCandidatePromptChannels(client, req, promptId) {

@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import {verifyRecoveredCredit} from './support/retainer-credit-recovery.mjs';
 import {INVOICE_EXPORT_EVENT_KEYS} from '../shared/invoice-export-notification.mjs';
@@ -43,6 +44,7 @@ const verifyCommercialDrafting = async reversalScenario => {
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values('syn-installment-reviewer','SYN-INSTALLMENT','Synthetic installment reviewer','installment@example.test','Manager','Delivery','US','director-commercial','Active',$1,$2)`,[scope.organizationId,scope.legalEntityId]);
   const beforeLegacy = await legacyState(pool);
+  if (reversalScenario === 'stale reviewer') await seedApprovalCompletionPolicy(pool,identities.manager.id);
   const fixtureServer = await startFixtureServer({root, fixtures: ['commercial-drafting','commercial-approval-inbox','commercial-lifecycle'], apiUrl});
   let browser;
   try {
@@ -954,6 +956,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.equal((await stageDecision(alias,secondKey,1)).status,409);
           const remainder=await submitAdjustment('Write-off','1500');
           assert.equal((await finish(remainder)).status,201);
+          await assertApprovalCompletionProjection(pool,'InvoiceReversal');
           const approved=[results[0].status===201?discount:writeOff,remainder];
           const itemIds=[];
           for(const [index,id] of approved.entries()){

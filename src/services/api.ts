@@ -1317,7 +1317,7 @@ export const approvalService = {
 type ApprovalDeliveryChannel = 'Email' | 'Teams';
 type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
 export type RetainedChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue'
-  | 'approval.action_required' | 'approval.overdue_or_escalated' | 'assignment.created_or_materially_changed'
+  | 'approval.action_required' | 'approval.overdue_or_escalated' | 'approval.completed' | 'assignment.created_or_materially_changed'
   | 'commercial.approval_required' | 'commercial.risk_threshold_breached' | 'invoice_batch.action_required';
 export type ProtectedApprovalChannelPolicy = {
   id: string;
@@ -1335,6 +1335,7 @@ export type ProtectedApprovalChannelSettings = {
   legalEntityId: string;
   policies: ProtectedApprovalChannelPolicy[];
   unroutableAttempts: number;
+  enqueueFailures?: number;
   providers: Record<ApprovalDeliveryChannel, {mode: string; ready: boolean}>;
 };
 export type ProtectedApprovalChannelAttempt = {
@@ -1357,7 +1358,8 @@ const retainedChannelPath = (event?: RetainedChannelEvent) => {
     event.startsWith('assignment.') ? 'assignment-channels' :
     event === 'commercial.approval_required' ? 'commercial-prompt-channels' :
     event === 'commercial.risk_threshold_breached' ? 'commercial-risk-channels' :
-    event === 'invoice_batch.action_required' ? 'invoice-action-channels' : 'approval-stage-channels';
+    event === 'invoice_batch.action_required' ? 'invoice-action-channels' :
+    event === 'approval.completed' ? 'approval-completion-channels' : 'approval-stage-channels';
   return `/api/notifications/${path}/${encodeURIComponent(event)}`;
 };
 

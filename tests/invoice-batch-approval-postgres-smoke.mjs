@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
 import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
@@ -847,6 +848,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const beforeUpgrade = (await retainedReview()).rows;
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('143_wos05_invoice_review_stage_deadlines'));
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
+        await seedApprovalCompletionPolicy(pool,ids.manager.id);
         assert.deepEqual((await retainedReview()).rows, beforeUpgrade);
         for (const [stageDueMinutes, expected] of [[1,true],[2147483647,true],[null,false],[true,false],['1',false],[0,false],[1.5,false],[2147483648,false]]) {
           const checked = await pool.query('select valid_invoice_batch_approval_policy($1::jsonb) as valid', [{...policyInput, stageDueMinutes}]);
@@ -948,6 +950,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
 
         assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Approved');
+        await assertApprovalCompletionProjection(pool,'InvoiceBatch',submitted.id);
         await assert.rejects(
           pool.query(
             "update approval_records set source='Synthetic rewrite' where entity_type='InvoiceBatchApproval' and entity_id=$1",

@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
@@ -39,6 +40,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key like 'commercial.contract_term_reviews.%'")).rows[0].n,0);
     await grantContractTermReviewPermissions(pool,identities);
@@ -124,6 +126,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await submit(approvedRoute);
     await decision(approvedRoute,0,'Approved',first);
     assert.equal((await decision(approvedRoute,1,'Approved',second)).status,'Approved');
+    await assertApprovalCompletionProjection(pool,'ContractTerms');
     assert.equal(check(await get(base),200).latestVersion,1);
     assert.equal((await at(revision.effectiveFrom)).currentTerms.id,prior.id);
     check(await post(`${approvedRoute}/publish`,{},owner),403);

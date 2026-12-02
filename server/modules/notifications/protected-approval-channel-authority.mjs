@@ -6,6 +6,7 @@ import {budgetApprovalInboxRows} from '../commercial-drafting/budget-approval-in
 import {commercialApprovalInboxRows} from '../commercial-rates/approval-inbox.mjs';
 import {invoiceBatchInboxRows} from '../invoice-approval/inbox.mjs';
 import {invoiceActionInboxRows} from '../invoice-action/inbox.mjs';
+import {reversalDecisionInboxRows} from '../invoice-export/reversal-decision-inbox.mjs';
 import {INVOICE_ACTION_REQUIRED} from '../../../shared/invoice-action-required.mjs';
 import {milestoneBillingInboxRows} from '../milestone-billing/inbox.mjs';
 import {tmBillingInboxRows} from '../tm-billing/inbox.mjs';
@@ -17,7 +18,7 @@ import {commercialPromptActionStillRequired} from './commercial-prompt-authority
 import {fixedFeeRiskInboxRows} from '../commercial-drafting/fixed-fee-risk-inbox.mjs';
 import {purchaseOrderRiskInboxRows} from '../commercial-drafting/purchase-order-risk-inbox.mjs';
 import {retainerRiskInboxRows} from '../commercial-drafting/retainer-risk-inbox.mjs';
-import {approvalStageActionKey, approvalStageOverdueKey, commercialPromptKey, commercialRiskKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
+import {approvalCompletionKey, approvalStageActionKey, approvalStageOverdueKey, commercialPromptKey, commercialRiskKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 
 const inboxReaders = {
   Work:workApprovalInboxRows,
@@ -26,6 +27,7 @@ const inboxReaders = {
   CommercialCandidate:(c, req, _options, filter) => commercialApprovalInboxRows(c, req, filter),
   InvoiceBatch:(c, req, _options, filter) => invoiceBatchInboxRows(c, req, filter),
   InvoiceAction:(c, req, _options, filter) => invoiceActionInboxRows(c, req, filter),
+  InvoiceReversal:(c, req, _options, filter) => reversalDecisionInboxRows(c, req, filter),
   Milestone:(c, req, _options, filter) => milestoneBillingInboxRows(c, req, filter),
   TmBilling:(c, req, _options, filter) => tmBillingInboxRows(c, req, filter),
   WorkPeriod:periodNoticeInboxRows,
@@ -112,9 +114,10 @@ async function openingRemainsCurrent(client, row, kind, commercialKind, accountI
 
 async function canReadRetainedReceipt(client, account, intent, options) {
   const organizationScope = {organizationId:intent.organization_id, legalEntityId:intent.legal_entity_id};
-  const filter = {id:intent.in_app_recipient_id};
-  const commercialKind = commercialReviewKinds[intent.source_kind];
   const eventKey = intent.event_key ?? protectedApprovalCorrectionKey;
+  const completion = eventKey === approvalCompletionKey;
+  const filter = {id:intent.in_app_recipient_id, completionReceipt:completion};
+  const commercialKind = commercialReviewKinds[intent.source_kind];
   const lookup = intent.source_kind === 'Work' && eventKey === approvalStageOverdueKey
     ? timedWorkInboxRows : inboxReaders[intent.source_kind];
   if (!commercialKind && !lookup) return false;
@@ -129,7 +132,8 @@ async function canReadRetainedReceipt(client, account, intent, options) {
     `, [intent.event_id, intent.organization_id, intent.legal_entity_id, account.id]);
     roles = roles.filter(role => role === escalation?.role);
   }
-  const commercialNotice = eventKey === commercialPromptKey || eventKey === commercialRiskKey;
+  const commercialNotice = eventKey === commercialPromptKey || eventKey === commercialRiskKey ||
+    (completion && Boolean(commercialKind));
   for (const activeRole of roles) {
     const permissions = await options.getEffectivePermissionsForUser(client, account.id, activeRole);
     if (!permissions.includes('notifications.view') || (!commercialNotice && !permissions.includes('employees.view')) ||
@@ -147,9 +151,11 @@ async function canReadRetainedReceipt(client, account, intent, options) {
         : row.templateId;
       return row.id === intent.in_app_recipient_id && row.eventId === intent.event_id &&
         row.operationId === intent.operation_id && row.eventKey === eventKey &&
-        row.channelDecision === 'Required' && (!commercialKind || row.kind === commercialKind) &&
+        (completion ? row.policyClass === 'INFORMATIONAL' : row.channelDecision === 'Required') &&
+        (!commercialKind || row.kind === commercialKind) &&
         templateId === intent.canonical_template_id && row.locale === intent.canonical_locale &&
-        row.reasons.join('\n') === intent.recipient_reasons.join('\n');
+        (completion ? [...row.reasons].sort() : row.reasons).join('\n') ===
+          (completion ? [...intent.recipient_reasons].sort() : intent.recipient_reasons).join('\n');
     };
     const receipt = rows.find(receiptMatches);
     if (receipt && (eventKey !== approvalStageActionKey ||
