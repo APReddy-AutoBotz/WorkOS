@@ -35,6 +35,7 @@ export type AmendmentWorkspace = {
   currentTerms: AmendmentTerms; activationTerms: AmendmentTerms;
   identity: {name: string; model: EngagementModel; currency: string; clientId: string | null};
   latestContractVersion: number; versions: ContractTerms[]; history: AmendmentEvent[]; pending: boolean;
+  budgetPolicyId?: string;
 };
 export type AmendmentInput = AmendmentTerms & {
   expectedSequence: number; expectedLifecycleSequence: number; expectedContractVersion: number;
@@ -151,7 +152,9 @@ export const normalizeCommercialAmendmentWorkspace = (value: unknown): Amendment
     || (entityType !== 'Contract' && event.startsOn !== activationTerms.startsOn))
     || (entityType === 'Contract' && [activationTerms, ...history].some(terms => !sameAmendmentTerms(terms, {
       contractVersionId: versionFor(terms).id, startsOn: versionFor(terms).startsOn, endsOn: versionFor(terms).endsOn, budget: versionFor(terms).value})))) throw invalid();
-  return {asOf, entityType, entityId: text(item.entityId), lifecycle, sequence,
+  const budgetPolicyId=item.budgetPolicyId===undefined?undefined:text(item.budgetPolicyId);
+  if (budgetPolicyId && (entityType==='Contract' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(budgetPolicyId))) throw invalid();
+  return {asOf, entityType, entityId: text(item.entityId), lifecycle, sequence,...(budgetPolicyId?{budgetPolicyId}:{ }),
     currentTerms, activationTerms, latestContractVersion, versions, history, pending,
     identity: normalizedIdentity};
 };

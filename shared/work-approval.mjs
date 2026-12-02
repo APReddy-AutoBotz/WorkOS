@@ -54,6 +54,13 @@ export const approvalState = (stages, transitions) => { let stage = 0; for (cons
 } return { status: stage === stages.length ? 'Approved' : 'Pending', sequence: transitions.length, currentStage: stage === stages.length ? null : stage }; };
 export const approvalEventIdentity = (instance, sequence, key, operationId) => { if (!approvalUuid(instance) || !Number.isInteger(sequence) || sequence < 0 || sequence > 10 || (!APPROVAL_EVENT_KEYS.includes(key) && key!==OVERDUE_KEY) || !approvalText(operationId, 200))
     throw TypeError('Invalid approval event identity.'); return `work-approval/${instance}/${sequence}/${key}/${encodeURIComponent(operationId)}`; };
+export function budgetApprovalEventIdentity(instance, sequence, key, operationId) {
+    if (key !== 'commercial.approval_required')
+        return approvalEventIdentity(instance, sequence, key, operationId).replace(/^work-approval\//, 'budget-approval/');
+    if (sequence !== null || !approvalUuid(instance) || !approvalText(operationId, 200))
+        throw TypeError('Invalid budget approval prompt identity.');
+    return `budget-approval/${instance}/draft/${key}/${encodeURIComponent(operationId)}`;
+}
 export const approvalRecipients = rows => {
     const map = new Map();
     for (const r of rows) {

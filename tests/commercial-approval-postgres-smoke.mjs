@@ -143,8 +143,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.deepEqual(ok(await request(root + '/receipts/request/' + reqCmd.requestId)).approval, req);
       const promptMigration = '150_wos07_commercial_approval_prompts';
       const priorMigrations = await withCommercialMigrationsThrough(149, (rootDir) => runMigrations({pool, rootDir, logger: {log() {}}}));
-      assert.deepEqual(priorMigrations.applied, expectedMigrationsFrom('145_wos05_commercial_candidate_stage_deadlines').slice(0, -1));
-      assert.deepEqual((await migrateCommercialDatabase(pool)).applied, [promptMigration]);
+      assert.deepEqual(priorMigrations.applied, expectedMigrationsFrom('145_wos05_commercial_candidate_stage_deadlines')
+        .slice(0, -expectedMigrationsFrom(promptMigration).length));
+      const promptCheckpoint = await withCommercialMigrationsThrough(promptMigration, (rootDir) => runMigrations({pool, rootDir, logger: {log() {}}}));
+      assert.deepEqual(promptCheckpoint.applied, [promptMigration]);
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom(promptMigration).slice(1));
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
       assert.equal((await sendPrompt(promptCommand(reqCmd))).status, 409);
       assert.deepEqual(ok(await request(root + '/instances/' + req.id)).approval, req);
