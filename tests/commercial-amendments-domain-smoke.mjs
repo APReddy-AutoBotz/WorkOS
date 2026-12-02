@@ -35,6 +35,8 @@ const makeFixture=()=>{
     state.calls.push({sql,values});
     if(sql.includes('pg_advisory_xact_lock'))return result([]);
     if(sql==="select to_regclass('public.budget_approval_policies') is not null as ready")return result([{ready:state.budgetPolicies!==null}]);
+    if(sql.startsWith("select to_regprocedure('budget_approval_value_routing"))return result([{ready:false}]);
+    if(sql.startsWith("select to_jsonb(p)->>'minimum_budget_value'"))return result([{amount:null}]);
     if(sql==='select budget_approval_current_policy($1,$2,$3,$4) id'){
       assert.deepEqual(values.slice(0,2),[req.organizationScope.organizationId,req.organizationScope.legalEntityId]);
       return result([{id:state.budgetPolicies.get(`${values[2]}:${values[3]}`)??null}]);

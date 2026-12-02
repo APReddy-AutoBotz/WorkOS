@@ -13,7 +13,11 @@ const draft = z.object({id,policyId:id,status:z.enum(['Draft','Pending','Approve
   effectiveOn:z.string().date(),reason:z.string().min(3),amendmentId:z.string().min(1).nullable(),owns:z.boolean(),canDecide:z.boolean(),
   history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
     actorId:id,role:z.string().min(1),reason:z.string().min(3),createdAt:timestamp}).strict()).max(11)}).strict();
-const workspace=z.object({currentPolicyId:id.nullable(),latestPolicyId:id.nullable(),drafts:z.array(draft).max(20)}).strict();
+const threshold=z.string().regex(/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/).optional();
+const workspace=z.object({currentPolicyId:id.nullable(),latestPolicyId:id.nullable(),
+  minimumBudgetValue:threshold,latestMinimumBudgetValue:threshold,drafts:z.array(draft).max(20)}).strict()
+  .refine(row=>(row.minimumBudgetValue===undefined||row.currentPolicyId!==null)
+    &&(row.latestMinimumBudgetValue===undefined||row.latestPolicyId!==null));
 export type BudgetApprovalWorkspace=z.infer<typeof workspace>;
 
 export async function budgetApprovalRequest<T extends z.ZodTypeAny>(context:CommercialAmendmentContext|null,type:BudgetSource,

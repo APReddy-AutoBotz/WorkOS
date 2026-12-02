@@ -181,6 +181,7 @@ const expected = [
   '152_wos06_purchase_order_release_reviews',
   '153_wos06_contract_term_reviews',
   '154_wos06_tm_valuation_policy_reviews',
+  '155_wos06_budget_approval_value_thresholds',
 ];
 
 export function expectedMigrationsFrom(first) {

@@ -35,3 +35,13 @@ WOS-CTR-003, WOS-COM-014 and WOS-INT-002 cover the publication of effective-date
 The proposer publishes after all stages pass. The database checks the current policy, source version, author and exact reviewed terms before inserting the immutable publication. An effective published version can be selected by new drafts. Existing lifecycle records adopt the new version through their separate amendment action. Contracts without an effective policy continue using direct append.
 
 [Populated upgrade and API acceptance](../../tests/contract-term-review-postgres-smoke.mjs) · [Chromium journey](../../tests/contract-term-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#contract-term-publication-reviews)
+
+## Budget value thresholds
+
+WOS-APR-002 and WOS-COM-014. Migration 155 lets an authorized policy operator set a minimum resulting total budget for staged review on an engagement or project. The amount is inclusive and uses the source's native currency and exact decimal precision. A policy with no threshold keeps its current review behavior. The threshold applies when the total budget is the only changed budget field. Changes to hours, expenses or labor cost continue through the configured stages, including mixed changes.
+
+The authoritative preview resolves the decision from the latest effective policy and the exact retained and proposed terms. The database rechecks the same decision when the amendment is applied. A threshold match uses the existing protected proposal path and canonical notices. An amendment below the threshold uses the existing direct adoption path and its authorization, lifecycle and audit checks. Currency ambiguity or stale source or policy evidence keeps the write guarded.
+
+Verify populated upgrade and replay, an unset threshold, values just below, at and above the boundary, and zero or fractional amounts. Exercise mixed changes, stale previews, policy rotation, nested scope denial, direct database refusal, immutable earlier approvals and the real proposer and reviewer browser flows. Keep the threshold and prior approval records when rehearsing application rollback.
+
+[PostgreSQL acceptance](../../tests/budget-approval-value-threshold-postgres-smoke.mjs) · [Chromium journey](../../tests/budget-approval-journey-browser-smoke.mjs)

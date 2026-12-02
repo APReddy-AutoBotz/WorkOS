@@ -36,6 +36,7 @@ export type AmendmentWorkspace = {
   identity: {name: string; model: EngagementModel; currency: string; clientId: string | null};
   latestContractVersion: number; versions: ContractTerms[]; history: AmendmentEvent[]; pending: boolean;
   budgetPolicyId?: string;
+  minimumBudgetValue?: string;
 };
 export type AmendmentInput = AmendmentTerms & {
   expectedSequence: number; expectedLifecycleSequence: number; expectedContractVersion: number;
@@ -45,6 +46,7 @@ export type AmendmentPreview = {
   previewToken: string; asOf: string; entityType: LifecycleEntityType; entityId: string;
   before: AmendmentTerms; after: AmendmentTerms; effectiveOn: string;
   dependencies: {projects: number}; warnings: string[];
+  budgetReview?: {policyId:string;required:boolean};
 };
 
 const invalid = () => new ApiClientError('Commercial amendment response could not be confirmed.', {status: 502});
@@ -58,6 +60,11 @@ const integer = (value: unknown, min: number, max: number) => {
   return value;
 };
 const flag = (value: unknown) => {if (typeof value !== 'boolean') throw invalid(); return value;};
+const budgetPolicyKey = (value:unknown) => {
+  const id=text(value);
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw invalid();
+  return id;
+};
 const date = (value: unknown) => {
   const result = text(value);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(result) || !Number.isFinite(Date.parse(result))
@@ -152,9 +159,11 @@ export const normalizeCommercialAmendmentWorkspace = (value: unknown): Amendment
     || (entityType !== 'Contract' && event.startsOn !== activationTerms.startsOn))
     || (entityType === 'Contract' && [activationTerms, ...history].some(terms => !sameAmendmentTerms(terms, {
       contractVersionId: versionFor(terms).id, startsOn: versionFor(terms).startsOn, endsOn: versionFor(terms).endsOn, budget: versionFor(terms).value})))) throw invalid();
-  const budgetPolicyId=item.budgetPolicyId===undefined?undefined:text(item.budgetPolicyId);
-  if (budgetPolicyId && (entityType==='Contract' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(budgetPolicyId))) throw invalid();
+  const budgetPolicyId=item.budgetPolicyId===undefined?undefined:budgetPolicyKey(item.budgetPolicyId);
+  const minimumBudgetValue=item.minimumBudgetValue===undefined?undefined:decimal(item.minimumBudgetValue);
+  if ((budgetPolicyId && entityType==='Contract') || (minimumBudgetValue!==undefined && !budgetPolicyId)) throw invalid();
   return {asOf, entityType, entityId: text(item.entityId), lifecycle, sequence,...(budgetPolicyId?{budgetPolicyId}:{ }),
+    ...(minimumBudgetValue!==undefined?{minimumBudgetValue}:{}),
     currentTerms, activationTerms, latestContractVersion, versions, history, pending,
     identity: normalizedIdentity};
 };
@@ -162,8 +171,12 @@ export const normalizeCommercialAmendmentPreview = (value: unknown): AmendmentPr
   const item = object(value); const dependencies = object(item.dependencies);
   const asOf = date(item.asOf); const effectiveOn = date(item.effectiveOn); const before = normalizeAmendmentTerms(item.before); const after = normalizeAmendmentTerms(item.after);
   if (effectiveOn < asOf || effectiveOn < after.startsOn || effectiveOn > after.endsOn || before.contractVersionId === after.contractVersionId) throw invalid();
-  return {previewToken: token(item.previewToken), asOf, entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const),
+  const entityType=member(item.entityType, ['Contract', 'Engagement', 'Project'] as const);
+  const routing=item.budgetReview===undefined?null:object(item.budgetReview);
+  if (routing && entityType==='Contract') throw invalid();
+  return {previewToken: token(item.previewToken), asOf, entityType,
     entityId: text(item.entityId), before, after, effectiveOn,
+    ...(routing?{budgetReview:{policyId:budgetPolicyKey(routing.policyId),required:flag(routing.required)}}:{}),
     dependencies: {projects: integer(dependencies.projects, 0, Number.MAX_SAFE_INTEGER)}, warnings: rows(item.warnings, text)};
 };
 
