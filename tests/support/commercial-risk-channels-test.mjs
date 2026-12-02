@@ -26,7 +26,7 @@ export async function assertCommercialRiskIntent(pool, sourceKind, receiptId, ac
   assert.equal(intent.canonical_locale,intent.retained_locale);
 }
 
-export async function assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind,eventId,expected}) {
+export async function assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind,eventId,expected,events=[{eventId,expected}]}) {
   await withCommercialApi({databaseUrl,identities,runBackgroundWorkers:true,
     onServerError:message=>process.stderr.write(message)},async ({request})=>{
     const path = '/api/organization-setup/module-releases';
@@ -40,22 +40,27 @@ export async function assertCommercialRiskEmailDispatch({pool,databaseUrl,identi
       assert.equal(enabled.status,201,JSON.stringify(enabled.body));
     }
 
+    const eventIds = events.map(event=>event.eventId);
+    const expectedAttempts = events.reduce((count,event)=>count+event.expected.length,0);
     const deadline = Date.now() + 68_000;
     let rows;
     do {
       rows = (await pool.query(`
-        select d.account_id, d.channel_decision, d.status, d.operation_id, a.attempt, a.provider, a.outcome, a.code
+        select d.event_id, d.account_id, d.channel_decision, d.status, d.operation_id, a.attempt, a.provider, a.outcome, a.code
         from commercial_risk_channel_deliveries d
         left join commercial_risk_channel_attempts a on a.delivery_id=d.id
-        where d.source_kind=$1 and d.event_id=$2 and d.channel='Email'
-        order by d.account_id,a.attempt
-      `,[sourceKind,eventId])).rows;
-      if (rows.length === expected.length && rows.every(row=>['Accepted','Suppressed'].includes(row.status))) break;
+        where d.source_kind=$1 and d.event_id=any($2::text[]) and d.channel='Email'
+        order by d.event_id,d.account_id,a.attempt
+      `,[sourceKind,eventIds])).rows;
+      if (rows.length === expectedAttempts && rows.every(row=>['Accepted','Suppressed'].includes(row.status))) break;
       await delay(300);
     } while (Date.now() < deadline);
-    assert.deepEqual(rows.map(row=>[row.account_id,row.status,row.outcome,row.code]),
-      [...expected].sort(([a],[b])=>a.localeCompare(b)));
-    assert(rows.every(row=>row.channel_decision==='Required' && row.operation_id===eventId &&
+    for (const event of events) {
+      const attempts = rows.filter(row=>row.event_id===event.eventId);
+      assert.deepEqual(attempts.map(row=>[row.account_id,row.status,row.outcome,row.code]),
+        [...event.expected].sort(([a],[b])=>a.localeCompare(b)), `${sourceKind} ${event.eventId} Email attempts`);
+    }
+    assert(rows.every(row=>row.channel_decision==='Required' && row.operation_id===row.event_id &&
       row.attempt===1 && row.provider==='mock'));
   });
 }

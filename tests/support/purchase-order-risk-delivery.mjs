@@ -4,21 +4,15 @@ import {randomUUID} from 'node:crypto';
 import {processPurchaseOrderRisks} from '../../server/modules/commercial-drafting/purchase-order-risk-worker.mjs';
 import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
 import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
+import {seedExpiredPurchaseOrder} from './purchase-order-expiry-fixture.mjs';
 
-export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId,scope,today,work,open,historicalOrder,origin}) {
+export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId,orderNumber,commitmentLineId,scope,today,work,open,historicalOrder,origin}) {
   const assignment='/purchase-orders/'+orderId+'/risk-assignments', policy='/purchase-orders/'+orderId+'/risk-policy';
   await seedCommercialRiskEmailPolicy(pool,ids.requester.id,scope);
   const post=(path,body)=>request(path,{method:'POST',identity:ids.requester,body});
   const state=()=>pool.query(`select e.id,d.failure,d.attempts,d.delivered_at from po_risk_events e join po_risk_dispatch d on d.event_id=e.id
     where e.purchase_order_id=$1 and e.kind='threshold'`,[orderId]).then(r=>r.rows[0]);
   await Promise.all([processPurchaseOrderRisks(pool),processPurchaseOrderRisks(pool)]);
-  const unused=await pool.query(`select p.id,p.ends_on::text from commercial_purchase_orders p
-    where p.number='SYN-PO-79' and not exists(select from commercial_po_line_commitments c where c.purchase_order_id=p.id)`);
-  assert.equal(unused.rowCount,1);
-  for (const [days,expected] of [[0,0],[1,1]]) {
-    const expired=await pool.query('select * from po_expiry_risk_sources($1::date+$2::int) where purchase_order_id=$3',[unused.rows[0].ends_on,days,unused.rows[0].id]);
-    assert.equal(expired.rowCount,expected);
-  }
   for (const [before,after,kinds] of [[100,0,['exhaustion','threshold']],[20,0,['exhaustion']],[19,18,[]]]) {
     const signals=await pool.query('select kind from po_commitment_risk_kinds(100,80,$1,$2) order by kind',[before,after]);
     assert.deepEqual(signals.rows.map(x=>x.kind),kinds);
@@ -49,7 +43,7 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
     locale:'en-GB',title:'Review this purchase order',body:'A released purchase order needs attention.',reason:'Synthetic scoped mandatory recipients'};
   const reviewer=await open(ids.requester);
   await reviewer.p.goto(origin+'/tests/fixtures/commercial-drafting.html?live=1');
-  const order=reviewer.p.getByRole('listitem').filter({hasText:'SYN-PO-100'}).filter({has:reviewer.p.getByRole('button',{name:'Inspect release'})});
+  const order=reviewer.p.getByRole('listitem').filter({hasText:orderNumber}).filter({has:reviewer.p.getByRole('button',{name:'Inspect release'})});
   await order.getByRole('button',{name:'Inspect release'}).click();
   const form=order.getByRole('region',{name:'Purchase-order risk recipients'});
   await form.getByRole('button',{name:'Review purchase-order risk recipients'}).click();
@@ -121,6 +115,43 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   assert.equal(unrelated.status,404);
   const other=(await pool.query('select id,reasons from po_risk_inbox where event_id=$1 and user_id=$2',[pending.id,ids.optional.id])).rows[0];
   assert.deepEqual(other.reasons,['engagement_owner']);
+
+  const {order:unused,engagement:expiryEngagement}=await seedExpiredPurchaseOrder({pool,request,ids,scope,today});
+  assert.equal((await pool.query('select 1 from commercial_po_line_commitments where purchase_order_id=$1',[unused.id])).rowCount,0);
+  for (const [asOf,expected] of [[unused.endsOn,0],[today,1]]) {
+    const sources=await pool.query('select * from po_expiry_risk_sources($1) where purchase_order_id=$2',[asOf,unused.id]);
+    assert.equal(sources.rowCount,expected);
+  }
+  const expiryPath='/purchase-orders/'+unused.id;
+  assert.equal((await post(expiryPath+'/risk-assignments',{expectedVersion:0,engagementIds:[expiryEngagement.id],reason:'Route the unused expired order'})).status,201);
+  assert.equal((await post(expiryPath+'/risk-policy',command)).status,201);
+
+  const exhaustionRows=(await pool.query(`select id,source_id,available_before::text,available_after::text
+    from po_risk_events where purchase_order_id=$1 and kind='exhaustion'`,[orderId])).rows;
+  assert.equal(exhaustionRows.length,historicalOrder?0:1);
+  const [exhaustion]=exhaustionRows;
+  if (exhaustion) {
+    assert.deepEqual([exhaustion.source_id,Number(exhaustion.available_before),Number(exhaustion.available_after)],[commitmentLineId,80,0]);
+    await pool.query('update po_risk_dispatch set next_attempt=now() where event_id=$1 and delivered_at is null',[exhaustion.id]);
+  }
+  await Promise.all([processPurchaseOrderRisks(pool),processPurchaseOrderRisks(pool)]);
+  const expiryRows=(await pool.query(`select id,source_id,risk_date::text,available_before,available_after
+    from po_risk_events where purchase_order_id=$1 and kind='expiry'`,[unused.id])).rows;
+  assert.equal(expiryRows.length,1);
+  const [expiry]=expiryRows;
+  assert.deepEqual([expiry.source_id,expiry.risk_date,expiry.available_before,expiry.available_after],[unused.id,today,null,null]);
+  const checkIntent=async(eventId,accountId,reasons)=>{
+    const intents=await pool.query('select id,reasons from po_risk_inbox where event_id=$1 and user_id=$2',[eventId,accountId]);
+    assert.equal(intents.rowCount,1);
+    assert.deepEqual(intents.rows[0].reasons,reasons);
+    await assertCommercialRiskIntent(pool,'PurchaseOrderRisk',intents.rows[0].id,accountId,eventId,reasons);
+  };
+  await checkIntent(expiry.id,owner.id,receipt.reasons);
+  if (exhaustion) {
+    await checkIntent(exhaustion.id,owner.id,receipt.reasons);
+    await checkIntent(exhaustion.id,ids.optional.id,other.reasons);
+  }
+
   assert.equal((await post(assignment,{expectedVersion:3,engagementIds:[roots.engagement.id],reason:'Only the first engagement remains assigned'})).status,201);
   const revoked=await request(work+'/inbox/'+other.id+'/read',{identity:ids.optional,method:'POST',
     body:{expectedOwnerKey:(await request(work+'/inbox',{identity:ids.optional})).body.ownerKey}});
@@ -129,10 +160,10 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   assert.equal((await state()).attempts,3);
   assert.deepEqual((await pool.query('select failure from po_risk_delivery_attempts where event_id=$1 order by attempt',[pending.id])).rows.map(x=>x.failure),
     ['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE',null]);
-  await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities:ids,sourceKind:'PurchaseOrderRisk',eventId:pending.id,
-    expected:[
-      [owner.id,'Accepted','Accepted',null],
-      [ids.optional.id,'Suppressed','Suppressed','RECIPIENT_NOT_AUTHORIZED'],
-    ]});
-  console.log('Purchase-order Email sent once and was withheld from the removed engagement owner.');
+  const accepted=[owner.id,'Accepted','Accepted',null];
+  const currentRecipientOutcomes=[accepted,[ids.optional.id,'Suppressed','Suppressed','RECIPIENT_NOT_AUTHORIZED']];
+  const events=[{eventId:pending.id,expected:currentRecipientOutcomes},{eventId:expiry.id,expected:[accepted]}];
+  if (exhaustion) events.push({eventId:exhaustion.id,expected:currentRecipientOutcomes});
+  await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities:ids,sourceKind:'PurchaseOrderRisk',events});
+  console.log(`Purchase-order threshold and expiry Email sent once${exhaustion?' and exhaustion Email sent once':''}. The removed engagement owner was suppressed.`);
 }
