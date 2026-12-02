@@ -1,6 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
-import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -115,6 +115,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     checked(await postReview(competingRoute+'/submit',{requestId:randomUUID()}),201);
     const route=path+'/'+saved.id;
     checked(await postReview(route+'/submit',{requestId:randomUUID()}),201);
+    await verifyDelegatedCommercialReviewTiming(pool,{request,draftId:saved.id,reviewer,delegate,sourceKind:'TmValuationPolicy'});
     const decision={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic independent review'};
     const finalDecision={...decision,requestId:randomUUID(),expectedStage:1};
     checked(await postReview(route+'/decide',decision,author),403);

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {processCommercialReviewStageNotices} from '../../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {assertApprovalStageIntent} from './approval-stage-channels-test.mjs';
 import {commercialFixture as scope} from './commercial-drafting-test.mjs';
 
 const route='/api/v1/work-approvals/delegations';
@@ -41,4 +43,64 @@ export async function grantCommercialReviewDelegation(request,actor,delegate,pol
   return {delegation:grant.body.delegation,revoke:()=>request(route+'/'+grant.body.delegation.id+'/revoke',{
     identity:actor,method:'POST',body:{expectedOwnerKey:list.body.ownerKey,requestId:randomUUID(),reason:'Synthetic prospective revocation'},
   })};
+}
+
+export async function verifyDelegatedCommercialReviewTiming(pool,{request,draftId,reviewer,delegate,sourceKind,escalation}) {
+  const inbox=async identity=>{
+    const result=await request('/api/v1/work-approvals/inbox',{identity});
+    assert.equal(result.status,200,JSON.stringify(result.body));
+    return result.body.notifications.filter(n=>n.draftId===draftId);
+  };
+  const action=(await inbox(delegate)).find(n=>n.eventKey==='approval.action_required'&&!n.reminder);
+  assert(action,'The delegate has the original action on the submitted review.');
+
+  // Advance only the disposable fixture's stage clock. Leave the submitted draft and delegation window intact.
+  const elapseStage=async minutes=>{
+    const client=await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('alter table budget_approval_transitions disable trigger immutable_budget_approval');
+      const {rowCount}=await client.query(`update budget_approval_transitions
+        set created_at=statement_timestamp()-make_interval(mins=>$2) where draft_id=$1 and sequence=0 and outcome='Submitted'`,[draftId,minutes]);
+      assert.equal(rowCount,1);
+      await client.query('alter table budget_approval_transitions enable trigger immutable_budget_approval');
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+    await Promise.all([processCommercialReviewStageNotices(pool),processCommercialReviewStageNotices(pool)]);
+  };
+
+  await elapseStage(25);
+  await elapseStage(31);
+  const overdueKey='approval.overdue_or_escalated';
+  const timedNotices=async identity=>(await inbox(identity)).filter(n=>n.reminder||n.eventKey===overdueKey);
+  const [delegated,named]=await Promise.all([timedNotices(delegate),timedNotices(reviewer)]);
+  for (const receipts of [delegated,named]) {
+    assert.equal(receipts.length,2);
+    assert.equal(receipts.filter(n=>n.reminder).length,1);
+    assert(receipts.every(n=>n.transitionSequence===action.transitionSequence));
+    assert(receipts.every(n=>n.reasons.length===1&&n.reasons[0]==='current_stage_approver'));
+  }
+  for (const receipt of delegated) {
+    const original=named.find(n=>n.eventId===receipt.eventId);
+    assert(original);
+    assert.equal(receipt.operationId,original.operationId);
+    assert.notEqual(receipt.id,original.id);
+  }
+  const overdue=delegated.find(n=>n.eventKey===overdueKey);
+  await assertApprovalStageIntent(pool,overdue,delegate.id,sourceKind);
+  if (escalation) {
+    const target=await timedNotices(escalation);
+    assert.equal(target.length,1);
+    assert.equal(target[0].eventId,overdue.eventId);
+    assert.deepEqual(target[0].reasons,['escalation_target']);
+    await assertApprovalStageIntent(pool,target[0],escalation.id,sourceKind);
+  }
+  const {rows}=await pool.query(`select e.kind,a.attempt,a.failure from commercial_review_stage_notice_events e
+    join commercial_review_stage_notice_attempts a on a.event_id=e.id where e.draft_id=$1 order by e.kind,a.attempt`,[draftId]);
+  assert.deepEqual(rows,[{kind:'Overdue',attempt:1,failure:null},{kind:'Reminder',attempt:1,failure:null}]);
 }
