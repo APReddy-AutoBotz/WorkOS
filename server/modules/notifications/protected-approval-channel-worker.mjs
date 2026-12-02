@@ -1,6 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
-import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
 
 const leaseSeconds = 120;
@@ -143,14 +143,14 @@ function startChannelWorker(pool, server, providers, approvalOptions, ...definit
     authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger)}));
   const stop = startPeriodicWorker(async () => {
     if (!pool) return;
-    for (const {ledger, name, authorize} of tasks) {
+    await Promise.all(tasks.map(async ({ledger, name, authorize}) => {
       try {
         await processChannels(pool, {providers, authorize}, ledger, 10);
       } catch (error) {
         const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
         console.error(`${name} channel processing unavailable.`, code);
       }
-    }
+    }));
   });
   server.once('close', stop);
   return stop;
@@ -166,7 +166,8 @@ export function startWorkPeriodChannelWorker(pool, server, providers, approvalOp
 
 export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
   return startChannelWorker(pool, server, providers, approvalOptions,
-    [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission']);
+    [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
+    [commercialRiskChannelLedger, 'Commercial risk']);
 }
 
 export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {

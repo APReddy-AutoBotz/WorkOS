@@ -7,6 +7,7 @@ import {processMonthEndMarginAlerts} from '../../server/modules/commercial-draft
 import {fixedFeeRiskInboxRows} from '../../server/modules/commercial-drafting/fixed-fee-risk-inbox.mjs';
 import {WORK_APPROVAL_BASE} from './work-approval-test.mjs';
 import {commercialFixture,withCommercialApi} from './commercial-drafting-test.mjs';
+import {assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
 // The disposable database has current identities and routing policies. Stage a closed
 // reporting month's synthetic source records in a separate schema to exercise the real
@@ -29,13 +30,14 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
       select gen_random_uuid(),$1,$2,$3,'2020-02-01',v,at_time::timestamptz,jsonb_build_object('marginPercent',pct)
       from (values (1,'2020-02-15 UTC','5'),(2,'2020-02-29 UTC','20'),(3,'2020-03-02 UTC','19.99'),
                    (4,'2020-03-03 UTC','18')) versions(v,at_time,pct)`,scope);
-    for (const file of ['114_wos07_managed_margin_thresholds','116_wos07_month_end_margin_breaches']) {
+    for (const file of ['114_wos07_managed_margin_thresholds','116_wos07_month_end_margin_breaches','167_wos07_commercial_risk_channels']) {
       await pool.query(await readFile(new URL('../../server/migrations/'+file+'.sql',import.meta.url),'utf8'));
     }
     const setScope=active=>pool.query('update user_organization_scopes set active=$2 where user_id=$1 and legal_entity_id=$3',
       [reader.id,active,legalEntityId]);
     // The owner can still receive notices while the separate named finance role loses inbox access.
     const financeId = identities.first.id;
+    await seedCommercialRiskEmailPolicy(pool,financeId);
     await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[financeId]);
     const namedRecipients = async () => (await pool.query(
       "select reason from engagement_risk_recipients('managed_service',$1,$2,$3,$4,'Employee',$5,'Admin') order by reason",
@@ -62,6 +64,7 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
     const receipts=await inbox();
     assert.equal(receipts.length,1);
     assert.deepEqual(receipts[0].reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+    await assertCommercialRiskIntent(pool,'ServiceMarginRisk',receipts[0].id,reader.id,receipts[0].eventId,receipts[0].reasons);
     assert.equal(receipts[0].monthStart,'2020-02-01');
     const url=new URL(databaseUrl);
     url.searchParams.set('options','-c search_path=margin_history,public');

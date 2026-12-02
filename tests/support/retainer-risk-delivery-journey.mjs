@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import {processRetainerRisks} from '../../server/modules/commercial-drafting/retainer-risk-worker.mjs';
+import {assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
 export async function verifyRetainerRiskDelivery({pool,request,manager,finance,contract,versionId,engagement,otherEngagementId,
   siblingInput,createContext,baseUrl}) {
   const prefix='/retainer-versions/'+versionId;
+  await seedCommercialRiskEmailPolicy(pool,manager.id);
   const assignments=prefix+'/risk-assignments',policy=prefix+'/risk-policy';
   const post=(path,body)=>request(path,{method:'POST',body});
   const grant='commercial.retainer_risk.configure';
@@ -67,6 +69,7 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   assert.deepEqual(receipts.find(r=>r.user_id===manager.id).reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
   const ownerReceipt=receipts.find(r=>r.user_id===finance.id);
   assert.deepEqual(ownerReceipt.reasons,['engagement_owner']);
+  await assertCommercialRiskIntent(pool,'RetainerRisk',ownerReceipt.id,finance.id,event.id,ownerReceipt.reasons);
   const inbox='/api/v1/work-approvals/inbox';
   const read=async()=>request(inbox+'/'+ownerReceipt.id+'/read',{method:'POST',identity:finance,
     body:{expectedOwnerKey:(await request(inbox,{identity:finance})).body.ownerKey}});

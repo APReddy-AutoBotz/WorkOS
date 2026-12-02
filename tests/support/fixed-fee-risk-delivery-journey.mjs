@@ -1,18 +1,30 @@
 import {startFixtureServer} from './compiled-fixture-server.mjs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {processFixedFeeWarnings} from '../../server/modules/commercial-drafting/fixed-fee-risk-worker.mjs';
 import {WORK_APPROVAL_BASE} from './work-approval-test.mjs';
-import {commercialFixture} from './commercial-drafting-test.mjs';
+import {commercialFixture,withCommercialApi} from './commercial-drafting-test.mjs';
+import {assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
-export async function verifyRiskDelivery({pool,request,engagement,identities,today,baseUrl,tokenFor}) {
+export async function verifyRiskDelivery({pool,request,engagement,identities,today,baseUrl,tokenFor,databaseUrl}) {
   const count=async table=>(await pool.query('select count(*)::int n from '+table)).rows[0].n;
   assert.equal(await count('fixed_fee_risk_events'),0);
   const scope=async(user,active)=>pool.query('update user_organization_scopes set active=$2 where user_id=$1 and legal_entity_id=$3',
     [user.id,active,commercialFixture.legalEntityId]);
   const {reader,second,requester}=identities;
+  await seedCommercialRiskEmailPolicy(pool,identities.manager.id);
   await pool.query(`insert into notification_preferences(employee_id,event_type,in_app) values($1,'commercial.risk_threshold_breached',false)
     on conflict(employee_id,event_type) do update set in_app=false`,[commercialFixture.ownerId]);
+  await pool.query(`update notification_preferences set teams=true where employee_id=$1 and event_type='commercial.risk_threshold_breached'`,
+    [commercialFixture.ownerId]);
+  await pool.query(`insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id)
+    values ($1,'synthetic-fixed-fee-risk-owner','synthetic-risk-tenant')`,[commercialFixture.ownerId]);
+  await pool.query(`insert into commercial_risk_channel_policies(organization_id,legal_entity_id,event_key,revision,channel,
+      mode,locale,subject,body,actor_id,active_role,reason)
+    values($1,$2,'commercial.risk_threshold_breached',1,'Teams','Optional','en','Synthetic risk notification',
+      'Open the signed-in workspace.',$3,'Admin','Synthetic Teams preference exercise')`,
+    [commercialFixture.organizationId,commercialFixture.legalEntityId,identities.manager.id]);
   const inbox=async identity=>{
     const result=await request(WORK_APPROVAL_BASE+'/inbox',{identity});
     assert.equal(result.status,200,JSON.stringify(result.body));
@@ -46,6 +58,7 @@ export async function verifyRiskDelivery({pool,request,engagement,identities,tod
   await processFixedFeeWarnings(pool);
   assert.equal(await count('fixed_fee_risk_events'),2);
   assert.equal(await count('fixed_fee_risk_inbox'),0);
+  assert.equal(await count('commercial_risk_channel_deliveries'),0);
   assert.deepEqual((await pool.query('select distinct failure from fixed_fee_risk_dispatch')).rows,[{failure:'RECIPIENTS_UNAVAILABLE'}]);
   const statusPath='/engagements/'+engagement.id+'/fixed-fee-risk-deliveries';
   const status=await request(statusPath);
@@ -72,6 +85,7 @@ export async function verifyRiskDelivery({pool,request,engagement,identities,tod
   await processFixedFeeWarnings(pool);
   assert.equal(await count('fixed_fee_risk_events'),2);
   assert.equal(await count('fixed_fee_risk_inbox'),6);
+  assert.equal(await count('commercial_risk_channel_deliveries'),12);
   const attempts=await pool.query(`select attempt,failure,count(*)::int n from fixed_fee_risk_delivery_attempts
     group by attempt,failure order by attempt`);
   const recovered=await request(statusPath);
@@ -87,6 +101,7 @@ export async function verifyRiskDelivery({pool,request,engagement,identities,tod
       assert.equal(row.eventKey,'commercial.risk_threshold_breached');
       assert.equal(row.channelDecision,'Required');
       assert.equal(row.templateId,policy.body.latest.id);
+      await assertCommercialRiskIntent(pool,'FixedFeeRisk',row.id,user.id,row.eventId,row.reasons);
     }
     const ack=await request(WORK_APPROVAL_BASE+'/inbox/'+rows[0].id+'/read',{identity:user,method:'POST',body:{expectedOwnerKey:owner}});
     assert.equal(ack.status,200,JSON.stringify(ack.body));assert.ok(ack.body.notification.readAt);
@@ -120,5 +135,28 @@ export async function verifyRiskDelivery({pool,request,engagement,identities,tod
 
   await scope(second,false);
   assert.equal((await inbox(reader)).rows.length,2);
-  await scope(second,true);
+  try {
+    await withCommercialApi({databaseUrl,identities,runBackgroundWorkers:true,onServerError:message=>console.error(message)}, async ({request:runtimeRequest}) => {
+      for (const module of ['notifications','teams']) {
+        const release = await runtimeRequest(`/api/organization-setup/module-releases/${module}`, {method:'PUT',
+          body:{enabled:true,expectedRevision:0,evidence:'Synthetic commercial risk delivery'}});
+        assert.equal(release.status,201,JSON.stringify(release.body));
+      }
+      const deliveries = async () => (await pool.query(`select d.account_id,d.channel,d.channel_decision,d.status,a.code
+        from commercial_risk_channel_deliveries d left join commercial_risk_channel_attempts a
+        on (a.delivery_id,a.attempt)=(d.id,d.attempt_count) where d.source_kind='FixedFeeRisk'`)).rows;
+      let rows;
+      const deadline=Date.now()+70_000;
+      do {
+        rows=await deliveries();
+        if (rows.length===12 && rows.every(row=>['Accepted','Suppressed'].includes(row.status))) break;
+        await delay(750);
+      } while (Date.now()<deadline);
+      assert.equal(rows.length,12);
+      assert.equal(rows.filter(r=>r.status==='Accepted' && r.channel==='Email').length,4);
+      assert.equal(rows.filter(r=>r.status==='Accepted' && r.channel==='Teams' && r.account_id===reader.id).length,2);
+      assert.equal(rows.filter(r=>r.status==='Suppressed' && r.account_id===second.id && r.code==='RECIPIENT_NOT_AUTHORIZED').length,2);
+      assert.equal(rows.filter(r=>r.channel_decision==='SuppressedPreference' && r.status==='Suppressed').length,4);
+    });
+  } finally { await scope(second,true); }
 }

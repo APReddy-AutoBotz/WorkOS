@@ -12,7 +12,10 @@ import {periodNoticeInboxRows} from './work-period-notice-service.mjs';
 import {assignmentEffectiveInboxRows} from './assignment-effective-inbox.mjs';
 import {commercialApprovalPromptInboxRows} from '../commercial-rates/pre-submission-prompts.mjs';
 import {commercialPromptActionStillRequired} from './commercial-prompt-authority.mjs';
-import {approvalStageActionKey, approvalStageOverdueKey, commercialPromptKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
+import {fixedFeeRiskInboxRows} from '../commercial-drafting/fixed-fee-risk-inbox.mjs';
+import {purchaseOrderRiskInboxRows} from '../commercial-drafting/purchase-order-risk-inbox.mjs';
+import {retainerRiskInboxRows} from '../commercial-drafting/retainer-risk-inbox.mjs';
+import {approvalStageActionKey, approvalStageOverdueKey, commercialPromptKey, commercialRiskKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 
 const inboxReaders = {
   Work:workApprovalInboxRows,
@@ -25,6 +28,10 @@ const inboxReaders = {
   WorkPeriod:periodNoticeInboxRows,
   AssignmentEffective:assignmentEffectiveInboxRows,
   CommercialPrompt:(c, req, _options, filter) => commercialApprovalPromptInboxRows(c, req, filter),
+  FixedFeeRisk:(c, req, _options, filter) => fixedFeeRiskInboxRows(c, req, filter),
+  ServiceMarginRisk:(c, req, _options, filter) => fixedFeeRiskInboxRows(c, req, filter, true),
+  PurchaseOrderRisk:(c, req, _options, filter) => purchaseOrderRiskInboxRows(c, req, filter),
+  RetainerRisk:(c, req, _options, filter) => retainerRiskInboxRows(c, req, filter),
 };
 const commercialReviewKinds = {
   Budget:'budget-approval', PurchaseOrder:'purchase-order-review',
@@ -119,9 +126,10 @@ async function canReadRetainedReceipt(client, account, intent, options) {
     `, [intent.event_id, intent.organization_id, intent.legal_entity_id, account.id]);
     roles = roles.filter(role => role === escalation?.role);
   }
+  const commercialNotice = eventKey === commercialPromptKey || eventKey === commercialRiskKey;
   for (const activeRole of roles) {
     const permissions = await options.getEffectivePermissionsForUser(client, account.id, activeRole);
-    if (!permissions.includes('notifications.view') || (eventKey !== commercialPromptKey && !permissions.includes('employees.view')) ||
+    if (!permissions.includes('notifications.view') || (!commercialNotice && !permissions.includes('employees.view')) ||
         (intent.source_kind === 'WorkPeriod' && !permissions.includes('timesheets.submit'))) continue;
     const req = {organizationScope, user:{
       sub:account.id, activeRole, permissions, employeeId:account.employee_id,
