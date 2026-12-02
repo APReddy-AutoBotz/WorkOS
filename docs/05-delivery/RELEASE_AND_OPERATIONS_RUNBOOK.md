@@ -1153,6 +1153,8 @@ In **Prospective canonical delegation**, select **Billing rate candidates** or *
 
 Inspect the named reviewer, delegate and binding on the retained candidate review. The server revalidates both accounts and the current source at each delegated decision. When an account leaves the role or loses source scope, new decisions and applicable delegated notices are unavailable. Revoking a grant stops further delegated decisions and preserves earlier reviewer receipts. Review or adopt a new candidate through its existing commercial controls.
 
+For a confidential-cost deadline rehearsal, check the named reviewer and delegate in the governed inbox under the shared role. Match their reminder and overdue event references and check that no cost amount appears in either message. Compare the required overdue Email intent when required Email is configured. After removing the delegate's shared role on a separate disposable review, check that the named review and escalation receipts still arrive and that timing creates no receipt or intent for the former delegate.
+
 During rollback, retain migration 148 and the original grants, bindings, audit and candidate decision receipts. Use a compatible application to inspect retained delegated decisions. Revoke active grants to stop new delegated work during the rollback.
 
 ### Reviewed commercial decisions

@@ -749,6 +749,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await body(cp);
         await ca.getByLabel('Policy effective date UTC', { exact: true }).fill(fx.today);
         await ca.getByLabel('Minutes allowed per stage (optional)').fill('5');
+        await ca.getByLabel('Remind commercial approver before the deadline (minutes)').fill('2');
         await ca.getByLabel('Escalation account ID (optional)').fill(ids.denied.id);
         await ca.getByLabel('Template locale', { exact: true }).fill('en-US');
         await ca.getByLabel('Completion in-app preference', { exact: true }).selectOption('no');
@@ -911,10 +912,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert(!JSON.stringify(generalAudit).includes(costPolicy.policy.candidateId));
         assert(!JSON.stringify(generalAudit).includes('73.0123'));
         await waitForGrant(costGrantInput);
-        const delegatedCost = ok(await request(approvalRoot+'/requests',{method:'POST',body:{
+        const requestCostReview = async () => ok(await request(approvalRoot+'/requests',{method:'POST',body:{
           expectedOwnerKey:costAssigned.ownerKey,requestId:randomUUID(),candidateId:costPolicy.policy.candidateId,
           expectedOwnerEventId:costAssigned.owner.id,expectedPolicyId:costPolicy.policy.id,reason:'Synthetic prospective cost review',
         }})).approval;
+        const delegatedCost = await requestCostReview();
         const costPin = delegatedCost.delegations[0];
         assert.equal(costPin.delegationId,costGrant.id);
         assert.equal(costPin.eligible,true);
@@ -930,6 +932,34 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert(!ok(await request(grantRoute,{identity:delegate}),200).delegations.some(g=>g.id===costGrant.id));
         assert(ok(await request(grantRoute,{identity:adminDelegate}),200).delegations.some(g=>g.id===costGrant.id));
         assert.equal((await readPolicy(costPolicy.policy.candidateId,delegate)).status,403);
+        const costReminder = await readTimedCostNotice('reminder',4);
+        const costDeadline = await readTimedCostNotice('deadline',6);
+        assert.equal(costReminder.eventKey,'approval.action_required');
+        assert.equal(costReminder.templateId,delegatedAction.templateId);
+        assert.equal(costReminder.title,delegatedAction.title);
+        assert.equal(costReminder.body,delegatedAction.body);
+        assert.equal(costDeadline.eventKey,'approval.overdue_or_escalated');
+        assert.notEqual(costReminder.id,costDeadline.id);
+        assert.deepEqual((await timingAttempts(delegatedCost.id)).map(a=>[a.kind,a.attempt,a.failure,a.receipts]),
+          [['Overdue',1,null,2],['Reminder',1,null,2]]);
+        await assertApprovalStageIntent(pool,costDeadline,delegate.id,'CommercialCandidate');
+
+        async function readTimedCostNotice(operationId, minutes) {
+          await elapseStage(delegatedCost.id,minutes);
+          await Promise.all([processCommercialStageNotices(pool),processCommercialStageNotices(pool)]);
+          const read = async identity => ok(await request(inboxRoute,{identity}),200).notifications
+            .filter(n=>n.instanceId===delegatedCost.id&&n.operationId===operationId);
+          const [delegated,named,wrongRole] = await Promise.all([read(adminDelegate),read(costIdentity),read(delegate)]);
+          assert.equal(delegated.length,1);
+          assert.equal(named.length,1);
+          assert.deepEqual(wrongRole,[]);
+          assert.deepEqual(delegated[0].reasons,['current_stage_approver']);
+          assert.equal(delegated[0].eventId,named[0].eventId);
+          assert.equal(delegated[0].transitionSequence,delegatedAction.transitionSequence);
+          assert(!JSON.stringify(delegated[0]).includes('73.0123'));
+          return delegated[0];
+        }
+
         const dc = await browser.newContext({viewport:{width:1800,height:1400},timezoneId:'Pacific/Kiritimati'});
         await dc.addInitScript(({user,scope,token})=>{
           sessionStorage.setItem('workos_session',JSON.stringify(user));
@@ -943,6 +973,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(adminDelegate),
         });
         await browserNotice(dc,origin,delegatedAction,'Review 1');
+        await browserNotice(dc,origin,costReminder,'Reminder - Review 1');
         const dp = await dc.newPage();
         dp.setDefaultTimeout(25000);
         await dp.goto(origin + '/tests/fixtures/rate-candidates.html');
@@ -966,6 +997,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const delegatedCostReceipt = (await body(costReply,201)).approval;
         assert.equal(delegatedCostReceipt.transitions[0].actorId,delegate.id);
         assert.equal(delegatedCostReceipt.transitions[0].delegationBindingId,costPin.id);
+        const roleLostReview = await requestCostReview();
+        assert.equal(roleLostReview.delegations[0].eligible,true);
+        const removedRole = await pool.query(`delete from user_roles ur using roles r
+          where ur.user_id=$1 and ur.role_id=r.id and r.name='Admin' returning ur.role_id`,[delegate.id]);
+        assert.equal(removedRole.rowCount,1);
+        try {
+          for (const minutes of [4,6]) {
+            await elapseStage(roleLostReview.id,minutes);
+            await processCommercialStageNotices(pool);
+          }
+          assert.deepEqual((await timingAttempts(roleLostReview.id)).map(a=>[a.kind,a.attempt,a.failure,a.receipts]),
+            [['Overdue',1,null,1],['Reminder',1,null,1]]);
+          const timedReceipts = ok(await request(inboxRoute,{identity:costIdentity}),200).notifications
+            .filter(n=>n.instanceId===roleLostReview.id&&['reminder','deadline'].includes(n.operationId));
+          assert.deepEqual(timedReceipts.map(n=>[n.operationId,n.reasons]).sort(),[
+            ['deadline',['current_stage_approver','escalation_target']],['reminder',['current_stage_approver']],
+          ]);
+          assert(timedReceipts.every(n=>!JSON.stringify(n).includes('73.0123')));
+          assert.equal((await pool.query(`select id from approval_stage_channel_deliveries where account_id=$1
+            and source_kind='CommercialCandidate' and event_id=any($2::text[])`,
+          [delegate.id,timedReceipts.map(n=>n.eventId)])).rowCount,0);
+        } finally {
+          await pool.query('insert into user_roles(user_id,role_id) values($1,$2)',[delegate.id,removedRole.rows[0].role_id]);
+        }
         await revokeGrant(costGrant,costIdentity);
         await delegatedReview.getByRole('button',{name:'Load approval and owner',exact:true}).click();
         await delegatedReview.getByLabel('Approval request',{exact:true}).selectOption(delegatedCost.id);
@@ -1091,6 +1146,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             scopeChangeClears: true,
             acceptedLateOwnerSuppressed: true,
             priorEvidenceRetained: true,
+            confidentialDelegateTimingAndRoleLoss: true,
             noExternalRequests: true,
           }),
         );
