@@ -203,7 +203,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     ALLOW_TEST_FALLBACK: 'false', VITE_ALLOW_TEST_FALLBACK: 'false', ENTRA_ENABLED: 'false', TEAMS_ENABLED: 'false',
     NOTIFICATION_PROVIDER: 'mock', TEAMS_PROVIDER: 'mock', EMAIL_PROVIDER: emailProvider,
     ...(teamsProviderFixture ? {TEAMS_PROVIDER:'graph',TEAMS_APP_ID:'fixture-app',GRAPH_TENANT_ID:'tenant-fixture',
-      GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret} : {}),
+      GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret, GRAPH_SENDER_UPN:'sender@example.invalid'} : {}),
     ...(worklogProvider === undefined ? {} : {WORKLOG_IMPORT_PROVIDER: worklogProvider}),
   }});
   child.stdout.resume();

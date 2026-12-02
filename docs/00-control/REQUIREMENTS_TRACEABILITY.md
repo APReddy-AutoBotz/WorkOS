@@ -8,6 +8,8 @@ WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. The [notification settings Postgr
 
 WOS-RPT-006, WOS-CORE-005, WOS-GOV-002 and WOS-IAM-005. The [audit CSV Chromium and PostgreSQL journey](../../tests/import-audit-journey-browser-smoke.mjs) verifies Audit Trail and Full Traceability downloads, independent export permission, actor and scope attribution, file digest and rollback of export receipts and history on audit failure.
 
+WOS-INT-001/004/005 and WOS-NFR-REL-004. Email and Teams share explicit Graph and deterministic mock adapters. Integration Health uses the same supported modes and credential checks as delivery. The [adapter tests](../../tests/notification-providers-smoke.mjs) exercise request handling, timeout configuration and safe provider failures. The [notification diagnostics journey](../../tests/notification-diagnostics-browser-smoke.mjs) verifies Graph mail acceptance and refusal, Teams recipient scope, retained in-app delivery after an external failure, and an unsupported provider reported as unavailable.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-CORE-005, WOS-GOV-002/004 and WOS-NFR-PRV-002. The [migration and API journey](../../tests/migration-runner-smoke.mjs) checks that a Teams mapping update records the actor, active role, source, status change, and identity-field change flags under a stable opaque reference. It also checks cross-scope refusal, existing mapping upgrades, and rollback when the audit write fails.

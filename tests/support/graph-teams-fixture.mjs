@@ -7,5 +7,13 @@ globalThis.fetch = async (url, options) => {
   if (options.method === 'POST' && target.origin === 'https://graph.microsoft.com' &&
       target.pathname.endsWith('/teamwork/sendActivityNotification'))
     return new Response(null,{status:204});
+  if (options.method === 'POST' && target.origin === 'https://graph.microsoft.com' &&
+      target.pathname === '/v1.0/users/sender%40example.invalid/sendMail') {
+    const payload = JSON.parse(options.body);
+    if (payload.message.subject === 'Synthetic rejected mail') {
+      return new Response('synthetic-private-mail-provider-detail',{status:503});
+    }
+    return new Response(null,{status:202});
+  }
   throw new Error('Unexpected fixture request');
 };
