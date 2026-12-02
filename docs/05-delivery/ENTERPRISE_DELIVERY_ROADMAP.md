@@ -19,6 +19,8 @@ Review the standalone React Router update before integrating the CI scheduling c
 
 The verified CI draft starts deployment verification alongside the database and browser jobs. It transfers the container by artifact ID and waits for all checks and the secret scan before publishing the tested image. On the same patched application source, the publication gap after the browser job fell from 3 minutes 18 seconds to 14 seconds. Use the published artifact from the successful workflow for release evidence. [CI draft #492](https://github.com/APReddy-AutoBotz/WorkOS/pull/492) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46799665186)
 
+The browser and integration job took about 27 minutes on that run. Test a second split after the scheduling change is integrated. Put commercial and invoice journeys on a separate runner with its own PostgreSQL service, time both lanes on the same source, and require both lanes and the secret scan before image publication. Check selective retry and match the published image to the tested source for the split candidate. [Measured browser and integration job](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46799665186/job/143194581342)
+
 ### Evidence to use first
 
 The finance candidate passed all four hosted jobs. Use the results below to locate exact assertions in the candidate workflow. Record the independent conclusion for each applicable lifecycle and source, and record any evidence gap against its requirement. [Candidate application job](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/job/140917395456) · [Pinned workflow commands](https://github.com/APReddy-AutoBotz/WorkOS/blob/53dbf2ce4ad91858b50af41aebc254cc26498cda/.github/workflows/workos-ci.yml)
