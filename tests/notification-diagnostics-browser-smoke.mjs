@@ -217,6 +217,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const [preferenceAudit] = await settingsHistory(pool,savedPreference.id);
    assert.equal(preferenceAudit.old_value,null);
    assert.equal(preferenceAudit.new_value.email,true);
+   const dueKey = 'work_period.submission_due';
+   const duePreference = preferenceCard.getByText(dueKey,{exact:true}).locator('..');
+   assert.equal(await duePreference.getByRole('button',{name:'In-app required',exact:true}).isDisabled(),true);
+   const [dueWrite] = await Promise.all([
+     page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
+     duePreference.getByRole('button',{name:'Email',exact:true}).click(),
+   ]);
+   assert.equal(dueWrite.status(),200);
+   const dueSaved = await dueWrite.json();
+   assert.deepEqual([dueSaved.event_type,dueSaved.in_app,dueSaved.email],[dueKey,true,true]);
+   const refusal = await request('/api/notification-preferences',{method:'POST', body:{
+     employee_id:f.ownerId,event_type:dueKey,in_app:false,email:false,teams:false,
+   }});
+   assert.equal(refusal.status,200,JSON.stringify(refusal.body));
+   assert.equal(refusal.body.in_app,true);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId});
    const [switchedDiagnostics] = await Promise.all([
      diagnosticsResponse(f.otherLegalEntityId),

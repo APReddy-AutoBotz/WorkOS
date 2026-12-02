@@ -4,6 +4,9 @@ import {z} from 'zod';
 import {safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
 import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
 import {protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
+import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
+
+const requiredInAppEvents = new Set([protectedApprovalCorrectionKey, ...PERIOD_NOTICE_KEYS]);
 
 export const createNotificationRouter = ({
   pool,
@@ -185,7 +188,7 @@ export const createNotificationRouter = ({
           updated_at = now()
         returning *
       `, [parsed.data.id || null, targetEmployee.id, parsed.data.event_type,
-        parsed.data.event_type === protectedApprovalCorrectionKey || parsed.data.in_app, parsed.data.email, parsed.data.teams]);
+        requiredInAppEvents.has(parsed.data.event_type) || parsed.data.in_app, parsed.data.email, parsed.data.teams]);
       await audit(client, req, {
         module: 'Notifications',
         action: previous ? 'Update Notification Preference' : 'Create Notification Preference',

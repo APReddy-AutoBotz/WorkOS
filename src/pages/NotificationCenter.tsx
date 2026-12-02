@@ -255,7 +255,8 @@ export const NotificationCenter = () => {
 
   const eventTypes = useMemo(() => {
     const fromTemplates = templates.map(template => template.eventType);
-    return Array.from(new Set([...fromTemplates, 'ApprovalRequested', 'ApprovalDecided', 'TestDelivery', protectedCorrectionEvent])).sort();
+    return Array.from(new Set([...fromTemplates, 'ApprovalRequested', 'ApprovalDecided', 'TestDelivery',
+      ...Object.keys(retainedChannelEventLabels)])).sort();
   }, [templates]);
 
   const preferenceEmployees = useMemo(() => {
@@ -372,20 +373,23 @@ export const NotificationCenter = () => {
                           ['inApp', 'In-app'],
                           ['email', 'Email'],
                           ['teams', 'Teams'],
-                        ] as const).map(([key, label]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            disabled={preference.eventType === protectedCorrectionEvent && key === 'inApp'}
-                            onClick={() => togglePreference(preference, key)}
-                            className={`rounded-lg border px-3 py-2 text-[10px] font-black uppercase tracking-widest transition ${
-                              preference[key] || (preference.eventType === protectedCorrectionEvent && key === 'inApp')
-                                ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-white text-slate-500'
-                            }`}
-                          >
-                            {preference.eventType === protectedCorrectionEvent && key === 'inApp' ? 'In-app required' : label}
-                          </button>
-                        ))}
+                        ] as const).map(([key, label]) => {
+                          const required = key === 'inApp' && Object.hasOwn(retainedChannelEventLabels, preference.eventType);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              disabled={required}
+                              onClick={() => togglePreference(preference, key)}
+                              className={`rounded-lg border px-3 py-2 text-[10px] font-black uppercase tracking-widest transition ${
+                                preference[key] || required
+                                  ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-white text-slate-500'
+                              }`}
+                            >
+                              {required ? 'In-app required' : label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
