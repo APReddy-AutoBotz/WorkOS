@@ -4,7 +4,7 @@ import {canonicalHours,decimalQuantity,formatQuantity,sumHours as sumExactAmount
 import {authService} from './authService';
 import {api, ApiClientError, getOrganizationScope, getToken, type ApiRequestContext} from './apiClient';
 import {getEffectivePermissions} from './permissions';
-import {commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
+import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
 
 const costDecimal=z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
 const fixedFeeCostEntry=z.object({
@@ -337,22 +337,25 @@ const poReviewTerms=z.object({orderId:z.string(),contractId:z.string(),contractV
   value:costDecimal,startsOn:z.string().date(),endsOn:z.string().date(),warningThresholdPercent:costDecimal,
   lifecycleId:z.string(),amendmentId:z.string().nullable()}).strict();
 const poReviewReceipt=z.object({id:poReviewId,policyId:poReviewId,status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),
-  stage:z.number().int().min(0).max(9).nullable(),stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
+  stage:z.number().int().min(0).max(9).nullable(),stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
   history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
-    actorId:poReviewId,role:z.string(),reason:z.string()}).strict()).max(11)}).strict();
+    actorId:poReviewId,role:z.string(),reason:z.string(),createdAt:z.string().datetime({offset:true}).optional(),
+    delegationBindingId:commercialReviewDelegationReference}).strict()).max(11)}).strict();
+const scopedPoReviewReceipt=poReviewReceipt.refine(validCommercialReviewDelegationHistory);
 const poReviewWorkspace=z.object({currentPolicyId:poReviewId.nullable(),latestPolicyId:poReviewId.nullable(),today:z.string().date(),
-  canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,drafts:z.array(poReviewReceipt).max(20)}).strict();
+  canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,drafts:z.array(scopedPoReviewReceipt).max(20)}).strict();
 export type PurchaseOrderReviewWorkspace=z.infer<typeof poReviewWorkspace>;
 export type PurchaseOrderReview=z.infer<typeof poReviewReceipt>;
 const reviewPath=(order:PurchaseOrder)=>`/purchase-orders/${encodeURIComponent(order.id)}/release-reviews`;
 const reviewReceipt=(value:unknown,order:PurchaseOrder,id?:string)=>{
-  const review=poReviewReceipt.parse(value);
+  const review=scopedPoReviewReceipt.parse(value);
   if (review.terms.orderId!==order.id || review.terms.contractVersionId!==order.contractVersionId || (id&&review.id!==id)) throw invalid();
   return review;
 };
 const contractReview=z.object({contractId:z.string(),id:poReviewId,policyId:poReviewId,status:poReviewReceipt.shape.status,
-  stage:poReviewReceipt.shape.stage,stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
-  previousTerms:z.record(z.string(),z.unknown()),reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),publishedVersionId:z.string().nullable()}).strict();
+  stage:poReviewReceipt.shape.stage,stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
+  previousTerms:z.record(z.string(),z.unknown()),reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),publishedVersionId:z.string().nullable()}).strict()
+  .refine(validCommercialReviewDelegationHistory);
 const contractReviewWorkspace=poReviewWorkspace.extend({drafts:z.array(contractReview).max(20)});
 export type ContractTermReview=Omit<z.infer<typeof contractReview>,'terms'|'previousTerms'>&{terms:ContractTerms;previousTerms:ContractTerms};
 export type ContractTermReviewWorkspace=Omit<z.infer<typeof contractReviewWorkspace>,'drafts'>&{drafts:ContractTermReview[]};

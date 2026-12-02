@@ -3,6 +3,7 @@ import {budgetApprovalRequest,budgetApprovals,type BudgetSource,type BudgetAppro
 import {isCommercialAmendmentContextCurrent,type AmendmentTerms,type CommercialAmendmentContext} from '../services/commercialAmendments';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 
@@ -116,6 +117,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
     <button type="button" disabled={busy} onClick={()=>void execute(()=>load(true))}>Load overdue budget approvals</button>
     {message && <p role="status">{message}</p>}
     {record && <>
+      {record.currentPolicyId&&<p>Review policy ID {record.currentPolicyId}</p>}
       <p>{record.currentPolicyId ? 'A staged policy is effective for budget changes.' : 'There is no effective staged budget policy on this source.'}</p>
       {record.minimumBudgetValue!==undefined&&<p>Review starts at {currency} {record.minimumBudgetValue} for changes to the total budget alone. Changes to hours, expenses or labor-cost budgets require review.</p>}
       {canConfigure && <details>
@@ -152,6 +154,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
         <p>{active.status} · Effective {active.effectiveOn} · {currency}</p>
         <StageDeadline deadline={active.stageDeadline}/>
         <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
+        <CommercialReviewDelegationEvidence review={active}/>
         <p>{active.reason}</p>
         <table className="w-full text-left text-sm"><thead><tr><th>Terms</th><th>Before</th><th>Proposed</th></tr></thead>
           <tbody>{fields.filter(([key])=>active.before[key]!==undefined||active.after[key]!==undefined).map(([key,label])=><tr key={key}>

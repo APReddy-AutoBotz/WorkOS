@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -54,6 +55,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         values($1,$2,$3,$4,$5,'SYN-RELEASE','Synthetic guard check','synthetic-release-guard')`,[po.id,f.organizationId,f.legalEntityId,first.id,first.role]),{code:'POR04'});
     } finally {await direct.query('rollback');direct.release();}
     ok(await request(path,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
+    const delegate=await seedCommercialReviewDelegate(pool,first.role,poReviewPermissions.denied);
+    const {delegation}=await grantCommercialReviewDelegation(request,first,delegate,[configured]);
     const proposal={draftId:randomUUID(),expectedPolicyId:configured,contractVersionId:pin,reason:'Synthetic exact order release proposal'};
     const draft=ok(await post(path,proposal),201), route=`${path}/${draft.id}`;
     assert.deepEqual(ok(await post(path,proposal),201),draft);
@@ -94,7 +97,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await notices(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
     ok(await decide(route,1,'Approved',second),409);
     ok(await decide(route,0,'Approved',author),403);
-    assert.equal(ok(await decide(route,0,'Approved',first),201).stage,1);
+    assert.equal(ok(await request(path,{identity:delegate}),200).drafts.find(row=>row.id===draft.id)?.canDecide,true);
+    const delegated=ok(await decide(route,0,'Approved',delegate),201);
+    assert.equal(delegated.stage,1);
+    assert.equal(delegated.delegations[0].delegationId,delegation.id);
+    assert.equal(delegated.history.at(-1).actorId,delegate.id);
+    assert.equal(delegated.history.at(-1).delegationBindingId,delegated.delegations[0].id);
     ok(await post(`${route}/release`,{reason:'Synthetic premature release'},first),409);
     await pool.query('update user_organization_scopes set active=false where user_id=$1',[owner.id]);
     ok(await decide(route,1,'Rejected',second),403);

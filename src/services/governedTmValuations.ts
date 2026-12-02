@@ -3,7 +3,7 @@ import { validTmValuationPolicy, calculateTmEntry } from '../../shared/governed-
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
-import {commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
+import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
 const uuid = z.string().uuid(),
   id = z.string().min(1).max(200),
   date = z.string().date(),
@@ -168,13 +168,15 @@ const reviewPrior=reviewTerms.extend({id:uuid,sequence:z.number().int().positive
 const valuationPolicyReview=z.object({
   id:uuid,engagementId:id,policyId:uuid,publishedPolicyId:uuid.nullable(),owns:z.boolean(),canDecide:z.boolean(),
   status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),stage:z.number().int().min(0).max(9).nullable(),
-  stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,
+  stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,
   terms:reviewTerms,previousPolicy:z.union([reviewPrior,z.object({}).strict().transform(()=>null)]),reason,
   history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
-    actorId:uuid,role:z.string().min(1),reason}).strict()).max(11),
+    actorId:uuid,role:z.string().min(1),reason,createdAt:z.string().datetime({offset:true}).optional(),
+    delegationBindingId:commercialReviewDelegationReference}).strict()).max(11),
 }).strict();
 const valuationPolicyReviewWorkspace=z.object({currentPolicyId:uuid.nullable(),latestPolicyId:uuid.nullable(),
-  today:date,canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,drafts:z.array(valuationPolicyReview).max(20)}).strict();
+  today:date,canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,
+  drafts:z.array(valuationPolicyReview.refine(validCommercialReviewDelegationHistory)).max(20)}).strict();
 type ReviewPerson={userId:string;role:string};
 type ReviewConfiguration={expectedPolicyId:string|null;effectiveFrom:string;enabled:boolean;owner:ReviewPerson;stages:ReviewPerson[];reason:string;stageDueMinutes?:number;stageNotices?:CommercialStageNoticeSettings};
 export type TmPolicyReview=z.infer<typeof valuationPolicyReview>;
@@ -253,7 +255,7 @@ const reviewAction=(engagementId:string,draftId:string,action:'submit'|'decide'|
   return reviewEndpoint(engagementId)+'/'+draftId+'/'+action;
 };
 const reviewReceipt=(raw:unknown,engagementId:string,draftId:string)=>{
-  const parsed=valuationPolicyReview.extend(envelope).safeParse(raw);
+  const parsed=valuationPolicyReview.extend(envelope).refine(validCommercialReviewDelegationHistory).safeParse(raw);
   if (!parsed.success || parsed.data.engagementId!==engagementId || parsed.data.id!==draftId) return bad();
   const {ownerKey,actorUserId,activeRole,organizationId,legalEntityId,serverDate,calculationVersion,...review}=parsed.data;
   return review;

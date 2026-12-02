@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
   seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {grantAmendmentPermissions,createAmendmentHierarchy,seedApplicableAmendmentVersion,amendmentWorkspace,
   amendmentApply,amendmentInput,amendmentPreview,addUtcDays} from './support/commercial-amendments-test.mjs';
 
@@ -14,6 +16,7 @@ const route=(type,id)=>`/amendments/${type}/${id}`;
 const staged='Staged budget review';
 const inboxPath='/api/v1/work-approvals/inbox';
 const expect=({status,body},n)=>{assert.equal(status,n,JSON.stringify(body));return body;};
+const delegatedTiming=process.argv.includes('--delegated-timing');
 
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(150,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
@@ -74,6 +77,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const bypass=expect(await post(engagementPath,command.amendment),409);
     assert.equal(bypass.error.code,'BUDGET_APPROVAL_REQUIRED');
     const draft=expect(await post(`${engagementPath}/budget-drafts`,command),201);
+    const delegate=await seedCommercialReviewDelegate(pool,first.role,
+      ['commercial.contracts.view','notifications.view','approvals.view','commercial.budget_approvals.decide']);
+    const grantReceipt=await grantCommercialReviewDelegation(request,first,delegate,[engagementPolicy]);
     assert.equal(draft.status,'Draft');
     assert.equal(draft.stageDeadline,undefined);
     assert.deepEqual(expect(await post(`${engagementPath}/budget-drafts`,command),201),draft);
@@ -116,6 +122,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert(!(await notify(second)).some(n=>n.draftId===draft.id));
     const approve={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic first stage decision'};
     expect(await post(`${action}/decide`,approve,applicant),403);
+    expect(await post(`${action}/decide`,approve,delegate),403);
+    assert.equal((await scoped(engagementPath,delegate)).drafts.length,0);
     expect(await post(`${action}/decide`,{...approve,expectedStage:1},second),409);
     const advanced=expect(await post(`${action}/decide`,approve,first),201);
     assert.equal(advanced.stage,1);
@@ -147,13 +155,44 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert((await notify(owner)).filter(n=>n.draftId===draft.id&&n.operationId===correction.operationId).every(n=>n.eventKey===correction.eventKey));
     expect(await post(`${action}/adopt`,{}),409);
 
-    async function submitAndAdopt(path,proposal,stages) {
+    async function submitAndAdopt(path,proposal,stages,{grant=grantReceipt,timing=false}={}) {
       const saved=expect(await post(`${path}/budget-drafts`,proposal),201);
       const base=`${path}/budget-drafts/${saved.id}`;
-      expect(await post(`${base}/submit`,{requestId:randomUUID()}),201);
+      const submittedReview=expect(await post(`${base}/submit`,{requestId:randomUUID()}),201);
+      if (stages[0]===delegate) {
+        const visible=(await scoped(path,delegate)).drafts.find(row=>row.id===saved.id);
+        assert.equal(visible.canDecide,true);
+        assert.equal(visible.delegations[0].delegationId,grant.delegation.id);
+        assert.equal(visible.delegations[0].delegatorUserId,first.id);
+        const delegateInbox=expect(await request(inboxPath,{identity:delegate}),200);
+        const notice=delegateInbox.notifications.find(row=>row.draftId===saved.id&&row.eventKey==='approval.action_required');
+        assert.deepEqual(notice.reasons,['current_stage_approver']);
+        expect(await post(`${inboxPath}/${notice.id}/read`,{expectedOwnerKey:delegateInbox.ownerKey},delegate),200);
+      }
+      if (timing) {
+        const due=Date.parse(submittedReview.stageDeadline.dueAt);
+        for (const [at,select] of [
+          [due-60000,notice=>notice.reminder===true],
+          [due,notice=>notice.eventKey==='approval.overdue_or_escalated'],
+        ]) {
+          await delay(Math.max(0,at+50-Date.now()));
+          await processOverdueWork(pool,{});
+          const [original,substitute]=await Promise.all([first,delegate].map(async actor=>
+            (await notify(actor)).find(notice=>notice.draftId===saved.id&&select(notice))));
+          assert(original&&substitute,'Both eligible stage reviewers must receive the timed notice.');
+          assert.equal(original.eventId,substitute.eventId);
+          assert.notEqual(original.deliveryId,substitute.deliveryId);
+          assert.deepEqual(substitute.reasons,['current_stage_approver']);
+        }
+        console.log('The original reviewer and delegate received independent reminder and overdue receipts.');
+      }
       for (const [expectedStage,identity] of stages.entries()) {
         const result=expect(await post(`${base}/decide`,{requestId:randomUUID(),expectedStage,outcome:'Approved',reason:'Synthetic authorized budget approval'},identity),201);
         assert.equal(result.status,expectedStage+1===stages.length?'Approved':'Pending');
+        if (identity===delegate) {
+          assert.equal(result.history.at(-1).actorId,delegate.id);
+          assert.equal(result.history.at(-1).delegationBindingId,result.delegations[0].id);
+        }
       }
       expect(await post(path,proposal.amendment),409);
       assert.equal((await pool.query('select id from commercial_amendments where budget_approval_id=$1',[saved.id])).rowCount,0);
@@ -164,14 +203,23 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(row.budget,proposal.amendment.budget);
       return saved.id;
     }
-    await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[first,second]);
+    const delegated=await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[delegate,second]);
+    expect(await grantReceipt.revoke(),201);
+    assert(!(await notify(delegate)).some(notice=>notice.draftId===delegated));
+    const retained=(await scoped(engagementPath,applicant)).drafts.find(row=>row.id===delegated);
+    assert.equal(retained.delegations[0].eligible,false);
+    assert(retained.delegations[0].revokedAt);
+    assert.equal(retained.history[1].delegationBindingId,retained.delegations[0].id);
     const projectId=roots.project.id, projectPath=route('Project',projectId);
     const project=await amendmentWorkspace(request,'Project',projectId);
-    const projectPolicy=expect(await post(`${projectPath}/budget-policy`,config([first])),201).id;
+    const projectPolicy=expect(await post(`${projectPath}/budget-policy`,{...config([first]),
+      ...(delegatedTiming?{stageDueMinutes:2,stageNotices:{locale:'en',reminderLeadMinutes:1}}:{})}),201).id;
+    const projectGrant=delegatedTiming?await grantCommercialReviewDelegation(request,first,delegate,[projectPolicy]):null;
     const projectTerms=amendmentInput(project,version,{effectiveOn,budget:'4200.0004',expenseBudget:'45.0002',approvalReference:staged});
     const projectPreview=await amendmentPreview(request,'Project',projectId,projectTerms);
     await submitAndAdopt(projectPath,{draftId:randomUUID(),expectedPolicyId:projectPolicy,
-      amendment:{...projectTerms,previewToken:projectPreview.previewToken}},[first]);
+      amendment:{...projectTerms,previewToken:projectPreview.previewToken}},projectGrant?[delegate]:[first],
+    projectGrant?{grant:projectGrant,timing:true}:{});
     assert.equal((await pool.query('select count(*)::int n from commercial_amendments where budget_approval_id is not null')).rows[0].n,2);
     assert.equal((await amendmentWorkspace(request,'Project',projectId)).currentTerms.budget,project.currentTerms.budget);
 

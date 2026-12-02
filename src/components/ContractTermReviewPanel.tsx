@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 import {commercialDraftingService as service,isCommercialDraftingContextCurrent,
@@ -109,6 +110,7 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
       <label>Contract review policy reason <input required minLength={3} maxLength={1000} value={policyReason} onChange={e=>setPolicyReason(e.target.value)}/></label>
       <button type="submit">Save contract review policy</button>
     </form>}
+    {workspace?.currentPolicyId&&<p>Review policy ID {workspace.currentPolicyId}</p>}
     {workspace?.currentPolicyId&&<p>Staged review is required before publishing revisions.</p>}
     {Boolean(workspace?.drafts.length)&&<div><label htmlFor={`term-review-${contractId}`}>Contract term proposal</label>
       <select id={`term-review-${contractId}`} value={selected} onChange={e=>{setSelected(e.target.value);setComment('');}}>
@@ -120,6 +122,7 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
       <p>{active.status==='Applied'?'Published':active.status}{active.stage!==null&&` · Stage ${active.stage+1}`}</p>
       <StageDeadline deadline={active.stageDeadline}/>
       <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
+      <CommercialReviewDelegationEvidence review={active}/>
       <Terms label="Published source terms" terms={active.previousTerms}/>
       <Terms label="Proposed contract terms" terms={active.terms}/>
       <ol>{active.history.map(row=><li key={row.sequence}>{row.outcome} · {row.role} · {row.reason}</li>)}</ol>

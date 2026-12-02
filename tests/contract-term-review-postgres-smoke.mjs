@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -48,6 +49,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(check(await post(`${base}/versions`,revision),409).error.code,'CONTRACT_TERM_REVIEW_REQUIRED');
     await assert.rejects(seedApplicableAmendmentVersion(pool,author,contract,revision.effectiveFrom),{code:'CTR04'});
     check(await request(path,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
+    const delegate=await seedCommercialReviewDelegate(pool,first.role,termReviewPermissions.denied);
+    const {delegation}=await grantCommercialReviewDelegation(request,first,delegate,[policyId]);
     const proposal={draftId:randomUUID(),expectedPolicyId:policyId,revision};
     check(await post(path,{...proposal,revision:{...revision,installments:[{dueOn:revision.effectiveFrom,amount:'21.0000'}]}}),422);
     const draft=check(await post(path,proposal),201);
@@ -84,7 +87,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.notEqual(escalated.id,overdue.id);
     assert.equal((await notices(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
     await decision(route,1,'Approved',second,409);
-    assert.equal((await decision(route,0,'Approved',first)).stage,1);
+    assert.equal(check(await get(path,delegate),200).drafts.find(row=>row.id===draft.id)?.canDecide,true);
+    const delegated=await decision(route,0,'Approved',delegate);
+    assert.equal(delegated.stage,1);
+    assert.equal(delegated.delegations[0].delegationId,delegation.id);
+    assert.equal(delegated.history.at(-1).actorId,delegate.id);
+    assert.equal(delegated.history.at(-1).delegationBindingId,delegated.delegations[0].id);
     check(await post(`${route}/publish`,{}),409);
     await pool.query(`create function synthetic_fail_contract_notice() returns trigger language plpgsql as $$ begin
       if new.event_key='approval.rejected_or_correction_required' then raise exception 'Synthetic notice delivery failure'; end if;

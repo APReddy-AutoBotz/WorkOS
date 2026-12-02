@@ -1,6 +1,7 @@
 import {useState,type FormEvent} from 'react';
 import {tmPolicyReviews,type TmPolicyReview,type TmPolicyReviewWorkspace} from '../services/governedTmValuations';
 import {hasRatePermission,type RateContext} from '../services/rateCandidates';
+import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 
@@ -56,6 +57,7 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
   return <fieldset disabled={disabled} className="space-y-2">
     <legend>Valuation policy review</legend>
     <button type="button" onClick={()=>void run(c=>refresh(c,true))}>Load overdue valuation policy reviews</button>
+    {workspace.currentPolicyId&&<p>Review policy ID {workspace.currentPolicyId}</p>}
     {workspace.currentPolicyId&&<p>Staged review is required before publishing valuation policies.</p>}
     {canConfigure&&<form aria-label="Valuation policy review configuration" onSubmit={configure} className="space-y-2">
       <label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Require staged review for this engagement</label>
@@ -84,6 +86,7 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
       <p>{row.status==='Applied'?'Published':row.status}{row.stage!==null&&` · Stage ${row.stage+1}`}</p>
       <StageDeadline deadline={row.stageDeadline}/>
       <CommercialReviewNoticeHistory rows={row.stageNoticeHistory}/>
+      <CommercialReviewDelegationEvidence review={row}/>
       {row.previousPolicy&&<ReviewTerms label="Published valuation policy" terms={row.previousPolicy}/>}
       <ReviewTerms label="Proposed valuation policy" terms={row.terms}/>
       <ol>{row.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

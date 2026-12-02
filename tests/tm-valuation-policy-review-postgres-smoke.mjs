@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -57,6 +58,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     [randomUUID(),f.organizationId,f.legalEntityId,engagement.id,initial.id,next.effectiveFrom,next.definition,author.id,author.role,randomUUID()]),{code:'TMP04'});
     const effective=async workDate=>checked(await get(base+'/effective-policy?engagementId='+engagement.id+'&workDate='+workDate),200).policy;
     assert.equal((await effective(next.effectiveFrom)).id,initial.id);
+    const delegate=await seedCommercialReviewDelegate(pool,reviewer.role,tmPolicyReviewPermissions.denied);
+    ownerKeys.set(delegate.id,checked(await get(policies+'?engagementId='+engagement.id,delegate),200).ownerKey);
+    const {delegation}=await grantCommercialReviewDelegation(request,reviewer,delegate,[policyId]);
     const proposal={draftId:randomUUID(),expectedPolicyId:policyId,policy:next};
     const saved=checked(await postReview(path,proposal),201);
     assert.equal(saved.previousPolicy.id,initial.id);
@@ -103,7 +107,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const finalDecision={...decision,requestId:randomUUID(),expectedStage:1};
     checked(await postReview(route+'/decide',decision,author),403);
     checked(await postReview(route+'/decide',finalDecision,second),409);
-    const nextStage=checked(await postReview(route+'/decide',decision,reviewer),201);
+    assert.equal(checked(await get(path,delegate),200).drafts.find(row=>row.id===saved.id)?.canDecide,true);
+    const nextStage=checked(await postReview(route+'/decide',decision,delegate),201);
+    assert.equal(nextStage.delegations[0].delegationId,delegation.id);
+    assert.equal(nextStage.history.at(-1).actorId,delegate.id);
+    assert.equal(nextStage.history.at(-1).delegationBindingId,nextStage.delegations[0].id);
     assert.equal(nextStage.status,'Pending');
     assert.equal(nextStage.stage,1);
     checked(await postReview(route+'/publish',{}),409);
