@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { rateCandidateContext } from './router.mjs';
+import {enqueueCandidatePromptChannels} from '../notifications/protected-approval-channel-queue.mjs';
 
 const uuid = z.string().uuid();
 const sourceFields = { candidateId: uuid, expectedOwnerEventId: uuid, expectedPolicyId: uuid };
@@ -40,6 +41,7 @@ export function registerCommercialApprovalPrompts(router, {handle, parse, fence,
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
       [id, ...scope(r), data.candidateId, data.expectedOwnerEventId, data.expectedPolicyId,
         r.user.sub, r.user.activeRole, data.requestId, r.operationId]);
+    await enqueueCandidatePromptChannels(c, r, row.id);
     await audit(c, r, {
       module: 'Commercial Approval', action: 'Send Commercial Approval Prompt',
       entityType: 'CommercialApprovalPrompt', entityId: id,

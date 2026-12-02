@@ -3,6 +3,7 @@ import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './su
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {addUtcDays} from './support/commercial-amendments-test.mjs';
@@ -37,6 +38,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[initial.id])).rows[0].policy_review_id,null);
     await grantTmPolicyReviewPermissions(pool,identities);
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,tmPolicyReviewPermissions.denied]);
@@ -72,6 +74,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const card=ownerInbox.notifications.find(n=>n.kind==='tm-valuation-policy-review'&&n.draftId===saved.id);
     assert(card);
     assert.deepEqual(card.reasons,['commercial_change_owner']);
+    await assertCommercialPromptIntent(pool,card,owner.id,'TmValuationPolicy');
     assert(checked(await post(inbox+'/'+card.id+'/read',{expectedOwnerKey:ownerInbox.ownerKey},owner),200).notification.readAt);
     const other=checked(await postReview(path,{...proposal,draftId:randomUUID(),policy:{...next,requestId:randomUUID(),
       definition:{...next.definition,rounding:'DOWN'},reason:'Synthetic correction case'}}),201);

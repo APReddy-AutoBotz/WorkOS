@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {approvalStageChannelLedger, assignmentNoticeChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 
 const channel = z.enum(['Email', 'Teams']);
 const plainCopy = (maximum) => z.string().trim().min(1).max(maximum)
@@ -177,5 +177,11 @@ export function registerProtectedApprovalChannelRoutes(router, options) {
     auditAction:'Change Assignment Notice Channel Policy',
     auditDetails:'Published a prospective channel policy for effective assignment notices.',
     invalidEvent:'Select a supported assignment notice.',
+  });
+  registerChannelRoutes(router, options, '/notifications/commercial-prompt-channels/:eventKey', commercialPromptChannelLedger, {
+    label:'Commercial pre-submission channel',
+    auditAction:'Change Commercial Prompt Channel Policy',
+    auditDetails:'Published a prospective channel policy for commercial pre-submission prompts.',
+    invalidEvent:'Select the commercial pre-submission event.',
   });
 }

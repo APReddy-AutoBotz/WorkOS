@@ -217,6 +217,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    ]);
    assert.equal(assignmentPolicyResponse.status(),201);
    await page.getByText('Email policy saved for new assignment notices.',{exact:true}).waitFor();
+   await deliveryEvent.selectOption('commercial.approval_required');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic commercial submission prompt');
+   await externalPolicy.getByLabel('External message').fill('Complete the current request in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic commercial prompt policy evidence');
+   const [commercialPolicyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/commercial-prompt-channels/commercial.approval_required/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(commercialPolicyResponse.status(),201);
+   await page.getByText('Email policy saved for new commercial pre-submission prompts.',{exact:true}).waitFor();
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');

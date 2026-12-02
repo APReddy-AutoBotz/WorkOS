@@ -1,6 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
-import {approvalStageChannelLedger, assignmentNoticeChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
 
 const leaseSeconds = 120;
@@ -138,14 +138,18 @@ export function processProtectedApprovalChannels(pool, options, limit = 10) {
   return processChannels(pool, options, protectedApprovalChannelLedger, limit);
 }
 
-function startChannelWorker(pool, server, providers, approvalOptions, ledger, name) {
-  const authorize = protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger);
+function startChannelWorker(pool, server, providers, approvalOptions, ...definitions) {
+  const tasks = definitions.map(([ledger, name]) => ({ledger, name,
+    authorize:protectedApprovalChannelAuthorizer(providers, approvalOptions, ledger)}));
   const stop = startPeriodicWorker(async () => {
-    try {
-      if (pool) await processChannels(pool, {providers, authorize}, ledger, 10);
-    } catch (error) {
-      const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
-      console.error(`${name} channel processing unavailable.`, code);
+    if (!pool) return;
+    for (const {ledger, name, authorize} of tasks) {
+      try {
+        await processChannels(pool, {providers, authorize}, ledger, 10);
+      } catch (error) {
+        const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
+        console.error(`${name} channel processing unavailable.`, code);
+      }
     }
   });
   server.once('close', stop);
@@ -153,15 +157,16 @@ function startChannelWorker(pool, server, providers, approvalOptions, ledger, na
 }
 
 export function startProtectedApprovalChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, protectedApprovalChannelLedger, 'Protected approval');
+  return startChannelWorker(pool, server, providers, approvalOptions, [protectedApprovalChannelLedger, 'Protected approval']);
 }
 
 export function startWorkPeriodChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, workPeriodChannelLedger, 'Work-period');
+  return startChannelWorker(pool, server, providers, approvalOptions, [workPeriodChannelLedger, 'Work-period']);
 }
 
 export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
-  return startChannelWorker(pool, server, providers, approvalOptions, approvalStageChannelLedger, 'Approval-stage');
+  return startChannelWorker(pool, server, providers, approvalOptions,
+    [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission']);
 }
 
 export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {

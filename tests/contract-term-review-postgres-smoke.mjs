@@ -3,6 +3,7 @@ import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './su
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {addUtcDays,amendmentWorkspace,seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
@@ -38,6 +39,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key like 'commercial.contract_term_reviews.%'")).rows[0].n,0);
     await grantContractTermReviewPermissions(pool,identities);
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,termReviewPermissions.denied]);
@@ -64,6 +66,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const notice=(await notices(owner)).find(n=>n.draftId===draft.id);
     assert.equal(notice.eventId,`contract-term-review/${draft.id}/draft/commercial.approval_required/${encodeURIComponent(notice.operationId)}`);
     assert.deepEqual(notice.reasons,['commercial_change_owner']);
+    await assertCommercialPromptIntent(pool,notice,owner.id,'ContractTerms');
     assert(!JSON.stringify(notice).includes(revision.value));
     const ownerInbox=check(await get(inbox,owner),200);
     assert(check(await post(`${inbox}/${notice.id}/read`,{expectedOwnerKey:ownerInbox.ownerKey},owner),200).notification.readAt);

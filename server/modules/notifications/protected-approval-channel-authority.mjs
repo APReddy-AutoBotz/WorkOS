@@ -10,7 +10,9 @@ import {tmBillingInboxRows} from '../tm-billing/inbox.mjs';
 import {effectiveReleases} from '../module-releases.mjs';
 import {periodNoticeInboxRows} from './work-period-notice-service.mjs';
 import {assignmentEffectiveInboxRows} from './assignment-effective-inbox.mjs';
-import {approvalStageActionKey, approvalStageOverdueKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
+import {commercialApprovalPromptInboxRows} from '../commercial-rates/pre-submission-prompts.mjs';
+import {commercialPromptActionStillRequired} from './commercial-prompt-authority.mjs';
+import {approvalStageActionKey, approvalStageOverdueKey, commercialPromptKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 
 const inboxReaders = {
   Work:workApprovalInboxRows,
@@ -22,6 +24,7 @@ const inboxReaders = {
   TmBilling:(c, req, _options, filter) => tmBillingInboxRows(c, req, filter),
   WorkPeriod:periodNoticeInboxRows,
   AssignmentEffective:assignmentEffectiveInboxRows,
+  CommercialPrompt:(c, req, _options, filter) => commercialApprovalPromptInboxRows(c, req, filter),
 };
 const commercialReviewKinds = {
   Budget:'budget-approval', PurchaseOrder:'purchase-order-review',
@@ -118,7 +121,7 @@ async function canReadRetainedReceipt(client, account, intent, options) {
   }
   for (const activeRole of roles) {
     const permissions = await options.getEffectivePermissionsForUser(client, account.id, activeRole);
-    if (!permissions.includes('notifications.view') || !permissions.includes('employees.view') ||
+    if (!permissions.includes('notifications.view') || (eventKey !== commercialPromptKey && !permissions.includes('employees.view')) ||
         (intent.source_kind === 'WorkPeriod' && !permissions.includes('timesheets.submit'))) continue;
     const req = {organizationScope, user:{
       sub:account.id, activeRole, permissions, employeeId:account.employee_id,
@@ -128,7 +131,7 @@ async function canReadRetainedReceipt(client, account, intent, options) {
       ? await budgetApprovalInboxRows(client, req, filter)
       : await lookup(client, req, options, filter);
     const receiptMatches = row => {
-      const templateId = commercialKind
+      const templateId = commercialKind || intent.source_kind === 'CommercialPrompt'
         ? `${intent.source_kind}/${row.eventKey}/${row.templateVersion}`
         : row.templateId;
       return row.id === intent.in_app_recipient_id && row.eventId === intent.event_id &&
@@ -193,6 +196,9 @@ async function currentRouting(client, intent, providers, ledger) {
 
 export function protectedApprovalChannelAuthorizer(providers, options, ledger = protectedApprovalChannelLedger) {
   return async (client, intent) => {
+    if (intent.event_key === commercialPromptKey && !await commercialPromptActionStillRequired(client, intent)) {
+      return {code:'RECIPIENT_NOT_AUTHORIZED'};
+    }
     const routing = await currentRouting(client, intent, providers, ledger);
     if ('code' in routing) return routing;
     const account = await options.fetchUserAuthRowByWhere(client, 'where u.id = $1', [intent.account_id]);

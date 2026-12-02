@@ -5,6 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
+import {assertCommercialPromptCurrent,assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
   seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
@@ -32,6 +33,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;
     await seedRequiredApprovalStageChannels(pool,applicant.id);
+    await seedCommercialPromptEmailPolicy(pool,applicant.id);
     const second={id:randomUUID(),username:'synthetic-budget-stage-two',role:first.role};
     await pool.query("insert into users(id,username,email,status) values($1,$2,'synthetic-budget-stage-two@example.test','Active')",[second.id,second.username]);
     await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
@@ -94,6 +96,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(proposerNotice.templateVersion,1);
     assert.equal(ownerNotice.eventId,proposerNotice.eventId);
     assert.deepEqual(ownerNotice.reasons,['commercial_change_owner']);
+    await assertCommercialPromptIntent(pool,proposerNotice,applicant.id,'Budget');
+    const ownerPrompt=await assertCommercialPromptIntent(pool,ownerNotice,owner.id,'Budget');
     assert(!JSON.stringify(ownerNotice).includes('9000.0123'));
     assert(!(await notify(first)).some(n=>n.draftId===draft.id));
     const workInbox=expect(await request(inboxPath,{identity:owner}),200);
@@ -107,6 +111,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const submit={requestId:randomUUID()};
     expect(await post(`${action}/submit`,submit,owner),403);
     const submitted=expect(await post(`${action}/submit`,submit),201);
+    await assertCommercialPromptCurrent(pool,ownerPrompt,false);
     assert.equal(submitted.stageDeadline.stage,0);
     assert.equal(submitted.stageDeadline.overdue,false);
     assert.equal(Date.parse(submitted.stageDeadline.dueAt)-Date.parse(submitted.history[0].createdAt),30*60*1000);
