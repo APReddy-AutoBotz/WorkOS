@@ -85,7 +85,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
     if (e?.model==='retainer') await assertCommercialAuthority(c,r,'commercial.retainer_eligibility.issue');
     if (e?.model === 'milestone') await assertCommercialAuthority(c, r, 'commercial.milestone_billing.view');
   };
-  const context = (c, r, id) =>
+  const context = (c, r, id, destinationHash = null) =>
     c.query("select set_config('workos.invoice_notice_context',$1,true)", [
       JSON.stringify({
         recordId: id,
@@ -94,6 +94,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
         actorId: r.user.sub,
         activeRole: r.user.activeRole,
         operationId: r.operationId,
+        ...(destinationHash ? {destinationHash} : {}),
       }),
     ]);
   const routeView = (x) => ({
@@ -177,6 +178,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
             expectedLatestId: uuid.nullable(),
             label: z.string().trim().min(1).max(200),
             active: z.boolean(),
+            routeKind: z.enum(['INTERNAL_OUTBOX', 'OPS_HTTPS']).optional(),
           })
           .strict(),
         r.body,
@@ -208,17 +210,31 @@ export const createInvoiceNoticeConfigRouter = (o) => {
         ).rows[0] ?? null;
       if ((last?.id ?? null) !== d.expectedLatestId)
         throw fail(409, 'INVOICE_NOTICE_STALE', 'Alert route version changed.');
+      const routeKind = d.routeKind ?? 'INTERNAL_OUTBOX';
+      const external = routeKind === 'OPS_HTTPS';
+      const destinationHash = external
+        ? (!d.active && last?.destination_hash) || o.operationalRoute?.destinationHash
+        : null;
+      if (external) {
+        const {rows:[schema]} = await c.query("select to_regclass('public.invoice_export_operational_alert_attempts') as ready");
+        if (!destinationHash || !schema.ready)
+          throw fail(409, 'INVOICE_ALERT_ROUTE_UNAVAILABLE', 'Apply the operational alert migration and configure the deployment HTTPS receiver before saving this route.');
+      }
       const id = randomUUID();
-      await context(c, r, id);
+      await context(c, r, id, destinationHash);
       const x = (
         await c.query(
-          "insert into invoice_alert_route_versions(id,organization_id,legal_entity_id,route_key,sequence,previous_id,route_kind,label,active,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,'INTERNAL_OUTBOX',$7,$8,$9,$10,$11,$12,$13,$14)returning *",
+          `insert into invoice_alert_route_versions(
+            id,organization_id,legal_entity_id,route_key,sequence,previous_id,route_kind,label,active,actor_id,
+            active_role,request_id,request_fingerprint,reason,operation_id${external ? ',destination_hash' : ''}
+          ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15${external ? ',$16' : ''}) returning *`,
           [
             id,
             ...scope(r),
             d.routeKey,
             (last?.sequence ?? 0) + 1,
             last?.id ?? null,
+            routeKind,
             d.label,
             d.active,
             r.user.sub,
@@ -227,6 +243,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
             fp,
             d.reason,
             r.operationId,
+            ...(external ? [destinationHash] : []),
           ],
         )
       ).rows[0];
@@ -237,7 +254,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
         entityId: id,
         newValue: { routeId: id, routeKey: d.routeKey },
         reason: 'Scoped alert-route configuration.',
-        details: 'Internal outbox route only; no external target.',
+        details: routeKind === 'OPS_HTTPS' ? 'Pinned the configured HTTPS receiver.' : 'Saved a scoped internal outbox route.',
       });
       return { ...envelope(r), route: routeView(x), replayed: false };
     }),

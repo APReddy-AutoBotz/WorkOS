@@ -1175,8 +1175,19 @@ export const createInvoiceCsvRouter = (o) => {
       if (!event && !producerFailure)
         throw fail(503, 'INVOICE_NOTICE_UNCONFIRMED', 'Notification status is not yet confirmed.');
       const outbox = event
-        ? ((await c.query('select status from invoice_export_alert_outbox where event_id=$1', [event.id]))
-            .rows[0] ?? null)
+        ? ((await c.query(`select q.id, q.status, r.route_kind
+            from invoice_export_alert_outbox q
+            join invoice_alert_route_versions r on r.id = q.route_id
+            where q.event_id=$1`, [event.id])).rows[0] ?? null)
+        : null;
+      const operationalStatus = outbox?.route_kind === 'OPS_HTTPS'
+        ? ((await c.query(`select case result
+              when 'accepted' then 'Accepted'
+              when 'unconfirmed' then 'Unconfirmed'
+              when 'route_unavailable' then 'RouteUnavailable'
+              end as status
+            from invoice_export_operational_alert_attempts
+            where outbox_id=$1 order by attempt desc limit 1`, [outbox.id])).rows[0]?.status ?? null)
         : null;
       return {
         ...(await envelope(c, r)),
@@ -1186,7 +1197,7 @@ export const createInvoiceCsvRouter = (o) => {
           eventId: event?.id ?? null,
           eventKey: event?.event_key ?? null,
           state: !event ? 'EventUnavailable' : event.delivery_incomplete ? 'DeliveryIncomplete' : 'Recorded',
-          alertOutbox: outbox?.status ?? null,
+          alertOutbox: operationalStatus ?? outbox?.status ?? null,
         },
       };
     }),

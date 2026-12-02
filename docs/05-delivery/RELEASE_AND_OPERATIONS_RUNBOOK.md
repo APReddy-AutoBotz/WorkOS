@@ -218,14 +218,21 @@ For Email and Teams, Integration Health reports `mock` for simulated delivery, `
 Run `npm run --silent ops:delivery-health` once per buyer database from the application runtime with its normal database TLS settings. Use a dedicated monitoring identity with CONNECT on the buyer database, USAGE on schema public and only these column grants (substitute the buyer's role name).
 
 ```sql
-GRANT SELECT (status, created_at) ON public.invoice_export_alert_outbox TO delivery_monitor;
+GRANT SELECT (id, status, created_at) ON public.invoice_export_alert_outbox TO delivery_monitor;
+GRANT SELECT (outbox_id, result) ON public.invoice_export_operational_alert_attempts TO delivery_monitor;
 GRANT SELECT (status, created_at) ON public.integration_event_logs TO delivery_monitor;
 GRANT SELECT (status, attempted_at) ON public.notification_delivery_attempts TO delivery_monitor;
 GRANT SELECT (created_at) ON public.invoice_export_notice_producer_failures TO delivery_monitor;
 GRANT SELECT (created_at) ON public.invoice_export_notice_failures TO delivery_monitor;
 ```
 
-Each invocation returns one JSON sample. `sampledAt` uses database time. `pendingInvoiceAlerts` counts persisted pending alerts. `oldestPendingSeconds` measures the oldest one's age and is null for an empty queue. External alert dispatch is pending implementation. The four failure counts cover occurrences in the preceding 15 minutes, including failures subsequently recovered. Some signals can describe the same incident. Compare consecutive samples individually because their windows overlap.
+Each invocation returns one JSON sample. `sampledAt` uses database time. `pendingInvoiceAlerts` counts outbox entries awaiting a receiver acceptance, including routes configured for the internal outbox. `oldestPendingSeconds` measures the oldest one's age and is null for an empty queue. The four failure counts cover occurrences in the preceding 15 minutes, including failures subsequently recovered. Some signals can describe the same incident. Compare consecutive samples individually because their windows overlap.
+
+### Invoice export operational alerts
+
+For invoice export failures, apply migration 161 and configure the deployment HTTPS receiver. An authorized invoice alert route manager chooses **Configured HTTPS receiver** and publishes the route version. The invoice notification policy must select that exact route. Previously queued entries retain their original route version and destination binding.
+
+The receiver accepts `workos-invoice-export-alert/1` with the event key, policy class, scope, observation time, operation ID and correlation ID. It must durably deduplicate by `Idempotency-Key` and acknowledge the same operation ID using the operational alert receipt format below. The worker retries uncertain responses with bounded backoff and reports acceptance through the original export's notification status. Replacing the receiver or deactivating the route prevents automatic rerouting of existing alerts. Retain migration 161, the original routes, outbox entries and attempt evidence during application rollback.
 
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
 

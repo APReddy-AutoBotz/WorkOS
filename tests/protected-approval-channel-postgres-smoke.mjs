@@ -5,6 +5,7 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {runMigrations} from '../server/migrate.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {commercialFixture as f, withCommercialApi, withCommercialDatabase, migrateCommercialDatabase,
   withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
 import {
@@ -40,7 +41,10 @@ async function verifyPopulatedProviderUpgrade(pool, manager) {
     )
     select a.id, to_jsonb(a) as evidence from attempt a
   `, [f.organizationId, f.otherLegalEntityId, manager.id, randomUUID()]);
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['160_wos07_protected_notification_provider_alerts']);
+  assert.deepEqual(
+    (await migrateCommercialDatabase(pool)).applied,
+    expectedMigrationsFrom('160_wos07_protected_notification_provider_alerts'),
+  );
   const {rows:[after]} = await pool.query(`
     select to_jsonb(a) - 'graph_failure_observed' as evidence, graph_failure_observed
     from protected_approval_channel_attempts a where a.id = $1

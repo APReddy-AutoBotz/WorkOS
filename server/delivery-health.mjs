@@ -23,6 +23,8 @@ export async function readDeliveryHealth(db) {
       'invoiceNoticePersistenceFailures15m', (select count(created_at) from public.invoice_export_notice_failures
         where created_at between since and sampled)
     ) as health from bounds left join public.invoice_export_alert_outbox q on q.status = 'Pending'
+      and not exists (select from public.invoice_export_operational_alert_attempts a
+        where a.outbox_id = q.id and a.result = 'accepted')
     group by sampled, since`);
   return rows[0].health;
 }

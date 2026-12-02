@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
+import {processInvoiceOperationalAlerts} from '../server/modules/invoice-export/operational-alert-worker.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -926,7 +927,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 requestId: randomUUID(),
                 routeKey: randomUUID(),
                 expectedLatestId: null,
-                label: 'Synthetic internal alert',
+                label: providerJourney ? 'Synthetic HTTPS alert' : 'Synthetic internal alert',
+                ...(providerJourney ? { routeKind: 'OPS_HTTPS' } : {}),
                 active: true,
                 reason: 'Synthetic route configuration',
               },
@@ -1049,6 +1051,31 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.equal(received[0].organizationId, f.organizationId);
             assert.equal(received[0].legalEntityId, f.legalEntityId);
             assert.equal((await pool.query('select 1 from integration_alert_incidents where policy_id=$1', [policy.id])).rowCount, 1);
+            const dispatchInvoiceAlert = () =>
+              processInvoiceOperationalAlerts(pool, { route: alertRoute, audit: recordAuditEvent });
+            assert.equal(await dispatchInvoiceAlert(), true);
+            assert.equal(await dispatchInvoiceAlert(), false);
+            assert.equal(received.length, 2);
+            const { rows: [invoiceAlert] } = await pool.query(`
+              select e.id, e.created_at, f.code, a.result
+              from invoice_export_notice_events e
+              join invoice_csv_failures f on f.id=e.failure_id
+              join invoice_export_alert_outbox q on q.event_id=e.id
+              join invoice_export_operational_alert_attempts a on a.outbox_id=q.id
+              where e.batch_id=$1 and q.route_id=$2
+            `, [cmd.batchId, routeConfig.id]);
+            assert.equal(invoiceAlert.result, 'accepted');
+            assert.equal(invoiceAlert.code, permanentRejection ? 'PROVIDER_DELIVERY_REJECTED' : 'PROVIDER_DELIVERY_UNCONFIRMED');
+            assert.deepEqual(received[1], {
+              schemaVersion: 'workos-invoice-export-alert/1',
+              operationId: `invoice-export-alert/${invoiceAlert.id}`,
+              correlationId: invoiceAlert.id,
+              eventKey: 'invoice_batch.export_failed',
+              policyClass: 'OPERATIONAL_CRITICAL',
+              organizationId: f.organizationId,
+              legalEntityId: f.legalEntityId,
+              observedAt: invoiceAlert.created_at.toISOString(),
+            });
           };
           const deliver = () => request(csv + '/provider-exports/' + reservation.exportId + '/deliver',
             {method:'POST',body:{expectedOwnerKey:cmd.expectedOwnerKey}});
