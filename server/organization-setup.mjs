@@ -267,8 +267,12 @@ export const registerOrganizationSetupRoutes = ({
       const previous=targetId?(await client.query('select * from legal_entities where id=$1 and organization_id=$2 for update',[targetId,req.organizationScope.organizationId])).rows[0]:null;
       if(targetId&&!previous){await client.query('rollback');return res.status(404).json({error:'Legal entity not found'});}
       if(previous&&parsed.data.code!==previous.code){await client.query('rollback');return res.status(409).json({error:'Legal entity code is immutable',code:'LEGAL_ENTITY_CODE_IMMUTABLE'});}
-      const exactVersion=(await client.query('select * from legal_entity_profile_versions where legal_entity_id=$1 and effective_from=$2 for update',[previous?.id||'',parsed.data.effectiveFrom])).rows[0];
-      const latest=(await client.query('select * from legal_entity_profile_versions where legal_entity_id=$1 order by effective_from desc limit 1 for update',[previous?.id||''])).rows[0];
+      const exactVersion=(await client.query(`select *,effective_from::text effective_from,effective_to::text effective_to,
+        authority_effective_to::text authority_effective_to from legal_entity_profile_versions
+        where legal_entity_id=$1 and legal_entity_profile_versions.effective_from=$2 for update`,[previous?.id||'',parsed.data.effectiveFrom])).rows[0];
+      const latest=(await client.query(`select *,effective_from::text effective_from,effective_to::text effective_to,
+        authority_effective_to::text authority_effective_to from legal_entity_profile_versions
+        where legal_entity_id=$1 order by legal_entity_profile_versions.effective_from desc limit 1 for update`,[previous?.id||''])).rows[0];
       const currentDate=new Date().toISOString().slice(0,10);
       const exactVersionIsHistorical=exactVersion&&exactVersion.effective_to&&dateOnly(exactVersion.effective_to)<currentDate;
       if(exactVersionIsHistorical||!exactVersion&&latest&&parsed.data.effectiveFrom<dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Legal entity profile version is stale',code:'LEGAL_ENTITY_VERSION_CONFLICT'});}
@@ -291,13 +295,20 @@ export const registerOrganizationSetupRoutes = ({
         [id,parsed.data.legalName,parsed.data.address.countryCode,parsed.data.status,parsed.data.effectiveTo||null,parsed.data.effectiveFrom]):
         await client.query(`insert into legal_entities(id,organization_id,code,name,country_code,status,effective_from,effective_to) values($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
           [id,req.organizationScope.organizationId,parsed.data.code,parsed.data.legalName,parsed.data.address.countryCode,parsed.data.status,parsed.data.effectiveFrom,parsed.data.effectiveTo||null]);
-      if(!exactVersion&&latest&&parsed.data.effectiveFrom>dateOnly(latest.effective_from)&&latest.effective_to==null)
-        await client.query('update legal_entity_profile_versions set effective_to=$2::date-1 where id=$1',[latest.id,parsed.data.effectiveFrom]);
+      if(!exactVersion&&latest&&parsed.data.effectiveFrom>dateOnly(latest.effective_from)&&latest.effective_to==null){
+        const {rows:[closed]}=await client.query(`update legal_entity_profile_versions set effective_to=$2::date-1
+          where id=$1 returning id,effective_from::text effective_from,effective_to::text effective_to`,[latest.id,parsed.data.effectiveFrom]);
+        await audit(client,req,{module:'Organization Setup',action:'Close Superseded Legal Entity Profile',entityType:'Legal Entity',
+          entityId:id,oldValue:{id:latest.id,effective_from:latest.effective_from,effective_to:latest.effective_to},newValue:closed,
+          reason:'New legal entity profile version takes effect.',details:'Closed the preceding profile when publishing its successor',
+          organizationScope:req.organizationScope});
+      }
       const profile=await client.query(`insert into legal_entity_profile_versions(legal_entity_id,organization_id,legal_name,country_code,status,authority_effective_to,
         registration_identifier,tax_identifier,reporting_currency,address,effective_from,created_by)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict(legal_entity_id,effective_from) do update set legal_name=excluded.legal_name,
         country_code=excluded.country_code,status=excluded.status,authority_effective_to=excluded.authority_effective_to,
-        registration_identifier=excluded.registration_identifier,tax_identifier=excluded.tax_identifier,reporting_currency=excluded.reporting_currency,address=excluded.address returning *`,
+        registration_identifier=excluded.registration_identifier,tax_identifier=excluded.tax_identifier,reporting_currency=excluded.reporting_currency,address=excluded.address
+        returning *,effective_from::text effective_from,effective_to::text effective_to,authority_effective_to::text authority_effective_to`,
       [id,req.organizationScope.organizationId,parsed.data.legalName,parsed.data.address.countryCode,parsed.data.status,parsed.data.effectiveTo||null,
         parsed.data.registrationIdentifier||null,parsed.data.taxIdentifier||null,parsed.data.reportingCurrency,JSON.stringify(parsed.data.address),parsed.data.effectiveFrom,req.user.sub]);
       if(!previous)await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)
