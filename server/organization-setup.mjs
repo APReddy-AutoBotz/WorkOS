@@ -4,7 +4,7 @@ import {asyncHandler} from './api/async-handler.mjs';
 import {lockCommercialLifecycle} from './modules/commercial-drafting/project-mutation.mjs';
 import { Router } from 'express';
 import { z } from 'zod';
-import { disableLinkedWorkerIdentity, restoreLinkedWorkerIdentity } from './worker-lifecycle.mjs';
+import { disableLinkedWorkerIdentity, restoreLinkedWorkerIdentity, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
 import { canTransitionReportingPeriod, REPORTING_PERIOD_FREQUENCIES, REPORTING_PERIOD_STATES } from './reporting-periods.mjs';
 import { buildSetupReadiness } from './setup-readiness.mjs';
 import { calendarScopeValues, validateWorkingCalendar, validateWorkingCalendarHoliday } from './working-calendars.mjs';
@@ -719,10 +719,7 @@ export const registerOrganizationSetupRoutes = ({
         where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null
         returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
       [...historyScope,parsed.data.effectiveFrom]);
-      if(closed){
-        await audit(client,req,{module:'Workforce',action:'Close Superseded Worker History',entityType:'Employee',entityId:worker.id,
-          oldValue:{...closed,effective_to:null},newValue:closed,reason:parsed.data.reason,details:'Closed the preceding worker lifecycle version'});
-      }
+      if(closed)await audit(client,req,workerHistoryClosureAudit(worker.id,closed,parsed.data.reason));
       const snapshot={status:parsed.data.status,reason:parsed.data.reason,idempotencyKey:parsed.data.idempotencyKey};
       const {rows:[history]}=await client.query(`insert into worker_history(employee_id,organization_id,legal_entity_id,effective_from,status,snapshot,actor_id)
         values($1,$2,$3,$4,$5,$6,$7) returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
