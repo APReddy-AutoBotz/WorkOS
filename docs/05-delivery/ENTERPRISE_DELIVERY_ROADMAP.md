@@ -47,6 +47,8 @@ For WOS-APR-008, inspect mixed outcomes and retry evidence in the [work, assignm
 
 For WOS-APR-004, compare prospective scope, the exact stage binding, delegate action and revocation. [Canonical delegation PostgreSQL](https://github.com/APReddy-AutoBotz/WorkOS/blob/3f61ed4b79485879eea8a6d17d9c7ea47c243db1/tests/canonical-delegation-postgres-smoke.mjs) · [Invoice approval Chromium](https://github.com/APReddy-AutoBotz/WorkOS/blob/3f61ed4b79485879eea8a6d17d9c7ea47c243db1/tests/invoice-batch-approval-journey-browser-smoke.mjs#L1466-L1512)
 
+WOS-APR-005 and WOS-CORE-005. Draft #507 adds opt-in stage deadlines and scoped overdue filtering to engagement and project budgets, purchase-order releases, contract-term reviews and T&M valuation policy reviews. Migration 156 keeps existing policies untimed. Local database evidence covers opening and advancing stages, replay, cross-entity refusal, and finding an overdue stage before applying the page cap. Timed reminders and escalation for these sources remain open. [Commercial stage deadline draft #507](https://github.com/APReddy-AutoBotz/WorkOS/pull/507) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46900681946)
+
 The approval workflow and integration owners still need to reconcile per-source delegation and deadline coverage, the positive and refusal cases for every required recipient, and the external channel policy, template and retry vectors. Record the exact tested revision and remaining gaps in the applicable tracker. [Approval workstream #7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Integration workstream #9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
 
 ### Evidence to use first
