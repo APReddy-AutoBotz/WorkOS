@@ -2,6 +2,7 @@ import {collectAssignmentLeaveBreaches,dispatchAssignmentLeaveOverdue} from '../
 import {collectAssignmentLeaveReminders} from '../server/modules/approvals/overdue-work.mjs';
 import {adoptActualInputs} from './support/actual-work-test.mjs';
 import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
 import {commercialFixture,withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
@@ -11,6 +12,41 @@ import {createApprovalAssignment,assignmentApprovalDefinition,adoptAssignmentApp
 import {adoptLeavePolicy,leaveDefinition} from './support/leave-approval-test.mjs';
 import {validStageDeadline} from '../shared/approval-stage-deadline.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+
+async function verifyReminderInbox({apiUrl,identity,token,notices}) {
+  const {chromium}=await import('playwright');
+  const {startFixtureServer}=await import('./support/compiled-fixture-server.mjs');
+  const root=fileURLToPath(new URL('../',import.meta.url));
+  const fixture=await startFixtureServer({root,fixtures:['commercial-approval-inbox'],apiUrl});
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,executablePath:process.env.WORKOS_CHROMIUM_PATH||undefined});
+    const context=await browser.newContext();
+    await context.addInitScript(({user,scope,token})=>{
+      sessionStorage.setItem('workos_session',JSON.stringify(user));
+      sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+      sessionStorage.setItem('workos_api_token',token);
+    },{user:{id:identity.employeeRecordId??identity.employeeId??identity.id,employeeId:identity.employeeId??identity.id,
+      userName:identity.username,name:'Synthetic reminder recipient',role:identity.role,permissionRole:identity.role,
+      permissions:['notifications.view']},scope:{organizationId:commercialFixture.organizationId,
+      legalEntityId:commercialFixture.legalEntityId},token});
+    const page=await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(fixture.url+'/tests/fixtures/commercial-approval-inbox.html');
+    const inbox=page.getByRole('region',{name:'Canonical work approval notifications'});
+    await inbox.getByRole('button',{name:'Load my governed notifications',exact:true}).click();
+    for (const notice of notices) {
+      const card=inbox.getByRole('article',{name:'Governed notification '+notice.id,exact:true});
+      await card.getByRole('heading',{name:'Reminder - '+notice.title,exact:true}).waitFor();
+      await card.getByRole('button',{name:'Mark governed notification read '+notice.id,exact:true}).click();
+      await card.getByText(/In-app Required.*Read /).waitFor();
+    }
+    console.log('Chromium rendered and acknowledged the real material assignment, assignment creation and leave reminders.');
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+}
 
 await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(136,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
@@ -47,7 +83,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(await check(domain,{...definition,stageDueMinutes:invalid}),false);
     }
   }
-  await withCommercialApi({databaseUrl,identities:ids,enableLeave:true},async({request})=>{
+  await withCommercialApi({databaseUrl,identities:ids,enableLeave:true},async({request,baseUrl:apiUrl,tokenFor})=>{
     await prepareStagedWork(request,ids,fx.today);
     await adoptActualInputs(request,fx.today);
     await adoptStagedPolicy(request,ids,fx.today);
@@ -87,6 +123,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const managerInbox=await inbox(ids.manager);
     const notices=managerInbox.notifications.filter(n=>n.reminder && sources.some(([,i])=>i.id===n.instanceId));
     assert.deepEqual(notices.map(n=>n.kind).sort(),['assignment-approval','assignment-creation-approval','leave-approval']);
+    if (process.argv.includes('--browser')) await verifyReminderInbox({apiUrl,identity:ids.manager,token:tokenFor(ids.manager),notices});
     const otherInbox=await inbox(ids.second);
     for (const n of notices) {
       const original=managerInbox.notifications.find(x=>x.eventId===n.eventId && !x.reminder);

@@ -2,6 +2,8 @@ import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { WORK_APPROVAL_VERSION, approvalEventIdentity } from '../shared/work-approval.mjs';
+import {assignmentApprovalIdentity} from '../shared/assignment-approval.mjs';
+import {leaveApprovalIdentity} from '../shared/leave-approval.mjs';
 process.env.APP_MODE = 'production';
 process.env.VITE_APP_MODE = 'production';
 process.env.ALLOW_TEST_FALLBACK = 'false';
@@ -51,6 +53,29 @@ raw = { ...envelope, notification: { ...notification, readAt: createdAt } };
 assert.equal((await s.read(notification, capture('inbox'))).readAt, createdAt);
 raw = { ...envelope, notification: { ...notification, body: 'Changed', readAt: createdAt } };
 await assert.rejects(s.read(notification, capture('inbox')), { status: 503 });
+const timedSources = [
+    {kind:'assignment-approval', assignmentId:'synthetic-assignment', sourceToken:instance.sourceToken},
+    {kind:'assignment-creation-approval', assignmentId:'synthetic-creation', sourceToken:instance.sourceToken},
+    {kind:'leave-approval', requestId:'synthetic-leave', revision:1, stage:0},
+].map((source,index)=>{
+    const id=`0000001${index+1}-1111-4111-8111-111111111111`;
+    const identity=source.kind==='leave-approval'?leaveApprovalIdentity:assignmentApprovalIdentity;
+    return {...source,id,instanceId,transitionSequence:0,eventKey:notification.eventKey,
+        eventId:identity(instanceId,0,notification.eventKey,notification.operationId),
+        policyClass:notification.policyClass,templateId,operationId:notification.operationId,locale:notification.locale,
+        title:notification.title,body:notification.body,reasons:notification.reasons,channelDecision:notification.channelDecision,
+        deliveryId:id,deliveryStatus:'Delivered',createdAt:new Date(createdAt).toISOString(),readAt:null,reminder:true};
+});
+raw = {...envelope,notifications:[notification,...timedSources],nextAfter:null};
+assert.deepEqual((await s.inbox(null,capture('inbox'))).notifications,[notification,...timedSources]);
+for (const reminder of timedSources) {
+    const acknowledged={...reminder,readAt:reminder.createdAt};
+    raw={...envelope,notification:acknowledged};
+    assert.deepEqual(await s.read(reminder,capture('inbox')),acknowledged);
+    const malformed={...reminder,eventKey:'approval.completed'};
+    raw={...envelope,notifications:[malformed],nextAfter:null};
+    await assert.rejects(s.inbox(null,capture('inbox')),{status:503});
+}
 for (const patch of [{ ownerKey: 'f'.repeat(64) }, { actorUserId: 'invalid' }, { organizationId: 'other' }, { contractVersion: 'other' }]) {
     raw = { ...envelope, instance, ...patch };
     await assert.rejects(s.instance(instanceId, capture('read')), { status: 503 });
