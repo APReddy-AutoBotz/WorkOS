@@ -228,6 +228,9 @@ jobs:
       - name: Verify governed amendments PostgreSQL migration and API acceptance
         run: npm run test:commercial-amendments-postgres
 
+      - name: Verify staged budget amendment approvals and populated upgrade
+        run: node tests/budget-approval-postgres-smoke.mjs
+
       - name: Verify scoped client profiles PostgreSQL migration and API acceptance
         run: npm run test:client-profiles-postgres
 
@@ -364,6 +367,9 @@ jobs:
 
       - name: Verify real governed amendments PostgreSQL browser journey
         run: npm run test:commercial-amendments-journey
+
+      - name: Verify budget configuration, approval and adoption in Chromium
+        run: node tests/budget-approval-journey-browser-smoke.mjs
 
       - name: Verify workforce capabilities React/API/PostgreSQL journey
         run: npm run test:workforce-capabilities-journey

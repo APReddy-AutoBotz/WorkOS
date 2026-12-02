@@ -1,6 +1,8 @@
 import {cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode} from 'react';
 import {termTitle} from '../config/terminology';
 import {ApiClientError} from '../services/apiClient';
+import {stagedBudgetReference} from '../services/budgetApprovals';
+import {BudgetApprovalPanel,budgetTermsChanged} from './BudgetApprovalPanel';
 import {commercialLifecycleService, type LifecycleEntityType, type LifecycleWorkspace} from '../services/commercialLifecycle';
 import {
   captureCommercialAmendmentContext, commercialAmendmentService, isCommercialAmendmentContextCurrent, sameAmendmentTerms,
@@ -14,6 +16,7 @@ type WorkspaceState = {
   generation: number; context: CommercialAmendmentContext | null; status: 'loading' | 'ready' | 'error' | 'blocked';
   choices?: LifecycleWorkspace; selection: Selection; detailStatus?: 'loading' | 'ready' | 'error'; detail?: AmendmentWorkspace;
   draft?: Draft; preview?: Preview; saving?: 'preview' | 'apply'; requiresReload?: boolean; message?: string; error?: string;
+  budgetPolicyId?: string | null;
 };
 const buttonClass = 'rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
 const inputClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-heading focus-visible:outline focus-visible:outline-2 disabled:bg-slate-100 read-only:bg-slate-50';
@@ -44,6 +47,7 @@ const conflictReason = (error: unknown) => {
     COMMERCIAL_AMENDMENT_DATE_CONFLICT: 'Use a current or future UTC date later than prior amendments. Only one pending amendment is permitted.',
     COMMERCIAL_AMENDMENT_PIN_CONFLICT: 'Select a newer immutable version of this same scoped contract.',
     COMMERCIAL_AMENDMENT_LIMIT: 'The complete dependency set exceeds the bounded amendment workflow. No partial amendment is allowed.',
+    BUDGET_APPROVAL_REQUIRED: 'The effective policy requires staged budget approval. Save a new preview in the budget approval panel.',
   };
   return code && messages[code] ? `${messages[code]} ` : '';
 };
@@ -73,13 +77,13 @@ export const CommercialAmendmentWorkspace = ({selectionWorkspace}: {selectionWor
     const unsupported = row && (!row.contractVersionId || ('model' in row && ['internal', 'pre_sales'].includes(row.model)));
     const request = ++inspectionSequence.current; ++draftLease.current;
     const next: WorkspaceState = {...owner, selection, detail: undefined, draft: undefined, preview: undefined, saving: undefined,
-      requiresReload: false, error: undefined, message, detailStatus: row && !unsupported && row.lifecycle ? 'loading' : undefined};
+      budgetPolicyId: undefined, requiresReload: false, error: undefined, message, detailStatus: row && !unsupported && row.lifecycle ? 'loading' : undefined};
     publish(next);
     if (!row || unsupported || !row.lifecycle) return;
     try {
       const detail = await commercialAmendmentService.getWorkspace(selection.type, selection.id, owner.context);
       if (discardStale(owner) || request !== inspectionSequence.current) return;
-      publish({...next, detailStatus: 'ready', detail, draft: draftFor(detail)});
+      publish({...next, detailStatus: 'ready', detail, draft: draftFor(detail), budgetPolicyId:detail.budgetPolicyId??null});
     } catch (error) {
       if (discardStale(owner) || request !== inspectionSequence.current) return;
       if (denied(error)) {block(); return;}
@@ -167,7 +171,9 @@ export const CommercialAmendmentWorkspace = ({selectionWorkspace}: {selectionWor
   const preview = async (event: FormEvent) => {
     event.preventDefault(); const owner = live.current;
     if (!canEdit(owner) || owner.draft!.lease !== state.draft?.lease || !owner.draft!.contractVersionId) return;
-    const input = inputFor(owner); const lease = owner.draft!.lease;
+    const fields = inputFor(owner), lease = owner.draft!.lease;
+    const input = owner.budgetPolicyId && budgetTermsChanged(owner.detail!.currentTerms,owner.draft!)
+      ? {...fields,approvalReference:stagedBudgetReference} : fields;
     publish({...owner, saving: 'preview', preview: undefined, error: undefined, message: undefined});
     try {
       const value = await commercialAmendmentService.preview(owner.selection.type, owner.selection.id, input, owner.context);
@@ -183,7 +189,8 @@ export const CommercialAmendmentWorkspace = ({selectionWorkspace}: {selectionWor
   };
   const apply = async () => {
     const owner = live.current;
-    if (!canEdit(owner) || !owner.preview || owner.preview.lease !== owner.draft!.lease || owner.preview !== state.preview) return;
+    if (!canEdit(owner) || !owner.preview || owner.preview.lease !== owner.draft!.lease || owner.preview !== state.preview
+      || owner.preview.input.approvalReference===stagedBudgetReference) return;
     const confirmed = owner.preview;
     publish({...owner, saving: 'apply', error: undefined, message: undefined});
     try {
@@ -218,6 +225,11 @@ export const CommercialAmendmentWorkspace = ({selectionWorkspace}: {selectionWor
   const maximumEffectiveOn = draft && targetVersion ? [draft.endsOn, targetVersion.endsOn].sort()[0] : undefined;
   const entityLabel = (type: LifecycleEntityType) => type === 'Contract' ? 'Contract / SOW' : termTitle(type === 'Project' ? 'project' : 'engagement');
   const previewValue = detail && draft ? state.preview : undefined;
+  const budgetSource = state.selection.type==='Contract' ? null : state.selection.type;
+  const stagedForm = Boolean(state.budgetPolicyId && detail && draft && budgetTermsChanged(detail.currentTerms,draft));
+  const stagedPreview = previewValue?.input.approvalReference===stagedBudgetReference;
+  const proposal = stagedPreview && previewValue && budgetTermsChanged(previewValue.value.before,previewValue.value.after)
+    ? {...previewValue.input,previewToken:previewValue.value.previewToken} : null;
   const snapshot = (title: string, terms: AmendmentTerms) => <div className="min-w-0 rounded-xl border border-slate-200 p-3">
     <h4 className="font-semibold">{title}</h4><p className="mt-1 text-sm">{termsText(terms, detail!.identity.currency)}</p>
     <p className="mt-1 break-all text-xs">Contract version: {terms.contractVersionId}</p></div>;
@@ -292,7 +304,8 @@ export const CommercialAmendmentWorkspace = ({selectionWorkspace}: {selectionWor
               <Field label="Labor-cost budget"><input className={inputClass} inputMode="decimal" maxLength={19}
                 required={detail.currentTerms.laborCostBudget!==undefined} pattern="(0|[1-9]\d{0,13})(\.\d{1,4})?" value={draft.laborCostBudget??''}
                 onChange={event=>edit({laborCostBudget:event.target.value})}/></Field></>}
-            <Field label="Approval reference"><input className={inputClass} required maxLength={200} value={draft.approvalReference} onChange={event => edit({approvalReference: event.target.value})} /></Field>
+            {stagedForm ? <p className="text-sm">Save this preview as a budget proposal and submit it for review.</p>
+              : <Field label="Approval reference"><input className={inputClass} required maxLength={200} value={draft.approvalReference} onChange={event => edit({approvalReference: event.target.value})} /></Field>}
             <div className="md:col-span-2"><Field label="Reason for amendment"><textarea className={inputClass} required minLength={3} maxLength={1000} rows={3} value={draft.reason} onChange={event => edit({reason: event.target.value})} /></Field></div>
             <p className="text-sm text-slate-600 md:col-span-2">{contract ? 'Contract dates and budget must exactly match the selected immutable version.' : 'The historical start date stays unchanged. Explicitly enter the amended end date and budget, and select a version already adopted by the parent for this effective date.'} Only newer compatible contract versions are offered. Amounts remain decimal strings; no browser financial totals are calculated.</p>
             {!versionChoices.length && <p role="status" className="text-sm md:col-span-2">No newer compatible immutable contract version was returned. Append the required version through commercial drafting, then reload.</p>}
@@ -304,11 +317,22 @@ export const CommercialAmendmentWorkspace = ({selectionWorkspace}: {selectionWor
             <p className="text-sm">Governed project dependencies checked: {previewValue.value.dependencies.projects}. No dependent record is changed automatically.</p>
             {!!previewValue.value.warnings.length && <ul className="list-disc space-y-1 pl-5 text-sm">{previewValue.value.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
             <p className="break-words text-sm">Reason: {previewValue.input.reason} · Approval reference: {previewValue.input.approvalReference}</p>
-            <p className="text-sm">Confirming appends exactly these material terms using the server preview token. Any edit discards this preview and requires another preview.</p>
-            <div className="flex flex-wrap gap-2"><button className={buttonClass} type="button" disabled={busy} onClick={apply}>{state.saving === 'apply' ? 'Applying amendment…' : 'Confirm and apply amendment'}</button>
+            <p className="text-sm">{stagedPreview ? 'Use the budget approval panel to save and submit the exact proposal.' : 'Confirming appends exactly these material terms using the server preview token. Any edit requires another preview.'}</p>
+            <div className="flex flex-wrap gap-2">{!stagedPreview && <button className={buttonClass} type="button" disabled={busy} onClick={apply}>{state.saving === 'apply' ? 'Applying amendment…' : 'Confirm and apply amendment'}</button>}
               <button className={buttonClass} type="button" disabled={busy} onClick={() => {const owner = live.current; if (canEdit(owner) && owner.preview === state.preview) publish({...owner, preview: undefined});}}>Discard preview</button></div>
           </section>}
         </form>}
+        {budgetSource && <BudgetApprovalPanel key={`${state.generation}/${budgetSource}/${detail.entityId}`} type={budgetSource} id={detail.entityId}
+          context={state.context} today={detail.asOf} currency={detail.identity.currency} canManage={canManage&&!busy} proposal={proposal}
+          onPolicy={policyId=>{
+            const owner=live.current;
+            if (current(owner) && owner.detail?.entityId===detail.entityId && owner.selection.type===budgetSource && owner.budgetPolicyId!==policyId)
+              publish({...owner,budgetPolicyId:policyId,preview:undefined});
+          }} onAdopt={()=>{
+            const owner=live.current;
+            if (current(owner) && owner.selection.type===budgetSource && owner.selection.id===detail.entityId)
+              void refreshAfterCommand(owner,'Amendment saved. Approved budget terms were adopted.');
+          }} />}
         <section className={panelClass} aria-label="Protected amendment history"><h3 className="text-lg font-bold">Protected amendment history</h3>
           <p className="mt-2 text-sm">Append-only evidence, newest first. Activation records, old drafts and accepted work are not rewritten.</p>
           {!detail.history.length ? <p className="mt-3 text-sm">No material amendments recorded.</p> : <ol className="mt-4 space-y-3">{detail.history.map(event => <li key={event.id} className="min-w-0 rounded-xl border border-slate-200 p-3 text-sm">

@@ -1,0 +1,33 @@
+import {z} from 'zod';
+import {api,ApiClientError} from './apiClient';
+import {assertCommercialAmendmentContext,normalizeAmendmentTerms,type AmendmentInput,type CommercialAmendmentContext} from './commercialAmendments';
+
+export const stagedBudgetReference = 'Staged budget review';
+export type BudgetSource = 'Engagement'|'Project';
+export type BudgetProposal = AmendmentInput & {previewToken:string};
+const id = z.string().uuid();
+const timestamp = z.string().datetime({offset:true});
+const terms = z.unknown().transform(value=>normalizeAmendmentTerms(value));
+const draft = z.object({id,policyId:id,status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),
+  stage:z.number().int().min(0).max(9).nullable(),createdAt:timestamp,before:terms,after:terms,
+  effectiveOn:z.string().date(),reason:z.string().min(3),amendmentId:z.string().min(1).nullable(),owns:z.boolean(),canDecide:z.boolean(),
+  history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
+    actorId:id,role:z.string().min(1),reason:z.string().min(3),createdAt:timestamp}).strict()).max(11)}).strict();
+const workspace=z.object({currentPolicyId:id.nullable(),latestPolicyId:id.nullable(),drafts:z.array(draft).max(20)}).strict();
+export type BudgetApprovalWorkspace=z.infer<typeof workspace>;
+
+export async function budgetApprovalRequest<T extends z.ZodTypeAny>(context:CommercialAmendmentContext|null,type:BudgetSource,
+  sourceId:string,path:string,schema:T,body?:Record<string,unknown>,manage=false):Promise<z.infer<T>> {
+  const owner=assertCommercialAmendmentContext(context,manage);
+  const result=await api.requestWithContext<unknown>(body?'POST':'GET',
+    `/api/v1/commercial-drafting/amendments/${type}/${encodeURIComponent(sourceId)}/${path}`,body,owner.request);
+  assertCommercialAmendmentContext(owner,manage);
+  const parsed=schema.safeParse(result);
+  if (!parsed.success) throw new ApiClientError('Budget approval response could not be confirmed.',{status:502});
+  return parsed.data;
+}
+
+export const budgetApprovals = {
+  workspace, draft, policyReceipt:z.object({id}).strict(),
+  adoptionReceipt:z.object({id:z.string().startsWith('amendment-')}).strict(),
+};
