@@ -59,6 +59,8 @@ Run `node scripts/scan-bootstrap.mjs --self-test` as a required gate. It scans t
 
 When a setup operator publishes a new organization catalog version that ends its predecessor, check **Close Superseded Catalog Version** and **Create Catalog Item** in the selected legal entity's audit history. Both rows share one operation ID. The closure record retains the old and new end dates. An audit failure rolls back both catalog writes. Application rollback requires no migration and preserves the catalog history and recorded audit.
 
+When a working calendar or holiday revision ends its predecessor, check **Close Superseded Calendar Version** or **Close Superseded Calendar Holiday Version** in the selected legal entity's audit history. Match its operation ID to the new version's audit record and verify that the preceding version ends the day before the successor takes effect. An audit failure rolls back both versions and their audit writes. Application rollback requires no migration and preserves the retained versions and audit.
+
 Before accepting PR41 against updated main, run its existing browser, migration, identity and API checks plus `npm run test:import-audit-journey` with a disposable local PostgreSQL service and installed Chromium. The journey uses two synthetic named accounts and the actual UI/API/database; it must not reach external providers. See [integration acceptance](../tasks/WOS-03-INTEGRATION-ACCEPTANCE.md). This increment adds no migration. A code rollback must preserve existing audit/import evidence and migration history; do not erase evidence to restore an older UI. Passing this journey does not establish retention-policy or buyer OIDC acceptance.
 
 ## Purpose
