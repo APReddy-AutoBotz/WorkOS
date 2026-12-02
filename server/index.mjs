@@ -13,6 +13,7 @@ import {startFixedFeeWarningWorker} from './modules/commercial-drafting/fixed-fe
 import {createMilestoneBillingRouter} from './modules/milestone-billing/router.mjs';
 import {createInvoiceActionRouter} from './modules/invoice-action/router.mjs';
 import {createInvoiceNoticeConfigRouter} from './modules/invoice-export/notice-config-router.mjs';
+import {startInvoiceOperationalAlertWorker} from './modules/invoice-export/operational-alert-worker.mjs';
 import {createInvoiceCsvRouter} from './modules/invoice-export/router.mjs';
 import {createFinanceExportProvider} from './modules/invoice-export/finance-provider.mjs';
 import {createOperationalAlertRoute} from './modules/integrations/operational-alert-route.mjs';
@@ -6570,7 +6571,9 @@ app.use('/api/v1/my-actual-work',createActualWorkRouter({pool,requireDatabase,re
 app.use('/api/v1/assignment-overlap',createAssignmentOverlapRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
 app.use('/api/v1/commercial-candidate-approvals',createCommercialCandidateApprovalRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Commercial candidate approval failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-batch-approvals',createInvoiceBatchApprovalRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Invoice batch approval failed',e?.code||'UNKNOWN')}));
-app.use('/api/v1/invoice-export-notice-config',createInvoiceNoticeConfigRouter({pool,requireDatabase,requireAuth,audit,logError:e=>console.error('Invoice notification configuration failed',e?.code||'UNKNOWN')}));
+const operationalAlertRoute = createOperationalAlertRoute({endpoint:process.env.OPS_ALERT_ENDPOINT, token:process.env.OPS_ALERT_TOKEN});
+app.use('/api/v1/invoice-export-notice-config',createInvoiceNoticeConfigRouter({pool,requireDatabase,requireAuth,audit,
+  operationalRoute:operationalAlertRoute,logError:e=>console.error('Invoice notification configuration failed',e?.code||'UNKNOWN')}));
 const financeProvider = process.env.FINANCE_EXPORT_ENDPOINT || process.env.FINANCE_EXPORT_TOKEN
   ? createFinanceExportProvider({endpoint:process.env.FINANCE_EXPORT_ENDPOINT,token:process.env.FINANCE_EXPORT_TOKEN})
   : null;
@@ -6582,7 +6585,7 @@ const integrationAlertOptions = {
     graph_teams: notificationProviders.health.teamsProvider === 'graph' && notificationProviders.health.teamsCredentialReady,
     finance_https: financeProvider?.destinationHash,
   },
-  route:createOperationalAlertRoute({endpoint:process.env.OPS_ALERT_ENDPOINT, token:process.env.OPS_ALERT_TOKEN}),
+  route:operationalAlertRoute,
   logError:(code, scope) => console.error(JSON.stringify({level:'error', operation:'integration.alert', code,
     timestamp:new Date().toISOString(), correlationId:crypto.randomUUID(), ...(scope ? {organizationId:scope.organization_id, legalEntityId:scope.legal_entity_id,
       provider:scope.provider} : {})})),
@@ -6649,6 +6652,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startOverdueWorkWorker(pool,server,workApprovalOptions),
   startRetainerRiskWorker(pool,server),
   startIntegrationAlertWorker(pool,server,integrationAlertOptions),
+  startInvoiceOperationalAlertWorker(pool,server,{route:operationalAlertRoute,audit}),
   startProtectedApprovalChannelWorker(pool,server,notificationProviders,workApprovalOptions),
 ];
 const stopRuntime = () => {

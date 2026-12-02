@@ -1175,7 +1175,15 @@ export const createInvoiceCsvRouter = (o) => {
       if (!event && !producerFailure)
         throw fail(503, 'INVOICE_NOTICE_UNCONFIRMED', 'Notification status is not yet confirmed.');
       const outbox = event
-        ? ((await c.query('select status from invoice_export_alert_outbox where event_id=$1', [event.id]))
+        ? ((await c.query(`select case last.result
+              when 'accepted' then 'Accepted'
+              when 'unconfirmed' then 'Unconfirmed'
+              when 'route_unavailable' then 'RouteUnavailable'
+              else q.status end as status
+            from invoice_export_alert_outbox q left join lateral (
+              select result from invoice_export_operational_alert_attempts
+              where outbox_id = q.id order by attempt desc limit 1
+            ) last on true where q.event_id=$1`, [event.id]))
             .rows[0] ?? null)
         : null;
       return {
