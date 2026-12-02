@@ -286,6 +286,16 @@ The completion notification uses the retained final approval and its canonical r
 
 Inspect sanitized attempts and the scoped enqueue-failure count in the event selector. A queue failure preserves the recorded decision and its canonical recipient history. Confirmed provider refusals retry with bounded backoff. Reconcile an unconfirmed attempt before sending again. Disable the external policies for rollback and retain the migration, scope-specific policy versions, recipient records and attempt history. Use a rollback image that supports the applied migration ledger.
 
+### Invoice export and billing success notices
+
+Apply migration 170. Under **External delivery event**, select **Invoice exported or billing confirmed**. Publish Optional Email and Teams policies for the selected legal entity. Each channel follows the recipient's preference independently of In-app. The retained batch owner and the finance/billing owner are the recipients. One account that holds both relationships retains both reasons.
+
+An accepted CSV artifact, an accepted finance-provider receipt with its exact artifact, or a downstream billing confirmation can queue the success notice. Reservation, pending delivery and rejection leave the success queue empty. The worker checks the retained result, current recipient role and scope, linked destination, release, policy and preference. Use external copy that directs the recipient to the signed-in workspace.
+
+Inspect sanitized attempts and the scoped enqueue-failure count in the event selector. If a queue write failed, an authorized invoice notice operator can use **Invoice notification recovery** on the original batch. Recovery uses the policy effective when the original result was accepted. Recheck the target list after recovery and inspect the external attempt history. Confirmed transport refusals retry with backoff. Reconcile unconfirmed acceptance against the original provider attempt before sending again.
+
+Disable the channel policies to stop new sends and retain the original invoice, notification and delivery evidence. Use an application rollback image compatible with the applied migration ledger.
+
 ### Provider degradation alerts
 
 Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.

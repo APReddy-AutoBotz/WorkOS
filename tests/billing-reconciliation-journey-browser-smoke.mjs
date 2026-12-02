@@ -1092,7 +1092,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi.getByRole('button', { name: 'Record invoice alert route' }).click();
           const uiRoute = (await body(configWait, 201)).route;
           await configUi
-            .getByText('Internal alert route configuration recorded. No external delivery is enabled.')
+            .getByText('Internal alert route configuration recorded.')
             .waitFor();
           await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
           configWait = wait(requester.p, config + '/policies');
@@ -1273,7 +1273,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(recoveryWait)).recovery.id, recovered.recovery.id);
           await recoveryUi
             .getByText(
-              'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
+              'Recovery attempt recorded. Reload targets to check remaining work.',
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);

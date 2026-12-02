@@ -6,6 +6,7 @@ export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_r
 export const approvalStageActionKey = 'approval.action_required';
 export const approvalStageOverdueKey = 'approval.overdue_or_escalated';
 export const approvalCompletionKey = 'approval.completed';
+export const invoiceExportSuccessKey = 'invoice_batch.exported_or_billed_confirmed';
 export const commercialPromptKey = 'commercial.approval_required';
 export const commercialRiskKey = 'commercial.risk_threshold_breached';
 
@@ -61,7 +62,18 @@ export const approvalCompletionChannelLedger = Object.freeze({
   policies:'approval_completion_channel_policies',
   deliveries:'approval_completion_channel_deliveries',
   attempts:'approval_completion_channel_attempts',
+  sources:'approval_completion_channel_sources',
+  enqueueFailures:'approval_completion_channel_enqueue_failures',
   eventKeys:Object.freeze([approvalCompletionKey]),
+});
+
+export const invoiceSuccessChannelLedger = Object.freeze({
+  policies:'invoice_success_channel_policies',
+  deliveries:'invoice_success_channel_deliveries',
+  attempts:'invoice_success_channel_attempts',
+  sources:'invoice_success_channel_sources',
+  enqueueFailures:'invoice_success_channel_enqueue_failures',
+  eventKeys:Object.freeze([invoiceExportSuccessKey]),
 });
 
 export function enqueueApprovalNoticeChannels(client, req, notice) {
@@ -77,33 +89,45 @@ export function enqueueApprovalNoticeChannels(client, req, notice) {
     });
 }
 
-export async function enqueueApprovalCompletionChannels(client, req, {kind, recipientId = null, sourceId = null, operationId}) {
-  const {rows:[schema]} = await client.query("select to_regclass('public.approval_completion_channel_sources') as ready");
+export function enqueueApprovalCompletionChannels(client, req, notice) {
+  return enqueueOptionalNotice(client, req, notice, approvalCompletionChannelLedger);
+}
+
+export function enqueueInvoiceSuccessChannels(client, req, eventId, operationId) {
+  return enqueueOptionalNotice(client, req, {
+    kind:'InvoiceExportSuccess', sourceId:eventId, operationId, requireSource:true,
+  }, invoiceSuccessChannelLedger);
+}
+
+async function enqueueOptionalNotice(client, req, {
+  kind, recipientId = null, sourceId = null, operationId, requireSource = Boolean(recipientId),
+}, ledger) {
+  const {rows:[schema]} = await client.query('select to_regclass($1) as ready', [`public.${ledger.sources}`]);
   if (!schema.ready) return;
   const {organizationId, legalEntityId} = req.organizationScope;
-  await client.query('savepoint approval_completion_channel_projection');
+  await client.query('savepoint optional_notice_channel_projection');
   try {
     const {rows} = await client.query(`select recipient_id,user_id,event_id,operation_id,template_id,locale,reasons,
-        created_at::text as policy_as_of from approval_completion_channel_sources
+        created_at::text as policy_as_of from ${ledger.sources}
       where (organization_id,legal_entity_id,source_kind,operation_id)=($1,$2,$3,$4)
         and (($5::uuid is not null and recipient_id=$5) or ($6::uuid is not null and source_id=$6))
       order by recipient_id`, [organizationId,legalEntityId,kind,operationId,recipientId,sourceId]);
-    if (!rows.length && recipientId) throw new Error('Completion receipt unavailable.');
+    if (!rows.length && requireSource) throw new Error('Completion receipt unavailable.');
     for (const row of rows) {
       await enqueue(client, req, {
         sourceKind:kind, eventId:row.event_id, recipientId:row.recipient_id, accountId:row.user_id,
         operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
         policyAsOf:row.policy_as_of,
-      }, approvalCompletionKey, approvalCompletionChannelLedger);
+      }, ledger.eventKeys[0], ledger);
     }
   } catch {
-    await client.query('rollback to savepoint approval_completion_channel_projection');
-    await client.query(`insert into approval_completion_channel_enqueue_failures
+    await client.query('rollback to savepoint optional_notice_channel_projection');
+    await client.query(`insert into ${ledger.enqueueFailures}
       (organization_id,legal_entity_id,source_kind,operation_id,code)
       values($1,$2,$3,$4,'COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE') on conflict do nothing`,
     [organizationId,legalEntityId,kind,operationId]);
   }
-  await client.query('release savepoint approval_completion_channel_projection');
+  await client.query('release savepoint optional_notice_channel_projection');
 }
 
 export async function enqueueCandidatePromptChannels(client, req, promptId) {

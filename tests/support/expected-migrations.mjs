@@ -196,6 +196,7 @@ const expected = [
   '167_wos07_commercial_risk_channels',
   '168_wos07_invoice_action_remediation',
   '169_wos07_approval_completion_channels',
+  '170_wos07_invoice_success_channels',
 ];
 
 export function expectedMigrationsFrom(first) {

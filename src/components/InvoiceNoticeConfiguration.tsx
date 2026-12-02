@@ -136,7 +136,7 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
           setRouteId(result.id);
           setNotice(result.routeKind === 'OPS_HTTPS'
             ? 'Configured HTTPS receiver saved for invoice export alerts.'
-            : 'Internal alert route configuration recorded. No external delivery is enabled.');
+            : 'Internal alert route configuration recorded.');
         } else {
           await invoiceNoticeConfig.policy(op.command, c, receipt);
           setLoaded(false);

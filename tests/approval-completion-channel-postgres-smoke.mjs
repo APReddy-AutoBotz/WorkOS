@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {
   commercialFixture as scope, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
 } from './support/commercial-drafting-test.mjs';
@@ -68,7 +69,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await decide(historical,ids.second);
     const retainedBeforeUpgrade = await evidence(historical);
     assert.equal(retainedBeforeUpgrade.length,1);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['169_wos07_approval_completion_channels']);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
+      expectedMigrationsFrom('169_wos07_approval_completion_channels'));
     assert.deepEqual(await evidence(historical),retainedBeforeUpgrade);
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     const policy = {

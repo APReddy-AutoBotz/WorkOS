@@ -5,6 +5,8 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
 import {processInvoiceOperationalAlerts} from '../server/modules/invoice-export/operational-alert-worker.mjs';
+import {assertInvoiceSuccessDispatch,assertInvoiceSuccessProjection,configureInvoiceSuccessChannels,
+  linkInvoiceSuccessRecipient,invoiceSuccessProjection} from './support/invoice-success-channel-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -54,6 +56,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   );
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  let providerSuccess;
+  if (providerJourney && !permanentRejection) await linkInvoiceSuccessRecipient(pool,ids.manager);
   await grantAmendmentPermissions(pool);
   for (const k of [
     'commercial.rate_candidates.view',
@@ -938,7 +942,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           noticeDefinition = {
             entityType: 'InvoiceExport',
             engagementId: roots.engagement.id,
-            financeOwner: { userId: ids.manager.id, role: 'Admin' },
+            financeOwner: { userId: providerJourney && !permanentRejection ? ids.second.id : ids.manager.id, role: 'Admin' },
             integrationAdmin: { userId: ids.second.id, role: 'Admin' },
             alertRouteId: routeConfig.id,
             locale: 'en-US',
@@ -1018,11 +1022,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           expectedTotal: sourceCsv.control.total,
           reason: 'Synthetic invoice export',
         };
+        await configureInvoiceSuccessChannels(pool,request,ids.manager,{
+          optIn:providerJourney && !permanentRejection, denied:ids.reader,
+        });
         if (providerJourney) {
+          const noSuccessIntent = async () =>
+            assert.equal((await pool.query('select 1 from invoice_success_channel_deliveries')).rowCount,0);
           const reserve = () => request(csv + '/provider-exports', {method:'POST', body:cmd});
           assert.equal((await reserve()).status,403);
           await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.invoice_export.deliver',true)");
           const reservation = ok(await reserve(),201);
+          await noSuccessIntent();
           const verifyOperationalAlert = async () => {
             await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
               values ('Admin','integrations.identity',true),('Admin','settings.manage',true),('Admin','notifications.view',true)
@@ -1088,6 +1098,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           };
           if (permanentRejection) {
             assert.equal(ok(await deliver(),201).deliveryStatus,'permanently_rejected');
+            await noSuccessIntent();
             await verifyOperationalAlert();
             assert.equal(ok(await deliver()).replayed,true);
             assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Approved');
@@ -1100,6 +1111,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             return;
           }
           assert.equal(ok(await deliver(),201).deliveryStatus,'unconfirmed');
+          await noSuccessIntent();
           await verifyOperationalAlert();
           const failureEvents = await pool.query(
             `select e.id from invoice_export_notice_events e join invoice_csv_failures f on f.id=e.failure_id
@@ -1111,12 +1123,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(pendingCancellation.status,409);
           assert.equal(pendingCancellation.body.error.code,'INVOICE_PROVIDER_PENDING');
           const accepted = ok(await deliver(),201);
+          const projected = await assertInvoiceSuccessProjection(pool,accepted.artifact.id,'FinanceAcceptance',ids.manager.id,true,ids.second.id);
           assert.equal(ok(await deliver()).artifact.id,accepted.artifact.id);
+          assert.deepEqual((await invoiceSuccessProjection(pool,accepted.artifact.id)).map(row=>row.id),projected.map(row=>row.id));
           assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Exported');
           const attempts = await pool.query('select result from invoice_provider_attempts where export_id=$1 order by attempted_at',[reservation.exportId]);
           assert.deepEqual(attempts.rows.map(x=>x.result),['unconfirmed','accepted']);
           assert.equal((await pool.query('select id from invoice_export_notice_events where artifact_id=$1',
             [accepted.artifact.id])).rowCount,1);
+          const visible = ok(await request(work + '/inbox',{identity:ids.manager})).notifications;
+          assert(!visible.some(item=>item.eventId===projected[0].event_id));
+          const financeInbox = ok(await request(work + '/inbox',{identity:ids.second})).notifications;
+          assert(financeInbox.some(item=>item.eventId===projected[0].event_id));
+          providerSuccess = accepted.artifact.id;
           console.log('Provider receipt loss, protected retry, CSV/cancellation exclusion and final replay passed.');
           return;
         }
@@ -1146,6 +1165,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         );
         assert(result.artifact);
+        const [projectedCsv] = await assertInvoiceSuccessProjection(pool,result.artifact.id,'CsvArtifact',ids.manager.id);
+        await assert.rejects(pool.query(`insert into invoice_success_channel_deliveries(
+          organization_id,legal_entity_id,policy_id,channel,source_kind,event_id,in_app_recipient_id,
+          account_id,employee_id,link_generation,operation_id,canonical_template_id,canonical_locale,
+          recipient_reasons,destination_fingerprint,channel_decision,status,next_attempt_at)
+          select organization_id,legal_entity_id,policy_id,channel,source_kind,event_id,in_app_recipient_id,
+            $2,employee_id,link_generation,operation_id,canonical_template_id,canonical_locale,
+            recipient_reasons,destination_fingerprint,channel_decision,status,next_attempt_at
+          from invoice_success_channel_deliveries where id=$1`,[projectedCsv.id,ids.second.id]),{code:'INS01'});
         assert.equal(result.failure, null);
         const saved = (
           await pool.query(
@@ -1300,4 +1328,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       }
     },
   );
+  if (providerSuccess) {
+    await assertInvoiceSuccessDispatch(pool,databaseUrl,ids,providerSuccess);
+    console.log('Accepted finance result delivered opt-in Email and Teams once with in-app disabled.');
+  }
 });

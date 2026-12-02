@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, invoiceSuccessChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 
 const channel = z.enum(['Email', 'Teams']);
 const plainCopy = (maximum) => z.string().trim().min(1).max(maximum)
@@ -58,8 +58,8 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
       where (d.organization_id, d.legal_entity_id) = ($1, $2) and d.employee_id is null
         and a.code = 'RECIPIENT_NOT_AUTHORIZED' ${eventClause(3, 'p.')}
     `, parameters);
-    const enqueueFailures = allowRequired ? undefined : (await pool.query(`
-      select count(*)::int as count from approval_completion_channel_enqueue_failures
+    const enqueueFailures = !ledger.enqueueFailures ? undefined : (await pool.query(`
+      select count(*)::int as count from ${ledger.enqueueFailures}
       where (organization_id, legal_entity_id)=($1,$2)
     `, [organizationId, legalEntityId])).rows[0].count;
     const readiness = (mode, ready) => ready && (mode !== 'mock' || process.env.APP_MODE !== 'production');
@@ -78,7 +78,7 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
     const input = command.safeParse(req.body);
     if (!selectedChannel.success || !input.success) return res.status(400).json({error:'Supply a valid scoped channel policy.'});
     if (!allowRequired && input.data.mode === 'Required') {
-      return res.status(400).json({error:'Approval completion delivery follows recipient preferences.'});
+      return res.status(400).json({error:'Completion delivery follows recipient preferences.'});
     }
     const [organizationId, legalEntityId] = scope(req);
     const fields = input.data;
@@ -208,6 +208,13 @@ export function registerProtectedApprovalChannelRoutes(router, options) {
     auditAction:'Change Approval Completion Channel Policy',
     auditDetails:'Published a prospective channel policy for approval completion notices.',
     invalidEvent:'Select the approval completion event.',
+    allowRequired:false,
+  });
+  registerChannelRoutes(router, options, '/notifications/invoice-success-channels/:eventKey', invoiceSuccessChannelLedger, {
+    label:'Invoice completion channel',
+    auditAction:'Change Invoice Completion Channel Policy',
+    auditDetails:'Published a prospective channel policy for invoice export and billing confirmation.',
+    invalidEvent:'Select the invoice completion event.',
     allowRequired:false,
   });
 }

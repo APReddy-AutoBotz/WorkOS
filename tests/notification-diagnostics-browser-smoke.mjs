@@ -274,6 +274,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    ]);
    assert.equal(completionPolicyResponse.status(),201);
    await page.getByText('Email policy saved for new approval completion notices.',{exact:true}).waitFor();
+   const invoiceSuccess = 'invoice_batch.exported_or_billed_confirmed';
+   await deliveryEvent.selectOption(invoiceSuccess);
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
+   assert.equal(await externalPolicy.getByLabel('Delivery mode').getByRole('option',{name:'Required',exact:true}).count(),0);
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Invoice result available');
+   await externalPolicy.getByLabel('External message').fill('Review the invoice in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic invoice completion policy evidence');
+   const [invoiceSuccessResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/invoice-success-channels/' + invoiceSuccess + '/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(invoiceSuccessResponse.status(),201);
+   await page.getByText('Email policy saved for new invoice completion notices.',{exact:true}).waitFor();
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');
@@ -310,6 +326,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(completionWrite.status(),200);
    const completionSaved = await completionWrite.json();
    assert.deepEqual([completionSaved.event_type,completionSaved.in_app],['approval.completed',false]);
+   const invoiceSuccessPreference = preferenceCard.getByText(invoiceSuccess,{exact:true}).locator('..');
+   const [invoiceSuccessWrite] = await Promise.all([
+     page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
+     invoiceSuccessPreference.getByRole('button',{name:'In-app',exact:true}).click(),
+   ]);
+   assert.equal(invoiceSuccessWrite.status(),200);
+   const savedInvoiceSuccessPreference = await invoiceSuccessWrite.json();
+   assert.deepEqual([savedInvoiceSuccessPreference.event_type,savedInvoiceSuccessPreference.in_app],[invoiceSuccess,false]);
    const dueKey = 'work_period.submission_due';
    const duePreference = preferenceCard.getByText(dueKey,{exact:true}).locator('..');
    assert.equal(await duePreference.getByRole('button',{name:'In-app required',exact:true}).isDisabled(),true);
