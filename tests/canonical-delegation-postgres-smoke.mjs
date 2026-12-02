@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedDelegationFixture,proveDelegationFlow} from './support/canonical-delegation-test.mjs';
-await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercialDatabase(pool);const fx=await seedDelegationFixture(pool);await withCommercialApi({enableLeave:true,databaseUrl,identities:fx.identities,onServerError:s=>process.stderr.write(s)},async({request})=>{await proveDelegationFlow({pool,request,fx});});});
+import {verifyAssignmentLeaveDelegatedCorrections} from './support/assignment-leave-delegated-corrections.mjs';
+await Promise.all([
+ verifyAssignmentLeaveDelegatedCorrections(),
+ withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercialDatabase(pool);const fx=await seedDelegationFixture(pool);await withCommercialApi({enableLeave:true,databaseUrl,identities:fx.identities,onServerError:s=>process.stderr.write(s)},async({request})=>{await proveDelegationFlow({pool,request,fx});});}),
+]);
 
 import {setTimeout as delay} from 'node:timers/promises';
 import {commercialFixture as f,commercialServerDir} from './support/commercial-drafting-test.mjs';
