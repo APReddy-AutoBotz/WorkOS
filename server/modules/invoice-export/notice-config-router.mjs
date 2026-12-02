@@ -211,19 +211,23 @@ export const createInvoiceNoticeConfigRouter = (o) => {
       if ((last?.id ?? null) !== d.expectedLatestId)
         throw fail(409, 'INVOICE_NOTICE_STALE', 'Alert route version changed.');
       const routeKind = d.routeKind ?? 'INTERNAL_OUTBOX';
-      const destinationHash = routeKind === 'OPS_HTTPS'
+      const external = routeKind === 'OPS_HTTPS';
+      const destinationHash = external
         ? (!d.active && last?.destination_hash) || o.operationalRoute?.destinationHash
         : null;
-      if (routeKind === 'OPS_HTTPS' && !destinationHash)
-        throw fail(409, 'INVOICE_ALERT_ROUTE_UNAVAILABLE', 'Configure the deployment HTTPS receiver before saving this route.');
+      if (external) {
+        const {rows:[schema]} = await c.query("select to_regclass('public.invoice_export_operational_alert_attempts') as ready");
+        if (!destinationHash || !schema.ready)
+          throw fail(409, 'INVOICE_ALERT_ROUTE_UNAVAILABLE', 'Apply the operational alert migration and configure the deployment HTTPS receiver before saving this route.');
+      }
       const id = randomUUID();
       await context(c, r, id, destinationHash);
       const x = (
         await c.query(
           `insert into invoice_alert_route_versions(
             id,organization_id,legal_entity_id,route_key,sequence,previous_id,route_kind,label,active,actor_id,
-            active_role,request_id,request_fingerprint,reason,operation_id,destination_hash
-          ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning *`,
+            active_role,request_id,request_fingerprint,reason,operation_id${external ? ',destination_hash' : ''}
+          ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15${external ? ',$16' : ''}) returning *`,
           [
             id,
             ...scope(r),
@@ -239,7 +243,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
             fp,
             d.reason,
             r.operationId,
-            destinationHash,
+            ...(external ? [destinationHash] : []),
           ],
         )
       ).rows[0];
