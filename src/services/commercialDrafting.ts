@@ -330,6 +330,24 @@ const termsBody = (input: ContractTermsInput) => ({name: input.name, model: inpu
   ...(input.installments && {installments: input.installments.map(({dueOn, amount}) => ({dueOn, amount}))}),
   billingTerms: input.billingTerms, documents: input.documents.map(document => ({name: document.name, url: document.url}))});
 export type PurchaseOrderRelease = {actorId:string; activeRole:string; approvalReference:string; reason:string; releasedAt:string};
+const poReviewId=z.string().uuid();
+const poReviewTerms=z.object({orderId:z.string(),contractId:z.string(),contractVersionId:z.string(),currency:z.string().regex(/^[A-Z]{3}$/),
+  value:costDecimal,startsOn:z.string().date(),endsOn:z.string().date(),warningThresholdPercent:costDecimal,
+  lifecycleId:z.string(),amendmentId:z.string().nullable()}).strict();
+const poReviewReceipt=z.object({id:poReviewId,policyId:poReviewId,status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),
+  stage:z.number().int().min(0).max(9).nullable(),terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
+  history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
+    actorId:poReviewId,role:z.string(),reason:z.string()}).strict()).max(11)}).strict();
+const poReviewWorkspace=z.object({currentPolicyId:poReviewId.nullable(),latestPolicyId:poReviewId.nullable(),today:z.string().date(),
+  canPropose:z.boolean(),drafts:z.array(poReviewReceipt).max(20)}).strict();
+export type PurchaseOrderReviewWorkspace=z.infer<typeof poReviewWorkspace>;
+export type PurchaseOrderReview=z.infer<typeof poReviewReceipt>;
+const reviewPath=(order:PurchaseOrder)=>`/purchase-orders/${encodeURIComponent(order.id)}/release-reviews`;
+const reviewReceipt=(value:unknown,order:PurchaseOrder,id?:string)=>{
+  const review=poReviewReceipt.parse(value);
+  if (review.terms.orderId!==order.id || review.terms.contractVersionId!==order.contractVersionId || (id&&review.id!==id)) throw invalid();
+  return review;
+};
 const releaseResponse = (value:unknown, order:PurchaseOrder): PurchaseOrderRelease | null => {
   const row=object(value);
   if (row.orderId !== order.id || row.contractVersionId !== order.contractVersionId) throw invalid();
@@ -975,6 +993,31 @@ export const commercialDraftingService = {
         if (command && (!release || release.approvalReference!==command.approvalReference || release.reason!==command.reason)) throw invalid();
         return release;
       }),
+  inspectPurchaseOrderRelease:(order:PurchaseOrder,context:CommercialDraftingContext)=>
+    request(context,'GET',`/purchase-orders/${encodeURIComponent(order.id)}/release`,undefined,value=>({
+      release:releaseResponse(value,order),reviewRequired:object(value).reviewRequired===true,
+    })),
+  purchaseOrderReviews:(order:PurchaseOrder,context:CommercialDraftingContext)=>request(context,'GET',reviewPath(order),undefined,value=>{
+    const workspace=poReviewWorkspace.parse(value);
+    for (const review of workspace.drafts) reviewReceipt(review,order);
+    return workspace;
+  }),
+  savePurchaseOrderReviewPolicy:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;effectiveFrom:string;
+    enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string})=>
+    request(context,'POST',`${reviewPath(order)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
+  savePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{draftId:string;expectedPolicyId:string;reason:string})=>
+    request(context,'POST',reviewPath(order),{...payload,contractVersionId:order.contractVersionId},value=>reviewReceipt(value,order,payload.draftId)),
+  submitPurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,requestId:string)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/submit`,{requestId},value=>reviewReceipt(value,order,id)),
+  decidePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,payload:{requestId:string;
+    expectedStage:number;outcome:'Approved'|'Rejected';reason:string})=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/decide`,payload,value=>reviewReceipt(value,order,id),false),
+  releaseReviewedPurchaseOrder:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,reason:string)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/release`,{reason},value=>{
+      const release=releaseResponse(value,order);
+      if (!release || release.approvalReference!==id || release.reason!==reason) throw invalid();
+      return release;
+    }),
 
   getWorkspace: (context: CommercialDraftingContext | null) => request(context, 'GET', '/workspace', undefined, normalizeCommercialWorkspace),
   getContract: (id: string, context: CommercialDraftingContext | null) => request(context, 'GET', `/contracts/${encodeURIComponent(id)}`, undefined, value => {

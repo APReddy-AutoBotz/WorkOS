@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
@@ -20,7 +21,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialApi({databaseUrl,identities,onServerError:s=>process.stderr.write(s)},async({request})=>{
     const roots=await createAmendmentHierarchy(request,'SYN-BUDGET-APPROVAL');
     const before=await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id]);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[id151]);
+    assert.deepEqual((await withCommercialMigrationsThrough(id151,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[id151]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(id151).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;

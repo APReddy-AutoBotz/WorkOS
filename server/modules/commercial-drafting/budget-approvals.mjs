@@ -81,28 +81,31 @@ function participants(row) {
   return {author:{userId:row.proposer_id,role:row.proposer_role},owner:{userId:row.owner_id,role:row.owner_role}};
 }
 
-async function emit(c,r,row,key,sequence,stage) {
+async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,eventIdentity=budgetApprovalEventIdentity,authorize=identity,purchaseOrder=false}={}) {
   const {author,owner}=participants(row);
   const deliveries=key==='approval.action_required' ? [[stage,'current_stage_approver']] :
     [[author,'requester'],...(key==='approval.completed'?[]:[[owner,'commercial_change_owner']])];
   const recipients=new Map();
   for (const [person,why] of deliveries) {
-    await identity(c,r,person,key==='approval.action_required'?reviewer:inbox,true);
+    await authorize(c,r,person,key==='approval.action_required'?reviewPermissions:inbox,true);
     const previous=recipients.get(person.userId)??{roles:new Set(),reasons:[]};
     previous.roles.add(person.role);
     previous.reasons.push(why);
     recipients.set(person.userId,previous);
   }
-  const eventId=budgetApprovalEventIdentity(row.id,sequence,key,r.operationId);
+  const eventId=eventIdentity(row.id,sequence,key,r.operationId);
   for (const [recipient,details] of recipients) {
     const pref=key==='approval.completed' ? await one(c,`select p.in_app from notification_preferences p
       join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2`,[recipient,key]) : null;
     const decision=key!=='approval.completed'?'Required':pref?.in_app===false?'SuppressedPreference':'Enabled';
-    await c.query(`insert into budget_approval_notices(draft_id,event_id,operation_id,event_key,transition_sequence,
+    const table=purchaseOrder?'po_release_review_notices':'budget_approval_notices';
+    await c.query(`insert into ${table}(draft_id,event_id,operation_id,event_key,transition_sequence,
       recipient_id,roles,reasons,channel_decision,template_version)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,1)`,[row.id,eventId,r.operationId,key,sequence,recipient,[...details.roles],details.reasons.sort(),decision]);
   }
 }
+
+export const stagedCommercialReview = {history,transition,emit,submitInput,decisionInput};
 
 const selectDraft=`select d.*, p.owner_role,p.stages,a.id as amendment_id
   from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
@@ -121,7 +124,7 @@ async function history(c,row) {
     from budget_approval_transitions where draft_id=$1 order by sequence`,[row.id]);
   if (!rows.length) return {rows,status:'Draft',stage:null};
   const {status,currentStage}=approvalState(row.stages,rows.slice(1).map(t=>({sequence:t.sequence,stage:t.sequence-1,decision:t.outcome})));
-  return {rows,status:row.amendment_id?'Applied':status,stage:currentStage};
+  return {rows,status:row.amendment_id||row.released_order_id?'Applied':status,stage:currentStage};
 }
 
 function view(row,state,actor) {
