@@ -15,6 +15,9 @@ import {createInvoiceActionRouter} from './modules/invoice-action/router.mjs';
 import {createInvoiceNoticeConfigRouter} from './modules/invoice-export/notice-config-router.mjs';
 import {createInvoiceCsvRouter} from './modules/invoice-export/router.mjs';
 import {createFinanceExportProvider} from './modules/invoice-export/finance-provider.mjs';
+import {createOperationalAlertRoute} from './modules/integrations/operational-alert-route.mjs';
+import {createIntegrationAlertRouter} from './modules/integrations/integration-alert-router.mjs';
+import {startIntegrationAlertWorker} from './modules/integrations/integration-alert-service.mjs';
 import {createInvoiceBatchApprovalRouter} from './modules/invoice-approval/router.mjs';
 import {createInvoiceDraftRouter} from './modules/invoice-drafts/router.mjs';
 import {createGovernedTmRouter} from './modules/commercial-tm/router.mjs';
@@ -28,7 +31,7 @@ import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegat
 
 import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
-import {createNotificationProviders} from './modules/notifications/notification-providers.mjs';
+import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './modules/leave/decision-independence.mjs';
@@ -1124,7 +1127,8 @@ const sendNotification = async (client, req, {
         entityType: entityType || 'NotificationEvent',
         entityId: entityId || event.id,
         status: 'Failed',
-        responsePayload: { errorCode: notificationFailureCode },
+        responsePayload: { errorCode: notificationFailureCode,
+          ...(error?.code === graphTransportFailureCode && selectedProvider === 'graph' ? {mode:'graph'} : {}) },
         organizationScope: req?.organizationScope,
       });
     }
@@ -6557,6 +6561,19 @@ const financeProvider = process.env.FINANCE_EXPORT_ENDPOINT || process.env.FINAN
   ? createFinanceExportProvider({endpoint:process.env.FINANCE_EXPORT_ENDPOINT,token:process.env.FINANCE_EXPORT_TOKEN})
   : null;
 app.use('/api/v1/invoice-csv',createInvoiceCsvRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,financeProvider,logError:e=>console.error('Invoice CSV failed',e?.code||'UNKNOWN')}));
+const integrationAlertOptions = {
+  pool, requireDatabase, requireAuth, requirePermission, audit,
+  sources: {
+    graph_email: notificationProviders.health.emailProvider === 'graph' && notificationProviders.health.emailCredentialReady,
+    graph_teams: notificationProviders.health.teamsProvider === 'graph' && notificationProviders.health.teamsCredentialReady,
+    finance_https: financeProvider?.destinationHash,
+  },
+  route:createOperationalAlertRoute({endpoint:process.env.OPS_ALERT_ENDPOINT, token:process.env.OPS_ALERT_TOKEN}),
+  logError:(code, scope) => console.error(JSON.stringify({level:'error', operation:'integration.alert', code,
+    timestamp:new Date().toISOString(), correlationId:crypto.randomUUID(), ...(scope ? {organizationId:scope.organization_id, legalEntityId:scope.legal_entity_id,
+      provider:scope.provider} : {})})),
+};
+app.use('/api/v1/integration-alerts', createIntegrationAlertRouter(integrationAlertOptions));
 app.use('/api/v1/milestone-billing',createMilestoneBillingRouter({pool,requireDatabase,requireAuth,audit,logError:e=>console.error('Milestone billing eligibility failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-action-notices',createInvoiceActionRouter({pool,requireDatabase,requireAuth,audit,buildEmployeeScopeWhere,logError:e=>console.error('Invoice action notification failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-drafts',createInvoiceDraftRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Invoice draft failed',e?.code||'UNKNOWN')}));
@@ -6617,6 +6634,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startPurchaseOrderRiskWorker(pool,server),
   startOverdueWorkWorker(pool,server,workApprovalOptions),
   startRetainerRiskWorker(pool,server),
+  startIntegrationAlertWorker(pool,server,integrationAlertOptions),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {

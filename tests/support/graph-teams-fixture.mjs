@@ -5,8 +5,12 @@ globalThis.fetch = async (url, options) => {
       target.pathname === '/tenant-fixture/oauth2/v2.0/token')
     return Response.json({access_token:crypto.randomUUID(),expires_in:3600});
   if (options.method === 'POST' && target.origin === 'https://graph.microsoft.com' &&
-      target.pathname.endsWith('/teamwork/sendActivityNotification'))
+      target.pathname.endsWith('/teamwork/sendActivityNotification')) {
+    if (JSON.parse(options.body).topic.value === 'Synthetic rejected Teams activity') {
+      return new Response('synthetic-private-collaboration-provider-detail',{status:503});
+    }
     return new Response(null,{status:204});
+  }
   if (options.method === 'POST' && target.origin === 'https://graph.microsoft.com' &&
       target.pathname === '/v1.0/users/sender%40example.invalid/sendMail') {
     const payload = JSON.parse(options.body);

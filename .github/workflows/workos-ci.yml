@@ -311,6 +311,9 @@ jobs:
       - name: Verify real notification diagnostics browser journey
         run: npm run test:notification-diagnostics-browser
 
+      - name: Verify provider degradation alerts and operational delivery
+        run: npm run test:integration-alert-journey
+
       - name: Verify operational timesheet CSV safety
         run: npm run test:timesheet-export-browser
 
