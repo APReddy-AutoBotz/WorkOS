@@ -1318,7 +1318,7 @@ type ApprovalDeliveryChannel = 'Email' | 'Teams';
 type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
 export type RetainedChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue'
   | 'approval.action_required' | 'approval.overdue_or_escalated' | 'assignment.created_or_materially_changed'
-  | 'commercial.approval_required';
+  | 'commercial.approval_required' | 'commercial.risk_threshold_breached';
 export type ProtectedApprovalChannelPolicy = {
   id: string;
   channel: ApprovalDeliveryChannel;
@@ -1355,7 +1355,8 @@ const retainedChannelPath = (event?: RetainedChannelEvent) => {
   if (!event) return protectedApprovalChannelsPath;
   const path = event.startsWith('work_period.') ? 'work-period-channels' :
     event.startsWith('assignment.') ? 'assignment-channels' :
-    event === 'commercial.approval_required' ? 'commercial-prompt-channels' : 'approval-stage-channels';
+    event === 'commercial.approval_required' ? 'commercial-prompt-channels' :
+    event === 'commercial.risk_threshold_breached' ? 'commercial-risk-channels' : 'approval-stage-channels';
   return `/api/notifications/${path}/${encodeURIComponent(event)}`;
 };
 

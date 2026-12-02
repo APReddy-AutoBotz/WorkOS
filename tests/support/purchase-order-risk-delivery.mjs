@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {processPurchaseOrderRisks} from '../../server/modules/commercial-drafting/purchase-order-risk-worker.mjs';
 import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
+import {assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
 export async function verifyPurchaseOrderNotices({pool,request,ids,roots,orderId,scope,today,work,open,historicalOrder,origin}) {
   const assignment='/purchase-orders/'+orderId+'/risk-assignments', policy='/purchase-orders/'+orderId+'/risk-policy';
+  await seedCommercialRiskEmailPolicy(pool,ids.requester.id,scope);
   const post=(path,body)=>request(path,{method:'POST',identity:ids.requester,body});
   const state=()=>pool.query(`select e.id,d.failure,d.attempts,d.delivered_at from po_risk_events e join po_risk_dispatch d on d.event_id=e.id
     where e.purchase_order_id=$1 and e.kind='threshold'`,[orderId]).then(r=>r.rows[0]);
@@ -79,6 +81,7 @@ export async function verifyPurchaseOrderNotices({pool,request,ids,roots,orderId
   const {rows:[receipt]}=await pool.query('select id,user_id,reasons from po_risk_inbox where event_id=$1 and user_id=$2',[pending.id,owner.id]);
   assert.equal(receipt.user_id,owner.id);
   assert.deepEqual(receipt.reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+  await assertCommercialRiskIntent(pool,'PurchaseOrderRisk',receipt.id,owner.id,pending.id,receipt.reasons);
   const identity={...owner,role:'Admin'},inbox=await request(work+'/inbox',{identity});
   assert.equal(inbox.status,200,JSON.stringify(inbox.body));
   const viewer=await open(identity,scope.ownerId);

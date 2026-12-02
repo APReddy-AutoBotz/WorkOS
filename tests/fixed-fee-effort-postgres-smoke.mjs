@@ -289,7 +289,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.deepEqual((await warnings()).body.budgetWarning,{percent:'80',effectiveOn:today,amendmentId:event.id,effort:'reached',laborCost:'reached'});
     assert.equal((await request(riskPath+today+'&view=budget_warnings',{identity:identities.reader})).status,403);
     assert.equal((await request(riskPath+today+'&view=budget_warning_sources',{identity:identities.reader})).status,403);
-    await verifyRiskDelivery({pool,request,identities,engagement,today,baseUrl,tokenFor});
+    await verifyRiskDelivery({pool,request,identities,engagement,today,baseUrl,tokenFor,databaseUrl});
     const exhausted=await risk();
     assert.deepEqual(exhausted.effortBudget,{budgetHours:'5.25',verifiedHours:'4.5',remainingHours:'0.75',unresolvedEntries:0,status:'remaining'});
     assert.deepEqual([exhausted.laborCostBudget,exhausted.remainingLaborBudget,exhausted.laborBudgetStatus],['60.5','-10.364','exceeded']);

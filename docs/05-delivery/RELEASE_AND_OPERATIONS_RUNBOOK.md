@@ -264,6 +264,12 @@ The dispatcher uses the retained rate or cost candidate prompt, budget draft, pu
 
 Inspect sanitized attempts in the same event selector. Disable the affected channels for rollback. Preserve the migration, policy versions, canonical receipts and delivery attempts. Reconcile an indeterminate provider result against its retained attempt before sending again.
 
+### External commercial risk notices
+
+Apply migration 167. Under **External delivery event**, select **Commercial threshold breached**. Authorized settings operators can publish localized plain-text Email and Teams policies for the selected legal entity. The applicable risk source must first record its complete mandatory in-app receipts for the engagement owner, scoped commercial manager and finance or billing owner. One account retains all of its recipient reasons. The event uses the external policy effective when the in-app receipts were recorded.
+
+The worker rechecks the current receipt access, linked account, channel preference where applicable, release, policy and destination. Review sanitized attempts in the event selector. Confirmed provider refusals retry with bounded backoff. Reconcile indeterminate attempts before sending again. For rollback, disable the external channel policies and retain the in-app receipts and all delivery attempts.
+
 ### Provider degradation alerts
 
 Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.

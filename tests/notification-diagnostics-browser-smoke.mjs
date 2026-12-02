@@ -231,6 +231,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    ]);
    assert.equal(commercialPolicyResponse.status(),201);
    await page.getByText('Email policy saved for new commercial pre-submission prompts.',{exact:true}).waitFor();
+   await deliveryEvent.selectOption('commercial.risk_threshold_breached');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Required');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic risk threshold notice');
+   await externalPolicy.getByLabel('External message').fill('Review the scoped threshold receipt in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic commercial risk policy evidence');
+   const [riskPolicyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/commercial-risk-channels/commercial.risk_threshold_breached/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(riskPolicyResponse.status(),201);
+   await page.getByText('Email policy saved for new commercial risk notices.',{exact:true}).waitFor();
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');
