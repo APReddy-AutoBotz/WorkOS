@@ -937,14 +937,16 @@ export const normalizeCountryDirector = (r: Record<string, unknown>): CountryDir
 });
 
 /**
- * Decode the JWT payload from the stored token.
+ * Read display hints from the stored session token. The server verifies the signature.
  * Returns null if no token or invalid.
  */
 export const decodeToken = (): Record<string, unknown> | null => {
   const token = getToken();
   if (!token || !token.includes('.')) return null;
   try {
-    return JSON.parse(atob(token.split('.')[0]));
+    const encoded = token.split('.')[0].replaceAll('-', '+').replaceAll('_', '/');
+    const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }

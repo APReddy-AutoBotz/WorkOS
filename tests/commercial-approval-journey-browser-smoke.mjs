@@ -27,6 +27,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       'commercial.cost_candidates.view',
       'commercial.cost_candidates.manage',
     ];
+  const managerWorker='synthetic-candidate-correction-owner';
+  await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
+    values($1,$1,'Synthetic commercial change owner',$2,'Reviewer','Finance','US','director-commercial','Active',$3,$4)`,
+  [managerWorker,`${managerWorker}@example.test`,f.organizationId,f.legalEntityId]);
+  await pool.query('update users set employee_record_id=$2,employee_id=$2 where id=$1',[ids.manager.id,managerWorker]);
+  Object.assign(ids.manager,{employeeRecordId:managerWorker,employeeId:managerWorker});
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+    values('Admin','notifications.manage',true),('Admin','settings.manage',true)
+    on conflict(role_name,permission_key) do update set enabled=true`);
+  const correctionDeliveries=[];
   for (const k of keys)
     await pool.query(
       "insert into role_permissions(role_name,permission_key,enabled)values('Admin',$1,true)on conflict(role_name,permission_key)do update set enabled=true",
@@ -117,6 +127,36 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         join commercial_stage_notice_attempts a on a.event_id=e.id
         where action.instance_id=$1 order by e.kind,a.attempt`,[instanceId])).rows;
       const inboxRoute = '/api/v1/work-approvals/inbox';
+      const correctionKey='approval.rejected_or_correction_required';
+      async function captureCorrection(decision, recipients, redactedValue) {
+        const {rows:events}=await pool.query(`select e.id,e.operation_id,t.operation_id as decision_operation_id
+          from commercial_candidate_approval_events e join commercial_candidate_approval_transitions t
+            on t.instance_id=e.instance_id and t.sequence=e.transition_sequence
+          where t.id=$1 and e.event_key=$2`,[decision.id,correctionKey]);
+        assert.equal(events.length,1);
+        const [event]=events;
+        assert.equal(event.operation_id,event.decision_operation_id);
+        const {rows}=await pool.query(`select d.id,r.id as in_app_recipient_id,r.user_id,r.reasons,r.in_app,r.channel_decision,
+          d.status,d.channel,d.recipient_reasons,d.operation_id from commercial_candidate_approval_recipients r
+          join protected_approval_channel_deliveries d on d.in_app_recipient_id=r.id and d.event_id=r.event_id
+          where r.event_id=$1 and d.source_kind='CommercialCandidate'`,[event.id]);
+        assert.equal(rows.length,recipients.length);
+        for (const [identity,reasons] of recipients) {
+          const projection=rows.find(row=>row.user_id===identity.id);
+          assert(projection);
+          assert.deepEqual(projection.reasons,reasons);
+          assert.deepEqual(projection.recipient_reasons,reasons);
+          assert.deepEqual([projection.in_app,projection.channel_decision,projection.status,projection.channel,projection.operation_id],
+            [true,'Required','Pending','Email',event.operation_id]);
+          const inbox=ok(await request(inboxRoute,{identity}),200);
+          const original=inbox.notifications.filter(row=>row.eventId===event.id);
+          assert.equal(original.length,1);
+          assert.equal(original[0].id,projection.in_app_recipient_id);
+          assert.equal(original[0].operationId,event.operation_id);
+          assert(!JSON.stringify(original[0]).includes(redactedValue));
+          correctionDeliveries.push(projection.id);
+        }
+      }
       const grantRoute = '/api/v1/work-approvals/delegations';
       const grantDefinition = (kind,candidateId,role,startsIn) => ({
         delegateUserId:delegate.id,role,clockBasis:'UTC',cohort:'NewInstances',sourceKinds:[kind],
@@ -212,8 +252,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           },
           {
             user: {
-              id: ids.manager.id,
-              employeeId: ids.manager.id,
+              id: ids.manager.employeeRecordId,
+              employeeId: ids.manager.employeeId,
               userName: ids.manager.username,
               name: 'Synthetic rate actor',
               role: 'Admin',
@@ -691,9 +731,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .find(n=>n.instanceId===delegatedBilling.id && n.operationId==='deadline');
         assert.deepEqual(delegatedDeadline?.reasons,['current_stage_approver']);
         await assertApprovalStageIntent(pool,delegatedDeadline,delegate.id,'CommercialCandidate');
+        ok(await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{
+          enabled:true,expectedRevision:0,evidence:'Synthetic commercial candidate correction rehearsal',
+        }}));
+        ok(await request('/api/notifications/protected-approval-channels/Email',{method:'PUT',body:{
+          expectedOrganizationId:f.organizationId,expectedLegalEntityId:f.legalEntityId,expectedRevision:0,
+          mode:'Required',locale:'en-US',subject:'Synthetic candidate correction notice',
+          body:'Open the signed-in workspace to review your notice.',reason:'Synthetic candidate correction rehearsal',
+        }}));
         const delegatedBillingReceipt = ok(await assertDecision(delegatedBilling,delegate,'Rejected','Synthetic delegated billing decision')).approval;
         assert.equal(delegatedBillingReceipt.transitions[1].actorId,delegate.id);
         assert.equal(delegatedBillingReceipt.transitions[1].delegationBindingId,billingPin.id);
+        await captureCorrection(delegatedBillingReceipt.transitions[1],[[ids.manager,['commercial_change_owner','requester']]],
+          '12345678901234.1234');
         assert((await revokeGrant(billingGrant,ids.reader)).revokedAt);
         assert.equal(ok(await request(approvalRoot+'/instances/'+delegatedBilling.id,{identity:delegate}),200)
           .approval.transitions[1].delegationBindingId,billingPin.id);
@@ -997,6 +1047,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const delegatedCostReceipt = (await body(costReply,201)).approval;
         assert.equal(delegatedCostReceipt.transitions[0].actorId,delegate.id);
         assert.equal(delegatedCostReceipt.transitions[0].delegationBindingId,costPin.id);
+        await captureCorrection(delegatedCostReceipt.transitions[0],[[ids.manager,['commercial_change_owner','requester']],
+          [ids.reader,['affected_worker']]],'73.0123');
         const roleLostReview = await requestCostReview();
         assert.equal(roleLostReview.delegations[0].eligible,true);
         const removedRole = await pool.query(`delete from user_roles ur using roles r
@@ -1156,4 +1208,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       }
     },
   );
+  await withCommercialApi({databaseUrl,identities:ids,runBackgroundWorkers:true},async ()=>{
+    assert.equal(correctionDeliveries.length,3);
+    const deadline=Date.now()+68000;
+    let attempts;
+    do {
+      ({rows:attempts}=await pool.query(`select d.id,d.status,a.attempt,a.provider,a.outcome
+        from protected_approval_channel_deliveries d left join protected_approval_channel_attempts a on a.delivery_id=d.id
+        where d.id=any($1::uuid[]) order by d.id,a.attempt`,[correctionDeliveries]));
+      if (attempts.length===correctionDeliveries.length&&attempts.every(row=>row.status==='Accepted')) break;
+      await delay(300);
+    } while (Date.now()<deadline);
+    assert.deepEqual(attempts,[...correctionDeliveries].sort().map(id=>({id,status:'Accepted',attempt:1,provider:'mock',outcome:'Accepted'})));
+  });
+  console.log('Delegated billing-rate and confidential-cost corrections retained the required redacted in-app receipts and three accepted mock Emails.');
 });
