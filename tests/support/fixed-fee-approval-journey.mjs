@@ -5,6 +5,7 @@ import {runMigrations} from '../../server/migrate.mjs';
 import {withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {executeReviewedInvoiceSource,queueInvoiceSource} from './reviewed-invoice-source-journey.mjs';
+import {withMissingInvoiceReservation} from './invoice-action-remediation.mjs';
 
 export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext,baseUrl,identities,engagementId,today,draftGrants,grant,createCommand,lineCommand,registered,reversalScenario,order,releaseCommand}) {
   const preparer=identities.reader,reviewer=identities.manager;
@@ -35,6 +36,30 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
     const source=ok(await act('/sources/'+batch.id,preparer),200);
     assert.equal(source.batch.total,'12000');
     assert.equal(source.batch.lines[0].eventId,registered.eventId);
+    if (reversalScenario === 'stale reviewer') {
+      const action = (path, body) => apiRequest('/api/v1/invoice-action-notices' + path, body
+        ? {identity:preparer, method:'POST', body} : {identity:preparer});
+      const inspect = async () => ok(await action('/sources/' + batch.id),200).source;
+      const healthy = await inspect();
+      assert.equal(healthy.triggerKind,null);
+      const {template} = ok(await action('/templates',{
+        expectedOwnerKey:source.ownerKey, requestId:randomUUID(), expectedLatestId:null, effectiveFrom:today,
+        definition:{entityType:'InvoiceBatch',engagementId,key:'invoice_batch.action_required',locale:'en-US',
+          subject:'Review invoice draft',body:'Check {{sourceRef}}.'},
+        reason:'Synthetic fixed-fee remediation template',
+      }));
+      const assessment = {
+        expectedOwnerKey:source.ownerKey, requestId:randomUUID(), batchId:batch.id,
+        templateId:template.id, lineageHash:healthy.lineageHash, expectedTrigger:'VALIDATION_REQUIRED',
+        reason:'Synthetic fixed-fee invoice assessment',
+      };
+      assert.equal((await action('/assessments',assessment)).status,409);
+      await withMissingInvoiceReservation(pool,batch.id,async () => {
+        assert.equal((await inspect()).triggerKind,'VALIDATION_REQUIRED');
+        assert.equal(ok(await action('/assessments',assessment)).event.triggerKind,'VALIDATION_REQUIRED');
+      });
+      assert.equal((await inspect()).triggerKind,null);
+    }
     const configure=(who,prior)=>act('/policies',preparer,{expectedOwnerKey:source.ownerKey,engagementId,requestId:randomUUID(),
       expectedLatestId:prior,effectiveFrom:today,definition:{entityType:'InvoiceBatch',engagementId,locale:'en-US',completionInApp:true,
         stages:[{userId:who.id,role:who.role}],templates:['approval.action_required','approval.rejected_or_correction_required','approval.completed']

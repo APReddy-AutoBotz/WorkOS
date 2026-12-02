@@ -5,6 +5,8 @@ import {leaveApprovalInboxRows} from '../approvals/leave-approval-service.mjs';
 import {budgetApprovalInboxRows} from '../commercial-drafting/budget-approval-inbox.mjs';
 import {commercialApprovalInboxRows} from '../commercial-rates/approval-inbox.mjs';
 import {invoiceBatchInboxRows} from '../invoice-approval/inbox.mjs';
+import {invoiceActionInboxRows} from '../invoice-action/inbox.mjs';
+import {INVOICE_ACTION_REQUIRED} from '../../../shared/invoice-action-required.mjs';
 import {milestoneBillingInboxRows} from '../milestone-billing/inbox.mjs';
 import {tmBillingInboxRows} from '../tm-billing/inbox.mjs';
 import {effectiveReleases} from '../module-releases.mjs';
@@ -23,6 +25,7 @@ const inboxReaders = {
   Leave:leaveApprovalInboxRows,
   CommercialCandidate:(c, req, _options, filter) => commercialApprovalInboxRows(c, req, filter),
   InvoiceBatch:(c, req, _options, filter) => invoiceBatchInboxRows(c, req, filter),
+  InvoiceAction:(c, req, _options, filter) => invoiceActionInboxRows(c, req, filter),
   Milestone:(c, req, _options, filter) => milestoneBillingInboxRows(c, req, filter),
   TmBilling:(c, req, _options, filter) => tmBillingInboxRows(c, req, filter),
   WorkPeriod:periodNoticeInboxRows,
@@ -206,6 +209,11 @@ export function protectedApprovalChannelAuthorizer(providers, options, ledger = 
   return async (client, intent) => {
     if (intent.event_key === commercialPromptKey && !await commercialPromptActionStillRequired(client, intent)) {
       return {code:'RECIPIENT_NOT_AUTHORIZED'};
+    }
+    if (intent.event_key === INVOICE_ACTION_REQUIRED) {
+      const {rows:[source]} = await client.query('select invoice_action_channel_current($1,$2,$3,$4) as current',
+        [intent.event_id, intent.organization_id, intent.legal_entity_id, intent.account_id]);
+      if (!source.current) return {code:'RECIPIENT_NOT_AUTHORIZED'};
     }
     const routing = await currentRouting(client, intent, providers, ledger);
     if ('code' in routing) return routing;

@@ -194,6 +194,7 @@ const expected = [
   '165_wos07_effective_assignment_notices',
   '166_wos07_commercial_prompt_channels',
   '167_wos07_commercial_risk_channels',
+  '168_wos07_invoice_action_remediation',
 ];
 
 export function expectedMigrationsFrom(first) {

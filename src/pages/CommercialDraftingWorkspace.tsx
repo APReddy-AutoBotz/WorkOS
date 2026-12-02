@@ -321,7 +321,7 @@ export const CommercialDraftingWorkspace = () => {
       <InvoiceBillingConfirmation choices={deliveryChoices}/>
       <BillingReconciliation choices={[...invoiceChoices,...installmentChoices,...retainerChoices,...serviceChoices]}/>
       <MilestoneBillingWorkspace choices={workspace.engagements.filter(x=>x.model==='milestone').map(x=>({id:x.id,label:x.name}))}/>
-      <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
+      <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.origin==='manual' && x.billable).map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceCsvWorkspace choices={deliveryChoices}/>
       <InvoiceNoticeRecovery choices={deliveryChoices}/>
       <ReviewedInvoiceBatch choices={deliveryChoices}/>

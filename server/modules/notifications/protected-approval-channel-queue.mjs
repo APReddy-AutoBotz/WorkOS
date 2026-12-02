@@ -1,5 +1,6 @@
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
 import {assignmentEffectiveNoticeKey} from '../../../shared/assignment-effective-notice.mjs';
+import {INVOICE_ACTION_REQUIRED} from '../../../shared/invoice-action-required.mjs';
 
 export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
 export const approvalStageActionKey = 'approval.action_required';
@@ -48,6 +49,13 @@ export const commercialRiskChannelLedger = Object.freeze({
   eventKeys:Object.freeze([commercialRiskKey]),
 });
 
+export const invoiceActionChannelLedger = Object.freeze({
+  policies:'invoice_action_channel_policies',
+  deliveries:'invoice_action_channel_deliveries',
+  attempts:'invoice_action_channel_attempts',
+  eventKeys:Object.freeze([INVOICE_ACTION_REQUIRED]),
+});
+
 export function enqueueApprovalNoticeChannels(client, req, notice) {
   if (notice.eventKey === protectedApprovalCorrectionKey)
     return enqueue(client, req, notice, notice.eventKey, protectedApprovalChannelLedger);
@@ -84,6 +92,21 @@ export async function enqueueCommercialRiskChannels(client, sourceKind, event) {
     operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
     policyAsOf:row.policy_as_of,
   }, commercialRiskKey, commercialRiskChannelLedger);
+}
+
+export async function enqueueInvoiceActionChannels(client, req, eventId) {
+  const {organizationId, legalEntityId} = req.organizationScope;
+  const {rows} = await client.query(`select recipient_id,user_id,operation_id,template_id,locale,reasons,
+      accepted_at::text as policy_as_of from invoice_action_channel_sources
+    where (organization_id,legal_entity_id,event_id)=($1,$2,$3) order by recipient_id`,
+  [organizationId, legalEntityId, eventId]);
+  for (const row of rows) {
+    await enqueue(client, req, {
+      sourceKind:'InvoiceAction', eventId, recipientId:row.recipient_id, accountId:row.user_id,
+      operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
+      policyAsOf:row.policy_as_of,
+    }, INVOICE_ACTION_REQUIRED, invoiceActionChannelLedger);
+  }
 }
 
 export function enqueueWorkPeriodChannels(client, req, notice) {

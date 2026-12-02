@@ -5,12 +5,13 @@ import { capacityCanonical, capacityHash } from '../planning/worker-capacity-ser
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { enqueueInvoiceActionChannels } from '../notifications/protected-approval-channel-queue.mjs';
 import {
   INVOICE_ACTION_REQUIRED,
+  INVOICE_ACTION_TRIGGERS,
   validInvoiceActionTemplate,
   renderInvoiceActionNotice,
   invoiceActionRecipients,
-  invoiceActionNeeded,
 } from '../../../shared/invoice-action-required.mjs';
 
 const uuid = z.string().uuid(),
@@ -50,7 +51,7 @@ export const createInvoiceActionRouter = (o) => {
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
       if (e.statusCode) res.status(e.statusCode).json({ code: e.code, error: e.message });
-      else if (['IAN01', 'IAN02', 'IAN03', '23505', '23514', '40001', '40P01'].includes(e.code))
+      else if (['IAN01', 'IAN02', 'IAN03', 'IAN04', '23505', '23514', '40001', '40P01'].includes(e.code))
         res
           .status(e.code === 'IAN01' ? 403 : 409)
           .json({
@@ -115,26 +116,36 @@ export const createInvoiceActionRouter = (o) => {
       engagementId,
     ]);
     if (!result.rows[0].supported)
-      throw fail(404, 'INVOICE_ACTION_SOURCE', 'Scoped T&M engagement unavailable.');
+      throw fail(404, 'INVOICE_ACTION_SOURCE', 'Scoped invoice engagement unavailable.');
   };
   const batch = async (c, r, batchId, lock = false) => {
     const b = (
       await c.query(
-        `select b.*,invoice_batch_governed_state(b.id) state,invoice_draft_owner_current(b) owner_current,invoice_batch_lineage_hash(b.id) lineage_hash,(select count(*)::int from invoice_draft_lines l where l.batch_id=b.id) line_count from invoice_draft_batches b where coalesce(to_jsonb(b)->>'source_type','TM_SNAPSHOT')='TM_SNAPSHOT' and invoice_action_engagement_supported(b.organization_id,b.legal_entity_id,b.engagement_id) and b.id=$1 and b.organization_id=$2 and b.legal_entity_id=$3${lock ? ' for update of b' : ''}`,
-        [batchId, ...scope(r)],
+        `select b.* from invoice_draft_batches b
+        where b.id=$1 and b.organization_id=$2 and b.legal_entity_id=$3
+          and invoice_action_batch_visible(b,$4,$5)${lock ? ' for update of b' : ''}`,
+        [batchId, ...scope(r), r.user.sub, r.user.activeRole],
       )
     ).rows[0];
     if (!b) throw fail(404, 'INVOICE_ACTION_SOURCE', 'Scoped invoice source unavailable.');
-    const rows = (
-      await c.query(
+    if (b.source_type === 'TM_SNAPSHOT') {
+      const { rows } = await c.query(
         'select h.employee_id from invoice_draft_lines l join commercial_tm_valuations v on v.id=l.snapshot_id join work_submission_evidence e on e.id=v.submission_id join timesheets h on h.id=e.timesheet_id where l.batch_id=$1 order by l.sequence',
         [batchId],
-      )
-    ).rows;
-    if (rows.length !== b.line_count) throw fail(404, 'INVOICE_ACTION_SOURCE', 'Incomplete invoice lineage.');
-    for (const x of rows) await scopedCapacityWorker(c, r, x.employee_id, o.buildEmployeeScopeWhere, lock);
+      );
+      for (const x of rows) await scopedCapacityWorker(c, r, x.employee_id, o.buildEmployeeScopeWhere, lock);
+    }
     return b;
   };
+  const prepareAssessment = async (c, batchId) => (
+    await c.query(
+      `select invoice_batch_governed_state(b.id) state,invoice_action_owner_current(b) owner_current,
+        invoice_batch_lineage_hash(b.id) lineage_hash,invoice_action_template_current(b) template_id,
+        (select count(*)::int from invoice_draft_lines l where l.batch_id=b.id) line_count,a.trigger_kind
+      from invoice_draft_batches b left join lateral invoice_action_assessment(b) a on true where b.id=$1`,
+      [batchId],
+    )
+  ).rows[0];
   const templateView = (x) => ({
     id: x.id,
     engagementId: x.engagement_id,
@@ -286,27 +297,41 @@ export const createInvoiceActionRouter = (o) => {
     }),
   );
   router.get(
+    '/sources',
+    handle(false, async (c, r) => {
+      const q = parse(z.object({ engagementId: id, after: uuid.optional() }).strict(), r.query);
+      await authorize(c, r, 'prepare');
+      await assertEngagement(c, r, q.engagementId);
+      const { rows } = await c.query(
+        `select b.id from invoice_draft_batches b
+        where (b.organization_id,b.legal_entity_id,b.engagement_id)=($1,$2,$3)
+          and ($4::uuid is null or b.id>$4) and invoice_batch_governed_state(b.id)='Draft'
+          and invoice_action_batch_visible(b,$5,$6)
+        order by b.id limit 21`,
+        [...scope(r), q.engagementId, q.after ?? null, r.user.sub, r.user.activeRole],
+      );
+      const batchIds = rows.slice(0, 20).map((row) => row.id);
+      return { ...(await envelope(c, r)), batchIds, nextAfter: rows.length > 20 ? batchIds.at(-1) : null };
+    }),
+  );
+  router.get(
     '/sources/:id',
     handle(false, async (c, r) => {
       parse(z.object({}).strict(), r.query);
       await authorize(c, r, 'prepare');
       const b = await batch(c, r, parse(uuid, r.params.id));
-      const p = (
-        await c.query(
-          "select id,sequence from invoice_action_templates where organization_id=$1 and legal_entity_id=$2 and engagement_id=$3 and effective_from<=(clock_timestamp() at time zone 'UTC')::date order by effective_from desc,sequence desc limit 1",
-          [...scope(r), b.engagement_id],
-        )
-      ).rows[0];
+      const current = await prepareAssessment(c, b.id);
       return {
         ...(await envelope(c, r)),
         source: {
           batchId: b.id,
           engagementId: b.engagement_id,
-          state: b.state,
-          ownerCurrent: b.owner_current,
-          lineCount: b.line_count,
-          lineageHash: b.lineage_hash,
-          templateId: p?.id ?? null,
+          state: current.state,
+          ownerCurrent: current.owner_current,
+          lineCount: current.line_count,
+          lineageHash: current.lineage_hash,
+          triggerKind: current.trigger_kind,
+          templateId: current.template_id,
           ownerUserId: b.owner_user_id,
           preparerUserId: b.preparer_user_id,
         },
@@ -341,6 +366,7 @@ export const createInvoiceActionRouter = (o) => {
             batchId: uuid,
             templateId: uuid,
             lineageHash: hash,
+            expectedTrigger: z.enum(INVOICE_ACTION_TRIGGERS).optional(),
             reason,
           })
           .strict(),
@@ -368,25 +394,17 @@ export const createInvoiceActionRouter = (o) => {
           throw fail(409, 'INVOICE_ACTION_KEY', 'Original assessment differs.');
         return { ...(await envelope(c, r)), event: eventView(old), replayed: true };
       }
+      const current = await prepareAssessment(c, b.id);
       if (
-        !invoiceActionNeeded({
-          state: b.state,
-          current: b.owner_current,
-          lineCount: b.line_count,
-          pendingStage: b.state === 'Under Review',
-          trigger: 'EMPTY_DRAFT_ASSESSMENT',
-        }) ||
-        b.lineage_hash !== d.lineageHash
+        current.trigger_kind !== (d.expectedTrigger ?? 'EMPTY_DRAFT_ASSESSMENT') ||
+        current.lineage_hash !== d.lineageHash
       )
-        throw fail(409, 'INVOICE_ACTION_SOURCE', 'An exact current empty Draft is required.');
-      const p = (
-        await c.query(
-          "select * from invoice_action_templates where organization_id=$1 and legal_entity_id=$2 and engagement_id=$3 and effective_from<=(clock_timestamp() at time zone 'UTC')::date order by effective_from desc,sequence desc limit 1",
-          [...scope(r), b.engagement_id],
-        )
-      ).rows[0];
-      if (!p || p.id !== d.templateId)
+        throw fail(409, 'INVOICE_ACTION_SOURCE', 'An exact current Draft deficiency is required.');
+      if (current.template_id !== d.templateId)
         throw fail(409, 'INVOICE_ACTION_TEMPLATE', 'A current explicit template is required.');
+      const p = (
+        await c.query('select * from invoice_action_templates where id=$1', [current.template_id])
+      ).rows[0];
       const eventId = randomUUID(),
         rendered = renderInvoiceActionNotice(p.definition, b.id),
         recipients = invoiceActionRecipients(
@@ -396,14 +414,19 @@ export const createInvoiceActionRouter = (o) => {
       await context(c, r, { eventId, batchId: b.id, templateId: p.id });
       const ev = (
         await c.query(
-          "insert into invoice_action_events(id,organization_id,legal_entity_id,batch_id,template_id,event_key,policy_class,trigger_kind,lineage_hash,line_count,locale,title,body,actor_id,active_role,request_id,request_fingerprint,reason,operation_id) values($1,$2,$3,$4,$5,$6,'ACTION_REQUIRED','EMPTY_DRAFT_ASSESSMENT',$7,0,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning *",
+          `insert into invoice_action_events(id,organization_id,legal_entity_id,batch_id,template_id,event_key,
+            policy_class,trigger_kind,lineage_hash,line_count,locale,title,body,actor_id,active_role,request_id,
+            request_fingerprint,reason,operation_id)
+          values($1,$2,$3,$4,$5,$6,'ACTION_REQUIRED',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) returning *`,
           [
             eventId,
             ...scope(r),
             b.id,
             p.id,
             INVOICE_ACTION_REQUIRED,
-            b.lineage_hash,
+            current.trigger_kind,
+            current.lineage_hash,
+            current.line_count,
             p.definition.locale,
             rendered.title,
             rendered.body,
@@ -427,14 +450,15 @@ export const createInvoiceActionRouter = (o) => {
           [randomUUID(), rid],
         );
       }
+      await enqueueInvoiceActionChannels(c, r, eventId);
       await o.audit(c, r, {
         module: 'Invoice Action Notice',
-        action: 'Assess Empty Draft',
+        action: current.trigger_kind === 'EMPTY_DRAFT_ASSESSMENT' ? 'Assess Empty Draft' : 'Assess Draft Remediation',
         entityType: 'InvoiceActionEvent',
         entityId: eventId,
-        newValue: { eventId, batchId: b.id, templateId: p.id, lineageHash: b.lineage_hash },
-        reason: 'Scoped empty Draft assessment.',
-        details: 'Mandatory in-app recipient set; no external delivery.',
+        newValue: { eventId, batchId: b.id, templateId: p.id, lineageHash: current.lineage_hash },
+        reason: 'Scoped Draft remediation assessment.',
+        details: 'Required in-app recipients and any configured external intents retained.',
       });
       return { ...(await envelope(c, r)), event: eventView(ev), replayed: false };
     }),

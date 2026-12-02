@@ -1,4 +1,5 @@
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
+import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -1045,8 +1046,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             batchId: draft2.batch.id,
             expectedLineCount: source2.lineCount,
             expectedLineageHash: source2.lineageHash,
-          },
-          review2 = ok(
+          };
+        const assertRemediationExcluded = await verifyInvoiceRemediation({
+          pool, request, identity: ids.requester, batchId: draft2.batch.id,
+          engagementId: roots.engagement.id, today: fx.today,
+        });
+        const review2 = ok(
             await request(approvalRoute + '/requests', {
               method: 'POST',
               identity: ids.requester,
@@ -1064,6 +1069,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             decision: 'Rejected',
             reason: 'Synthetic reviewed rejection',
           };
+        await assertRemediationExcluded('Under Review');
         await pool.query("update users set status='Inactive' where id=$1", [ids.reader.id]);
         assert.equal(
           (
@@ -1147,6 +1153,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         assert.equal(rejected.approval.state.status, 'Rejected');
         assert.equal(ok(await request(route + '/batches/' + draft2.batch.id)).batch.state, 'Draft');
+        await assertRemediationExcluded('Draft');
+        console.log('Nonempty invoice remediation pins evidence, reconciliation, reservations and CSV preparation, and excludes pending and rejected approval.');
         const reasons = (
           await pool.query(
             "select r.user_id,r.reasons from invoice_batch_approval_recipients r join invoice_batch_approval_notices n on n.id=r.event_id where n.instance_id=$1 and n.event_key='approval.rejected_or_correction_required' order by r.user_id",

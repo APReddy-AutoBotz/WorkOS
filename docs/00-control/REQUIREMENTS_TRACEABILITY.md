@@ -400,6 +400,8 @@ WOS-INT-002/003/004/005, WOS-CORE-005 and WOS-NFR-REL-004. Migration 159 adds op
 
 WOS-INT-002/004/005 and WOS-NFR-OBS-003. Migration 160 includes observed Graph failures from the protected delivery ledger in the existing degradation alert policy. The [provider and operations journey](../../tests/protected-approval-channel-postgres-smoke.mjs) verifies the protected Email retry and Teams timeout, window and legal-entity scope, evidence retained before the migration, idempotent incidents, the operations inbox, and accepted operational alert delivery.
 
+WOS-INT-002/003/005, WOS-INV-005/006/008 and WOS-NFR-OBS-003. Migration 168 lets a scoped preparer inspect an invoice Draft before submission and binds the assessment to the current blocker, source lineage and named owner and preparer. The [invoice approval journey](../../tests/invoice-batch-approval-postgres-smoke.mjs) verifies the four nonempty deficiency types, pending and rejected approval exclusion, and replay. The [fixed-fee journey](../../tests/support/fixed-fee-approval-journey.mjs) verifies the source access boundary and reservation validation on a populated fixed-fee batch. The [invoice action journey](../../tests/invoice-action-postgres-smoke.mjs) verifies mandatory in-app reasons, transactional rollback, mock Email and Teams acceptance and cancellation before dispatch. The [browser journey](../../tests/invoice-action-journey-browser-smoke.mjs) verifies configuration, uncertain responses, scope switching and recipient-owned acknowledgement.
+
 ### PR-014 evidence minimum
 
 - Production startup/readiness rejects missing, invalid or unavailable required OIDC configuration.
