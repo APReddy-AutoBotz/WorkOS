@@ -16,6 +16,7 @@ await withCommercialDatabase(async ({ pool }) => withPreAssignmentApprovalMigrat
  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('065_wos05_assignment_material_approvals'));
     await includeReleaseGrant(pool, before.role_permissions);
     assert.deepEqual(await snapshot(pool, keep), before);
+    assert.deepEqual(await table(pool, 'assignment_notice_sources'), []);
     for (const t of tables)
         assert.deepEqual(await table(pool, t), []);
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
@@ -114,6 +115,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(latest.actor_id, identities.second.id);
         assert.equal(latest.reason, 'Synthetic material proposal');
         assert.equal(latest.snapshot.quantityExact, '25');
+        const finalRequest = terminal.find(r => r.status === 201);
+        const provenance = (await pool.query('select operation_id, correlation_id, approval_transition_id from assignment_notice_sources where version_id=$1', [latest.id])).rows[0];
+        assert.deepEqual(provenance, {
+            operation_id: decision.body.receipt.operationId,
+            correlation_id: finalRequest.response.headers.get('x-correlation-id'),
+            approval_transition_id: decision.body.receipt.id,
+        });
         let current = await source(), candidate = await proposeAssignment(request, fx, current, { definition: { ...nonmaterial, quantityExact: '26' } });
         assert.equal(candidate.status, 201);
         let reject = candidate.body.instance;
