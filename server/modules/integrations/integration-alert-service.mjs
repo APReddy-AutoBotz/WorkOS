@@ -78,7 +78,8 @@ async function failureSample(client, policy, source) {
         to_regclass('public.commercial_risk_graph_failures') as commercial_risk,
         to_regclass('public.invoice_action_graph_failures') as invoice_action,
         to_regclass('public.approval_completion_graph_failures') as completion,
-        to_regclass('public.invoice_success_graph_failures') as invoice_success
+        to_regclass('public.invoice_success_graph_failures') as invoice_success,
+        to_regclass('public.informational_digest_graph_failures') as digest
     `);
     if (schema.available) {
       parameters.push(graphChannels[policy.provider]);
@@ -104,6 +105,9 @@ async function failureSample(client, policy, source) {
         where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
           and p.observed_at > since and p.observed_at <= sampled)`;
       if (schema.invoice_success) protectedFailures += ` + (select count(*) from invoice_success_graph_failures p
+        where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
+          and p.observed_at > since and p.observed_at <= sampled)`;
+      if (schema.digest) protectedFailures += ` + (select count(*) from informational_digest_graph_failures p
         where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
           and p.observed_at > since and p.observed_at <= sampled)`;
     }

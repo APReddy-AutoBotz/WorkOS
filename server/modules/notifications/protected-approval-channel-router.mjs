@@ -147,15 +147,25 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
   router.get(path + '/attempts', ...manage, guarded(async (req, res) => {
     const parameters = eventParameters(req, scope(req));
     const workerScope = buildEmployeeScopeWhere(req, parameters, 'e');
-    const {rows:attempts} = await pool.query(`
-      select d.id as "deliveryId", a.id as "attemptId", d.channel, a.provider, d.status, a.attempt,
+    const digestEvidence = ledger.digestSource && (await pool.query(
+      "select to_regclass('public.informational_digest_attempt_evidence') as ready")).rows[0].ready;
+    const {rows:attempts} = await pool.query(`select * from (
+      select d.id as "deliveryId", a.id as "attemptId", null::uuid as "digestId", d.channel, a.provider, d.status, a.attempt,
         a.outcome, a.code, a.status_code as "statusCode", a.started_at as "attemptedAt", d.next_attempt_at as "nextAttemptAt"
       from ${ledger.deliveries} d
       join employees e on e.id = d.employee_id
       join ${ledger.attempts} a on a.delivery_id = d.id
       ${eventJoin}
       where (d.organization_id, d.legal_entity_id) = ($1, $2) and ${workerScope} ${eventClause(3, 'p.')}
-      order by a.started_at desc, a.id limit 100
+      ${digestEvidence ? `
+        union all
+        select d.delivery_id,d.attempt_id,d.bundle_id,d.channel,d.provider,d.status,d.attempt,
+          d.outcome,d.code,d.status_code,d.started_at,d.next_attempt_at
+        from informational_digest_attempt_evidence d join employees e on e.id=d.employee_id
+        where (d.organization_id,d.legal_entity_id)=($1,$2) and ${workerScope} ${eventClause(3,'d.')}
+          and d.ledger='${ledger.digestSource}'
+      ` : ''}
+      ) evidence order by "attemptedAt" desc, "attemptId", "deliveryId" limit 100
     `, parameters);
     res.set('Cache-Control','no-store').json({attempts});
   }));

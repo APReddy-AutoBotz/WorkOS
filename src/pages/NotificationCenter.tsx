@@ -11,7 +11,7 @@ import { authService } from '../services/authService';
 import { canManageNotifications } from '../services/accessControl';
 import { hasPermission } from '../services/permissions';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
-import type { Allocation, Employee, NotificationDeliveryAttempt, NotificationEvent, NotificationPreference, NotificationTemplate, Project } from '../types';
+import type { Allocation, Employee, NotificationDeliveryAttempt, NotificationEvent, NotificationFrequency, NotificationPreference, NotificationTemplate, Project } from '../types';
 
 const severityVariant = (severity: string) => {
   if (severity === 'Critical') return 'danger';
@@ -179,8 +179,9 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
       {deliveries.length > 0 && (
         <ul className="divide-y divide-slate-100 text-sm">
           {deliveries.map(attempt => (
-            <li key={attempt.attemptId} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+            <li key={`${attempt.attemptId}/${attempt.deliveryId}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
               <span>{attempt.channel} · {attempt.provider}</span>
+              {attempt.digestId && <span>Daily digest</span>}
               <span>Attempt {attempt.attempt} · {attempt.outcome ?? 'Sending'}</span>
               {attempt.code && <span>{protectedDeliveryReasons[attempt.code] ?? 'Delivery unavailable'}</span>}
               {attempt.statusCode && <span>HTTP {attempt.statusCode}</span>}
@@ -223,6 +224,7 @@ export const NotificationCenter = () => {
   const [notice, setNotice] = useState('');
   const [testEmployeeId, setTestEmployeeId] = useState('');
   const [preferenceEmployeeId, setPreferenceEmployeeId] = useState('');
+  const [savingPreference, setSavingPreference] = useState(false);
   const [testChannels, setTestChannels] = useState<Array<'InApp' | 'Email' | 'Teams'>>(['InApp']);
 
   const refresh = async () => {
@@ -325,11 +327,18 @@ export const NotificationCenter = () => {
       : [...current, channel]);
   };
 
-  const togglePreference = async (preference: NotificationPreference, channel: 'inApp' | 'email' | 'teams') => {
-    const next = { ...preference, [channel]: !preference[channel] };
-    await notificationService.savePreference(next);
-    setNotice(`${preference.eventType} ${channel === 'inApp' ? 'in-app' : channel} preference updated.`);
-    await refresh();
+  const savePreference = async (preference: NotificationPreference, label: string,
+    frequency?: Pick<NotificationPreference, 'emailFrequency' | 'teamsFrequency'>) => {
+    setSavingPreference(true);
+    try {
+      await notificationService.savePreference(preference, frequency);
+      setNotice(`${preference.eventType} ${label} preference updated.`);
+      await refresh();
+    } catch {
+      setNotice('Unable to update delivery preferences.');
+    } finally {
+      setSavingPreference(false);
+    }
   };
 
   const sendTestDelivery = async () => {
@@ -382,7 +391,8 @@ export const NotificationCenter = () => {
               <Card title="Notification Preferences">
                 <div className="space-y-3">
                   {canManageNotificationOperations && preferenceEmployees.length > 0 && (
-                    <select className="input-field" value={preferenceEmployeeId} onChange={event => setPreferenceEmployeeId(event.target.value)}>
+                    <select className="input-field" aria-label="Preference employee" value={preferenceEmployeeId}
+                      onChange={event => setPreferenceEmployeeId(event.target.value)}>
                       {preferenceEmployees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
                     </select>
                   )}
@@ -402,8 +412,9 @@ export const NotificationCenter = () => {
                             <button
                               key={key}
                               type="button"
-                              disabled={required}
-                              onClick={() => togglePreference(preference, key)}
+                              disabled={required || savingPreference}
+                              aria-pressed={preference[key] || required}
+                              onClick={() => savePreference({ ...preference, [key]: !preference[key] }, key === 'inApp' ? 'in-app' : key)}
                               className={`rounded-lg border px-3 py-2 text-[10px] font-black uppercase tracking-widest transition ${
                                 preference[key] || required
                                   ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-white text-slate-500'
@@ -414,6 +425,24 @@ export const NotificationCenter = () => {
                           );
                         })}
                       </div>
+                      {optionalRetainedChannelEvents.has(preference.eventType) && preference.employeeId === user?.id
+                        && (preference.email || preference.teams) && (
+                        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                          {(['email', 'teams'] as const).filter(channel => preference[channel]).map(channel => (
+                            <label key={channel} className="text-xs font-semibold text-body">
+                              {channel === 'email' ? 'Email' : 'Teams'} delivery frequency
+                              <select className="input-field mt-1 w-full" disabled={savingPreference}
+                                value={preference[`${channel}Frequency`] ?? 'Immediate'}
+                                onChange={event => savePreference(preference, `${channel} delivery frequency`, {
+                                  [`${channel}Frequency`]: event.target.value as NotificationFrequency,
+                                })}>
+                                <option value="Immediate">Immediately</option>
+                                <option value="Daily">Daily digest (UTC)</option>
+                              </select>
+                            </label>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                   {preferenceRows.length === 0 && <p className="py-8 text-center text-sm font-bold text-slate-400">No preference events are configured.</p>}

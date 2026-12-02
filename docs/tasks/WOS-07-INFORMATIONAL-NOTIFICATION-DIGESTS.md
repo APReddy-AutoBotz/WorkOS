@@ -22,3 +22,7 @@ The delivery schedule for this package is a daily UTC digest. The recipient expl
 - A revoked role or data scope, preference withdrawal, disabled policy or changed destination suppresses the affected item. The payload and operational diagnostics omit private source fields.
 - Concurrent workers, a scheduler restart, a confirmed refusal and unknown provider acceptance preserve one delivery identity and exact sanitized attempt evidence.
 - Chromium covers independent In-app, Email and Teams settings. Production checks exercise fail-closed startup and the new worker with mock providers. Hosted acceptance publishes the tested image for the exact draft tree.
+
+## Execution
+
+Run `node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest` for the populated 170 upgrade, real source transitions, due-window bundling, concurrent assembly, mock provider transport and retry/suppression receipts. Run `npm run test:notification-diagnostics-browser` for authorized preference changes, per-channel persistence and the existing diagnostics boundary. Run `npm run test:migrations` and the retained immediate delivery journeys for migration and compatibility evidence.

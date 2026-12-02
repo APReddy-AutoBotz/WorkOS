@@ -4,6 +4,7 @@ import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
 import {deliverToLinkedTeamsUser} from '../server/modules/notifications/linked-teams-delivery.mjs';
 import {withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialIdentities,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {linkInvoiceSuccessRecipient} from './support/invoice-success-channel-test.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 async function checkTeamsRecipient(pool, employeeId) {
   const client = await pool.connect();
@@ -106,6 +107,8 @@ async function checkSettingsHistory(pool, request, identities) {
 
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);const identities=await seedCommercialIdentities(pool);
+ const preferenceOwner = await linkInvoiceSuccessRecipient(pool,identities.manager);
+ Object.assign(identities.manager,{employeeId:preferenceOwner,employeeRecordId:preferenceOwner});
  await checkTeamsRecipient(pool,f.ownerId);
  const permissions=['notifications.view','notifications.manage','settings.manage','employees.view','allocations.view','projects.view',
    'integrations.teams','integrations.teams_actions','integrations.identity'];
@@ -132,7 +135,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   try {
    browser=await chromium.launch({headless:true});const context=await browser.newContext();
    await context.addInitScript(({identity,token,permissions,scope})=>{
-    sessionStorage.setItem('workos_session',JSON.stringify({id:identity.id,name:'Synthetic diagnostics operator',role:'Admin',permissionRole:'Admin',permissions}));
+    sessionStorage.setItem('workos_session',JSON.stringify({id:identity.employeeRecordId,name:'Synthetic diagnostics operator',role:'Admin',permissionRole:'Admin',permissions}));
     sessionStorage.setItem('workos_api_token',token);
     if(!sessionStorage.getItem('workos_organization_scope'))sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
    },{identity:identities.manager,token:tokenFor(identities.manager),permissions,scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}});
@@ -305,7 +308,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.deepEqual([templateAudit.old_value.active,templateAudit.new_value.active],[true,false]);
 
    const preferenceCard = page.locator('.dashboard-card').filter({has:page.getByRole('heading',{name:'Notification Preferences'})});
-   await preferenceCard.getByRole('combobox').selectOption(f.ownerId);
+   await preferenceCard.getByLabel('Preference employee').selectOption(f.ownerId);
    const preferenceTile = preferenceCard.getByText('ApprovalRequested',{exact:true}).locator('..');
    const [preferenceWrite] = await Promise.all([
      page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
@@ -334,6 +337,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(invoiceSuccessWrite.status(),200);
    const savedInvoiceSuccessPreference = await invoiceSuccessWrite.json();
    assert.deepEqual([savedInvoiceSuccessPreference.event_type,savedInvoiceSuccessPreference.in_app],[invoiceSuccess,false]);
+   assert.equal(await invoiceSuccessPreference.getByLabel('Email delivery frequency').count(),0);
    const dueKey = 'work_period.submission_due';
    const duePreference = preferenceCard.getByText(dueKey,{exact:true}).locator('..');
    assert.equal(await duePreference.getByRole('button',{name:'In-app required',exact:true}).isDisabled(),true);
@@ -349,6 +353,32 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    }});
    assert.equal(refusal.status,200,JSON.stringify(refusal.body));
    assert.equal(refusal.body.in_app,true);
+
+   await preferenceCard.getByLabel('Preference employee').selectOption(preferenceOwner);
+   const saveDeliveryPreference = async action => {
+     const [response] = await Promise.all([
+       page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
+       action(),
+     ]);
+     assert.equal(response.status(),200);
+     return response.json();
+   };
+   for (const channel of ['Email','Teams','In-app']) {
+     await saveDeliveryPreference(()=>invoiceSuccessPreference.getByRole('button',{name:channel,exact:true}).click());
+   }
+   const emailSchedule = invoiceSuccessPreference.getByLabel('Email delivery frequency');
+   const teamsSchedule = invoiceSuccessPreference.getByLabel('Teams delivery frequency');
+   const daily = await saveDeliveryPreference(()=>emailSchedule.selectOption('Daily'));
+   assert.deepEqual([daily.employee_id,daily.in_app,daily.email_frequency,daily.teams_frequency],
+     [preferenceOwner,false,'Daily','Immediate']);
+   await saveDeliveryPreference(()=>teamsSchedule.selectOption('Daily'));
+   await saveDeliveryPreference(()=>emailSchedule.selectOption('Immediate'));
+   await page.reload({waitUntil:'domcontentloaded'});
+   assert.equal(await emailSchedule.inputValue(),'Immediate');
+   assert.equal(await teamsSchedule.inputValue(),'Daily');
+   assert.equal(await invoiceSuccessPreference.getByRole('button',{name:'In-app',exact:true}).getAttribute('aria-pressed'),'false');
+   assert.equal(await duePreference.getByLabel('Email delivery frequency').count(),0);
+
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId});
    const [switchedDiagnostics] = await Promise.all([
      diagnosticsResponse(f.otherLegalEntityId),

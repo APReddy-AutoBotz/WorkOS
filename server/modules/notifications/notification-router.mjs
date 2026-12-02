@@ -3,12 +3,14 @@ import {Router} from 'express';
 import {z} from 'zod';
 import {safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
 import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
-import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptKey, commercialRiskKey, invoiceActionChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
+import {approvalCompletionKey, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptKey, commercialRiskKey, invoiceActionChannelLedger, invoiceExportSuccessKey, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
 
 const requiredInAppEvents = new Set([protectedApprovalCorrectionKey, ...PERIOD_NOTICE_KEYS,
   ...approvalStageChannelLedger.eventKeys, ...assignmentNoticeChannelLedger.eventKeys,
   ...invoiceActionChannelLedger.eventKeys, commercialPromptKey, commercialRiskKey]);
+const digestEvents = new Set([approvalCompletionKey, invoiceExportSuccessKey]);
+const deliveryFrequency = z.enum(['Immediate', 'Daily']);
 
 export const createNotificationRouter = ({
   pool,
@@ -148,6 +150,8 @@ export const createNotificationRouter = ({
       in_app: z.boolean().default(true),
       email: z.boolean().default(false),
       teams: z.boolean().default(false),
+      email_frequency: deliveryFrequency.optional(),
+      teams_frequency: deliveryFrequency.optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -157,6 +161,11 @@ export const createNotificationRouter = ({
     if (req.user.activeRole === 'Employee' && parsed.data.employee_id !== req.user.employeeRecordId && parsed.data.employee_id !== req.user.employeeId) {
       res.status(403).json({ error: 'Employees can update only their own notification preferences' });
       return;
+    }
+    const {email_frequency:emailFrequency, teams_frequency:teamsFrequency} = parsed.data;
+    const changesFrequency = emailFrequency !== undefined || teamsFrequency !== undefined;
+    if (changesFrequency && !digestEvents.has(parsed.data.event_type)) {
+      return res.status(400).json({error:'Delivery frequency applies only to informational notices.'});
     }
     const client = await pool.connect();
     try {
@@ -175,6 +184,17 @@ export const createNotificationRouter = ({
         res.status(403).json({ error: 'Notification preference is outside active-role data scope' });
         return;
       }
+      if (changesFrequency && targetEmployee.id !== req.user.employeeRecordId) {
+        await client.query('rollback');
+        return res.status(403).json({error:'Only the recipient can change their digest preferences.'});
+      }
+      if (changesFrequency) {
+        const {rows:[schema]} = await client.query("select to_regclass('public.informational_preference_versions') as ready");
+        if (!schema.ready) {
+          await client.query('rollback');
+          return res.status(503).json({error:'Digest preferences are unavailable.'});
+        }
+      }
       const key = [targetEmployee.id, parsed.data.event_type];
       await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['notification-preference', ...key])]);
       const previous = (await client.query(`
@@ -191,17 +211,22 @@ export const createNotificationRouter = ({
         returning *
       `, [parsed.data.id || null, targetEmployee.id, parsed.data.event_type,
         requiredInAppEvents.has(parsed.data.event_type) || parsed.data.in_app, parsed.data.email, parsed.data.teams]);
+      const preference = changesFrequency
+        ? (await client.query(`update notification_preferences
+            set email_frequency=coalesce($2,email_frequency), teams_frequency=coalesce($3,teams_frequency)
+            where id=$1 returning *`, [result.rows[0].id, emailFrequency, teamsFrequency])).rows[0]
+        : result.rows[0];
       await audit(client, req, {
         module: 'Notifications',
         action: previous ? 'Update Notification Preference' : 'Create Notification Preference',
         entityType: 'NotificationPreference',
-        entityId: result.rows[0].id,
+        entityId: preference.id,
         oldValue: previous,
-        newValue: result.rows[0],
-        details: `${previous ? 'Updated' : 'Created'} notification preference ${result.rows[0].event_type}`,
+        newValue: preference,
+        details: `${previous ? 'Updated' : 'Created'} notification preference ${preference.event_type}`,
       });
       await client.query('commit');
-      res.json(result.rows[0]);
+      res.json(preference);
     } catch (error) {
       await client.query('rollback');
       logError(error);

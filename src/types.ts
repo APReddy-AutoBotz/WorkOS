@@ -401,6 +401,8 @@ export interface NotificationTemplate {
   updatedAt?: string;
 }
 
+export type NotificationFrequency = 'Immediate' | 'Daily';
+
 export interface NotificationPreference {
   id: string;
   employeeId: string;
@@ -409,6 +411,8 @@ export interface NotificationPreference {
   inApp: boolean;
   email: boolean;
   teams: boolean;
+  emailFrequency?: NotificationFrequency;
+  teamsFrequency?: NotificationFrequency;
   updatedAt?: string;
 }
 

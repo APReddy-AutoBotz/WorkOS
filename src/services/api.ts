@@ -1342,6 +1342,7 @@ export type ProtectedApprovalChannelSettings = {
 export type ProtectedApprovalChannelAttempt = {
   attemptId: string;
   deliveryId: string;
+  digestId?: string | null;
   channel: ApprovalDeliveryChannel;
   provider: string;
   status: string;
@@ -1426,7 +1427,8 @@ export const notificationService = {
     }
     return DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
   },
-  savePreference: async (preference: NotificationPreference): Promise<void> => {
+  savePreference: async (preference: NotificationPreference,
+    frequency?: Pick<NotificationPreference, 'emailFrequency' | 'teamsFrequency'>): Promise<void> => {
     if (await checkBackend()) {
       await api.post('/api/notification-preferences', {
         id: preference.id,
@@ -1435,12 +1437,15 @@ export const notificationService = {
         in_app: preference.inApp,
         email: preference.email,
         teams: preference.teams,
+        email_frequency: frequency?.emailFrequency,
+        teams_frequency: frequency?.teamsFrequency,
       });
       return;
     }
     const list = DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
     const idx = list.findIndex(item => item.id === preference.id);
-    if (idx >= 0) list[idx] = preference; else list.push({ ...preference, id: preference.id || crypto.randomUUID() });
+    const next = { ...preference, ...frequency, id: preference.id || crypto.randomUUID() };
+    if (idx >= 0) list[idx] = next; else list.push(next);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_PREFERENCES, list);
   },
   getDeliveryAttempts: async (): Promise<NotificationDeliveryAttempt[]> => {

@@ -336,6 +336,9 @@ jobs:
       - name: Verify opt-in approval completion delivery
         run: node tests/approval-completion-channel-postgres-smoke.mjs
 
+      - name: Verify opt-in informational digests
+        run: node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest
+
       - name: Verify provider degradation alerts and operational delivery
         run: npm run test:integration-alert-journey
 
