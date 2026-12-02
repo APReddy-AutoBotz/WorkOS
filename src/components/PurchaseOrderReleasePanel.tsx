@@ -72,7 +72,7 @@ export function PurchaseOrderReleasePanel({order,context,engagements}:{order:Pur
         {history.nextAfter && <button type="button" onClick={()=>void readHistory(history.nextAfter)}>Load more risk evidence</button>}
       </div>}</>}
     {release === null && <p>Awaiting release</p>}
-    {release === null && <PurchaseOrderReviewPanel key={`${context.identityKey}:${order.id}`} order={order} context={context}
+    {release !== undefined && <PurchaseOrderReviewPanel key={`${context.identityKey}:${order.id}`} order={order} context={context} released={release!==null}
       onPolicy={setReviewRequired} onRelease={()=>void inspect(false)}/>}
     {release === null && !reviewRequired && context.canManage && context.canReleasePurchaseOrder && <>
       <label>Approval reference <input value={reference} maxLength={200} onChange={e=>setReference(e.target.value)}/></label>

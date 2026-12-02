@@ -7,8 +7,8 @@ import {commercialDraftingService as service,isCommercialDraftingContextCurrent,
 type Person={userId:string;role:string};
 const emptyPerson=():Person=>({userId:'',role:''});
 
-export function PurchaseOrderReviewPanel({order,context,onPolicy,onRelease}: {
-  key?:string;order:PurchaseOrder;context:CommercialDraftingContext;onPolicy:(required:boolean)=>void;onRelease:()=>void;
+export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRelease}: {
+  key?:string;order:PurchaseOrder;context:CommercialDraftingContext;released:boolean;onPolicy:(required:boolean)=>void;onRelease:()=>void;
 }) {
   const [workspace,setWorkspace]=useState<PurchaseOrderReviewWorkspace|null>(null);
   const [enabled,setEnabled]=useState(true),[owner,setOwner]=useState(emptyPerson),[stages,setStages]=useState([emptyPerson()]);
@@ -71,13 +71,13 @@ export function PurchaseOrderReviewPanel({order,context,onPolicy,onRelease}: {
     });
   }
 
-  const canRelease=context.canManage&&context.canReleasePurchaseOrder;
+  const canRelease=!released&&context.canManage&&context.canReleasePurchaseOrder;
   return <fieldset disabled={busy}>
     <legend>Purchase order release review</legend>
     <button type="button" onClick={()=>void run(refresh)}>Load release reviews</button>
     {message&&<p role="alert">{message}</p>}
-    {workspace&&<p>{workspace.currentPolicyId?'Staged release review is required.':'External release evidence can be recorded.'}</p>}
-    {workspace&&canConfigure&&<form onSubmit={savePolicy} aria-label="Purchase order review policy">
+    {workspace&&!released&&<p>{workspace.currentPolicyId?'Staged release review is required.':'External release evidence can be recorded.'}</p>}
+    {workspace&&!released&&canConfigure&&<form onSubmit={savePolicy} aria-label="Purchase order review policy">
       <label><input type="checkbox" checked={enabled} onChange={event=>setEnabled(event.target.checked)}/>Require staged release review</label>
       <label>Review policy effective date <input type="date" required value={effectiveFrom} onChange={event=>setEffectiveFrom(event.target.value)}/></label>
       <label>Change owner account ID <input required value={owner.userId} onChange={event=>setOwner({...owner,userId:event.target.value.trim()})}/></label>
@@ -91,7 +91,7 @@ export function PurchaseOrderReviewPanel({order,context,onPolicy,onRelease}: {
       <label>Review policy reason <input required minLength={3} maxLength={1000} value={policyReason} onChange={event=>setPolicyReason(event.target.value)}/></label>
       <button type="submit">Save review policy</button>
     </form>}
-    {workspace?.currentPolicyId&&workspace.canPropose&&context.canManage&&<form onSubmit={saveProposal} aria-label="Purchase order release proposal">
+    {!released&&workspace?.currentPolicyId&&workspace.canPropose&&context.canManage&&<form onSubmit={saveProposal} aria-label="Purchase order release proposal">
       <label>Release proposal reason <input required minLength={3} maxLength={1000} value={reason} onChange={event=>setReason(event.target.value)}/></label>
       <button type="submit">Save release proposal</button>
     </form>}
@@ -105,16 +105,17 @@ export function PurchaseOrderReviewPanel({order,context,onPolicy,onRelease}: {
       <p>{active.terms.currency} {active.terms.value} · {active.terms.startsOn} to {active.terms.endsOn} · Warning threshold {active.terms.warningThresholdPercent}%</p>
       <p>Contract version {active.terms.contractVersionId}</p>
       <ol>{active.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>
-      {currentPolicy&&active.status==='Draft'&&active.owns&&context.canManage&&<button type="button" onClick={()=>void run(async()=>{
+      {!released&&currentPolicy&&active.status==='Draft'&&active.owns&&context.canManage&&<button type="button" onClick={()=>void run(async()=>{
         await service.submitPurchaseOrderReview(order,context,active.id,crypto.randomUUID());if (isCurrent()) await refresh();
       })}>Submit release proposal</button>}
-      {currentPolicy&&(active.canDecide||(active.status==='Approved'&&canRelease))&&<label>Review action reason <input value={comment} maxLength={1000} onChange={event=>setComment(event.target.value)}/></label>}
-      {currentPolicy&&active.canDecide&&<>
+      {!released&&currentPolicy&&(active.canDecide||(active.status==='Approved'&&canRelease))&&<label>Review action reason <input value={comment} maxLength={1000} onChange={event=>setComment(event.target.value)}/></label>}
+      {!released&&currentPolicy&&active.canDecide&&<>
         <button type="button" disabled={comment.trim().length<3} onClick={()=>decide('Approved')}>Approve release stage</button>
         <button type="button" disabled={comment.trim().length<3} onClick={()=>decide('Rejected')}>Reject release proposal</button>
       </>}
       {currentPolicy&&active.status==='Approved'&&canRelease&&<button type="button" disabled={comment.trim().length<3} onClick={()=>void run(async()=>{
-        await service.releaseReviewedPurchaseOrder(order,context,active.id,comment.trim());if (isCurrent()) onRelease();
+        await service.releaseReviewedPurchaseOrder(order,context,active.id,comment.trim());
+        if (isCurrent()) {onRelease();await refresh();}
       })}>Release reviewed purchase order</button>}
     </section>}
   </fieldset>;

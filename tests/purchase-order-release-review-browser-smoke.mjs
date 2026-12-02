@@ -69,6 +69,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await reviewer.getByLabel('Review action reason').fill('Synthetic governed release');
       await button(reviewer,'Release reviewed purchase order').click();
       await reviewer.getByText(new RegExp(`Released .*${reviewId}`)).waitFor();
+      const finalizedReviewer=await pageFor('denied');
+      await finalizedReviewer.getByLabel('Release proposal',{exact:true}).selectOption(reviewId);
+      const history=finalizedReviewer.getByRole('region',{name:'Selected purchase order release proposal'});
+      await history.getByText('Applied',{exact:true}).waitFor();
+      await history.getByText(/Approved .*Synthetic independent approval/).waitFor();
+      assert.equal(await button(finalizedReviewer,'Release reviewed purchase order').count(),0);
       const retained=await request(releasePath);
       assert.equal(retained.status,200);
       assert.equal(retained.body.release.approvalReference,reviewId);
