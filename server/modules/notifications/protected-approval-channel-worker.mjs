@@ -1,6 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
-import {protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
 
 const leaseSeconds = 120;
@@ -84,7 +84,7 @@ async function dispatch(pool, receipt, {providers, authorize}, ledger) {
   return transact(pool, async client => {
     const {rows:[attempt]} = await client.query(`
       select d.*, a.id as attempt_id, a.provider, p.subject, p.body
-        ${ledger === workPeriodChannelLedger ? ', p.event_key' : ''}
+        ${ledger.eventKeys ? ', p.event_key' : ''}
       from ${ledger.deliveries} d
       join ${ledger.attempts} a on (a.delivery_id, a.attempt) = (d.id, d.attempt_count)
       join ${ledger.policies} p on p.id = d.policy_id
@@ -158,4 +158,8 @@ export function startProtectedApprovalChannelWorker(pool, server, providers, app
 
 export function startWorkPeriodChannelWorker(pool, server, providers, approvalOptions) {
   return startChannelWorker(pool, server, providers, approvalOptions, workPeriodChannelLedger, 'Work-period');
+}
+
+export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
+  return startChannelWorker(pool, server, providers, approvalOptions, approvalStageChannelLedger, 'Approval-stage');
 }

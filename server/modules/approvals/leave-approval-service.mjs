@@ -1,5 +1,5 @@
 import {stageDeliveryHistory} from './assignment-leave-escalation.mjs';
-import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import {sourceReminderInboxRows} from './source-reminder-inbox.mjs';
 import {currentStageDeadline} from '../../../shared/approval-stage-deadline.mjs';
 import {assertIndependentLeaveDecision} from '../leave/decision-independence.mjs';
@@ -62,12 +62,11 @@ const emit=async(c,req,v,key,sequence,stage,reason,o)=>{
    const inApp = ['Required','Enabled'].includes(decision), rid = randomUUID();
    await c.query('insert into leave_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',[rid,id,r.userId,r.reasons,inApp,decision]);
    if (inApp) await c.query("insert into leave_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",[randomUUID(),rid]);
-   if (key === protectedApprovalCorrectionKey) {
-     await enqueueProtectedApprovalChannels(c, req, {
-       sourceKind:'Leave', eventId:id, recipientId:rid, accountId:r.userId, operationId:req.operationId,
-       templateId:t.id, locale:t.locale, reasons:r.reasons,
-     });
-   }
+   await enqueueApprovalNoticeChannels(c, req, {
+     eventKey:key,
+     sourceKind:'Leave', eventId:id, recipientId:rid, accountId:r.userId, operationId:req.operationId,
+     templateId:t.id, locale:t.locale, reasons:r.reasons,
+   });
  }
 };
 export const prepareLeaveSourceEdit=async(c,req,id)=>{const i=(await c.query('select id from leave_approval_instances where request_id=$1 order by sequence desc limit 1',[id])).rows[0];if(i)await setLeaveApprovalContext(c,req,i.id,'Source');};

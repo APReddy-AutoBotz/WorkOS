@@ -189,6 +189,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await deliveryEvent.selectOption('approval.rejected_or_correction_required');
    await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
    assert.equal(await externalPolicy.getByLabel('External subject').inputValue(),'Synthetic correction channel');
+   await deliveryEvent.selectOption('approval.action_required');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Required');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic approval requested');
+   await externalPolicy.getByLabel('External message').fill('Review the assigned approval in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic stage policy change evidence');
+   const [stagePolicyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/approval-stage-channels/approval.action_required/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(stagePolicyResponse.status(),201);
+   await page.getByText('Email policy saved for new approval stage notices.',{exact:true}).waitFor();
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');

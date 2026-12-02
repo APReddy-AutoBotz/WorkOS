@@ -1316,7 +1316,8 @@ export const approvalService = {
 
 type ApprovalDeliveryChannel = 'Email' | 'Teams';
 type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
-export type WorkPeriodChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue';
+export type RetainedChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue'
+  | 'approval.action_required' | 'approval.overdue_or_escalated';
 export type ProtectedApprovalChannelPolicy = {
   id: string;
   channel: ApprovalDeliveryChannel;
@@ -1349,11 +1350,14 @@ export type ProtectedApprovalChannelAttempt = {
   nextAttemptAt: string | null;
 };
 const protectedApprovalChannelsPath = '/api/notifications/protected-approval-channels';
-const retainedChannelPath = (event?: WorkPeriodChannelEvent) =>
-  event ? `/api/notifications/work-period-channels/${encodeURIComponent(event)}` : protectedApprovalChannelsPath;
+const retainedChannelPath = (event?: RetainedChannelEvent) => {
+  if (!event) return protectedApprovalChannelsPath;
+  const path = event.startsWith('work_period.') ? 'work-period-channels' : 'approval-stage-channels';
+  return `/api/notifications/${path}/${encodeURIComponent(event)}`;
+};
 
 export const notificationService = {
-  getProtectedApprovalChannels: (event?: WorkPeriodChannelEvent) =>
+  getProtectedApprovalChannels: (event?: RetainedChannelEvent) =>
     api.get<ProtectedApprovalChannelSettings>(retainedChannelPath(event)),
   saveProtectedApprovalChannel: (channel: ApprovalDeliveryChannel, command: {
     expectedOrganizationId: string;
@@ -1364,8 +1368,8 @@ export const notificationService = {
     subject: string;
     body: string;
     reason: string;
-  }, event?: WorkPeriodChannelEvent) => api.put<ProtectedApprovalChannelPolicy>(`${retainedChannelPath(event)}/${channel}`, command),
-  getProtectedApprovalAttempts: (event?: WorkPeriodChannelEvent) =>
+  }, event?: RetainedChannelEvent) => api.put<ProtectedApprovalChannelPolicy>(`${retainedChannelPath(event)}/${channel}`, command),
+  getProtectedApprovalAttempts: (event?: RetainedChannelEvent) =>
     api.get<{attempts: ProtectedApprovalChannelAttempt[]}>(`${retainedChannelPath(event)}/attempts`),
   getAll: async (): Promise<NotificationEvent[]> => {
     if (await checkBackend()) {

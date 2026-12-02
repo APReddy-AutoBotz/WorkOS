@@ -1,4 +1,5 @@
 import {processRiskTransaction} from '../commercial-drafting/fixed-fee-risk-worker.mjs';
+import {enqueueOverdueApprovalNotices} from '../notifications/protected-approval-channel-queue.mjs';
 
 export async function processInvoiceStageNotices(pool) {
   const {rows:[schema]} = await pool.query("select to_regclass('public.invoice_stage_notice_events') is not null as ready");
@@ -23,7 +24,10 @@ export async function processInvoiceStageNotices(pool) {
           on conflict (action_id,kind) do nothing returning id`,[candidate.action_id,candidate.kind]);
         eventId = inserted.rows[0]?.id;
       }
-      if (eventId) await c.query('insert into invoice_stage_notice_attempts(event_id) values($1)',[eventId]);
+      if (eventId) {
+        await c.query('insert into invoice_stage_notice_attempts(event_id) values($1)',[eventId]);
+        if (candidate.kind === 'Overdue') await enqueueOverdueApprovalNotices(c,'InvoiceBatch',eventId);
+      }
       return true;
     });
     if (!processed) break;

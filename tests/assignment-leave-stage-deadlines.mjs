@@ -1,4 +1,5 @@
 import {collectAssignmentLeaveBreaches,dispatchAssignmentLeaveOverdue} from '../server/modules/approvals/assignment-leave-escalation.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {collectAssignmentLeaveReminders} from '../server/modules/approvals/overdue-work.mjs';
 import {adoptActualInputs} from './support/actual-work-test.mjs';
 import assert from 'node:assert/strict';
@@ -60,6 +61,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
   }
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('137_wos05_assignment_leave_stage_deadlines'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+  await seedRequiredApprovalStageChannels(pool,ids.manager.id);
   for(const [domain,definition] of Object.entries(definitions)){
     assert(await check(domain,definition));
     assert(await check(domain,{...definition,stageDueMinutes:2,reminderLeadMinutes:1}));
@@ -243,6 +245,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(notice.policyClass,'CONTROL_MANDATORY');
       const origin=notice.kind==='leave-approval'?'leave-approval':'assignment-approval';
       assert.equal(notice.eventId,origin+'/'+notice.instanceId+'/0/approval.overdue_or_escalated/deadline');
+      await assertApprovalStageIntent(pool,notice,ids.manager.id,notice.kind==='leave-approval'?'Leave':'Assignment');
       const foreignRead=await request(WORK_APPROVAL_BASE+'/inbox/'+notice.id+'/read',{method:'POST',identity:ids.second,
         body:{expectedOwnerKey:otherInbox.ownerKey}});
       assert.equal(foreignRead.status,404);

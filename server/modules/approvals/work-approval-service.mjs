@@ -4,7 +4,7 @@ import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalState, approvalEven
 import { canonicalHours } from '../../../shared/work-hours.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { WorkPolicyError, lockWorkPolicy } from '../work-capture/assignment-work-policy.mjs';
-import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 export const workApprovalFail = (code, message, status = 409) => { throw new WorkPolicyError(code, message, status); };
 export const workApprovalScope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 export const setWorkApprovalContext = async (c, req, instanceId = null) => c.query("select set_config('workos.work_approval_context',$1,true)", [JSON.stringify({ actorId: req.user.sub, activeRole: req.user.activeRole, operationId: req.operationId, organizationId: req.organizationScope.organizationId, legalEntityId: req.organizationScope.legalEntityId, instanceId })]);
@@ -118,12 +118,11 @@ const emit = async (c, req, v, key, sequence, stage, operationId, reason, o) => 
         const preference = (await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2', [r.userId, key])).rows[0], decision = mandatory ? 'Required' : !v.policy.definition.completionInApp ? 'SuppressedPolicy' : preference?.in_app === false ? 'SuppressedPreference' : 'Enabled';
         const recipientId = randomUUID();
         await c.query('insert into work_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [recipientId, id, r.userId, r.reasons, ['Required', 'Enabled'].includes(decision), decision]);
-        if (key === protectedApprovalCorrectionKey) {
-            await enqueueProtectedApprovalChannels(c, req, {
-                sourceKind:'Work', eventId:id, recipientId, accountId:r.userId, operationId,
-                templateId:template.id, locale:template.locale, reasons:r.reasons,
-            });
-        }
+        await enqueueApprovalNoticeChannels(c, req, {
+          eventKey:key,
+            sourceKind:'Work', eventId:id, recipientId, accountId:r.userId, operationId,
+            templateId:template.id, locale:template.locale, reasons:r.reasons,
+        });
     }
     return id;
 };

@@ -240,6 +240,12 @@ Apply migration 162 before enabling external work-period notices. In Notificatio
 
 Recipients manage optional Email and Teams delivery under Notification Preferences. In-app delivery stays required for both work-period events. The worker verifies the current recipient role, linked account, entity, release and originally pinned destination. Confirmed provider refusals retry with bounded backoff. Indeterminate or expired attempts remain held for provider reconciliation. Switch to the affected event and refresh delivery status to inspect scoped attempts. For rollback, disable the affected channels and retain the migration, channel policies, queue and attempts with the canonical in-app evidence.
 
+### External approval stage notices
+
+Apply migration 163. In Notifications, select **Current-stage approval requested** or **Approval overdue or escalated** under **External delivery event**. Authorized settings operators publish independent Email and Teams versions for each event in the selected legal entity. Use plain external text directing recipients to the signed-in workspace. The canonical in-app receipt remains required. Optional channels use recipient preferences and required channels use the buyer policy.
+
+The stage opening uses the current named or eligible delegated approver. The overdue notice uses the recorded approver and escalation relationships and may retain read authority after the stage closes. Dispatch rechecks the scoped inbox receipt, account link, channel version and destination. The event selector exposes sanitized attempt history. To roll back, disable the affected channels and retain the canonical notices, policies and attempts. Reconcile indeterminate provider acceptance against the retained attempt before resending.
+
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
 
 ### Provider degradation alerts

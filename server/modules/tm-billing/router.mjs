@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
@@ -311,12 +311,11 @@ export const createTmBillingRouter = (o) => {
           "insert into tm_billing_eligibility_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), rid],
         );
-      if (eventKey === protectedApprovalCorrectionKey) {
-        await enqueueProtectedApprovalChannels(c, r, {
-          sourceKind:'TmBilling', eventId, recipientId:rid, accountId:item.userId, operationId:r.operationId,
-          templateId:p.id, locale:p.definition.locale, reasons:item.reasons,
-        });
-      }
+      await enqueueApprovalNoticeChannels(c, r, {
+        eventKey:eventKey,
+        sourceKind:'TmBilling', eventId, recipientId:rid, accountId:item.userId, operationId:r.operationId,
+        templateId:p.id, locale:p.definition.locale, reasons:item.reasons,
+      });
     }
   };
   const outcome = async (c, instanceId) => {

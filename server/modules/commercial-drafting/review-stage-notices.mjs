@@ -6,6 +6,7 @@ import {
 } from '../../../shared/work-approval.mjs';
 import {fail} from './contracts.mjs';
 import {processRiskTransaction} from './fixed-fee-risk-worker.mjs';
+import {enqueueOverdueApprovalNotices} from '../notifications/protected-approval-channel-queue.mjs';
 import {commercialReviewDelegationAvailable} from './review-delegation.mjs';
 
 const locale = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,4}$/;
@@ -66,7 +67,10 @@ export async function processCommercialReviewStageNotices(pool) {
         values($1,$2,$3) on conflict (draft_id,stage,kind) do nothing returning id`,
       [candidate.draft_id,candidate.stage,candidate.kind]);
       const eventId=candidate.event_id??created?.rows[0]?.id;
-      if (eventId) await c.query('insert into commercial_review_stage_notice_attempts(event_id) values($1)',[eventId]);
+      if (eventId) {
+        await c.query('insert into commercial_review_stage_notice_attempts(event_id) values($1)',[eventId]);
+        if (candidate.kind === 'Overdue') await enqueueOverdueApprovalNotices(c,'CommercialReview',eventId);
+      }
       return true;
     },{readCommitted:true});
     if (!processed) break;
