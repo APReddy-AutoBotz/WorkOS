@@ -1051,56 +1051,60 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         try {
           const origin = vite.url;
           browser = await chromium.launch({ headless: true });
-          ctx = await browser.newContext({ viewport: { width: 1600, height: 1200 }, timezoneId: 'UTC' });
-          const permissions = [
-            'commercial.contracts.view',
-            'commercial.tm_billing.view',
-            'commercial.milestone_billing.view',
-            'commercial.invoice_drafts.view',
-            'commercial.invoice_approval.decide',
-            'approvals.view',
-            'employees.view',
-            'notifications.view',
-          ];
-          await ctx.addInitScript(
-            ({ user, scope, token }) => {
-              sessionStorage.setItem('workos_session', JSON.stringify(user));
-              sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
-              sessionStorage.setItem('workos_api_token', token);
-            },
-            {
-              user: {
-                id: ids.manager.id,
-                employeeId: ids.manager.id,
-                userName: ids.manager.username,
-                role: 'Admin',
-                permissionRole: 'Admin',
-                permissions,
+          const openReviewedQueue = async (reviewer) => {
+            ctx = await browser.newContext({ viewport: { width: 1600, height: 1200 }, timezoneId: 'UTC' });
+            const permissions = [
+              'commercial.contracts.view',
+              'commercial.tm_billing.view',
+              'commercial.milestone_billing.view',
+              'commercial.invoice_drafts.view',
+              'commercial.invoice_approval.decide',
+              'approvals.view',
+              'employees.view',
+              'notifications.view',
+            ];
+            await ctx.addInitScript(
+              ({ user, scope, token }) => {
+                sessionStorage.setItem('workos_session', JSON.stringify(user));
+                sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+                sessionStorage.setItem('workos_api_token', token);
               },
-              scope: { organizationId: f.organizationId, legalEntityId: f.legalEntityId },
-              token: tokenFor(ids.manager),
-            },
-          );
-          const page = await ctx.newPage();
-          page.setDefaultTimeout(20000);
-          const query = new URLSearchParams();
-          query.append('engagement', roots.engagement.id);
-          query.append('engagement', mroots.engagement.id);
-          await page.goto(origin + '/tests/fixtures/milestone-invoice-bulk.html?' + query);
-          const ui = page.getByRole('region', { name: 'Reviewed invoice bulk decisions' });
-          for (const [engagement, review] of [
-            [roots.engagement.id, submitted],
-            [mroots.engagement.id, mreview],
-          ]) {
-            await ui.getByLabel('Invoice bulk engagement').selectOption(engagement);
-            await ui.getByLabel('Invoice bulk review reference').fill(review.id);
-            await ui.getByRole('button', { name: 'Inspect invoice bulk source' }).click();
-            await ui.getByRole('article', { name: 'Invoice bulk retained source' }).waitFor();
-            await ui.getByLabel('Invoice bulk decision').selectOption('Approved');
-            await ui.getByLabel('Invoice bulk reason').fill('Synthetic reviewed bulk decision');
-            await ui.getByLabel('I inspected this retained source and stage').check();
-            await ui.getByRole('button', { name: 'Add reviewed invoice' }).click();
-          }
+              {
+                user: {
+                  id: reviewer.id,
+                  employeeId: reviewer.id,
+                  userName: reviewer.username,
+                  role: 'Admin',
+                  permissionRole: 'Admin',
+                  permissions,
+                },
+                scope: { organizationId: f.organizationId, legalEntityId: f.legalEntityId },
+                token: tokenFor(reviewer),
+              },
+            );
+            const page = await ctx.newPage();
+            page.setDefaultTimeout(20000);
+            const query = new URLSearchParams();
+            query.append('engagement', roots.engagement.id);
+            query.append('engagement', mroots.engagement.id);
+            await page.goto(origin + '/tests/fixtures/milestone-invoice-bulk.html?' + query);
+            const ui = page.getByRole('region', { name: 'Reviewed invoice bulk decisions' });
+            for (const [engagement, review] of [
+              [roots.engagement.id, submitted],
+              [mroots.engagement.id, mreview],
+            ]) {
+              await ui.getByLabel('Invoice bulk engagement').selectOption(engagement);
+              await ui.getByLabel('Invoice bulk review reference').fill(review.id);
+              await ui.getByRole('button', { name: 'Inspect invoice bulk source' }).click();
+              await ui.getByRole('article', { name: 'Invoice bulk retained source' }).waitFor();
+              await ui.getByLabel('Invoice bulk decision').selectOption('Approved');
+              await ui.getByLabel('Invoice bulk reason').fill('Synthetic reviewed bulk decision');
+              await ui.getByLabel('I inspected this retained source and stage').check();
+              await ui.getByRole('button', { name: 'Add reviewed invoice' }).click();
+            }
+            return { page, ui };
+          };
+          const { ui } = await openReviewedQueue(ids.manager);
           // Change the milestone after inspection: the queued stale command must fail independently.
           const staleView = ok(
             await request(approvalRoute + '/instances/' + mreview.id, { identity: ids.manager }),
@@ -1145,6 +1149,71 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             2,
           );
           console.log('Real React/API/PostgreSQL mixed T&M and stale milestone bulk outcomes verified.');
+
+          await ctx.close();
+          const { page: secondPage, ui: secondQueue } = await openReviewedQueue(ids.second);
+          const readBatchEvidence = async (reviewId, batchId) => (
+            await pool.query(
+              `select invoice_batch_governed_state($2) as state,
+                 (select to_jsonb(r) from approval_records r
+                   where r.entity_type='InvoiceBatchApproval' and r.entity_id=($1::uuid)::text) as approval,
+                 (select jsonb_agg(to_jsonb(t) order by t.sequence)
+                   from invoice_batch_approval_transitions t where t.instance_id=$1) as transitions,
+                 (select jsonb_agg(to_jsonb(o) order by o.line_id)
+                   from invoice_draft_occupancies o where o.batch_id=$2) as occupancies,
+                 (select jsonb_agg(to_jsonb(n) order by n.id)
+                   from invoice_batch_approval_notices n where n.instance_id=$1) as notices,
+                 (select count(*)::int from audit_logs a where a.module='Invoice Batch Approval'
+                   and a.action='Decide Review' and a.new_value->>'instanceId'=($1::uuid)::text) as decisions`,
+              [reviewId, batchId],
+            )
+          ).rows[0];
+          const milestoneBefore = await readBatchEvidence(mreview.id, mb.batch.id);
+          const tmBefore = await readBatchEvidence(submitted.id, draft.batch.id);
+          assert.equal(milestoneBefore.state, 'Under Review');
+          assert.equal(milestoneBefore.transitions.length, 1);
+          assert.equal(tmBefore.state, 'Under Review');
+          const setMilestoneGrant = (enabled) => pool.query(
+            "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.milestone_billing.view'",
+            [enabled],
+          );
+          const decisionResponse = (id) => secondPage.waitForResponse(
+            (response) => response.request().method() === 'POST' &&
+              new URL(response.url()).pathname === `${approvalRoute}/instances/${id}/decisions`,
+          );
+          // Remove only the milestone source grant after the reviewer has queued both approvals.
+          try {
+            assert.equal((await setMilestoneGrant(false)).rowCount, 1);
+            const [tmResponse, milestoneResponse] = await Promise.all([
+              decisionResponse(submitted.id),
+              decisionResponse(mreview.id),
+              secondQueue.getByRole('button', { name: 'Execute reviewed invoice decisions' }).click(),
+            ]);
+            assert.equal(tmResponse.status(), 201, await tmResponse.text());
+            assert.equal(milestoneResponse.status(), 403, await milestoneResponse.text());
+            const denial = await milestoneResponse.json();
+            assert.equal(denial.error?.code, 'COMMERCIAL_PERMISSION_DENIED', JSON.stringify(denial));
+            await secondQueue
+              .getByRole('article', { name: 'Reviewed invoice ' + submitted.id })
+              .getByText(/Confirmed/)
+              .waitFor();
+            await secondQueue
+              .getByRole('article', { name: 'Reviewed invoice ' + mreview.id })
+              .getByText(/Denied/)
+              .waitFor();
+            const tmAfter = await readBatchEvidence(submitted.id, draft.batch.id);
+            assert.equal(tmAfter.state, 'Approved');
+            assert.equal(tmAfter.approval.status, 'Approved');
+            assert.equal(tmAfter.transitions.length, 2);
+            assert.equal(tmAfter.transitions[1].actor_id, ids.second.id);
+            assert.equal(tmAfter.transitions[1].active_role, 'Admin');
+            assert.equal(tmAfter.decisions, tmBefore.decisions + 1);
+            assert.deepEqual(tmAfter.occupancies, tmBefore.occupancies);
+            assert.deepEqual(await readBatchEvidence(mreview.id, mb.batch.id), milestoneBefore);
+          } finally {
+            await setMilestoneGrant(true);
+          }
+          console.log('Mixed invoice bulk approval enforced current source permissions for each queued item.');
         } finally {
           await ctx?.close();
           await browser?.close();

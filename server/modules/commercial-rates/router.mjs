@@ -513,4 +513,5 @@ export {
   authorize as authorizeRateCandidate,
   ref as scopedRateCandidateSource,
   context as rateCandidateContext,
+  projection as rateCandidateProjection,
 };

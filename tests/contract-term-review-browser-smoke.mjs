@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+import {startFixtureServer} from './support/compiled-fixture-server.mjs';
+import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {termReviewPermissions,seedContractTermReview,setupTermReviewContract} from './support/contract-term-review-test.mjs';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const button=(page,name)=>page.getByRole('button',{name,exact:true});
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await migrateCommercialDatabase(pool);
+  const {identities,today}=await seedContractTermReview(pool);
+  await withCommercialApi({databaseUrl,identities},async({request,baseUrl:apiUrl,tokenFor})=>{
+    const number='SYN-TERM-REVIEW-BROWSER';
+    const {contract,revision}=await setupTermReviewContract(request,number,today);
+    const base=`/contracts/${contract.id}`;
+    const fixture=await startFixtureServer({root,fixtures:['commercial-drafting','commercial-approval-inbox'],apiUrl});
+    let browser;
+    try {
+      browser=await chromium.launch({headless:true,...(process.env.WORKOS_CHROMIUM_PATH?{executablePath:process.env.WORKOS_CHROMIUM_PATH}:{})});
+      const pageFor=async(name,entry='commercial-drafting')=>{
+        const person=identities[name];
+        const context=await browser.newContext({viewport:{width:1300,height:1000}});
+        await context.addInitScript(({session,scope,token})=>{
+          sessionStorage.setItem('workos_session',JSON.stringify(session));
+          sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+          sessionStorage.setItem('workos_api_token',token);
+        },{session:{id:person.employeeRecordId??person.id,employeeId:f.ownerId,userName:person.username,name:'Synthetic contract operator',
+          role:person.role,permissionRole:person.role,permissions:termReviewPermissions[name]},
+        scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(person)});
+        const page=await context.newPage();
+        page.setDefaultTimeout(20000);
+        await page.goto(`${fixture.url}/tests/fixtures/${entry}.html?live=1`);
+        if (entry==='commercial-drafting') {
+          await button(page,`Inspect ${number}`).click();
+          await button(page,'Load contract term reviews').click();
+        }
+        return page;
+      };
+      const manager=await pageFor('manager');
+      await manager.getByLabel('Contract change owner account ID').fill(identities.reader.id);
+      await manager.getByLabel('Contract change owner role').fill(identities.reader.role);
+      await manager.getByLabel('Contract stage 1 reviewer account ID').fill(identities.denied.id);
+      await manager.getByLabel('Contract stage 1 reviewer role').fill(identities.denied.role);
+      await manager.getByLabel('Contract review policy reason').fill('Synthetic contract publication policy');
+      await button(manager,'Save contract review policy').click();
+      await manager.getByText('Staged review is required before publishing revisions.',{exact:true}).waitFor();
+      await button(manager,'Append effective revision').click();
+      await manager.getByLabel('Terms effective from').fill(revision.effectiveFrom);
+      await manager.getByLabel('Contract value (decimal)').fill(revision.value);
+      await manager.getByLabel('Reason for creation / revision').fill(revision.reason);
+      await button(manager,'Save contract term proposal').click();
+      await manager.getByText(/Contract term proposal saved/).waitFor();
+      await button(manager,'Load contract term reviews').click();
+      await button(manager,'Submit contract term proposal').waitFor();
+      const reviewId=await manager.getByLabel('Contract term proposal',{exact:true}).inputValue();
+      const inbox=await pageFor('reader','commercial-approval-inbox');
+      await button(inbox,'Load my governed notifications').click();
+      const card=inbox.getByRole('article').filter({hasText:reviewId});
+      await card.getByText('Contract term review required',{exact:true}).waitFor();
+      await card.getByRole('button',{name:/Mark governed notification read/}).click();
+      await card.getByText(/In-app Required.*Read /).waitFor();
+      await button(manager,'Submit contract term proposal').click();
+      await manager.getByText('Pending · Stage 1',{exact:true}).waitFor();
+
+      const reviewer=await pageFor('denied');
+      await reviewer.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);
+      const selected=reviewer.getByRole('region',{name:'Selected contract term proposal'});
+      await selected.getByRole('region',{name:'Published source terms'}).getByText(/GBP 25000\.0001/).waitFor();
+      await selected.getByRole('region',{name:'Proposed contract terms'}).getByText(/GBP 31500\.1201/).waitFor();
+      await reviewer.getByLabel('Contract decision reason').fill('Synthetic independent terms approval');
+      await button(reviewer,'Approve contract stage').click();
+      await selected.getByText('Approved',{exact:true}).waitFor();
+      assert.equal(await button(reviewer,'Publish reviewed contract revision').count(),0);
+      assert.equal((await request(base)).body.latestVersion,1);
+      await button(manager,'Load contract term reviews').click();
+      await button(manager,'Publish reviewed contract revision').click();
+      await button(manager,`Inspect ${number}`).click();
+      await manager.getByRole('heading',{name:/Version 2/}).waitFor();
+      await button(manager,'Load contract term reviews').click();
+      await manager.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);
+      await manager.getByText('Published',{exact:true}).waitFor();
+      assert.equal((await request(base)).body.versions[0].value,revision.value);
+    } finally {
+      await browser?.close();
+      await fixture.close();
+    }
+  });
+});
+console.log('Contract policy, private owner acknowledgement, exact independent review and separate publication passed in Chromium.');

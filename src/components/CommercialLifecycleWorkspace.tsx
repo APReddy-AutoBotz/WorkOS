@@ -6,7 +6,7 @@ import {
   captureCommercialLifecycleContext, closureChargeLabels, commercialLifecycleService, isCommercialLifecycleContextCurrent,
   type CommercialLifecycleContext, type LifecycleWorkspace, type LifecycleEntityType, type LifecycleState,
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
-  type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput,
+  type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -31,6 +31,17 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => {
     {isValidElement<{id?: string}>(children) ? cloneElement(children, {id}) : children}</div>;
 };
 const recordLabel = (row: RecordRow) => 'number' in row ? row.number : row.code;
+function PendingRegistration({heading, noun, empty, totals}: {
+  heading: string; noun: 'review' | 'receipt' | 'statement'; empty: string; totals: RegistrationTotals | null;
+}) {
+  if (totals === null) return null;
+  return <section aria-label={heading}>
+    <h4 className="font-semibold">{heading}</h4>
+    {totals.length === 0 ? <p>{empty}</p> : <dl>{totals.map(row => <div key={row.currency}>
+      <dt>{row.currency}</dt><dd>{row.count} {row.count === 1 ? noun : `${noun}s`} · {row.currency} {row.amount}</dd>
+    </div>)}</dl>}
+  </section>;
+}
 const nextState = (event: LifecycleEvent | null): LifecycleState => event?.state === 'Active' ? 'On Hold' : 'Active';
 const actionLabel = (event: LifecycleEvent | null) => event?.state === 'Active' ? 'Put on hold' : event ? 'Resume' : 'Activate';
 const errorStatus = (error: unknown) => error instanceof ApiClientError ? error.status : 0;
@@ -329,6 +340,16 @@ export const CommercialLifecycleWorkspace = () => {
               <dd>{inspection.readiness.evidence.outstandingInstallments.futureCount} {inspection.readiness.evidence.outstandingInstallments.futureCount === 1 ? 'installment' : 'installments'} · {inspection.readiness.evidence.outstandingInstallments.currency} {inspection.readiness.evidence.outstandingInstallments.futureAmount}</dd>
             </dl> : <p>Verified schedule unavailable for this contract or access level.</p>}
           </section>}
+          {inspection.type === 'Contract' && <PendingRegistration heading="Approved fixed-period reviews awaiting billing registration"
+            noun="review" empty="No approved reviews awaiting registration." totals={inspection.readiness.evidence.unregisteredApprovedServicePeriods} />}
+          {inspection.type === 'Contract' && <PendingRegistration heading="Approved retainer statements awaiting billing registration"
+            noun="statement" empty="No approved retainer statements awaiting registration."
+            totals={inspection.readiness.evidence.unregisteredApprovedRetainerPeriods} />}
+          {inspection.type === 'Contract' && inspection.readiness.evidence.overlappingApprovedRetainerPeriods &&
+            <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>}
+          {inspection.type !== 'Project' && <PendingRegistration heading="Accepted managed-service receipts awaiting billing registration"
+            noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
+            totals={inspection.readiness.evidence.unregisteredServiceUnitCharges} />}
           <section className="overflow-x-auto" aria-label="Released purchase order balances for the contract">
             <h4 className="font-semibold">Released purchase order balances for the contract</h4>
             {inspection.readiness.evidence.purchaseOrderBalances === null ? <p>Balance review access required or unavailable.</p>

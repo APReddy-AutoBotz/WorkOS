@@ -18,6 +18,7 @@ const projectImportRouter = readFileSync('server/modules/imports/project-import-
 const operationalImportRouter = readFileSync('server/modules/imports/operational-import-router.mjs', 'utf8');
 const worklogProvider = readFileSync('server/modules/imports/worklog-provider.mjs', 'utf8');
 const notificationRouter = readFileSync('server/modules/notifications/notification-router.mjs', 'utf8');
+const notificationProviders = readFileSync('server/modules/notifications/notification-providers.mjs', 'utf8');
 const leaveRouter = readFileSync('server/modules/leave/leave-router.mjs', 'utf8');
 const availabilityReportRouter = readFileSync('server/modules/reports/availability-report-router.mjs', 'utf8');
 const importIdempotency = readFileSync('server/modules/imports/idempotency.mjs', 'utf8');
@@ -340,10 +341,11 @@ assert.match(notificationRouter, /router\.get\('\/notification-templates'/, 'not
 assert.match(notificationRouter, /router\.get\('\/notification-preferences'/, 'notification preference route must exist');
 assert.match(notificationRouter, /router\.get\('\/notification-delivery-attempts'/, 'notification delivery monitoring route must exist');
 assert.match(notificationRouter, /router\.post\('\/notifications\/test-delivery'/, 'notification test delivery route must exist');
-assert.match(server, /https:\/\/graph\.microsoft\.com\/\.default/, 'Graph adapters must use Microsoft identity client credentials scope');
-assert.match(server, /\/users\/\$\{encodeURIComponent\(sender\)\}\/sendMail/, 'email adapter must use Microsoft Graph sendMail');
-assert.match(server, /\/teamwork\/sendActivityNotification/, 'Teams adapter must use Microsoft Graph activity notifications');
-assert.match(server, /TEAMS_ACTIVITY_TYPE/, 'Teams activity type must be environment-configurable');
+assert.match(server, /const notificationProviders = createNotificationProviders\(\)/, 'the application must use the notification adapters');
+assert.match(notificationProviders, /https:\/\/graph\.microsoft\.com\/\.default/, 'Graph adapters must use Microsoft identity client credentials scope');
+assert.match(notificationProviders, /users\/\$\{encodeURIComponent\(sender\)\}\/sendMail/, 'email adapter must use Microsoft Graph sendMail');
+assert.match(notificationProviders, /\/teamwork\/sendActivityNotification/, 'Teams adapter must use Microsoft Graph activity notifications');
+assert.match(notificationProviders, /TEAMS_ACTIVITY_TYPE/, 'Teams activity type must be environment-configurable');
 assert.match(notificationMigration, /create table if not exists notification_events/, 'notification migration must create events');
 assert.match(notificationMigration, /create table if not exists notification_delivery_attempts/, 'notification migration must create delivery attempts');
 assert.match(server, /app\.get\('\/api\/integrations\/identity-links'/, 'identity provider link route must exist');

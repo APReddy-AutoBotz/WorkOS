@@ -3,7 +3,101 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {randomBytes,randomUUID} from 'node:crypto';
 const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
-import {withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
+import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
+
+async function verifyWorkerHistoryAudit(pool,request,actor){
+  const {today,yesterday,beforeYesterday}=(await pool.query(`select (now() at time zone 'UTC')::date::text today,
+    ((now() at time zone 'UTC')::date-1)::text yesterday,
+    ((now() at time zone 'UTC')::date-2)::text "beforeYesterday"`)).rows[0];
+  const start='2020-01-01';
+  const save=body=>request('/api/employees',{method:'POST',body});
+  const readHistory=async id=>(await pool.query(`select id::text id,status,effective_from::text effective_from,effective_to::text effective_to
+    from worker_history where employee_id=$1 order by worker_history.effective_from`,[id])).rows;
+  const readClosures=async id=>(await pool.query(`select id,old_value,new_value,reason,source,user_id,active_role,operation_id,
+    organization_id,legal_entity_id,import_batch_id,source_identifier,import_processing_result
+    from audit_logs where entity_id=$1 and action='Close Superseded Worker History' order by created_at,id`,[id])).rows;
+  const readIdentity=async id=>(await pool.query(`select e.status employee_status,p.lifecycle_status,u.status user_status,s.active
+    from employees e join worker_profiles p on p.employee_id=e.id join users u on u.employee_record_id=e.id
+    join user_organization_scopes s on s.user_id=u.id and s.organization_id=e.organization_id and s.legal_entity_id=e.legal_entity_id
+    where e.id=$1`,[id])).rows[0];
+  const create=async suffix=>{
+    const body={employee_id:'SYN-AUDIT-'+suffix,name:'Synthetic lifecycle '+suffix,email:`lifecycle-${suffix.toLowerCase()}@example.test`,
+      designation:'Analyst',department:'Delivery',country:'US',primary_country_director_id:'director-commercial',joining_date:start,status:'Active'};
+    const created=await save({...body,initial_password:initialPassword});
+    assert.equal(created.status,200);
+    const history=(await readHistory(created.body.id))[0];
+    assert.equal(history.effective_from,start);
+    return {...body,id:created.body.id,initialHistory:history};
+  };
+  const verify=async(worker,prior,endDate,action,source='Web')=>{
+    const closed={...prior,effective_to:endDate};
+    const closure=(await readClosures(worker.id)).find(row=>row.old_value.id===prior.id);
+    assert.ok(closure);
+    assert.deepEqual(closure.old_value,{...prior,effective_to:null});
+    assert.deepEqual(closure.new_value,closed);
+    assert.ok(closure.operation_id);
+    assert.equal(closure.source,source);
+    assert.equal(closure.user_id,actor.id);
+    assert.equal(closure.active_role,'Admin');
+    assert.equal(closure.organization_id,fixture.organizationId);
+    assert.equal(closure.legal_entity_id,fixture.legalEntityId);
+    assert.deepEqual((await readHistory(worker.id)).find(row=>row.id===prior.id),closed);
+    const receipt=(await pool.query(`select source,import_batch_id from audit_logs where entity_id=$1 and operation_id=$2 and action=$3`,
+      [worker.id,closure.operation_id,action])).rows[0];
+    assert.deepEqual(receipt,{source,import_batch_id:closure.import_batch_id});
+    if(source==='Employee Master CSV'){
+      assert.ok(closure.import_batch_id);
+      assert.equal(closure.source_identifier,worker.employee_id);
+      assert.equal(closure.import_processing_result,'Success');
+    }
+    return closure;
+  };
+
+  const saved=await create('SAVE');
+  const {initialHistory:saveStart,...savedBody}=saved;
+  const exited=await save({...savedBody,status:'Exited',exit_date:yesterday});
+  assert.equal(exited.status,200,JSON.stringify(exited.body));
+  await verify(saved,saveStart,beforeYesterday,'Update Employee');
+  const savedExit=(await readHistory(saved.id)).at(-1);
+  assert.equal(savedExit.effective_from,yesterday);
+  assert.deepEqual(await readIdentity(saved.id),{employee_status:'Exited',lifecycle_status:'Exited',user_status:'Disabled',active:false});
+  assert.equal((await save({...savedBody,status:'Active',exit_date:null})).status,200);
+  await verify(saved,savedExit,yesterday,'Update Employee');
+  assert.equal((await readHistory(saved.id)).at(-1).effective_from,today);
+  assert.deepEqual(await readIdentity(saved.id),{employee_status:'Active',lifecycle_status:'Active',user_status:'Active',active:true});
+
+  const deactivated=await create('DELETE');
+  const deactivate=()=>request('/api/employees/'+deactivated.id,{method:'DELETE',body:{reason:'Synthetic deactivation'}});
+  assert.equal((await deactivate()).status,200);
+  await verify(deactivated,deactivated.initialHistory,yesterday,'Deactivate Employee');
+  assert.equal((await deactivate()).status,200);
+  assert.equal((await readClosures(deactivated.id)).length,1,'the terminal-date replay retains one closure receipt');
+
+  const imported=await create('IMPORT');
+  const importRow={employeeId:imported.employee_id,name:imported.name,email:imported.email,designation:imported.designation,
+    department:imported.department,country:imported.country,primaryCountryDirectorId:'director-commercial'};
+  const legacyExit=()=>request('/api/imports/employees/apply',{method:'POST',body:{fileName:'synthetic-lifecycle.csv',
+    rows:[{...importRow,status:'Exited',exitDate:yesterday}]}});
+  await pool.query(`create function refuse_worker_import_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic import audit failure'; end $$;
+    create trigger refuse_worker_import_audit before insert on audit_logs for each row
+    when (new.action='Import Update Employee') execute function refuse_worker_import_audit()`);
+  assert.equal((await legacyExit()).status,500);
+  assert.deepEqual(await readHistory(imported.id),[imported.initialHistory]);
+  assert.deepEqual(await readIdentity(imported.id),{employee_status:'Active',lifecycle_status:'Active',user_status:'Active',active:true});
+  assert.deepEqual(await readClosures(imported.id),[]);
+  await pool.query('drop trigger refuse_worker_import_audit on audit_logs');
+  const importedExit=await legacyExit();
+  assert.equal(importedExit.status,200,JSON.stringify(importedExit.body));
+  await verify(imported,imported.initialHistory,beforeYesterday,'Import Update Employee','Employee Master CSV');
+  const terminal=(await readHistory(imported.id)).at(-1);
+  assert.equal(terminal.effective_from,yesterday);
+  const reactivate=await request('/api/v1/imports/employees/apply',{method:'POST',headers:{'Idempotency-Key':randomUUID()},
+    body:{fileName:'synthetic-lifecycle.csv',schemaVersion:'employee-master/1',dryRun:false,rows:[{...importRow,status:'Active'}]}});
+  assert.equal(reactivate.status,200,JSON.stringify(reactivate.body));
+  await verify(imported,terminal,yesterday,'Import Update Employee','Employee Master CSV');
+  assert.deepEqual(await readIdentity(imported.id),{employee_status:'Active',lifecycle_status:'Active',user_status:'Active',active:true});
+}
 
 async function verifyMappingSaveHistory(pool,request,identities,mappingPath) {
   // Both requests initially target a new group. Their audit records must form one chain.
@@ -89,6 +183,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   }
   await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('Admin','permissions.manage',true)
     on conflict(role_name,permission_key) do update set enabled=true`);
+  await withCommercialApi({databaseUrl,identities,timeZone:'Asia/Kolkata'},async({request})=>{
+    await verifyWorkerHistoryAudit(pool,request,identities.manager);
+  });
+  console.log('Canonical worker lifecycle audit passed for save, deactivation, both import aliases, replay and rollback in Asia/Kolkata.');
   await withCommercialApi({databaseUrl, identities}, async ({request}) => {
     const base = {employee_id:'ADMIN-SYNTHETIC', name:'Synthetic worker', email:'worker@example.test', designation:'Analyst', department:'Delivery',
       country:'US', primary_country_director_id:'director-commercial', initial_password:initialPassword};
@@ -123,8 +221,18 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
     await pool.query("delete from user_roles where user_id=$1 and role_id=(select id from roles where name='Admin')",[ordinaryUser.id]);
     await pool.query('delete from organization_audit_grants where user_id=$1',[ordinaryUser.id]);
-    const resetOrdinary=()=>request(`/api/users/${ordinaryUser.id}/password-reset`,{method:'POST',identity:identities.reader,body:{newPassword:replacementPassword}});
+    const resetOrdinary=()=>request(`/api/users/${ordinaryUser.id}/password-reset`,{
+      method:'POST',identity:identities.reader,body:{newPassword:replacementPassword},
+    });
+    const resetAudit=async()=>(await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,old_value,new_value
+      from audit_logs where entity_type='User' and action='Reset Password' and entity_id=$1`,[ordinaryUser.id])).rows;
     assert.equal((await resetOrdinary()).status,200,'Ordinary unbound Employee reset remains available');
+    const firstReset={
+      user_id:identities.reader.id,active_role:identities.reader.role,source:'Web',
+      organization_id:'org-default',legal_entity_id:'legal-default',
+      old_value:{mustChangePassword:false},new_value:{mustChangePassword:true},
+    };
+    assert.deepEqual(await resetAudit(),[firstReset]);
     const resetHash=async()=>(await pool.query('select password_hash from users where id=$1',[ordinaryUser.id])).rows[0].password_hash;
     const protectedHash=await resetHash();
     await pool.query("insert into organization_audit_grants(organization_id,user_id,granted_by_active_role) values ('org-default',$1,'Admin')",[ordinaryUser.id]);
@@ -148,8 +256,30 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
     await pool.query(`insert into identity_provider_links(id,employee_id,provider,provider_subject,status)
       values ('synthetic-reset-authorized',$1,'entra','synthetic-authorized-reset-subject','Linked')`,[ordinary.body.id]);
-    assert.equal((await request(`/api/users/${ordinaryUser.id}/password-reset`,{method:'POST',identity:identities.manager,body:{newPassword:replacementPassword}})).status,200,
+    assert.deepEqual(await resetAudit(),[firstReset],'denied requests must leave the successful audit history unchanged');
+    const resetAsAdmin=()=>request(`/api/users/${ordinaryUser.id}/password-reset`,{
+      method:'POST',identity:identities.manager,body:{newPassword:replacementPassword,mustChangePassword:false},
+    });
+    await pool.query(`create function reject_synthetic_password_audit() returns trigger language plpgsql as $$
+      begin if new.action='Reset Password' then raise exception 'Synthetic reset audit unavailable'; end if; return new; end $$;
+      create trigger reject_synthetic_password_audit before insert on audit_logs for each row execute function reject_synthetic_password_audit()`);
+    try {
+      assert.equal((await resetAsAdmin()).status,500);
+      assert.ok(await resetHash()===protectedHash,'audit persistence failure must roll back the stored credential');
+      const {rows:[retained]}=await pool.query('select must_change_password from users where id=$1',[ordinaryUser.id]);
+      assert.equal(retained.must_change_password,true);
+      assert.deepEqual(await resetAudit(),[firstReset]);
+    } finally {
+      await pool.query('drop trigger reject_synthetic_password_audit on audit_logs; drop function reject_synthetic_password_audit()');
+    }
+    assert.equal((await resetAsAdmin()).status,200,
       'Security administrator can reset a protected target');
+    const allResets=await resetAudit();
+    assert.equal(allResets.length,2);
+    assert.deepEqual(allResets.find(row=>row.user_id===identities.manager.id),{
+      ...firstReset,user_id:identities.manager.id,active_role:'Admin',
+      old_value:{mustChangePassword:true},new_value:{mustChangePassword:false},
+    });
     await pool.query('delete from identity_provider_links where employee_id=$1',[ordinary.body.id]);
     let result=await save({...profile,roles:['Admin']});
     assert.equal(result.status,403,JSON.stringify(result.body));

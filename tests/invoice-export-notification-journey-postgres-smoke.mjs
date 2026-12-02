@@ -1,6 +1,9 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
+import {processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -79,7 +82,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, financeProviderFixture: permanentRejection ? 'reject' : providerJourney, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, financeProviderFixture: permanentRejection ? 'reject' : providerJourney,
+      opsAlertReceiver:providerJourney, onServerError: (s) => process.stderr.write(s) },
     async ({ request }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
@@ -1017,6 +1021,35 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await reserve()).status,403);
           await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.invoice_export.deliver',true)");
           const reservation = ok(await reserve(),201);
+          const verifyOperationalAlert = async () => {
+            await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+              values ('Admin','integrations.identity',true),('Admin','settings.manage',true),('Admin','notifications.view',true)
+              on conflict (role_name,permission_key) do update set enabled=true`);
+            const owner = {userId:ids.manager.id, role:'Admin'};
+            const policy = ok(await request('/api/v1/integration-alerts/policies/finance_https', {method:'PUT', body:{enabled:true,
+              expectedPolicyId:null, requestId:randomUUID(), failureLimit:1, windowMinutes:5,
+              integrationAdministrator:owner, operationsOwner:owner, locale:'en-GB', subject:'Finance delivery requires attention',
+              message:'{{failureCount}} delivery failed or could not be confirmed.', reason:'Synthetic finance health policy'}})).policy;
+            const received = [];
+            const alertRoute = createOperationalAlertRoute({endpoint:'https://operations.example.invalid/alerts', token:randomUUID(),
+              async fetchImpl(_url, options) {
+                const body = JSON.parse(options.body);
+                received.push(body);
+                return Response.json({status:'accepted', operationId:body.operationId});
+              }});
+            const sample = hash => processIntegrationAlerts(pool, {route:alertRoute, sources:{finance_https:hash}, audit:recordAuditEvent,
+              logError:code => {throw new Error(code);}});
+            const {rows:[destination]} = await pool.query('select destination_hash from invoice_provider_exports where id=$1', [reservation.exportId]);
+            await sample('b'.repeat(64));
+            assert.equal(received.length, 0, 'attempts against a different finance destination cannot open an alert');
+            await sample(destination.destination_hash);
+            assert.equal(received.length, 1);
+            assert.equal(received[0].provider, 'finance_https');
+            assert.equal(received[0].failures, 1);
+            assert.equal(received[0].organizationId, f.organizationId);
+            assert.equal(received[0].legalEntityId, f.legalEntityId);
+            assert.equal((await pool.query('select 1 from integration_alert_incidents where policy_id=$1', [policy.id])).rowCount, 1);
+          };
           const deliver = () => request(csv + '/provider-exports/' + reservation.exportId + '/deliver',
             {method:'POST',body:{expectedOwnerKey:cmd.expectedOwnerKey}});
           assert.equal(ok(await reserve()).exportId,reservation.exportId);
@@ -1028,6 +1061,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           };
           if (permanentRejection) {
             assert.equal(ok(await deliver(),201).deliveryStatus,'permanently_rejected');
+            await verifyOperationalAlert();
             assert.equal(ok(await deliver()).replayed,true);
             assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Approved');
             assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1',[cmd.batchId])).rowCount,1);
@@ -1039,6 +1073,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             return;
           }
           assert.equal(ok(await deliver(),201).deliveryStatus,'unconfirmed');
+          await verifyOperationalAlert();
           const failureEvents = await pool.query(
             `select e.id from invoice_export_notice_events e join invoice_csv_failures f on f.id=e.failure_id
              where f.batch_id=$1 and f.code='PROVIDER_DELIVERY_UNCONFIRMED'`, [cmd.batchId]);

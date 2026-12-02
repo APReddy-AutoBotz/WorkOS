@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {randomUUID} from 'node:crypto';
+import {runMigrations} from '../server/migration-runner.mjs';
+import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
+  commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {seedCapacity} from './support/worker-capacity-test.mjs';
+import {grantAmendmentPermissions,createAmendmentHierarchy,seedApplicableAmendmentVersion,amendmentWorkspace,
+  amendmentApply,amendmentInput,amendmentPreview,addUtcDays} from './support/commercial-amendments-test.mjs';
+
+const id151='151_wos06_budget_amendment_approvals';
+const route=(type,id)=>`/amendments/${type}/${id}`;
+const staged='Staged budget review';
+const inboxPath='/api/v1/work-approvals/inbox';
+const expect=({status,body},n)=>{assert.equal(status,n,JSON.stringify(body));return body;};
+
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await withCommercialMigrationsThrough(150,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  const {identities,today}=await seedCapacity(pool);
+  await grantAmendmentPermissions(pool);
+  await withCommercialApi({databaseUrl,identities,onServerError:s=>process.stderr.write(s)},async({request})=>{
+    const roots=await createAmendmentHierarchy(request,'SYN-BUDGET-APPROVAL');
+    const before=await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id]);
+    assert.deepEqual((await withCommercialMigrationsThrough(id151,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[id151]);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(id151).slice(1));
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
+    const applicant=identities.manager, owner=identities.reader, first=identities.denied;
+    const second={id:randomUUID(),username:'synthetic-budget-stage-two',role:first.role};
+    await pool.query("insert into users(id,username,email,status) values($1,$2,'synthetic-budget-stage-two@example.test','Active')",[second.id,second.username]);
+    await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
+    await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active)values($1,$2,$3,true)',[second.id,f.organizationId,f.legalEntityId]);
+    const grant=async(actor,keys)=>pool.query(
+      'insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',[actor.id,keys]);
+    await grant(applicant,['commercial.budget_approvals.configure','notifications.view']);
+    await grant(owner,['notifications.view']);
+    for (const stage of [first,second]) await grant(stage,['commercial.contracts.view','notifications.view','approvals.view','commercial.budget_approvals.decide']);
+    const post=(path,body,identity=applicant)=>request(path,{method:'POST',body,identity});
+    const notify=async identity=>expect(await request(inboxPath,{identity}),200).notifications.filter(row=>row.kind==='budget-approval');
+    const scoped=async(path,identity=applicant)=>expect(await request(`${path}/budget-approvals`,{identity}),200);
+    const config=(stages)=>({expectedPolicyId:null,effectiveFrom:today,enabled:true,ownerRole:owner.role,
+      stages:stages.map(item=>({userId:item.id,role:item.role})),reason:'Synthetic staged budget policy'});
+    const effectiveOn=addUtcDays(today,4);
+    const version=await seedApplicableAmendmentVersion(pool,applicant,roots.contract,today);
+    const contract=await amendmentWorkspace(request,'Contract',roots.contract.id);
+    await amendmentApply(request,'Contract',roots.contract.id,amendmentInput(contract,version,{effectiveOn}));
+    const engagementId=roots.engagement.id, engagementPath=route('Engagement',engagementId);
+    const engagement=await amendmentWorkspace(request,'Engagement',engagementId);
+    assert.equal((await scoped(engagementPath)).currentPolicyId,null);
+    expect(await post(`${engagementPath}/budget-policy`,config([first]),owner),403);
+    expect(await post(`${engagementPath}/budget-policy`,config([owner])),403);
+    const engagementPolicy=expect(await post(`${engagementPath}/budget-policy`,config([first,second])),201).id;
+    expect(await request(`${engagementPath}/budget-approvals`,{identity:applicant,
+      scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
+    const terms=amendmentInput(engagement,version,{effectiveOn,budget:'9000.0123',expenseBudget:'125.0001',approvalReference:staged});
+    const preview=await amendmentPreview(request,'Engagement',engagementId,terms);
+    const command={draftId:randomUUID(),expectedPolicyId:engagementPolicy,amendment:{...terms,previewToken:preview.previewToken}};
+    const bypass=expect(await post(engagementPath,command.amendment),409);
+    assert.equal(bypass.error.code,'BUDGET_APPROVAL_REQUIRED');
+    const draft=expect(await post(`${engagementPath}/budget-drafts`,command),201);
+    assert.equal(draft.status,'Draft');
+    assert.deepEqual(expect(await post(`${engagementPath}/budget-drafts`,command),201),draft);
+    assert.deepEqual((await scoped(engagementPath,first)).drafts,[]);
+    const proposerNotice=(await notify(applicant)).find(n=>n.draftId===draft.id);
+    const ownerNotice=(await notify(owner)).find(n=>n.draftId===draft.id);
+    assert.equal(proposerNotice.eventKey,'commercial.approval_required');
+    assert.equal(proposerNotice.eventId,`budget-approval/${draft.id}/draft/commercial.approval_required/${encodeURIComponent(proposerNotice.operationId)}`);
+    assert.equal(proposerNotice.transitionSequence,null);
+    assert.equal(proposerNotice.templateVersion,1);
+    assert.equal(ownerNotice.eventId,proposerNotice.eventId);
+    assert.deepEqual(ownerNotice.reasons,['commercial_change_owner']);
+    assert(!JSON.stringify(ownerNotice).includes('9000.0123'));
+    assert(!(await notify(first)).some(n=>n.draftId===draft.id));
+    const workInbox=expect(await request(inboxPath,{identity:owner}),200);
+    const ack=expect(await post(`${inboxPath}/${ownerNotice.id}/read`,{expectedOwnerKey:workInbox.ownerKey},owner),200);
+    assert(ack.notification.readAt);
+
+    const action=`${engagementPath}/budget-drafts/${draft.id}`;
+    await assert.rejects(pool.query(`insert into budget_approval_transitions(draft_id,sequence,outcome,request_id,operation_id,actor_id,active_role,reason)
+      values($1,0,'Submitted',$2,'synthetic-direct',$3,$4,'Synthetic bypass')`,[draft.id,randomUUID(),applicant.id,applicant.role]),{code:'BAP01'});
+    expect(await post(`${action}/adopt`,{}),409);
+    const submit={requestId:randomUUID()};
+    expect(await post(`${action}/submit`,submit,owner),403);
+    assert.equal(expect(await post(`${action}/submit`,submit),201).stage,0);
+    assert.equal(expect(await post(`${action}/submit`,submit),201).stage,0);
+    expect(await post(`${engagementPath}/budget-drafts`,{...command,draftId:randomUUID()}),409);
+    const firstStageNotices=(await notify(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required');
+    assert.equal(firstStageNotices.length,1);
+    const [stageNotice]=firstStageNotices;
+    assert.equal(stageNotice.eventId,`budget-approval/${draft.id}/0/approval.action_required/${encodeURIComponent(stageNotice.operationId)}`);
+    assert.equal(stageNotice.transitionSequence,0);
+    assert(!(await notify(second)).some(n=>n.draftId===draft.id));
+    const approve={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic first stage decision'};
+    expect(await post(`${action}/decide`,approve,applicant),403);
+    expect(await post(`${action}/decide`,{...approve,expectedStage:1},second),409);
+    assert.equal(expect(await post(`${action}/decide`,approve,first),201).stage,1);
+    assert.equal(expect(await post(`${action}/decide`,approve,first),201).stage,1);
+    expect(await post(`${action}/adopt`,{}),409);
+    const reject={requestId:randomUUID(),expectedStage:1,outcome:'Rejected',reason:'Synthetic required budget correction'};
+    await pool.query('update user_organization_scopes set active=false where user_id=$1',[owner.id]);
+    expect(await post(`${action}/decide`,reject,second),409);
+    await pool.query('update user_organization_scopes set active=true where user_id=$1',[owner.id]);
+    await pool.query(`create function reject_synthetic_budget_notice() returns trigger language plpgsql as $$ begin
+      if new.event_key='approval.rejected_or_correction_required' then raise exception 'Synthetic delivery failure'; end if;
+      return new; end $$;
+      create trigger reject_synthetic_budget_notice before insert on budget_approval_notices
+        for each row execute function reject_synthetic_budget_notice()`);
+    expect(await post(`${action}/decide`,reject,second),503);
+    assert.equal((await scoped(engagementPath,second)).drafts.find(row=>row.id===draft.id).stage,1);
+    assert(!(await notify(owner)).some(n=>n.draftId===draft.id&&n.eventKey==='approval.rejected_or_correction_required'));
+    await pool.query('drop trigger reject_synthetic_budget_notice on budget_approval_notices');
+    assert.equal(expect(await post(`${action}/decide`,reject,second),201).status,'Rejected');
+    const correction=(await notify(owner)).find(n=>n.draftId===draft.id&&n.eventKey==='approval.rejected_or_correction_required');
+    assert(correction);
+    assert.equal(correction.eventId,`budget-approval/${draft.id}/2/approval.rejected_or_correction_required/${encodeURIComponent(correction.operationId)}`);
+    assert.equal(correction.transitionSequence,2);
+    assert.equal(correction.templateVersion,1);
+    assert((await notify(owner)).filter(n=>n.draftId===draft.id&&n.operationId===correction.operationId).every(n=>n.eventKey===correction.eventKey));
+    expect(await post(`${action}/adopt`,{}),409);
+
+    async function submitAndAdopt(path,proposal,stages) {
+      const saved=expect(await post(`${path}/budget-drafts`,proposal),201);
+      const base=`${path}/budget-drafts/${saved.id}`;
+      expect(await post(`${base}/submit`,{requestId:randomUUID()}),201);
+      for (const [expectedStage,identity] of stages.entries()) {
+        const result=expect(await post(`${base}/decide`,{requestId:randomUUID(),expectedStage,outcome:'Approved',reason:'Synthetic authorized budget approval'},identity),201);
+        assert.equal(result.status,expectedStage+1===stages.length?'Approved':'Pending');
+      }
+      expect(await post(path,proposal.amendment),409);
+      assert.equal((await pool.query('select id from commercial_amendments where budget_approval_id=$1',[saved.id])).rowCount,0);
+      const applied=expect(await post(`${base}/adopt`,{}),201);
+      assert.deepEqual(expect(await post(`${base}/adopt`,{}),201),applied);
+      const row=(await pool.query('select budget::text,approval_reference from commercial_amendments where id=$1',[applied.id])).rows[0];
+      assert.equal(row.approval_reference,saved.id);
+      assert.equal(row.budget,proposal.amendment.budget);
+      return saved.id;
+    }
+    await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[first,second]);
+    const projectId=roots.project.id, projectPath=route('Project',projectId);
+    const project=await amendmentWorkspace(request,'Project',projectId);
+    const projectPolicy=expect(await post(`${projectPath}/budget-policy`,config([first])),201).id;
+    const projectTerms=amendmentInput(project,version,{effectiveOn,budget:'4200.0004',expenseBudget:'45.0002',approvalReference:staged});
+    const projectPreview=await amendmentPreview(request,'Project',projectId,projectTerms);
+    await submitAndAdopt(projectPath,{draftId:randomUUID(),expectedPolicyId:projectPolicy,
+      amendment:{...projectTerms,previewToken:projectPreview.previewToken}},[first]);
+    assert.equal((await pool.query('select count(*)::int n from commercial_amendments where budget_approval_id is not null')).rows[0].n,2);
+    assert.equal((await amendmentWorkspace(request,'Project',projectId)).currentTerms.budget,project.currentTerms.budget);
+  });
+});
+console.log('Budget approvals passed populated migration, scoped recipients, two stages, replay, correction, fail-closed adoption and protected future effect.');

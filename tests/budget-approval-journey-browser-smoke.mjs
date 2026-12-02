@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+import {startFixtureServer} from './support/compiled-fixture-server.mjs';
+import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {seedCapacity} from './support/worker-capacity-test.mjs';
+import {amendmentPermissions,amendmentScope,createAmendmentHierarchy,grantAmendmentPermissions,seedApplicableAmendmentVersion,
+  amendmentWorkspace,amendmentInput,amendmentApply,addUtcDays} from './support/commercial-amendments-test.mjs';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const managerPermissions=[...amendmentPermissions,'commercial.budget_approvals.configure','notifications.view'];
+const reviewerPermissions=['commercial.contracts.view','commercial.budget_approvals.decide','approvals.view','notifications.view'];
+const ownerPermissions=['commercial.contracts.view','notifications.view'];
+
+for(const threshold of [false,true]) await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await migrateCommercialDatabase(pool);
+  const {identities,today}=await seedCapacity(pool);
+  await grantAmendmentPermissions(pool);
+  for (const [person,permissions] of [[identities.manager,managerPermissions],[identities.reader,ownerPermissions],[identities.denied,reviewerPermissions]]) {
+    await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',[person.id,permissions]);
+  }
+  await withCommercialApi({databaseUrl,identities},async({request,baseUrl:apiUrl,tokenFor})=>{
+    const {contract,engagement,project}=await createAmendmentHierarchy(request,'SYN-BUDGET-BROWSER');
+    const version=await seedApplicableAmendmentVersion(pool,identities.manager,contract,today);
+    const effectiveOn=addUtcDays(today,3);
+    const current=await amendmentWorkspace(request,'Contract',contract.id);
+    await amendmentApply(request,'Contract',contract.id,amendmentInput(current,version,{effectiveOn}));
+    const fixture=await startFixtureServer({root,fixtures:['commercial-amendments','commercial-approval-inbox'],apiUrl});
+    let browser;
+    try {
+      browser=await chromium.launch({headless:true,...(process.env.WORKOS_CHROMIUM_PATH?{executablePath:process.env.WORKOS_CHROMIUM_PATH}:{})});
+      const pageFor=async(person,permissions,entry='commercial-amendments')=>{
+        const context=await browser.newContext({viewport:{width:1500,height:1100}});
+        await context.addInitScript(({session,scope,token})=>{
+          sessionStorage.setItem('workos_session',JSON.stringify(session));
+          sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+          sessionStorage.setItem('workos_api_token',token);
+        },{session:{id:person.employeeRecordId??person.id,employeeId:f.ownerId,userName:person.username,name:'Synthetic budget operator',role:person.role,
+          permissionRole:person.role,permissions},scope:amendmentScope,token:tokenFor(person)});
+        const page=await context.newPage();
+        page.setDefaultTimeout(20000);
+        await page.goto(`${fixture.url}/tests/fixtures/${entry}.html`);
+        if (entry==='commercial-amendments') {
+          await page.getByLabel('Record type',{exact:true}).selectOption('Engagement');
+          await page.getByLabel('Record',{exact:true}).selectOption(engagement.id);
+          await page.getByRole('button',{name:'Load budget approvals',exact:true}).click();
+          await page.getByLabel('Review a saved budget proposal').waitFor();
+        }
+        return page;
+      };
+      const manager=await pageFor(identities.manager,managerPermissions);
+      const button=(page,name)=>page.getByRole('button',{name,exact:true});
+      const configure=async amount=>{
+        await manager.getByText('Configure budget approval policy',{exact:true}).click();
+        await manager.getByLabel('Source owner active role').fill(identities.reader.role);
+        await manager.getByLabel('Reviewer account 1').fill(identities.denied.id);
+        await manager.getByLabel('Reviewer active role 1').fill(identities.denied.role);
+        await manager.getByLabel('Policy reason').fill('Synthetic approver assignment');
+        if(amount) await manager.getByLabel('Minimum resulting total budget for review (GBP)',{exact:true}).fill(amount);
+        await button(manager,'Save budget policy').click();
+        await manager.getByText('Budget approval policy recorded.',{exact:true}).waitFor();
+      };
+      await configure(threshold?'9200.0417':null);
+      await manager.getByLabel('Target contract version',{exact:true}).selectOption(version.id);
+      await manager.getByLabel('Effective on (UTC)',{exact:true}).fill(effectiveOn);
+      await manager.getByLabel('Amended budget (decimal)',{exact:true}).fill('9200.0417');
+      await manager.getByLabel('Reason for amendment',{exact:true}).fill('Synthetic browser budget review');
+      if(threshold) await manager.getByLabel('Approval reference',{exact:true}).fill('SYN-BROWSER-REFERENCE');
+      await button(manager,'Preview amendment').click();
+      await manager.getByRole('region',{name:'Amendment preview',exact:true}).waitFor();
+      assert.equal(await button(manager,'Confirm and apply amendment').count(),0);
+      await button(manager,'Save preview as budget proposal').click();
+      await manager.getByText('Budget proposal saved. Submit it when ready.',{exact:true}).waitFor();
+      const reviewId=await manager.getByLabel('Review a saved budget proposal').inputValue();
+      const ownerInbox=await pageFor(identities.reader,ownerPermissions,'commercial-approval-inbox');
+      await button(ownerInbox,'Load my governed notifications').click();
+      const card=ownerInbox.getByRole('article').filter({hasText:reviewId});
+      await card.getByText('Budget approval required',{exact:true}).waitFor();
+      await card.getByRole('button',{name:/Mark governed notification read/}).click();
+      await card.getByText(/In-app Required.*Read /).waitFor();
+      await button(manager,'Submit budget proposal').click();
+      await manager.getByText('Budget proposal submitted.',{exact:true}).waitFor();
+      const reviewer=await pageFor(identities.denied,reviewerPermissions);
+      await reviewer.getByLabel('Review a saved budget proposal').selectOption(reviewId);
+      await reviewer.getByRole('cell',{name:'9200.0417',exact:true}).waitFor();
+      await reviewer.getByLabel('Budget decision reason').fill('Synthetic reviewed budget terms');
+      await button(reviewer,'Approve budget stage').click();
+      await reviewer.getByText('Decision recorded.',{exact:true}).waitFor();
+      const before=(await request(`/amendments/Engagement/${engagement.id}`)).body;
+      assert.deepEqual(before.history,[]);
+      await button(manager,'Reload budget approvals').click();
+      await button(manager,'Adopt approved budget amendment').click();
+      await manager.getByText(/Approved budget terms were adopted/).waitFor();
+      const after=(await request(`/amendments/Engagement/${engagement.id}`)).body;
+      assert.equal(after.history[0].approvalReference,reviewId);
+      assert.equal(after.history[0].budget,'9200.0417');
+      assert.equal(after.currentTerms.budget,before.currentTerms.budget);
+      if(threshold) {
+        await manager.getByLabel('Record type',{exact:true}).selectOption('Project');
+        await manager.getByLabel('Record',{exact:true}).selectOption(project.id);
+        await button(manager,'Load budget approvals').click();
+        await configure('4000.0000');
+        await manager.getByLabel('Target contract version',{exact:true}).selectOption(version.id);
+        await manager.getByLabel('Effective on (UTC)',{exact:true}).fill(effectiveOn);
+        await manager.getByLabel('Amended budget (decimal)',{exact:true}).fill('3999.9999');
+        await manager.getByLabel('Reason for amendment',{exact:true}).fill('Synthetic below threshold amendment');
+        await button(manager,'Preview amendment').click();
+        await manager.getByText('Enter the direct approval reference and preview again.',{exact:true}).waitFor();
+        assert.equal(await button(manager,'Confirm and apply amendment').count(),0);
+        assert(await button(manager,'Save preview as budget proposal').isDisabled());
+        await manager.getByLabel('Approval reference',{exact:true}).fill('SYN-PROJECT-BROWSER-DIRECT');
+        await button(manager,'Preview amendment').click();
+        await button(manager,'Confirm and apply amendment').click();
+        await manager.getByText(/Amendment saved\./).waitFor();
+        const direct=(await request(`/amendments/Project/${project.id}`)).body.history[0];
+        assert.equal(direct.budget,'3999.9999');
+        assert.equal(direct.approvalReference,'SYN-PROJECT-BROWSER-DIRECT');
+      }
+    } finally {
+      await browser?.close();
+      await fixture.close();
+    }
+  });
+});
+console.log('Budget policy, exact threshold review, below-threshold direct adoption, inbox acknowledgement and independent approval passed in Chromium.');

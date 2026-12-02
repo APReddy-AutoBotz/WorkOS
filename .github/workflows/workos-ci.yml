@@ -228,6 +228,21 @@ jobs:
       - name: Verify governed amendments PostgreSQL migration and API acceptance
         run: npm run test:commercial-amendments-postgres
 
+      - name: Verify staged budget amendment approvals and populated upgrade
+        run: node tests/budget-approval-postgres-smoke.mjs
+
+      - name: Verify budget approval thresholds in PostgreSQL
+        run: node tests/budget-approval-value-threshold-postgres-smoke.mjs
+
+      - name: Verify scoped purchase order release reviews and populated upgrade
+        run: node tests/purchase-order-release-review-postgres-smoke.mjs
+
+      - name: Verify contract term review guard and populated upgrade
+        run: node tests/contract-term-review-postgres-smoke.mjs
+
+      - name: Verify staged T&M valuation policy publication and populated upgrade
+        run: node tests/tm-valuation-policy-review-postgres-smoke.mjs
+
       - name: Verify scoped client profiles PostgreSQL migration and API acceptance
         run: npm run test:client-profiles-postgres
 
@@ -250,7 +265,8 @@ jobs:
       - *install
       - *build
 
-      - name: Install Chromium for synthetic browser checks
+      - &chromium
+        name: Install Chromium for synthetic browser checks
         run: |
           npx --no-install playwright install chromium
           if ! node --input-type=module -e "import {chromium} from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
@@ -311,6 +327,9 @@ jobs:
       - name: Verify real notification diagnostics browser journey
         run: npm run test:notification-diagnostics-browser
 
+      - name: Verify provider degradation alerts and operational delivery
+        run: npm run test:integration-alert-journey
+
       - name: Verify operational timesheet CSV safety
         run: npm run test:timesheet-export-browser
 
@@ -362,6 +381,18 @@ jobs:
       - name: Verify real governed amendments PostgreSQL browser journey
         run: npm run test:commercial-amendments-journey
 
+      - name: Verify budget configuration, approval and adoption in Chromium
+        run: node tests/budget-approval-journey-browser-smoke.mjs
+
+      - name: Verify purchase order policy, review and release in Chromium
+        run: node tests/purchase-order-release-review-browser-smoke.mjs
+
+      - name: Verify contract review, inbox and publication in Chromium
+        run: node tests/contract-term-review-browser-smoke.mjs
+
+      - name: Verify T&M valuation policy review and publication in Chromium
+        run: node tests/tm-valuation-policy-review-browser-smoke.mjs
+
       - name: Verify workforce capabilities React/API/PostgreSQL journey
         run: npm run test:workforce-capabilities-journey
 
@@ -410,6 +441,34 @@ jobs:
           test:commercial-drafting-browser
           test:client-profiles-browser
           BROWSER_JOURNEYS
+
+      - name: Verify real import-to-audit browser and PostgreSQL journey
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: npm run test:import-audit-journey
+
+      - name: Verify audited Data Quality downloads in Chromium
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/data-quality-export-browser-smoke.mjs
+
+      - name: Verify real scoped client profiles PostgreSQL browser journey
+        run: npm run test:client-profiles-journey
+
+  commercial-journeys:
+    name: Verify commercial and invoice journeys
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - *chromium
 
       - name: Verify commercial ownership, approvals, adopted rates, valuation and eligibility in PostgreSQL
         run: |
@@ -487,20 +546,11 @@ jobs:
       - name: Verify commercial reviewer, finance and billing browser journeys
         run: |
           node tests/commercial-approval-journey-browser-smoke.mjs
+          node tests/commercial-reviewed-decisions-browser-smoke.mjs
           node tests/commercial-owner-journey-browser-smoke.mjs
           node tests/governed-tm-journey-browser-smoke.mjs
           node tests/rate-adoption-journey-browser-smoke.mjs
           node tests/tm-billing-eligibility-journey-browser-smoke.mjs
-
-      - name: Verify real import-to-audit browser and PostgreSQL journey
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: npm run test:import-audit-journey
-
-      - name: Verify audited Data Quality downloads in Chromium
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: node tests/data-quality-export-browser-smoke.mjs
 
       - name: Verify commercial drafting PostgreSQL migration and API acceptance
         run: npm run test:commercial-drafting-postgres
@@ -514,16 +564,15 @@ jobs:
       - name: Verify real governed lifecycle PostgreSQL browser journey
         run: npm run test:commercial-lifecycle-journey
 
-      - name: Verify real scoped client profiles PostgreSQL browser journey
-        run: npm run test:client-profiles-journey
-
   application:
     name: Run application and deployment checks
-    needs: [scope, database, journeys]
+    needs: scope
     if: needs.scope.outputs.prose != 'true'
     runs-on: ubuntu-24.04
     services: *test_services
     env: *test_env
+    outputs:
+      container-artifact-id: ${{ steps.handoff.outputs.artifact-id }}
     steps:
       - *checkout
       - *node
@@ -535,7 +584,7 @@ jobs:
           PGSSLMODE: disable
         run: npm run api:migrate
 
-      - name: Rebuild frontend after artifact hygiene tests
+      - name: Build frontend for deployment checks
         run: npm run build
 
       - name: Build production container
@@ -605,10 +654,11 @@ jobs:
       - name: Package tested container and runtime inventories
         run: bash scripts/package-tested-image.sh "workos-ci:$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/workos-image"
 
-      - name: Retain checksummed container evidence
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Stage container for the final CI gate
+        id: handoff
+        uses: &upload_artifact actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tested-image-${{ github.sha }}-${{ github.run_attempt }}
+          name: ci-container-handoff-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/workos-image/
           compression-level: 0
           if-no-files-found: error
@@ -616,7 +666,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, journeys, application]
+    needs: [scope, database, journeys, commercial-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -626,12 +676,59 @@ jobs:
           PROSE: ${{ needs.scope.outputs.prose }}
           DATABASE: ${{ needs.database.result }}
           JOURNEYS: ${{ needs.journeys.result }}
+          COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
           APPLICATION: ${{ needs.application.result }}
+          SECRETS: ${{ needs.secret-scan.result }}
+          CONTAINER_ARTIFACT_ID: ${{ needs.application.outputs.container-artifact-id }}
         run: |
-          [[ "$SCOPE" == success ]] && {
-            [[ "$PROSE" == true && "$DATABASE" == skipped && "$JOURNEYS" == skipped && "$APPLICATION" == skipped ]] ||
-            [[ "$PROSE" != true && "$DATABASE" == success && "$JOURNEYS" == success && "$APPLICATION" == success ]]
-          }
+          set -euo pipefail
+          if [[ "$SCOPE" != success || "$SECRETS" != success ]]; then
+            echo "Documentation scope and the full-history secret scan must pass." >&2
+            exit 1
+          fi
+          if [[ "$PROSE" == true ]]; then
+            [[ "$DATABASE" == skipped && "$JOURNEYS" == skipped && "$COMMERCIAL_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
+          else
+            [[ "$DATABASE" == success && "$JOURNEYS" == success && "$COMMERCIAL_JOURNEYS" == success && "$APPLICATION" == success ]]
+            [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
+
+      - name: Download the staged container by artifact ID
+        if: success() && needs.scope.outputs.prose != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.application.outputs.container-artifact-id }}
+          path: ${{ runner.temp }}/workos-image
+          digest-mismatch: error
+
+      - name: Verify the received container evidence
+        if: success() && needs.scope.outputs.prose != 'true'
+        shell: bash
+        working-directory: ${{ runner.temp }}/workos-image
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          payloads=(alpine-packages.txt image-id.txt image.tar.gz npm-runtime.cdx.json
+            npm-third-party-notices.json source-commit.txt stylesheet-notices.txt)
+          files=(*)
+          [[ "${#files[@]}" -eq 8 ]]
+          for file in SHA256SUMS "${payloads[@]}"; do
+            [[ -s "$file" && -f "$file" && ! -L "$file" ]]
+          done
+          [[ "$(cat source-commit.txt)" == "$GITHUB_SHA" ]]
+          [[ "$(cat image-id.txt)" =~ ^sha256:[0-9a-f]{64}$ ]]
+          diff <(printf '%s\n' "${payloads[@]}") <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort)
+          sha256sum --strict --check SHA256SUMS
+
+      - name: Retain checksummed container evidence
+        if: success() && needs.scope.outputs.prose != 'true'
+        uses: *upload_artifact
+        with:
+          name: tested-image-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workos-image/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   secret-scan:
     name: Scan full history for secrets

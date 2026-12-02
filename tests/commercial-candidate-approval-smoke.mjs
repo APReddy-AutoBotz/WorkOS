@@ -23,6 +23,9 @@ const policy = {
   completionInApp: false,
 };
 assert(validCommercialCandidatePolicy(policy));
+for (const [stageDueMinutes, valid] of [[1, true], [2147483647, true], [0, false], [1.5, false], [2147483648, false], ['1', false], [null, false], [true, false]]) {
+  assert.equal(validCommercialCandidatePolicy({...policy, stageDueMinutes}), valid, String(stageDueMinutes));
+}
 assert(!validCommercialCandidatePolicy({ ...policy, extra: true }));
 assert(
   !validCommercialCandidatePolicy({
@@ -37,6 +40,11 @@ assert(
   }),
 );
 assert(!validCommercialCandidatePolicy({ ...policy, candidateId: 'not-an-id' }));
+const noticeTemplate = {key:'approval.overdue_or_escalated',subject:'Late stage {{stageNumber}}',body:'Review {{sourceRef}}'};
+assert(validCommercialCandidatePolicy({...policy,stageDueMinutes:5,reminderLeadMinutes:2,escalationUserId:two,overdueTemplate:noticeTemplate}));
+assert(!validCommercialCandidatePolicy({...policy,reminderLeadMinutes:2}));
+assert(!validCommercialCandidatePolicy({...policy,stageDueMinutes:5,reminderLeadMinutes:5}));
+assert(!validCommercialCandidatePolicy({...policy,stageDueMinutes:5,overdueTemplate:{...noticeTemplate,body:'{{decisionReason}}'}}));
 assert.deepEqual(commercialApprovalState(policy, []), { status: 'Pending', sequence: 0, currentStage: 0 });
 assert.deepEqual(commercialApprovalState(policy, [{ sequence: 1, stage: 0, decision: 'Approved' }]), {
   status: 'Pending',

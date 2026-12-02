@@ -63,7 +63,7 @@ export type ContractTermsInput = {
 };
 export type ContractTerms = ContractTermsInput & {id: string; version: number};
 export type ContractSummary = {id: string; number: string; clientId: string; latestVersion: number; terms: ContractTerms; currentTerms: ContractTerms | null};
-export type ContractDetail = {id: string; number: string; clientId: string; latestVersion: number; versions: ContractTerms[]};
+export type ContractDetail = {id: string; number: string; clientId: string; latestVersion: number; versions: ContractTerms[]; termReviewPolicyId?:string};
 export type CreateContractInput = ContractTermsInput & {number: string; clientId: string; reason: string};
 export type AppendContractVersionInput = ContractTermsInput & {expectedVersion: number; reason: string};
 export type CreateEngagementInput = {
@@ -271,7 +271,8 @@ export const normalizeCommercialContract = (value: unknown): ContractDetail => {
   const item = object(value); const versions = rows(item.versions, normalizeTerms); const latestVersion = integer(item.latestVersion, 1);
   if (!versions.length || versions.length !== latestVersion || latestVersion > 200 || !versions.some(version => version.version === latestVersion)
     || new Set(versions.map(version => version.version)).size !== versions.length) throw invalid();
-  return {id: text(item.id), number: text(item.number), clientId: text(item.clientId), latestVersion, versions};
+  return {id: text(item.id), number: text(item.number), clientId: text(item.clientId), latestVersion, versions,
+    ...(item.termReviewPolicyId===undefined?{}:{termReviewPolicyId:z.string().uuid().parse(item.termReviewPolicyId)})};
 };
 const normalizeEngagement = (value: unknown): Engagement => {
   const item = object(value);
@@ -330,6 +331,44 @@ const termsBody = (input: ContractTermsInput) => ({name: input.name, model: inpu
   ...(input.installments && {installments: input.installments.map(({dueOn, amount}) => ({dueOn, amount}))}),
   billingTerms: input.billingTerms, documents: input.documents.map(document => ({name: document.name, url: document.url}))});
 export type PurchaseOrderRelease = {actorId:string; activeRole:string; approvalReference:string; reason:string; releasedAt:string};
+const poReviewId=z.string().uuid();
+const poReviewTerms=z.object({orderId:z.string(),contractId:z.string(),contractVersionId:z.string(),currency:z.string().regex(/^[A-Z]{3}$/),
+  value:costDecimal,startsOn:z.string().date(),endsOn:z.string().date(),warningThresholdPercent:costDecimal,
+  lifecycleId:z.string(),amendmentId:z.string().nullable()}).strict();
+const poReviewReceipt=z.object({id:poReviewId,policyId:poReviewId,status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),
+  stage:z.number().int().min(0).max(9).nullable(),terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
+  history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
+    actorId:poReviewId,role:z.string(),reason:z.string()}).strict()).max(11)}).strict();
+const poReviewWorkspace=z.object({currentPolicyId:poReviewId.nullable(),latestPolicyId:poReviewId.nullable(),today:z.string().date(),
+  canPropose:z.boolean(),drafts:z.array(poReviewReceipt).max(20)}).strict();
+export type PurchaseOrderReviewWorkspace=z.infer<typeof poReviewWorkspace>;
+export type PurchaseOrderReview=z.infer<typeof poReviewReceipt>;
+const reviewPath=(order:PurchaseOrder)=>`/purchase-orders/${encodeURIComponent(order.id)}/release-reviews`;
+const reviewReceipt=(value:unknown,order:PurchaseOrder,id?:string)=>{
+  const review=poReviewReceipt.parse(value);
+  if (review.terms.orderId!==order.id || review.terms.contractVersionId!==order.contractVersionId || (id&&review.id!==id)) throw invalid();
+  return review;
+};
+const contractReview=z.object({contractId:z.string(),id:poReviewId,policyId:poReviewId,status:poReviewReceipt.shape.status,
+  stage:poReviewReceipt.shape.stage,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
+  previousTerms:z.record(z.string(),z.unknown()),reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),publishedVersionId:z.string().nullable()}).strict();
+const contractReviewWorkspace=poReviewWorkspace.extend({drafts:z.array(contractReview).max(20)});
+export type ContractTermReview=Omit<z.infer<typeof contractReview>,'terms'|'previousTerms'>&{terms:ContractTerms;previousTerms:ContractTerms};
+export type ContractTermReviewWorkspace=Omit<z.infer<typeof contractReviewWorkspace>,'drafts'>&{drafts:ContractTermReview[]};
+const contractReviewPath=(id:string)=>`/contracts/${encodeURIComponent(id)}/term-reviews`;
+const contractReviewReceipt=(value:unknown,contractId:string,id?:string):ContractTermReview=>{
+  const row=contractReview.parse(value);
+  if (row.contractId!==contractId || (id&&row.id!==id)) throw invalid();
+  const reviewTerms=(material:Record<string,unknown>)=>{
+    const {serviceDimensions,servicePeriodCharges,...terms}=material;
+    if (terms.model==='managed_service') return normalizeTerms({...terms,serviceDimensions,servicePeriodCharges});
+    if (![serviceDimensions,servicePeriodCharges].every(items=>Array.isArray(items)&&items.length===0)) throw invalid();
+    return normalizeTerms(terms);
+  };
+  const previousTerms=reviewTerms(row.previousTerms);
+  const terms=reviewTerms({...row.terms,id:row.publishedVersionId??row.id,version:previousTerms.version+1});
+  return {...row,previousTerms,terms};
+};
 const releaseResponse = (value:unknown, order:PurchaseOrder): PurchaseOrderRelease | null => {
   const row=object(value);
   if (row.orderId !== order.id || row.contractVersionId !== order.contractVersionId) throw invalid();
@@ -975,6 +1014,31 @@ export const commercialDraftingService = {
         if (command && (!release || release.approvalReference!==command.approvalReference || release.reason!==command.reason)) throw invalid();
         return release;
       }),
+  inspectPurchaseOrderRelease:(order:PurchaseOrder,context:CommercialDraftingContext)=>
+    request(context,'GET',`/purchase-orders/${encodeURIComponent(order.id)}/release`,undefined,value=>({
+      release:releaseResponse(value,order),reviewRequired:object(value).reviewRequired===true,
+    })),
+  purchaseOrderReviews:(order:PurchaseOrder,context:CommercialDraftingContext)=>request(context,'GET',reviewPath(order),undefined,value=>{
+    const workspace=poReviewWorkspace.parse(value);
+    for (const review of workspace.drafts) reviewReceipt(review,order);
+    return workspace;
+  }),
+  savePurchaseOrderReviewPolicy:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;effectiveFrom:string;
+    enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string})=>
+    request(context,'POST',`${reviewPath(order)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
+  savePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{draftId:string;expectedPolicyId:string;reason:string})=>
+    request(context,'POST',reviewPath(order),{...payload,contractVersionId:order.contractVersionId},value=>reviewReceipt(value,order,payload.draftId)),
+  submitPurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,requestId:string)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/submit`,{requestId},value=>reviewReceipt(value,order,id)),
+  decidePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,payload:{requestId:string;
+    expectedStage:number;outcome:'Approved'|'Rejected';reason:string})=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/decide`,payload,value=>reviewReceipt(value,order,id),false),
+  releaseReviewedPurchaseOrder:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,reason:string)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/release`,{reason},value=>{
+      const release=releaseResponse(value,order);
+      if (!release || release.approvalReference!==id || release.reason!==reason) throw invalid();
+      return release;
+    }),
 
   getWorkspace: (context: CommercialDraftingContext | null) => request(context, 'GET', '/workspace', undefined, normalizeCommercialWorkspace),
   getContract: (id: string, context: CommercialDraftingContext | null) => request(context, 'GET', `/contracts/${encodeURIComponent(id)}`, undefined, value => {
@@ -988,6 +1052,22 @@ export const commercialDraftingService = {
       if (contract.id !== id || contract.latestVersion !== input.expectedVersion + 1) throw invalid();
       return contract;
     }),
+  contractTermReviews:(id:string,context:CommercialDraftingContext)=>request(context,'GET',contractReviewPath(id),undefined,value=>{
+    const workspace=contractReviewWorkspace.parse(value);
+    return {...workspace,drafts:workspace.drafts.map(row=>contractReviewReceipt(row,id))};
+  }),
+  saveContractTermReviewPolicy:(id:string,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;
+    effectiveFrom:string;enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string})=>
+    request(context,'POST',`${contractReviewPath(id)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
+  saveContractTermReview:(id:string,input:AppendContractVersionInput,draftId:string,expectedPolicyId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',contractReviewPath(id),{draftId,expectedPolicyId,revision:{...termsBody(input),expectedVersion:input.expectedVersion,reason:input.reason}},
+      value=>contractReviewReceipt(value,id,draftId)),
+  submitContractTermReview:(id:string,draftId:string,requestId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/submit`,{requestId},value=>contractReviewReceipt(value,id,draftId)),
+  decideContractTermReview:(id:string,draftId:string,payload:{requestId:string;expectedStage:number;outcome:'Approved'|'Rejected';reason:string},context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/decide`,payload,value=>contractReviewReceipt(value,id,draftId),false),
+  publishContractTermReview:(id:string,draftId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/publish`,{},value=>z.object({publishedVersionId:z.string().min(1)}).strict().parse(value)),
   createEngagement: (input: CreateEngagementInput, context: CommercialDraftingContext | null) => request(context, 'POST', '/engagements', {
     code: input.code, name: input.name, model: input.model, ownerId: input.ownerId, startsOn: input.startsOn, endsOn: input.endsOn, currency: input.currency,
     budget: input.budget, contractId: input.contractId, contractVersionId: input.contractVersionId, clientId: input.clientId, attributionId: input.attributionId, reason: input.reason,

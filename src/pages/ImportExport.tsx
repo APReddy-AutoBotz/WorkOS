@@ -485,6 +485,10 @@ export const ImportExport = () => {
       const outcome = await downloadReportExport(id);
       const notice = csvExportNotice(outcome, !sameOrganizationScope(expectedScope, getOrganizationScope()));
       if (notice) setLastResult(notice);
+    } catch {
+      if (sameOrganizationScope(expectedScope, getOrganizationScope())) {
+        setLastResult('The report export could not be confirmed. Check the export history before retrying.');
+      }
     } finally {
       activeExportCount.current -= 1;
       endTrackedExport();

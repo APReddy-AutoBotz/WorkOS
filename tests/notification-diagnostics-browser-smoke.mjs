@@ -33,6 +33,77 @@ async function checkTeamsRecipient(pool, employeeId) {
     client.release();
   }
 }
+const settingsHistory = async (pool, id) => (await pool.query(`select action,user_id,active_role,source,
+  organization_id,legal_entity_id,created_at,old_value,new_value from audit_logs where entity_id=$1`,[id])).rows;
+
+async function checkSettingsHistory(pool, request, identities) {
+  const templatePath = '/api/notification-templates';
+  const preferencePath = '/api/notification-preferences';
+  const template = {event_type:'SyntheticAuditTemplate',channel:'InApp',subject:'Initial subject',body:'Synthetic template body'};
+  const post = (path, body, options={}) => request(path,{method:'POST',body,...options});
+  const created = await post(templatePath,template);
+  assert.equal(created.status,200);
+  const update = await post(templatePath,{...template,subject:'Updated without an ID',active:false});
+  assert.equal(update.status,200);
+  assert.equal(update.body.id,created.body.id);
+  const templateAudit = await settingsHistory(pool,created.body.id);
+  assert.equal(templateAudit.length,2);
+  const templateChange = templateAudit.find(row=>row.new_value.subject===update.body.subject);
+  assert.equal(templateChange.action,'Update Notification Template');
+  assert.deepEqual(templateChange.old_value,created.body);
+  assert.deepEqual(templateChange.new_value,update.body);
+  assert.equal(templateChange.organization_id,null);
+  assert.equal(templateChange.legal_entity_id,null);
+
+  const preference = {employee_id:f.ownerId,event_type:'SyntheticAuditPreference'};
+  const first = await post(preferencePath,preference);
+  assert.equal(first.status,200);
+  const concurrent = await Promise.all([
+    post(preferencePath,{...preference,email:true}),
+    post(preferencePath,{...preference,teams:true}),
+    post(preferencePath,{...preference,in_app:false}),
+  ]);
+  assert(concurrent.every(r=>r.status===200 && r.body.id===first.body.id));
+  const preferenceAudit = await settingsHistory(pool,first.body.id);
+  assert.equal(preferenceAudit.length,4);
+  const persisted = JSON.parse(JSON.stringify((await pool.query('select * from notification_preferences where id=$1',[first.body.id])).rows[0]));
+  const changes = preferenceAudit.filter(row=>row.old_value!==null);
+  const key = row => [row.in_app,row.email,row.teams].join(',');
+  const byAfter = new Map(changes.map(row=>[key(row.new_value),row]));
+  let after = persisted;
+  for (let i=0;i<3;i++) {
+    const event = byAfter.get(key(after));
+    assert(event,'every edit must record the actual immediately preceding row');
+    assert.deepEqual(event.new_value,after);
+    byAfter.delete(key(after));
+    after = event.old_value;
+  }
+  assert.deepEqual(after,preferenceAudit.find(row=>row.old_value===null).new_value);
+  assert(preferenceAudit.every(row=>row.organization_id===f.organizationId && row.legal_entity_id===f.legalEntityId));
+  assert([...templateAudit,...preferenceAudit].every(row=>row.user_id===identities.manager.id
+    && row.active_role==='Admin' && row.source==='Web' && row.created_at));
+
+  const wrongScope = await post(preferencePath,{...preference,employee_id:f.otherOwnerId});
+  assert.equal(wrongScope.status,403);
+  assert.equal((await post(templatePath,template,{authenticated:false})).status,401);
+  await pool.query(`alter table audit_logs add constraint synthetic_reject_notification_setting_audit
+    check (new_value->>'subject' is distinct from 'Reject synthetic template audit'
+      and new_value->>'event_type' is distinct from 'SyntheticRejectPreferenceAudit')`);
+  try {
+    const failedTemplate = await post(templatePath,{...template,subject:'Reject synthetic template audit'});
+    const failedPreference = await post(preferencePath,{...preference,event_type:'SyntheticRejectPreferenceAudit'});
+    assert.deepEqual([failedTemplate.status,failedPreference.status],[500,500]);
+    assert.deepEqual(failedTemplate.body,{error:'Notification template save failed'});
+    assert.deepEqual(failedPreference.body,{error:'Notification preference save failed'});
+    const storedTemplate = (await pool.query('select subject from notification_templates where id=$1',[created.body.id])).rows[0];
+    assert.equal(storedTemplate.subject,update.body.subject);
+    assert.equal((await settingsHistory(pool,created.body.id)).length,2);
+    assert.equal((await pool.query("select id from notification_preferences where event_type='SyntheticRejectPreferenceAudit'")).rowCount,0);
+  } finally {
+    await pool.query('alter table audit_logs drop constraint synthetic_reject_notification_setting_audit');
+  }
+}
+
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);const identities=await seedCommercialIdentities(pool);
  await checkTeamsRecipient(pool,f.ownerId);
@@ -44,12 +115,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await pool.query("insert into notification_events(id,recipient_employee_id,event_type,title,body)values($1,$2,'SyntheticDiagnostic','Synthetic notice','Synthetic body')",[id,worker]);
   await pool.query("insert into notification_delivery_attempts(id,notification_id,channel,provider,status,response_metadata)values($1,$1,$2,'mock',$3,$4)",[id,channel,status,JSON.stringify({error:'synthetic-private-browser-diagnostic',statusCode:503})]);
  }
- await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true},async({baseUrl,tokenFor,request})=>{
+ await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true,emailProvider:'graph'},async({baseUrl,tokenFor,request})=>{
   const release=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic browser diagnostics'}});
   assert.ok([200,201].includes(release.status));
   const teams = await request('/api/organization-setup/module-releases/teams',{method:'PUT',
     body:{enabled:true,expectedRevision:0,evidence:'Synthetic Teams dispatch verification'}});
   assert.ok([200,201].includes(teams.status));
+  await checkSettingsHistory(pool,request,identities);
+  const health = await request('/api/integrations/health');
+  assert.equal(health.status,200);
+  assert.deepEqual([health.body.emailProvider,health.body.emailCredentialReady,health.body.teamsProvider,
+    health.body.teamsCredentialReady], ['graph',true,'graph',true]);
+  assert.equal(JSON.stringify(health.body).includes('sender@example.invalid'),false);
   const fixtureServer = await startFixtureServer({root, fixtures: ['notification-diagnostics'], apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try {
@@ -61,11 +138,58 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    },{identity:identities.manager,token:tokenFor(identities.manager),permissions,scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}});
    const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='error')console.error('Browser console:',message.text());});
    const table=()=>page.locator('table').filter({has:page.getByRole('columnheader',{name:'Provider',exact:true})});
-   const response=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/notification-delivery-attempts',{timeout:60000});
-   let [result]=await Promise.all([response(),page.goto(`${fixtureServer.url}/tests/fixtures/notification-diagnostics.html`,{waitUntil:'domcontentloaded',timeout:60000})]);assert.equal(result.status(),200);let rows=await result.json();assert.deepEqual(rows.map(r=>r.id),['local']);assert.equal(JSON.stringify(rows).includes('synthetic-private-browser-diagnostic'),false);
+   // A refresh triggered by a settings save can still be completing when the entity changes.
+   const diagnosticsResponse = legalEntityId => page.waitForResponse(response => {
+     const request = response.request();
+     return request.method() === 'GET'
+       && new URL(request.url()).pathname === '/api/notification-delivery-attempts'
+       && request.headers()['x-organization-id'] === f.organizationId
+       && request.headers()['x-legal-entity-id'] === legalEntityId;
+   }, {timeout:60000});
+   const [initialDiagnostics] = await Promise.all([
+     diagnosticsResponse(f.legalEntityId),
+     page.goto(`${fixtureServer.url}/tests/fixtures/notification-diagnostics.html`, {waitUntil:'domcontentloaded',timeout:60000}),
+   ]);
+   assert.equal(initialDiagnostics.status(),200);
+   const initialRows = await initialDiagnostics.json();
+   assert.deepEqual(initialRows.map(row=>row.id),['local']);
+   assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
+   const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');
+   const [templateWrite] = await Promise.all([
+     page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-templates'),
+     templateTile.getByRole('button',{name:'Disable',exact:true}).click(),
+   ]);
+   assert.equal(templateWrite.status(),200);
+   const savedTemplate = await templateWrite.json();
+   await page.getByText('ApprovalRequested template disabled.',{exact:true}).waitFor();
+   await templateTile.getByRole('button',{name:'Enable',exact:true}).waitFor();
+   const [templateAudit] = await settingsHistory(pool,savedTemplate.id);
+   assert.deepEqual([templateAudit.old_value.active,templateAudit.new_value.active],[true,false]);
+
+   const preferenceCard = page.locator('.dashboard-card').filter({has:page.getByRole('heading',{name:'Notification Preferences'})});
+   await preferenceCard.getByRole('combobox').selectOption(f.ownerId);
+   const preferenceTile = preferenceCard.getByText('ApprovalRequested',{exact:true}).locator('..');
+   const [preferenceWrite] = await Promise.all([
+     page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
+     preferenceTile.getByRole('button',{name:'Email',exact:true}).click(),
+   ]);
+   assert.equal(preferenceWrite.status(),200);
+   const savedPreference = await preferenceWrite.json();
+   assert.equal(savedPreference.employee_id,f.ownerId);
+   await page.getByText('ApprovalRequested email preference updated.',{exact:true}).waitFor();
+   const [preferenceAudit] = await settingsHistory(pool,savedPreference.id);
+   assert.equal(preferenceAudit.old_value,null);
+   assert.equal(preferenceAudit.new_value.email,true);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId});
-   [result]=await Promise.all([response(),page.reload({waitUntil:'domcontentloaded'})]);assert.equal(result.status(),200);rows=await result.json();assert.deepEqual(rows.map(r=>r.id),['other']);assert.equal(JSON.stringify(rows).includes('synthetic-private-browser-diagnostic'),false);
+   const [switchedDiagnostics] = await Promise.all([
+     diagnosticsResponse(f.otherLegalEntityId),
+     page.reload({waitUntil:'domcontentloaded'}),
+   ]);
+   assert.equal(switchedDiagnostics.status(),200);
+   const switchedRows = await switchedDiagnostics.json();
+   assert.deepEqual(switchedRows.map(row=>row.id),['other']);
+   assert.equal(JSON.stringify(switchedRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Teams',exact:true}).waitFor();assert.equal(await table().getByRole('cell',{name:'Email',exact:true}).count(),0);assert.equal(await table().locator('tbody tr').count(),1);
    assert.deepEqual(errors,[]);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.legalEntityId});
@@ -111,6 +235,30 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await checkAttempt('Delivered');
   await pool.query("update teams_user_links set status='Disabled' where employee_id=$1",[f.ownerId]);
   await checkAttempt('Failed');
+
+  for (const [title, status, metadata] of [
+    ['Synthetic accepted mail','Delivered',{mode:'graph',deterministic:true,statusCode:202}],
+    ['Synthetic rejected mail','Failed',{deterministic:true,errorCode:'NOTIFICATION_DELIVERY_FAILED'}],
+  ]) {
+    const notice = await request('/api/notifications/test-delivery',{method:'POST',
+      body:{employee_id:f.ownerId,title,channels:['InApp','Email']}});
+    assert.equal(notice.status,200);
+    const attempts = await pool.query(`select channel, provider, status, response_metadata
+      from notification_delivery_attempts where notification_id=$1 order by channel`, [notice.body.id]);
+    assert.deepEqual(attempts.rows,[
+      {channel:'Email',provider:'graph',status,response_metadata:metadata},
+      {channel:'InApp',provider:'internal',status:'Delivered',response_metadata:{mode:'internal',deterministic:true}},
+    ]);
+  }
+ });
+
+ const unsupportedProvider = 'synthetic-unrecognized-mail-provider';
+ await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true,emailProvider:unsupportedProvider},async({request})=>{
+  const health = await request('/api/integrations/health');
+  assert.equal(health.status,200);
+  assert.deepEqual([health.body.graphCredentialReady,health.body.emailProvider,health.body.email_provider,
+    health.body.emailCredentialReady,health.body.teamsCredentialReady], [true,'unknown','unknown',false,true]);
+  assert.equal(JSON.stringify(health.body).includes(unsupportedProvider),false);
  });
 });
-console.log('Real notification diagnostics browser/API: selected-entity rows, redacted network payloads and reload into authorized scope passed.');
+console.log('Real notification diagnostics browser/API: settings audit and rollback, scoped reload, Graph readiness, accepted and refused mail, and Teams delivery evidence passed.');

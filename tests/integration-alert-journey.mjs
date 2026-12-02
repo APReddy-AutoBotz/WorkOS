@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {runMigrations} from '../server/migrate.mjs';
+import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
+import {integrationAlertEventKey, processIntegrationAlerts} from '../server/modules/integrations/integration-alert-service.mjs';
+import {startFixtureServer} from './support/compiled-fixture-server.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {commercialFixture as f, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences,
+  withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const base = '/api/v1/integration-alerts';
+const inbox = '/api/v1/work-approvals/inbox';
+const must = (reply, status = 200) => {
+  assert.equal(reply.status, status, JSON.stringify(reply.body));
+  return reply.body;
+};
+const assignment = identity => ({userId:identity.id, role:identity.role});
+
+async function verifyInboxInChromium({apiUrl, identity, token, incident}) {
+  const fixture = await startFixtureServer({root, fixtures:['work-approval'], apiUrl});
+  let browser;
+  try {
+    browser = await chromium.launch({headless:true});
+    const context = await browser.newContext();
+    await context.addInitScript(({identity, token, scope}) => {
+      sessionStorage.setItem('workos_session', JSON.stringify({id:identity.employeeRecordId ?? identity.id, userName:identity.username,
+        name:'Synthetic operations owner', role:identity.role, permissionRole:identity.role, permissions:['notifications.view']}));
+      sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+      sessionStorage.setItem('workos_api_token', token);
+    }, {identity, token, scope:{organizationId:f.organizationId, legalEntityId:f.legalEntityId}});
+    const page = await context.newPage();
+    await page.goto(fixture.url + '/tests/fixtures/work-approval.html');
+    await page.getByRole('button', {name:'My notifications', exact:true}).click();
+    const panel = page.getByRole('region', {name:'Canonical work approval notifications', exact:true});
+    const load = panel.getByRole('button', {name:'Load my governed notifications', exact:true});
+    await load.click();
+    const card = panel.getByRole('article').filter({hasText:incident});
+    await card.getByText(new RegExp(integrationAlertEventKey + '.*OPERATIONAL_CRITICAL')).waitFor();
+    await card.getByText(/operations_owner.*In-app Required.*Unread/).waitFor();
+    await card.getByRole('button', {name:/Mark governed notification read/}).click();
+    await card.getByText(/In-app Required.*Read /).waitFor();
+    await load.click();
+    await card.getByText(/In-app Required.*Read /).waitFor();
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+}
+
+await withCommercialDatabase(async ({pool, databaseUrl}) => {
+  await withCommercialMigrationsThrough(148, rootDir => runMigrations({pool, rootDir, logger:{log(){}}}));
+  await seedCommercialReferences(pool);
+  const {rows:[oldFailure]} = await pool.query(`insert into integration_event_logs
+    (provider,event_type,status,organization_id,legal_entity_id) values('email','EmailNotificationFailed','Failed',$1,$2)
+    returning id,response_payload,created_at`, [f.organizationId,f.legalEntityId]);
+  const providerMigration = '149_wos07_integration_provider_alerts';
+  const checkpoint = await withCommercialMigrationsThrough(providerMigration, rootDir => runMigrations({pool, rootDir, logger:{log(){}}}));
+  assert.deepEqual(checkpoint.applied, [providerMigration]);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom(providerMigration).slice(1));
+  const retained = await pool.query('select id,response_payload,created_at from integration_event_logs where id=$1', [oldFailure.id]);
+  assert.deepEqual(retained.rows, [oldFailure]);
+  const ids = await seedCommercialIdentities(pool);
+  const admin = ids.manager, operations = ids.reader;
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+    select 'Admin',key,true from unnest($1::text[]) key on conflict (role_name,permission_key) do update set enabled=true`,
+  [['settings.manage', 'permissions.manage', 'integrations.identity', 'notifications.view', 'notifications.manage', 'employees.view']]);
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Employee','notifications.view',true)
+    on conflict (role_name,permission_key) do update set enabled=true`);
+  operations.employeeRecordId = f.ownerId;
+  await pool.query('update users set employee_record_id=$2 where id=$1', [operations.id, f.ownerId]);
+  await pool.query(`insert into notification_preferences(employee_id,event_type,in_app,email,teams)
+    values($1,$2,false,false,false)`, [f.ownerId, integrationAlertEventKey]);
+  const other = {organizationId:f.organizationId, legalEntityId:f.otherLegalEntityId};
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id) values ($1,$2,$3)',
+  [admin.id, other.organizationId, other.legalEntityId]);
+
+  const incidentCount = async () => (await pool.query('select count(*)::int n from integration_alert_incidents')).rows[0].n;
+  const operationsScope = active => pool.query('update user_organization_scopes set active=$2 where user_id=$1', [operations.id, active]);
+  const endpoint = 'https://operations.example.invalid/alerts';
+  const sends = [];
+  let accept = false;
+  const route = createOperationalAlertRoute({endpoint, token:randomUUID(), async fetchImpl(_target, input) {
+    const payload = JSON.parse(input.body);
+    assert.equal(input.headers['idempotency-key'], payload.operationId);
+    sends.push(payload);
+    return Response.json({status:'accepted', operationId:accept ? payload.operationId : randomUUID()});
+  }});
+  const options = {route, sources:{graph_email:true, graph_teams:true}, audit:recordAuditEvent,
+    logError:(code) => { throw new Error(code); }};
+  const run = changes => processIntegrationAlerts(pool, {...options, ...changes});
+  const makeDue = () => pool.query('update integration_alert_dispatch set next_attempt_at=now() where accepted_at is null');
+
+  await withCommercialApi({databaseUrl, identities:ids, emailProvider:'graph', teamsProviderFixture:true, opsAlertReceiver:true},
+    async ({request, baseUrl, tokenFor}) => {
+      const definition = {requestId:randomUUID(), expectedPolicyId:null, enabled:true, failureLimit:2, windowMinutes:5,
+        integrationAdministrator:assignment(admin), operationsOwner:assignment(operations), locale:'en-GB',
+        subject:'{{provider}} requires attention', message:'{{failureCount}} failures in {{windowMinutes}} minutes.', reason:'Synthetic provider alert policy'};
+      const adopt = (provider, body = definition, otherOptions = {}) => request(`${base}/policies/${provider}`, {method:'PUT', body, ...otherOptions});
+      const status = async provider => must(await request(base + '/policies')).policies.find(p => p.provider === provider);
+      assert.equal(must(await request(base + '/policies')).policies.length, 0);
+      assert.equal((await adopt('graph_email', definition, {identity:operations})).status, 403);
+      assert.equal((await adopt('graph_email', definition, {scope:other})).status, 403);
+      assert.equal((await adopt('graph_email', {...definition, endpoint})).status, 400);
+      assert.equal((await adopt('graph_email', {...definition, subject:'{{responsePayload}}'})).status, 400);
+      assert.equal((await adopt('finance_https', definition)).status, 409);
+
+      const emailPolicy = must(await adopt('graph_email')).policy;
+      assert.equal(must(await adopt('graph_email')).replayed, true);
+      assert.equal((await adopt('graph_email', {...definition, windowMinutes:6})).status, 409);
+      assert.equal((await adopt('graph_email', {...definition, requestId:randomUUID()})).status, 409);
+      const evidence = (await pool.query(`select new_value, user_id from audit_logs
+        where action='Configure Provider Degradation Alert' and entity_id=$1`, [emailPolicy.id])).rows[0];
+      assert.equal(evidence.user_id, admin.id);
+      assert.equal(evidence.new_value.locale, 'en-GB');
+      assert.equal(JSON.stringify(evidence).includes(endpoint), false);
+
+      for (const module of ['notifications', 'teams']) {
+        const released = await request(`/api/organization-setup/module-releases/${module}`, {method:'PUT',
+          body:{enabled:true,expectedRevision:0,evidence:'Synthetic alert journey release'}});
+        assert.ok([200,201].includes(released.status), JSON.stringify(released.body));
+      }
+      const send = (title, channel) => request('/api/notifications/test-delivery', {method:'POST',
+        body:{employee_id:f.ownerId, title, channels:['InApp',channel]}});
+      const refusedMail = async () => must(await send('Synthetic rejected mail', 'Email'));
+      // Other scopes, old observations and local configuration failures are not transport evidence for this policy.
+      await pool.query(`insert into integration_event_logs(provider,event_type,status,response_payload,organization_id,legal_entity_id,created_at)
+        values ('email','EmailNotificationFailed','Failed','{"mode":"graph"}',$1,$2,now()),
+               ('email','EmailNotificationFailed','Failed','{"mode":"graph"}',$1,$3,now()-interval '6 minutes'),
+               ('email','EmailNotificationFailed','Failed',null,$1,$3,now())`, [f.organizationId,f.otherLegalEntityId,f.legalEntityId]);
+      await refusedMail();
+      await run();
+      assert.equal((await status('graph_email')).failures, 1);
+      assert.equal(await incidentCount(), 0);
+
+      await operationsScope(false);
+      await refusedMail();
+      await run();
+      assert.equal((await status('graph_email')).unavailable, 'RECIPIENT_UNAVAILABLE');
+      assert.equal(await incidentCount(), 0);
+      assert.equal(sends.length, 0);
+      await operationsScope(true);
+      const errors = [];
+      await pool.query(`create function synthetic_alert_outbox_refusal() returns trigger language plpgsql as $$
+        begin raise exception 'Synthetic alert outbox persistence refusal'; end $$;
+        create trigger synthetic_alert_outbox_refusal before insert on integration_alert_dispatch
+        for each row execute function synthetic_alert_outbox_refusal()`);
+      try {
+        await run({logError:code => errors.push(code)});
+        assert.deepEqual(errors, ['INTEGRATION_ALERT_OBSERVATION_FAILED']);
+        assert.equal(await incidentCount(), 0);
+        assert.equal((await pool.query('select 1 from integration_alert_recipients')).rowCount, 0);
+        assert.equal(sends.length, 0);
+      } finally {
+        await pool.query('drop trigger synthetic_alert_outbox_refusal on integration_alert_dispatch');
+        await pool.query('drop function synthetic_alert_outbox_refusal()');
+      }
+      await Promise.all([run(),run()]);
+      const {incidentId} = await status('graph_email');
+      assert.ok(incidentId);
+      assert.equal(await incidentCount(), 1);
+      assert.equal(sends.length, 1);
+      assert.equal(sends[0].operationId, `integration-alert/${incidentId}`);
+      assert.equal(sends[0].policyClass, 'OPERATIONAL_CRITICAL');
+      assert.equal(sends[0].failures, 2);
+      assert.equal(JSON.stringify(sends[0]).includes('private-mail'), false);
+
+      const noticeFor = async identity => must(await request(inbox, {identity})).notifications.filter(n => n.kind === 'integration-alert');
+      const [notice] = await noticeFor(admin);
+      assert.deepEqual(notice.reasons, ['integration_administrator']);
+      assert.equal(notice.title, 'Graph Email requires attention');
+      assert.equal(notice.body, '2 failures in 5 minutes.');
+      assert.equal(notice.channelDecision, 'Required');
+      const [opsNotice] = await noticeFor(operations);
+      assert.deepEqual(opsNotice.reasons, ['operations_owner']);
+      assert.equal(opsNotice.eventId, incidentId);
+      assert.equal(must(await request(inbox, {scope:other})).notifications.filter(n => n.kind === 'integration-alert').length,0);
+      assert.equal(must(await request(base + '/incidents', {scope:other})).incidents.length,0);
+      await assert.rejects(pool.query('insert into integration_alert_reads (recipient_id,user_id) values($1,$2)', [opsNotice.id,admin.id]));
+      if (!process.argv.includes('--api-only')) await verifyInboxInChromium({apiUrl:baseUrl, identity:operations, token:tokenFor(operations), incident:incidentId});
+      const currentInbox = must(await request(inbox));
+      assert.equal((await request(`${inbox}/${opsNotice.id}/read`, {method:'POST', body:{expectedOwnerKey:currentInbox.ownerKey}})).status,404);
+
+      await makeDue();
+      await run({route:{destinationHash:'a'.repeat(64), deliver() { throw new Error('Unexpected redirection'); }}});
+      assert.equal((await status('graph_email')).alertLastResult, 'route_unavailable');
+      accept = true;
+      await makeDue();
+      await Promise.all([run(),run()]);
+      assert.equal(sends.length, 2);
+      assert.deepEqual(sends[0], sends[1]);
+      assert.equal((await status('graph_email')).alertLastResult, 'accepted');
+      assert.equal((await status('graph_email')).alertAttempts, 3);
+      const dispatchEvidence = await pool.query(`select new_value->>'status' as status from audit_logs
+        where operation_id=$1 and action='Dispatch Provider Degradation Alert' order by created_at`, [sends[0].operationId]);
+      assert.deepEqual(dispatchEvidence.rows.map(row => row.status), ['unconfirmed','route_unavailable','accepted']);
+
+      const updated = must(await adopt('graph_email', {...definition, requestId:randomUUID(), expectedPolicyId:emailPolicy.id,
+        operationsOwner:assignment(admin)})).policy;
+      await run();
+      assert.equal(await incidentCount(), 1, 'policy updates cannot reopen a continuing breach');
+      await pool.query(`update integration_event_logs set created_at=now()-interval '6 minutes'
+        where provider='email' and legal_entity_id=$1`, [f.legalEntityId]);
+      await run();
+      assert.equal((await status('graph_email')).incidentId, null);
+      assert.equal((await pool.query('select policy_id from integration_alert_recoveries where incident_id=$1', [incidentId])).rows[0].policy_id, updated.id);
+      await refusedMail();
+      await refusedMail();
+      await run();
+      assert.equal(await incidentCount(), 2);
+      assert.equal((await noticeFor(admin)).filter(n => n.reasons.length === 2).length, 1);
+
+      const teamsPolicy = must(await adopt('graph_teams', {...definition, requestId:randomUUID(), failureLimit:1})).policy;
+      must(await send('Synthetic rejected Teams activity', 'Teams'));
+      await run();
+      assert.equal((await status('graph_teams')).failures, 0, 'an absent Teams link is not a provider failure');
+      await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values($1,'synthetic-alert-target','Linked')", [f.ownerId]);
+      must(await send('Synthetic rejected Teams activity', 'Teams'));
+      await run();
+      assert.equal((await status('graph_teams')).failures, 1);
+      assert.equal(await incidentCount(), 3);
+      const disabled = must(await adopt('graph_teams', {requestId:randomUUID(), expectedPolicyId:teamsPolicy.id,
+        enabled:false, reason:'Synthetic pause'})).policy;
+      assert.equal(disabled.enabled, false);
+      assert.equal((await status('graph_teams')).enabled, false);
+    });
+});
+console.log('Scoped provider alerts passed threshold, mandatory recipients, in-app acknowledgement, outage recovery and safe route retries.');

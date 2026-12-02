@@ -15,6 +15,9 @@ import {createInvoiceActionRouter} from './modules/invoice-action/router.mjs';
 import {createInvoiceNoticeConfigRouter} from './modules/invoice-export/notice-config-router.mjs';
 import {createInvoiceCsvRouter} from './modules/invoice-export/router.mjs';
 import {createFinanceExportProvider} from './modules/invoice-export/finance-provider.mjs';
+import {createOperationalAlertRoute} from './modules/integrations/operational-alert-route.mjs';
+import {createIntegrationAlertRouter} from './modules/integrations/integration-alert-router.mjs';
+import {startIntegrationAlertWorker} from './modules/integrations/integration-alert-service.mjs';
 import {createInvoiceBatchApprovalRouter} from './modules/invoice-approval/router.mjs';
 import {createInvoiceDraftRouter} from './modules/invoice-drafts/router.mjs';
 import {createGovernedTmRouter} from './modules/commercial-tm/router.mjs';
@@ -26,8 +29,9 @@ import {createWorkforceDirectoryRouter} from './modules/workforce/directory-rout
 import {legacyApprovalScope} from './modules/approvals/legacy-approval-scope.mjs';
 import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegation-router.mjs';
 
-import {safeNotificationMetadata, safeNotificationProvider, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
+import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
+import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './modules/leave/decision-independence.mjs';
@@ -106,7 +110,7 @@ import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
-import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation } from './worker-lifecycle.mjs';
+import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
 import { assertReportingPeriodAllows, REPORTING_PERIOD_OPERATIONS, ReportingPeriodError, sendReportingPeriodError } from './reporting-periods.mjs';
 
 const { Pool } = pg;
@@ -594,7 +598,7 @@ const isoDateOnly = value => typeof value === 'string' ? value.slice(0, 10) : va
 const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simulatedDirectReportIds} = {}) => {
   if (!employee) return effectiveFrom;
   if (employee.status === 'Exited') {
-    const terminal = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Exited' order by effective_from desc limit 1 for update`,
+    const terminal = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Exited' order by worker_history.effective_from desc limit 1 for update`,
       [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
     if (!terminal) {
       const error = new Error('Worker exit conflicts with existing history');
@@ -617,7 +621,7 @@ const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simu
     error.truncated = dependencies.rows.length > 100;
     throw error;
   }
-  const latest = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by effective_from desc limit 1`,
+  const latest = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1`,
     [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
   if (latest && effectiveFrom <= isoDateOnly(latest.effective_from)) {
     const error = new Error('Worker exit conflicts with existing history');
@@ -627,21 +631,27 @@ const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simu
   return effectiveFrom;
 };
 
-const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reason) => {
+const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reason, importBatchId) => {
   const scope = req.organizationScope;
   const profile = (await client.query(`select * from worker_profiles where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 for update`,
     [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
   if (!profile) throw new Error('Worker profile synchronization failed');
   if (profile.lifecycle_status !== 'Exited') {
-    const latest = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by effective_from desc limit 1 for update`,
+    const latest = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1 for update`,
       [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
     if (latest && effectiveFrom <= isoDateOnly(latest.effective_from)) {
       const error = new Error('Worker exit conflicts with existing history');
       error.code = 'WORKER_VERSION_CONFLICT';
       throw error;
     }
-    await client.query(`update worker_history set effective_to=$4::date-1 where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null`,
-      [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom]);
+    const {rows:[closed]} = await client.query(`update worker_history set effective_to=$4::date-1
+      where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null
+      returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
+    [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom]);
+    if (closed) await audit(client, req, {
+      ...workerHistoryClosureAudit(employee.id, closed, importBatchId ? 'Exited through Employee Master import' : reason),
+      ...(importBatchId ? {source:'Employee Master CSV', importBatchId, sourceIdentifier:employee.employee_id, importProcessingResult:'Success'} : {}),
+    });
     const snapshot = { status: 'Exited', reason, source: 'canonical-employee-exit' };
     await client.query(`insert into worker_history(employee_id,organization_id,legal_entity_id,effective_from,status,snapshot,actor_id) values($1,$2,$3,$4,'Exited',$5,$6)`,
       [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom, JSON.stringify(snapshot), req.user.sub]);
@@ -788,46 +798,7 @@ const recordAllocationChangeApproval = async (client, req, { action, allocation,
   return result.rows[0];
 };
 
-const graphConfig = (purpose = 'graph') => ({
-  tenantId: process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID || process.env.TEAMS_TENANT_ID,
-  clientId: process.env.GRAPH_CLIENT_ID || process.env.ENTRA_CLIENT_ID,
-  clientSecret: process.env.GRAPH_CLIENT_SECRET || process.env.ENTRA_CLIENT_SECRET,
-  purpose,
-});
-
-const graphTokenCache = new Map();
-const getGraphAccessToken = async (purpose = 'graph') => {
-  const { tenantId, clientId, clientSecret } = graphConfig(purpose);
-  if (!tenantId || !clientId || !clientSecret) {
-    throw new Error(`${purpose} Graph credentials are not configured`);
-  }
-  const cacheKey = `${tenantId}:${clientId}:${purpose}`;
-  const cached = graphTokenCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) {
-    return cached.accessToken;
-  }
-  const body = new URLSearchParams({
-    client_id: clientId,
-    scope: 'https://graph.microsoft.com/.default',
-    client_secret: clientSecret,
-    grant_type: 'client_credentials',
-  });
-  const response = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload.access_token) {
-    throw new Error(payload.error_description || payload.error || `Graph token request failed with ${response.status}`);
-  }
-  const expiresInSeconds = Number(payload.expires_in || 3600);
-  graphTokenCache.set(cacheKey, {
-    accessToken: payload.access_token,
-    expiresAt: Date.now() + Math.max(expiresInSeconds - 60, 60) * 1000,
-  });
-  return payload.access_token;
-};
+const notificationProviders = createNotificationProviders();
 
 const renderNotificationText = (template, fallback, context) => {
   const raw = template || fallback || '';
@@ -849,9 +820,7 @@ const buildAppUrl = (path = '/') => {
 const buildTeamsActionUrl = (token) => buildAppUrl(`/teams/actions/${encodeURIComponent(token)}`);
 
 const credentialChecks = () => {
-  const graphTenant = Boolean(process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID || process.env.TEAMS_TENANT_ID);
-  const graphClient = Boolean(process.env.GRAPH_CLIENT_ID || process.env.ENTRA_CLIENT_ID);
-  const graphSecret = Boolean(process.env.GRAPH_CLIENT_SECRET || process.env.ENTRA_CLIENT_SECRET);
+  const {configured, health} = notificationProviders;
   return [
     { area: 'Core', key: 'APP_URL', label: 'Application URL', configured: Boolean(process.env.APP_URL) },
     { area: 'Core', key: 'API_SESSION_SECRET', label: 'API session secret', configured: Boolean(process.env.API_SESSION_SECRET && process.env.API_SESSION_SECRET !== 'dev-only-change-me'), secret: true },
@@ -860,15 +829,15 @@ const credentialChecks = () => {
     { area: 'Identity', key: 'ENTRA_CLIENT_ID', label: 'Entra client ID', configured: Boolean(getEntraClientId()) },
     { area: 'Identity', key: 'ENTRA_CLIENT_SECRET', label: 'Entra client secret', configured: Boolean(getEntraClientSecret()), secret: true },
     { area: 'Identity', key: 'ENTRA_REDIRECT_URI', label: 'Registered Entra redirect URI or APP_URL fallback', configured: Boolean(process.env.ENTRA_REDIRECT_URI || process.env.APP_URL) },
-    { area: 'Email', key: 'EMAIL_PROVIDER', label: 'Email provider set to Graph', configured: (process.env.EMAIL_PROVIDER || 'mock') === 'graph' },
-    { area: 'Email', key: 'GRAPH_TENANT_ID', label: 'Graph tenant ID', configured: graphTenant },
-    { area: 'Email', key: 'GRAPH_CLIENT_ID', label: 'Graph client ID', configured: graphClient },
-    { area: 'Email', key: 'GRAPH_CLIENT_SECRET', label: 'Graph client secret', configured: graphSecret, secret: true },
-    { area: 'Email', key: 'GRAPH_SENDER_UPN', label: 'Graph sender mailbox UPN', configured: Boolean(process.env.GRAPH_SENDER_UPN || process.env.SMTP_FROM) },
-    { area: 'Teams', key: 'TEAMS_PROVIDER', label: 'Teams provider set to Graph', configured: (process.env.TEAMS_PROVIDER || 'mock') === 'graph' },
-    { area: 'Teams', key: 'TEAMS_TENANT_ID', label: 'Teams tenant ID', configured: Boolean(process.env.TEAMS_TENANT_ID || process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID) },
-    { area: 'Teams', key: 'TEAMS_APP_ID', label: 'Teams app ID', configured: Boolean(process.env.TEAMS_APP_ID) },
-    { area: 'Teams', key: 'TEAMS_ACTIVITY_TYPE', label: 'Teams activity type', configured: Boolean(process.env.TEAMS_ACTIVITY_TYPE) },
+    { area: 'Email', key: 'EMAIL_PROVIDER', label: 'Email provider set to Graph', configured: health.emailProvider === 'graph' },
+    { area: 'Email', key: 'GRAPH_TENANT_ID', label: 'Graph tenant ID', configured: configured.tenant },
+    { area: 'Email', key: 'GRAPH_CLIENT_ID', label: 'Graph client ID', configured: configured.client },
+    { area: 'Email', key: 'GRAPH_CLIENT_SECRET', label: 'Graph client secret', configured: configured.secret, secret: true },
+    { area: 'Email', key: 'GRAPH_SENDER_UPN', label: 'Graph sender mailbox UPN', configured: configured.sender },
+    { area: 'Teams', key: 'TEAMS_PROVIDER', label: 'Teams provider set to Graph', configured: health.teamsProvider === 'graph' },
+    { area: 'Teams', key: 'TEAMS_TENANT_ID', label: 'Teams tenant ID', configured: configured.tenant },
+    { area: 'Teams', key: 'TEAMS_APP_ID', label: 'Teams app ID', configured: configured.teamsApp },
+    { area: 'Teams', key: 'TEAMS_ACTIVITY_TYPE', label: 'Teams activity type', configured: configured.teamsActivity },
   ];
 };
 
@@ -1039,76 +1008,6 @@ const recordNotificationAttempt = async (client, {
   return result.rows[0];
 };
 
-const deliverGraphEmail = async ({ recipient, subject, body }) => {
-  const sender = process.env.GRAPH_SENDER_UPN || process.env.SMTP_FROM;
-  if (!sender) throw new Error('GRAPH_SENDER_UPN is not configured');
-  if (!recipient?.email) throw new Error('Recipient email is not available');
-  const token = await getGraphAccessToken('email');
-  const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(sender)}/sendMail`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      message: {
-        subject,
-        body: { contentType: 'Text', content: body },
-        toRecipients: [{ emailAddress: { address: recipient.email } }],
-      },
-      saveToSentItems: false,
-    }),
-  });
-  const responseText = await response.text();
-  if (!response.ok) {
-    throw new Error(responseText || `Graph sendMail failed with ${response.status}`);
-  }
-  return { statusCode: response.status, sender, recipient: recipient.email };
-};
-
-const deliverGraphTeamsActivity = async ({ teamsUser, subject, body, actionUrl }) => {
-  const appId = process.env.TEAMS_APP_ID;
-  if (!appId) throw new Error('TEAMS_APP_ID is not configured');
-  const token = await getGraphAccessToken('teams');
-  const topic = {
-    source: 'text',
-    value: subject,
-  };
-  const webUrl = actionUrl || process.env.APP_URL || '';
-  topic.webUrl = String(webUrl).startsWith('https://teams.microsoft.com/l/')
-    ? webUrl
-    : `https://teams.microsoft.com/l/app/${appId}`;
-  const requestBody = {
-    topic,
-    activityType: process.env.TEAMS_ACTIVITY_TYPE || 'systemDefault',
-    previewText: { content: body },
-    templateParameters: [
-      { name: 'actor', value: 'Configured product' },
-      { name: 'reason', value: subject },
-    ],
-    teamsAppId: appId,
-  };
-  const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(teamsUser)}/teamwork/sendActivityNotification`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestBody),
-  });
-  const responseText = await response.text();
-  if (!response.ok) {
-    throw new Error(responseText || `Graph Teams activity failed with ${response.status}`);
-  }
-  return { statusCode: response.status, teamsUser, activityType: requestBody.activityType };
-};
-
-const notificationProviderForChannel = (channel) => {
-  if (channel === 'Email') return process.env.EMAIL_PROVIDER || 'mock';
-  if (channel === 'Teams') return process.env.TEAMS_PROVIDER || 'mock';
-  return 'internal';
-};
-
 const fetchNotificationRecipient = async (client, recipientEmployeeId) => {
   if (!recipientEmployeeId) return null;
   const result = await client.query(`
@@ -1179,24 +1078,26 @@ const sendNotification = async (client, req, {
     };
     const subject = renderNotificationText(template?.subject, title, context);
     const messageBody = renderNotificationText(template?.body, body, context);
-    const selectedProvider = safeNotificationProvider(provider || notificationProviderForChannel(deliveryChannel));
+    const selectedProvider = notificationProviders.modeFor(deliveryChannel, provider);
     try {
       let metadata = { mode: selectedProvider, deterministic: true };
-      if (deliveryChannel === 'Email' && selectedProvider === 'graph') {
-        const brand = recipient?.organization_id && (await client.query(
+      if (deliveryChannel === 'Email') {
+        const brand = selectedProvider === 'graph' && recipient?.organization_id && (await client.query(
           `select branding->>'emailBrand' as label from organization_profile_versions
            where organization_id=$1 and current_date between effective_from and coalesce(effective_to,'infinity'::date)
            order by effective_from desc limit 1`, [recipient.organization_id],
         )).rows[0]?.label;
-        metadata = { ...metadata, ...(await deliverGraphEmail({ recipient, subject:brand ? brand + ' · ' + subject : subject, body: messageBody })) };
-      } else if (deliveryChannel === 'Email' && selectedProvider !== 'mock') {
-        throw new Error(`Email provider ${selectedProvider} is not supported by this build`);
-      } else if (deliveryChannel === 'Teams' && selectedProvider === 'graph') {
-        const receipt = await deliverToLinkedTeamsUser(client, recipientEmployeeId, graphConfig('teams').tenantId,
-          teamsUser => deliverGraphTeamsActivity({teamsUser, subject, body:messageBody, actionUrl}));
-        metadata = {...metadata, ...receipt};
-      } else if (deliveryChannel === 'Teams' && selectedProvider !== 'mock') {
-        throw new Error(`Teams provider ${selectedProvider} is not supported by this build`);
+        const receipt = await notificationProviders.sendEmail(selectedProvider, {
+          recipient, subject: brand ? `${brand} · ${subject}` : subject, body: messageBody,
+        });
+        metadata = { ...metadata, ...receipt };
+      } else if (deliveryChannel === 'Teams') {
+        const message = {subject, body: messageBody, actionUrl};
+        const receipt = selectedProvider === 'graph'
+          ? await deliverToLinkedTeamsUser(client, recipientEmployeeId, notificationProviders.teamsTenantId,
+            teamsUser => notificationProviders.sendTeams(selectedProvider, {...message, teamsUser}))
+          : await notificationProviders.sendTeams(selectedProvider, message);
+        metadata = { ...metadata, ...receipt };
       }
       await recordNotificationAttempt(client, {
         notificationId: event.id,
@@ -1232,7 +1133,8 @@ const sendNotification = async (client, req, {
         entityType: entityType || 'NotificationEvent',
         entityId: entityId || event.id,
         status: 'Failed',
-        responsePayload: { errorCode: notificationFailureCode },
+        responsePayload: { errorCode: notificationFailureCode,
+          ...(error?.code === graphTransportFailureCode && selectedProvider === 'graph' ? {mode:'graph'} : {}) },
         organizationScope: req?.organizationScope,
       });
     }
@@ -1710,21 +1612,23 @@ app.post('/api/auth/change-password', requireDatabase, requireIdentity, async (r
       return;
     }
     const passwordHash = await scryptHash(parsed.data.newPassword);
-    await client.query(
-      'update users set password_hash = $1, must_change_password = false, updated_at = now() where id = $2',
+    const changed = (await client.query(
+      'update users set password_hash = $1, must_change_password = false, updated_at = now() where id = $2 returning must_change_password',
       [passwordHash, user.id]
-    );
+    )).rows[0];
     await audit(client, req, {
       module: 'Auth',
       action: 'Change Password',
       entityType: 'User',
       entityId: user.id,
+      oldValue: { mustChangePassword: user.must_change_password },
+      newValue: { mustChangePassword: changed.must_change_password },
       details: `Changed password for ${user.username}`,
       // Password changes affect the account across organization scopes.
       organizationScope: null,
     });
     await client.query('commit');
-    res.json({ status: 'ok', mustChangePassword: false });
+    res.json({ status: 'ok', mustChangePassword: changed.must_change_password });
   } catch (error) {
     await client.query('rollback');
     console.error(error);
@@ -1771,20 +1675,22 @@ app.post('/api/users/:id/password-reset', requireDatabase, requireAuth, requireP
       return;
     }
     const passwordHash = await scryptHash(temporaryPassword);
-    const mustChangePassword = parsed.data.mustChangePassword ?? true;
-    await client.query(
+    const reset = (await client.query(
       `update users u set password_hash = $1, must_change_password = $2, updated_at = now()
        from employees e
        where u.id = $3 and e.id = u.employee_record_id
-         and e.organization_id = $4 and e.legal_entity_id = $5`,
-      [passwordHash, mustChangePassword, user.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
-    );
+         and e.organization_id = $4 and e.legal_entity_id = $5
+       returning u.must_change_password`,
+      [passwordHash, parsed.data.mustChangePassword ?? true, user.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
+    )).rows[0];
+    const mustChangePassword = reset.must_change_password;
     await audit(client, req, {
       module: 'Admin',
       action: 'Reset Password',
       entityType: 'User',
       entityId: user.id,
       details: `Reset password for ${user.username}`,
+      oldValue: { mustChangePassword: user.must_change_password },
       newValue: { mustChangePassword },
     });
     await client.query('commit');
@@ -2091,7 +1997,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     if (!userResult.rowCount) throw Object.assign(new Error('The generated login name is already bound to another account.'), {statusCode: 409, code: 'LOGIN_BINDING_CONFLICT'});
     await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,$4) on conflict(user_id,organization_id,legal_entity_id) do update set active=excluded.active`,[userResult.rows[0].id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,employee.status !== 'Exited']);
     if (previous?.status === 'Exited' && employee.status !== 'Exited') {
-      await synchronizeWorkerReactivation(client, {
+      const closed = await synchronizeWorkerReactivation(client, {
         employeeId: employee.id,
         organizationId: req.organizationScope.organizationId,
         legalEntityId: req.organizationScope.legalEntityId,
@@ -2101,6 +2007,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
         reason: 'Reactivated through employee save',
         source: 'Employee save',
       });
+      await audit(client, req, workerHistoryClosureAudit(employee.id, closed, 'Reactivated through employee save'));
     }
     await assignEmployeeRoles(client, req, {
       userId: userResult.rows[0].id, requestedRoles: parsed.data.roles, newAccount: !existingUser,
@@ -3907,7 +3814,8 @@ app.post('/api/integrations/entra-role-mappings', requireDatabase, requireAuth, 
 
 app.get('/api/integrations/teams-user-links', requireDatabase, requireAuth, requirePermission('integrations.teams'), requireModuleRelease('teams'), (req, res) => {
   run(res, `
-    select tul.*, e.name as employee_name
+    select tul.id, tul.employee_id, tul.teams_user_id, tul.teams_upn, tul.teams_tenant_id,
+           tul.status, tul.linked_at, tul.updated_at, e.name as employee_name
     from teams_user_links tul
     join employees e on e.id = tul.employee_id
     where e.organization_id=$1 and e.legal_entity_id=$2
@@ -3963,29 +3871,40 @@ app.post('/api/integrations/teams-user-links', requireDatabase, requireAuth, req
       update employees set teams_user_id=$2, updated_at=now()
       where id=$1 and organization_id=$3 and legal_entity_id=$4
     `, [employee.id, parsed.data.teams_user_id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+    const {provenance_reference: provenanceReference, ...link} = result.rows[0];
+    const linkEvidence = {
+      provenanceReference,
+      status: link.status,
+      mutation: previous ? 'Updated' : 'Created',
+      providerIdentifierChanged: (previous?.teams_user_id ?? null) !== link.teams_user_id,
+      providerAccountChanged: (previous?.teams_upn ?? null) !== link.teams_upn,
+      providerTenantChanged: (previous?.teams_tenant_id ?? null) !== link.teams_tenant_id,
+    };
     await logIntegrationEvent(client, {
       provider: 'teams',
       eventType: 'TeamsUserLinkUpserted',
       entityType: 'TeamsUserLink',
-      entityId: result.rows[0].id,
-      responsePayload: result.rows[0],
+      entityId: provenanceReference,
+      responsePayload: linkEvidence,
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
       module: 'Integrations',
       action: previous ? 'Update Teams User Link' : 'Create Teams User Link',
       entityType: 'TeamsUserLink',
-      entityId: result.rows[0].id,
-      oldValue: previous,
-      newValue: result.rows[0],
+      entityId: provenanceReference,
+      oldValue: previous ? {provenanceReference, status: previous.status} : null,
+      newValue: linkEvidence,
       details: `${previous ? 'Updated' : 'Created'} Teams user link`,
-      source: 'System',
+      source: 'Teams',
+      sourceIdentifier: provenanceReference,
+      importProcessingResult: 'Success',
     });
     await client.query('commit');
-    res.json(result.rows[0]);
+    res.json(link);
   } catch (error) {
     await client.query('rollback');
-    console.error(error);
+    console.error('Teams user link save failed', {correlationId: req.correlationId, code: error.code});
     res.status(500).json({ error: 'Teams user link save failed' });
   } finally {
     client.release();
@@ -4267,13 +4186,8 @@ app.use('/api/v1', integrationHistoryRouter);
 
 app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermission('integrations.identity'), async (req, res) => {
   try {
-    const graphReady = Boolean((process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID || process.env.TEAMS_TENANT_ID)
-      && (process.env.GRAPH_CLIENT_ID || process.env.ENTRA_CLIENT_ID)
-      && (process.env.GRAPH_CLIENT_SECRET || process.env.ENTRA_CLIENT_SECRET));
-    const emailReady = (process.env.EMAIL_PROVIDER || 'mock') === 'mock'
-      || (graphReady && Boolean(process.env.GRAPH_SENDER_UPN || process.env.SMTP_FROM));
-    const teamsReady = (process.env.TEAMS_PROVIDER || 'mock') === 'mock'
-      || (graphReady && Boolean(process.env.TEAMS_APP_ID));
+    const {emailProvider, teamsProvider, graphCredentialReady, emailCredentialReady,
+      teamsCredentialReady, teamsActivityType} = notificationProviders.health;
     const result = await pool.query(`
       with active_employees as (
         select id from employees
@@ -4309,8 +4223,8 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
         (select count(*)::int from active_employees ae where not exists (
           select 1 from teams_user_links tul where tul.employee_id = ae.id and tul.status = 'Linked'
         )) as missing_teams_links
-    `, [process.env.IDENTITY_PROVIDER || 'local', process.env.TEAMS_PROVIDER || 'mock',
-      process.env.EMAIL_PROVIDER || 'mock', req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+    `, [process.env.IDENTITY_PROVIDER || 'local', teamsProvider, emailProvider,
+      req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
     const events = await pool.query(`
       select * from integration_event_logs
       where organization_id=$1 and legal_entity_id=$2
@@ -4341,10 +4255,10 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       recentFailures: row.recent_failures,
       missingIdentityLinks: row.missing_identity_links,
       missingTeamsLinks: row.missing_teams_links,
-      graphCredentialReady: graphReady,
-      emailCredentialReady: emailReady,
-      teamsCredentialReady: teamsReady,
-      teamsActivityType: process.env.TEAMS_ACTIVITY_TYPE || 'systemDefault',
+      graphCredentialReady,
+      emailCredentialReady,
+      teamsCredentialReady,
+      teamsActivityType,
       credentialChecks: credentialChecks(),
       events: redactIntegrationHistoryRows(events.rows),
     });
@@ -5042,6 +4956,7 @@ const auditHistoryRouter = createAuditHistoryRouter({
   requireAuth,
   requireIdentity,
   requirePermission,
+  audit,
 });
 app.use('/api', auditHistoryRouter);
 app.use('/api/v1', auditHistoryRouter);
@@ -6177,7 +6092,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,$4) on conflict(user_id,organization_id,legal_entity_id) do update set active=excluded.active`,[userResult.rows[0].id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,employee.status !== 'Exited']);
       if (previous?.status === 'Exited' && employee.status !== 'Exited') {
         try {
-          await synchronizeWorkerReactivation(client, {
+          const closed = await synchronizeWorkerReactivation(client, {
             employeeId: employee.id,
             organizationId: req.organizationScope.organizationId,
             legalEntityId: req.organizationScope.legalEntityId,
@@ -6186,6 +6101,10 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
             status: employee.status,
             reason: `Reactivated through employee import ${fileName}`,
             source: 'Employee import',
+          });
+          await audit(client, req, {
+            ...workerHistoryClosureAudit(employee.id, closed, 'Reactivated through Employee Master import'),
+            source:'Employee Master CSV', importBatchId, sourceIdentifier:employee.employee_id, importProcessingResult:'Success',
           });
           await client.query(`release savepoint ${reactivationSavepoint}`);
         } catch (error) {
@@ -6209,7 +6128,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         getPermissions: getEffectivePermissionsForUser, audit,
       });
       if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
-        await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`);
+        await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`, importBatchId);
       }
       await audit(client, req, {
         module: 'Import',
@@ -6653,6 +6572,19 @@ const financeProvider = process.env.FINANCE_EXPORT_ENDPOINT || process.env.FINAN
   ? createFinanceExportProvider({endpoint:process.env.FINANCE_EXPORT_ENDPOINT,token:process.env.FINANCE_EXPORT_TOKEN})
   : null;
 app.use('/api/v1/invoice-csv',createInvoiceCsvRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,financeProvider,logError:e=>console.error('Invoice CSV failed',e?.code||'UNKNOWN')}));
+const integrationAlertOptions = {
+  pool, requireDatabase, requireAuth, requirePermission, audit,
+  sources: {
+    graph_email: notificationProviders.health.emailProvider === 'graph' && notificationProviders.health.emailCredentialReady,
+    graph_teams: notificationProviders.health.teamsProvider === 'graph' && notificationProviders.health.teamsCredentialReady,
+    finance_https: financeProvider?.destinationHash,
+  },
+  route:createOperationalAlertRoute({endpoint:process.env.OPS_ALERT_ENDPOINT, token:process.env.OPS_ALERT_TOKEN}),
+  logError:(code, scope) => console.error(JSON.stringify({level:'error', operation:'integration.alert', code,
+    timestamp:new Date().toISOString(), correlationId:crypto.randomUUID(), ...(scope ? {organizationId:scope.organization_id, legalEntityId:scope.legal_entity_id,
+      provider:scope.provider} : {})})),
+};
+app.use('/api/v1/integration-alerts', createIntegrationAlertRouter(integrationAlertOptions));
 app.use('/api/v1/milestone-billing',createMilestoneBillingRouter({pool,requireDatabase,requireAuth,audit,logError:e=>console.error('Milestone billing eligibility failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-action-notices',createInvoiceActionRouter({pool,requireDatabase,requireAuth,audit,buildEmployeeScopeWhere,logError:e=>console.error('Invoice action notification failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-drafts',createInvoiceDraftRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Invoice draft failed',e?.code||'UNKNOWN')}));
@@ -6713,6 +6645,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startPurchaseOrderRiskWorker(pool,server),
   startOverdueWorkWorker(pool,server,workApprovalOptions),
   startRetainerRiskWorker(pool,server),
+  startIntegrationAlertWorker(pool,server,integrationAlertOptions),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {
