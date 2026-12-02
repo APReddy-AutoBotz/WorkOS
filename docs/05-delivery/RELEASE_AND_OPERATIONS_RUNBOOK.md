@@ -256,6 +256,14 @@ The affected worker and the distinct scoped project manager can read and acknowl
 
 For a pending source, an authorized operations reader can join `assignment_notice_schedule.version_id` to `assignment_versions.id` and filter on organization and legal entity. A `RECIPIENT_UNAVAILABLE` issue calls for checking the existing worker or manager account link, active role and scoped permissions. The scheduler retries a due source after five minutes. Inspect external attempts through the event selector. Disable the affected external channel policies for rollback and retain source, schedule, in-app and attempt evidence. Reconcile uncertain provider acceptance before taking another delivery action.
 
+### Commercial pre-submission notices
+
+Apply migration 166. Under **External delivery event**, select **Commercial draft requires approval submission**. An authorized settings operator can independently publish localized plain-text Email and Teams policies for the selected legal entity. An optional channel follows recipient preference. A required channel overrides the channel preference. Both use the same scoped requester and change-owner receipts as the mandatory in-app notice.
+
+The dispatcher uses the retained rate or cost candidate prompt, budget draft, purchase-order release draft, contract-term draft, or T&M valuation-policy draft. It rechecks the exact effective policy, ownership and draft action before dispatch. A generic submission, supersession, changed owner or lost access can suppress a queued pre-submission attempt while its in-app history remains available to the authorized account. The generic stage continues to use its own canonical approval event.
+
+Inspect sanitized attempts in the same event selector. Disable the affected channels for rollback. Preserve the migration, policy versions, canonical receipts and delivery attempts. Reconcile an indeterminate provider result against its retained attempt before sending again.
+
 ### Provider degradation alerts
 
 Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.

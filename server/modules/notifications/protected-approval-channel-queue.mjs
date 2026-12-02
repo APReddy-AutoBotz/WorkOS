@@ -4,6 +4,7 @@ import {assignmentEffectiveNoticeKey} from '../../../shared/assignment-effective
 export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
 export const approvalStageActionKey = 'approval.action_required';
 export const approvalStageOverdueKey = 'approval.overdue_or_escalated';
+export const commercialPromptKey = 'commercial.approval_required';
 
 export const protectedApprovalChannelLedger = Object.freeze({
   policies: 'protected_approval_channel_policies',
@@ -32,11 +33,34 @@ export const assignmentNoticeChannelLedger = Object.freeze({
   eventKeys:Object.freeze([assignmentEffectiveNoticeKey]),
 });
 
+export const commercialPromptChannelLedger = Object.freeze({
+  policies:'commercial_prompt_channel_policies',
+  deliveries:'commercial_prompt_channel_deliveries',
+  attempts:'commercial_prompt_channel_attempts',
+  eventKeys:Object.freeze([commercialPromptKey]),
+});
+
 export function enqueueApprovalNoticeChannels(client, req, notice) {
   if (notice.eventKey === protectedApprovalCorrectionKey)
     return enqueue(client, req, notice, notice.eventKey, protectedApprovalChannelLedger);
   if (approvalStageChannelLedger.eventKeys.includes(notice.eventKey))
     return enqueue(client, req, notice, notice.eventKey, approvalStageChannelLedger);
+  if (notice.eventKey === commercialPromptKey)
+    return enqueue(client, req, notice, notice.eventKey, commercialPromptChannelLedger);
+}
+
+export async function enqueueCandidatePromptChannels(client, req, promptId) {
+  const {rows:[schema]} = await client.query("select to_regclass('public.commercial_pre_submission_channel_sources') as ready");
+  if (!schema.ready) return;
+  const scope = req.organizationScope;
+  const {rows} = await client.query(`select *, created_at::text as policy_as_of from commercial_pre_submission_channel_sources
+    where (organization_id, legal_entity_id, source_kind, source_id) = ($1,$2,'CommercialPrompt',$3)`,
+    [scope.organizationId, scope.legalEntityId, promptId]);
+  for (const row of rows) await enqueueApprovalNoticeChannels(client, req, {
+    eventKey:commercialPromptKey, sourceKind:row.source_kind, eventId:row.event_id, recipientId:row.recipient_id,
+    accountId:row.user_id, operationId:row.operation_id, templateId:row.template_id, locale:row.locale, reasons:row.reasons,
+    policyAsOf:row.policy_as_of,
+  });
 }
 
 export function enqueueWorkPeriodChannels(client, req, notice) {
@@ -79,7 +103,7 @@ async function enqueue(client, req, notice, eventKey, ledger) {
     with current_policies as (
       select distinct on (channel) id, channel, mode
       from ${ledger.policies}
-      where organization_id = $1 and legal_entity_id = $2 and effective_at <= clock_timestamp()
+      where organization_id = $1 and legal_entity_id = $2 and effective_at <= coalesce($12::timestamptz, clock_timestamp())
       ${ledger.eventKeys ? 'and event_key = $3' : ''}
       order by channel, revision desc
     ), recipient as (
@@ -119,6 +143,6 @@ async function enqueue(client, req, notice, eventKey, ledger) {
   `, [
     organizationId, legalEntityId, eventKey, notice.accountId,
     notice.sourceKind, notice.eventId, notice.recipientId, notice.operationId,
-    String(notice.templateId), notice.locale, notice.reasons,
+    String(notice.templateId), notice.locale, notice.reasons, notice.policyAsOf ?? null,
   ]);
 }

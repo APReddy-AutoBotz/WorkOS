@@ -3,6 +3,7 @@ import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './su
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {amendmentTransition} from './support/commercial-amendments-test.mjs';
@@ -38,6 +39,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.deepEqual(ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201),legacyReceipt);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key='commercial.purchase_order_reviews.configure'")).rows[0].n,0);
     await pool.query("insert into user_permission_grants(user_id,permission_key)values($1,'commercial.purchase_order_reviews.configure')",[author.id]);
@@ -68,6 +70,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const prompt=(await notices(owner)).find(item=>item.draftId===draft.id);
     assert.equal(prompt.eventId,`purchase-order-review/${draft.id}/draft/commercial.approval_required/${encodeURIComponent(prompt.operationId)}`);
     assert.deepEqual(prompt.reasons,['commercial_change_owner']);
+    await assertCommercialPromptIntent(pool,prompt,owner.id,'PurchaseOrder');
     assert(!JSON.stringify(prompt).includes(draft.terms.value));
     const ownerInbox=ok(await request(inbox,{identity:owner}),200);
     const acknowledgement=ok(await post(`${inbox}/${prompt.id}/read`,{expectedOwnerKey:ownerInbox.ownerKey},owner),200);

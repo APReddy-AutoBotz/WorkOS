@@ -73,7 +73,8 @@ async function failureSample(client, policy, source) {
     const {rows:[schema]} = await client.query(`
       select to_regclass('public.protected_approval_graph_failures') as available,
         to_regclass('public.approval_stage_graph_failures') as stage,
-        to_regclass('public.assignment_notice_graph_failures') as assignment
+        to_regclass('public.assignment_notice_graph_failures') as assignment,
+        to_regclass('public.commercial_prompt_graph_failures') as commercial_prompt
     `);
     if (schema.available) {
       parameters.push(graphChannels[policy.provider]);
@@ -84,6 +85,9 @@ async function failureSample(client, policy, source) {
         where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
           and p.observed_at > since and p.observed_at <= sampled)`;
       if (schema.assignment) protectedFailures += ` + (select count(*) from assignment_notice_graph_failures p
+        where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
+          and p.observed_at > since and p.observed_at <= sampled)`;
+      if (schema.commercial_prompt) protectedFailures += ` + (select count(*) from commercial_prompt_graph_failures p
         where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
           and p.observed_at > since and p.observed_at <= sampled)`;
     }

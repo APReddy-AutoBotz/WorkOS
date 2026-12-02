@@ -142,6 +142,9 @@ jobs:
       - name: Verify effective assignment notices and delivery in PostgreSQL
         run: node tests/assignment-effective-notice-journey.mjs
 
+      - name: Verify commercial pre-submission notices and delivery in PostgreSQL
+        run: node tests/commercial-prompt-delivery-journey.mjs
+
       - name: Verify scoped workforce directory postgres
         run: npm run test:workforce-directory-postgres
 
