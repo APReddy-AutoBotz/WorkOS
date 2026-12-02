@@ -1,4 +1,5 @@
 import {stageDeliveryHistory} from './assignment-leave-escalation.mjs';
+import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
 import {sourceReminderInboxRows} from './source-reminder-inbox.mjs';
 import {currentStageDeadline} from '../../../shared/approval-stage-deadline.mjs';
 import {assertIndependentLeaveDecision} from '../leave/decision-independence.mjs';
@@ -55,7 +56,19 @@ const emit=async(c,req,v,key,sequence,stage,reason,o)=>{
  // private leave source reason and calendar payload never enter notifications.
  const rendered=renderApprovalTemplate({key,subject:t.subject,body:t.body},{workerCode:v.a.worker_code,sourceRef:'leave/'+v.i.request_id,stageNumber:String(stage+1),decisionReason:reason??''});if(!approvalText(rendered.title,1200)||!approvalText(rendered.body,12000))fail('LEAVE_APPROVAL_TEMPLATE_UNAVAILABLE','Rendered notice exceeds the canonical inbox contract.',422);
  const id=leaveApprovalIdentity(v.i.id,sequence,key,req.operationId),mandatory=key!=='approval.completed';await c.query('insert into leave_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,template_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[id,v.i.id,sequence,stage,key,mandatory?'ACTION_REQUIRED':'INFORMATIONAL',t.id,req.operationId,t.locale,rendered.title,rendered.body]);
- for(const r of resolved){const pref=(await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2',[r.userId,key])).rows[0],decision=mandatory?'Required':!v.p.definition.completionInApp?'SuppressedPolicy':pref?.in_app===false?'SuppressedPreference':'Enabled',inApp=['Required','Enabled'].includes(decision),rid=randomUUID();await c.query('insert into leave_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',[rid,id,r.userId,r.reasons,inApp,decision]);if(inApp)await c.query("insert into leave_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",[randomUUID(),rid]);}
+ for (const r of resolved) {
+   const pref = (await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2', [r.userId,key])).rows[0];
+   const decision = mandatory ? 'Required' : !v.p.definition.completionInApp ? 'SuppressedPolicy' : pref?.in_app === false ? 'SuppressedPreference' : 'Enabled';
+   const inApp = ['Required','Enabled'].includes(decision), rid = randomUUID();
+   await c.query('insert into leave_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',[rid,id,r.userId,r.reasons,inApp,decision]);
+   if (inApp) await c.query("insert into leave_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",[randomUUID(),rid]);
+   if (key === protectedApprovalCorrectionKey) {
+     await enqueueProtectedApprovalChannels(c, req, {
+       sourceKind:'Leave', eventId:id, recipientId:rid, accountId:r.userId, operationId:req.operationId,
+       templateId:t.id, locale:t.locale, reasons:r.reasons,
+     });
+   }
+ }
 };
 export const prepareLeaveSourceEdit=async(c,req,id)=>{const i=(await c.query('select id from leave_approval_instances where request_id=$1 order by sequence desc limit 1',[id])).rows[0];if(i)await setLeaveApprovalContext(c,req,i.id,'Source');};
 export const startLeaveApproval=async(c,req,row,o,isNew)=>{

@@ -17,6 +17,7 @@ assert.equal(mock.health.graphCredentialReady, false);
 const clientSecret = randomUUID();
 const serviceToken = randomUUID();
 const privateDetail = randomUUID();
+const deliveryRequestId = randomUUID();
 const env = {
   EMAIL_PROVIDER: 'graph', TEAMS_PROVIDER: 'graph',
   GRAPH_TENANT_ID: 'synthetic-tenant', GRAPH_CLIENT_ID: 'synthetic-client', GRAPH_CLIENT_SECRET: clientSecret,
@@ -56,7 +57,11 @@ const graph = createNotificationProviders({env, async fetchImpl(url, options) {
   assert.equal(options.headers.Authorization, `Bearer ${serviceToken}`);
   payloads.push({path:target.pathname, body:JSON.parse(options.body)});
   if (outcome === 'unconfirmed') throw new Error(privateDetail);
-  if (outcome === 'refused') return new Response(privateDetail, {status:503});
+  if (outcome === 'refused') {
+    assert.equal(options.headers['client-request-id'], deliveryRequestId);
+    return new Response(privateDetail, {status:429, headers:{'Retry-After':'75'}});
+  }
+  if (outcome === 'indeterminate') return new Response(privateDetail, {status:503});
   return new Response(null, {status:target.pathname.endsWith('sendMail') ? 202 : 204});
 }});
 assert.equal(graph.health.emailCredentialReady, true);
@@ -83,10 +88,18 @@ assert.equal(payloads[2].body.activityType, 'syntheticActivity');
 assert.equal(payloads[3].body.topic.webUrl, 'https://teams.microsoft.com/l/task/synthetic');
 
 outcome = 'refused';
-await assert.rejects(graph.sendEmail('graph', email), {message:'Graph delivery was refused'});
+await assert.rejects(graph.sendEmail('graph', {...email, requestId:deliveryRequestId}), {
+  message:'Graph delivery was refused', deliveryOutcome:'NotDelivered', statusCode:429, retryAfterSeconds:75,
+});
+outcome = 'indeterminate';
+await assert.rejects(graph.sendEmail('graph', email), {
+  message:'Graph delivery could not be confirmed', deliveryOutcome:'Unconfirmed',
+});
 outcome = 'unconfirmed';
-await assert.rejects(graph.sendTeams('graph', teams), {message:'Graph request could not be confirmed'});
-assert.equal(payloads.length, 6, 'delivery failures must not automatically repeat a send');
+await assert.rejects(graph.sendTeams('graph', teams), {
+  message:'Graph request could not be confirmed', deliveryOutcome:'Unconfirmed',
+});
+assert.equal(payloads.length, 7, 'delivery failures must not automatically repeat a send');
 
 let oversizedRequests = 0;
 const oversizedToken = serviceToken.padEnd(65_536, serviceToken);
@@ -94,6 +107,8 @@ const oversized = createNotificationProviders({env, async fetchImpl() {
   oversizedRequests++;
   return Response.json({access_token:oversizedToken});
 }});
-await assert.rejects(oversized.sendEmail('graph', email), {message:'Graph token response was invalid'});
+await assert.rejects(oversized.sendEmail('graph', email), {
+  message:'Graph token response was invalid', deliveryOutcome:'NotDelivered',
+});
 assert.equal(oversizedRequests, 1, 'an invalid token must prevent delivery');
 console.log('Notification Graph and mock adapters, bounded transport, credential readiness and safe failure receipts passed.');

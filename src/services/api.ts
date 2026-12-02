@@ -1314,7 +1314,55 @@ export const approvalService = {
   },
 };
 
+type ApprovalDeliveryChannel = 'Email' | 'Teams';
+type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
+export type ProtectedApprovalChannelPolicy = {
+  id: string;
+  channel: ApprovalDeliveryChannel;
+  revision: number;
+  mode: ApprovalDeliveryMode;
+  locale: string;
+  subject: string;
+  body: string;
+  reason: string;
+  effectiveAt: string;
+};
+export type ProtectedApprovalChannelSettings = {
+  organizationId: string;
+  legalEntityId: string;
+  policies: ProtectedApprovalChannelPolicy[];
+  unroutableAttempts: number;
+  providers: Record<ApprovalDeliveryChannel, {mode: string; ready: boolean}>;
+};
+export type ProtectedApprovalChannelAttempt = {
+  attemptId: string;
+  deliveryId: string;
+  channel: ApprovalDeliveryChannel;
+  provider: string;
+  status: string;
+  attempt: number;
+  outcome: string | null;
+  code: string | null;
+  statusCode: number | null;
+  attemptedAt: string;
+  nextAttemptAt: string | null;
+};
+const protectedApprovalChannelsPath = '/api/notifications/protected-approval-channels';
+
 export const notificationService = {
+  getProtectedApprovalChannels: () => api.get<ProtectedApprovalChannelSettings>(protectedApprovalChannelsPath),
+  saveProtectedApprovalChannel: (channel: ApprovalDeliveryChannel, command: {
+    expectedOrganizationId: string;
+    expectedLegalEntityId: string;
+    expectedRevision: number;
+    mode: ApprovalDeliveryMode;
+    locale: string;
+    subject: string;
+    body: string;
+    reason: string;
+  }) => api.put<ProtectedApprovalChannelPolicy>(`${protectedApprovalChannelsPath}/${channel}`, command),
+  getProtectedApprovalAttempts: () =>
+    api.get<{attempts: ProtectedApprovalChannelAttempt[]}>(`${protectedApprovalChannelsPath}/attempts`),
   getAll: async (): Promise<NotificationEvent[]> => {
     if (await checkBackend()) {
       const raw = await api.get<Record<string, unknown>[]>('/api/notifications');

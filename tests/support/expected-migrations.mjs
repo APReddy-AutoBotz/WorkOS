@@ -185,6 +185,7 @@ const expected = [
   '156_wos05_commercial_review_stage_deadlines',
   '157_wos05_commercial_review_stage_notices',
   '158_wos05_commercial_review_delegation',
+  '159_wos07_protected_approval_channels',
 ];
 
 export function expectedMigrationsFrom(first) {

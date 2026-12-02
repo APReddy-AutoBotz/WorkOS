@@ -384,6 +384,8 @@ For Gate C, the independent reviewer still needs to record findings against the 
 - Versioned locale/template-variable safety and sanitized provider/health evidence.
 - Email/collaboration/worklog/finance adapter contracts, including Approved-only initial finance export and final-state retrieval/status-only behavior.
 
+WOS-INT-002/003/004/005, WOS-CORE-005 and WOS-NFR-REL-004. Migration 159 adds optional and required external channels for the single protected correction event. The [PostgreSQL and producer/worker journey](../../tests/protected-approval-channel-postgres-smoke.mjs) covers policy scope, prospective adoption, whole-set rollback, exact replay, preference and required channel behavior, current recipient scope, provider refusal and retry, unconfirmed send retention and sanitized operational evidence. [Graph and mock contract](../../tests/notification-providers-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#protected-approval-correction-channels)
+
 ### PR-014 evidence minimum
 
 - Production startup/readiness rejects missing, invalid or unavailable required OIDC configuration.

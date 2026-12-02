@@ -1124,6 +1124,16 @@ When rehearsing the integrated delegation candidate, record the migration 158 an
 
 For application rollback, retain migration 158 with the grant, binding and decision records. Revoke active grants through a compatible application when ending delegation coverage. Keep a compatible reader for protected history and check named approval and pending notice delivery before switching traffic.
 
+#### Protected approval correction channels
+
+After applying migration 159, enable Notifications for the deployment environment. Enable the Teams module before enabling collaboration delivery. Open **Notifications** and refresh **External delivery for approval corrections**. A user with `notifications.manage` and `settings.manage` may publish a policy for the selected legal entity. Set the channel mode, locale, approved plain-text subject and message, and change reason. Ask recipients to open the signed-in workspace for the actual decision. Keep the external text free of protected work and financial details.
+
+Optional mode follows the recipient's preference at creation and dispatch. Required mode overrides channel opt-out. The worker verifies the retained in-app receipt and current recipient scope, account identity and destination. Pending intents are suppressed when their channel policy is replaced. A Teams Graph delivery requires a current tenant-matched link. Production requires a real provider for external delivery.
+
+Inspect channel, provider, outcome, retry time and failure code in the delivery status. A provider acceptance is the transport receipt. After a confirmed refusal, automatic retries begin at one minute, double to 64 minutes and finish after eight attempts. A longer Graph Retry-After delay applies when supplied. An unconfirmed send or expired claim is held for reconciliation with the provider using the attempt ID. Keep the mandatory in-app receipt available throughout recovery.
+
+Run `node tests/protected-approval-channel-postgres-smoke.mjs` with disposable PostgreSQL to prove policy scope, atomic in-app and intent rollback, exact replay, real worker retries and unconfirmed-send containment. For rollback, publish a Disabled revision and retain migration 159, policy versions, channel intents and attempt records. Use a compatible worker and admin reader to reconcile outstanding attempts.
+
 In the commercial amendment workspace, select an engagement or project and load **Budget amendment approvals**. Grant `commercial.budget_approvals.configure` to the scoped policy operator and `commercial.budget_approvals.decide` to the named reviewers, along with the corresponding commercial, approval and notification access. Migration 151 adds the permission definitions and starts with no configured policy. An effective policy covers budget, budget hours, expense budget and labor-cost budget changes supported by the selected source.
 
 Migration 155 lets an operator enter a **Minimum resulting total budget for review** in the source currency. For a total-budget-only change, the preview routes the amendment to staged review at or above that amount. Below the threshold, enter the direct approval reference and confirm a fresh preview. Changes to hours, expenses or labor cost still use staged review. Leave the threshold blank to review every budget change under the policy.
