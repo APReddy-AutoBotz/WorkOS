@@ -333,7 +333,7 @@ export const registerOrganizationSetupRoutes = ({
         [parsed.data.parentId, req.organizationScope.organizationId, req.params.type, req.organizationScope.legalEntityId]);
         if (!parent.rowCount) { await client.query('rollback'); return res.status(409).json({ error:'Parent is unavailable in this scope', code:'INVALID_CATALOG_PARENT' }); }
       }
-      const latest = (await client.query(`select effective_from,effective_to from organization_catalog_items
+      const latest = (await client.query(`select * from organization_catalog_items
         where organization_id=$1 and catalog_type=$2 and code=$3 and legal_entity_id=$4
         order by effective_from desc limit 1 for update`,
       [req.organizationScope.organizationId, req.params.type, parsed.data.code, legalEntityId])).rows[0];
@@ -345,10 +345,12 @@ export const registerOrganizationSetupRoutes = ({
         await client.query('rollback');
         return res.status(409).json({ error:'Catalog version overlaps existing history', code:'CATALOG_VERSION_CONFLICT' });
       }
-      if (latest?.effective_to == null && latest) {
-        await client.query(`update organization_catalog_items set effective_to=$4::date-1,updated_at=now()
-          where organization_id=$1 and catalog_type=$2 and code=$3 and legal_entity_id=$5 and effective_to is null`,
-        [req.organizationScope.organizationId, req.params.type, parsed.data.code, parsed.data.effectiveFrom, legalEntityId]);
+      if (latest && latest.effective_to == null) {
+        const {rows:[closed]} = await client.query(`update organization_catalog_items
+          set effective_to=$2::date-1,updated_at=now() where id=$1 returning *`, [latest.id,parsed.data.effectiveFrom]);
+        await audit(client,req,{module:'Organization Setup',action:'Close Superseded Catalog Version',entityType:req.params.type,
+          entityId:latest.id,oldValue:latest,newValue:closed,reason:'New catalog version takes effect.',
+          details:'Closed the preceding version when publishing its successor'});
       }
       const result = await client.query(`insert into organization_catalog_items
         (organization_id,legal_entity_id,catalog_type,code,name,parent_id,effective_from)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
-import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
+import {commercialFixture as fixture, withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
 const hours = rows => rows.find(row => row.key === 'expectedWeeklyHours')?.value;
 const settings = count => ({
@@ -94,6 +94,67 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
       assert.deepEqual(event.new_value,response.value.body);
     }
   }
+  const catalogPath='/api/v1/organization-setup/catalogs/department';
+  const catalogCode='SYN-CATALOG-SUPERSESSION';
+  const publishCatalog=(name,effectiveFrom,options={})=>request(options.path??catalogPath,{
+    method:'POST',identity:options.identity,body:{code:catalogCode,name,effectiveFrom,...options.fields},
+  });
+  const original=await publishCatalog('Synthetic original department','2030-01-01');
+  assert.equal(original.status,201,JSON.stringify(original.body));
+  assert.equal((await publishCatalog('Synthetic unauthorized department','2030-02-01',{identity:identities.reader})).status,403);
+  assert.equal((await publishCatalog('Synthetic out-of-scope department','2030-02-01',{fields:{legalEntityId:fixture.otherLegalEntityId}})).status,403);
+  const storedCatalog=()=>pool.query(`select id,effective_to::text,active from organization_catalog_items
+    where organization_id=$1 and legal_entity_id=$2 and catalog_type='department' and code=$3 order by effective_from`,
+  [fixture.organizationId,fixture.legalEntityId,catalogCode]);
+  const storedOriginal=(await storedCatalog()).rows;
+  await pool.query(`create function refuse_catalog_close_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic catalog audit failure'; end $$;
+    create trigger refuse_catalog_close_audit before insert on audit_logs for each row
+    when (new.action='Close Superseded Catalog Version') execute function refuse_catalog_close_audit()`);
+  assert.equal((await publishCatalog('Synthetic rolled back department','2030-02-01')).status,500);
+  assert.deepEqual((await storedCatalog()).rows,storedOriginal);
+  await pool.query('drop trigger refuse_catalog_close_audit on audit_logs');
+  const catalogRace=await Promise.all([
+    publishCatalog('Synthetic department from versioned API','2030-02-01'),
+    publishCatalog('Synthetic department from compatibility API','2030-02-01',{path:'/api/organization-setup/catalogs/department'}),
+  ]);
+  assert.deepEqual(catalogRace.map(response=>response.status).sort(),[201,409],JSON.stringify(catalogRace.map(r=>r.body)));
+  const successor=catalogRace.find(response=>response.status===201).body;
+  assert.deepEqual((await storedCatalog()).rows,[{id:original.body.id,effective_to:'2030-01-31',active:true},
+    {id:successor.id,effective_to:null,active:true}]);
+  const catalogAudit=(await pool.query(`select action,entity_id,user_id,active_role,source,reason,operation_id,
+    organization_id,legal_entity_id,old_value,new_value from audit_logs where entity_type='department' and entity_id=any($1::text[])`,
+  [[original.body.id,successor.id]])).rows;
+  assert.equal(catalogAudit.length,3);
+  const closure=catalogAudit.find(row=>row.action==='Close Superseded Catalog Version');
+  const creation=catalogAudit.find(row=>row.entity_id===successor.id);
+  assert.equal(closure.entity_id,original.body.id);
+  assert.deepEqual(closure.old_value,original.body);
+  const {updated_at:updatedAt,...closedRecord}=closure.new_value;
+  const {updated_at:originalUpdatedAt,...originalRecord}=original.body;
+  assert.deepEqual({...closedRecord,effective_to:closedRecord.effective_to.slice(0,10)},{...originalRecord,effective_to:'2030-01-31'});
+  assert.ok(updatedAt>=originalUpdatedAt);
+  assert.equal(creation.action,'Create Catalog Item');
+  assert.deepEqual(creation.new_value,successor);
+  assert.ok(closure.operation_id);
+  assert.equal(closure.operation_id,creation.operation_id);
+  for(const row of [closure,creation]){
+    assert.equal(row.user_id,actorId);
+    assert.equal(row.active_role,'Admin');
+    assert.equal(row.source,'Web');
+    assert.equal(row.organization_id,fixture.organizationId);
+    assert.equal(row.legal_entity_id,fixture.legalEntityId);
+  }
+  assert.equal(closure.reason,'New catalog version takes effect.');
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','audit.view',true)
+    on conflict(role_name,permission_key) do update set enabled=true`);
+  const scopedAudit=await request('/api/v1/audit-logs');
+  assert.equal(scopedAudit.status,200,JSON.stringify(scopedAudit.body));
+  assert.ok(scopedAudit.body.some(row=>row.entity_id===original.body.id
+    && row.action===closure.action && row.operation_id===closure.operation_id));
+  const otherScopeAudit=await request('/api/v1/audit-logs',{scope:{organizationId:fixture.organizationId,legalEntityId:fixture.otherLegalEntityId}});
+  assert.equal(otherScopeAudit.status,403);
+
   const permissionKey='projects.view';
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','permissions.manage',true) on conflict(role_name,permission_key) do update set enabled=true");
   await pool.query("delete from role_permissions where role_name='Employee' and permission_key=$1",[permissionKey]);
