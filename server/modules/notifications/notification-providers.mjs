@@ -5,6 +5,8 @@ const requestTimeoutMs = 10_000;
 const maxTokenResponseBytes = 64 * 1024;
 const externalMode = value => ['mock', 'graph'].includes(value) ? value : 'unknown';
 const mockDelivery = async () => ({});
+export const graphTransportFailureCode = 'GRAPH_TRANSPORT_UNAVAILABLE';
+const graphFailure = message => Object.assign(Error(message), {code:graphTransportFailureCode});
 
 export function createNotificationProviders({env = process.env, fetchImpl = globalThis.fetch} = {}) {
   const tenantId = env.GRAPH_TENANT_ID || env.ENTRA_TENANT_ID || env.TEAMS_TENANT_ID;
@@ -24,7 +26,7 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
         method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(requestTimeoutMs),
       });
     } catch {
-      throw new Error('Graph request could not be confirmed');
+      throw graphFailure('Graph request could not be confirmed');
     }
   }
 
@@ -43,17 +45,17 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
     );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      throw new Error('Graph token request was refused');
+      throw graphFailure('Graph token request was refused');
     }
     let payload;
     try {
       const bytes = await readBoundedBody(response, 'Graph token', maxTokenResponseBytes);
       payload = JSON.parse(new TextDecoder().decode(bytes));
     } catch {
-      throw new Error('Graph token response was invalid');
+      throw graphFailure('Graph token response was invalid');
     }
     const token = payload?.access_token;
-    if (typeof token !== 'string' || !token.trim()) throw new Error('Graph token response was invalid');
+    if (typeof token !== 'string' || !token.trim()) throw graphFailure('Graph token response was invalid');
     const expiresIn = Number(payload.expires_in);
     if (Number.isFinite(expiresIn) && expiresIn > 60) {
       tokenCache.set(channel, {token, expiresAt: Date.now() + (expiresIn - 60) * 1000});
@@ -67,7 +69,7 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
       Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
     }, JSON.stringify(payload));
     await response.body?.cancel().catch(() => {});
-    if (!response.ok) throw new Error('Graph delivery was refused');
+    if (!response.ok) throw graphFailure('Graph delivery was refused');
     return {statusCode: response.status};
   }
 

@@ -230,7 +230,28 @@ export type InvoiceActionNotice=Omit<InvoiceExportNotice,'kind'|'policyClass'>&{
 const milestoneBillingNotice=(v:unknown):MilestoneBillingNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','milestoneId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='milestone-billing-eligibility'||!uuid(v.id)||!uuid(v.instanceId)||!text(v.milestoneId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,'milestone-billing/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','commercial_change_owner','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as MilestoneBillingNotice;};
 const invoiceActionNotice=(v:unknown):InvoiceActionNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','batchId','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='invoice-action'||!uuid(v.id)||!uuid(v.eventId)||!uuid(v.batchId)||!uuid(v.templateId)||!text(v.operationId)||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['invoice_batch_owner','finance_preparer'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||v.eventKey!=='invoice_batch.action_required'||v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required')return invalid();return v as InvoiceActionNotice;};
 export type MilestoneBillingNotice=Omit<CommercialCandidateNotice,'kind'|'candidateId'>&{kind:'milestone-billing-eligibility';milestoneId:string};
-export type CanonicalWorkNotice=LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
+type IntegrationAlertNotice = Omit<InvoiceExportNotice, 'kind' | 'batchId' | 'eventKey' | 'policyClass' | 'channelDecision'> & {
+    kind: 'integration-alert';
+    provider: 'graph_email' | 'graph_teams' | 'finance_https';
+    eventKey: 'integration.delivery_failed_or_degraded';
+    policyClass: 'OPERATIONAL_CRITICAL';
+    channelDecision: 'Required';
+};
+const integrationAlertNotice = (v: unknown): IntegrationAlertNotice => {
+    if (!object(v) || !keys(v, ['kind', 'id', 'eventId', 'provider', 'eventKey', 'policyClass', 'templateId', 'operationId',
+        'locale', 'title', 'body', 'reasons', 'channelDecision', 'deliveryId', 'deliveryStatus', 'createdAt', 'readAt']) ||
+        v.kind !== 'integration-alert' || !uuid(v.id) || !uuid(v.eventId) || !uuid(v.templateId) ||
+        !['graph_email', 'graph_teams', 'finance_https'].includes(v.provider as string) ||
+        v.eventKey !== 'integration.delivery_failed_or_degraded' || v.policyClass !== 'OPERATIONAL_CRITICAL' ||
+        v.operationId !== 'integration-alert/' + v.eventId || !text(v.locale, 100) || !text(v.title, 1200) ||
+        !text(v.body, 12000) || !Array.isArray(v.reasons) || !v.reasons.length ||
+        v.reasons.some(r => !['integration_administrator', 'operations_owner'].includes(r)) ||
+        v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || v.channelDecision !== 'Required' ||
+        v.deliveryId !== v.id || v.deliveryStatus !== 'Delivered' || !instant(v.createdAt) ||
+        (v.readAt !== null && !instant(v.readAt))) return invalid();
+    return v as IntegrationAlertNotice;
+};
+export type CanonicalWorkNotice=IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
 export type WorkApprovalContext = ApiRequestContext & {
     mode: 'read' | 'configure' | 'decide' | 'inbox' | 'assignment' | 'assignment-decide' | 'leave' | 'leave-decide' | 'delegation';
     identityKey: string;
@@ -242,7 +263,7 @@ export type WorkApprovalContext = ApiRequestContext & {
 };
 const roles = ['settings.manage', 'permissions.manage', 'notifications.manage', 'approvals.view', 'employees.view'];
 const identity = () => { const u = authService.getCurrentUser(); return u && JSON.stringify([u.id, u.employeeId, u.userName, u.role, u.permissionRole, u.cdId, [...getEffectivePermissions(u)].sort()]); };
-export const captureWorkApprovalContext = (mode: WorkApprovalContext['mode'] = 'read', isCurrent = () => true): WorkApprovalContext | null => { const u = authService.getCurrentUser(), scope = getOrganizationScope(), p = getEffectivePermissions(u); if (!u?.id || !u.userName || !scope?.organizationId || !scope.legalEntityId || !p.includes('employees.view') || mode === 'configure' && !roles.every(k => p.includes(k)) || mode === 'decide' && !['timesheets.approve', 'timesheets.submit', 'projects.view', 'approvals.view', 'notifications.view'].every(k => p.includes(k)) || mode === 'assignment' && !['allocations.manage','allocations.view','projects.view'].every(k=>p.includes(k)) || mode === 'assignment-decide' && !['allocations.manage','allocations.view','projects.view','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'leave' && !p.includes('leave.self_service') || mode === 'leave-decide' && !['leave.self_service','leave.approve','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'read' && !p.includes('timesheets.submit') || mode === 'delegation' && !['approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'inbox' && !p.includes('notifications.view'))
+export const captureWorkApprovalContext = (mode: WorkApprovalContext['mode'] = 'read', isCurrent = () => true): WorkApprovalContext | null => { const u = authService.getCurrentUser(), scope = getOrganizationScope(), p = getEffectivePermissions(u); if (!u?.id || !u.userName || !scope?.organizationId || !scope.legalEntityId || (mode !== 'inbox' && !p.includes('employees.view')) || mode === 'configure' && !roles.every(k => p.includes(k)) || mode === 'decide' && !['timesheets.approve', 'timesheets.submit', 'projects.view', 'approvals.view', 'notifications.view'].every(k => p.includes(k)) || mode === 'assignment' && !['allocations.manage','allocations.view','projects.view'].every(k=>p.includes(k)) || mode === 'assignment-decide' && !['allocations.manage','allocations.view','projects.view','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'leave' && !p.includes('leave.self_service') || mode === 'leave-decide' && !['leave.self_service','leave.approve','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'read' && !p.includes('timesheets.submit') || mode === 'delegation' && !['approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'inbox' && !p.includes('notifications.view'))
     return null; return { mode, scope: { ...scope }, token: getToken(), identityKey: identity()!, username: u.userName, accountIdentity: u.id, activeRole: u.role, isCurrent }; };
 export const isWorkApprovalContextCurrent = (c: WorkApprovalContext) => { const n = captureWorkApprovalContext(c.mode); return Boolean(c.isCurrent() && n && n.identityKey === c.identityKey && n.token === c.token && n.scope.organizationId === c.scope.organizationId && n.scope.legalEntityId === c.scope.legalEntityId); };
 const owner = (c: WorkApprovalContext | null) => { if (!c || !isWorkApprovalContextCurrent(c))
@@ -320,6 +341,7 @@ const notification = (v: unknown): CanonicalWorkNotice => {
         if ('kind' in decoded) return invalid();
         return {...decoded, reminder: true};
     }
+    if (object(v) && v.kind === 'integration-alert') return integrationAlertNotice(v);
     if(object(v)&&v.kind==='retainer-risk')return retainerRiskNotice(v);
     if(object(v)&&v.kind==='purchase-order-risk')return purchaseOrderRiskNotice(v);
     if(object(v)&&(v.kind==='fixed-fee-risk'||v.kind==='monthly-margin-risk'))return engagementRiskNotice(v);
