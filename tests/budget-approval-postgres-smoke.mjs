@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID} from 'node:crypto';
@@ -34,6 +35,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;
     await seedRequiredApprovalStageChannels(pool,applicant.id);
     await seedCommercialPromptEmailPolicy(pool,applicant.id);
+    await seedApprovalCompletionPolicy(pool,applicant.id);
     const second={id:randomUUID(),username:'synthetic-budget-stage-two',role:first.role};
     await pool.query("insert into users(id,username,email,status) values($1,$2,'synthetic-budget-stage-two@example.test','Active')",[second.id,second.username]);
     await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
@@ -292,6 +294,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(audit.new_value.stageDueMinutes,null);
     assert.match(audit.old_value.stageNotices.overdueTemplateDigest,/^[a-f0-9]{64}$/);
     assert.equal(audit.new_value.stageNotices,null);
+    await assertApprovalCompletionProjection(pool,'Budget');
   });
 });
 console.log('Budget approvals passed populated migration, scoped recipients, two stages, replay, correction, fail-closed adoption and protected future effect.');

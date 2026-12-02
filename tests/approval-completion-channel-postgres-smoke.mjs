@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {runMigrations} from '../server/migrate.mjs';
+import {
+  commercialFixture as scope, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
+} from './support/commercial-drafting-test.mjs';
+import {
+  WORK_APPROVAL_BASE, adoptStagedPolicy, prepareStagedWork, seedWorkApproval, submitStagedWork,
+  workApprovalWorkers,
+} from './support/work-approval-test.mjs';
+
+const key = 'approval.completed';
+const settings = '/api/notifications/approval-completion-channels/' + key;
+const privateReason = 'Synthetic private approval evidence';
+const ok = (response, status = 200) => {
+  assert.equal(response.status, status, JSON.stringify(response.body));
+  return response.body;
+};
+
+await withCommercialDatabase(async ({pool, databaseUrl}) => {
+  await withCommercialMigrationsThrough(168,rootDir => runMigrations({pool,rootDir,logger:{log(){}}}));
+  const {identities: ids, today} = await seedWorkApproval(pool);
+  await pool.query(`insert into user_permission_grants(user_id,permission_key)
+    values($1,'settings.manage') on conflict do nothing`, [ids.manager.id]);
+
+  const deliveries = async instanceId => (await pool.query(`select d.account_id,d.channel,d.channel_decision,d.status,
+    d.id,d.recipient_reasons,d.operation_id,d.canonical_template_id,d.canonical_locale,
+    r.user_id,r.reasons,r.template_id,r.locale,a.outcome,a.code
+    from approval_completion_channel_deliveries d
+    join approval_completion_channel_sources r on (r.source_kind,r.recipient_id)=(d.source_kind,d.in_app_recipient_id)
+    left join approval_completion_channel_attempts a on a.delivery_id=d.id
+    where r.source_id=$1 order by d.account_id,d.channel`, [instanceId])).rows;
+  const evidence = async instanceId => (await pool.query(`select e.id,r.user_id,r.in_app,r.channel_decision
+    from work_approval_events e join work_approval_recipients r on r.event_id=e.id
+    where e.instance_id=$1 and e.event_key=$2 order by r.user_id`, [instanceId,key])).rows;
+
+  let opted, withdrawn, revoked;
+  await withCommercialApi({databaseUrl, identities:ids}, async ({request}) => {
+    for (const module of ['notifications','teams']) {
+      ok(await request('/api/organization-setup/module-releases/' + module, {
+        method:'PUT', body:{enabled:true,expectedRevision:0,evidence:'Synthetic release'},
+      }),201);
+    }
+    await prepareStagedWork(request, ids, today);
+    await adoptStagedPolicy(request, ids, today);
+    const decide = async (instanceId, identity, decision = 'Approved') => {
+      const path = WORK_APPROVAL_BASE + '/instances/' + instanceId;
+      const {ownerKey,instance} = ok(await request(path,{identity}));
+      const command = {expectedOwnerKey:ownerKey,expectedSourceToken:instance.sourceToken,
+        expectedSequence:instance.state.sequence,requestId:randomUUID(),decision,reason:privateReason};
+      const send = () => request(path + '/decisions',{method:'POST',identity,body:command});
+      ok(await send(),201);
+      return send;
+    };
+    const pass = async (instanceId) => {
+      await decide(instanceId,ids.manager);
+      assert.deepEqual(await deliveries(instanceId),[]);
+      return decide(instanceId,ids.second);
+    };
+    const create = async (identity, extra) => (await submitStagedWork(request,identity,today,extra)).instance.id;
+    const preference = (identity, inApp, email, teams) => request('/api/notification-preferences', {
+      identity,method:'POST',body:{employee_id:identity.employeeRecordId,event_type:key,in_app:inApp,email,teams},
+    }).then(result => ok(result));
+
+    const historical = await create(ids.locked);
+    await decide(historical,ids.manager);
+    await decide(historical,ids.second);
+    const retainedBeforeUpgrade = await evidence(historical);
+    assert.equal(retainedBeforeUpgrade.length,1);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['169_wos07_approval_completion_channels']);
+    assert.deepEqual(await evidence(historical),retainedBeforeUpgrade);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const policy = {
+      expectedOrganizationId:scope.organizationId,expectedLegalEntityId:scope.legalEntityId,expectedRevision:0,
+      mode:'Optional',locale:'en-GB',subject:'Approval completed',body:'Review your approvals in the signed-in workspace.',
+      reason:'Synthetic prospective completion policy',
+    };
+    const publish = (channel, body, identity) => request(settings + '/' + channel,{method:'PUT',body,identity});
+    assert.equal((await publish('Email',{...policy,mode:'Required'})).status,400);
+    assert.equal((await publish('Email',policy,ids.first)).status,403);
+    assert.equal((await publish('Email',{...policy,expectedLegalEntityId:scope.otherLegalEntityId})).status,409);
+    for (const channel of ['Email','Teams']) ok(await publish(channel,policy),201);
+    assert.deepEqual(await deliveries(historical),[]);
+    for (const identity of [ids.first,ids.correction,ids.optional]) {
+      await pool.query(`insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id)
+        values($1,$2,'tenant-fixture')`,[identity.employeeRecordId,randomUUID()]);
+    }
+    assert.equal((await preference(ids.first,false,true,true)).in_app,false);
+    opted = await create(ids.first);
+    const replay = await pass(opted);
+    const retained = await deliveries(opted);
+    assert.deepEqual(retained.map(row => [row.channel,row.channel_decision,row.status]), [
+      ['Email','Enabled','Pending'],['Teams','Enabled','Pending'],
+    ]);
+    assert(retained.every(row => row.user_id === ids.first.id && row.account_id === row.user_id
+      && row.template_id === row.canonical_template_id && row.locale === row.canonical_locale));
+    assert.deepEqual(retained[0].recipient_reasons.sort(),['affected_worker','requester']);
+    ok(await replay());
+    assert.deepEqual((await deliveries(opted)).map(row => row.id),retained.map(row => row.id));
+    const [receipt] = await evidence(opted);
+    assert.deepEqual([receipt.in_app,receipt.channel_decision],[false,'SuppressedPreference']);
+    assert(!ok(await request(WORK_APPROVAL_BASE + '/inbox',{identity:ids.first})).notifications
+      .some(row => row.eventId === receipt.id));
+
+    await assert.rejects(pool.query(`insert into approval_completion_channel_deliveries(
+      organization_id,legal_entity_id,policy_id,channel,source_kind,event_id,in_app_recipient_id,
+      account_id,employee_id,link_generation,operation_id,canonical_template_id,canonical_locale,
+      recipient_reasons,destination_fingerprint,channel_decision,status,next_attempt_at)
+      select organization_id,legal_entity_id,policy_id,channel,source_kind,event_id,in_app_recipient_id,
+        account_id,employee_id,link_generation,operation_id,'forged-template',canonical_locale,
+        recipient_reasons,destination_fingerprint,channel_decision,status,next_attempt_at
+      from approval_completion_channel_deliveries where id=$1`,[retained[0].id]),{code:'ANC01'});
+
+    await preference(ids.correction,true,true,false);
+    withdrawn = await create(ids.requester,{employee_id:workApprovalWorkers.correction});
+    await pass(withdrawn);
+    assert.deepEqual((await evidence(withdrawn)).map(row => row.user_id).sort(),[ids.requester.id,ids.correction.id].sort());
+    await preference(ids.correction,true,false,false);
+
+    await preference(ids.optional,true,true,false);
+    revoked = await create(ids.optional);
+    await pass(revoked);
+    await pool.query('update user_organization_scopes set active=false where user_id=$1',[ids.optional.id]);
+
+    const rejected = await create(ids.legacyImport);
+    await decide(rejected,ids.manager,'Rejected');
+    assert.deepEqual(await deliveries(rejected),[]);
+    assert.deepEqual(await evidence(rejected),[]);
+
+    await preference(ids.versionedImport,true,true,false);
+    const failure = await create(ids.versionedImport);
+    await pool.query(`create function refuse_completion_channel() returns trigger language plpgsql as $$
+      begin raise exception 'Synthetic queue refusal'; end $$;
+      create trigger refuse_completion_channel before insert on approval_completion_channel_deliveries
+      for each row execute function refuse_completion_channel()`);
+    try {
+      await pass(failure);
+      assert.deepEqual(await deliveries(failure),[]);
+      assert.deepEqual((await evidence(failure)).map(row => row.in_app),[true]);
+      assert.equal(ok(await request(settings)).enqueueFailures,1);
+    } finally {
+      await pool.query('drop trigger refuse_completion_channel on approval_completion_channel_deliveries; drop function refuse_completion_channel()');
+    }
+    console.log('Final-only completion, prospective configuration, required-mode denial, scoped source, independent preferences, exact replay and isolated enqueue refusal passed.');
+  });
+
+  await withCommercialApi({databaseUrl, identities:ids, runBackgroundWorkers:true}, async ({request}) => {
+    const deadline = Date.now() + 65_000;
+    let rows;
+    do {
+      rows = (await Promise.all([opted,withdrawn,revoked].map(deliveries))).flat();
+      if (rows.every(row => !['Pending','Sending'].includes(row.status))) break;
+      await delay(350);
+    } while (Date.now() < deadline);
+    assert.deepEqual(rows.filter(row => row.account_id === ids.first.id)
+      .map(row => [row.channel,row.outcome]),[['Email','Accepted'],['Teams','Accepted']]);
+    assert.deepEqual(rows.filter(row => row.account_id === ids.correction.id)
+      .map(row => [row.channel,row.status,row.code]),[
+      ['Email','Suppressed','PREFERENCE_WITHDRAWN'],['Teams','Suppressed',null],
+    ]);
+    assert.deepEqual(rows.filter(row => row.account_id === ids.optional.id)
+      .map(row => [row.channel,row.status,row.code]),[
+      ['Email','Suppressed','RECIPIENT_NOT_AUTHORIZED'],['Teams','Suppressed',null],
+    ]);
+    assert(rows.filter(row => row.account_id === ids.requester.id).every(row => row.status === 'Suppressed' && !row.outcome));
+    const {attempts} = ok(await request(settings + '/attempts'));
+    assert.equal(attempts.filter(item => item.outcome === 'Accepted').length,2);
+    assert(!JSON.stringify(attempts).includes(privateReason));
+    console.log('Email and Teams accepted exactly once with In-app disabled. Preference withdrawal and scope revocation suppressed dispatch.');
+  });
+});

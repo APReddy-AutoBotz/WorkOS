@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migration-runner.mjs';
@@ -150,6 +151,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.deepEqual(promptCheckpoint.applied, [promptMigration]);
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom(promptMigration).slice(1));
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
+      await seedApprovalCompletionPolicy(pool,fx.identities.manager.id);
       assert.equal((await sendPrompt(promptCommand(reqCmd))).status, 409);
       assert.deepEqual(ok(await request(root + '/instances/' + req.id)).approval, req);
       assert.deepEqual(ok(await request(root + '/requests?' + new URLSearchParams({candidateId:rate.id,overdueOnly:'true'}))).approvals, []);
@@ -382,6 +384,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval;
       assert.equal(final.state.status, 'Approved');
+      await assertApprovalCompletionProjection(pool,'CommercialCandidate',req2.id);
       assert.equal(
         (await pool.query('select status from approval_records where entity_id=$1', [req2.id])).rows[0]
           .status,

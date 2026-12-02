@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './support/commercial-review-delegation-test.mjs';
 import {randomUUID} from 'node:crypto';
@@ -39,6 +40,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.deepEqual(ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201),legacyReceipt);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key='commercial.purchase_order_reviews.configure'")).rows[0].n,0);
@@ -136,6 +138,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await propose(replacementRoute);
     ok(await decide(replacementRoute,0,'Approved',first),201);
     assert.equal(ok(await decide(replacementRoute,1,'Approved',second),201).status,'Approved');
+    await assertApprovalCompletionProjection(pool,'PurchaseOrder');
     assert.equal(ok(await request(`${base}/release`),200).release,null);
     ok(await post(`/purchase-orders/${other.id}/release-reviews/${replacement.id}/release`,{reason:'Synthetic wrong order'},first),404);
     const released=ok(await post(`${replacementRoute}/release`,{reason:'Synthetic controlled release'},first),201);

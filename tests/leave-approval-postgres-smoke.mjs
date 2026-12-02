@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
@@ -18,6 +19,7 @@ await withCommercialDatabase(async({pool})=>{
 });
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);const fx=await seedWorkApproval(pool),{today,identities:ids}=fx;
+ await seedApprovalCompletionPolicy(pool,ids.manager.id);
  await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Employee','leave.self_service',true)on conflict(role_name,permission_key)do update set enabled=true");
  await withCommercialApi({enableLeave:true, databaseUrl,identities:ids,onServerError:s=>process.stderr.write(s),timeZone:'Pacific/Kiritimati'},async({request})=>{
   const release = await request('/api/organization-setup/module-releases/teams',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic staged leave notification delivery'}});
@@ -75,6 +77,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const protectedResult=ok(await decideLeave(request,ids.manager,onBehalf.instance,'Rejected',protectedKey),201);assert.deepEqual(ok(await decideLeave(request,ids.manager,onBehalf.instance,'Rejected',protectedKey)).receipt,protectedResult.receipt);const protectedRecipients=(await pool.query("select r.user_id,r.reasons,d.status from leave_approval_recipients r join leave_approval_events e on e.id=r.event_id join leave_approval_deliveries d on d.recipient_id=r.id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'order by r.user_id",[onBehalf.instance.id])).rows;assert.equal(protectedRecipients.length,2);assert.deepEqual(protectedRecipients.find(r=>r.user_id===ids.requester.id).reasons,['requester']);assert.deepEqual(protectedRecipients.find(r=>r.user_id===ids.reader.id).reasons,['affected_worker']);assert(protectedRecipients.every(r=>r.status==='Delivered'));
   for(const t of ['leave_approval_policies','leave_approval_templates','leave_approval_instances','leave_approval_transitions','leave_approval_events','leave_approval_recipients','leave_approval_deliveries','leave_approval_cancellations'])await assert.rejects(pool.query(`delete from ${t}`));
   const notices=await canonicalLeaveInbox(request,ids.reader);assert(notices.length);const n=notices[0];assert.equal((await request('/api/v1/work-approvals/inbox/'+n.id+'/read',{method:'POST',identity:ids.second,body:{expectedOwnerKey:await readApprovalOwner(request,ids.second)}})).status,404);const mark=ok(await request('/api/v1/work-approvals/inbox/'+n.id+'/read',{method:'POST',identity:ids.reader,body:{expectedOwnerKey:await readApprovalOwner(request,ids.reader)}}));assert(mark.notification.readAt);
+  await assertApprovalCompletionProjection(pool,'Leave');
   console.log('Configured leave PostgreSQL/API source revisions, pinned policy, no intermediate availability, current-stage/source guards, complete mandatory rollback, replay/concurrency, rejection, final balance, cancellation and owned inbox/read passed.');
  });
 });

@@ -333,6 +333,9 @@ jobs:
       - name: Verify real notification diagnostics browser journey
         run: npm run test:notification-diagnostics-browser
 
+      - name: Verify opt-in approval completion delivery
+        run: node tests/approval-completion-channel-postgres-smoke.mjs
+
       - name: Verify provider degradation alerts and operational delivery
         run: npm run test:integration-alert-journey
 

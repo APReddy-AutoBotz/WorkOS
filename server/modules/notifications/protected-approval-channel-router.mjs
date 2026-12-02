@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 
 const channel = z.enum(['Email', 'Teams']);
 const plainCopy = (maximum) => z.string().trim().min(1).max(maximum)
@@ -16,7 +16,7 @@ const command = z.object({
 }).strict();
 const scope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 const policyFields = 'id, channel, revision, mode, locale, subject, body, reason, effective_at as "effectiveAt"';
-function registerChannelRoutes(router, options, path, ledger, {label, auditAction, auditDetails, invalidEvent}) {
+function registerChannelRoutes(router, options, path, ledger, {label, auditAction, auditDetails, invalidEvent, allowRequired = true}) {
   const {pool, requireDatabase, requireAuth, requirePermission, requireNotificationRelease,
     buildEmployeeScopeWhere, getEffectivePermissionsForUser, audit, providers} = options;
   const byEvent = Boolean(ledger.eventKeys);
@@ -58,10 +58,14 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
       where (d.organization_id, d.legal_entity_id) = ($1, $2) and d.employee_id is null
         and a.code = 'RECIPIENT_NOT_AUTHORIZED' ${eventClause(3, 'p.')}
     `, parameters);
+    const enqueueFailures = allowRequired ? undefined : (await pool.query(`
+      select count(*)::int as count from approval_completion_channel_enqueue_failures
+      where (organization_id, legal_entity_id)=($1,$2)
+    `, [organizationId, legalEntityId])).rows[0].count;
     const readiness = (mode, ready) => ready && (mode !== 'mock' || process.env.APP_MODE !== 'production');
     const health = providers?.health;
     res.set('Cache-Control','no-store').json({
-      organizationId, legalEntityId, policies, unroutableAttempts:unroutable.count,
+      organizationId, legalEntityId, policies, unroutableAttempts:unroutable.count, enqueueFailures,
       providers:{
         Email:{mode:health?.emailProvider ?? 'unknown', ready:readiness(health?.emailProvider, health?.emailCredentialReady ?? false)},
         Teams:{mode:health?.teamsProvider ?? 'unknown', ready:readiness(health?.teamsProvider, health?.teamsCredentialReady ?? false)},
@@ -73,6 +77,9 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
     const selectedChannel = channel.safeParse(req.params.channel);
     const input = command.safeParse(req.body);
     if (!selectedChannel.success || !input.success) return res.status(400).json({error:'Supply a valid scoped channel policy.'});
+    if (!allowRequired && input.data.mode === 'Required') {
+      return res.status(400).json({error:'Approval completion delivery follows recipient preferences.'});
+    }
     const [organizationId, legalEntityId] = scope(req);
     const fields = input.data;
     if (fields.expectedOrganizationId !== organizationId || fields.expectedLegalEntityId !== legalEntityId) {
@@ -195,5 +202,12 @@ export function registerProtectedApprovalChannelRoutes(router, options) {
     auditAction:'Change Invoice Action Channel Policy',
     auditDetails:'Published a prospective channel policy for invoice remediation notices.',
     invalidEvent:'Select the invoice remediation event.',
+  });
+  registerChannelRoutes(router, options, '/notifications/approval-completion-channels/:eventKey', approvalCompletionChannelLedger, {
+    label:'Approval completion channel',
+    auditAction:'Change Approval Completion Channel Policy',
+    auditDetails:'Published a prospective channel policy for approval completion notices.',
+    invalidEvent:'Select the approval completion event.',
+    allowRequired:false,
   });
 }

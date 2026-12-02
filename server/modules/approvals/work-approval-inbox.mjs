@@ -1,6 +1,7 @@
 import {workApprovalScope} from './work-approval-service.mjs';
 
-export async function workApprovalInboxRows(client, req, {buildEmployeeScopeWhere}, {after = null, id = null} = {}) {
+export async function workApprovalInboxRows(client, req, {buildEmployeeScopeWhere}, {after = null, id = null, completionReceipt = false} = {}) {
+  const completionOnly = completionReceipt && id;
   const parameters = [req.user.sub, ...workApprovalScope(req), after, id];
   const sourceScope = buildEmployeeScopeWhere(req, parameters, 'e');
   const {rows} = await client.query(`
@@ -13,7 +14,7 @@ export async function workApprovalInboxRows(client, req, {buildEmployeeScopeWher
     join work_approval_instances w on w.id = ev.instance_id
     join employees e on e.id = w.employee_id and e.organization_id = w.organization_id and e.legal_entity_id = w.legal_entity_id
     left join work_approval_reads rd on rd.recipient_id = r.id and rd.user_id = r.user_id
-    where r.user_id = $1 and w.organization_id = $2 and w.legal_entity_id = $3 and r.in_app
+    where r.user_id = $1 and w.organization_id = $2 and w.legal_entity_id = $3 and ${completionOnly ? "ev.event_key='approval.completed'" : 'r.in_app'}
       and ($4::uuid is null or r.id > $4) and ($5::uuid is null or r.id = $5) and ${sourceScope}
     order by r.id limit 21
   `, parameters);

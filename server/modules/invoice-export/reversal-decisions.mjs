@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { setWorkApprovalContext, workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { enqueueApprovalCompletionChannels } from '../notifications/protected-approval-channel-queue.mjs';
 
 const uuid = z.string().uuid();
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode, code: 'REVERSAL_DECISION' });
@@ -65,6 +66,11 @@ export function registerReversalDecisions(router, { handle, requirePermission, a
     const decisionId = randomUUID(), sequence = d.expectedSequence + 1;
     await c.query('insert into invoice_reversal_decisions(id,review_id,sequence,decision,actor_id,active_role,reason,confirmation_id,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9)',
       [decisionId,review.id,sequence,d.decision,r.user.sub,r.user.activeRole,d.reason,d.confirmationId,r.operationId]);
+    if (d.decision === 'Approved' && sequence === review.stageCount) {
+      await enqueueApprovalCompletionChannels(c, r, {
+        kind:'InvoiceReversal', sourceId:decisionId, operationId:r.operationId,
+      });
+    }
     await audit(c, r, { module: 'Invoice Corrections', action: review.kind ? 'Decide Charge Adjustment' : 'Decide Full Line Reversal', entityType: 'Invoice Reversal Decision',
       entityId: decisionId,reason:d.reason,newValue:{reviewId:review.id,sequence,decision:d.decision,confirmationId:d.confirmationId},
       details:'Recorded an independent reversal decision against the inspected export.' });

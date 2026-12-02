@@ -36,6 +36,7 @@ const retainedChannelEventLabels = {
   'work_period.submission_overdue': 'Work-period submission overdue',
   'approval.action_required': 'Current-stage approval requested',
   'approval.overdue_or_escalated': 'Approval overdue or escalated',
+  'approval.completed': 'Approval completed',
   'assignment.created_or_materially_changed': 'Assignment or approved change takes effect',
   'commercial.approval_required': 'Commercial draft requires approval submission',
   'commercial.risk_threshold_breached': 'Commercial threshold breached',
@@ -123,7 +124,8 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
         deliveryEvent.startsWith('assignment.') ? 'assignment notices' :
         deliveryEvent === 'commercial.approval_required' ? 'commercial pre-submission prompts' :
         deliveryEvent === 'commercial.risk_threshold_breached' ? 'commercial risk notices' :
-        deliveryEvent === 'invoice_batch.action_required' ? 'invoice remediation notices' : 'approval stage notices';
+        deliveryEvent === 'invoice_batch.action_required' ? 'invoice remediation notices' :
+        deliveryEvent === 'approval.completed' ? 'approval completion notices' : 'approval stage notices';
       setStatus(`${channel} policy saved for new ${notices}.`);
     } catch {
       setStatus('Save failed. Refresh and verify the selected scope and policy.');
@@ -138,6 +140,9 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
         Refresh protected delivery status
       </button>
       <p role="status" className="mb-3 text-sm text-body">{status}</p>
+      {Boolean(settings?.enqueueFailures) && (
+        <p className="mb-3 text-sm text-body">Completion deliveries that could not be queued in this scope: {settings?.enqueueFailures}</p>
+      )}
       {settings && (
         <div className="mb-4 grid gap-4 lg:grid-cols-2">
           {(['Email', 'Teams'] as const).map(channel => {
@@ -150,7 +155,8 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
                 <p className="text-sm text-body">{provider.mode} · {provider.ready ? 'Configured' : 'Setup required'}</p>
                 <label className="block text-sm">Delivery mode
                   <select className="input-field" name="mode" defaultValue={policy?.mode ?? 'Disabled'}>
-                    <option>Disabled</option><option>Optional</option><option>Required</option>
+                    <option>Disabled</option><option>Optional</option>
+                    {deliveryEvent !== 'approval.completed' && <option>Required</option>}
                   </select>
                 </label>
                 <label className="block text-sm">Locale<input className="input-field" name="locale" maxLength={35} defaultValue={policy?.locale} required /></label>
@@ -386,7 +392,8 @@ export const NotificationCenter = () => {
                           ['email', 'Email'],
                           ['teams', 'Teams'],
                         ] as const).map(([key, label]) => {
-                          const required = key === 'inApp' && Object.hasOwn(retainedChannelEventLabels, preference.eventType);
+                          const required = key === 'inApp' && preference.eventType !== 'approval.completed'
+                            && Object.hasOwn(retainedChannelEventLabels, preference.eventType);
                           return (
                             <button
                               key={key}

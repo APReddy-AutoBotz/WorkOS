@@ -1,3 +1,4 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -25,6 +26,7 @@ await withCommercialDatabase(async ({ pool }) => withPreAssignmentApprovalMigrat
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     await migrateCommercialDatabase(pool);
     const fx = await seedAssignmentApproval(pool), { identities } = fx;
+    await seedApprovalCompletionPolicy(pool,identities.manager.id);
     await withCommercialApi({ databaseUrl, identities, onServerError: s => console.error(s) }, async ({ request }) => {
         const a = await createApprovalAssignment(request, fx), owner = await readApprovalOwner(request, identities.manager), d = assignmentApprovalDefinition(identities), policy = await adoptAssignmentApproval(request, fx), preserve = ['timesheets', 'timesheet_entries', 'work_submission_evidence', 'work_submission_decisions', 'resource_demand_versions', 'commercial_contract_versions', 'role_permissions', 'work_approval_instances', 'work_approval_events', 'work_period_notice_events'], frozen = await snapshot(pool, preserve), source = () => getAssignmentApprovalSource(request, a.id, identities.requester).then(r => r.body.source), amount = async () => (await pool.query('select trim_scale(percentage)::text n from project_allocations where id=$1', [a.id])).rows[0].n;
         const choices = await request(base + '/choices');
@@ -109,6 +111,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.deepEqual(terminal[0].body.receipt, terminal[1].body.receipt);
         decision = terminal[0];
         assert.equal(decision.body.receipt.outcome.status, 'Approved');
+        await assertApprovalCompletionProjection(pool,'Assignment',i.id);
         assert.equal(await amount(), '25');
         assert.equal((await decideAssignment(request, identities.second, i)).status, 409);
         const latest = (await pool.query('select * from assignment_versions where assignment_id=$1 order by sequence desc limit 1', [a.id])).rows[0];
