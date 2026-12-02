@@ -1010,6 +1010,8 @@ WOS-APR-005. Migration 121 and the overdue worker retain elapsed stage deadlines
 
 WOS-OPS-007 covers the progress-document CI path in `.github/workflows/workos-ci.yml`. The pinned Gitleaks CLI scans all fetched refs for every event. The release runbook describes the scope and full-validation fallback.
 
+WOS-OPS-007 and WOS-NFR-RELSE-001 cover concurrent deployment, application verification and publication of the tested container. The [container checks](../../tests/container-inputs-smoke.mjs) exercise the final gate for successful, failed, cancelled and skipped job results across both journey jobs and verify the scoped artifact ID, exact source revision and complete payload checksums before publication.
+
 ### Discounts and write-offs against an original charge
 
 WOS-INV-001 and WOS-INV-004. Migrations 123 and 124 bind each request to an exported line and artifact, require independent approval under a policy enabled for adjustments, enforce the charge balance at final approval and issue one signed register item per approved decision. The existing commercial drafting journey exercises competing approvals, coexistence with a full reversal, and issuance replay. Migration 125 preserves the eligibility event type on each invoice line. The journey reserves two approved credits against one charge, approves their batch, exports both signed CSV lines, records downstream confirmation and reconciles the confirmed amounts. Under WOS-INV-003, it also checks that an occupied credit blocks the entire two-item reservation. The API refuses the request and PostgreSQL retains the same lines, occupancies and reservation audit without creating a batch for the refused request.
