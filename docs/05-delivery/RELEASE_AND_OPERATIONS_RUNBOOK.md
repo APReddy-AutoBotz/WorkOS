@@ -270,7 +270,7 @@ Apply migration 167. Under **External delivery event**, select **Commercial thre
 
 The worker rechecks the current receipt access, linked account, channel preference where applicable, release, policy and destination. Review sanitized attempts in the event selector. Confirmed provider refusals retry with bounded backoff. Reconcile indeterminate attempts before sending again. For rollback, disable the external channel policies and retain the in-app receipts and all delivery attempts.
 
-Check the required Email receipts in the purchase-order and month-end margin journeys before recording transport acceptance. The source, scope and operation must match the in-app event. For purchase orders, remove one engagement assignment after the alert queues and confirm the former owner receives a suppression receipt. [Synthetic acceptance commands](../tasks/WOS-07-COMMERCIAL-RISK-DISPATCH-ACCEPTANCE.md)
+Check the required Email receipts in the purchase-order, retainer expiry and month-end margin journeys before recording transport acceptance. The source, scope and operation must match the in-app event. For purchase-order and retainer notices, remove one engagement assignment after queueing and verify the worker records suppression for the former owner. [Synthetic acceptance commands](../tasks/WOS-07-COMMERCIAL-RISK-DISPATCH-ACCEPTANCE.md)
 
 ### Pre-submission invoice remediation
 

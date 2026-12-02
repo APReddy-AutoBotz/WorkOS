@@ -66,9 +66,11 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   assert((await state())[0].delivered_at);
   const receipts=(await pool.query('select id,user_id,reasons from retainer_risk_inbox where event_id=$1',[event.id])).rows;
   assert.equal(receipts.length,2);
-  assert.deepEqual(receipts.find(r=>r.user_id===manager.id).reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+  const managerReceipt=receipts.find(r=>r.user_id===manager.id);
+  assert.deepEqual(managerReceipt.reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
   const ownerReceipt=receipts.find(r=>r.user_id===finance.id);
   assert.deepEqual(ownerReceipt.reasons,['engagement_owner']);
+  await assertCommercialRiskIntent(pool,'RetainerRisk',managerReceipt.id,manager.id,event.id,managerReceipt.reasons);
   await assertCommercialRiskIntent(pool,'RetainerRisk',ownerReceipt.id,finance.id,event.id,ownerReceipt.reasons);
   const inbox='/api/v1/work-approvals/inbox';
   const read=async()=>request(inbox+'/'+ownerReceipt.id+'/read',{method:'POST',identity:finance,
@@ -104,4 +106,5 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   assert.equal((await post(assignments,{...body,expectedVersion:3})).status,201);
   assert.equal((await read()).status,404);
   await viewer.context.close();
+  return {eventId:event.id,managerId:manager.id,removedOwnerId:finance.id};
 }
