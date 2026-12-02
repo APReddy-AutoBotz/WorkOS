@@ -85,10 +85,10 @@ export async function dispatchEngagementRisk(client,model='fixed_fee') {
   return true;
 }
 
-export async function processRiskTransaction(pool,work) {
+export async function processRiskTransaction(pool,work,{readCommitted=false}={}) {
   const client=await pool.connect();
   try {
-    await client.query('begin isolation level repeatable read');
+    await client.query(readCommitted?'begin isolation level read committed':'begin isolation level repeatable read');
     const processed=await work(client);
     await client.query('commit');
     return processed;

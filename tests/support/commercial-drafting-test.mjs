@@ -15,6 +15,32 @@ import {runMigrations} from '../../server/migrate.mjs';
 import {localDatabaseUrl, signJourneySession} from './import-audit-journey.mjs';
 
 export const commercialServerDir = fileURLToPath(new URL('../../server/', import.meta.url));
+
+export async function seedElapsedCommercialReviewStage(pool,draftId,actor,minutes) {
+  const id=randomUUID(), operationId=randomUUID(), client=await pool.connect();
+  try {
+    await client.query('begin');
+    const result=await client.query(`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+      command,before_terms,after_terms,witness,created_at)
+      select $2,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+        command,before_terms,after_terms,witness,clock_timestamp()-make_interval(mins=>$3+1)
+      from budget_approval_drafts where id=$1`,[draftId,id,minutes]);
+    assert.equal(result.rowCount,1);
+    await client.query("select set_config('workos.budget_approval_transition_context',$1,true)",
+      [JSON.stringify({draftId:id,operationId,actorId:actor.id,role:actor.role})]);
+    await client.query(`insert into budget_approval_transitions(draft_id,sequence,outcome,request_id,operation_id,actor_id,active_role,reason,created_at)
+      values($1,0,'Submitted',$2,$3,$4,$5,'Synthetic elapsed stage',clock_timestamp()-make_interval(mins=>$6))`,
+    [id,randomUUID(),operationId,actor.id,actor.role,minutes]);
+    await client.query('commit');
+    return id;
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const quoteIdentifier = value => `"${String(value).replaceAll('"', '""')}"`;
 export const commercialPermissions = Object.freeze(['commercial.contracts.view', 'commercial.contracts.manage']);

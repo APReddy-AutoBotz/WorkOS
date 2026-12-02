@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 import {commercialDraftingService as service,isCommercialDraftingContextCurrent,
   type PurchaseOrder,type CommercialDraftingContext,type PurchaseOrderReviewWorkspace} from '../services/commercialDrafting';
@@ -44,12 +45,14 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     finally { pending.current=false; if (isCurrent()) setBusy(false); }
   }
 
-  function savePolicy(event:FormEvent) {
+  function savePolicy(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const stageNotices=enabled&&duration!==''?commercialStageNoticesFromForm(event.currentTarget):undefined;
     if (!workspace||!canConfigure) return;
     void run(async()=>{
       await service.savePurchaseOrderReviewPolicy(order,context,{expectedPolicyId:workspace.latestPolicyId,effectiveFrom,enabled,owner,stages,
-        reason:policyReason.trim(),...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{})});
+        reason:policyReason.trim(),...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{}),
+          ...(stageNotices?{stageNotices}:{})});
       if (isCurrent()) await refresh();
     });
   }
@@ -85,6 +88,8 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     {workspace&&!released&&canConfigure&&<form onSubmit={savePolicy} aria-label="Purchase order review policy">
       <label><input type="checkbox" checked={enabled} onChange={event=>setEnabled(event.target.checked)}/>Require staged release review</label>
       {enabled&&<StageDurationInput value={duration} onChange={setDuration}/>}
+      {enabled&&duration!==''&&<CommercialReviewNoticeFields duration={duration} key={workspace.latestPolicyId}
+        settings={workspace.latestStageNotices}/>}
       <label>Review policy effective date <input type="date" required value={effectiveFrom} onChange={event=>setEffectiveFrom(event.target.value)}/></label>
       <label>Change owner account ID <input required value={owner.userId} onChange={event=>setOwner({...owner,userId:event.target.value.trim()})}/></label>
       <label>Change owner role <input required value={owner.role} onChange={event=>setOwner({...owner,role:event.target.value})}/></label>
@@ -109,6 +114,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     {active&&<section aria-label="Selected purchase order release proposal">
       <p>{active.status}{active.stage!==null&&` · Stage ${active.stage+1}`}</p>
       <StageDeadline deadline={active.stageDeadline}/>
+      <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
       <p>{active.terms.currency} {active.terms.value} · {active.terms.startsOn} to {active.terms.endsOn} · Warning threshold {active.terms.warningThresholdPercent}%</p>
       <p>Contract version {active.terms.contractVersionId}</p>
       <ol>{active.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
+import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 import {commercialDraftingService as service,isCommercialDraftingContextCurrent,
   type CommercialDraftingContext,type ContractTermReviewWorkspace,type ContractTerms} from '../services/commercialDrafting';
@@ -65,12 +66,14 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
     finally {pending.current=false;if (isCurrent()) setBusy(false);}
   }
 
-  function savePolicy(event:FormEvent) {
+  function savePolicy(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const stageNotices=enabled&&duration!==''?commercialStageNoticesFromForm(event.currentTarget):undefined;
     if (!workspace||!canConfigure) return;
     void run(async()=>{
       await service.saveContractTermReviewPolicy(contractId,context,{expectedPolicyId:workspace.latestPolicyId,
-        effectiveFrom,enabled,owner,stages,reason:policyReason.trim(),...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{})});
+        effectiveFrom,enabled,owner,stages,reason:policyReason.trim(),...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{}),
+          ...(stageNotices?{stageNotices}:{})});
       if (isCurrent()) await refresh();
     });
   }
@@ -95,6 +98,8 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
       <label>Contract change owner account ID <input required value={owner.userId} onChange={e=>setOwner({...owner,userId:e.target.value.trim()})}/></label>
       <label>Contract change owner role <input required value={owner.role} onChange={e=>setOwner({...owner,role:e.target.value})}/></label>
       {enabled&&<StageDurationInput value={duration} onChange={setDuration}/>}
+      {enabled&&duration!==''&&<CommercialReviewNoticeFields duration={duration} key={workspace.latestPolicyId}
+        settings={workspace.latestStageNotices}/>}
       {stages.map((stage,index)=><div key={index}>
         <label>Contract stage {index+1} reviewer account ID <input required value={stage.userId} onChange={e=>setStages(stages.map((row,i)=>i===index?{...row,userId:e.target.value.trim()}:row))}/></label>
         <label>Contract stage {index+1} reviewer role <input required value={stage.role} onChange={e=>setStages(stages.map((row,i)=>i===index?{...row,role:e.target.value}:row))}/></label>
@@ -114,6 +119,7 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
     {active&&<section aria-label="Selected contract term proposal">
       <p>{active.status==='Applied'?'Published':active.status}{active.stage!==null&&` · Stage ${active.stage+1}`}</p>
       <StageDeadline deadline={active.stageDeadline}/>
+      <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
       <Terms label="Published source terms" terms={active.previousTerms}/>
       <Terms label="Proposed contract terms" terms={active.terms}/>
       <ol>{active.history.map(row=><li key={row.sequence}>{row.outcome} · {row.role} · {row.reason}</li>)}</ol>

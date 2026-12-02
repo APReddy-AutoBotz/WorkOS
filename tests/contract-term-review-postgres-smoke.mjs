@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
-import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {addUtcDays,amendmentWorkspace,seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
 import {termReviewPermissions,seedContractTermReview,grantContractTermReviewPermissions,setupTermReviewContract} from './support/contract-term-review-test.mjs';
 
@@ -39,7 +40,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,termReviewPermissions.denied]);
     assert.equal(check(await post(`/contracts/${legacy.contract.id}/versions`,legacy.revision),201).latestVersion,2);
     assert.deepEqual(check(await get(base),200).versions,[prior]);
-    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,reason:'Synthetic effective contract control'};
+    const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',escalation:account(owner)},reason:'Synthetic effective contract control'};
     check(await post(`${path}/policy`,policy,first),403);
     check(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
     const policyId=check(await post(`${path}/policy`,policy),201).id;
@@ -73,6 +74,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const decision=async(route,stage,outcome,who,status=201,requestId=randomUUID())=>
       check(await post(`${route}/decide`,{requestId,expectedStage:stage,outcome,reason:'Synthetic independent decision'},who),status);
     await submit(route);
+    const overdueDraft=await seedElapsedCommercialReviewStage(pool,draft.id,author,31);
+    await processCommercialReviewStageNotices(pool);
+    const overdue=(await notices(first)).find(n=>n.draftId===overdueDraft&&n.eventKey==='approval.overdue_or_escalated');
+    const escalated=(await notices(owner)).find(n=>n.draftId===overdueDraft&&n.eventKey==='approval.overdue_or_escalated');
+    assert.deepEqual(overdue.reasons,['current_stage_approver']);
+    assert.deepEqual(escalated.reasons,['escalation_target']);
+    assert.equal(escalated.eventId,overdue.eventId);
+    assert.notEqual(escalated.id,overdue.id);
     assert.equal((await notices(first)).filter(n=>n.draftId===draft.id&&n.eventKey==='approval.action_required').length,1);
     await decision(route,1,'Approved',second,409);
     assert.equal((await decision(route,0,'Approved',first)).stage,1);
@@ -119,7 +128,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await amendmentWorkspace(request,'Contract',contract.id)).lifecycle.contractVersionId,prior.id);
     const next={...revision,expectedVersion:2,effectiveFrom:addUtcDays(revision.effectiveFrom,1)};
     check(await post(`${base}/versions`,next),409);
-    check(await post(`${path}/policy`,{...policy,expectedPolicyId:policyId,enabled:false,stageDueMinutes:undefined,reason:'Synthetic authorized rollback'}),201);
+    check(await post(`${path}/policy`,{...policy,expectedPolicyId:policyId,enabled:false,stageDueMinutes:undefined,stageNotices:undefined,reason:'Synthetic authorized rollback'}),201);
     assert.equal(check(await post(`${base}/versions`,next),201).latestVersion,3);
     assert.deepEqual(check(await post(`${approvedRoute}/publish`,{}),201),receipt);
     assert((await notices(owner)).some(n=>n.id===notice.id&&n.readAt));

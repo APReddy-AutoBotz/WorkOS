@@ -1,3 +1,5 @@
+import {commercialReviewStageNoticeInboxRows} from './review-stage-notices.mjs';
+
 const messages = {
   'commercial.approval_required':['Budget approval required','Complete and submit the saved budget proposal.'],
   'approval.action_required':['Budget review assigned','Review the current stage for the saved budget proposal.'],
@@ -61,7 +63,7 @@ export async function budgetApprovalInboxRows(c,req,{after=null,id=null}={}) {
   if (schema.purchaseOrderReady) stores.push(noticeStores.order);
   if (schema.contractTermReady) stores.push(noticeStores.contract);
   if (schema.tmPolicyReady) stores.push(noticeStores.tmPolicy);
-  const rows=[];
+  const rows=await commercialReviewStageNoticeInboxRows(c,req,after,id);
   for (const store of stores) rows.push(...await readNotices(c,req,after,id,store));
   return rows.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,21);
 }
