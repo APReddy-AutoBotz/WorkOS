@@ -422,7 +422,13 @@ export const registerOrganizationSetupRoutes = ({
         and country_authority_legal_entity_id is not distinct from $5 and worker_group_id is not distinct from $6
         and code=$7 order by effective_from desc limit 1 for update`,values)).rows[0];
       if(latest&&parsed.data.effectiveFrom<=dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Calendar version conflict',code:'CALENDAR_VERSION_CONFLICT'});}
-      if(latest&&latest.effective_to==null)await client.query('update working_calendars set effective_to=$2::date-1 where id=$1',[latest.id,parsed.data.effectiveFrom]);
+      if(latest&&latest.effective_to==null){
+        const {rows:[closed]}=await client.query('update working_calendars set effective_to=$2::date-1 where id=$1 returning *',
+          [latest.id,parsed.data.effectiveFrom]);
+        await audit(client,req,{module:'Organization Setup',action:'Close Superseded Calendar Version',entityType:'Working Calendar',
+          entityId:latest.id,oldValue:latest,newValue:closed,reason:'New working calendar version takes effect.',
+          details:'Closed the preceding version when publishing its successor'});
+      }
       const result=await client.query(`insert into working_calendars(organization_id,applicability_type,legal_entity_id,country_code,
         country_authority_legal_entity_id,worker_group_id,code,name,timezone,working_days,hours_per_day,effective_from)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,[...values,parsed.data.name,parsed.data.timezone,parsed.data.workingDays,parsed.data.hoursPerDay,parsed.data.effectiveFrom]);
@@ -472,7 +478,13 @@ export const registerOrganizationSetupRoutes = ({
       const previous=holidayId?(await client.query(`select * from working_calendar_holidays where holiday_id=$1 and calendar_id=$2 and organization_id=$3 and active=true order by effective_from desc limit 1 for update`,[holidayId,calendar.id,req.organizationScope.organizationId])).rows[0]:null;
       if(holidayId&&!previous){await client.query('rollback');return res.status(404).json({error:'Calendar holiday not found'});}
       if(previous&&parsed.data.effectiveFrom<=dateOnly(previous.effective_from)){await client.query('rollback');return res.status(409).json({error:'Holiday version conflict',code:'CALENDAR_HOLIDAY_VERSION_CONFLICT'});}
-      if(previous)await client.query('update working_calendar_holidays set effective_to=$2::date-1 where id=$1',[previous.id,parsed.data.effectiveFrom]);
+      if(previous){
+        const {rows:[closed]}=await client.query('update working_calendar_holidays set effective_to=$2::date-1 where id=$1 returning *',
+          [previous.id,parsed.data.effectiveFrom]);
+        await audit(client,req,{module:'Organization Setup',action:'Close Superseded Calendar Holiday Version',entityType:'Calendar Holiday',
+          entityId:previous.holiday_id,oldValue:previous,newValue:closed,reason:'New calendar holiday version takes effect.',
+          details:'Closed the preceding version when publishing its successor'});
+      }
       const result=await client.query(`insert into working_calendar_holidays(holiday_id,organization_id,calendar_id,holiday_date,label,holiday_type,effective_from,created_by)
         values(coalesce($1,'calendar-holiday-'||gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8) returning *`,[holidayId,req.organizationScope.organizationId,calendar.id,parsed.data.holidayDate,parsed.data.label,parsed.data.holidayType,parsed.data.effectiveFrom,req.user.sub]);
       await audit(client,req,{module:'Organization Setup',action:previous?'Update Calendar Holiday':'Create Calendar Holiday',entityType:'Calendar Holiday',entityId:result.rows[0].holiday_id,oldValue:previous,newValue:result.rows[0],details:`${parsed.data.holidayType} holiday authority for ${parsed.data.holidayDate}`});

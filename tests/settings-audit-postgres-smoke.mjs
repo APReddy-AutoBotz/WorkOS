@@ -155,6 +155,84 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   const otherScopeAudit=await request('/api/v1/audit-logs',{scope:{organizationId:fixture.organizationId,legalEntityId:fixture.otherLegalEntityId}});
   assert.equal(otherScopeAudit.status,403);
 
+  const calendarPath='/api/v1/organization-setup/calendars';
+  const calendarAlias='/api/organization-setup/calendars';
+  const crossScope={organizationId:fixture.organizationId,legalEntityId:fixture.otherLegalEntityId};
+  const calendarAuditFor=async(type,ids)=>(await pool.query(`select action,entity_id,old_value,new_value,
+    user_id,active_role,source,operation_id,organization_id,legal_entity_id from audit_logs
+    where entity_type=$1 and entity_id=any($2::text[])`,[type,ids])).rows;
+  const verifyCalendarAudit=(rows,closeAction,publishAction,previous,current,dayBefore)=>{
+    assert.equal(rows.length,3);
+    const closed=rows.find(row=>row.action===closeAction);
+    const published=rows.find(row=>row.action===publishAction&&row.new_value.id===current.id);
+    assert.deepEqual(closed.old_value,previous);
+    assert.deepEqual({...closed.new_value,effective_to:closed.new_value.effective_to.slice(0,10)},
+      {...previous,effective_to:dayBefore});
+    assert.deepEqual(published.new_value,current);
+    assert.ok(closed.operation_id);
+    assert.equal(closed.operation_id,published.operation_id);
+    for(const row of [closed,published]){
+      assert.equal(row.user_id,actorId);
+      assert.equal(row.active_role,'Admin');
+      assert.equal(row.source,'Web');
+      assert.equal(row.organization_id,fixture.organizationId);
+      assert.equal(row.legal_entity_id,fixture.legalEntityId);
+    }
+  };
+  const {country_code:countryCode}=(await pool.query('select country_code from legal_entities where id=$1',[fixture.legalEntityId])).rows[0];
+  let legalCalendar;
+  for(const applicability of [{type:'legal_entity'},{type:'country',countryCode},
+    {type:'worker_group',workerGroupId:fixture.businessUnitId}]){
+    const code='SYN-AUDIT-'+applicability.type.toUpperCase();
+    const fields={code,name:'Synthetic calendar',timezone:'UTC',workingDays:[1,2,3,4,5],
+      hoursPerDay:8,effectiveFrom:'2030-01-01',applicability};
+    const initial=await request(calendarPath,{method:'POST',body:fields});
+    assert.equal(initial.status,201,JSON.stringify(initial.body));
+    const replacement={...fields,hoursPerDay:7.5,effectiveFrom:'2030-02-01'};
+    if(applicability.type==='legal_entity'){
+      assert.equal((await request(calendarPath,{method:'POST',body:replacement,identity:identities.reader})).status,403);
+      assert.equal((await request(calendarAlias,{method:'POST',body:replacement,scope:crossScope})).status,403);
+      await pool.query(`create function refuse_calendar_publish_audit() returns trigger language plpgsql as $$
+        begin raise exception 'Synthetic calendar publication audit failure'; end $$;
+        create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
+        when (new.action in ('Version Calendar','Update Calendar Holiday')) execute function refuse_calendar_publish_audit()`);
+      assert.equal((await request(calendarPath,{method:'POST',body:replacement})).status,500);
+      await pool.query('drop trigger refuse_calendar_publish_audit on audit_logs');
+      assert.deepEqual((await pool.query('select id,effective_to from working_calendars where organization_id=$1 and code=$2',
+        [fixture.organizationId,code])).rows,[{id:initial.body.id,effective_to:null}]);
+      assert.equal((await calendarAuditFor('Working Calendar',[initial.body.id])).length,1);
+    }
+    const current=await request(calendarAlias,{method:'POST',body:replacement});
+    assert.equal(current.status,201,JSON.stringify(current.body));
+    assert.equal((await request(calendarPath,{method:'POST',body:replacement})).status,409);
+    if(applicability.type==='legal_entity')legalCalendar=current.body.id;
+    verifyCalendarAudit(await calendarAuditFor('Working Calendar',[initial.body.id,current.body.id]),
+      'Close Superseded Calendar Version','Version Calendar',initial.body,current.body,'2030-01-31');
+    for(const [date,id] of [['2030-01-31',initial.body.id],['2030-02-01',current.body.id]]){
+      const dated=await request(calendarPath+'?asOf='+date);
+      assert.equal(dated.status,200);
+      assert.deepEqual(dated.body.filter(row=>row.code===code).map(row=>row.id),[id]);
+    }
+  }
+  const holidayPath=calendarPath+'/'+legalCalendar+'/holidays';
+  const holidayFields={holidayDate:'2030-05-10',label:'Synthetic company holiday',holidayType:'Company',effectiveFrom:'2030-02-10'};
+  const holiday=await request(holidayPath,{method:'POST',body:holidayFields});
+  assert.equal(holiday.status,201,JSON.stringify(holiday.body));
+  const reviseHoliday=holidayPath+'/'+holiday.body.holiday_id;
+  const newHoliday={...holidayFields,label:'Synthetic revised company holiday',effectiveFrom:'2030-03-01'};
+  await pool.query(`create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
+    when (new.action='Update Calendar Holiday') execute function refuse_calendar_publish_audit()`);
+  assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,500);
+  await pool.query('drop trigger refuse_calendar_publish_audit on audit_logs');
+  assert.equal((await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id])).length,1);
+  assert.deepEqual((await pool.query('select id,effective_to from working_calendar_holidays where holiday_id=$1',[holiday.body.holiday_id])).rows,
+    [{id:holiday.body.id,effective_to:null}]);
+  const holidayUpdate=await request(reviseHoliday.replace(calendarPath,calendarAlias),{method:'PUT',body:newHoliday});
+  assert.equal(holidayUpdate.status,200,JSON.stringify(holidayUpdate.body));
+  assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,409);
+  verifyCalendarAudit(await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id]),
+    'Close Superseded Calendar Holiday Version','Update Calendar Holiday',holiday.body,holidayUpdate.body,'2030-02-28');
+
   const permissionKey='projects.view';
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','permissions.manage',true) on conflict(role_name,permission_key) do update set enabled=true");
   await pool.query("delete from role_permissions where role_name='Employee' and permission_key=$1",[permissionKey]);
