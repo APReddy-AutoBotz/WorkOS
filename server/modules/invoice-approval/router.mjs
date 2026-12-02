@@ -1,5 +1,5 @@
 import { correctionApprovalBatch, correctionScopeAvailable } from './correction-batch.mjs';
-import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { approvalBatchModel, loadMilestoneApprovalBatch } from './milestone-batch.mjs';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -491,12 +491,11 @@ export const createInvoiceBatchApprovalRouter = (o) => {
           "insert into invoice_batch_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), recipientId],
         );
-      if (eventKey === protectedApprovalCorrectionKey) {
-        await enqueueProtectedApprovalChannels(c, r, {
-          sourceKind:'InvoiceBatch', eventId, recipientId, accountId:item.userId, operationId:r.operationId,
-          templateId:p.id, locale:p.definition.locale, reasons:item.reasons,
-        });
-      }
+      await enqueueApprovalNoticeChannels(c, r, {
+        eventKey:eventKey,
+        sourceKind:'InvoiceBatch', eventId, recipientId, accountId:item.userId, operationId:r.operationId,
+        templateId:p.id, locale:p.definition.locale, reasons:item.reasons,
+      });
     }
   };
   const baseBody = { expectedOwnerKey: key, requestId: uuid, reason };

@@ -1,4 +1,8 @@
+import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
+
 export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
+export const approvalStageActionKey = 'approval.action_required';
+export const approvalStageOverdueKey = 'approval.overdue_or_escalated';
 
 export const protectedApprovalChannelLedger = Object.freeze({
   policies: 'protected_approval_channel_policies',
@@ -10,14 +14,45 @@ export const workPeriodChannelLedger = Object.freeze({
   policies: 'work_period_channel_policies',
   deliveries: 'work_period_channel_deliveries',
   attempts: 'work_period_channel_attempts',
+  eventKeys: PERIOD_NOTICE_KEYS,
 });
 
-export function enqueueProtectedApprovalChannels(client, req, notice) {
-  return enqueue(client, req, notice, protectedApprovalCorrectionKey, protectedApprovalChannelLedger);
+export const approvalStageChannelLedger = Object.freeze({
+  policies: 'approval_stage_channel_policies',
+  deliveries: 'approval_stage_channel_deliveries',
+  attempts: 'approval_stage_channel_attempts',
+  eventKeys: Object.freeze([approvalStageActionKey, approvalStageOverdueKey]),
+});
+
+export function enqueueApprovalNoticeChannels(client, req, notice) {
+  if (notice.eventKey === protectedApprovalCorrectionKey)
+    return enqueue(client, req, notice, notice.eventKey, protectedApprovalChannelLedger);
+  if (approvalStageChannelLedger.eventKeys.includes(notice.eventKey))
+    return enqueue(client, req, notice, notice.eventKey, approvalStageChannelLedger);
 }
 
 export function enqueueWorkPeriodChannels(client, req, notice) {
   return enqueue(client, req, { ...notice, sourceKind: 'WorkPeriod' }, notice.eventKey, workPeriodChannelLedger);
+}
+
+export async function enqueueOverdueApprovalNotices(client, group, id, stage = null) {
+  const {rows:[schema]} = await client.query("select to_regclass('public.approval_stage_overdue_channel_sources') as ready");
+  if (!schema.ready) return;
+  const {rows} = await client.query(`
+    select source_kind, organization_id, legal_entity_id, recipient_id, user_id, event_id,
+      operation_id, template_id, locale, reasons
+    from approval_stage_overdue_channel_sources where (source_group, group_id) = ($1, $2)
+      and ($3::int is null or group_stage = $3)
+  `, [group, id, stage]);
+  for (const row of rows) {
+    await enqueueApprovalNoticeChannels(client, {
+      organizationScope: {organizationId:row.organization_id, legalEntityId:row.legal_entity_id},
+    }, {
+      eventKey:approvalStageOverdueKey, sourceKind:row.source_kind, eventId:row.event_id,
+      recipientId:row.recipient_id, accountId:row.user_id, operationId:row.operation_id,
+      templateId:row.template_id, locale:row.locale, reasons:row.reasons,
+    });
+  }
 }
 
 // This projection is written inside the protected inbox transaction. It
@@ -33,7 +68,7 @@ async function enqueue(client, req, notice, eventKey, ledger) {
       select distinct on (channel) id, channel, mode
       from ${ledger.policies}
       where organization_id = $1 and legal_entity_id = $2 and effective_at <= clock_timestamp()
-      ${ledger === workPeriodChannelLedger ? 'and event_key = $3' : ''}
+      ${ledger.eventKeys ? 'and event_key = $3' : ''}
       order by channel, revision desc
     ), recipient as (
       select u.id, e.id as employee_id, pref.email, pref.teams,

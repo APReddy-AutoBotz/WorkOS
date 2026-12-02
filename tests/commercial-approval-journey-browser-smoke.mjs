@@ -14,6 +14,7 @@ import { seedCapacity } from './support/worker-capacity-test.mjs';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import { processCommercialStageNotices } from '../server/modules/commercial-rates/stage-notices.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url)),
   base = '/api/v1/rate-candidates';
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
@@ -683,11 +684,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           [['Reminder',1,null,2]]);
         assert(ok(await request(inboxRoute,{identity:delegate}),200).notifications
           .some(n=>n.instanceId===delegatedBilling.id && n.transitionSequence===1 && n.reminder));
+        await seedRequiredApprovalStageChannels(pool,ids.manager.id);
         await elapseStage(delegatedBilling.id,6,1);
         await processCommercialStageNotices(pool);
         const delegatedDeadline = ok(await request(inboxRoute,{identity:delegate}),200).notifications
           .find(n=>n.instanceId===delegatedBilling.id && n.operationId==='deadline');
         assert.deepEqual(delegatedDeadline?.reasons,['current_stage_approver']);
+        await assertApprovalStageIntent(pool,delegatedDeadline,delegate.id,'CommercialCandidate');
         const delegatedBillingReceipt = ok(await assertDecision(delegatedBilling,delegate,'Rejected','Synthetic delegated billing decision')).approval;
         assert.equal(delegatedBillingReceipt.transitions[1].actorId,delegate.id);
         assert.equal(delegatedBillingReceipt.transitions[1].delegationBindingId,billingPin.id);

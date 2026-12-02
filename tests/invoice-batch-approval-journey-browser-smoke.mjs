@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processInvoiceStageNotices } from '../server/modules/invoice-approval/stage-notices.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -1089,6 +1090,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
           const timedReviewId = review.id;
+          await seedRequiredApprovalStageChannels(pool,ids.manager.id);
           const grantPath = '/api/v1/work-approvals/delegations';
           const namedSecond = await open(ids.second);
           const grantsUi = namedSecond.p.getByRole('region',{name:'Prospective canonical delegation'});
@@ -1524,6 +1526,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const named = ok(await request(work + '/inbox',{identity:ids.manager}));
           const namedNotice = named.notifications.find(x=>x.eventId===escalated.eventId);
           assert.deepEqual(namedNotice?.reasons,['current_stage_approver']);
+          await assertApprovalStageIntent(pool,namedNotice,ids.manager.id,'InvoiceBatch');
+          await assertApprovalStageIntent(pool,escalated,escalation.id,'InvoiceBatch');
           const readEscalation = (identity, expectedOwnerKey) => request(work+'/inbox/'+escalated.id+'/read',{
             method:'POST', identity, body:{expectedOwnerKey},
           });

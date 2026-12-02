@@ -70,10 +70,16 @@ async function failureSample(client, policy, source) {
          and e.created_at > since and e.created_at <= sampled`;
   let protectedFailures = '';
   if (!finance) {
-    const {rows:[schema]} = await client.query("select to_regclass('public.protected_approval_graph_failures') as available");
+    const {rows:[schema]} = await client.query(`
+      select to_regclass('public.protected_approval_graph_failures') as available,
+        to_regclass('public.approval_stage_graph_failures') as stage
+    `);
     if (schema.available) {
       parameters.push(graphChannels[policy.provider]);
       protectedFailures = ` + (select count(*) from protected_approval_graph_failures p
+        where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
+          and p.observed_at > since and p.observed_at <= sampled)`;
+      if (schema.stage) protectedFailures += ` + (select count(*) from approval_stage_graph_failures p
         where (p.organization_id, p.legal_entity_id, p.channel) = ($1,$2,$5)
           and p.observed_at > since and p.observed_at <= sampled)`;
     }

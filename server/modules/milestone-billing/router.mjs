@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
@@ -315,12 +315,11 @@ export const createMilestoneBillingRouter = (o) => {
           "insert into milestone_billing_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), rid],
         );
-      if (key === protectedApprovalCorrectionKey) {
-        await enqueueProtectedApprovalChannels(c, r, {
-          sourceKind:'Milestone', eventId:nid, recipientId:rid, accountId:userId, operationId:r.operationId,
-          templateId:p.id, locale:p.definition.locale, reasons:recipientReasons,
-        });
-      }
+      await enqueueApprovalNoticeChannels(c, r, {
+        eventKey:key,
+        sourceKind:'Milestone', eventId:nid, recipientId:rid, accountId:userId, operationId:r.operationId,
+        templateId:p.id, locale:p.definition.locale, reasons:recipientReasons,
+      });
     }
   };
   const body = { expectedOwnerKey: hash, requestId: uuid, reason };

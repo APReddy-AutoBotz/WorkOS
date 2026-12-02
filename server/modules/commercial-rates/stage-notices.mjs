@@ -1,4 +1,5 @@
 import { processRiskTransaction } from '../commercial-drafting/fixed-fee-risk-worker.mjs';
+import {enqueueOverdueApprovalNotices} from '../notifications/protected-approval-channel-queue.mjs';
 
 async function timingReady(c) {
   return (await c.query("select to_regclass('public.commercial_stage_notice_events') is not null as ready")).rows[0].ready;
@@ -24,7 +25,10 @@ export async function processCommercialStageNotices(pool) {
         `insert into commercial_stage_notice_events(action_id,kind) values($1,$2)
          on conflict (action_id,kind) do nothing returning id`, [candidate.action_id,candidate.kind]);
       const eventId = candidate.event_id ?? inserted?.rows[0]?.id;
-      if (eventId) await c.query('insert into commercial_stage_notice_attempts(event_id) values($1)', [eventId]);
+      if (eventId) {
+        await c.query('insert into commercial_stage_notice_attempts(event_id) values($1)', [eventId]);
+        if (candidate.kind === 'Overdue') await enqueueOverdueApprovalNotices(c,'CommercialCandidate',eventId);
+      }
       return true;
     });
     if (!processed) break;

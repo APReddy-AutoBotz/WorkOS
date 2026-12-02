@@ -3,6 +3,7 @@ import {grantCommercialReviewDelegation,seedCommercialReviewDelegate} from './su
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {addUtcDays} from './support/commercial-amendments-test.mjs';
 import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
@@ -35,6 +36,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await withCommercialMigrationsThrough(154,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    await seedRequiredApprovalStageChannels(pool,author.id);
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[initial.id])).rows[0].policy_review_id,null);
     await grantTmPolicyReviewPermissions(pool,identities);
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,tmPolicyReviewPermissions.denied]);
@@ -82,6 +84,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(reminder.kind,'tm-valuation-policy-review');
     assert.deepEqual(reminder.reasons,['current_stage_approver']);
     assert.equal(reminder.channelDecision,'Required');
+    const opening=checked(await get(inbox,reviewer),200).notifications.find(n=>
+      n.draftId===other.id && n.eventKey==='approval.action_required' && !n.reminder);
+    await assertApprovalStageIntent(pool,opening,reviewer.id,'TmValuationPolicy');
+    assert.equal((await pool.query('select 1 from approval_stage_channel_deliveries where in_app_recipient_id=$1',
+      [reminder.id])).rowCount,0);
     assert(!checked(await get(inbox,owner),200).notifications.some(n=>n.draftId===reminderDraft));
     const correction={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic correction required'};
     await pool.query(`create function fail_synthetic_tm_policy_notice() returns trigger language plpgsql as $$ begin

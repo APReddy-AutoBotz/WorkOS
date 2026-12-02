@@ -1,6 +1,5 @@
 import {z} from 'zod';
-import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
-import {protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 
 const channel = z.enum(['Email', 'Teams']);
 const plainCopy = (maximum) => z.string().trim().min(1).max(maximum)
@@ -17,11 +16,10 @@ const command = z.object({
 }).strict();
 const scope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 const policyFields = 'id, channel, revision, mode, locale, subject, body, reason, effective_at as "effectiveAt"';
-function registerChannelRoutes(router, options, path, ledger) {
+function registerChannelRoutes(router, options, path, ledger, {label, auditAction, auditDetails, invalidEvent}) {
   const {pool, requireDatabase, requireAuth, requirePermission, requireNotificationRelease,
     buildEmployeeScopeWhere, getEffectivePermissionsForUser, audit, providers} = options;
-  const byEvent = ledger === workPeriodChannelLedger;
-  const label = byEvent ? 'Work-period channel' : 'Protected approval channel';
+  const byEvent = Boolean(ledger.eventKeys);
   const guarded = handler => async (req, res) => {
     try {
       await handler(req, res);
@@ -32,8 +30,8 @@ function registerChannelRoutes(router, options, path, ledger) {
     }
   };
   const selectEvent = (req, res, next) => {
-    if (!PERIOD_NOTICE_KEYS.includes(req.params.eventKey)) {
-      return res.status(400).json({error:'Select a supported work-period notice.'});
+    if (!ledger.eventKeys.includes(req.params.eventKey)) {
+      return res.status(400).json({error:invalidEvent});
     }
     next();
   };
@@ -124,11 +122,10 @@ function registerChannelRoutes(router, options, path, ledger) {
       `, eventParameters(req, [...parameters, fields.expectedRevision + 1, fields.mode, fields.locale, fields.subject,
         fields.body, req.user.sub, req.user.activeRole, fields.reason]));
       await audit(client, req, {
-        module:'Notifications', action:byEvent ? 'Change Work Period Channel Policy' : 'Change Protected Approval Channel Policy',
+        module:'Notifications', action:auditAction,
         entityType:'NotificationChannelPolicy', entityId:policy.id, oldValue:previous ?? null,
         newValue:byEvent ? { ...policy, eventKey: req.params.eventKey } : policy, reason:fields.reason, source:'Web',
-        details:byEvent ? 'Published a prospective channel policy for a work-period notice.'
-          : 'Published a prospective channel policy for protected approval corrections.',
+        details:auditDetails,
       });
       await client.query('commit');
       return res.status(201).json(policy);
@@ -158,6 +155,21 @@ function registerChannelRoutes(router, options, path, ledger) {
 }
 
 export function registerProtectedApprovalChannelRoutes(router, options) {
-  registerChannelRoutes(router, options, '/notifications/protected-approval-channels', protectedApprovalChannelLedger);
-  registerChannelRoutes(router, options, '/notifications/work-period-channels/:eventKey', workPeriodChannelLedger);
+  registerChannelRoutes(router, options, '/notifications/protected-approval-channels', protectedApprovalChannelLedger, {
+    label:'Protected approval channel',
+    auditAction:'Change Protected Approval Channel Policy',
+    auditDetails:'Published a prospective channel policy for protected approval corrections.',
+  });
+  registerChannelRoutes(router, options, '/notifications/work-period-channels/:eventKey', workPeriodChannelLedger, {
+    label:'Work-period channel',
+    auditAction:'Change Work Period Channel Policy',
+    auditDetails:'Published a prospective channel policy for a work-period notice.',
+    invalidEvent:'Select a supported work-period notice.',
+  });
+  registerChannelRoutes(router, options, '/notifications/approval-stage-channels/:eventKey', approvalStageChannelLedger, {
+    label:'Approval-stage channel',
+    auditAction:'Change Approval Stage Channel Policy',
+    auditDetails:'Published a prospective channel policy for an approval stage notice.',
+    invalidEvent:'Select a supported approval stage notice.',
+  });
 }

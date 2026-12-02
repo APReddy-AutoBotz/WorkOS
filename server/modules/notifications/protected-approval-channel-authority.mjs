@@ -1,4 +1,5 @@
 import {workApprovalInboxRows} from '../approvals/work-approval-inbox.mjs';
+import {timedWorkInboxRows} from '../approvals/overdue-work.mjs';
 import {assignmentApprovalInboxRows} from '../approvals/assignment-approval-service.mjs';
 import {leaveApprovalInboxRows} from '../approvals/leave-approval-service.mjs';
 import {budgetApprovalInboxRows} from '../commercial-drafting/budget-approval-inbox.mjs';
@@ -8,7 +9,7 @@ import {milestoneBillingInboxRows} from '../milestone-billing/inbox.mjs';
 import {tmBillingInboxRows} from '../tm-billing/inbox.mjs';
 import {effectiveReleases} from '../module-releases.mjs';
 import {periodNoticeInboxRows} from './work-period-notice-service.mjs';
-import {protectedApprovalChannelLedger, protectedApprovalCorrectionKey, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageActionKey, approvalStageOverdueKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 
 const inboxReaders = {
   Work:workApprovalInboxRows,
@@ -25,11 +26,82 @@ const commercialReviewKinds = {
   ContractTerms:'contract-term-review', TmValuationPolicy:'tm-valuation-policy-review',
 };
 
+const stagedSources = {
+  Work:{
+    instances:'work_approval_instances', policies:'work_approval_policy_versions', transitions:'work_approval_transitions',
+    delegate:"canonical_stage_actor('Work',i.id,$2,(picked.stage->>'userId')::uuid,$3,$4)",
+    current:`exists (
+      select from timesheets t where t.id=i.timesheet_id and t.status='Submitted'
+        and i.submission_id=(select id from work_submission_evidence where timesheet_id=t.id order by sequence desc limit 1))`,
+  },
+  Assignment:{
+    instances:'assignment_approval_instances', policies:'assignment_approval_policies', transitions:'assignment_approval_transitions',
+    delegate:`canonical_stage_actor(case when i.operation_kind='Creation' then 'Creation' else 'Material' end,
+      i.id,$2,(picked.stage->>'userId')::uuid,$3,$4)`,
+    current:`case when i.operation_kind='Creation'
+      then not exists (select from project_allocations a where a.id=i.assignment_id)
+        and not exists (select from assignment_versions v where v.assignment_id=i.assignment_id)
+      else exists (select from project_allocations a where a.id=i.assignment_id
+        and (a.organization_id,a.legal_entity_id)=(i.organization_id,i.legal_entity_id)
+        and resource_assignment_revision(a)=i.source_revision) end`,
+  },
+  Leave:{
+    instances:'leave_approval_instances', policies:'leave_approval_policies', transitions:'leave_approval_transitions',
+    delegate:"canonical_stage_actor('Leave',i.id,$2,(picked.stage->>'userId')::uuid,$3,$4)",
+    current:`leave_approval_current(i.id)
+      and not exists (select from leave_approval_cancellations where instance_id=i.id)`,
+  },
+  CommercialCandidate:{
+    instances:'commercial_candidate_approval_instances', policies:'commercial_candidate_approval_policies',
+    transitions:'commercial_candidate_approval_transitions',
+    delegate:'$3=commercial_delegated_stage_actor(i.id,$2,statement_timestamp())',
+    current:'commercial_candidate_approval_is_current(i)',
+  },
+  InvoiceBatch:{
+    instances:'invoice_batch_approval_instances', policies:'invoice_batch_approval_policies',
+    transitions:'invoice_batch_approval_transitions', delegate:'$3=invoice_stage_notice_delegate(i.id,$2)',
+    current:'invoice_batch_approval_review_current(i)',
+  },
+  Milestone:{
+    instances:'milestone_billing_instances', policies:'milestone_billing_policies', transitions:'milestone_billing_transitions',
+    current:'milestone_billing_review_current(i)',
+  },
+  TmBilling:{
+    instances:'tm_billing_eligibility_instances', policies:'tm_billing_eligibility_policies',
+    transitions:'tm_billing_eligibility_transitions', current:'tm_billing_review_current(i)',
+  },
+};
+
+async function openingRemainsCurrent(client, row, kind, commercialKind, accountId, role) {
+  if (commercialKind) {
+    const {rows:[check]} = await client.query(`
+      select 1 from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
+      where d.id=$1 and p.id=budget_approval_current_policy(p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)
+        and (select max(sequence) from budget_approval_transitions where draft_id=d.id)=$2
+        and commercial_review_action_visible(d.id,$2,$3,$4)
+    `, [row.draftId, row.transitionSequence, accountId, role]);
+    return Boolean(check);
+  }
+  const source = stagedSources[kind];
+  if (!source) return false;
+  const {rows:[check]} = await client.query(`
+    select 1 from ${source.instances} i join ${source.policies} p on p.id=i.policy_id
+    cross join lateral (select p.definition->'stages'->($2::int) as stage) picked
+    where i.id=$1 and picked.stage->>'role'=$4
+      and ((picked.stage->>'userId')::uuid=$3 ${source.delegate ? `or ${source.delegate}` : ''})
+      and not exists (select from ${source.transitions} where instance_id=i.id and sequence > $2)
+      and (${source.current})
+  `, [row.instanceId, row.transitionSequence, accountId, role]);
+  return Boolean(check);
+}
+
 async function canReadRetainedReceipt(client, account, intent, options) {
   const organizationScope = {organizationId:intent.organization_id, legalEntityId:intent.legal_entity_id};
   const filter = {id:intent.in_app_recipient_id};
   const commercialKind = commercialReviewKinds[intent.source_kind];
-  const lookup = inboxReaders[intent.source_kind];
+  const eventKey = intent.event_key ?? protectedApprovalCorrectionKey;
+  const lookup = intent.source_kind === 'Work' && eventKey === approvalStageOverdueKey
+    ? timedWorkInboxRows : inboxReaders[intent.source_kind];
   if (!commercialKind && !lookup) return false;
   let roles = account.roles;
   if (intent.source_kind === 'WorkPeriod' && intent.recipient_reasons.includes('configured_escalation_owner')) {
@@ -42,7 +114,6 @@ async function canReadRetainedReceipt(client, account, intent, options) {
     `, [intent.event_id, intent.organization_id, intent.legal_entity_id, account.id]);
     roles = roles.filter(role => role === escalation?.role);
   }
-  const eventKey = intent.event_key ?? protectedApprovalCorrectionKey;
   for (const activeRole of roles) {
     const permissions = await options.getEffectivePermissionsForUser(client, account.id, activeRole);
     if (!permissions.includes('notifications.view') || !permissions.includes('employees.view') ||
@@ -64,7 +135,9 @@ async function canReadRetainedReceipt(client, account, intent, options) {
         templateId === intent.canonical_template_id && row.locale === intent.canonical_locale &&
         row.reasons.join('\n') === intent.recipient_reasons.join('\n');
     };
-    if (rows.some(receiptMatches)) return true;
+    const receipt = rows.find(receiptMatches);
+    if (receipt && (eventKey !== approvalStageActionKey ||
+      (!receipt.reminder && await openingRemainsCurrent(client, receipt, intent.source_kind, commercialKind, account.id, activeRole)))) return true;
   }
   return false;
 }
@@ -74,13 +147,12 @@ async function currentRouting(client, intent, providers, ledger) {
   const releases = await effectiveReleases(client, intent.organization_id);
   const channelEnabled = releases.notifications && (intent.channel === 'Email' || releases.teams) &&
     (intent.provider !== 'mock' || process.env.APP_MODE !== 'production');
-  const periodRouting = ledger === workPeriodChannelLedger;
   const policyScope = [...scope, intent.channel];
-  if (periodRouting) policyScope.push(intent.event_key);
+  if (ledger.eventKeys) policyScope.push(intent.event_key);
   const {rows:[policy]} = await client.query(`
     select id from ${ledger.policies}
     where (organization_id, legal_entity_id, channel) = ($1, $2, $3) and effective_at <= clock_timestamp()
-    ${periodRouting ? 'and event_key = $4' : ''}
+    ${ledger.eventKeys ? 'and event_key = $4' : ''}
     order by revision desc limit 1
   `, policyScope);
   if (!channelEnabled || policy?.id !== intent.policy_id) return {code:'CHANNEL_DISABLED'};
