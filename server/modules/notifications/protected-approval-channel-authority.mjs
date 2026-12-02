@@ -9,6 +9,7 @@ import {milestoneBillingInboxRows} from '../milestone-billing/inbox.mjs';
 import {tmBillingInboxRows} from '../tm-billing/inbox.mjs';
 import {effectiveReleases} from '../module-releases.mjs';
 import {periodNoticeInboxRows} from './work-period-notice-service.mjs';
+import {assignmentEffectiveInboxRows} from './assignment-effective-inbox.mjs';
 import {approvalStageActionKey, approvalStageOverdueKey, protectedApprovalChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 
 const inboxReaders = {
@@ -20,6 +21,7 @@ const inboxReaders = {
   Milestone:(c, req, _options, filter) => milestoneBillingInboxRows(c, req, filter),
   TmBilling:(c, req, _options, filter) => tmBillingInboxRows(c, req, filter),
   WorkPeriod:periodNoticeInboxRows,
+  AssignmentEffective:assignmentEffectiveInboxRows,
 };
 const commercialReviewKinds = {
   Budget:'budget-approval', PurchaseOrder:'purchase-order-review',

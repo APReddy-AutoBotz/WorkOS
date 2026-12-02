@@ -1,4 +1,5 @@
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
+import {assignmentEffectiveNoticeKey} from '../../../shared/assignment-effective-notice.mjs';
 
 export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
 export const approvalStageActionKey = 'approval.action_required';
@@ -24,6 +25,13 @@ export const approvalStageChannelLedger = Object.freeze({
   eventKeys: Object.freeze([approvalStageActionKey, approvalStageOverdueKey]),
 });
 
+export const assignmentNoticeChannelLedger = Object.freeze({
+  policies:'assignment_notice_channel_policies',
+  deliveries:'assignment_notice_channel_deliveries',
+  attempts:'assignment_notice_channel_attempts',
+  eventKeys:Object.freeze([assignmentEffectiveNoticeKey]),
+});
+
 export function enqueueApprovalNoticeChannels(client, req, notice) {
   if (notice.eventKey === protectedApprovalCorrectionKey)
     return enqueue(client, req, notice, notice.eventKey, protectedApprovalChannelLedger);
@@ -33,6 +41,10 @@ export function enqueueApprovalNoticeChannels(client, req, notice) {
 
 export function enqueueWorkPeriodChannels(client, req, notice) {
   return enqueue(client, req, { ...notice, sourceKind: 'WorkPeriod' }, notice.eventKey, workPeriodChannelLedger);
+}
+
+export function enqueueAssignmentEffectiveChannels(client, req, notice) {
+  return enqueue(client, req, {...notice, sourceKind:'AssignmentEffective'}, notice.eventKey, assignmentNoticeChannelLedger);
 }
 
 export async function enqueueOverdueApprovalNotices(client, group, id, stage = null) {

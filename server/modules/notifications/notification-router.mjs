@@ -3,10 +3,11 @@ import {Router} from 'express';
 import {z} from 'zod';
 import {safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
 import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
-import {approvalStageChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, assignmentNoticeChannelLedger, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
 
-const requiredInAppEvents = new Set([protectedApprovalCorrectionKey, ...PERIOD_NOTICE_KEYS, ...approvalStageChannelLedger.eventKeys]);
+const requiredInAppEvents = new Set([protectedApprovalCorrectionKey, ...PERIOD_NOTICE_KEYS,
+  ...approvalStageChannelLedger.eventKeys, ...assignmentNoticeChannelLedger.eventKeys]);
 
 export const createNotificationRouter = ({
   pool,

@@ -1,6 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
-import {approvalStageChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
+import {approvalStageChannelLedger, assignmentNoticeChannelLedger, protectedApprovalChannelLedger, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
 
 const leaseSeconds = 120;
@@ -162,4 +162,9 @@ export function startWorkPeriodChannelWorker(pool, server, providers, approvalOp
 
 export function startApprovalStageChannelWorker(pool, server, providers, approvalOptions) {
   return startChannelWorker(pool, server, providers, approvalOptions, approvalStageChannelLedger, 'Approval-stage');
+}
+
+export function processAssignmentNoticeChannels(pool, providers, approvalOptions) {
+  const authorize = protectedApprovalChannelAuthorizer(providers, approvalOptions, assignmentNoticeChannelLedger);
+  return processChannels(pool, {providers, authorize}, assignmentNoticeChannelLedger, 10);
 }

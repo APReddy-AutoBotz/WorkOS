@@ -76,6 +76,23 @@ for (const reminder of timedSources) {
     raw={...envelope,notifications:[malformed],nextAfter:null};
     await assert.rejects(s.inbox(null,capture('inbox')),{status:503});
 }
+const effectiveVersion='00000025-1111-4111-8111-111111111111';
+const effectiveId='00000026-1111-4111-8111-111111111111';
+const effectiveAssignment={kind:'assignment-effective', id:effectiveId, eventId:effectiveVersion,
+    assignmentId:'synthetic-effective-assignment', sourceVersion:effectiveVersion,
+    eventKey:'assignment.created_or_materially_changed', policyClass:'ACTION_REQUIRED',
+    templateId:'assignment.created_or_materially_changed/1', operationId:notification.operationId,
+    locale:'en-US', title:'Assignment is effective', body:'Review the current assignment in your workspace.',
+    reasons:['affected_worker'], channelDecision:'Required', deliveryId:effectiveId, deliveryStatus:'Delivered',
+    createdAt, readAt:null};
+raw={...envelope,notifications:[effectiveAssignment],nextAfter:null};
+assert.deepEqual((await s.inbox(null,capture('inbox'))).notifications,[effectiveAssignment]);
+raw={...envelope,notification:{...effectiveAssignment,readAt:createdAt}};
+assert.equal((await s.read(effectiveAssignment,capture('inbox'))).readAt,createdAt);
+for (const invalid of [{sourceVersion:effectiveId},{reasons:['requester']},{channelDecision:'Enabled'}]) {
+    raw={...envelope,notifications:[{...effectiveAssignment,...invalid}],nextAfter:null};
+    await assert.rejects(s.inbox(null,capture('inbox')),{status:503});
+}
 for (const patch of [{ ownerKey: 'f'.repeat(64) }, { actorUserId: 'invalid' }, { organizationId: 'other' }, { contractVersion: 'other' }]) {
     raw = { ...envelope, instance, ...patch };
     await assert.rejects(s.instance(instanceId, capture('read')), { status: 503 });

@@ -203,6 +203,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    ]);
    assert.equal(stagePolicyResponse.status(),201);
    await page.getByText('Email policy saved for new approval stage notices.',{exact:true}).waitFor();
+   await deliveryEvent.selectOption('assignment.created_or_materially_changed');
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Required');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic assignment change');
+   await externalPolicy.getByLabel('External message').fill('Review the effective assignment in the signed-in workspace.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic assignment policy change evidence');
+   const [assignmentPolicyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/assignment-channels/assignment.created_or_materially_changed/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(assignmentPolicyResponse.status(),201);
+   await page.getByText('Email policy saved for new assignment notices.',{exact:true}).waitFor();
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');

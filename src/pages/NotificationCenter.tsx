@@ -36,6 +36,7 @@ const retainedChannelEventLabels = {
   'work_period.submission_overdue': 'Work-period submission overdue',
   'approval.action_required': 'Current-stage approval requested',
   'approval.overdue_or_escalated': 'Approval overdue or escalated',
+  'assignment.created_or_materially_changed': 'Assignment or approved change takes effect',
 };
 
 const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
@@ -115,7 +116,8 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
       }, deliveryEvent);
       setSettings({...settings, policies: [...settings.policies.filter(row => row.channel !== channel), policy]});
       const notices = !deliveryEvent ? 'approval corrections' :
-        deliveryEvent.startsWith('work_period.') ? 'work-period notices' : 'approval stage notices';
+        deliveryEvent.startsWith('work_period.') ? 'work-period notices' :
+        deliveryEvent.startsWith('assignment.') ? 'assignment notices' : 'approval stage notices';
       setStatus(`${channel} policy saved for new ${notices}.`);
     } catch {
       setStatus('Save failed. Refresh and verify the selected scope and policy.');
