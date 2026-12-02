@@ -47,8 +47,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(thresholdMigration));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     const {rows:[retained]}=await pool.query('select to_jsonb(p) policy from budget_approval_policies p where id=$1',[previous]);
-    const {minimum_budget_value,minimum_budget_currency,stage_due_minutes,...original}=retained.policy;
-    assert.deepEqual([minimum_budget_value,minimum_budget_currency,stage_due_minutes],[null,null,null]);
+    const {minimum_budget_value,minimum_budget_currency,stage_due_minutes,stage_notices,...original}=retained.policy;
+    assert.deepEqual([minimum_budget_value,minimum_budget_currency,stage_due_minutes,stage_notices],[null,null,null,null]);
     assert.deepEqual(original,old.rows[0].policy);
     const workspace=await amendmentWorkspace(request,'Engagement',root.engagement.id);
     const input=(budget,more={})=>amendmentInput(workspace,version,{effectiveOn,budget,approvalReference:'SYN-DIRECT',...more});

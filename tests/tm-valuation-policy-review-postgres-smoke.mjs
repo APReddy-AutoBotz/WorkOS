@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
+import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {addUtcDays} from './support/commercial-amendments-test.mjs';
-import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
 
 const inbox='/api/v1/work-approvals/inbox';
@@ -38,11 +39,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',[second.id,tmPolicyReviewPermissions.denied]);
     ownerKeys.set(second.id,checked(await get(policies+'?engagementId='+engagement.id,second),200).ownerKey);
     const path=base+'/engagements/'+engagement.id+'/valuation-policy-reviews';
-    const config={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(reviewer),account(second)],stageDueMinutes:30,reason:'Synthetic prospective review'};
+    const config={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(reviewer),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',reminderLeadMinutes:10},reason:'Synthetic prospective review'};
     checked(await postReview(path+'/policy',config,reviewer),403);
     checked(await postReview(path+'/policy',{...config,owner:account(reviewer)}),409);
     checked(await request(path,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
     checked(await post(path+'/policy',config),409);
+    checked(await postReview(path+'/policy',{...config,stageNotices:{...config.stageNotices,escalation:account(owner)}}),403);
     const policyId=checked(await postReview(path+'/policy',config),201).id;
     assert.equal(checked(await get(policies+'?engagementId='+engagement.id),200).publicationReviewPolicyId,policyId);
     const {expectedOwnerKey,engagementId,...firstTerms}=first;
@@ -70,6 +72,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const correctionRoute=path+'/'+other.id;
     assert.equal(checked(await postReview(correctionRoute+'/submit',{requestId:randomUUID()}),201).stageDeadline?.stage,0);
     assert.deepEqual(checked(await get(path+'?overdueOnly=true',reviewer),200).drafts,[]);
+    const reminderDraft=await seedElapsedCommercialReviewStage(pool,other.id,author,25);
+    await processCommercialReviewStageNotices(pool);
+    const reminder=checked(await get(inbox,reviewer),200).notifications.find(n=>n.draftId===reminderDraft&&n.reminder);
+    assert.equal(reminder.kind,'tm-valuation-policy-review');
+    assert.deepEqual(reminder.reasons,['current_stage_approver']);
+    assert.equal(reminder.channelDecision,'Required');
+    assert(!checked(await get(inbox,owner),200).notifications.some(n=>n.draftId===reminderDraft));
     const correction={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic correction required'};
     await pool.query(`create function fail_synthetic_tm_policy_notice() returns trigger language plpgsql as $$ begin
       if new.event_key='approval.rejected_or_correction_required' then raise exception 'Synthetic send failure'; end if;

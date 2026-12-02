@@ -5,6 +5,8 @@ import {approvalState,budgetApprovalEventIdentity} from '../../../shared/work-ap
 import {decimalAmount,fail} from './contracts.mjs';
 import {amendmentCommandSchema,stagedBudgetReference as reference} from './amendment-contracts.mjs';
 import {appendAmendment,getAmendmentWorkspace,validateAmendment} from './amendment-service.mjs';
+import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,commercialReviewStageNoticeHistory,
+  validateCommercialReviewNotices} from './review-stage-notices.mjs';
 
 const manage = 'commercial.amendments.manage';
 const configure = 'commercial.budget_approvals.configure';
@@ -20,9 +22,9 @@ const stageDueMinutes = z.number().int().positive().max(2147483647).optional();
 const reviewQuery = z.object({overdueOnly:z.literal('true').optional()}).strict();
 const policyInput = z.object({expectedPolicyId:uuid.nullable(),effectiveFrom:z.string().date(),enabled:z.boolean(),
   ownerRole:role,stages:z.array(z.object({userId:uuid,role}).strict()).min(1).max(10),reason,
-  minimumBudgetValue:decimalAmount.optional(),stageDueMinutes}).strict()
+  minimumBudgetValue:decimalAmount.optional(),stageDueMinutes,stageNotices:commercialReviewNoticeSettings}).strict()
   .refine(x=>new Set(x.stages.map(stage=>stage.userId)).size===x.stages.length
-    && (x.enabled || (x.minimumBudgetValue===undefined && x.stageDueMinutes===undefined)));
+    && (x.enabled || (x.minimumBudgetValue===undefined && x.stageDueMinutes===undefined && x.stageNotices===undefined)));
 const draftInput = z.object({draftId:uuid,expectedPolicyId:uuid,amendment:amendmentCommandSchema}).strict();
 const submitInput = z.object({requestId:uuid}).strict();
 const decisionInput = z.object({requestId:uuid,expectedStage:z.number().int().min(0).max(9),
@@ -111,7 +113,7 @@ async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,event
 
 export const stagedCommercialReview = {history,transition,emit,submitInput,decisionInput,stageDueMinutes,reviewQuery};
 
-const selectDraft=`select d.*,p.organization_id,p.legal_entity_id,p.owner_role,p.stages,a.id as amendment_id
+const selectDraft=`select d.*,p.organization_id,p.legal_entity_id,p.owner_role,p.stages,p.stage_notices,a.id as amendment_id
   from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
   left join commercial_amendments a on a.budget_approval_id=d.id
   where (p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)=($1,$2,$3,$4)`;
@@ -132,7 +134,9 @@ async function history(c,row) {
   if (!rows.length) return {rows,status:'Draft',stage:null};
   const {status,currentStage}=approvalState(row.stages,rows.slice(1).map(t=>({sequence:t.sequence,stage:t.sequence-1,decision:t.outcome})));
   const stageDeadline=rows[0].due_at?{stage:currentStage,dueAt:rows[0].due_at,observedAt:rows[0].observed_at,overdue:rows[0].overdue}:null;
-  return {rows,status:row.amendment_id||row.released_order_id||row.published_version_id?'Applied':status,stage:currentStage,stageDeadline};
+  const noticeHistory=row.stage_notices?await commercialReviewStageNoticeHistory(c,row.id):[];
+  return {rows,status:row.amendment_id||row.released_order_id||row.published_version_id?'Applied':status,
+    stage:currentStage,stageDeadline,noticeHistory};
 }
 
 function view(row,state,actor) {
@@ -142,6 +146,7 @@ function view(row,state,actor) {
     before:row.before_terms,after:row.after_terms,effectiveOn:row.command.effectiveOn,reason:row.command.reason,
     amendmentId:row.amendment_id??null,owns,canDecide:current?.userId===actor.userId&&current?.role===actor.role,
     ...(state.stageDeadline?{stageDeadline:state.stageDeadline}:{}),
+    ...(state.noticeHistory?.length?{stageNoticeHistory:state.noticeHistory}:{}),
     history:state.rows.map(t=>({sequence:t.sequence,outcome:t.outcome,actorId:t.actor_id,role:t.active_role,reason:t.reason,createdAt:t.created_at}))};
 }
 
@@ -195,10 +200,13 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       order by d.created_at desc,d.id limit 20`,[...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer,query.overdueOnly==='true']);
     const drafts=[];
     for (const row of rows) drafts.push(view(row,await history(c,row),actor));
+    const notices=configured.latest?.stage_notices && (await one(c,'select budget_approval_actor_valid($1,$2,$3,$4,$5) allowed',
+      [...scope(r),actor.userId,actor.role,['commercial.contracts.view',configure]])).allowed;
     return {currentPolicyId:configured.current,latestPolicyId:configured.latest?.id??null,
       ...(record.minimumBudgetValue!==undefined?{minimumBudgetValue:record.minimumBudgetValue}:{}),
       ...(configured.latest?.minimum_budget_value!=null?{latestMinimumBudgetValue:configured.latest.minimum_budget_value}:{}),
       ...(configured.latest?.stage_due_minutes!=null?{latestStageDueMinutes:configured.latest.stage_due_minutes}:{}),
+      ...(notices?{latestStageNotices:configured.latest.stage_notices}:{}),
       drafts};
   }));
 
@@ -214,18 +222,23 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       for (const stage of input.stages) await ensureReviewer(c,r,stage,{...owner,employeeId});
     }
     const id=randomUUID();
+    await validateCommercialReviewNotices(c,keys,input.stageNotices,input.stageDueMinutes);
     const threshold=input.minimumBudgetValue===undefined?[]:[input.minimumBudgetValue,record.identity.currency];
     await c.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,effective_from,
-      enabled,owner_role,stages,actor_id,active_role,reason,stage_due_minutes${threshold.length?',minimum_budget_value,minimum_budget_currency':''})
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14${threshold.length?',$15,$16':''})`,
-    [id,...keys,(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.ownerRole,JSON.stringify(input.stages),r.user.sub,r.user.activeRole,input.reason,input.stageDueMinutes??null,...threshold]);
+      enabled,owner_role,stages,actor_id,active_role,reason,stage_due_minutes,stage_notices${threshold.length?',minimum_budget_value,minimum_budget_currency':''})
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15${threshold.length?',$16,$17':''})`,
+    [id,...keys,(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.ownerRole,JSON.stringify(input.stages),
+      r.user.sub,r.user.activeRole,input.reason,input.stageDueMinutes??null,input.stageNotices??null,...threshold]);
     const timed=input.stageDueMinutes!==undefined || configured.latest?.stage_due_minutes!=null;
+    const notices=input.stageNotices || configured.latest?.stage_notices;
     await writeAudit(c,r,audit,'Configure Budget Approval',id,
       configured.latest?{policyId:configured.latest.id,enabled:configured.latest.enabled,
         minimumBudgetValue:configured.latest.minimum_budget_value??null,minimumBudgetCurrency:configured.latest.minimum_budget_currency??null,
-        ...(timed?{stageDueMinutes:configured.latest.stage_due_minutes}:{})}:null,
+        ...(timed?{stageDueMinutes:configured.latest.stage_due_minutes}:{}),
+        ...(notices?{stageNotices:commercialReviewNoticeAudit(configured.latest.stage_notices)}:{})}:null,
       {policyId:id,enabled:input.enabled,minimumBudgetValue:threshold[0]??null,minimumBudgetCurrency:threshold[1]??null,
-        ...(timed?{stageDueMinutes:input.stageDueMinutes??null}:{})});
+        ...(timed?{stageDueMinutes:input.stageDueMinutes??null}:{}),
+        ...(notices?{stageNotices:commercialReviewNoticeAudit(input.stageNotices)}:{})});
     return {id};
   },configure));
 

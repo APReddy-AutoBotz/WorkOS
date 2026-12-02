@@ -1,6 +1,7 @@
 import {useState,type FormEvent} from 'react';
 import {tmPolicyReviews,type TmPolicyReview,type TmPolicyReviewWorkspace} from '../services/governedTmValuations';
 import {hasRatePermission,type RateContext} from '../services/rateCandidates';
+import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
 
 const emptyPerson=()=>({userId:'',role:''});
@@ -29,12 +30,14 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
   const current=row?.policyId===workspace.currentPolicyId;
   const canConfigure=hasRatePermission('commercial.tm_policy_reviews.configure');
 
-  function configure(event:FormEvent) {
+  function configure(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const stageNotices=enabled&&duration!==''?commercialStageNoticesFromForm(event.currentTarget):undefined;
     void run(async(c)=>{
       await tmPolicyReviews.configure(engagementId,{expectedPolicyId:workspace.latestPolicyId,enabled,owner,stages,
         effectiveFrom:effectiveFrom||workspace.today,reason:policyReason.trim(),
-        ...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{})},c);
+        ...(enabled&&duration!==''?{stageDueMinutes:Number(duration)}:{}),
+          ...(stageNotices?{stageNotices}:{})},c);
       await refresh(c);
       setDurationEdit(null);
     });
@@ -57,6 +60,8 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
     {canConfigure&&<form aria-label="Valuation policy review configuration" onSubmit={configure} className="space-y-2">
       <label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Require staged review for this engagement</label>
       {enabled&&<StageDurationInput value={duration} onChange={setDurationEdit}/>}
+      {enabled&&duration!==''&&<CommercialReviewNoticeFields duration={duration} key={workspace.latestPolicyId}
+        settings={workspace.latestStageNotices}/>}
       <label>Valuation policy review effective date <input type="date" required value={effectiveFrom||workspace.today} onChange={e=>setEffectiveFrom(e.target.value)}/></label>
       <label>Valuation change owner account ID <input required value={owner.userId} onChange={e=>setOwner({...owner,userId:e.target.value.trim()})}/></label>
       <label>Valuation change owner role <input required value={owner.role} onChange={e=>setOwner({...owner,role:e.target.value})}/></label>
@@ -78,6 +83,7 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
     {row&&<section aria-label="Selected valuation policy proposal">
       <p>{row.status==='Applied'?'Published':row.status}{row.stage!==null&&` · Stage ${row.stage+1}`}</p>
       <StageDeadline deadline={row.stageDeadline}/>
+      <CommercialReviewNoticeHistory rows={row.stageNoticeHistory}/>
       {row.previousPolicy&&<ReviewTerms label="Published valuation policy" terms={row.previousPolicy}/>}
       <ReviewTerms label="Proposed valuation policy" terms={row.terms}/>
       <ol>{row.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>
