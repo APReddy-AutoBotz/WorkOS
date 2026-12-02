@@ -1014,7 +1014,7 @@ WOS-COM-009, WOS-RPT-004, WOS-INT-002 and WOS-INT-005. Migration 113 retains exp
 
 WOS-RPT-004 and WOS-INT-002 use migration 114 for month-end threshold assessment and migration 115 for managed-service recipient-policy authority. The existing service margin API journey exercises policy authorization, current recipients, replay and immutable history. Migration 116 retains month-end breaches and enforces the complete recipient set on dispatch. The existing service-effort acceptance exercises failed delivery, concurrent replay, current-scope denial and recipient acknowledgement through the inbox. Migration 130 also requires the configured manager and finance roles to have governed inbox access before accepting the recipient set.
 
-WOS-INT-002/003, WOS-IAM-005 and WOS-NFR-REL-004. The existing purchase-order and month-end risk journeys run the external Email worker after validating canonical in-app receipts and their queued intents. They check the original operation, one required provider attempt, current recipient authority and suppression after removal of a purchase-order engagement assignment. [Runtime dispatch acceptance](../tasks/WOS-07-COMMERCIAL-RISK-DISPATCH-ACCEPTANCE.md)
+WOS-INT-002/003, WOS-IAM-005 and WOS-NFR-REL-004. The existing purchase-order, retainer expiry and month-end risk journeys run the external Email worker after validating canonical in-app receipts and their queued intents. They check the original operation, one required provider attempt, current recipient authority and suppression after removal of a purchase-order or retainer engagement assignment. [Runtime dispatch acceptance](../tasks/WOS-07-COMMERCIAL-RISK-DISPATCH-ACCEPTANCE.md)
 
 ### Fixed-fee engagement billing controls
 

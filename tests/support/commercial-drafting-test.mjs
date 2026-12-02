@@ -297,7 +297,7 @@ export const withCommercialDraftingApi = async (test, {upgrade = false, through 
       await seedCommercialReferences(pool);
     }
     const identities = await seedCommercialIdentities(pool);
-    await withCommercialApi({databaseUrl, identities, timeZone, financeProviderFixture}, async api => test({...api, pool, identities,
+    await withCommercialApi({databaseUrl, identities, timeZone, financeProviderFixture}, async api => test({...api, pool, databaseUrl, identities,
       actorId: identities.manager.id, scope: {organizationId: commercialFixture.organizationId, legalEntityId: commercialFixture.legalEntityId},
       ownerId: commercialFixture.ownerId, clientId: commercialFixture.clientId, attributionId: commercialFixture.businessUnitId,
       businessUnitId: commercialFixture.businessUnitId, costCentreId: commercialFixture.costCentreId}));
