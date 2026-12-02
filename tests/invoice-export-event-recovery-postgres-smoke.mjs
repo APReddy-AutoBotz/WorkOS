@@ -1,5 +1,6 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import {runMigrations} from '../server/migration-runner.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {configureInvoiceSuccessChannels,invoiceSuccessProjection} from './support/invoice-success-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {readDeliveryHealth} from '../server/delivery-health.mjs';
@@ -1064,7 +1065,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ok(await request(csv + '/notification-status/' + cmd.requestId)).status.state,
           'EventUnavailable',
         );
-        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['170_wos07_invoice_success_channels']);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
+          expectedMigrationsFrom('170_wos07_invoice_success_channels'));
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
         assert.deepEqual((await pool.query('select * from invoice_export_notice_producer_failures where id=$1',[fallback.id])).rows,[fallback]);
         await configureInvoiceSuccessChannels(pool,request,ids.manager);
