@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {commercialFixture} from './commercial-drafting-test.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {commercialFixture,withCommercialApi} from './commercial-drafting-test.mjs';
 
 export async function seedCommercialRiskEmailPolicy(pool, actorId, scope = commercialFixture) {
   await pool.query(`insert into commercial_risk_channel_policies
@@ -23,4 +24,38 @@ export async function assertCommercialRiskIntent(pool, sourceKind, receiptId, ac
   [sourceKind,accountId,eventId,eventId,reasons,'Email','Required','Pending']);
   assert.equal(intent.canonical_template_id,intent.retained_template_id);
   assert.equal(intent.canonical_locale,intent.retained_locale);
+}
+
+export async function assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind,eventId,expected}) {
+  await withCommercialApi({databaseUrl,identities,runBackgroundWorkers:true,
+    onServerError:message=>process.stderr.write(message)},async ({request})=>{
+    const path = '/api/organization-setup/module-releases';
+    const release = await request(path);
+    assert.equal(release.status,200,JSON.stringify(release.body));
+    const previous = release.body.decisions.find(decision=>decision.module==='notifications');
+    if (!previous?.enabled) {
+      const enabled = await request(path + '/notifications',{
+        method:'PUT',body:{enabled:true,expectedRevision:previous?.revision ?? 0,evidence:'Synthetic commercial risk transport'},
+      });
+      assert.equal(enabled.status,201,JSON.stringify(enabled.body));
+    }
+
+    const deadline = Date.now() + 68_000;
+    let rows;
+    do {
+      rows = (await pool.query(`
+        select d.account_id, d.channel_decision, d.status, d.operation_id, a.attempt, a.provider, a.outcome, a.code
+        from commercial_risk_channel_deliveries d
+        left join commercial_risk_channel_attempts a on a.delivery_id=d.id
+        where d.source_kind=$1 and d.event_id=$2 and d.channel='Email'
+        order by d.account_id,a.attempt
+      `,[sourceKind,eventId])).rows;
+      if (rows.length === expected.length && rows.every(row=>['Accepted','Suppressed'].includes(row.status))) break;
+      await delay(300);
+    } while (Date.now() < deadline);
+    assert.deepEqual(rows.map(row=>[row.account_id,row.status,row.outcome,row.code]),
+      [...expected].sort(([a],[b])=>a.localeCompare(b)));
+    assert(rows.every(row=>row.channel_decision==='Required' && row.operation_id===eventId &&
+      row.attempt===1 && row.provider==='mock'));
+  });
 }

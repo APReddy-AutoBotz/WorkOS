@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {processPurchaseOrderRisks} from '../../server/modules/commercial-drafting/purchase-order-risk-worker.mjs';
 import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
-import {assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
+import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
-export async function verifyPurchaseOrderNotices({pool,request,ids,roots,orderId,scope,today,work,open,historicalOrder,origin}) {
+export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId,scope,today,work,open,historicalOrder,origin}) {
   const assignment='/purchase-orders/'+orderId+'/risk-assignments', policy='/purchase-orders/'+orderId+'/risk-policy';
   await seedCommercialRiskEmailPolicy(pool,ids.requester.id,scope);
   const post=(path,body)=>request(path,{method:'POST',identity:ids.requester,body});
@@ -129,4 +129,10 @@ export async function verifyPurchaseOrderNotices({pool,request,ids,roots,orderId
   assert.equal((await state()).attempts,3);
   assert.deepEqual((await pool.query('select failure from po_risk_delivery_attempts where event_id=$1 order by attempt',[pending.id])).rows.map(x=>x.failure),
     ['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE',null]);
+  await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities:ids,sourceKind:'PurchaseOrderRisk',eventId:pending.id,
+    expected:[
+      [owner.id,'Accepted','Accepted',null],
+      [ids.optional.id,'Suppressed','Suppressed','RECIPIENT_NOT_AUTHORIZED'],
+    ]});
+  console.log('Purchase-order Email sent once and was withheld from the removed engagement owner.');
 }
