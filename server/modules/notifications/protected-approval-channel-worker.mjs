@@ -1,5 +1,6 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
+import {graphTransportFailureCode} from './notification-providers.mjs';
 
 const leaseSeconds = 120;
 const maxAttempts = 8;
@@ -42,12 +43,14 @@ async function claim(pool, providers) {
   });
 }
 
-async function settle(client, attempt, {outcome, code = null, statusCode = null, retryAfterSeconds = 0}) {
+async function settle(client, attempt, {
+  outcome, code = null, statusCode = null, retryAfterSeconds = 0, graphFailureObserved = false,
+}) {
   await client.query(`
     update protected_approval_channel_attempts
-    set outcome = $2, code = $3, status_code = $4, settled_at = clock_timestamp()
+    set outcome = $2, code = $3, status_code = $4, graph_failure_observed = $5, settled_at = clock_timestamp()
     where id = $1
-  `, [attempt.attempt_id, outcome, code, statusCode]);
+  `, [attempt.attempt_id, outcome, code, statusCode, graphFailureObserved]);
   const retry = outcome === 'NotDelivered' && attempt.attempt_count < maxAttempts;
   const status = retry ? 'Pending' : outcome === 'NotDelivered' ? 'Failed' : outcome;
   const retrySeconds = retry ? Math.max(60 * 2 ** (attempt.attempt_count - 1), retryAfterSeconds) : null;
@@ -107,6 +110,7 @@ async function dispatch(pool, receipt, {providers, authorize}) {
       outcome = error?.deliveryOutcome === 'NotDelivered'
         ? {outcome:'NotDelivered', code:'PROVIDER_REJECTED'}
         : {outcome:'Unconfirmed', code:'PROVIDER_UNCONFIRMED'};
+      outcome.graphFailureObserved = attempt.provider === 'graph' && error?.code === graphTransportFailureCode;
       if (Number.isInteger(error?.statusCode) && error.statusCode >= 300 && error.statusCode <= 599)
         outcome.statusCode = error.statusCode;
       if (Number.isSafeInteger(error?.retryAfterSeconds) && error.retryAfterSeconds > 0)

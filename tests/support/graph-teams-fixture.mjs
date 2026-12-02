@@ -7,6 +7,9 @@ globalThis.fetch = async (url, options) => {
     return Response.json({access_token:crypto.randomUUID(),expires_in:3600});
   if (options.method === 'POST' && target.origin === 'https://graph.microsoft.com' &&
       target.pathname.endsWith('/teamwork/sendActivityNotification')) {
+    if (JSON.parse(options.body).topic.value === 'Synthetic protected Teams timeout' && options.headers['client-request-id']) {
+      throw new Error('Synthetic private collaboration timeout');
+    }
     if (JSON.parse(options.body).topic.value === 'Synthetic rejected Teams activity') {
       return new Response('synthetic-private-collaboration-provider-detail',{status:503});
     }
