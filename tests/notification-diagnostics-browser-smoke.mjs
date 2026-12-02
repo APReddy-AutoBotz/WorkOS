@@ -44,12 +44,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await pool.query("insert into notification_events(id,recipient_employee_id,event_type,title,body)values($1,$2,'SyntheticDiagnostic','Synthetic notice','Synthetic body')",[id,worker]);
   await pool.query("insert into notification_delivery_attempts(id,notification_id,channel,provider,status,response_metadata)values($1,$1,$2,'mock',$3,$4)",[id,channel,status,JSON.stringify({error:'synthetic-private-browser-diagnostic',statusCode:503})]);
  }
- await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true},async({baseUrl,tokenFor,request})=>{
+ await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true,emailProvider:'graph'},async({baseUrl,tokenFor,request})=>{
   const release=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic browser diagnostics'}});
   assert.ok([200,201].includes(release.status));
   const teams = await request('/api/organization-setup/module-releases/teams',{method:'PUT',
     body:{enabled:true,expectedRevision:0,evidence:'Synthetic Teams dispatch verification'}});
   assert.ok([200,201].includes(teams.status));
+  const health = await request('/api/integrations/health');
+  assert.equal(health.status,200);
+  assert.deepEqual([health.body.emailProvider,health.body.emailCredentialReady,health.body.teamsProvider,
+    health.body.teamsCredentialReady], ['graph',true,'graph',true]);
+  assert.equal(JSON.stringify(health.body).includes('sender@example.invalid'),false);
   const fixtureServer = await startFixtureServer({root, fixtures: ['notification-diagnostics'], apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try {
@@ -111,6 +116,30 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await checkAttempt('Delivered');
   await pool.query("update teams_user_links set status='Disabled' where employee_id=$1",[f.ownerId]);
   await checkAttempt('Failed');
+
+  for (const [title, status, metadata] of [
+    ['Synthetic accepted mail','Delivered',{mode:'graph',deterministic:true,statusCode:202}],
+    ['Synthetic rejected mail','Failed',{deterministic:true,errorCode:'NOTIFICATION_DELIVERY_FAILED'}],
+  ]) {
+    const notice = await request('/api/notifications/test-delivery',{method:'POST',
+      body:{employee_id:f.ownerId,title,channels:['InApp','Email']}});
+    assert.equal(notice.status,200);
+    const attempts = await pool.query(`select channel, provider, status, response_metadata
+      from notification_delivery_attempts where notification_id=$1 order by channel`, [notice.body.id]);
+    assert.deepEqual(attempts.rows,[
+      {channel:'Email',provider:'graph',status,response_metadata:metadata},
+      {channel:'InApp',provider:'internal',status:'Delivered',response_metadata:{mode:'internal',deterministic:true}},
+    ]);
+  }
+ });
+
+ const unsupportedProvider = 'synthetic-unrecognized-mail-provider';
+ await withCommercialApi({databaseUrl,identities,teamsProviderFixture:true,emailProvider:unsupportedProvider},async({request})=>{
+  const health = await request('/api/integrations/health');
+  assert.equal(health.status,200);
+  assert.deepEqual([health.body.graphCredentialReady,health.body.emailProvider,health.body.email_provider,
+    health.body.emailCredentialReady,health.body.teamsCredentialReady], [true,'unknown','unknown',false,true]);
+  assert.equal(JSON.stringify(health.body).includes(unsupportedProvider),false);
  });
 });
-console.log('Real notification diagnostics browser/API: selected-entity rows, redacted network payloads and reload into authorized scope passed.');
+console.log('Real notification diagnostics browser/API: scope, Graph readiness, accepted and refused mail, and Teams recipient and delivery evidence passed.');
