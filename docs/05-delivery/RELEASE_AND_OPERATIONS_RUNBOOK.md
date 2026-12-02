@@ -1179,7 +1179,7 @@ Use deployment audit history for **Change Password** and the worker's legal-enti
 
 In an approved environment with local authentication, the password-change form submits the values currently in the fields, including a current password supplied by autofill. The API verifies that credential and applies the existing password policy before committing the change.
 
-Run `npm run test:session-logout-browser` to verify the mandatory change and durable sign-out. The browser fixture focuses the submit control, models password-manager entry into the fields and uses the Space key to submit. It checks native form submission, the committed audit receipt, sign-in with the revised credential and both confirmed and unconfirmed logout outcomes. Its failure diagnostics record only event and response metadata.
+Run `npm run test:session-logout-browser` to verify the mandatory change and durable sign-out. The browser fixture closes its warmup page before opening the foreground test tab. It models password-manager entry and sends Space to the submit control. It checks native form submission, the committed audit receipt, sign-in with the revised credential and both confirmed and unconfirmed logout outcomes. Its failure diagnostics record only event and response metadata.
 
 ### Personal timesheet actions
 

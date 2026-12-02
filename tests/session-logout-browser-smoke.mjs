@@ -17,8 +17,6 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
     let browser;
     try {
       browser = await chromium.launch({headless:true});
-      const page = await browser.newPage();
-      page.setDefaultTimeout(15000);
       const origin = fixtureServer.url;
       // Load the compiled login page separately from interaction
       // deadlines; this fixture is a workflow check, not a cold-start benchmark.
@@ -28,6 +26,9 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         await warmPage.getByRole('button',{name:'Open Workspace',exact:true}).waitFor({timeout:60000});
       } finally { await warmPage.close(); }
       console.log('Compiled login page ready; interaction deadlines unchanged.');
+      const page = await browser.newPage();
+      await page.bringToFront();
+      page.setDefaultTimeout(15000);
       const login = async passwordToUse => {
         await page.goto(`${origin}/login`);
         await page.getByLabel('Username',{exact:true}).fill(identities.manager.username);
@@ -43,11 +44,10 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await passwordHeading.waitFor();
       const updatePassword = page.getByRole('button',{name:'Update Password',exact:true});
       await updatePassword.waitFor();
-      await updatePassword.focus();
       // Model a password manager populating the live form without input events.
       // Collect only field names and validity so failures cannot expose credentials.
       const formReady = await updatePassword.evaluate((button, credentials) => {
-        if (document.activeElement !== button || button.disabled) return false;
+        if (button.disabled) return false;
         const form = button.form;
         const fields = ['currentPassword', 'newPassword', 'confirmPassword'];
         const inputs = fields.map(name => form?.elements.namedItem(name));
@@ -60,7 +60,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         inputs.forEach((input, index) => { input.value = values[index]; });
         return inputs.every(input => input.validity.valid);
       }, {current:password,next:nextPassword});
-      assert.ok(formReady, 'the focused mandatory password form has three valid password fields');
+      assert.ok(formReady, 'the enabled mandatory password form has three valid password fields');
       const isPasswordChange = request => request.url() === `${origin}/api/auth/change-password`
         && request.method() === 'POST';
       const network = {requested: false, failed: false, status: null};
@@ -71,7 +71,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         .catch(error => ({error}));
       try {
         // Activate the native submit button without relying on the modal's pointer geometry.
-        await page.keyboard.press('Space');
+        await updatePassword.press('Space');
         const response = await changeResponse;
         if ('error' in response) throw response.error;
         assert.equal(await page.evaluate(() => window.passwordChangeTestEvents?.submitted),true);
