@@ -17,20 +17,20 @@ const command = z.object({
 }).strict();
 const scope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 const policyFields = 'id, channel, revision, mode, locale, subject, body, reason, effective_at as "effectiveAt"';
-const guarded = handler => async (req, res) => {
-  try {
-    await handler(req, res);
-  } catch (error) {
-    const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
-    console.error('External channel settings or evidence unavailable.', code);
-    if (!res.headersSent) res.status(503).json({error:'External channel settings or evidence are unavailable.'});
-  }
-};
-
 function registerChannelRoutes(router, options, path, ledger) {
   const {pool, requireDatabase, requireAuth, requirePermission, requireNotificationRelease,
     buildEmployeeScopeWhere, getEffectivePermissionsForUser, audit, providers} = options;
   const byEvent = ledger === workPeriodChannelLedger;
+  const label = byEvent ? 'Work-period channel' : 'Protected approval channel';
+  const guarded = handler => async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (error) {
+      const code = /^[A-Z0-9]{5}$/.test(error?.code) ? error.code : 'UNAVAILABLE';
+      console.error(`${label} settings or evidence unavailable.`, code);
+      if (!res.headersSent) res.status(503).json({error:`${label} settings or evidence are unavailable.`});
+    }
+  };
   const selectEvent = (req, res, next) => {
     if (!PERIOD_NOTICE_KEYS.includes(req.params.eventKey)) {
       return res.status(400).json({error:'Select a supported work-period notice.'});
