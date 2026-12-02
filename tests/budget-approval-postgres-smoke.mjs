@@ -11,6 +11,7 @@ import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercial
   seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
+import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
 import {grantAmendmentPermissions,createAmendmentHierarchy,seedApplicableAmendmentVersion,amendmentWorkspace,
   amendmentApply,amendmentInput,amendmentPreview,addUtcDays} from './support/commercial-amendments-test.mjs';
 
@@ -24,6 +25,7 @@ const delegatedTiming=process.argv.includes('--delegated-timing');
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(150,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const {identities,today}=await seedCapacity(pool);
+  await linkCorrectionRecipients(pool,identities.manager,identities.reader);
   await grantAmendmentPermissions(pool);
   await withCommercialApi({databaseUrl,identities,onServerError:s=>process.stderr.write(s)},async({request})=>{
     const roots=await createAmendmentHierarchy(request,'SYN-BUDGET-APPROVAL');
@@ -34,6 +36,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;
     await seedRequiredApprovalStageChannels(pool,applicant.id);
+    await seedRequiredCommercialCorrectionEmail(pool,applicant);
     await seedCommercialPromptEmailPolicy(pool,applicant.id);
     await seedApprovalCompletionPolicy(pool,applicant.id);
     const second={id:randomUUID(),username:'synthetic-budget-stage-two',role:first.role};
@@ -216,6 +219,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(row.budget,proposal.amendment.budget);
       return saved.id;
     }
+    async function rejectDelegatedBudget(path,proposal,grant) {
+      const saved=expect(await post(`${path}/budget-drafts`,{...proposal,draftId:randomUUID()}),201);
+      const base=`${path}/budget-drafts/${saved.id}`;
+      expect(await post(`${base}/submit`,{requestId:randomUUID()}),201);
+      const reject={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic delegated budget correction'};
+      const returned=expect(await post(`${base}/decide`,reject,delegate),201);
+      assert.deepEqual(expect(await post(`${base}/decide`,reject,delegate),201).history,returned.history);
+      return inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'Budget',author:applicant,owner,delegate,grant});
+    }
+    const engagementDeliveries=await rejectDelegatedBudget(engagementPath,command,grantReceipt.delegation);
     const delegated=await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[delegate,second],{engagementTiming:true});
     expect(await grantReceipt.revoke(),201);
     assert(!(await notify(delegate)).some(notice=>notice.draftId===delegated));
@@ -229,12 +242,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const project=await amendmentWorkspace(request,'Project',projectId);
     const projectPolicy=expect(await post(`${projectPath}/budget-policy`,{...config([first]),
       ...(delegatedTiming?{stageDueMinutes:2,stageNotices:{locale:'en',reminderLeadMinutes:1}}:{})}),201).id;
-    const projectGrant=delegatedTiming?await grantCommercialReviewDelegation(request,first,delegate,[projectPolicy]):null;
+    const projectGrant=await grantCommercialReviewDelegation(request,first,delegate,[projectPolicy]);
     const projectTerms=amendmentInput(project,version,{effectiveOn,budget:'4200.0004',expenseBudget:'45.0002',approvalReference:staged});
     const projectPreview=await amendmentPreview(request,'Project',projectId,projectTerms);
-    await submitAndAdopt(projectPath,{draftId:randomUUID(),expectedPolicyId:projectPolicy,
-      amendment:{...projectTerms,previewToken:projectPreview.previewToken}},projectGrant?[delegate]:[first],
-    projectGrant?{grant:projectGrant,timing:true}:{});
+    const projectCommand={draftId:randomUUID(),expectedPolicyId:projectPolicy,
+      amendment:{...projectTerms,previewToken:projectPreview.previewToken}};
+    const projectDeliveries=await rejectDelegatedBudget(projectPath,projectCommand,projectGrant.delegation);
+    await verifyCommercialCorrectionEmails(pool,{databaseUrl,identities,deliveryIds:[...engagementDeliveries,...projectDeliveries]});
+    await submitAndAdopt(projectPath,projectCommand,delegatedTiming?[delegate]:[first],
+      delegatedTiming?{grant:projectGrant,timing:true}:{});
     assert.equal((await pool.query('select count(*)::int n from commercial_amendments where budget_approval_id is not null')).rows[0].n,2);
     assert.equal((await amendmentWorkspace(request,'Project',projectId)).currentTerms.budget,project.currentTerms.budget);
 

@@ -1,6 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
+import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
@@ -24,6 +25,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(152,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const {identities,today}=await seedContractTermReview(pool);
   const {manager:author,reader:owner,denied:first}=identities;
+  await linkCorrectionRecipients(pool,author,owner);
   const second={id:randomUUID(),username:'synthetic-contract-second-reviewer',role:first.role};
   await pool.query("insert into users(id,username,email,status) values($1,$2,$2||'@example.test','Active')",[second.id,second.username]);
   await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[second.id,second.role]);
@@ -40,6 +42,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     await seedRequiredApprovalStageChannels(pool,author.id);
+    await seedRequiredCommercialCorrectionEmail(pool,author);
     await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key like 'commercial.contract_term_reviews.%'")).rows[0].n,0);
@@ -118,6 +121,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const correction=(await notices(owner)).find(n=>n.draftId===draft.id&&n.eventKey==='approval.rejected_or_correction_required');
     assert.equal(correction.transitionSequence,2);
     assert((await notices(author)).some(n=>n.eventId===correction.eventId));
+    const delegatedDraft=check(await post(path,{...proposal,draftId:randomUUID(),
+      revision:{...revision,billingTerms:'Synthetic terms for delegated correction'}}),201);
+    const delegatedRoute=`${path}/${delegatedDraft.id}`;
+    await submit(delegatedRoute);
+    const correctionRequest=randomUUID();
+    const returned=await decision(delegatedRoute,0,'Rejected',delegate,201,correctionRequest);
+    assert.deepEqual((await decision(delegatedRoute,0,'Rejected',delegate,201,correctionRequest)).history,returned.history);
+    const deliveryIds=await inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'ContractTerms',author,owner,delegate,grant:delegation});
+    await verifyCommercialCorrectionEmails(pool,{databaseUrl,identities,deliveryIds});
     check(await post(`${route}/publish`,{}),409);
     const exact={...revision,installments:[{dueOn:revision.effectiveFrom,amount:revision.value}]};
     const replacement=check(await post(path,{...proposal,draftId:randomUUID(),revision:exact}),201);

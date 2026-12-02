@@ -1217,6 +1217,8 @@ For purchase-order release, contract-term publication and T&M valuation policy p
 
 Run `node tests/budget-approval-postgres-smoke.mjs` against disposable PostgreSQL to verify engagement-budget timing, required overdue Email intents and retained delegated decisions after revocation. Check the named approver's single overdue receipt for both the approval and escalation reasons when those roles overlap. Add `--delegated-timing` to exercise the project budget's actual reminder window and deadline and confirm the two reviewer receipts.
 
+For delegated commercial review corrections, reconcile the deciding account and binding with the original operation. Confirm a required in-app receipt for each distinct requester and change owner, then match the configured Email attempts to the same operation. The budget, purchase-order release, contract-term and T&M valuation PostgreSQL suites exercise the real review routes and the mock Email adapter.
+
 When rehearsing the integrated delegation candidate, record the migration 158 and delegated approval evidence against its exact tested image. Include `npm run test:session-logout-browser` for the mandatory temporary-password change and sign-out used by a newly provisioned reviewer. The verified integration draft provides that workflow and the inherited password form. [Integration draft](https://github.com/APReddy-AutoBotz/WorkOS/pull/510)
 
 For application rollback, retain migration 158 with the grant, binding and decision records. Revoke active grants through a compatible application when ending delegation coverage. Keep a compatible reader for protected history and check named approval and pending notice delivery before switching traffic.
