@@ -162,6 +162,8 @@ WOS-CORE-004/005 and WOS-ORG-002. Legal-entity profile publication now records t
 
 WOS-CORE-004/005, WOS-IAM-005 and WOS-WKF-006. The setup worker transition now rechecks the active role's worker relationship after taking the worker lock. The PostgreSQL journey verified both API aliases, loss of scope while waiting, exact-entity replay and atomic history and status rollback after audit failure. Review this draft after #502. [Worker lifecycle scope and audit draft #503](https://github.com/APReddy-AutoBotz/WorkOS/pull/503) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46891197136)
 
+WOS-CORE-004/005 and WOS-WKF-006. Employee save, deactivation and both Employee Master import routes now retain each superseded worker-history closure on the same operation. Import closures include batch provenance. PostgreSQL checks verified both worker transition directions, replay and rollback with an Asia/Kolkata API process. Review this draft after #503. [Canonical worker history audit draft #504](https://github.com/APReddy-AutoBotz/WorkOS/pull/504) · [Hosted verification](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46892304811)
+
 WOS-04 employee self-service now connects selected-period draft and rejection actions to the worker’s saved timesheet. The governed period calculation supplies employee utilization, and the employee browser journey verifies the correction path across approval states.
 
 WOS-04 utilization coverage is visible in the overview. Current exceptions and the current average use workers with a qualifying approved week and positive configured weekly hours.
