@@ -76,6 +76,7 @@ The UAT owner reconciles the role results with the data, security, operations an
 
 1. Adopt a threshold for an enabled provider in the pilot entity. Use the buyer's test receiver and named integration administrator and operations owner. Generate enough controlled failures to breach the threshold. Compare both recipients' in-app records to the same incident and confirm the second entity cannot retrieve its history.
 2. Withhold the receiver's first receipt, then allow the retry. Match the attempt IDs to one operation and verify one accepted receiver record. Restore the provider and record recovery after the rolling window falls below the threshold. Retain the policy version, incident, acknowledgement and receiver references for D-11. [Provider alert draft and runbook](https://github.com/APReddy-AutoBotz/WorkOS/pull/490)
+3. Prepare a rollback image that includes migration 149 and its original checksum. An image built before 149 refuses startup against the newer ledger. Exercise the rollback image with a populated copy of the database and retain the readiness result, alert history and migration ledger. [Application startup and recovery runbook](RELEASE_AND_OPERATIONS_RUNBOOK.md)
 
 #### Audit CSV checks
 
