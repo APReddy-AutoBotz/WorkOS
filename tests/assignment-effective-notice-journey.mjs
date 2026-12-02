@@ -54,6 +54,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     const opening = await createApprovalAssignment(request, fixture);
     const current = ok(await getAssignmentApprovalSource(request, opening.id, ids.requester)).source;
     const futureDate = new Date(Date.parse(`${fixture.today}T00:00:00Z`) + 2 * 86400_000).toISOString().slice(0,10);
+    await pool.query(`update organization_profile_versions set effective_to=$2::date-1
+      where organization_id=$1 and effective_to is null and effective_from < $2::date`, [scope[0], futureDate]);
     await pool.query(`insert into organization_profile_versions(organization_id,name,legal_name,product_display_name,
       support_contact,default_locale,default_time_zone,base_currency,fiscal_year_start,default_week_start,effective_from)
       values ($1,'Synthetic organization','Synthetic organization','Synthetic workforce','example@example.invalid',
