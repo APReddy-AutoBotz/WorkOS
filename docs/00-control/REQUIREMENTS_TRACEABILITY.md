@@ -6,6 +6,8 @@ WOS-CORE-005 and WOS-ORG-003. Creating an effective-dated organization catalog v
 
 WOS-CORE-004/005 and WOS-ORG-008. Working calendar and holiday revisions record the predecessor's changed end date beside the new version under the same scoped operation ID. The [settings audit PostgreSQL journey](../../tests/settings-audit-postgres-smoke.mjs) checks all three calendar applicability types, the historical date boundary, both API aliases, scope denial and rollback when the publication audit fails.
 
+WOS-CORE-004/005, WOS-ORG-001 and WOS-ORG-006. Organization profile and terminology publications audit the predecessor's exact end-date change at organization scope. Profile audit payloads record the version's name and live organization name separately. The settings audit and date suites check organization ownership, rollback on publication audit failure and date parity across three time zones. [Settings audit acceptance](../../tests/settings-audit-postgres-smoke.mjs) · [Profile dates](../../tests/organization-profile-date-smoke.mjs) · [Terminology dates](../../tests/terminology-date-smoke.mjs)
+
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
 
 WOS-RPT-002 and WOS-RES-004 count distinct projects per worker across utilization reports, workforce records and planning detail. The [PostgreSQL forecast journey](../../tests/native-forecast-postgres-smoke.mjs) reconciles three active assignments on one project to one project and their combined utilization.

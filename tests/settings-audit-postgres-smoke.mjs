@@ -192,10 +192,10 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
     if(applicability.type==='legal_entity'){
       assert.equal((await request(calendarPath,{method:'POST',body:replacement,identity:identities.reader})).status,403);
       assert.equal((await request(calendarAlias,{method:'POST',body:replacement,scope:crossScope})).status,403);
-      await pool.query(`create function refuse_calendar_publish_audit() returns trigger language plpgsql as $$
-        begin raise exception 'Synthetic calendar publication audit failure'; end $$;
+      await pool.query(`create function refuse_setup_publication_audit() returns trigger language plpgsql as $$
+        begin raise exception 'Synthetic setup publication audit failure'; end $$;
         create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
-        when (new.action in ('Version Calendar','Update Calendar Holiday')) execute function refuse_calendar_publish_audit()`);
+        when (new.action='Version Calendar') execute function refuse_setup_publication_audit()`);
       assert.equal((await request(calendarPath,{method:'POST',body:replacement})).status,500);
       await pool.query('drop trigger refuse_calendar_publish_audit on audit_logs');
       assert.deepEqual((await pool.query('select id,effective_to from working_calendars where organization_id=$1 and code=$2',
@@ -221,7 +221,7 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   const reviseHoliday=holidayPath+'/'+holiday.body.holiday_id;
   const newHoliday={...holidayFields,label:'Synthetic revised company holiday',effectiveFrom:'2030-03-01'};
   await pool.query(`create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
-    when (new.action='Update Calendar Holiday') execute function refuse_calendar_publish_audit()`);
+    when (new.action='Update Calendar Holiday') execute function refuse_setup_publication_audit()`);
   assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,500);
   await pool.query('drop trigger refuse_calendar_publish_audit on audit_logs');
   assert.equal((await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id])).length,1);
@@ -232,6 +232,67 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,409);
   verifyCalendarAudit(await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id]),
     'Close Superseded Calendar Holiday Version','Update Calendar Holiday',holiday.body,holidayUpdate.body,'2030-02-28');
+
+  const configurationDate='2040-01-01';
+  const terminology=Object.fromEntries(['employee','manager','teamLead','businessUnit','region','regionalOwner','engagement','project','worklog']
+    .map(key=>[key,{singular:'Synthetic '+key,plural:'Synthetic '+key+'s',helpText:'Synthetic configuration'}]));
+  const termPath='/api/v1/organization-setup/terminology';
+  const stagedTerminology=await request(termPath,{method:'POST',body:{terms:terminology,effectiveFrom:'2039-12-01'}});
+  assert.equal(stagedTerminology.status,201,JSON.stringify(stagedTerminology.body));
+  for(const configuration of [
+    {name:'profile',method:'PUT',table:'organization_profile_versions',status:200,
+      publication:'Update Organization Profile',closure:'Close Superseded Organization Profile',
+      body:{name:'Synthetic planned organization name',legalName:'Synthetic planned legal name',
+        productDisplayName:'Synthetic planned product',supportContact:'support@example.invalid',defaultLocale:'en-US',
+        defaultTimeZone:'UTC',baseCurrency:'USD',fiscalYearStart:'01-01',defaultWeekStart:1,effectiveFrom:configurationDate}},
+    {name:'terminology',method:'POST',table:'terminology_versions',status:201,
+      publication:'Version Terminology',closure:'Close Superseded Terminology Version',
+      body:{terms:{...terminology,employee:{singular:'Synthetic worker',plural:'Synthetic workers',helpText:'Synthetic updated label'}},
+        effectiveFrom:configurationDate}},
+  ]){
+    const setupPath='/api/v1/organization-setup/'+configuration.name;
+    const publish=(path,options={})=>request(path,{method:configuration.method,body:configuration.body,...options});
+    const history=async()=> (await pool.query(`select to_jsonb(v) version from ${configuration.table} v
+      where organization_id=$1 order by effective_from`,[fixture.organizationId])).rows.map(row=>row.version);
+    const events=async()=> (await pool.query(`select * from audit_logs where organization_id=$1 and action in ($2,$3)`,
+      [fixture.organizationId,configuration.closure,configuration.publication])).rows;
+    const before=await history(),beforeEvents=await events();
+    const predecessor=before.at(-1);
+    assert.equal(predecessor.effective_to,null);
+    assert.equal((await publish(setupPath,{identity:identities.reader})).status,403);
+    assert.equal((await publish(setupPath,{scope:crossScope})).status,403);
+    await pool.query(`create trigger refuse_configuration_publish_audit before insert on audit_logs for each row
+      when (new.action='${configuration.publication}') execute function refuse_setup_publication_audit()`);
+    assert.equal((await publish(setupPath)).status,500);
+    assert.deepEqual(await history(),before);
+    assert.deepEqual((await events()).map(row=>row.id).sort(),beforeEvents.map(row=>row.id).sort());
+    await pool.query('drop trigger refuse_configuration_publish_audit on audit_logs');
+    const published=await publish(setupPath.replace('/api/v1/','/api/'));
+    assert.equal(published.status,configuration.status,JSON.stringify(published.body));
+    const after=await history();
+    const closed={...predecessor,effective_to:'2039-12-31'};
+    assert.deepEqual(after.slice(-2,-1),[closed]);
+    const saved=(await events()).filter(row=>!beforeEvents.some(previous=>previous.id===row.id));
+    assert.equal(saved.length,2);
+    const closureAudit=saved.find(row=>row.action===configuration.closure);
+    const publicationAudit=saved.find(row=>row.action===configuration.publication);
+    assert.equal(closureAudit.old_value.id,predecessor.id);
+    assert.equal(closureAudit.old_value.effective_to,null);
+    assert.deepEqual(closureAudit.new_value,{...closureAudit.old_value,effective_to:closed.effective_to});
+    assert.equal(publicationAudit.new_value.id,after.at(-1).id);
+    assert.equal(publicationAudit.new_value.effective_from,configurationDate);
+    assert.equal(closureAudit.operation_id,publicationAudit.operation_id);
+    assert.ok(closureAudit.operation_id);
+    for(const row of saved){
+      assert.equal(row.user_id,actorId);
+      assert.equal(row.active_role,'Admin');
+      assert.equal(row.source,'Web');
+      assert.equal(row.legal_entity_id,null);
+    }
+    const scoped=await request('/api/v1/audit-logs');
+    assert.equal(scoped.status,200);
+    assert.ok(!scoped.body.some(row=>saved.some(event=>event.id===row.id)));
+  }
 
   const permissionKey='projects.view';
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','permissions.manage',true) on conflict(role_name,permission_key) do update set enabled=true");

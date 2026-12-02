@@ -3619,9 +3619,14 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       {action: 'Create Legal Entity', organization_id: 'org-scope-beta', legal_entity_id: null},
       {action: 'Update Legal Entity', organization_id: 'org-scope-beta', legal_entity_id: createdLegalEntity.id},
     ], 'creation must be organization-owned and later edits must remain owned by the exact legal entity');
-    const organizationOwnershipRows = await pool.query(`select entity_type,entity_id,organization_id,legal_entity_id
+    const organizationOwnershipRows = await pool.query(`select action,entity_type,entity_id,organization_id,legal_entity_id
       from audit_logs where user_id=$1 and entity_type in ('Organization','Terminology') order by entity_type`, [multiScopeActorId]);
-    assert.deepEqual(organizationOwnershipRows.rows, [
+    assert(organizationOwnershipRows.rows.every(row=>row.organization_id==='org-scope-beta'&&row.legal_entity_id===null),
+      'every profile and terminology audit record uses organization ownership');
+    const publicationRows = organizationOwnershipRows.rows
+      .filter(row=>['Update Organization Profile','Version Terminology'].includes(row.action))
+      .map(({action,...ownership})=>ownership);
+    assert.deepEqual(publicationRows, [
       {entity_type: 'Organization', entity_id: 'org-scope-beta', organization_id: 'org-scope-beta', legal_entity_id: null},
       {entity_type: 'Terminology', entity_id: `org-scope-beta:${new Date().toISOString().slice(0, 10)}`, organization_id: 'org-scope-beta', legal_entity_id: null},
     ], 'organization-wide profile and terminology mutations must be audited at organization scope, not the selected legal entity');
