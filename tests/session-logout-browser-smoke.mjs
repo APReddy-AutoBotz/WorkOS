@@ -41,9 +41,12 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       const nextPassword = randomBytes(24).toString('base64url') + '-Synthetic!93';
       const passwordHeading = page.getByRole('heading',{name:'Change Password',exact:true});
       await passwordHeading.waitFor();
-      await page.getByLabel('Current Password',{exact:true}).fill(password);
       await page.getByLabel('New Password',{exact:true}).fill(nextPassword);
       await page.getByLabel('Confirm New Password',{exact:true}).fill(nextPassword);
+      // Model a password manager filling this field without an input event.
+      await page.getByLabel('Current Password',{exact:true}).evaluate((input, value) => {
+        input.value = value;
+      }, password);
       const changeResponse = page.waitForResponse(response => response.url() === `${origin}/api/auth/change-password`
         && response.request().method() === 'POST');
       await page.getByRole('button',{name:'Update Password',exact:true}).click();
