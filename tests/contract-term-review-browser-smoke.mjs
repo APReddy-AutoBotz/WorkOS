@@ -76,13 +76,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await button(reviewer,'Publish reviewed contract revision').count(),0);
       assert.equal((await request(base)).body.latestVersion,1);
       await button(manager,'Load contract term reviews').click();
+      const publication=manager.waitForResponse(response=>response.request().method()==='POST'
+        && new URL(response.url()).pathname.endsWith(`${base}/term-reviews/${reviewId}/publish`));
       await button(manager,'Publish reviewed contract revision').click();
-      await button(manager,`Inspect ${number}`).click();
+      const published=await publication;
+      assert.equal(published.status(),201,await published.text());
+      const {publishedVersionId}=await published.json();
+      assert.ok(publishedVersionId);
+      const contractRow=manager.getByRole('listitem').filter({has:manager.getByRole('heading',{name:new RegExp(`^${number} ·`)})});
+      await contractRow.getByText(/^Latest saved version 2\./).waitFor();
+      await button(contractRow,`Inspect ${number}`).click();
       await manager.getByRole('heading',{name:/Version 2/}).waitFor();
       await button(manager,'Load contract term reviews').click();
       await manager.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);
       await manager.getByText('Published',{exact:true}).waitFor();
-      assert.equal((await request(base)).body.versions[0].value,revision.value);
+      const {versions}= (await request(base)).body;
+      assert.equal(versions.find(version=>version.id===publishedVersionId)?.value,revision.value);
     } finally {
       await browser?.close();
       await fixture.close();
