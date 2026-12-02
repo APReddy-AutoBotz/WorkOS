@@ -1204,7 +1204,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(recoveryWait)).recovery.id, recovered.recovery.id);
           await recoveryUi
             .getByText(
-              'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
+              'Recovery attempt recorded. Reload targets to check remaining work.',
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);

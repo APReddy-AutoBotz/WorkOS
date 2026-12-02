@@ -41,7 +41,10 @@ const retainedChannelEventLabels = {
   'commercial.approval_required': 'Commercial draft requires approval submission',
   'commercial.risk_threshold_breached': 'Commercial threshold breached',
   'invoice_batch.action_required': 'Invoice draft needs remediation',
+  'invoice_batch.exported_or_billed_confirmed': 'Invoice exported or billing confirmed',
 };
+
+const optionalRetainedChannelEvents = new Set<string>(['approval.completed', 'invoice_batch.exported_or_billed_confirmed']);
 
 const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
   const [eventKey, setEventKey] = useState<keyof typeof retainedChannelEventLabels>(protectedCorrectionEvent);
@@ -125,7 +128,8 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
         deliveryEvent === 'commercial.approval_required' ? 'commercial pre-submission prompts' :
         deliveryEvent === 'commercial.risk_threshold_breached' ? 'commercial risk notices' :
         deliveryEvent === 'invoice_batch.action_required' ? 'invoice remediation notices' :
-        deliveryEvent === 'approval.completed' ? 'approval completion notices' : 'approval stage notices';
+        deliveryEvent === 'approval.completed' ? 'approval completion notices' :
+        deliveryEvent === 'invoice_batch.exported_or_billed_confirmed' ? 'invoice completion notices' : 'approval stage notices';
       setStatus(`${channel} policy saved for new ${notices}.`);
     } catch {
       setStatus('Save failed. Refresh and verify the selected scope and policy.');
@@ -156,7 +160,7 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
                 <label className="block text-sm">Delivery mode
                   <select className="input-field" name="mode" defaultValue={policy?.mode ?? 'Disabled'}>
                     <option>Disabled</option><option>Optional</option>
-                    {deliveryEvent !== 'approval.completed' && <option>Required</option>}
+                    {(!deliveryEvent || !optionalRetainedChannelEvents.has(deliveryEvent)) && <option>Required</option>}
                   </select>
                 </label>
                 <label className="block text-sm">Locale<input className="input-field" name="locale" maxLength={35} defaultValue={policy?.locale} required /></label>
@@ -392,7 +396,7 @@ export const NotificationCenter = () => {
                           ['email', 'Email'],
                           ['teams', 'Teams'],
                         ] as const).map(([key, label]) => {
-                          const required = key === 'inApp' && preference.eventType !== 'approval.completed'
+                          const required = key === 'inApp' && !optionalRetainedChannelEvents.has(preference.eventType)
                             && Object.hasOwn(retainedChannelEventLabels, preference.eventType);
                           return (
                             <button

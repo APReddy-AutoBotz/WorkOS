@@ -1318,7 +1318,8 @@ type ApprovalDeliveryChannel = 'Email' | 'Teams';
 type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
 export type RetainedChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue'
   | 'approval.action_required' | 'approval.overdue_or_escalated' | 'approval.completed' | 'assignment.created_or_materially_changed'
-  | 'commercial.approval_required' | 'commercial.risk_threshold_breached' | 'invoice_batch.action_required';
+  | 'commercial.approval_required' | 'commercial.risk_threshold_breached' | 'invoice_batch.action_required'
+  | 'invoice_batch.exported_or_billed_confirmed';
 export type ProtectedApprovalChannelPolicy = {
   id: string;
   channel: ApprovalDeliveryChannel;
@@ -1359,7 +1360,8 @@ const retainedChannelPath = (event?: RetainedChannelEvent) => {
     event === 'commercial.approval_required' ? 'commercial-prompt-channels' :
     event === 'commercial.risk_threshold_breached' ? 'commercial-risk-channels' :
     event === 'invoice_batch.action_required' ? 'invoice-action-channels' :
-    event === 'approval.completed' ? 'approval-completion-channels' : 'approval-stage-channels';
+    event === 'approval.completed' ? 'approval-completion-channels' :
+    event === 'invoice_batch.exported_or_billed_confirmed' ? 'invoice-success-channels' : 'approval-stage-channels';
   return `/api/notifications/${path}/${encodeURIComponent(event)}`;
 };
 

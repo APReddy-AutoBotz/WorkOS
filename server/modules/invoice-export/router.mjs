@@ -9,6 +9,7 @@ import { registerLineReversalRequests } from './line-reversal-requests.mjs';
 import { approvalBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { loadMilestoneExportBatch } from './milestone-batch.mjs';
 import { milestoneInvoiceCsvArtifact, MILESTONE_INVOICE_CSV_SCHEMA } from './milestone-csv.mjs';
+import { enqueueInvoiceSuccessChannels } from '../notifications/protected-approval-channel-queue.mjs';
 import {
   validInvoiceConfirmationCommand,
   invoiceConfirmationAllowed,
@@ -738,6 +739,9 @@ export const createInvoiceCsvRouter = (o) => {
       return { ...(await envelope(c, r)), confirmation: confirmationView(x) };
     }),
   );
+  const projectionPending = async (c) => (await c.query(
+    "select to_regprocedure('public.invoice_success_projection_pending(uuid)') as available",
+  )).rows[0]?.available ? 'invoice_success_projection_pending(e.id)' : 'false';
   router.get(
     '/confirmation-notification-status/:requestId',
     handle(false, async (c, r) => {
@@ -756,7 +760,11 @@ export const createInvoiceCsvRouter = (o) => {
       const event =
           (
             await c.query(
-              `select e.*,exists(select 1 from invoice_export_notice_failures f where f.event_id=e.id) and (select count(*) from invoice_export_notice_recipients rec where rec.event_id=e.id)<(select count(distinct y.recipient) from invoice_export_expected_recipients(e)y) delivery_incomplete from invoice_export_notice_events e where e.confirmation_id=$1`,
+              `select e.*,(${await projectionPending(c)} or
+                (exists(select from invoice_export_notice_failures f where f.event_id=e.id)
+                  and (select count(*) from invoice_export_notice_recipients rec where rec.event_id=e.id)<
+                    (select count(distinct y.recipient) from invoice_export_expected_recipients(e)y))) as delivery_incomplete
+              from invoice_export_notice_events e where e.confirmation_id=$1`,
               [x.id],
             )
           ).rows[0] ?? null,
@@ -952,7 +960,20 @@ export const createInvoiceCsvRouter = (o) => {
       await exportBatch(c, r, id);
       const rows = (
         await c.query(
-          `select * from (select f.id,'producer'::text kind,f.policy_id,f.created_at from invoice_export_notice_producer_failures f where f.batch_id=$1 and not exists(select 1 from invoice_export_notice_events e where (f.artifact_id is not null and e.artifact_id=f.artifact_id) or (f.failure_id is not null and e.failure_id=f.failure_id) or (f.confirmation_id is not null and e.confirmation_id=f.confirmation_id)) union all select e.id,'event'::text kind,e.policy_id,e.created_at from invoice_export_notice_events e join invoice_export_notice_failures f on f.event_id=e.id where e.batch_id=$1 and not exists(select 1 from invoice_export_notice_recipients x where x.event_id=e.id)) x where ($2::uuid is null or x.id>$2) order by x.id limit 21`,
+          `select * from (
+            select f.id,'producer'::text kind,f.policy_id,f.created_at
+            from invoice_export_notice_producer_failures f where f.batch_id=$1 and not exists(
+              select from invoice_export_notice_events e where
+                (f.artifact_id is not null and e.artifact_id=f.artifact_id)
+                or (f.failure_id is not null and e.failure_id=f.failure_id)
+                or (f.confirmation_id is not null and e.confirmation_id=f.confirmation_id))
+            union all
+            select e.id,'event'::text kind,e.policy_id,e.created_at
+            from invoice_export_notice_events e where e.batch_id=$1 and (
+              ${await projectionPending(c)} or (
+                exists(select from invoice_export_notice_failures f where f.event_id=e.id)
+                and not exists(select from invoice_export_notice_recipients x where x.event_id=e.id)))
+          ) x where ($2::uuid is null or x.id>$2) order by x.id limit 21`,
           [id, q.after ?? null],
         )
       ).rows;
@@ -1023,10 +1044,13 @@ export const createInvoiceCsvRouter = (o) => {
           throw fail(409, 'INVOICE_NOTICE_KEY', 'Original recovery request differs.');
         return { ...(await envelope(c, r)), recovery: recoveryView(old), replayed: true };
       }
+      const pendingProjection = d.eventId ? await projectionPending(c) : 'false';
       const event = d.eventId
           ? (
               await c.query(
-                'select e.* from invoice_export_notice_events e join invoice_export_notice_failures f on f.event_id=e.id where e.id=$1 and e.batch_id=$2',
+                `select e.*,${pendingProjection} as projection_pending
+                from invoice_export_notice_events e where e.id=$1 and e.batch_id=$2 and
+                  (${pendingProjection} or exists(select from invoice_export_notice_failures f where f.event_id=e.id))`,
                 [d.eventId, row.id],
               )
             ).rows[0]
@@ -1043,6 +1067,7 @@ export const createInvoiceCsvRouter = (o) => {
         throw fail(409, 'INVOICE_NOTICE_RECOVERY', 'An incomplete retained notice is required.');
       if (
         event &&
+        !event.projection_pending &&
         (
           await c.query('select count(*)::int n from invoice_export_notice_recipients where event_id=$1', [
             event.id,
@@ -1112,9 +1137,10 @@ export const createInvoiceCsvRouter = (o) => {
           producerFailureId: producerFailure?.id ?? null,
         },
         reason: 'Scoped invoice notification recovery.',
-        details: 'No external delivery; original export is unchanged.',
+        details: 'Recovery restores notice evidence for the original invoice operation.',
       });
-      if (event) await recoverInvoiceExportRecipients(c, r, { batch: row, policy, event, recoveryId });
+      if (event?.projection_pending) await enqueueInvoiceSuccessChannels(c, r, event.id, event.operation_id);
+      else if (event) await recoverInvoiceExportRecipients(c, r, { batch: row, policy, event, recoveryId });
       else {
         const resultId =
             producerFailure.artifact_id ?? producerFailure.failure_id ?? producerFailure.confirmation_id,
@@ -1161,7 +1187,15 @@ export const createInvoiceCsvRouter = (o) => {
       const event =
           (
             await c.query(
-              `select e.*,exists(select 1 from invoice_export_notice_failures x where x.event_id=e.id) and ((select count(*) from invoice_export_notice_recipients r where r.event_id=e.id)<(select count(distinct y.recipient) from invoice_export_expected_recipients(e)y) or (e.event_key='invoice_batch.export_failed' and not invoice_alert_route_current(p.route_id,b.organization_id,b.legal_entity_id))) delivery_incomplete from invoice_export_notice_events e join invoice_export_notice_policies p on p.id=e.policy_id join invoice_draft_batches b on b.id=e.batch_id where ($1::uuid is not null and e.artifact_id=$1) or ($2::uuid is not null and e.failure_id=$2)`,
+              `select e.*,(${await projectionPending(c)} or (
+                exists(select from invoice_export_notice_failures x where x.event_id=e.id) and (
+                  (select count(*) from invoice_export_notice_recipients r where r.event_id=e.id)<
+                    (select count(distinct y.recipient) from invoice_export_expected_recipients(e)y)
+                  or (e.event_key='invoice_batch.export_failed' and not invoice_alert_route_current(p.route_id,b.organization_id,b.legal_entity_id)))))
+                as delivery_incomplete
+              from invoice_export_notice_events e join invoice_export_notice_policies p on p.id=e.policy_id
+              join invoice_draft_batches b on b.id=e.batch_id
+              where ($1::uuid is not null and e.artifact_id=$1) or ($2::uuid is not null and e.failure_id=$2)`,
               [a?.id ?? null, f?.id ?? null],
             )
           ).rows[0] ?? null,
