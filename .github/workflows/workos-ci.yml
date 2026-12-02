@@ -470,6 +470,9 @@ jobs:
 
       - *chromium
 
+      - name: Verify committed approval corrections and external delivery retries
+        run: npm run test:protected-approval-channels
+
       - name: Verify commercial ownership, approvals, adopted rates, valuation and eligibility in PostgreSQL
         run: |
           node tests/commercial-approval-postgres-smoke.mjs

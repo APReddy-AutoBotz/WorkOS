@@ -8,6 +8,7 @@ import {appendAmendment,getAmendmentWorkspace,validateAmendment} from './amendme
 import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,commercialReviewStageNoticeHistory,
   validateCommercialReviewNotices} from './review-stage-notices.mjs';
 import {commercialReviewCanDecide,commercialReviewDelegations,commercialReviewStageDelegate} from './review-delegation.mjs';
+import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
 
 const manage = 'commercial.amendments.manage';
 const configure = 'commercial.budget_approvals.configure';
@@ -110,9 +111,17 @@ async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,event
     const pref=key==='approval.completed' ? await one(c,`select p.in_app from notification_preferences p
       join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2`,[recipient,key]) : null;
     const decision=key!=='approval.completed'?'Required':pref?.in_app===false?'SuppressedPreference':'Enabled';
-    await c.query(`insert into ${table}(draft_id,event_id,operation_id,event_key,transition_sequence,
+    const reasons = details.reasons.sort();
+    const {rows:[receipt]} = await c.query(`insert into ${table}(draft_id,event_id,operation_id,event_key,transition_sequence,
       recipient_id,roles,reasons,channel_decision,template_version)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,1)`,[row.id,eventId,r.operationId,key,sequence,recipient,[...details.roles],details.reasons.sort(),decision]);
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,1) returning id`,[row.id,eventId,r.operationId,key,sequence,recipient,[...details.roles],reasons,decision]);
+    if (key === protectedApprovalCorrectionKey) {
+      const sourceKind = noticeSource ?? 'Budget';
+      await enqueueProtectedApprovalChannels(c, r, {
+        sourceKind, eventId, recipientId:receipt.id, accountId:recipient, operationId:r.operationId,
+        templateId:`${sourceKind}/${key}/1`, locale:'en', reasons,
+      });
+    }
   }
 }
 

@@ -1,12 +1,14 @@
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CheckCircle2, MailCheck, Send, Settings2, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
-import { allocationService, employeeService, notificationService, projectService } from '../services/api';
+import { allocationService, employeeService, notificationService, projectService,
+  type ProtectedApprovalChannelAttempt, type ProtectedApprovalChannelPolicy, type ProtectedApprovalChannelSettings } from '../services/api';
 import { authService } from '../services/authService';
 import { canManageNotifications } from '../services/accessControl';
+import { hasPermission } from '../services/permissions';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
 import type { Allocation, Employee, NotificationDeliveryAttempt, NotificationEvent, NotificationPreference, NotificationTemplate, Project } from '../types';
 
@@ -14,6 +16,122 @@ const severityVariant = (severity: string) => {
   if (severity === 'Critical') return 'danger';
   if (severity === 'Warning') return 'warning';
   return 'info';
+};
+
+const protectedCorrectionEvent = 'approval.rejected_or_correction_required';
+const protectedDeliveryReasons: Record<string, string> = {
+  PROVIDER_REJECTED: 'Provider refused the request',
+  PROVIDER_UNCONFIRMED: 'Provider response could not confirm acceptance',
+  RECIPIENT_NOT_AUTHORIZED: 'Recipient no longer has current access',
+  DESTINATION_CHANGED: 'Delivery destination is missing or changed',
+  CHANNEL_DISABLED: 'Channel policy or provider changed',
+  PREFERENCE_WITHDRAWN: 'Recipient withdrew the channel preference',
+  ATTEMPT_EXPIRED: 'Acceptance requires provider reconciliation',
+};
+
+const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
+  const [settings, setSettings] = useState<ProtectedApprovalChannelSettings>();
+  const [deliveries, setDeliveries] = useState<ProtectedApprovalChannelAttempt[]>([]);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    try {
+      const [attempts, policySettings] = await Promise.all([
+        notificationService.getProtectedApprovalAttempts(),
+        canConfigure ? notificationService.getProtectedApprovalChannels() : undefined,
+      ]);
+      setDeliveries(attempts.attempts);
+      setSettings(policySettings);
+      setStatus('Delivery status refreshed.');
+    } catch {
+      setSettings(undefined);
+      setDeliveries([]);
+      setStatus('Protected approval channels are unavailable in this scope.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async (event: FormEvent<HTMLFormElement>, channel: 'Email' | 'Teams', current?: ProtectedApprovalChannelPolicy) => {
+    event.preventDefault();
+    if (!settings) return;
+    const form = new FormData(event.currentTarget);
+    const mode = form.get('mode');
+    if (mode !== 'Disabled' && mode !== 'Optional' && mode !== 'Required') return;
+    setBusy(true);
+    try {
+      const policy = await notificationService.saveProtectedApprovalChannel(channel, {
+        expectedOrganizationId: settings.organizationId,
+        expectedLegalEntityId: settings.legalEntityId,
+        expectedRevision: current?.revision ?? 0,
+        mode,
+        locale: String(form.get('locale') ?? ''),
+        subject: String(form.get('subject') ?? ''),
+        body: String(form.get('body') ?? ''),
+        reason: String(form.get('reason') ?? ''),
+      });
+      setSettings({...settings, policies: [...settings.policies.filter(row => row.channel !== channel), policy]});
+      setStatus(`${channel} policy saved for new approval corrections.`);
+    } catch {
+      setStatus('Save failed. Refresh and verify the selected scope and policy.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="External delivery for approval corrections">
+      <button type="button" className="btn-secondary mb-3 px-3 py-2 text-sm" onClick={load} disabled={busy}>
+        Refresh protected delivery status
+      </button>
+      <p role="status" className="mb-3 text-sm text-body">{status}</p>
+      {settings && (
+        <div className="mb-4 grid gap-4 lg:grid-cols-2">
+          {(['Email', 'Teams'] as const).map(channel => {
+            const policy = settings.policies.find(row => row.channel === channel);
+            const provider = settings.providers[channel];
+            return (
+              <form key={policy?.id ?? channel} aria-label={`${channel} protected delivery policy`}
+                className="space-y-2 rounded-lg border border-slate-200 p-4" onSubmit={event => save(event, channel, policy)}>
+                <h3 className="font-semibold text-heading">{channel}</h3>
+                <p className="text-sm text-body">{provider.mode} · {provider.ready ? 'Configured' : 'Setup required'}</p>
+                <label className="block text-sm">Delivery mode
+                  <select className="input-field" name="mode" defaultValue={policy?.mode ?? 'Disabled'}>
+                    <option>Disabled</option><option>Optional</option><option>Required</option>
+                  </select>
+                </label>
+                <label className="block text-sm">Locale<input className="input-field" name="locale" maxLength={35} defaultValue={policy?.locale} required /></label>
+                <label className="block text-sm">External subject<input className="input-field" name="subject" maxLength={160} defaultValue={policy?.subject} required /></label>
+                <label className="block text-sm">External message<textarea className="input-field" name="body" maxLength={2000} defaultValue={policy?.body} required /></label>
+                <label className="block text-sm">Reason for change<input className="input-field" name="reason" maxLength={1000} required /></label>
+                <button type="submit" className="btn-primary px-3 py-2 text-sm" disabled={busy}>Save {channel} policy</button>
+              </form>
+            );
+          })}
+          {settings.unroutableAttempts > 0 && (
+            <p className="text-sm text-body">Delivery attempts without a current employee link: {settings.unroutableAttempts}</p>
+          )}
+        </div>
+      )}
+      {deliveries.length > 0 && (
+        <ul className="divide-y divide-slate-100 text-sm">
+          {deliveries.map(attempt => (
+            <li key={attempt.attemptId} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+              <span>{attempt.channel} · {attempt.provider}</span>
+              <span>Attempt {attempt.attempt} · {attempt.outcome ?? 'Sending'}</span>
+              {attempt.code && <span>{protectedDeliveryReasons[attempt.code] ?? 'Delivery unavailable'}</span>}
+              {attempt.statusCode && <span>HTTP {attempt.statusCode}</span>}
+              {attempt.outcome === 'Unconfirmed' && <code>{attempt.attemptId}</code>}
+              {attempt.nextAttemptAt && <span>Next retry {new Date(attempt.nextAttemptAt).toLocaleString()}</span>}
+              <time dateTime={attempt.attemptedAt}>{new Date(attempt.attemptedAt).toLocaleString()}</time>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
 };
 
 const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof MailCheck }) => (
@@ -98,7 +216,7 @@ export const NotificationCenter = () => {
 
   const eventTypes = useMemo(() => {
     const fromTemplates = templates.map(template => template.eventType);
-    return Array.from(new Set([...fromTemplates, 'ApprovalRequested', 'ApprovalDecided', 'TestDelivery'])).sort();
+    return Array.from(new Set([...fromTemplates, 'ApprovalRequested', 'ApprovalDecided', 'TestDelivery', protectedCorrectionEvent])).sort();
   }, [templates]);
 
   const preferenceEmployees = useMemo(() => {
@@ -219,12 +337,14 @@ export const NotificationCenter = () => {
                           <button
                             key={key}
                             type="button"
+                            disabled={preference.eventType === protectedCorrectionEvent && key === 'inApp'}
                             onClick={() => togglePreference(preference, key)}
                             className={`rounded-lg border px-3 py-2 text-[10px] font-black uppercase tracking-widest transition ${
-                              preference[key] ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-white text-slate-500'
+                              preference[key] || (preference.eventType === protectedCorrectionEvent && key === 'inApp')
+                                ? 'border-green-200 bg-green-50 text-green-700' : 'border-slate-200 bg-white text-slate-500'
                             }`}
                           >
-                            {label}
+                            {preference.eventType === protectedCorrectionEvent && key === 'inApp' ? 'In-app required' : label}
                           </button>
                         ))}
                       </div>
@@ -250,6 +370,9 @@ export const NotificationCenter = () => {
               )}
             </div>
           </div>
+          {canManageNotificationOperations && (
+            <ProtectedApprovalChannels canConfigure={hasPermission(user, 'settings.manage')} />
+          )}
           {canManageNotificationOperations && (
             <Card title="Delivery Monitoring">
               <div className="mb-5 rounded-xl border border-slate-100 bg-slate-50 p-4">

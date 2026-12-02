@@ -2,6 +2,8 @@ import {moduleReleased} from '../module-releases.mjs';
 import {Router} from 'express';
 import {z} from 'zod';
 import {safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
+import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
+import {protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 
 export const createNotificationRouter = ({
   pool,
@@ -11,8 +13,10 @@ export const createNotificationRouter = ({
   requirePermission,
   requireNotificationRelease,
   buildEmployeeScopeWhere,
+  getEffectivePermissionsForUser,
   audit,
   sendNotification,
+  providers,
   logError = error => console.error(error),
 }) => {
   if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function'
@@ -24,6 +28,8 @@ export const createNotificationRouter = ({
   }
 
   const router = Router();
+  registerProtectedApprovalChannelRoutes(router, {pool, requireDatabase, requireAuth, requirePermission,
+    requireNotificationRelease, buildEmployeeScopeWhere, getEffectivePermissionsForUser, audit, providers});
   router.get('/notifications', requireDatabase, requireAuth, requirePermission('notifications.view'), async (req, res) => {
     const params = [];
     const where = buildEmployeeScopeWhere(req, params, 'e');
@@ -178,7 +184,8 @@ export const createNotificationRouter = ({
           teams = excluded.teams,
           updated_at = now()
         returning *
-      `, [parsed.data.id || null, targetEmployee.id, parsed.data.event_type, parsed.data.in_app, parsed.data.email, parsed.data.teams]);
+      `, [parsed.data.id || null, targetEmployee.id, parsed.data.event_type,
+        parsed.data.event_type === protectedApprovalCorrectionKey || parsed.data.in_app, parsed.data.email, parsed.data.teams]);
       await audit(client, req, {
         module: 'Notifications',
         action: previous ? 'Update Notification Preference' : 'Create Notification Preference',

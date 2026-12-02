@@ -6,7 +6,19 @@ const maxTokenResponseBytes = 64 * 1024;
 const externalMode = value => ['mock', 'graph'].includes(value) ? value : 'unknown';
 const mockDelivery = async () => ({});
 export const graphTransportFailureCode = 'GRAPH_TRANSPORT_UNAVAILABLE';
-const graphFailure = message => Object.assign(Error(message), {code:graphTransportFailureCode});
+const deliveryFailure = (message, deliveryOutcome = 'NotDelivered') => Object.assign(Error(message), {deliveryOutcome});
+const graphFailure = (message, deliveryOutcome) => Object.assign(deliveryFailure(message, deliveryOutcome), {code:graphTransportFailureCode});
+// These responses reject the send request. Timeouts and server errors leave
+// the recipient-visible outcome unknown and must not cause an automatic replay.
+const rejectedSendStatuses = new Set([400, 401, 403, 404, 405, 410, 413, 415, 422, 429]);
+
+function responseFailure(message, response, deliveryOutcome) {
+  const retryAfter = response.status === 429 ? response.headers.get('Retry-After') : null;
+  return Object.assign(graphFailure(message, deliveryOutcome), {
+    statusCode:response.status,
+    ...(/^\d{1,9}$/.test(retryAfter ?? '') ? {retryAfterSeconds:Number(retryAfter)} : {}),
+  });
+}
 
 export function createNotificationProviders({env = process.env, fetchImpl = globalThis.fetch} = {}) {
   const tenantId = env.GRAPH_TENANT_ID || env.ENTRA_TENANT_ID || env.TEAMS_TENANT_ID;
@@ -20,18 +32,18 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
   const graphCredentialReady = Boolean(tenantId && clientId && clientSecret);
   const tokenCache = new Map();
 
-  async function postGraph(url, headers, body) {
+  async function postGraph(url, headers, body, deliveryOutcomeOnError) {
     try {
       return await fetchImpl(url, {
         method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(requestTimeoutMs),
       });
     } catch {
-      throw graphFailure('Graph request could not be confirmed');
+      throw graphFailure('Graph request could not be confirmed', deliveryOutcomeOnError);
     }
   }
 
   async function getAccessToken(channel) {
-    if (!graphCredentialReady) throw new Error('Graph credentials are not configured');
+    if (!graphCredentialReady) throw deliveryFailure('Graph credentials are not configured');
     const cached = tokenCache.get(channel);
     if (cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) return cached.token;
 
@@ -45,7 +57,7 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
     );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      throw graphFailure('Graph token request was refused');
+      throw responseFailure('Graph token request was refused', response, 'NotDelivered');
     }
     let payload;
     try {
@@ -63,21 +75,27 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
     return token;
   }
 
-  async function deliverGraph(channel, path, payload) {
+  async function deliverGraph(channel, path, payload, requestId) {
     const token = await getAccessToken(channel);
-    const response = await postGraph(`https://graph.microsoft.com/v1.0/${path}`, {
+    const headers = {
       Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
-    }, JSON.stringify(payload));
+    };
+    if (requestId) headers['client-request-id'] = requestId;
+    const response = await postGraph(`https://graph.microsoft.com/v1.0/${path}`, headers, JSON.stringify(payload), 'Unconfirmed');
     await response.body?.cancel().catch(() => {});
-    if (!response.ok) throw graphFailure('Graph delivery was refused');
+    if (!response.ok) {
+      const rejected = rejectedSendStatuses.has(response.status);
+      throw responseFailure(rejected ? 'Graph delivery was refused' : 'Graph delivery could not be confirmed',
+        response, rejected ? 'NotDelivered' : 'Unconfirmed');
+    }
     return {statusCode: response.status};
   }
 
   const emailAdapters = {
     mock: mockDelivery,
-    async graph({recipient, subject, body}) {
-      if (!sender) throw new Error('Graph mail sender is not configured');
-      if (!recipient?.email) throw new Error('Recipient email is not available');
+    async graph({recipient, subject, body, requestId}) {
+      if (!sender) throw deliveryFailure('Graph mail sender is not configured');
+      if (!recipient?.email) throw deliveryFailure('Recipient email is not available');
       return deliverGraph('Email', `users/${encodeURIComponent(sender)}/sendMail`, {
         message: {
           subject,
@@ -85,13 +103,14 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
           toRecipients: [{emailAddress: {address: recipient.email}}],
         },
         saveToSentItems: false,
-      });
+      }, requestId);
     },
   };
   const teamsAdapters = {
     mock: mockDelivery,
-    async graph({teamsUser, subject, body, actionUrl}) {
-      if (!teamsAppId) throw new Error('Graph Teams app is not configured');
+    async graph({teamsUser, subject, body, actionUrl, requestId}) {
+      if (!teamsAppId) throw deliveryFailure('Graph Teams app is not configured');
+      if (!teamsUser) throw deliveryFailure('A current Teams recipient link is required');
       const webUrl = actionUrl || env.APP_URL || '';
       return deliverGraph('Teams', `users/${encodeURIComponent(teamsUser)}/teamwork/sendActivityNotification`, {
         topic: {
@@ -103,12 +122,12 @@ export function createNotificationProviders({env = process.env, fetchImpl = glob
         previewText: {content: body},
         templateParameters: [{name: 'actor', value: 'Configured product'}, {name: 'reason', value: subject}],
         teamsAppId,
-      });
+      }, requestId);
     },
   };
 
   async function send(adapters, provider, message) {
-    if (!['mock', 'graph'].includes(provider)) throw new Error('Notification provider is not supported');
+    if (!['mock', 'graph'].includes(provider)) throw deliveryFailure('Notification provider is not supported');
     return adapters[provider](message);
   }
 

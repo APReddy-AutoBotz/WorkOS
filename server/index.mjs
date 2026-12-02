@@ -32,6 +32,7 @@ import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegat
 import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
 import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
+import {startProtectedApprovalChannelWorker} from './modules/notifications/protected-approval-channel-worker.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './modules/leave/decision-independence.mjs';
@@ -3557,6 +3558,8 @@ const notificationRouter = createNotificationRouter({
   buildEmployeeScopeWhere,
   audit,
   sendNotification,
+  providers:notificationProviders,
+  getEffectivePermissionsForUser,
 });
 app.use('/api', notificationRouter);
 
@@ -6646,6 +6649,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startOverdueWorkWorker(pool,server,workApprovalOptions),
   startRetainerRiskWorker(pool,server),
   startIntegrationAlertWorker(pool,server,integrationAlertOptions),
+  startProtectedApprovalChannelWorker(pool,server,notificationProviders,workApprovalOptions),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {

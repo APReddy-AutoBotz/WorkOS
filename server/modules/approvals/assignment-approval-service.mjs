@@ -1,4 +1,5 @@
 import {stageDeliveryHistory} from './assignment-leave-escalation.mjs';
+import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
 import {sourceReminderInboxRows} from './source-reminder-inbox.mjs';
 import {currentStageDeadline} from '../../../shared/approval-stage-deadline.mjs';
 import {assignmentPlannedPercentage} from '../planning/assignment-planned-load.mjs';
@@ -93,6 +94,12 @@ const emit = async (c, req, v, key, sequence, stage, reason, o) => {
         await c.query('insert into assignment_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [rid, id, r.userId, r.reasons, inApp, decision]);
         if (inApp)
             await c.query("insert into assignment_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)", [randomUUID(), rid]);
+        if (key === protectedApprovalCorrectionKey) {
+            await enqueueProtectedApprovalChannels(c, req, {
+                sourceKind:'Assignment', eventId:id, recipientId:rid, accountId:r.userId, operationId:req.operationId,
+                templateId:t.id, locale:t.locale, reasons:r.reasons,
+            });
+        }
     }
 };
 export const scopedAssignmentApproval = async (c, req, id, o) => {

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import {enqueueProtectedApprovalChannels, protectedApprovalCorrectionKey} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
@@ -304,15 +305,22 @@ export const createMilestoneBillingRouter = (o) => {
                 : 'Enabled',
         inApp = ['Required', 'Enabled'].includes(channel),
         rid = randomUUID();
+      const recipientReasons = reasons.sort();
       await c.query(
         'insert into milestone_billing_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',
-        [rid, nid, userId, reasons.sort(), inApp, channel],
+        [rid, nid, userId, recipientReasons, inApp, channel],
       );
       if (inApp)
         await c.query(
           "insert into milestone_billing_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), rid],
         );
+      if (key === protectedApprovalCorrectionKey) {
+        await enqueueProtectedApprovalChannels(c, r, {
+          sourceKind:'Milestone', eventId:nid, recipientId:rid, accountId:userId, operationId:r.operationId,
+          templateId:p.id, locale:p.definition.locale, reasons:recipientReasons,
+        });
+      }
     }
   };
   const body = { expectedOwnerKey: hash, requestId: uuid, reason };

@@ -107,7 +107,7 @@ async function checkSettingsHistory(pool, request, identities) {
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);const identities=await seedCommercialIdentities(pool);
  await checkTeamsRecipient(pool,f.ownerId);
- const permissions=['notifications.view','notifications.manage','employees.view','allocations.view','projects.view',
+ const permissions=['notifications.view','notifications.manage','settings.manage','employees.view','allocations.view','projects.view',
    'integrations.teams','integrations.teams_actions','integrations.identity'];
  await pool.query("insert into role_permissions(role_name,permission_key,enabled) select 'Admin',key,true from unnest($1::text[])key on conflict(role_name,permission_key) do update set enabled=true",[permissions]);
  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',[identities.manager.id,f.organizationId,f.otherLegalEntityId]);
@@ -153,6 +153,24 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(initialDiagnostics.status(),200);
    const initialRows = await initialDiagnostics.json();
    assert.deepEqual(initialRows.map(row=>row.id),['local']);
+   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   const externalPolicy = page.getByRole('form',{name:'Email protected delivery policy',exact:true});
+   await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
+   await externalPolicy.getByLabel('Locale').fill('en-GB');
+   await externalPolicy.getByLabel('External subject').fill('Synthetic correction channel');
+   await externalPolicy.getByLabel('External message').fill('Review the signed-in workspace for details.');
+   await externalPolicy.getByLabel('Reason for change').fill('Synthetic policy change evidence');
+   const [policyResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PUT' &&
+       new URL(response.url()).pathname === '/api/notifications/protected-approval-channels/Email'),
+     externalPolicy.getByRole('button',{name:'Save Email policy'}).click(),
+   ]);
+   assert.equal(policyResponse.status(),201);
+   await page.getByText('Email policy saved for new approval corrections.',{exact:true}).waitFor();
+   const channelAudit = await settingsHistory(pool,(await policyResponse.json()).id);
+   assert.equal(channelAudit.length,1);
+   assert.deepEqual([channelAudit[0].organization_id,channelAudit[0].legal_entity_id,channelAudit[0].active_role],
+     [f.organizationId,f.legalEntityId,'Admin']);
    assert.equal(JSON.stringify(initialRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Email',exact:true}).waitFor();assert.equal(await table().locator('tbody tr').count(),1);
    const templateTile = page.getByText('InApp | Approval requested',{exact:true}).locator('..');
