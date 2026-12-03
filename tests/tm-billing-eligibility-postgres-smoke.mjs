@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -666,14 +667,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           decision: 'Approved',
           reason: 'Synthetic final decision',
         };
-      await pool.query(
-        "create function synthetic_tm_billing_audit_failure()returns trigger language plpgsql as $$begin if new.module='T&M Billing Eligibility' and new.action='Decide Review' then raise exception 'synthetic audit refusal' using errcode='TBE04';end if;return new;end$$;create trigger synthetic_tm_billing_audit_failure before insert on audit_logs for each row execute function synthetic_tm_billing_audit_failure()",
-      );
-      const auditFailure = await request(b + '/instances/' + created.id + '/decisions', {
+      const auditFailure = await withIncompleteCommercialReviewAudit(pool, () => request(b + '/instances/' + created.id + '/decisions', {
         method: 'POST',
         identity: ids.second,
         body: stage1Body,
-      });
+      }));
       assert.equal(auditFailure.status, 409);
       assert.equal(
         (
@@ -692,9 +690,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).rows[0].n,
         1,
       );
-      await pool.query(
-        'drop trigger synthetic_tm_billing_audit_failure on audit_logs;drop function synthetic_tm_billing_audit_failure()',
-      );
+      const reviewRefs = { instanceId: created.id, snapshotId: calc.id };
+      await assertCommercialReviewStates(pool, 'TmBillingEligibilityApproval', reviewRefs,
+        [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved']]);
       await pool.query(
         "create function synthetic_tm_decider_loss()returns trigger language plpgsql as $$begin if new.sequence=2 then update users set status='Inactive' where id=new.actor_id;end if;return new;end$$;create trigger synthetic_tm_decider_loss after insert on tm_billing_eligibility_transitions for each row execute function synthetic_tm_decider_loss()",
       );
@@ -741,6 +739,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         201,
       );
       assert.equal(final.approval.state.status, 'Approved');
+      await assertCommercialReviewStates(pool, 'TmBillingEligibilityApproval', reviewRefs,
+        [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved'], [ids.second, 'Approved', 'Approved']]);
       await assertApprovalCompletionProjection(pool,'TmBilling');
       const reg = ok(await request(b + '/register'));
       assert.equal(reg.items.length, 1);
@@ -822,6 +822,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).status,
         201,
       );
+      await assertCommercialReviewStates(pool, 'TmBillingEligibilityApproval', { instanceId: rejectReq.id, snapshotId: calc2.id },
+        [[ids.requester, 'Pending'], [ids.manager, 'Rejected', 'Rejected']]);
       assert.equal(
         (
           await pool.query('select count(*)::int n from billing_eligibility_events where snapshot_id=$1', [

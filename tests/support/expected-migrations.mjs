@@ -202,6 +202,7 @@ const expected = [
   '173_wos06_invoice_review_cancellation_audit',
   '174_wos06_commercial_review_cancellation_audits',
   '175_wos06_milestone_review_cancellation_audit',
+  '176_wos06_commercial_review_state_audits',
 ];
 
 export function expectedMigrationsFrom(first) {

@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -167,6 +168,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).status,
         409,
       );
+      const incompleteRequest = await withIncompleteCommercialReviewAudit(pool, () => request(
+        route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody },
+      ));
+      assert.equal(incompleteRequest.status, 409);
+      assert.equal((await pool.query('select count(*)::int n from milestone_billing_instances where request_id=$1',
+        [requestBody.requestId])).rows[0].n, 0);
       const requestRace = await Promise.all([
         request(route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }),
         request(route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }),
@@ -218,8 +225,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           },
         });
       assert.equal((await decision(ids.requester, 0)).status, 409);
-      const firstKey = randomUUID(),
-        first = ok(await decision(ids.manager, 0, 'Approved', firstKey), 201);
+      const firstKey = randomUUID();
+      assert.equal((await withIncompleteCommercialReviewAudit(pool,
+        () => decision(ids.manager, 0, 'Approved', firstKey))).status, 409);
+      const reviewRefs = { instanceId: created.id, milestoneId: created.milestoneId };
+      await assertCommercialReviewStates(pool, 'MilestoneBillingEligibilityApproval', reviewRefs, [[ids.requester, 'Pending']]);
+      const first = ok(await decision(ids.manager, 0, 'Approved', firstKey), 201);
       assert.equal(first.approval.state.status, 'Pending');
       assert.equal(first.eventId, null);
       assert.equal(ok(await decision(ids.manager, 0, 'Approved', firstKey)).replayed, true);
@@ -304,6 +315,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .getByText(new RegExp(final.eventId))
           .waitFor();
         assert.equal(final.approval.state.status, 'Approved');
+        await assertCommercialReviewStates(pool, 'MilestoneBillingEligibilityApproval', reviewRefs,
+          [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved'], [ids.second, 'Approved', 'Approved']]);
         await assertApprovalCompletionProjection(pool,'Milestone');
         assert(final.eventId && final.itemId);
         assert.equal(await readUnaccepted(), 0);
@@ -382,6 +395,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const managerKey = await readApprovalOwner(request, ids.manager);
         const declined = await another('SYN-MILESTONE-2');
         assert.equal(ok(await firstDecision(declined.id, 'Rejected'), 201).approval.state.status, 'Rejected');
+        await assertCommercialReviewStates(pool, 'MilestoneBillingEligibilityApproval',
+          { instanceId: declined.id, milestoneId: declined.milestoneId },
+          [[ids.requester, 'Pending'], [ids.manager, 'Rejected', 'Rejected']]);
         assert.equal(await readUnaccepted(), 1, 'a rejected review leaves its milestone awaiting acceptance');
         const cancellable = await another('SYN-CANCEL-STAGE');
         const inspectCancellation = async () => {
