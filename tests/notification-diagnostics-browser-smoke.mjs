@@ -161,6 +161,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(initialDiagnostics.status(),200);
    const initialRows = await initialDiagnostics.json();
    assert.deepEqual(initialRows.map(row=>row.id),['local']);
+   const markRead = page.getByRole('button',{name:'Mark read',exact:true});
+   const [readResponse] = await Promise.all([
+     page.waitForResponse(response => response.request().method() === 'PATCH' &&
+       new URL(response.url()).pathname === '/api/notifications/local/read'),
+     markRead.click(),
+   ]);
+   assert.equal(readResponse.status(),200);
+   const readAt = (await readResponse.json()).read_at;
+   assert.ok(readAt);
+   await markRead.waitFor({state:'hidden'});
+   const [readAudit] = (await pool.query(`select user_id,active_role,organization_id,legal_entity_id,old_value,new_value
+     from audit_logs where action='Mark Notification Read' and entity_id='local' and operation_id=$1`,
+   [readResponse.headers()['x-operation-id']])).rows;
+   assert.deepEqual(readAudit,{user_id:identities.manager.id,active_role:'Admin',
+     organization_id:f.organizationId,legal_entity_id:f.legalEntityId,old_value:{read_at:null},new_value:{read_at:readAt}});
    await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
    const externalPolicy = page.getByRole('form',{name:'Email protected delivery policy',exact:true});
    await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
