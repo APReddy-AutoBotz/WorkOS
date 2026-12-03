@@ -5,6 +5,7 @@ import {processPurchaseOrderRisks} from '../../server/modules/commercial-draftin
 import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
 import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 import {seedExpiredPurchaseOrder} from './purchase-order-expiry-fixture.mjs';
+import {verifyRiskNoticePolicyRevisions} from './risk-notice-policy-audit-test.mjs';
 
 export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId,orderNumber,commitmentLineId,scope,today,work,open,historicalOrder,origin}) {
   const assignment='/purchase-orders/'+orderId+'/risk-assignments', policy='/purchase-orders/'+orderId+'/risk-policy';
@@ -57,6 +58,9 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   const response=await saving,configured={status:response.status(),body:await response.json()};
   assert.equal(configured.status,201,JSON.stringify(configured.body));
   assert.deepEqual((await post(policy,command)).body,configured.body);
+  await verifyRiskNoticePolicyRevisions({pool,scope,actor:ids.requester,sourceId:orderId,
+    action:'Configure Purchase Order Risk Notices',entityType:'Purchase Order Risk Policy',prior:configured.body.latest,
+    publish:input=>post(policy,input),read:()=>request(policy,{identity:ids.requester})});
   const clear=await post(assignment,{expectedVersion:1,engagementIds:[],reason:'Review removed engagement assignment'});
   assert.equal(clear.status,201);
   const retry=async()=>{await pool.query('update po_risk_dispatch set next_attempt=now() where event_id=$1',[pending.id]);await processPurchaseOrderRisks(pool);};

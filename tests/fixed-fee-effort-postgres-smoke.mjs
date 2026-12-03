@@ -2,6 +2,7 @@ import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {verifyProjectCostJourney} from './support/project-cost-journey.mjs';
 import {verifyRiskDelivery} from './support/fixed-fee-risk-delivery-journey.mjs';
 import {verifyRiskNoticePolicy} from './support/fixed-fee-risk-policy-journey.mjs';
+import {assertRiskNoticePolicyAudit} from './support/risk-notice-policy-audit-test.mjs';
 import {budgetWarningStatus} from '../server/modules/commercial-drafting/fixed-fee-risk.mjs';
 import {verifyFeeStatement} from './support/fixed-fee-statement-journey.mjs';
 import {withLockedFeeDate,assertFeePeriodConflict} from './support/fixed-fee-period-authority.mjs';
@@ -169,10 +170,15 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
       const policyDesk=exposure.getByRole('region',{name:'Budget warning recipients'});
       await policyDesk.getByRole('button',{name:'Review budget warning recipients'}).click();
       await policyDesk.getByText('Notice policy version 1 · Effective '+today).waitFor();
+      const policyPath='/engagements/'+engagement.id+'/fixed-fee-risk-notice-policy';
+      const priorRiskPolicy=(await request(policyPath)).body.latest;
       await policyDesk.getByLabel('Reason for change').fill('Synthetic template revision');
       await policyDesk.getByLabel('Notification title').fill('Check budget usage');
       await policyDesk.getByRole('button',{name:'Save notice policy'}).click();
       await policyDesk.getByText('Notice policy version 2 · Effective '+today).waitFor();
+      await assertRiskNoticePolicyAudit({pool,scope:commercialFixture,actor:identities.manager,sourceId:engagement.id,
+        action:'Configure Fixed Fee Risk Notices',entityType:'Fixed Fee Risk Policy',prior:priorRiskPolicy,
+        policy:(await request(policyPath)).body.latest,changes:{managerChanged:false,financeChanged:false,templateChanged:true}});
       await exposure.getByLabel('Include work through').fill(today);
       await exposure.getByRole('button',{name:'Check allocation risk'}).click();
       await exposure.getByText('Engagement allocation GBP 50 · Retained labor cost 30.864 · Allocation less retained cost 19.136').waitFor();

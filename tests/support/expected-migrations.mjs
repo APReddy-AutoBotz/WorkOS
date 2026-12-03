@@ -206,6 +206,7 @@ const expected = [
   '177_wos06_commercial_policy_publication_audits',
   '178_wos06_commercial_source_lineage_audits',
   '179_wos06_commercial_billing_issuance_audits',
+  '180_wos07_commercial_risk_notice_policy_audits',
 ];
 
 export function expectedMigrationsFrom(first) {
