@@ -4,7 +4,7 @@ import {asyncHandler} from './api/async-handler.mjs';
 import {lockCommercialLifecycle} from './modules/commercial-drafting/project-mutation.mjs';
 import { Router } from 'express';
 import { z } from 'zod';
-import { disableLinkedWorkerIdentity, restoreLinkedWorkerIdentity, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
+import { auditLinkedWorkerAccess, disableLinkedWorkerIdentity, lockLinkedWorkerAccess, restoreLinkedWorkerIdentity, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
 import { canTransitionReportingPeriod, REPORTING_PERIOD_FREQUENCIES, REPORTING_PERIOD_STATES } from './reporting-periods.mjs';
 import { buildSetupReadiness } from './setup-readiness.mjs';
 import { calendarScopeValues, validateWorkingCalendar, validateWorkingCalendarHoliday } from './working-calendars.mjs';
@@ -727,17 +727,21 @@ export const registerOrganizationSetupRoutes = ({
       await client.query('update worker_profiles set lifecycle_status=$2,effective_from=$3,updated_at=now() where employee_id=$1',[worker.id,parsed.data.status,parsed.data.effectiveFrom]);
       await client.query('update employees set status=$2,exit_date=case when $2=\'Exited\' then $3 else exit_date end,updated_at=now() where id=$1',[worker.id,parsed.data.status==='Disabled'?'Exited':parsed.data.status,parsed.data.effectiveFrom]);
       if(['Disabled','Exited'].includes(parsed.data.status)) {
+        const previousAccess = await lockLinkedWorkerAccess(client, req, worker.id);
         await disableLinkedWorkerIdentity(client, {
           employeeId: worker.id,
           organizationId: req.organizationScope.organizationId,
           legalEntityId: req.organizationScope.legalEntityId,
         });
+        await auditLinkedWorkerAccess(client, req, worker.id, previousAccess, {reason: parsed.data.reason});
       } else if (['Disabled','Exited'].includes(worker.lifecycle_status) && ['Active','On Leave'].includes(parsed.data.status)) {
+        const previousAccess = await lockLinkedWorkerAccess(client, req, worker.id);
         await restoreLinkedWorkerIdentity(client, {
           employeeId: worker.id,
           organizationId: req.organizationScope.organizationId,
           legalEntityId: req.organizationScope.legalEntityId,
         });
+        await auditLinkedWorkerAccess(client, req, worker.id, previousAccess, {reason: parsed.data.reason});
       }
       await audit(client,req,{module:'Workforce',action:'Worker Lifecycle Transition',entityType:'Employee',entityId:worker.id,
         oldValue:{status:worker.lifecycle_status,effective_from:worker.lifecycle_effective_from},newValue:history,

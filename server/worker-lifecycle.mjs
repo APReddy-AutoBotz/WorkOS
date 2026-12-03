@@ -1,3 +1,39 @@
+import {recordAuditEvent} from './modules/audit/audit-record.mjs';
+
+export async function lockLinkedWorkerAccess(client, req, employeeId) {
+  const {organizationId, legalEntityId} = req.organizationScope;
+  const {rows} = await client.query(`
+    with accounts as materialized (
+      select id, status from users where employee_record_id=$1 order by id for update
+    ), memberships as materialized (
+      select user_id, active from user_organization_scopes
+      where organization_id=$2 and legal_entity_id=$3 and user_id in (select id from accounts)
+      order by user_id for update
+    )
+    select accounts.id, accounts.status, memberships.active as scope_active
+    from accounts left join memberships on memberships.user_id=accounts.id order by accounts.id
+  `, [employeeId, organizationId, legalEntityId]);
+  return new Map(rows.map(({id, ...access}) => [id, {employee_id: employeeId, ...access}]));
+}
+
+export async function auditLinkedWorkerAccess(client, req, employeeId, before, evidence) {
+  const after = await lockLinkedWorkerAccess(client, req, employeeId);
+  for (const [id, access] of after) {
+    const prior = before.get(id);
+    if (prior && prior.status === access.status && prior.scope_active === access.scope_active) continue;
+    await recordAuditEvent(client, req, {
+      module: 'Identity',
+      action: 'Synchronize Worker Account Access',
+      entityType: 'User',
+      entityId: id,
+      oldValue: prior ?? null,
+      newValue: access,
+      details: 'Synchronized account status and legal-entity membership with worker lifecycle',
+      ...evidence,
+    });
+  }
+}
+
 export const workerHistoryClosureAudit = (employeeId, closed, reason) => ({
   module:'Workforce',
   action:'Close Superseded Worker History',
