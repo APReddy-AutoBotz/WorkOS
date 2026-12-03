@@ -1309,6 +1309,12 @@ In Commercial Lifecycle, **Visible unregistered T&M valuations** reports the cou
 
 After the matching eligibility event and register item commit, follow the item under **Registered charges and credits awaiting billing confirmation**. An intermediate or rolled-back decision leaves the valuation visible. Use billing eligibility review to approve registration. Application rollback restores the previous closure view and requires no migration.
 
+### Milestone billing settlement
+
+In Commercial Lifecycle, open **Milestone billing settlement** to reconcile accepted milestones in the selected contract or engagement. Project inspection shows the parent engagement. The table shows the accepted charge, signed registered credits and net amount confirmed downstream. It lists missing register items, unconfirmed items, open correction requests and approved corrections awaiting registration. A milestone reconciles after every current retained line has a matching invoice confirmation and every open correction has been resolved.
+
+Current milestone, invoice and correction-preview access is required. When the reader lacks access to a linked invoice, its milestone shows unavailable billing evidence. Use the underlying invoice workspace to inspect detailed receipts. The table reports billing confirmation and supports closure inspection. Terminal closure remains subject to complete registration and commercial balance evidence. Application rollback restores the previous view without a database migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

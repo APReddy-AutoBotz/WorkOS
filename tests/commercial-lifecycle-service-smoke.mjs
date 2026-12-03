@@ -39,7 +39,7 @@ const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
   {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
-    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null}},
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,milestoneSettlement:null}},
     run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
@@ -225,6 +225,18 @@ assert.deepEqual(normalizeTmTotals([]),[]);
 for(const bad of [[valuedTm[0],valuedTm[0]],[{...valuedTm[0],count:0}],[{...valuedTm[0],amount:'-1'}],
   [{...valuedTm[0],amount:'1.12345'}],[{...valuedTm[0],amount:0}]])
   assert.throws(()=>normalizeTmTotals(bad),invalid);
+const normalizeSettlement=milestoneSettlement=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,milestoneSettlement}}).evidence.milestoneSettlement;
+const settledMilestone={milestoneId:'synthetic-milestone',engagementId:'synthetic-engagement',engagementCode:'ENG-SYN',code:'MS-SYN',
+  reconciled:true,evidence:{currency:'USD',charge:'125.1501',registeredCredits:'-125.1501',confirmedNet:'0',
+    missingRegistration:0,pendingConfirmation:0,pendingCorrections:0,correctionsAwaitingRegistration:0}};
+const redactedMilestone={...settledMilestone,milestoneId:'synthetic-other-milestone',reconciled:false,evidence:null};
+const settlement={acceptedCount:2,reconciledCount:1,unverifiedCount:1,truncated:false,milestones:[redactedMilestone,settledMilestone]};
+assert.equal(normalizeSettlement(undefined),null);
+assert.deepEqual(normalizeSettlement(settlement),settlement);
+for(const bad of [{acceptedCount:1},{reconciledCount:2},{truncated:true},{milestones:[settledMilestone,settledMilestone]},
+  {milestones:[redactedMilestone,{...settledMilestone,evidence:{...settledMilestone.evidence,pendingConfirmation:1}}]},
+  {milestones:[redactedMilestone,{...settledMilestone,evidence:{...settledMilestone.evidence,confirmedNet:0}}]}])
+  assert.throws(()=>normalizeSettlement({...settlement,...bad}),invalid);
 for(const malformed of [[],{RETAINER_PERIOD:'0'},{MANAGED_SERVICE_PERIOD:-1}])
   assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedContractItems:malformed}}),invalid);
 for (const delta of [{asOf: '2026-02-30'}, {closure: {...closure, available: true}}, {limits: {...workspace.limits, pageSize: 201}}, {contracts: [contract,contract]}, {projects: Array(201).fill(project)}, {engagements: [{...engagement, lifecycle: {...event, effectiveOn: '2027-01-01'}}]}, {projects: [{...project, lifecycle: null}]}, {choices: {...workspace.choices, owners: [{id: '', name: 'Synthetic'}]}}])

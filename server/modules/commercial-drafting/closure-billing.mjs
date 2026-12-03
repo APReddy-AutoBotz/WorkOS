@@ -8,6 +8,22 @@ const sources = [
   ...contractChargeSources,
 ];
 
+export const retainedBillingConfirmationExists = `exists (
+  select 1 from invoice_draft_occupancies occ
+  join invoice_draft_lines line on line.id=occ.line_id and line.batch_id=occ.batch_id
+    and line.item_id=item.id and line.item_version=item.version and line.event_id=ev.id
+    and line.organization_id=ev.organization_id and line.legal_entity_id=ev.legal_entity_id
+    and line.currency=ev.currency and line.amount=ev.amount
+  join invoice_csv_artifacts art on art.batch_id=occ.batch_id
+    and art.organization_id=ev.organization_id and art.legal_entity_id=ev.legal_entity_id
+    and art.currency=ev.currency
+  join invoice_batch_confirmations conf on conf.batch_id=occ.batch_id and conf.artifact_id=art.id
+    and conf.organization_id=art.organization_id and conf.legal_entity_id=art.legal_entity_id
+    and conf.artifact_version=art.version and conf.artifact_sha256=art.sha256
+    and conf.currency=art.currency and conf.total=art.total
+  where occ.item_id=item.id and occ.item_version=item.version
+)`;
+
 export async function readClosureBillingCounts(client, req, engagementIds, projectId, buildEmployeeScopeWhere) {
   const {organizationId, legalEntityId} = req.organizationScope;
   const args = [organizationId, legalEntityId, engagementIds, req.user.sub, req.user.activeRole, JSON.stringify(sources), projectId];
@@ -43,17 +59,7 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
             and ($7::text is null or v.source_evidence->>'projectId'=$7)
             and (${workerVisible}) and ${visibleTmInvoiceBatches(batchVisible)}
         ))
-        and not exists (
-          select 1 from invoice_draft_occupancies occ
-          join invoice_draft_lines line on line.id=occ.line_id and line.batch_id=occ.batch_id
-            and line.item_id=item.id and line.item_version=item.version and line.event_id=ev.id
-          join invoice_csv_artifacts art on art.batch_id=occ.batch_id
-            and art.organization_id=ev.organization_id and art.legal_entity_id=ev.legal_entity_id
-          join invoice_batch_confirmations conf on conf.batch_id=occ.batch_id and conf.artifact_id=art.id
-            and conf.organization_id=art.organization_id and conf.legal_entity_id=art.legal_entity_id
-            and conf.artifact_sha256=art.sha256 and conf.currency=art.currency and conf.total=art.total
-          where occ.item_id=item.id and occ.item_version=item.version
-        )
+        and not ${retainedBillingConfirmationExists}
       group by ev.currency
       ) balance
     ) end as outstanding

@@ -7,6 +7,7 @@ import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
 import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credits.mjs';
 import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
+import {readMilestoneSettlement} from './closure-milestone-settlement.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {getContract,validateEngagementReferences} from './service.mjs';
@@ -240,6 +241,8 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
   const projectId=type==='Project'?id:null;
   const billing=await readClosureBillingCounts(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
+  const milestoneSettlement=result.unacceptedMilestones===null||billing.unconfirmedMilestoneItems===null
+    ? null : await readMilestoneSettlement(client,req,engagementIds);
   const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
   const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
   const retainerPeriods=type==='Contract'
@@ -254,9 +257,13 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,type==='Contract'?id:root.contract_id,engagementIds),
   } : {};
   const {purchase_orders, ...dependencies}=result;
+  const unavailableEvidence=['complete approved-unbilled balance including work awaiting registration',
+    purchase_orders?'other commercial balances':'commercial balances and PO consumption'];
+  if (result.unacceptedMilestones===null) unavailableEvidence.push('milestone acceptance and settlement');
+  else if (!milestoneSettlement||milestoneSettlement.unverifiedCount>0) unavailableEvidence.push('complete milestone settlement');
   return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedules,...serviceUnits,ownerActive,
-    unregisteredApprovedCredits,...financeReviews,
+    unregisteredApprovedCredits,...financeReviews,milestoneSettlement,
     ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
-    unavailableEvidence:['complete approved-unbilled balance including work awaiting registration',purchase_orders?'other commercial balances':'commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
+    unavailableEvidence,
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };

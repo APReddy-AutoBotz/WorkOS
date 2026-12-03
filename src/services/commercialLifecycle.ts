@@ -57,6 +57,12 @@ export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: strin
 export type RegistrationTotals = {currency:string; count:number; amount:string}[];
 type BillingBalance = {currency:string; count:number; gross:string; credits:string; net:string};
 export type UnconfirmedBillingBalances = Partial<Record<keyof typeof closureBillingLabels, BillingBalance[] | null>>;
+export type MilestoneSettlement = {
+  acceptedCount:number; reconciledCount:number; unverifiedCount:number; truncated:boolean;
+  milestones:{milestoneId:string; engagementId:string; engagementCode:string; code:string; reconciled:boolean;
+    evidence:{currency:string; charge:string; registeredCredits:string; confirmedNet:string|null; missingRegistration:number;
+      pendingConfirmation:number; pendingCorrections:number; correctionsAwaitingRegistration:number} | null}[];
+};
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
@@ -69,6 +75,7 @@ export type LifecycleReadiness = {
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     unconfirmedBillingBalances: UnconfirmedBillingBalances | null;
+    milestoneSettlement: MilestoneSettlement | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number;
       valuedTotals:RegistrationTotals|null}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
@@ -164,6 +171,38 @@ function registrationTotals(value: unknown, sign: 'positive' | 'negative' | 'non
 const unique = <T extends {id: string}>(items: T[]) => {
   if (new Set(items.map(item => item.id)).size !== items.length) throw invalid(); return items;
 };
+function normalizeMilestoneSettlement(value: unknown): MilestoneSettlement | null {
+  if (value == null) return null;
+  const data = object(value);
+  const count = (value: unknown) => integer(value, 0, Number.MAX_SAFE_INTEGER);
+  const acceptedCount = count(data.acceptedCount), reconciledCount = count(data.reconciledCount), unverifiedCount = count(data.unverifiedCount);
+  const truncated = flag(data.truncated);
+  const milestones = rows(data.milestones, item => {
+    const row = object(item), payload = row.evidence === null ? null : object(row.evidence);
+    const reconciled = flag(row.reconciled);
+    const evidence = payload && {
+      currency:currency(payload.currency), charge:exactAmount(payload.charge), registeredCredits:exactAmount(payload.registeredCredits),
+      confirmedNet:payload.confirmedNet===null?null:exactAmount(payload.confirmedNet),
+      missingRegistration:count(payload.missingRegistration), pendingConfirmation:count(payload.pendingConfirmation),
+      pendingCorrections:count(payload.pendingCorrections), correctionsAwaitingRegistration:count(payload.correctionsAwaitingRegistration),
+    };
+    if (evidence && (evidence.charge.startsWith('-') || !/[1-9]/.test(evidence.charge)
+      || (!evidence.registeredCredits.startsWith('-') && /[1-9]/.test(evidence.registeredCredits)))) throw invalid();
+    const fullyConfirmed = Boolean(evidence && evidence.confirmedNet !== null
+      && !evidence.missingRegistration && !evidence.pendingConfirmation && !evidence.pendingCorrections
+      && !evidence.correctionsAwaitingRegistration);
+    if (reconciled !== fullyConfirmed) throw invalid();
+    return {milestoneId:text(row.milestoneId),engagementId:text(row.engagementId),engagementCode:text(row.engagementCode),
+      code:text(row.code),reconciled,evidence};
+  });
+  const visibleReconciled = milestones.filter(row=>row.reconciled).length;
+  const visibleUnverified = milestones.filter(row=>row.evidence===null).length;
+  if (new Set(milestones.map(row=>row.milestoneId)).size!==milestones.length || reconciledCount+unverifiedCount>acceptedCount
+    || milestones.length!==Math.min(acceptedCount,200) || truncated!==(acceptedCount>milestones.length)
+    || visibleReconciled>reconciledCount || visibleUnverified>unverifiedCount
+    || (!truncated && (visibleReconciled!==reconciledCount || visibleUnverified!==unverifiedCount))) throw invalid();
+  return {acceptedCount,reconciledCount,unverifiedCount,truncated,milestones};
+}
 export const normalizeLifecycleEvent = (value: unknown): LifecycleEvent => {
   const item = object(value); const sequence = integer(item.sequence, 1, 200);
   const state = member(item.state, ['Active', 'On Hold'] as const);
@@ -257,6 +296,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
       unconfirmedContractItems,
       unconfirmedBillingBalances:unconfirmedBillingBalances(evidence.unconfirmedBillingBalances),
+      milestoneSettlement:normalizeMilestoneSettlement(evidence.milestoneSettlement),
       tmBilling:tmBilling && {
         visibleUnconfirmedItems:tmBilling.visibleUnconfirmedItems===null ? null : count(tmBilling.visibleUnconfirmedItems),
         beforeRegistration:beforeRegistration && {withoutValuation:count(beforeRegistration.withoutValuation),
