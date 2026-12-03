@@ -23,6 +23,7 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { readApprovedCreditsAwaitingRegistration } from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import { readMilestoneSettlement } from '../server/modules/commercial-drafting/closure-milestone-settlement.mjs';
 import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
+import { readBillingEligibilityReviews } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
 import { chromium } from 'playwright';
 
 const ok = (r, status = 200) => {
@@ -121,8 +122,14 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         201,
       );
       const closurePath = `/lifecycle/Engagement/${roots.engagement.id}/readiness`;
+      const reviewCounts = (pending,needsRevalidation=0)=>({pending,needsRevalidation});
       const settlementActor={organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},
         user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+      // This part runs before upgrade, when the full readiness endpoint needs
+      // workforce schema that the historical fixture intentionally lacks.
+      const milestoneReviews=async (actor=settlementActor)=>(await readBillingEligibilityReviews(
+        pool,actor,[roots.engagement.id],null,()=>'true',
+      )).milestone;
       const readSettlement=(client=pool)=>readMilestoneSettlement(client,settlementActor,[roots.engagement.id]);
       const readLedger=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingLedger.MILESTONE_ACCEPTANCE;
       const ledgerCharge=(state,confirmationExceptions=0)=>({currency:'USD',state,count:1,gross:'125.15',credits:'0',net:'125.15',confirmationExceptions});
@@ -232,6 +239,10 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         201,
       ).approval;
       assert.equal(created.state.status, 'Pending');
+      assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      assert.equal(await milestoneReviews({...settlementActor,organizationScope:{
+        ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
+      }}),null);
       assert.equal(
         ok(await request(route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }))
           .replayed,
@@ -271,6 +282,16 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         first = ok(await decision(ids.manager, 0, 'Approved', firstKey), 201);
       assert.equal(first.approval.state.status, 'Pending');
       assert.equal(first.eventId, null);
+      assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      if (verifyPurchaseOrder) {
+        await pool.query("update users set status='Inactive' where id=$1",[ids.second.id]);
+        try {
+          assert.deepEqual(await milestoneReviews(),reviewCounts(0,1));
+        } finally {
+          await pool.query("update users set status='Active' where id=$1",[ids.second.id]);
+        }
+        assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      }
       assert.deepEqual(await readSettlement(),{acceptedCount:0,reconciledCount:0,unverifiedCount:0,truncated:false,milestones:[]});
       assert.equal(ok(await decision(ids.manager, 0, 'Approved', firstKey)).replayed, true);
       assert.equal(
@@ -284,6 +305,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       const finalKey = randomUUID(),
         final = ok(await decision(ids.second, 1, 'Approved', finalKey), 201);
       assert.equal(final.approval.state.status, 'Approved');
+      assert.deepEqual(await milestoneReviews(),reviewCounts(0));
       assert(final.eventId && final.itemId);
       assert.equal(ok(await decision(ids.second, 1, 'Approved', finalKey)).itemId, final.itemId);
       const register = ok(await request(route + '/register'));
@@ -1173,6 +1195,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const settlementDesk=await context.newPage();
         await settlementDesk.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
         await settlementDesk.getByRole('button',{name:'Inspect closure dependencies for '+roots.engagement.code,exact:true}).click();
+        const reviewSummary=settlementDesk.getByRole('region',{name:'Billing eligibility reviews'});
+        await reviewSummary.getByText('Milestone acceptance reviews',{exact:true}).waitFor();
+        assert.equal(await reviewSummary.locator('dd').first().textContent(),'0 pending · 0 need revalidation');
         const settlementRow=settlementDesk.getByRole('table',{name:'Milestone billing settlement'})
           .getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'SYN-MILESTONE-1',exact:true})});
         await settlementRow.getByRole('cell',{name:'Reconciled',exact:true}).waitFor();
@@ -1348,6 +1373,18 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           }),
           201,
         ).approval;
+        for (const [type,id] of [['Contract',secondRoots.contract.id],['Engagement',engagementId],['Project',secondRoots.project.id]]) {
+          const readiness=ok(await request(`/lifecycle/${type}/${id}/readiness`));
+          assert.deepEqual(readiness.evidence.billingEligibilityReviews.milestone,reviewCounts(1));
+        }
+        assert.deepEqual(ok(await request(closurePath)).evidence.billingEligibilityReviews.milestone,reviewCounts(0));
+        const reviewDesk=await context.newPage();
+        await reviewDesk.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
+        await reviewDesk.getByRole('button',{name:'Inspect closure dependencies for '+secondRoots.project.code,exact:true}).click();
+        const pendingSummary=reviewDesk.getByRole('region',{name:'Billing eligibility reviews'});
+        await pendingSummary.getByText('Milestone acceptance reviews in the engagement',{exact:true}).waitFor();
+        assert.equal(await pendingSummary.locator('dd').first().textContent(),'1 pending · 0 need revalidation');
+        await reviewDesk.close();
         for (const [expectedSequence, identity] of [ids.manager, ids.second].entries()) {
           ok(
             await request(route + '/instances/' + secondReview.id + '/decisions', {
