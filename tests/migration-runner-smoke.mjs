@@ -4766,6 +4766,13 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       });
     assert.equal(actionSendResponse.status, 200,
       'a scoped Teams action notification must keep its existing send behavior');
+    const actionSend = await actionSendResponse.json();
+    const sendOperation = actionSendResponse.headers.get('x-operation-id');
+    assert.ok(sendOperation);
+    const {rows:[recipientNotification]} = await pool.query(
+      'select recipient_employee_id,body from notification_events where id=$1', [actionSend.notification_id]);
+    assert.equal(recipientNotification.recipient_employee_id, employeeA.id);
+    assert.ok(recipientNotification.body.includes(actionA.action_url), 'the recipient must still receive the action link');
 
     const scopeLegacyToken = randomBytes(32).toString('hex');
     await pool.query(`insert into teams_action_tokens (token,entity_type,entity_id,action,expires_at)
@@ -4832,13 +4839,16 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(identityAuditA.new_value.provider_subject, undefined, 'audit DTOs must redact identity provider subjects');
     assert.equal(identityAuditA.new_value.provider_upn, undefined, 'audit DTOs must redact identity provider UPNs');
     assert.equal(identityAuditA.new_value.status, 'Linked');
-    const actionNotificationAudit = auditRowsA.find(row => row.entity_id === 'scope-a-portal' && row.action === 'Send Notification');
+    const actionNotificationAudit = auditRowsA.find(row => row.operation_id === sendOperation
+      && row.entity_id === 'scope-a-portal' && row.action === 'Send Notification');
     assert.ok(actionNotificationAudit,
       'the real Teams send route must retain its notification audit event inside the selected scope');
-    assert.match(actionNotificationAudit.new_value.body, /Action link: \[redacted action URL\]/,
-      'scoped audit history must replace the bearer action URL embedded in notification text');
-    assert(!JSON.stringify(actionNotificationAudit).includes(actionA.action_url),
-      'scoped audit history must not reveal the bearer action URL embedded in notification text');
+    assert.equal(actionNotificationAudit.new_value.id, actionSend.notification_id);
+    assert.equal(actionNotificationAudit.new_value.actionReference, actionA.id);
+    assert.equal(actionNotificationAudit.new_value.recipient_employee_id, employeeA.id);
+    assert.equal(actionNotificationAudit.new_value.body, undefined);
+    assert(!JSON.stringify(actionNotificationAudit).includes(actionA.token),
+      'the audited delivery receipt must exclude the action credential');
 
     const auditReadAV1 = await getScoped('/api/v1/audit-logs', token, 'org-default', 'legal-default');
     assert.equal(auditReadAV1.status, 200, 'the versioned audit-history route must return a scoped authorized history');

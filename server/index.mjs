@@ -1050,6 +1050,7 @@ const sendNotification = async (client, req, {
   channels = null,
   provider = null,
   actionUrl = null,
+  teamsActionReference = null,
 }) => {
   const eventResult = await client.query(`
     insert into notification_events (recipient_employee_id, event_type, title, body, entity_type, entity_id, severity)
@@ -1149,13 +1150,19 @@ const sendNotification = async (client, req, {
     }
   }
 
+  const auditEvent = teamsActionReference ? {
+    id: event.id,
+    recipient_employee_id: event.recipient_employee_id,
+    event_type: event.event_type,
+    actionReference: teamsActionReference,
+  } : event;
   await audit(client, req, {
     module: 'Notifications',
     action: 'Send Notification',
     entityType: entityType || 'NotificationEvent',
     entityId: entityId || event.id,
-    newValue: { ...event, deliveryResults },
-    details: `Sent notification ${event.title} to ${deliveryResults.map(item => `${item.channel}:${item.status}`).join(', ')}`,
+    newValue: { ...auditEvent, deliveryResults },
+    details: `Sent notification ${teamsActionReference ? event.event_type : event.title} to ${deliveryResults.map(item => `${item.channel}:${item.status}`).join(', ')}`,
     source: channelSet.has('Teams') ? 'Teams' : channelSet.has('Email') ? 'Email' : 'System',
   });
   return {event, deliveryResults};
@@ -4055,14 +4062,14 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
         return res.status(422).json({error: 'Enter a rejection reason'});
       }
       beforeApproval = record;
+      decisionReason = teamsActionAuditReason(comments, actionToken.token);
       afterApproval = await decideApprovalRecord(client, req, {
         entityType: record.entity_type,
         entityId: record.entity_id,
         status: actionToken.action === 'approve' ? 'Approved' : 'Rejected',
-        comments: comments || null,
+        comments: decisionReason,
       });
       if (afterApproval?.id !== beforeApproval.id) throw new Error('Teams approval decision could not be confirmed.');
-      decisionReason = teamsActionAuditReason(comments, actionToken.token);
     }
     const result = await client.query('update teams_action_tokens set used_at = now() where id = $1 returning *', [actionToken.id]);
     await logIntegrationEvent(client, {
@@ -4164,12 +4171,14 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       severity: 'Info',
       channels: ['Teams'],
       actionUrl,
+      teamsActionReference: actionToken.id,
     });
     const attempt = deliveryResults.find(result => result.channel === 'Teams');
     let deliveryStatus = 'Unconfirmed';
     if (attempt?.status === 'Failed') deliveryStatus = 'Failed';
     if (attempt?.status === 'Delivered') deliveryStatus = attempt.provider === 'mock' ? 'Simulated' : 'Delivered';
     const accepted = deliveryStatus === 'Delivered' || deliveryStatus === 'Simulated';
+    const actionReference = actionToken.id;
     await logIntegrationEvent(client, {
       provider: 'teams',
       eventType: accepted ? 'TeamsActionNotificationSent' : 'TeamsActionNotificationIncomplete',
@@ -4177,7 +4186,8 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
       requestPayload: { recipientEmployeeId: recipient.id, action: actionToken.action },
-      responsePayload: { notificationId: event.id, deliveryStatus },
+      responsePayload: { notificationId: event.id, deliveryStatus, actionReference,
+        operationId: req.operationId, correlationId: req.correlationId },
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
@@ -4185,7 +4195,7 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
       action: 'Send Teams Action Notification',
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
-      newValue: { recipientEmployeeId: recipient.id, action: actionToken.action, notificationId:event.id, deliveryStatus },
+      newValue: { recipientEmployeeId: recipient.id, action: actionToken.action, notificationId:event.id, deliveryStatus, actionReference },
       details: `Teams action notification delivery status: ${deliveryStatus}`,
       source: 'Teams',
     });
