@@ -1,5 +1,6 @@
 import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
+import {readApprovedCreditsAwaitingRegistration} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import { canonicalHours } from '../shared/work-hours.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
@@ -1627,6 +1628,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const creditPath = reversalBase + '/eligibility';
           const creditView = () => request(creditPath,{identity:ids.requester});
           const inspectedCredit = ok(await creditView());
+          const pendingProjectCredits=async()=>ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`,
+            {identity:ids.requester})).evidence.unregisteredApprovedCredits;
+          assert.deepEqual(await pendingProjectCredits(),lastDecision==='Approved'
+            ? [{currency:inspectedCredit.source.currency,count:1,amount:inspectedCredit.source.amount}] : []);
+          if (lastDecision==='Approved') {
+            const actor={sub:ids.requester.id,activeRole:ids.requester.role};
+            assert.deepEqual(await readApprovedCreditsAwaitingRegistration(pool,{
+              organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},user:actor,
+            },[roots.engagement.id],'synthetic-unrelated-project'),[]);
+            assert.equal(await readApprovedCreditsAwaitingRegistration(pool,{
+              organizationScope:{organizationId:f.organizationId,legalEntityId:'synthetic-unassigned-entity'},user:actor,
+            },[roots.engagement.id],roots.project.id),null);
+          }
           const creditCommand = {
             expectedOwnerKey:requesterKey, reviewId:submittedReview.id,
             decisionId:inspectedCredit.source?.decisionId ?? submittedReview.id,
@@ -1653,6 +1667,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               when(new.action='Issue Full Line Reversal') execute function synthetic_refuse_credit_audit()`);
             assert.equal((await issueCredit()).status,503);
             assert.equal(ok(await creditView()).receipt,null);
+            assert.deepEqual(await pendingProjectCredits(),
+              [{currency:inspectedCredit.source.currency,count:1,amount:inspectedCredit.source.amount}]);
             assert.equal((await pool.query('select count(*)::int n from billing_eligibility_events where reversal_decision_id=$1',[creditCommand.decisionId])).rows[0].n,0);
             await pool.query('drop trigger synthetic_refuse_credit on audit_logs');
             await lineSelect.selectOption(evidence.lineId);
@@ -1664,6 +1680,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await exportUi.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
             const receipt = ok(await creditView()).receipt;
             assert.equal(receipt.amount,inspectedCredit.source.amount);
+            assert.deepEqual(await pendingProjectCredits(),[]);
             const register = '/api/v1/invoice-csv/issued-credits?engagementId=' + encodeURIComponent(roots.engagement.id);
             const list = ok(await request(register,{identity:ids.requester}));
             assert.deepEqual(list.credits.map(c=>[c.itemId,c.eventId,c.originalEventId,c.amount]),[[receipt.itemId,receipt.eventId,receipt.originalEventId,receipt.amount]]);

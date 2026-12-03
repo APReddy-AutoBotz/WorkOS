@@ -1008,6 +1008,15 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.equal((await finish(remainder)).status,201);
           await assertApprovalCompletionProjection(pool,'InvoiceReversal');
           const approved=[results[0].status===201?discount:writeOff,remainder];
+          const pendingCredits=async()=>{
+            const response=await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:finance});
+            assert.equal(response.status,200,JSON.stringify(response.body));
+            return response.body.evidence.unregisteredApprovedCredits;
+          };
+          assert.deepEqual(await pendingCredits(),[{currency:a.currency,count:2,amount:'-3500'}]);
+          await showRetainerClosure();
+          const creditReadiness=issuer.page.getByRole('region',{name:'Visible approved credits awaiting registration',exact:true});
+          await creditReadiness.getByText('2 credits · GBP -3500',{exact:true}).waitFor();
           const itemIds=[];
           for(const [index,id] of approved.entries()){
             const path=requestPaths.get(id)+'/eligibility';
@@ -1026,7 +1035,10 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.equal(retained.rows[0].source_type,'CHARGE_ADJUSTMENT');
             assert.equal(retained.rows[0].billing_evidence.originalLineId,lineId);
             assert.equal(retained.rows[0].billing_evidence.adjustmentKind,id===discount?'Discount':'Write-off');
+            assert.deepEqual(await pendingCredits(),index===0?[{currency:a.currency,count:1,amount:'-1500'}]:[]);
           }
+          await showRetainerClosure();
+          await creditReadiness.getByText('No visible approved credits awaiting registration.',{exact:true}).waitFor();
           const reservePath=csv+'/batches/'+batchId+'/correction-drafts';
           const reserveCredits = (body) => apiRequest(reservePath, {method:'POST', identity:finance, body});
           const checked = (response, expected = 201) => {

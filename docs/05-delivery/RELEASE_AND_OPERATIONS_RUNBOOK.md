@@ -1287,6 +1287,12 @@ Apply migration 181 before activating expanded assignment audit history. In the 
 
 An incomplete current audit rolls back the assignment revision. After an uncertain response, inspect the current assignment and retry the original command in the same scope with the original actor and active role. Keep migration 181 and existing receipts on application rollback. The earlier application can continue to record assignment revisions with its original audit format.
 
+### Approved credits awaiting registration
+
+In Commercial Lifecycle, inspect the closure dependencies for the contract, engagement or project. With invoice reversal preview access, **Visible approved credits awaiting registration** totals final full-line reversals and partial adjustments by currency. The original invoice must be visible in full. A project inspection includes its retained T&M project source and the other credit sources in its parent engagement. Amounts are signed credits. After registration, reconcile the resulting register item using the existing billing confirmation counts. Terminal closure still requires reconciliation of outstanding dependencies, balances and settlement.
+
+Earlier database revisions can report their supported full-line reversals. Application rollback restores the earlier closure view. This read-only change requires no migration and preserves the correction, register and billing receipts.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
