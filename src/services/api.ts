@@ -148,7 +148,7 @@ const normalizePermissionConfig = (raw: Record<string, unknown>): PermissionConf
 });
 
 // ── Computed utilization (used in both modes) ────────────────────────────────
-function enrichEmployees(employees: Employee[], allocations: Allocation[], projects: Project[], timesheets: TimesheetSummary[], settings: SystemSettings): Employee[] {
+function enrichEmployees(employees: Employee[], allocations: Allocation[], projects: Project[], timesheets: Parameters<typeof getLatestApprovedActualUtilization>[1], settings: SystemSettings): Employee[] {
   const today = todayIso();
   return employees.map(emp => ({
     ...emp,
@@ -278,6 +278,13 @@ const createLocalNotification = (notification: Omit<NotificationEvent, 'id' | 'c
 
 // ── Employee Service ─────────────────────────────────────────────────────────
 export const employeeService = {
+  getDirectory: async (): Promise<Employee[]> => {
+    if (await checkBackend()) {
+      const employees = await api.get<Record<string, unknown>[]>('/api/employees');
+      return employees.map(normalizeEmployee);
+    }
+    return DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []);
+  },
   getAll: async (): Promise<Employee[]> => {
     if (await checkBackend()) {
       const [rawEmps, rawAllocs, rawProjects, rawTS, rawSettings] = await Promise.all([
@@ -2846,6 +2853,37 @@ export const dashboardService = {
   getReport: async (): Promise<DashboardReport | null> => {
     if (!(await checkBackend())) return null;
     return normalizeDashboardReport(await api.get<Record<string, unknown>>('/api/reports/dashboard'));
+  },
+  getWorkspace: async () => {
+    const connected = await checkBackend();
+    const common = Promise.all([
+      employeeService.getDirectory(), projectService.getAll(), adminService.getCountryDirectors(), adminService.getSettings(),
+    ]);
+    if (!connected) {
+      const [employees, projects, directors, settings] = await common;
+      const timesheets = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
+      return {employees, projects, directors, settings, dashboardReport: null,
+        allocations: DataStorage.get<Allocation[]>(STORAGE_KEYS.ALLOCATIONS, []),
+        pendingTimesheets: timesheets.filter(sheet => sheet.status === 'Submitted').length};
+    }
+
+    const [[employees, projects, directors, settings], rawAllocations, overview, dashboardReport] = await Promise.all([
+      common,
+      api.get<Record<string, unknown>[]>('/api/allocations'),
+      api.get<{pending_timesheets: number; latest_approved: Array<{employee_id: string; week_ending: string; billable_hours: number}>}>('/api/v1/timesheets/overview'),
+      dashboardService.getReport().catch(() => null),
+    ]);
+    const projectsById = new Map(projects.map(project => [project.id, project]));
+    const allocations = rawAllocations.map(row => normalizeAllocation(row, projectsById));
+    const latestApproved = overview.latest_approved.map(row => ({
+      employeeId: row.employee_id,
+      weekEnding: row.week_ending,
+      billableHours: Number(row.billable_hours),
+      status: 'Approved' as const,
+    }));
+    return {employees: enrichEmployees(employees, allocations, projects, latestApproved, settings),
+      projects, allocations, directors, settings, dashboardReport,
+      pendingTimesheets: dashboardReport?.pendingTimesheets ?? overview.pending_timesheets};
   },
 };
 
