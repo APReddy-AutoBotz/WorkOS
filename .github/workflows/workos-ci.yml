@@ -117,14 +117,6 @@ jobs:
       - name: Verify delegated timesheet source authority
         run: npm run test:legacy-timesheet-delegation
 
-      - name: Verify calendar leave intake and decisions in PostgreSQL
-        run: |
-          npm run test:calendar-leave-postgres
-          npm run test:named-delegation
-          npm run test:named-delegation-postgres
-          npm run test:assignment-leave-deadlines
-          npm run test:leave-approval-postgres
-
       - name: Native percentage forecast PostgreSQL acceptance
         run: npm run test:native-forecast-postgres
 
@@ -257,6 +249,27 @@ jobs:
 
       - name: Verify resource demand PostgreSQL/API acceptance
         run: npm run test:resource-demand-postgres
+
+  leave-delegation:
+    name: Verify calendar leave and delegation in PostgreSQL
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - name: Verify calendar leave intake and decisions in PostgreSQL
+        run: |
+          npm run test:calendar-leave-postgres
+          npm run test:named-delegation
+          npm run test:named-delegation-postgres
+          npm run test:assignment-leave-deadlines
+          npm run test:leave-approval-postgres
 
   journeys:
     name: Verify browser and integration journeys
@@ -517,6 +530,41 @@ jobs:
       - name: Verify milestone acceptance, staged eligibility and register journey
         run: node tests/milestone-billing-postgres-smoke.mjs
 
+      - name: Verify commercial reviewer, finance and billing browser journeys
+        run: |
+          node tests/commercial-approval-journey-browser-smoke.mjs
+          node tests/commercial-reviewed-decisions-browser-smoke.mjs
+          node tests/commercial-owner-journey-browser-smoke.mjs
+          node tests/governed-tm-journey-browser-smoke.mjs
+          node tests/rate-adoption-journey-browser-smoke.mjs
+          node tests/tm-billing-eligibility-journey-browser-smoke.mjs
+
+      - name: Verify commercial drafting PostgreSQL migration and API acceptance
+        run: npm run test:commercial-drafting-postgres
+
+      - name: Verify real commercial drafting PostgreSQL browser journey
+        run: PATH="/usr/lib/postgresql/16/bin:$PATH" npm run test:commercial-drafting-journey -- --restore-credit
+
+      - name: Verify governed lifecycle PostgreSQL migration and API acceptance
+        run: npm run test:commercial-lifecycle-postgres
+
+      - name: Verify real governed lifecycle PostgreSQL browser journey
+        run: npm run test:commercial-lifecycle-journey
+
+  invoice-journeys:
+    name: Verify invoice approval and delivery journeys
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+      - *chromium
+
       - name: Verify invoice action notices, authorization, upgrade and recipient journey
         run: |
           node tests/invoice-action-postgres-smoke.mjs
@@ -557,27 +605,6 @@ jobs:
           node tests/invoice-draft-postgres-smoke.mjs
           node tests/invoice-draft-upgrade-postgres-smoke.mjs
           node tests/invoice-draft-journey-browser-smoke.mjs
-
-      - name: Verify commercial reviewer, finance and billing browser journeys
-        run: |
-          node tests/commercial-approval-journey-browser-smoke.mjs
-          node tests/commercial-reviewed-decisions-browser-smoke.mjs
-          node tests/commercial-owner-journey-browser-smoke.mjs
-          node tests/governed-tm-journey-browser-smoke.mjs
-          node tests/rate-adoption-journey-browser-smoke.mjs
-          node tests/tm-billing-eligibility-journey-browser-smoke.mjs
-
-      - name: Verify commercial drafting PostgreSQL migration and API acceptance
-        run: npm run test:commercial-drafting-postgres
-
-      - name: Verify real commercial drafting PostgreSQL browser journey
-        run: PATH="/usr/lib/postgresql/16/bin:$PATH" npm run test:commercial-drafting-journey -- --restore-credit
-
-      - name: Verify governed lifecycle PostgreSQL migration and API acceptance
-        run: npm run test:commercial-lifecycle-postgres
-
-      - name: Verify real governed lifecycle PostgreSQL browser journey
-        run: npm run test:commercial-lifecycle-journey
 
   application:
     name: Run application and deployment checks
@@ -681,7 +708,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, journeys, commercial-journeys, application, secret-scan]
+    needs: [scope, database, leave-delegation, journeys, commercial-journeys, invoice-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -690,8 +717,10 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           PROSE: ${{ needs.scope.outputs.prose }}
           DATABASE: ${{ needs.database.result }}
+          LEAVE_DELEGATION: ${{ needs.leave-delegation.result }}
           JOURNEYS: ${{ needs.journeys.result }}
           COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
+          INVOICE_JOURNEYS: ${{ needs.invoice-journeys.result }}
           APPLICATION: ${{ needs.application.result }}
           SECRETS: ${{ needs.secret-scan.result }}
           CONTAINER_ARTIFACT_ID: ${{ needs.application.outputs.container-artifact-id }}
@@ -702,9 +731,11 @@ jobs:
             exit 1
           fi
           if [[ "$PROSE" == true ]]; then
-            [[ "$DATABASE" == skipped && "$JOURNEYS" == skipped && "$COMMERCIAL_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
+            [[ "$DATABASE" == skipped && "$LEAVE_DELEGATION" == skipped && "$JOURNEYS" == skipped &&
+               "$COMMERCIAL_JOURNEYS" == skipped && "$INVOICE_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
           else
-            [[ "$DATABASE" == success && "$JOURNEYS" == success && "$COMMERCIAL_JOURNEYS" == success && "$APPLICATION" == success ]]
+            [[ "$DATABASE" == success && "$LEAVE_DELEGATION" == success && "$JOURNEYS" == success &&
+               "$COMMERCIAL_JOURNEYS" == success && "$INVOICE_JOURNEYS" == success && "$APPLICATION" == success ]]
             [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           fi
 
