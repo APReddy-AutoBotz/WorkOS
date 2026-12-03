@@ -1337,6 +1337,12 @@ In closure inspection, compare **Committed**, **Consumed** and **Remaining** for
 
 Open **Billing by retained contract version** in closure inspection to trace visible amounts and their settlement state to the revision on the original charge. A later version leaves earlier billing and signed corrections on their retained revision. **Version unavailable** keeps the amount visible and calls for a review of the original billing event and contract history. Use the existing billing-source and worker scopes to inspect the underlying records. Application rollback restores the previous view.
 
+### Commercial reviews in closure inspection
+
+**Visible commercial reviews** shows submitted reviews pending a decision and approved reviews awaiting publication, release or adoption. Use the contract workspace for term and order reviews, the applicable engagement or project budget workspace for amendments, and the T&M valuation workspace for policy reviews. Contract and engagement inspection include their governed project budgets. A project inspection uses its own budget, its linked engagement and its linked contract and orders.
+
+Review visibility follows the source workflow's proposer, owner, named reviewer, delegated stage and purchase-order release rules. Check the retained source terms and current policy before applying an approved change. Rejection and recorded application remove the review from the outstanding counts. Application rollback restores the prior closure view.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

@@ -39,7 +39,7 @@ const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
   {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
-    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingByContractVersion:null,billingEligibilityReviews:null,milestoneSettlement:null,parentRegistrationModel:null}},
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingByContractVersion:null,billingEligibilityReviews:null,commercialSourceReviews:null,milestoneSettlement:null,parentRegistrationModel:null}},
     run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
@@ -171,6 +171,15 @@ const outstanding={MILESTONE_ACCEPTANCE:[outstandingBalance], TM_SNAPSHOT:[], RE
 const normalizeOutstanding=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:value}}).evidence.unconfirmedBillingBalances;
 const normalizeLedger=billingLedger=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingLedger}}).evidence.billingLedger;
 const normalizeReviews=billingEligibilityReviews=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingEligibilityReviews}}).evidence.billingEligibilityReviews;
+const normalizeCommercialReviews=commercialSourceReviews=>normalizeReadiness({
+  ...readiness,evidence:{...readiness.evidence,commercialSourceReviews},
+}).evidence.commercialSourceReviews;
+const commercialReviews={ContractTerms:{pending:1,awaitingApplication:2},Project:{pending:3,awaitingApplication:0}};
+assert.deepEqual(normalizeCommercialReviews({...commercialReviews,Hidden:{pending:9}}),commercialReviews);
+assert.equal(normalizeCommercialReviews(undefined),null);
+for (const ContractTerms of [null,{pending:1},{pending:-1,awaitingApplication:0},{pending:0,awaitingApplication:'1'}]) {
+  assert.throws(()=>normalizeCommercialReviews({ContractTerms}),invalid);
+}
 const scopedReviews={milestone:null,tm:{pending:2,needsRevalidation:1}};
 assert.deepEqual(normalizeReviews(scopedReviews),scopedReviews);
 assert.equal(normalizeReviews(undefined),null);

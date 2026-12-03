@@ -281,6 +281,14 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
   } finally { await stopApi(child); }
 };
 
+export const closureReviewCounts=(request,type,id,kind)=>async identity=>{
+  const result=await request(`/lifecycle/${type}/${id}/readiness`,{identity});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  const counts=result.body.evidence.commercialSourceReviews;
+  assert(counts,'closure commercial review evidence is available');
+  return counts[kind]??{pending:0,awaitingApplication:0};
+};
+
 // Shared real-backend fixture for a separate hosted React/browser journey. The
 // caller owns its Vite/browser lifecycle; this wrapper owns PostgreSQL and API.
 export const withCommercialDraftingApi = async (test, {upgrade = false, through = undefined, timeZone = 'UTC', financeProviderFixture = false, afterApi = undefined} = {}) =>

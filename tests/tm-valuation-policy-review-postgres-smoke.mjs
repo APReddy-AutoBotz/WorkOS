@@ -9,7 +9,7 @@ import {assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './su
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {addUtcDays} from './support/commercial-amendments-test.mjs';
-import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
 
 const inbox='/api/v1/work-approvals/inbox';
@@ -30,6 +30,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',[second.id,f.organizationId,f.legalEntityId]);
   await withCommercialApi({databaseUrl,identities,onServerError:s=>process.stderr.write(s)},async({request})=>{
     const {engagement,first,initial}=await createTmReviewEngagement(request,today,'SYN-TM-POLICY');
+    const closure=closureReviewCounts(request,'Engagement',engagement.id,'TmValuationPolicy');
     const get=(path,identity=author)=>request(path,{identity});
     const post=(path,body,identity=author)=>request(path,{method:'POST',body,identity});
     const policies=base+'/policies';
@@ -120,6 +121,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     checked(await postReview(competingRoute+'/submit',{requestId:randomUUID()}),201);
     const route=path+'/'+saved.id;
     checked(await postReview(route+'/submit',{requestId:randomUUID()}),201);
+    assert.ok((await closure(author)).pending>0);
+    checked(await get(path,owner),403);
+    assert.deepEqual(await closure(owner),{pending:0,awaitingApplication:0});
     await verifyDelegatedCommercialReviewTiming(pool,{request,draftId:saved.id,reviewer,delegate,sourceKind:'TmValuationPolicy'});
     const decision={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic independent review'};
     const finalDecision={...decision,requestId:randomUUID(),expectedStage:1};
@@ -134,13 +138,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(nextStage.stage,1);
     checked(await postReview(route+'/publish',{}),409);
     await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[second.id,decideTmReview]);
+    assert.deepEqual(await closure(second),{pending:0,awaitingApplication:0});
     checked(await postReview(route+'/decide',finalDecision,second),403);
     await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[second.id,decideTmReview]);
     assert.equal(checked(await postReview(route+'/decide',finalDecision,second),201).status,'Approved');
+    assert.equal((await closure(author)).awaitingApplication,1);
     await assertApprovalCompletionProjection(pool,'TmValuationPolicy');
     assert.equal((await effective(next.effectiveFrom)).id,initial.id);
     checked(await postReview(route+'/publish',{},reviewer),403);
     const published=checked(await postReview(route+'/publish',{}),201);
+    assert.equal((await closure(author)).awaitingApplication,0);
     assert.deepEqual(checked(await postReview(route+'/publish',{}),201),published);
     assert.equal((await effective(today)).id,initial.id);
     const exact=await effective(next.effectiveFrom);

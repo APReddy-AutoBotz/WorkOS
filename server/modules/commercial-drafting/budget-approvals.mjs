@@ -9,13 +9,14 @@ import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,commercialRev
   validateCommercialReviewNotices} from './review-stage-notices.mjs';
 import {commercialReviewCanDecide,commercialReviewDelegations,commercialReviewStageDelegate} from './review-delegation.mjs';
 import {commercialPromptKey, enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
+import {budgetReviewDecisionPermissions,commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
 
 const manage = 'commercial.amendments.manage';
 const configure = 'commercial.budget_approvals.configure';
 const decide = 'commercial.budget_approvals.decide';
 const inbox = ['commercial.contracts.view','notifications.view'];
 const requester = [...inbox,manage,'commercial.lifecycle.manage'];
-const reviewer = [...inbox,decide,'approvals.view'];
+const reviewer = budgetReviewDecisionPermissions;
 const uuid = z.string().uuid();
 const role = z.string().trim().min(1).max(80);
 const reason = z.string().trim().min(3).max(1000);
@@ -209,11 +210,9 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const keys=source(r);
     const record=await getAmendmentWorkspace(c,r,r.params.type,r.params.id);
     const configured=await policy(c,r), actor=currentActor(r);
-    const {rows}=await c.query(`${selectDraft} and ((d.proposer_id=$5 and d.proposer_role=$6) or
-      (d.owner_id=$5 and p.owner_role=$6) or (p.stages @> $7::jsonb
-        and budget_approval_actor_valid($1,$2,$5,$6,$8)
-        and exists(select 1 from budget_approval_transitions t where t.draft_id=d.id and t.sequence=0))
-      or commercial_review_delegated_pending_access(d.id,$5,$6))
+    const participantScope=commercialReviewVisibleSql({organization:'$1',legalEntity:'$2',user:'$5',role:'$6',
+      stageIdentity:'$7::jsonb',reviewerPermissions:'$8'});
+    const {rows}=await c.query(`${selectDraft} and ${participantScope}
       and (not $9::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
       order by d.created_at desc,d.id limit 20`,[...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer,query.overdueOnly==='true']);
     const drafts=[];

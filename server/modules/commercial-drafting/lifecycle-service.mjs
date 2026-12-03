@@ -10,6 +10,7 @@ import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {readMilestoneSettlement} from './closure-milestone-settlement.mjs';
 import {readBillingEligibilityReviews} from './closure-eligibility-reviews.mjs';
 import {readClosurePurchaseOrders} from './closure-purchase-orders.mjs';
+import {readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {getContract,validateEngagementReferences} from './service.mjs';
@@ -233,6 +234,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     ? null : await readMilestoneSettlement(client,req,engagementIds);
   const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
   const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
+  const commercialSourceReviews=await readClosureCommercialReviews(client,req,{contractId,engagementIds,projectIds});
   const billingEligibilityReviews=await readBillingEligibilityReviews(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
   const purchaseOrders=await readClosurePurchaseOrders(client,req,contractId);
   const parentRegistrationModel=type!=='Contract' && contractId &&
@@ -254,6 +256,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   } : {};
   const unavailableEvidence=['complete approved-unbilled balance including work awaiting registration',
     purchaseOrders?'other commercial balances':'commercial balances and PO consumption'];
+  if (commercialSourceReviews===null) unavailableEvidence.push('commercial review dependencies');
   if (purchaseOrders?.balances.some(balance=>balance.confirmationExceptions.count>0))
     unavailableEvidence.push('complete purchase order consumption');
   if (Object.values(billing.billingByContractVersion).some(terms=>terms?.some(term=>term.contractVersionId===null)))
@@ -261,7 +264,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   if (result.unacceptedMilestones===null) unavailableEvidence.push('milestone acceptance and settlement');
   else if (!milestoneSettlement||milestoneSettlement.unverifiedCount>0) unavailableEvidence.push('complete milestone settlement');
   return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...result,...billing,...contractSchedules,...serviceUnits,ownerActive,
-    unregisteredApprovedCredits,...financeReviews,milestoneSettlement,billingEligibilityReviews,
+    unregisteredApprovedCredits,...financeReviews,milestoneSettlement,billingEligibilityReviews,commercialSourceReviews,
     ordersWithCommittedBalance:purchaseOrders?.committedOrders ?? null,purchaseOrderBalances:purchaseOrders?.balances ?? null},
     unavailableEvidence,
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};

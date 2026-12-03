@@ -5,6 +5,8 @@ import {fail} from './contracts.mjs';
 import {stagedCommercialReview} from './budget-approvals.mjs';
 import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
 import {commercialReviewCanDecide,commercialReviewStageDelegate} from './review-delegation.mjs';
+import {commercialReviewApplicationPermissions,commercialReviewDecisionPermissions,commercialReviewFinalizerSql,commercialReviewOwnerSql,
+  commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
 
 const manage='commercial.contracts.manage';
 const inbox=['commercial.contracts.view','notifications.view'];
@@ -24,7 +26,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   const {kind,path,configure,decidePermission,finalPermission,finalAction,finalSchema,
     label,errorPrefix,readSource,canPropose,proposalSchema,proposalCommand,evidence,join,linkedColumns,finalize}=source;
   const proposerPermissions=[...new Set([...inbox,manage,...(source.proposerPermissions??[])])];
-  const reviewerPermissions=[...new Set([...inbox,decidePermission,'approvals.view',...(source.reviewerPermissions??[])])];
+  const reviewerPermissions=commercialReviewDecisionPermissions(decidePermission,source.reviewerPermissions);
   const eventOptions={reviewPermissions:reviewerPermissions,eventIdentity:source.eventIdentity,authorize:identity,noticeSource:kind};
   const stale=()=>fail(409,errorPrefix+'_STALE','Reload the current commercial terms, policy and stage before continuing.');
   const denied=()=>fail(403,errorPrefix+'_DENIED','Current scoped '+label.toLowerCase()+' authority is required.');
@@ -112,17 +114,15 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   router.get(path,handle(reviewQuery,false,async(c,r,query)=>{
     const record=await readSource(c,r), configured=await policy(c,r), person=actor(r);
     const ownerWorker=source.ownerWorker?await source.ownerWorker(c,r):null;
-    const {rows}=await c.query(`${selectReview} and ((d.proposer_id=$4 and d.proposer_role=$5) or
-      (d.owner_id=$4 and p.owner_role=$5 and (not $11::boolean or d.owner_employee_id=$10::text)
-        and po_release_review_owner_valid($1,$2,$4,$5,d.owner_employee_id)) or
-      (p.stages @> $6::jsonb and budget_approval_actor_valid($1,$2,$4,$5,$7)
-        and exists(select from budget_approval_transitions where draft_id=d.id and sequence=0)) or
-        commercial_review_delegated_pending_access(d.id,$4,$5) or
-        ($9 and budget_approval_actor_valid($1,$2,$4,$5,$8) and exists(select from budget_approval_transitions
-        where draft_id=d.id and sequence=jsonb_array_length(p.stages) and outcome='Approved')))
+    const actorScope={organization:'$1',legalEntity:'$2',user:'$4',role:'$5'};
+    const participantScope=commercialReviewVisibleSql({...actorScope,stageIdentity:'$6::jsonb',reviewerPermissions:'$7',
+      owner:commercialReviewOwnerSql({...actorScope,sourceWorker:'not $11::boolean or d.owner_employee_id=$10::text'}),
+      finalizer:commercialReviewFinalizerSql({...actorScope,enabled:'$9',permissions:'$8'}),
+    });
+    const {rows}=await c.query(`${selectReview} and ${participantScope}
       and (not $12::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
       order by d.created_at desc,d.id limit 20`,[...keys(r),person.userId,person.role,JSON.stringify([person]),
-        reviewerPermissions,['commercial.contracts.view',...new Set([manage,finalPermission])],source.canFinalizeOtherProposals===true,
+        reviewerPermissions,commercialReviewApplicationPermissions(finalPermission),source.canFinalizeOtherProposals===true,
         ownerWorker,Boolean(source.ownerWorker),query.overdueOnly==='true']);
     const drafts=[];
     for (const row of rows) drafts.push(await view(c,r,row));

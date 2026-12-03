@@ -7,7 +7,7 @@ import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
 import {assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
-import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {amendmentTransition} from './support/commercial-amendments-test.mjs';
 import {poReviewPermissions,seedPurchaseOrderReview,setupReviewOrders} from './support/purchase-order-review-test.mjs';
 
@@ -34,6 +34,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
 
   await withCommercialApi({databaseUrl,identities,onServerError:s=>process.stderr.write(s)},async({request})=>{
     const {create,pin,contract}=await setupReviewOrders(request,'SYN-PO-REVIEW');
+    const closure=closureReviewCounts(request,'Contract',contract.id,'PurchaseOrder');
     const legacy=await create('OLD'), po=await create('GOV'), other=await create('OTHER');
     const external={contractVersionId:pin,approvalReference:'SYN-EXTERNAL-PO',reason:'Synthetic external review'};
     const post=(route,body,identity=author)=>request(route,{method:'POST',body,identity});
@@ -94,6 +95,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     };
     const decide=(id,expectedStage,outcome,identity)=>post(`${id}/decide`,{requestId:randomUUID(),expectedStage,outcome,reason:'Synthetic independent decision'},identity);
     await propose(route);
+    const finalizer=await seedCommercialReviewDelegate(pool,first.role,
+      ['commercial.contracts.view','commercial.contracts.manage','commercial.purchase_orders.release']);
+    assert.deepEqual(await closure(first),{pending:1,awaitingApplication:0});
+    assert.deepEqual(await closure(finalizer),{pending:0,awaitingApplication:0});
     const overdueDraft=await seedElapsedCommercialReviewStage(pool,draft.id,author,31);
     assert.equal(ok(await decide(`${path}/${overdueDraft}`,0,'Rejected',first),201).status,'Rejected');
     await processCommercialReviewStageNotices(pool);
@@ -151,10 +156,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await propose(replacementRoute);
     ok(await decide(replacementRoute,0,'Approved',first),201);
     assert.equal(ok(await decide(replacementRoute,1,'Approved',second),201).status,'Approved');
+    assert.deepEqual(await closure(finalizer),{pending:0,awaitingApplication:1});
     await assertApprovalCompletionProjection(pool,'PurchaseOrder');
     assert.equal(ok(await request(`${base}/release`),200).release,null);
     ok(await post(`/purchase-orders/${other.id}/release-reviews/${replacement.id}/release`,{reason:'Synthetic wrong order'},first),404);
     const released=ok(await post(`${replacementRoute}/release`,{reason:'Synthetic controlled release'},first),201);
+    assert.deepEqual(await closure(finalizer),{pending:0,awaitingApplication:0});
     assert.equal(released.release.approvalReference,replacement.id);
     assert.deepEqual(ok(await post(`${replacementRoute}/release`,{reason:'Synthetic controlled release'},first),201),released);
     assert.equal((await pool.query('select release_review_id from commercial_purchase_order_releases where purchase_order_id=$1',[po.id])).rows[0].release_review_id,replacement.id);

@@ -65,6 +65,11 @@ type BillingTermBalance = BillingLedgerRow & ({contractVersionId:string; contrac
 export type BillingByContractVersion = Partial<Record<keyof typeof closureBillingLabels, BillingTermBalance[] | null>>;
 type BillingEligibilityReviewCounts = {pending:number; needsRevalidation:number};
 export type BillingEligibilityReviews = {milestone:BillingEligibilityReviewCounts | null; tm:BillingEligibilityReviewCounts | null};
+export const commercialReviewLabels={
+  ContractTerms:'Contract terms',PurchaseOrder:'Purchase-order release',Engagement:'Engagement budget',
+  Project:'Project budget',TmValuationPolicy:'T&M valuation policy',
+} as const;
+export type CommercialSourceReviews = Partial<Record<keyof typeof commercialReviewLabels,{pending:number;awaitingApplication:number}>>;
 type PurchaseOrderBalance = {currency:string; committed:string; consumed:string; remaining:string;
   confirmationExceptions:{count:number; amount:string} | null};
 export type MilestoneSettlement = {
@@ -88,6 +93,7 @@ export type LifecycleReadiness = {
     billingLedger: BillingLedger | null;
     billingByContractVersion: BillingByContractVersion | null;
     billingEligibilityReviews: BillingEligibilityReviews | null;
+    commercialSourceReviews: CommercialSourceReviews | null;
     milestoneSettlement: MilestoneSettlement | null;
     parentRegistrationModel: 'fixed_fee' | 'retainer' | 'managed_service' | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number;
@@ -324,6 +330,18 @@ export const normalizeCommercialLifecycleHistory = (value: unknown): LifecycleHi
     || (index > 0 && (event.contractVersionId !== events[0].contractVersionId || event.effectiveOn > events[index - 1].effectiveOn)))) throw invalid();
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), events, limit: 200};
 };
+function normalizeCommercialSourceReviews(value: unknown): CommercialSourceReviews | null {
+  if (value==null) return null;
+  const review=object(value);
+  return Object.fromEntries(Object.keys(commercialReviewLabels).filter(kind=>Object.hasOwn(review,kind)).map(kind=>{
+    const counts=object(review[kind]);
+    return [kind,{
+      pending:integer(counts.pending,0,Number.MAX_SAFE_INTEGER),
+      awaitingApplication:integer(counts.awaitingApplication,0,Number.MAX_SAFE_INTEGER),
+    }];
+  }));
+}
+
 function normalizeBillingEligibilityReviews(value: unknown): BillingEligibilityReviews | null {
   if (value == null) return null;
   const sources = object(value);
@@ -374,6 +392,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       billingLedger:normalizeBillingLedger(evidence.billingLedger,billingLedgerRow),
       billingByContractVersion:normalizeBillingLedger(evidence.billingByContractVersion,billingTermBalance,row=>row.contractVersionId),
       billingEligibilityReviews:normalizeBillingEligibilityReviews(evidence.billingEligibilityReviews),
+      commercialSourceReviews:normalizeCommercialSourceReviews(evidence.commercialSourceReviews),
       milestoneSettlement:normalizeMilestoneSettlement(evidence.milestoneSettlement),
       parentRegistrationModel:evidence.parentRegistrationModel == null ? null
         : member(evidence.parentRegistrationModel,['fixed_fee','retainer','managed_service'] as const),

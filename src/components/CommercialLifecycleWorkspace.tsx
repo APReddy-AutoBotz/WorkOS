@@ -8,7 +8,7 @@ import {
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
   type MilestoneSettlement,
-  type BillingLedger, type BillingEligibilityReviews, type BillingByContractVersion,
+  commercialReviewLabels, type BillingLedger, type BillingEligibilityReviews, type BillingByContractVersion, type CommercialSourceReviews,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -23,6 +23,24 @@ function BillingEligibilityReviewSummary({reviews, project}: {reviews:BillingEli
       <dt className="font-semibold">{label}</dt>
       <dd>{counts ? `${counts.pending} pending · ${counts.needsRevalidation} need revalidation` : 'Source access required'}</dd>
     </div>)}</dl>
+  </section>;
+}
+
+function CommercialSourceReviewSummary({reviews}: {reviews:CommercialSourceReviews}) {
+  const heading='Visible commercial reviews';
+  const entries=Object.entries(commercialReviewLabels).flatMap(([kind,label])=>{
+    const counts=reviews[kind as keyof CommercialSourceReviews];
+    return counts?[{kind,label,counts}]:[];
+  });
+  return <section aria-label={heading} className="space-y-2 overflow-x-auto">
+    <h4 className="font-semibold">{heading}</h4>
+    {entries.length===0 ? <p>No visible reviews are pending or awaiting application.</p>
+      : <table className="w-full text-left" aria-label={heading}>
+        <thead><tr><th scope="col">Review</th><th scope="col">Pending decision</th><th scope="col">Approved, awaiting application</th></tr></thead>
+        <tbody>{entries.map(({kind,label,counts})=><tr key={kind}>
+          <th scope="row">{label}</th><td>{counts.pending}</td><td>{counts.awaitingApplication}</td>
+        </tr>)}</tbody>
+      </table>}
   </section>;
 }
 
@@ -486,6 +504,8 @@ export const CommercialLifecycleWorkspace = () => {
           <OutstandingCommercialRegistration readiness={inspection.readiness} />
           {inspection.readiness.evidence.billingEligibilityReviews && <BillingEligibilityReviewSummary
             reviews={inspection.readiness.evidence.billingEligibilityReviews} project={inspection.type === 'Project'} />}
+          {inspection.readiness.evidence.commercialSourceReviews &&
+            <CommercialSourceReviewSummary reviews={inspection.readiness.evidence.commercialSourceReviews} />}
           <PendingRegistration heading={inspection.type === 'Project'
             ? 'Visible approved credits awaiting registration for the project and its engagement'
             : 'Visible approved credits awaiting registration'}
