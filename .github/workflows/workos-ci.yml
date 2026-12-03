@@ -220,6 +220,25 @@ jobs:
       - name: Verify patched dependency security behavior
         run: npm run test:dependency-security
 
+      - name: Verify structured workforce capabilities PostgreSQL/API acceptance
+        run: npm run test:workforce-capabilities-postgres
+
+      - name: Verify resource demand PostgreSQL/API acceptance
+        run: npm run test:resource-demand-postgres
+
+  commercial-policy:
+    name: Verify commercial policy and profiles in PostgreSQL
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
       - name: Verify governed amendments PostgreSQL migration and API acceptance
         run: npm run test:commercial-amendments-postgres
 
@@ -240,12 +259,6 @@ jobs:
 
       - name: Verify scoped client profiles PostgreSQL migration and API acceptance
         run: npm run test:client-profiles-postgres
-
-      - name: Verify structured workforce capabilities PostgreSQL/API acceptance
-        run: npm run test:workforce-capabilities-postgres
-
-      - name: Verify resource demand PostgreSQL/API acceptance
-        run: npm run test:resource-demand-postgres
 
   leave-delegation:
     name: Verify calendar leave and delegation in PostgreSQL
@@ -726,7 +739,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, leave-delegation, journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan]
+    needs: [scope, database, commercial-policy, leave-delegation, journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -735,6 +748,7 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           PROSE: ${{ needs.scope.outputs.prose }}
           DATABASE: ${{ needs.database.result }}
+          COMMERCIAL_POLICY: ${{ needs.commercial-policy.result }}
           LEAVE_DELEGATION: ${{ needs.leave-delegation.result }}
           JOURNEYS: ${{ needs.journeys.result }}
           COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
@@ -750,11 +764,11 @@ jobs:
             exit 1
           fi
           if [[ "$PROSE" == true ]]; then
-            [[ "$DATABASE" == skipped && "$LEAVE_DELEGATION" == skipped && "$JOURNEYS" == skipped &&
+            [[ "$DATABASE" == skipped && "$COMMERCIAL_POLICY" == skipped && "$LEAVE_DELEGATION" == skipped && "$JOURNEYS" == skipped &&
                "$COMMERCIAL_JOURNEYS" == skipped && "$COMMERCIAL_DRAFTING_JOURNEYS" == skipped &&
                "$INVOICE_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
           else
-            [[ "$DATABASE" == success && "$LEAVE_DELEGATION" == success && "$JOURNEYS" == success &&
+            [[ "$DATABASE" == success && "$COMMERCIAL_POLICY" == success && "$LEAVE_DELEGATION" == success && "$JOURNEYS" == success &&
                "$COMMERCIAL_JOURNEYS" == success && "$COMMERCIAL_DRAFTING_JOURNEYS" == success &&
                "$INVOICE_JOURNEYS" == success && "$APPLICATION" == success ]]
             [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
