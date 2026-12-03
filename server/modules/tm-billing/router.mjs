@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -159,7 +160,7 @@ export const createTmBillingRouter = (o) => {
     }
     return { row: v, evidence };
   };
-  const context = async (c, r, instanceId, eventId = null, itemId = null) =>
+  const context = async (c, r, instanceId, eventId = null, itemId = null, reviewAuditVersion) =>
     c.query("select set_config('workos.tm_billing_context',$1,true)", [
       JSON.stringify({
         organizationId: scope(r)[0],
@@ -170,6 +171,7 @@ export const createTmBillingRouter = (o) => {
         instanceId,
         eventId,
         itemId,
+        reviewAuditVersion,
       }),
     ]);
   const instance = async (c, r, instanceId, lock = false) => {
@@ -734,7 +736,8 @@ export const createTmBillingRouter = (o) => {
       if (state.status !== 'Pending' || state.sequence !== (d.expectedSequence ?? 0))
         throw fail(409, 'TM_BILLING_STAGE_CHANGED', 'Inspect the current billing review stage before cancelling.');
       const cid = randomUUID();
-      await context(c, r, i.id);
+      const evidence = await commercialCancellationAudit(c, i.id, cid);
+      await context(c, r, i.id, null, null, evidence.version);
       await c.query(
         'insert into tm_billing_eligibility_invalidations(id,instance_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)',
         [cid, i.id, r.user.sub, r.user.activeRole, d.requestId, digest, d.reason, r.operationId],
@@ -748,7 +751,7 @@ export const createTmBillingRouter = (o) => {
         action: 'Cancel Review',
         entityType: 'TmBillingEligibilityApproval',
         entityId: cid,
-        newValue: { cancellationId: cid, instanceId: i.id },
+        ...evidence.values,
         reason: 'Protected review cancelled.',
         details: 'No billing item was created.',
       });

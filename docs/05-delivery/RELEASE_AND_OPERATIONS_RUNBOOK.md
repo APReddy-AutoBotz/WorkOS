@@ -1233,6 +1233,12 @@ On migration 173, inspect the **Cancel Review** event in the authorized legal en
 
 Withdrawal returns the batch to Draft and keeps its occupied items. Cancelling a batch under review releases its occupancy and retains its prior line history. The review invalidation and its audit must commit together on either path. Apply migration 173 before activating this application revision. Application rollback can use the previous writer against the migrated database. Earlier receipts and their original audit format are preserved.
 
+### Commercial review cancellation audits
+
+After migration 174, inspect **Cancel Request** for a rate or cost approval and **Cancel Review** for T&M billing eligibility in the selected legal entity's audit history. Both record the Pending to Cancelled transition, the review and cancellation IDs, the actor, the active role and the operation. The general audit uses fixed explanatory text and limits the before and after values to status and identifiers. Read the protected cancellation receipt for the original reason.
+
+The review invalidation, compatibility state and audit commit together. If the audit is rejected, inspect the pending review before retrying. Apply migration 174 to enable state capture. Older schemas and the previous application writer use the reference receipt format. Application rollback preserves migration 174 and both formats of historical evidence.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

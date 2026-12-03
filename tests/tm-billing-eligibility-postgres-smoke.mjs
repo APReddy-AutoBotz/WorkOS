@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1055,7 +1056,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         expectedSequence: advanced.state.sequence, reason: 'Synthetic inspected second stage' };
       const cancelPath = b + '/instances/' + fresh.id + '/cancellations';
       const writeCancel = (data) => request(cancelPath, { method: 'POST', identity: ids.requester, body: data });
-      const recorded = ok(await writeCancel(cancelBody), 201).approval;
+      const invalidAudit = await omitCancellationStates(pool, () => writeCancel(cancelBody));
+      assert.equal(invalidAudit.status,409,JSON.stringify(invalidAudit.body));
+      assert.equal(invalidAudit.body.error.code,'TM_BILLING_CONFLICT');
+      assert.deepEqual(await cancellationAuditRows(pool,fresh.id),[]);
+      assert.equal(ok(await request(b + '/instances/' + fresh.id,{identity:ids.requester})).approval.state.status,'Pending');
+      const cancelResponse = await writeCancel(cancelBody);
+      const recorded = ok(cancelResponse, 201).approval;
       assert.equal(recorded.state.sequence, 1);
       assert.equal(recorded.state.status, 'Cancelled');
       assert.equal(ok(await writeCancel(cancelBody)).replayed, true);
@@ -1063,6 +1070,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const recovered = ok(await request(b + '/receipts/cancellation/' + cancelBody.requestId, { identity: ids.requester }));
       assert.equal(recovered.approval.cancellation.id, recorded.cancellation.id);
       assert.equal(recovered.eventId, null);
+      await assertCommercialCancellationAudit(pool,{approval:recorded,response:cancelResponse,actor:ids.requester,
+        entityType:'TmBillingEligibilityApproval',reason:'Protected review cancelled.'});
 
       console.log('explicit staged review and billing event path passed in disposable PostgreSQL.');
     },

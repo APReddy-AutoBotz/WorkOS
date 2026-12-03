@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migration-runner.mjs';
@@ -732,6 +733,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await relationshipLock.query('rollback').catch(() => {});
         relationshipLock.release();
       }
+      const cancelCost = await request(root + '/instances/' + scopedRequest.id + '/cancellations', {
+        method:'POST',
+        body:{requestId:randomUUID(), expectedOwnerKey:ownerResponse.ownerKey, expectedSequence:0,
+          reason:'Synthetic cost review cancellation'},
+      });
+      const costCancellation = ok(cancelCost,201).approval;
+      assert.equal(costCancellation.state.status,'Cancelled');
+      await assertCommercialCancellationAudit(pool,{approval:costCancellation,response:cancelCost,actor:admin,
+        entityType:'CommercialCandidateApproval',reason:'Protected commercial approval cancellation retained.'});
       // The same scoped witness lock must also protect the country-map and
       // managed-project relationships used by other existing roles.
       await pool.query(
@@ -1087,13 +1097,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(refused.body.error.code, 'COMMERCIAL_APPROVAL_STAGE_CHANGED');
       }
       const command = { ...baseCancel, expectedSequence: 1 };
-      const recorded = ok(await cancelStage(command), 201).approval;
+      const invalidAudit = await omitCancellationStates(pool, () => cancelStage(command));
+      assert.equal(invalidAudit.status,409,JSON.stringify(invalidAudit.body));
+      assert.equal(invalidAudit.body.error.code,'COMMERCIAL_APPROVAL_CONFLICT');
+      assert.deepEqual(await cancellationAuditRows(pool,ra.body.approval.id),[]);
+      assert.equal(ok(await request(root + '/instances/' + ra.body.approval.id)).approval.state.status,'Pending');
+      const cancelResponse = await cancelStage(command);
+      const recorded = ok(cancelResponse, 201).approval;
       assert.equal(recorded.state.status, 'Cancelled');
       assert.equal(recorded.state.sequence, 1);
       assert.equal(ok(await cancelStage(command)).replayed, true);
       assert.equal((await cancelStage({ ...command, expectedSequence: 0 })).status, 409);
       const original = ok(await request(root + '/receipts/cancellation/' + command.requestId));
       assert.equal(original.approval.cancellation.id, recorded.cancellation.id);
+      await assertCommercialCancellationAudit(pool,{approval:recorded,response:cancelResponse,actor:admin,
+        entityType:'CommercialCandidateApproval',reason:'Protected commercial approval cancellation retained.'});
       const stale = await createReview('stale'),
         oldRequest = ok(
           await request(root + '/requests', { method: 'POST', body: stale.command }),
