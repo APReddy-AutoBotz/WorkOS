@@ -43,6 +43,16 @@ await withCommercialDatabase(async database => {
   const {rows: [volume]} = await pool.query(`select count(distinct t.id)::int sheets, count(*)::int entries
     from timesheets t join timesheet_entries e on e.timesheet_id=t.id where t.employee_id like 'profile-worker-%'`);
   assert.deepEqual(volume, {sheets: 2000, entries: 10000});
+  const scopedDirector = {...accounts.at(-1),role:'CountryDirector'};
+  await pool.query(`insert into country_directors(id,name,region)
+    values ('director-profile-overview','Synthetic overview director','Synthetic region')`);
+  await pool.query(`update employees set designation='Country Director',primary_country_director_id='director-profile-overview'
+    where id=$1`,[scopedDirector.worker]);
+  await pool.query(`insert into employee_country_director_map(employee_id,country_director_id)
+    values ('profile-worker-6','director-profile-overview')`);
+  await pool.query(`insert into user_roles(user_id,role_id) select $1,id from roles where name='CountryDirector' on conflict do nothing`,[scopedDirector.id]);
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('CountryDirector','timesheets.submit',true)
+    on conflict(role_name,permission_key) do update set enabled=true`);
 
   await withCommercialApi({...database, identities}, async ({request, tokenFor}) => {
     await seedCommercialLines(request);
@@ -53,6 +63,21 @@ await withCommercialDatabase(async database => {
     const sessions = accounts.slice(0,90).map(account => ({
       ...account, headers: {Authorization: 'Bearer ' + tokenFor(account)},
     }));
+    const overviewPath = '/api/v1/timesheets/overview';
+    const directorSession = {headers:{Authorization:'Bearer '+tokenFor(scopedDirector)}};
+    const overviewFor = (account, search = '') => request(overviewPath + search, {authenticated: false, headers: account.headers});
+    const wideOverview = await overviewFor(sessions[0]);
+    assert.equal(wideOverview.status, 200, JSON.stringify(wideOverview.body));
+    const {rows: expectedLatest} = await pool.query(`select distinct on (employee_id) employee_id,week_ending::text,billable_hours
+      from timesheets where status='Approved' and organization_id=$1 and legal_entity_id=$2
+      order by employee_id,timesheets.week_ending desc`, [commercialFixture.organizationId,commercialFixture.legalEntityId]);
+    assert.equal(expectedLatest.length,250);
+    assert.deepEqual(wideOverview.body, {pending_timesheets:0,
+      latest_approved:expectedLatest.map(row => ({...row,billable_hours:Number(row.billable_hours)}))});
+    assert.ok(JSON.stringify(wideOverview.body).length < 25_000, 'The overview contains one compact row per worker');
+    assert.equal((await request(overviewPath,{authenticated:false})).status,401);
+    assert.equal((await request(overviewPath,{scope:{organizationId:commercialFixture.organizationId,
+      legalEntityId:commercialFixture.otherLegalEntityId}})).status,403);
     const samples = {};
     const thresholds = {};
     const receipts = new Map();
@@ -141,6 +166,18 @@ await withCommercialDatabase(async database => {
       }
       if (phase === 'review') assert.equal(reviewed.size, 90);
       if (phase === 'submit') {
+        const ownOverview = await overviewFor(sessions[5]);
+        assert.equal(ownOverview.status,200,JSON.stringify(ownOverview.body));
+        assert.deepEqual(ownOverview.body,{pending_timesheets:6,
+          latest_approved:wideOverview.body.latest_approved.filter(row => row.employee_id === sessions[5].worker)});
+        const directOverview = await overviewFor(reviewers[0],'?view=direct-report-review');
+        assert.equal(directOverview.status,200,JSON.stringify(directOverview.body));
+        assert.deepEqual(directOverview.body,ownOverview.body);
+        assert.equal((await overviewFor(sessions[5],'?view=direct-report-review')).status,403);
+        const regionalOverview = await overviewFor(directorSession);
+        assert.equal(regionalOverview.status,200,JSON.stringify(regionalOverview.body));
+        assert.deepEqual(regionalOverview.body,{pending_timesheets:6,
+          latest_approved:wideOverview.body.latest_approved.filter(row => ['profile-worker-6',scopedDirector.worker].includes(row.employee_id))});
         const deniedList = await request('/api/timesheets?view=direct-report-review', {authenticated:false,headers:sessions[5].headers});
         assert.equal(deniedList.status, 403);
         const personalList = await request('/api/timesheets', {authenticated:false,headers:reviewers[0].headers});

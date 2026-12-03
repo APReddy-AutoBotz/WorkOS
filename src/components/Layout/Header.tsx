@@ -63,7 +63,7 @@ export const Header = () => {
     }
     const load = async () => {
       const [emps, projs, allocs, clients, directors] = await Promise.all([
-        employeeService.getAll().catch(() => []),
+        employeeService.getDirectory().catch(() => []),
         projectService.getAll().catch(() => []),
         allocationService.getAll().catch(() => []),
         clientService.getAll().catch(() => []),
