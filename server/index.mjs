@@ -91,6 +91,7 @@ import {versionedApiErrorHandler, versionedApiResponseContract} from './api/v1/e
 import {createIdentityAccessMiddleware, readCookie, sessionEntraGroups} from './modules/identity-access/middleware.mjs';
 import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator, replaceEmployeeDirectorScope, synchronizeEntraBinding} from './modules/identity-access/administration.mjs';
 import {createIdentityReadRouter} from './modules/identity-access/read-router.mjs';
+import {synchronizeEntraLoginLink} from './modules/identity-access/entra-login-link.mjs';
 import {effectiveReleases, moduleReleased} from './modules/module-releases.mjs';
 import {recordAuditEvent} from './modules/audit/audit-record.mjs';
 import {synchronizeProjectClients} from './modules/clients/synchronize-project-clients.mjs';
@@ -1252,14 +1253,18 @@ app.get('/api/auth/entra/callback', requireDatabase, loginRateLimit.callback, as
       where (ipl.status = 'Linked' and ipl.provider_subject = $1)
         or (ipl.id is null and (u.entra_object_id = $1 or e.entra_object_id = $1))
     `, [providerSubject]);
+    let previousLink = null;
+    let previousEmployeeIdentifier = null;
     if (user?.employee_record_id) {
       await client.query('select id from employees where id=$1 for update', [user.employee_record_id]);
-      const binding = (await client.query("select status,provider_subject from identity_provider_links where employee_id=$1 and provider='entra'", [user.employee_record_id])).rows[0];
+      previousLink = (await client.query(`select provenance_reference, status, provider_subject, provider_upn
+        from identity_provider_links where employee_id=$1 and provider='entra'`, [user.employee_record_id])).rows[0];
       const current = (await client.query(`select u.status,u.entra_object_id as user_subject,e.entra_object_id as employee_subject
         from users u join employees e on e.id=u.employee_record_id where u.id=$1 and e.id=$2 for share of u`, [user.id, user.employee_record_id])).rows[0];
-      if (!current || current.status !== 'Active' || (binding
-        ? binding.status !== 'Linked' || binding.provider_subject !== providerSubject
+      if (!current || current.status !== 'Active' || (previousLink
+        ? previousLink.status !== 'Linked' || previousLink.provider_subject !== providerSubject
         : current.user_subject !== providerSubject && current.employee_subject !== providerSubject)) user = null;
+      previousEmployeeIdentifier = current?.employee_subject ?? null;
     }
     if (!user || user.status !== 'Active') {
       await logIntegrationEvent(client, {
@@ -1278,21 +1283,11 @@ app.get('/api/auth/entra/callback', requireDatabase, loginRateLimit.callback, as
       ? { organizationId: user.employee_organization_id, legalEntityId: user.employee_legal_entity_id }
       : null;
     req.organizationScope = loginScope;
-    let identityLinkProvenanceReference = null;
-    if (providerSubject && user.employee_record_id) {
-      const identityLink = await client.query(`
-        insert into identity_provider_links (id, employee_id, provider, provider_subject, provider_upn, status)
-        values ('identity-link-' || gen_random_uuid()::text, $1, 'entra', $2, $3, 'Linked')
-        on conflict (employee_id, provider) do update set
-          provider_subject = excluded.provider_subject,
-          provider_upn = excluded.provider_upn,
-          status = 'Linked',
-          updated_at = now()
-        returning provenance_reference
-      `, [user.employee_record_id, providerSubject, upn || null]);
-      identityLinkProvenanceReference = identityLink.rows[0]?.provenance_reference || null;
-      await client.query('update employees set entra_object_id = coalesce(entra_object_id, $2), updated_at = now() where id = $1', [user.employee_record_id, providerSubject]);
-    }
+    const identityLink = user.employee_record_id ? await synchronizeEntraLoginLink(client, {
+      employeeId: user.employee_record_id, providerSubject, providerUpn: upn || null,
+      previousLink, previousEmployeeIdentifier,
+    }) : null;
+    const identityLinkProvenanceReference = identityLink?.provenanceReference ?? null;
     const mappedRoles = await mappedRolesFromEntraGroups(client, claims.groups || []);
     const session = await prepareEntraSession(client, user, state.requestedRole, mappedRoles, claims.groups || []);
     await logIntegrationEvent(client, {
@@ -1313,6 +1308,7 @@ app.get('/api/auth/entra/callback', requireDatabase, loginRateLimit.callback, as
       organizationScope: loginScope,
     });
     req.user = { sub: user.id, username: user.username, activeRole: session.activeRole };
+    if (identityLink?.audit) await audit(client, req, identityLink.audit);
     await audit(client, req, {
       module: 'Auth',
       action: 'Entra Login',
