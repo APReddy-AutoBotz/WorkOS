@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-NFR-PERF-004. The [Standard-profile browser rehearsal](../../tests/standard-profile-browser-performance.mjs) measures the compiled Operations Dashboard, My Timesheet and Timesheet Approval Desk against the server-backed ready state. The rehearsal uses actual scoped PostgreSQL reads, warm frontend assets and a declared Chromium network and CPU profile. [Browser performance procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#cached-browser-performance)
+
 WOS-OPS-007 and WOS-NFR-RELSE-001. The commercial drafting, lifecycle and notification checks run in an independent PostgreSQL and Chromium job. The [CI container contract](../../tests/container-inputs-smoke.mjs) checks that each moved test appears once and that the final image gate requires the new job on implementation changes and verifies that it skips on prose-only changes. [Release verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#wos03-integration-verification)
 
 WOS-RPT-006 and WOS-NFR-PERF-001/006. Audit CSV and Data Quality CSV share a dedicated database pool capped at two export transactions per application process. The [Standard-profile isolation fixture](../../tests/support/report-export-isolation.mjs) holds concurrent exports at the audit-write boundary, tests authenticated read latency, and verifies each returned file against its committed audit digest. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#report-export-isolation)

@@ -89,6 +89,14 @@ In Commercial Drafting, open the engagement list and select the portfolio month 
 
 This read-only report adds no migration. Reverting its application release preserves the individual engagement snapshots.
 
+## Cached browser performance
+
+Run `npm run test:standard-profile-browser` with the locked Chromium available and `WORKOS_TEST_DATABASE_URL` pointing at a disposable local PostgreSQL service. The command builds the release frontend and uses the API's existing static serving and cache rules. The database starts with 250 synthetic worker accounts and 10,000 work entries. Choose an isolated checkout for the build and run the measurement while the host is otherwise idle.
+
+The rehearsal uses a 1440 × 900 viewport, 40 ms configured network latency, 50 Mbps download, 10 Mbps upload and Chromium CPU throttling at twice the host's normal execution time. Each page loads once in a new context, then reloads five times with the same authenticated session and browser cache. The dashboard must show the report from the server, and the timesheet workspaces must have Save Draft or Ops Export available. Each warm load must finish in 3,000 ms. The command returns a failure when a required timing, cache or page check fails. The result reports each load, cached production assets and decoded bytes from the legacy timesheet route. Keep the timing output with the exact source revision, hardware and deployment conditions when recording evidence.
+
+Buyer acceptance uses the chosen buyer infrastructure, laptop and access configuration. The local rehearsal uses an emulated connection and synthetic sessions. Reverting the fixture change removes the rehearsal command.
+
 ## WOS03 integration verification
 
 The WorkOS CI job **Verify commercial drafting, lifecycle and notices** runs the drafting, governed lifecycle and notification checks on its own PostgreSQL service, alongside the remaining commercial, browser and database jobs. **Validate application, migrations, and container** requires every verification job to pass before publishing the tested image on code changes. On prose-only changes, the final job checks that every application verification job was skipped and the full-history secret scan passed. Run `node tests/container-inputs-smoke.mjs` with Bash available to verify these outcomes and the artifact handoff. Reverting the scheduling change restores the previous serial placement of the same checks.
