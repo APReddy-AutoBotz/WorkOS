@@ -886,6 +886,11 @@ const verifyCommercialDrafting = async reversalScenario => {
       }[sourceType];
       const countKey=sourceType==='FIXED_FEE_INSTALLMENT'?'installments':'charges';
       const chargeReport='/api/v1/invoice-drafts/reconciliation/'+reportPath+'?engagementId='+engagementId;
+      const {rows:[contractPin]}=await pool.query(`select term.id as "contractVersionId",term.version as "contractVersion"
+        from billing_eligibility_events event join commercial_contract_versions term
+          on term.id=event.billing_evidence->>'contractVersionId'
+        where event.id=$1`,[original.eventId]);
+      assert.ok(contractPin?.contractVersionId);
       const checkChargeBalance=async (status,creditCount=1,releasedHistory={count:1,amount})=>{
         const result=await apiRequest(chargeReport,{identity:finance});
         assert.equal(result.status,200,JSON.stringify(result.body));
@@ -904,6 +909,8 @@ const verifyCommercialDrafting = async reversalScenario => {
           currency:row.currency,state:row.status==='Confirmed'?'confirmed':'awaitingConfirmation',
           count:row[countKey]+row.credits,gross:row.gross,credits:row.adjustments,net:row.net,confirmationExceptions:0,
         })));
+        assert.deepEqual(readiness.body.evidence.billingByContractVersion[sourceType],
+          readiness.body.evidence.billingLedger[sourceType].map(row=>({...row,...contractPin})));
         const details=await apiRequest(chargeReport+'&controls=1',{identity:finance});
         assert.equal(details.status,200,JSON.stringify(details.body));
         assert.deepEqual(details.body.balances,expected);

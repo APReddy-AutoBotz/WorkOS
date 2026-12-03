@@ -39,7 +39,7 @@ const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
   {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
-    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingEligibilityReviews:null,milestoneSettlement:null,parentRegistrationModel:null}},
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingByContractVersion:null,billingEligibilityReviews:null,milestoneSettlement:null,parentRegistrationModel:null}},
     run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
@@ -179,6 +179,17 @@ for (const invalidCount of [-1,1.5,'2']) {
   assert.throws(()=>normalizeReviews({...scopedReviews,tm:{...scopedReviews.tm,pending:invalidCount}}),invalid);
 }
 const confirmedBalance={...outstandingBalance,state:'confirmed',confirmationExceptions:0};
+const normalizeTermLedger=billingByContractVersion=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingByContractVersion}}).evidence.billingByContractVersion;
+const firstTerm={...confirmedBalance,contractVersionId:'stable-terms-a',contractVersion:1};
+const secondTerm={...confirmedBalance,contractVersionId:'stable-terms-b',contractVersion:2};
+const unverifiedTerm={...confirmedBalance,contractVersionId:null,contractVersion:null};
+assert.deepEqual(normalizeTermLedger({MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:[firstTerm,secondTerm,unverifiedTerm]}),
+  {MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:[firstTerm,secondTerm,unverifiedTerm]});
+assert.equal(normalizeTermLedger(undefined),null);
+for (const termRows of [[firstTerm,firstTerm],[{...firstTerm,contractVersion:null}],[{...firstTerm,contractVersion:0}],
+  [{...firstTerm,contractVersionId:null}],[{...firstTerm,confirmationExceptions:1}]]) {
+  assert.throws(()=>normalizeTermLedger({TM_SNAPSHOT:termRows}),invalid);
+}
 const awaitingBalance={...outstandingBalance,state:'awaitingConfirmation',confirmationExceptions:1};
 assert.equal(normalizeLedger(undefined),null);
 assert.deepEqual(normalizeLedger({TM_SNAPSHOT:[confirmedBalance,awaitingBalance],MILESTONE_ACCEPTANCE:null}),

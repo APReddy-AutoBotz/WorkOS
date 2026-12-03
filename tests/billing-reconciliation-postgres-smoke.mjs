@@ -836,6 +836,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(evidence.tmBilling.visibleUnconfirmedItems,1);
         assert.deepEqual(evidence.unconfirmedBillingBalances.TM_SNAPSHOT,availableBalance);
         assert.deepEqual(evidence.billingLedger.TM_SNAPSHOT,availableBalance.map(row=>({...row,state:'awaitingConfirmation',confirmationExceptions:0})));
+        assert.deepEqual(evidence.billingByContractVersion.TM_SNAPSHOT,evidence.billingLedger.TM_SNAPSHOT.map(row=>({
+          ...row,contractVersionId:roots.pin,contractVersion:1,
+        })));
       }
       assert.equal(await closureCount('Project',sibling.id),0);
       assert.deepEqual(await closureBalances('Project',sibling.id),[]);
@@ -1409,6 +1412,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(await closureCount('Engagement',roots.engagement.id,ids.denied),0,'mixed-worker batches suppress indirect counts');
       assert.deepEqual(await closureBalances('Engagement',roots.engagement.id,ids.denied),[],'mixed-worker batches also suppress monetary amounts');
       assert.deepEqual((await tmClosure('Engagement',roots.engagement.id,ids.denied)).billingLedger.TM_SNAPSHOT,[]);
+      assert.deepEqual((await tmClosure('Engagement',roots.engagement.id,ids.denied)).billingByContractVersion.TM_SNAPSHOT,[]);
       assert.equal(await closureCount('Project',sibling.id),0);
       assert.equal(mixedLimited.controls.length, 0);
       assert(!JSON.stringify(mixedLimited).includes(second.batch.id));

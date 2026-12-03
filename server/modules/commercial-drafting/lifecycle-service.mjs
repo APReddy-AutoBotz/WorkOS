@@ -256,6 +256,8 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     purchaseOrders?'other commercial balances':'commercial balances and PO consumption'];
   if (purchaseOrders?.balances.some(balance=>balance.confirmationExceptions.count>0))
     unavailableEvidence.push('complete purchase order consumption');
+  if (Object.values(billing.billingByContractVersion).some(terms=>terms?.some(term=>term.contractVersionId===null)))
+    unavailableEvidence.push('complete retained contract terms for billing');
   if (result.unacceptedMilestones===null) unavailableEvidence.push('milestone acceptance and settlement');
   else if (!milestoneSettlement||milestoneSettlement.unverifiedCount>0) unavailableEvidence.push('complete milestone settlement');
   return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...result,...billing,...contractSchedules,...serviceUnits,ownerActive,
