@@ -6,6 +6,12 @@ Use the `teams-link-ref-` value to match a Teams mapping audit entry to its inte
 
 Apply migration 142 before starting the updated application. It assigns references to existing mappings and preserves their current values and historical evidence. When rolling back the application, use a revision compatible with the migrated ledger and retain the additive database change. Preserve existing history under the buyer's retention policy.
 
+## Tracing a Teams action
+
+Find the action's non-bearer reference in Teams creation and execution history for the selected legal entity. Match each integration event to its audit by operation ID. The execution audit shows when the action was consumed and, for a decision, links the pending and resulting approval states and the recorded reason with action credentials redacted. If audit persistence fails, the token stays unused and any affected approval stays pending. Retry the original action after the audit store recovers.
+
+Run `npm run test:legacy-approval-scope` and `npm run test:legacy-approval-browser` against disposable PostgreSQL and Chromium for the issuance, decision and replay checks. Application rollback preserves existing tokens and audit history and requires no migration.
+
 ## Checking commercial evidence awaiting billing registration
 
 Open the managed-service contract's closure inspection with commercial view and service-period registration access. Check the count and retained amount for each currency. After issuing a review through the governed billing workflow, reopen closure inspection and follow the charge in the billing-confirmation counts. Separate eligibility and terminal-closure decisions continue to use their own controls. Application rollback restores the prior closure view without a database migration.
