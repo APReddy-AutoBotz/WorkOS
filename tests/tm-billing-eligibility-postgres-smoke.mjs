@@ -2,11 +2,14 @@ import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from '.
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
+  commercialServerDir,
   migrateCommercialDatabase,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
@@ -23,6 +26,8 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {runMigrations} from '../server/migrate.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -31,6 +36,22 @@ const base = '/api/v1/governed-tm-valuations',
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
+const billingRegisterLockMigration='182_wos06_billing_register_lifecycle_lock';
+await withCommercialDatabase(async ({pool}) => {
+  const logger={log(){}};
+  await withCommercialMigrationsThrough(181,rootDir=>runMigrations({pool,rootDir,logger}));
+  const counts=()=>pool.query(`select
+    (select count(*) from role_permissions) roles,
+    (select count(*) from user_permission_grants) grants,
+    (select count(*) from billing_eligibility_events) events,
+    (select count(*) from approved_unbilled_items) items`);
+  const before=(await counts()).rows;
+  const run=()=>runMigrations({pool,rootDir:commercialServerDir,logger});
+  assert.deepEqual((await run()).applied,[billingRegisterLockMigration]);
+  assert.deepEqual((await run()).applied,[]);
+  assert.deepEqual((await counts()).rows,before);
+});
+
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
   assert.equal(
@@ -740,18 +761,53 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await pool.query(
         'drop trigger synthetic_tm_decider_loss on tm_billing_eligibility_transitions;drop function synthetic_tm_decider_loss()',
       );
-      const both = await Promise.all([
-        request(b + '/instances/' + created.id + '/decisions', {
-          method: 'POST',
-          identity: ids.second,
-          body: stage1Body,
-        }),
-        request(b + '/instances/' + created.id + '/decisions', {
-          method: 'POST',
-          identity: ids.second,
-          body: stage1Body,
-        }),
-      ]);
+      const approveFinal = () => request(b + '/instances/' + created.id + '/decisions', {
+        method: 'POST',
+        identity: ids.second,
+        body: stage1Body,
+      });
+      const readRegister = client => client.query(`select ev.id, item.id as "itemId"
+        from billing_eligibility_events ev join approved_unbilled_items item on item.event_id=ev.id
+        where ev.instance_id=$1 and ev.organization_id=$2 and ev.legal_entity_id=$3`, [created.id,f.organizationId,f.legalEntityId]);
+      await pool.query(`create function synthetic_billing_register_barrier() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(hashtextextended('synthetic-billing-register-barrier',0)); return new; end $$;
+        create trigger synthetic_billing_register_barrier after insert on billing_eligibility_events
+        for each row execute function synthetic_billing_register_barrier()`);
+      const lifecycleReader=await pool.connect(), observer=await pool.connect();
+      let finalApproval, retry, nextRead, both;
+      try {
+        await lifecycleReader.query('begin');
+        await lockCommercialLifecycle(lifecycleReader,f);
+        await observer.query('begin');
+        await observer.query("select pg_advisory_xact_lock(hashtextextended('synthetic-billing-register-barrier',0))");
+        await assert.rejects(pool.query(`insert into billing_eligibility_events (organization_id,legal_entity_id) values($1,$2)`,
+          [f.organizationId,f.legalEntityId]),{code:'40001'},'direct inserts must retry rather than wait while a reader holds the lifecycle lock');
+        finalApproval=approveFinal();
+        await waitForAdvisoryWaiter(pool,lifecycleReader.processID);
+        assert.equal((await lifecycleReader.query('select id from tm_billing_eligibility_instances where id=$1 for update nowait',[created.id])).rowCount,1,
+          'the waiting writer must not hold the narrower eligibility review lock');
+        assert.deepEqual((await readRegister(lifecycleReader)).rows,[]);
+        await lifecycleReader.query('commit');
+
+        const issuingWriter=await waitForAdvisoryWaiter(pool,observer.processID);
+        await lifecycleReader.query('begin');
+        nextRead=lockCommercialLifecycle(lifecycleReader,f);
+        await waitForAdvisoryWaiter(pool,issuingWriter,lifecycleReader.processID);
+        retry=approveFinal();
+        await observer.query('commit');
+        await nextRead;
+        assert.equal((await readRegister(lifecycleReader)).rowCount,1,'the next lifecycle read sees exactly one committed register record');
+        await lifecycleReader.query('commit');
+        both=await Promise.all([finalApproval,retry]);
+      } finally {
+        await observer.query('rollback');
+        await nextRead?.catch(()=>{});
+        await lifecycleReader.query('rollback');
+        await Promise.allSettled([finalApproval,retry]);
+        lifecycleReader.release();
+        observer.release();
+        await pool.query('drop trigger synthetic_billing_register_barrier on billing_eligibility_events; drop function synthetic_billing_register_barrier()');
+      }
       assert.deepEqual(both.map((x) => x.status).sort(), [200, 201]);
       const final = ok(
         both.find((x) => x.status === 201),

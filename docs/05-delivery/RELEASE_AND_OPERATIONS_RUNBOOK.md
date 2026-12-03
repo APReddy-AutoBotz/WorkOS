@@ -1353,6 +1353,12 @@ Open closure inspection to see approved retainer and managed-service fixed perio
 
 The API takes the legal entity's lifecycle lock before opening its read snapshot. Existing allocation, timesheet and work-approval paths use that lock through their transaction. Releasing the preflight transaction lets queued writers proceed. A future close command must rerun the checks while holding the lock through the terminal state write. Approved-unbilled work, milestone settlement, purchase orders, commercial balances, other approvals and ownership still require authoritative checks before terminal closure. Application rollback removes the preflight endpoint and requires no schema change.
 
+### Billing register writes and the lifecycle lock
+
+Apply migration `182_wos06_billing_register_lifecycle_lock.sql` with the application revision. The T&M decision and invoice correction issuance paths take the existing organization and legal-entity lifecycle lock before narrower billing review and batch locks. The register trigger covers all billing sources. A caller that reaches the trigger while a lifecycle check owns the lock receives a retryable conflict. Reinspect current evidence and use the original request details for a retry. The guard leaves invoice ownership, amount, reporting-period and approval rules in force.
+
+For application rollback, retain migration 182 and all existing register evidence. The trigger keeps the same lock for an older writer that reaches the register. Under contention the older writer can return a retryable conflict and leave its transaction uncommitted. Application rollback and migration replay leave the existing register rows and grants intact.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

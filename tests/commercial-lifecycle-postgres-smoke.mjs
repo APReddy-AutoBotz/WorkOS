@@ -1,7 +1,7 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {runMigrations} from '../server/migrate.mjs';
@@ -62,17 +62,6 @@ const assertError=(result,status,code)=>{
   }
   assert.doesNotMatch(JSON.stringify(result.body),/postgres(?:ql)?:\/\/|insert into|select .* from|constraint .* violates/i,'safe errors never expose persistence details');
 };
-async function waitForAdvisoryWaiter(pool,blocker,waiter=null) {
-  const deadline=Date.now()+5000;
-  do {
-    const {rows}=await pool.query(`select exists(select 1 from pg_locks
-      where locktype='advisory' and not granted and $1::integer=any(pg_blocking_pids(pid))
-        and ($2::integer is null or pid=$2)) waiting`,[blocker,waiter]);
-    if(rows[0].waiting)return;
-    await delay(25);
-  }while(Date.now()<deadline);
-  assert.fail('The competing transaction did not wait for the lifecycle advisory lock.');
-}
 const snapshot=async(pool,tables)=>{
   const result={};for(const table of tables)result[table]=(await pool.query(`select to_jsonb(t) snapshot from ${table} t order by to_jsonb(t)::text`)).rows;
   return result;
