@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
+import {readUnregisteredApprovedServicePeriods} from '../server/modules/commercial-drafting/closure-service-periods.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
@@ -598,7 +599,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         }
         assert.deepEqual(await readUnregisteredApprovedRetainerPeriods(overlapReader,
           {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},savedRetainer.result.id,
-          (_req,_params,_alias,coverage)=>{coverage.entityWide=true;}),{overlappingPeriods:true,totals:null});
+          (_req,_params,_alias,coverage)=>{coverage.entityWide=true;}),{overlappingPeriods:true,totals:null,exceptions:[]});
       } finally {await overlapReader.query('rollback');overlapReader.release();}
     }
     const eng=await apiRequest('/engagements',{method:'POST',body:{...engagement.body,model:'retainer',code:'SYN-RETAINER-BILL',
@@ -607,6 +608,22 @@ const verifyCommercialDrafting = async reversalScenario => {
     const retainerCommand={statementId:third.id,reviewId:archived.body.record.review.id,engagementId:eng.body.id,reason:'Register synthetic approved service period'};
     const issueRetainer=body=>apiRequest(registerPath,{identity:finance,method:'POST',body});
     assert.equal((await issueRetainer(retainerCommand)).status,409,'draft terms cannot generate charges');
+    const unresolvedRetainer={currency:'GBP',count:1,amount:'3500',reason:'noMatchingSource'};
+    const draftRetainerClosure=await apiRequest(retainerClosurePath,{identity:finance});
+    assert.equal(draftRetainerClosure.status,200,JSON.stringify(draftRetainerClosure.body));
+    assert.deepEqual(draftRetainerClosure.body.evidence.approvedPeriodRegistrationExceptions.retainer,[unresolvedRetainer]);
+    assert.ok(draftRetainerClosure.body.unavailableEvidence.includes('approved period registration reconciliation'));
+    assert.equal((await apiRequest(retainerClosurePath,{identity:identities.reader})).body.evidence.approvedPeriodRegistrationExceptions,undefined);
+    if (reversalScenario==='approved credit') {
+      const exceptionDesk=await createContext(finance,[...reviewGrants,issueGrant]);
+      try {
+        await exceptionDesk.page.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
+        await exceptionDesk.page.getByRole('button',{name:'Inspect closure dependencies for SYN-RETAINER-PERIOD',exact:true}).click();
+        const table=exceptionDesk.page.getByRole('table',{name:'Approved periods needing registration reconciliation'});
+        await table.getByRole('cell',{name:'Registration source unavailable',exact:true}).waitFor();
+        assert.deepEqual(await table.getByRole('cell').allTextContents(),['Registration source unavailable','GBP','1','3500']);
+      } finally {await exceptionDesk.context.close();}
+    }
     // Seed synthetic opening history at the service date. Only this fixture transaction
     // sees the historical clock. The ledger's sequence, root, date and scope triggers all run.
     const openHistoricalTerms=async(contractId,versionId,entities)=>{
@@ -644,6 +661,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         contractId:savedRetainer.result.id,contractVersionId:retainerVersion,startsOn:'2020-01-01',endsOn:'2099-12-31',ownerId:'syn-retainer-reviewer'}});
     const inspect=await apiRequest(registerPath,{identity:finance});
     assert.equal(inspect.status,200,JSON.stringify(inspect.body));assert.deepEqual(inspect.body.engagements,[{id:eng.body.id,name:eng.body.name}]);
+    assert.equal((await apiRequest(retainerClosurePath,{identity:finance})).body.evidence.approvedPeriodRegistrationExceptions,undefined);
     assert.equal((await issueRetainer({...retainerCommand,engagementId:engagement.result.id})).status,409);
     assert.equal((await issueRetainer({...retainerCommand,amount:'0.01'})).status,400);
     const issuer=await createContext(finance,[...reviewGrants,issueGrant]);
@@ -702,6 +720,18 @@ const verifyCommercialDrafting = async reversalScenario => {
     await issuer.page.getByText(/Approved-unbilled · GBP 3500.0000/).waitFor();
     const issued=await issueRetainer(retainerCommand);
     assert.equal(issued.status,201,JSON.stringify(issued.body));assert.equal(issued.body.receipt.amount,'3500.0000');
+    const partial=await pool.connect();
+    try {
+      await partial.query('begin');
+      await partial.query(`create temporary table billing_eligibility_events on commit drop as
+        select * from public.billing_eligibility_events where id=$1`,[issued.body.receipt.eventId]);
+      await partial.query(`update billing_eligibility_events set retainer_period=daterange(lower(retainer_period)+1,upper(retainer_period),'[)')`);
+      const retained=await readUnregisteredApprovedRetainerPeriods(partial,
+        {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},savedRetainer.result.id,
+        (_req,_args,_name,coverage)=>{coverage.entityWide=true;});
+      assert.deepEqual(retained,{overlappingPeriods:false,totals:[],
+        exceptions:[{...unresolvedRetainer,reason:'overlappingRegistration'}]});
+    } finally {await partial.query('rollback');partial.release();}
     assert.deepEqual(await pendingRetainerPeriods(),[]);
     assert.deepEqual(await retainerEngagementReadiness(),[]);
     await (await showRetainerClosure()).getByText('No approved retainer statements awaiting registration.',{exact:true}).waitFor();
@@ -1630,6 +1660,16 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual(serviceProjectClosure.body.evidence.unregisteredApprovedServicePeriods,approvedPeriod);
       assert.equal(serviceProjectClosure.body.evidence.unregisteredServiceUnitCharges,null);
       assert.equal((await issuePeriod()).body.charge.amount,'100.025');
+      const noEngagement=await pool.connect();
+      try {
+        await noEngagement.query('begin');
+        await noEngagement.query(`create temporary table commercial_engagements on commit drop as
+          select * from public.commercial_engagements where contract_id is distinct from $1`,[saved.result.id]);
+        assert.deepEqual(await readUnregisteredApprovedServicePeriods(noEngagement,
+          {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},saved.result.id),{
+          totals:approvedPeriod,exceptions:[{...approvedPeriod[0],reason:'noMatchingSource'}],
+        });
+      } finally {await noEngagement.query('rollback');noEngagement.release();}
       assert.equal((await issuePeriod({...issueBody,amount:'100.03'})).status,400);
       assert.equal((await issuePeriod({...issueBody,reviewId:crypto.randomUUID()})).status,409);
       assert.equal((await apiRequest(periodBillPath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'},method:'POST',body:issueBody})).status,403);

@@ -244,12 +244,19 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const showManagedService=type==='Contract'||parentRegistrationModel==='managed_service';
   const retainerPeriods=showRetainer
     ? await readUnregisteredApprovedRetainerPeriods(client,req,contractId,visibility.buildEmployeeScopeWhere) : null;
+  const managedPeriods=showManagedService ? await readUnregisteredApprovedServicePeriods(client,req,contractId) : null;
+  const periodExceptions={
+    retainer:retainerPeriods?.exceptions ?? null,
+    managedService:managedPeriods?.exceptions ?? null,
+  };
+  const hasPeriodExceptions=Object.values(periodExceptions).some(exceptions=>exceptions?.length);
   const contractSchedules={
     ...(parentRegistrationModel ? {parentRegistrationModel} : {}),
     ...(showFixedFee ? {outstandingInstallments:await readOutstandingInstallments(client,req,contractId,checkedOn)} : {}),
     ...(showRetainer ? {unregisteredApprovedRetainerPeriods:retainerPeriods?.totals ?? null,
       overlappingApprovedRetainerPeriods:retainerPeriods?.overlappingPeriods ?? false} : {}),
-    ...(showManagedService ? {unregisteredApprovedServicePeriods:await readUnregisteredApprovedServicePeriods(client,req,contractId)} : {}),
+    ...(showManagedService ? {unregisteredApprovedServicePeriods:managedPeriods?.totals ?? null} : {}),
+    ...(hasPeriodExceptions ? {approvedPeriodRegistrationExceptions:periodExceptions} : {}),
   };
   const serviceUnits=showManagedService ? {
     unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,contractId,engagementIds),
@@ -257,6 +264,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const unavailableEvidence=['complete approved-unbilled balance including work awaiting registration',
     purchaseOrders?'other commercial balances':'commercial balances and PO consumption'];
   if (commercialSourceReviews===null) unavailableEvidence.push('commercial review dependencies');
+  if (hasPeriodExceptions||retainerPeriods?.overlappingPeriods) unavailableEvidence.push('approved period registration reconciliation');
   if (purchaseOrders?.balances.some(balance=>balance.confirmationExceptions.count>0))
     unavailableEvidence.push('complete purchase order consumption');
   if (Object.values(billing.billingByContractVersion).some(terms=>terms?.some(term=>term.contractVersionId===null)))

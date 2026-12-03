@@ -55,6 +55,9 @@ export type LifecycleWorkspace = {
 };
 export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: string; events: LifecycleEvent[]; limit: 200};
 export type RegistrationTotals = {currency:string; count:number; amount:string}[];
+const periodRegistrationReasons=['overlappingRegistration','noMatchingSource'] as const;
+type PeriodRegistrationException=RegistrationTotals[number] & {reason:typeof periodRegistrationReasons[number]};
+export type ApprovedPeriodRegistrationExceptions={retainer:PeriodRegistrationException[] | null; managedService:PeriodRegistrationException[] | null};
 type BillingBalance = {currency:string; count:number; gross:string; credits:string; net:string};
 export type UnconfirmedBillingBalances = Partial<Record<keyof typeof closureBillingLabels, BillingBalance[] | null>>;
 const billingLedgerStates = ['missingRegistration','awaitingConfirmation','confirmed'] as const;
@@ -82,6 +85,7 @@ export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
     unregisteredApprovedServicePeriods: RegistrationTotals | null;
+    approvedPeriodRegistrationExceptions: ApprovedPeriodRegistrationExceptions | null;
     unregisteredApprovedRetainerPeriods: RegistrationTotals | null;
     unregisteredApprovedCredits: RegistrationTotals | null;
     pendingInvoiceBatchApprovals: number | null;
@@ -223,6 +227,25 @@ const rows = <T>(value: unknown, normalize: (row: unknown) => T): T[] => {
   if (!Array.isArray(value) || value.length > 200) throw invalid();
   return value.map(normalize);
 };
+function normalizePeriodRegistrationExceptions(value: unknown): ApprovedPeriodRegistrationExceptions | null {
+  if (value==null) return null;
+  const data=object(value);
+  const read=(entries: unknown) => {
+    if (entries===null) return null;
+    if (!Array.isArray(entries)) throw invalid();
+    const keys=new Set<string>();
+    return entries.map(entry=>{
+      const row=object(entry), reason=member(row.reason,periodRegistrationReasons);
+      const amount=exactAmount(row.amount), code=currency(row.currency);
+      const key=code+':'+reason;
+      if (amount.startsWith('-') || !/[1-9]/.test(amount) || keys.has(key)) throw invalid();
+      keys.add(key);
+      return {currency:code,count:integer(row.count,1,Number.MAX_SAFE_INTEGER),amount,reason};
+    });
+  };
+  return {retainer:read(data.retainer),managedService:read(data.managedService)};
+}
+
 function registrationTotals(value: unknown, sign: 'positive' | 'negative' | 'non-negative' = 'positive'): RegistrationTotals | null {
   if (value == null) return null;
   const credit = sign === 'negative';
@@ -377,6 +400,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       futureCount:integer(installments.futureCount,0,120), futureAmount:decimal(installments.futureAmount),
     } : null,
       unregisteredApprovedServicePeriods:registrationTotals(evidence.unregisteredApprovedServicePeriods),
+      approvedPeriodRegistrationExceptions:normalizePeriodRegistrationExceptions(evidence.approvedPeriodRegistrationExceptions),
       unregisteredApprovedRetainerPeriods:retainerPeriods,
       unregisteredApprovedCredits:registrationTotals(evidence.unregisteredApprovedCredits,'negative'),
       pendingInvoiceBatchApprovals:visibleCount(evidence.pendingInvoiceBatchApprovals ?? null),

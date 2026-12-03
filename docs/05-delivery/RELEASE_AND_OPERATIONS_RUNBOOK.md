@@ -1343,6 +1343,10 @@ Open **Billing by retained contract version** in closure inspection to trace vis
 
 Review visibility follows the source workflow's proposer, owner, named reviewer, delegated stage and purchase-order release rules. Check the retained source terms and current policy before applying an approved change. Rejection and recorded application remove the review from the outstanding counts. Application rollback restores the prior closure view.
 
+### Approved periods needing registration reconciliation
+
+Open closure inspection to see approved retainer and managed-service fixed periods that overlap a different registration or lack a matching responsible engagement and terms. The table shows the retained amounts for affected records. Use the existing billing workspace to reconcile terms, evidence and any overlap before registration. Registration still checks current source evidence and the issue period. If approved retainer statements overlap one another, inspect that date conflict before using an aggregate. Application rollback restores the prior closure view.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

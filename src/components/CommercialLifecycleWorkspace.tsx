@@ -9,6 +9,7 @@ import {
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
   type MilestoneSettlement,
   commercialReviewLabels, type BillingLedger, type BillingEligibilityReviews, type BillingByContractVersion, type CommercialSourceReviews,
+  type ApprovedPeriodRegistrationExceptions,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -77,6 +78,24 @@ function PendingRegistration({heading, noun, empty, totals, unavailable}: {
     </div>)}</dl>}
   </section>;
 }
+function ApprovedPeriodExceptions({exceptions,contractContext}: {
+  exceptions: ApprovedPeriodRegistrationExceptions; contractContext: string;
+}) {
+  const heading='Approved periods needing registration reconciliation'+contractContext;
+  const reasons={overlappingRegistration:'Overlaps a different registration',noMatchingSource:'Registration source unavailable'};
+  const sources=[['Retainer',exceptions.retainer],['Managed-service fixed period',exceptions.managedService]] as const;
+  return <section className="overflow-x-auto" aria-label={heading}>
+    <h4 className="font-semibold">{heading}</h4>
+    <table className="w-full text-left" aria-label={heading}>
+      <thead><tr>{['Source','Exception','Currency','Periods','Recorded amount'].map(label=>
+        <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{sources.flatMap(([label,entries])=>(entries??[]).map(row=>
+        <tr key={`${label}:${row.currency}:${row.reason}`}><th scope="row">{label}</th>
+          <td>{reasons[row.reason]}</td><td>{row.currency}</td><td>{row.count}</td><td>{row.amount}</td>
+        </tr>))}</tbody>
+    </table>
+  </section>;
+}
 function OutstandingCommercialRegistration({readiness}: {readiness: LifecycleReadiness}) {
   const {entityType, checkedOn, evidence}=readiness;
   const contractView=entityType==='Contract';
@@ -104,6 +123,8 @@ function OutstandingCommercialRegistration({readiness}: {readiness: LifecycleRea
       unavailable={evidence.overlappingApprovedRetainerPeriods?undefined:unavailable} />}
     {evidence.overlappingApprovedRetainerPeriods &&
       <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>}
+    {evidence.approvedPeriodRegistrationExceptions &&
+      <ApprovedPeriodExceptions exceptions={evidence.approvedPeriodRegistrationExceptions} contractContext={contractContext} />}
     {(showManagedService||entityType==='Engagement') && <PendingRegistration
       heading={'Accepted managed-service receipts awaiting billing registration'+(entityType==='Project'?' in the parent engagement':'')}
       noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
