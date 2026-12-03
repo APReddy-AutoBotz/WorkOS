@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
+import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
@@ -36,6 +37,7 @@ const base = '/api/v1/governed-tm-valuations',
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
+
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await withCommercialMigrationsThrough(142, rootDir => runMigrations({pool, rootDir, logger: {log() {}}}));
   assert.equal(
@@ -841,8 +843,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             expectedLineCount: source.lineCount,
             expectedLineageHash: source.lineageHash,
             reason: 'Synthetic invoice review',
-          },
-          submitted = ok(
+          };
+        const historicalReview = ok(
+          await request(approvalRoute + '/requests', {
+            method: 'POST', identity: ids.requester, body: {...requestCommand, requestId: randomUUID()},
+          }), 201,
+        ).approval;
+        const historicalWithdrawal = ok(await withLegacyReviewAudit(pool,true,() =>
+          request(approvalRoute + '/instances/' + historicalReview.id + '/withdrawals', {
+            method: 'POST', identity: ids.requester,
+            body: {expectedOwnerKey:invoiceRequesterKey, requestId:randomUUID(), reason:'Synthetic retained earlier withdrawal'},
+          })), 201).approval;
+        assert.equal(historicalWithdrawal.state.status, 'Cancelled');
+        const historicalAudit = await reviewCancellationAudit(pool, historicalReview.id);
+        assert.equal(historicalAudit.length, 1);
+        assert.equal(historicalAudit[0].old_value, null);
+        const submitted = ok(
             await request(approvalRoute + '/requests', {
               method: 'POST',
               identity: ids.requester,
@@ -861,6 +877,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
         await seedApprovalCompletionPolicy(pool,ids.manager.id);
         assert.deepEqual((await retainedReview()).rows, beforeUpgrade);
+        assert.deepEqual(await reviewCancellationAudit(pool, historicalReview.id), historicalAudit);
         for (const [stageDueMinutes, expected] of [[1,true],[2147483647,true],[null,false],[true,false],['1',false],[0,false],[1.5,false],[2147483648,false]]) {
           const checked = await pool.query('select valid_invoice_batch_approval_policy($1::jsonb) as valid', [{...policyInput, stageDueMinutes}]);
           assert.equal(checked.rows[0].valid, expected, String(stageDueMinutes));
@@ -1317,25 +1334,60 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).status,
           409,
         );
-        const pendingCancel = ok(
-          await request(route + '/batches/' + draft2.batch.id + '/cancellations', {
-            method: 'POST',
-            body: {
-              expectedOwnerKey: draft2.ownerKey,
-              requestId: randomUUID(),
-              expectedLineCount: 1,
-              expectedCancellationToken: await inspectCancellation(draft2.batch.id),
-              reason: 'Synthetic pending cancellation',
-            },
-          }),
-          201,
-        );
+        const withdrawalPath = approvalRoute + '/instances/' + review3.id + '/withdrawals';
+        const withdrawal = {
+          expectedOwnerKey:invoiceRequesterKey, requestId:randomUUID(), reason:'Synthetic active review withdrawal',
+        };
+        assert.equal((await request(withdrawalPath, {
+          method:'POST', identity:ids.manager, body:{...withdrawal, expectedOwnerKey:view3.ownerKey},
+        })).status, 403);
+        const withdraw = () => request(withdrawalPath, {method:'POST', identity:ids.requester, body:withdrawal});
+        const invalidAudit = await withLegacyReviewAudit(pool,false,withdraw);
+        assert.equal(invalidAudit.status,409,JSON.stringify(invalidAudit.body));
+        assert.equal(invalidAudit.body.error.code,'INVOICE_APPROVAL_CONFLICT');
+        assert.deepEqual(await reviewCancellationAudit(pool,review3.id),[]);
+        assert.equal((await pool.query('select count(*)::int n from invoice_batch_approval_invalidations where instance_id=$1',[review3.id])).rows[0].n,0);
+        assert.equal(ok(await request(approvalRoute + '/instances/' + review3.id)).approval.state.status,'Pending');
+        assert.equal(ok(await request(route + '/batches/' + draft2.batch.id)).batch.state,'Under Review');
+
+        const withdrawnResponse = await withdraw();
+        assert.equal(ok(withdrawnResponse,201).approval.state.status,'Cancelled');
+        assert.equal(ok(await withdraw()).replayed,true);
+        await assertReviewCancellationAudit(pool,{instanceId:review3.id,batchId:draft2.batch.id,actor:ids.requester,
+          headers:withdrawnResponse.response.headers,reason:'Scoped review withdrawal.'});
+        assert.equal(ok(await request(route + '/batches/' + draft2.batch.id)).batch.state,'Draft');
+        assert.equal((await pool.query('select count(*)::int n from invoice_draft_occupancies where batch_id=$1',[draft2.batch.id])).rows[0].n,1);
+
+        const activeSource = ok(await request(approvalRoute + '/sources/' + draft2.batch.id,{identity:ids.requester})).batch;
+        const activeReview = ok(await request(approvalRoute + '/requests',{
+          method:'POST',identity:ids.requester,
+          body:{...command2, requestId:randomUUID(), expectedLineCount:activeSource.lineCount, expectedLineageHash:activeSource.lineageHash},
+        }),201).approval;
+        const cancelPendingBody = {
+          expectedOwnerKey:draft2.ownerKey, requestId:randomUUID(), expectedLineCount:1,
+          expectedCancellationToken:await inspectCancellation(draft2.batch.id), reason:'Synthetic pending cancellation',
+        };
+        const cancelPending = () => request(route + '/batches/' + draft2.batch.id + '/cancellations', {
+          method:'POST', body:cancelPendingBody,
+        });
+        const invalidBatchAudit = await withLegacyReviewAudit(pool,false,cancelPending);
+        assert.equal(invalidBatchAudit.status,503,JSON.stringify(invalidBatchAudit.body));
+        assert.equal(invalidBatchAudit.body.error.code,'INVOICE_DRAFT_UNCONFIRMED');
+        assert.deepEqual(await reviewCancellationAudit(pool,activeReview.id),[]);
+        assert.equal(ok(await request(route + '/batches/' + draft2.batch.id)).batch.state,'Under Review');
+        assert.equal((await pool.query('select count(*)::int n from invoice_draft_occupancies where batch_id=$1',[draft2.batch.id])).rows[0].n,1);
+
+        const pendingCancellation = await cancelPending();
+        const pendingCancel = ok(pendingCancellation,201);
         assert.equal(pendingCancel.batch.state, 'Cancelled');
+        assert.equal(ok(await cancelPending()).replayed,true);
+        await assertReviewCancellationAudit(pool,{instanceId:activeReview.id,batchId:draft2.batch.id,actor:ids.manager,
+          headers:pendingCancellation.response.headers,reason:'Scoped review cancellation.'});
         assert.equal(
           (
             await pool.query('select status from approval_records where entity_type=$1 and entity_id=$2', [
               'InvoiceBatchApproval',
-              review3.id,
+              activeReview.id,
             ])
           ).rows[0].status,
           'Cancelled',
@@ -1445,7 +1497,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           0,
         );
         const staleCancelled = ok(
-          await request(route + '/batches/' + draft3.batch.id + '/cancellations', {
+          await withLegacyReviewAudit(pool,true,async () => request(route + '/batches/' + draft3.batch.id + '/cancellations', {
             method: 'POST',
             body: {
               expectedOwnerKey: draft3.ownerKey,
@@ -1454,10 +1506,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               expectedCancellationToken: await inspectCancellation(draft3.batch.id),
               reason: 'Synthetic stale cancellation',
             },
-          }),
+          })),
           201,
         );
         assert.equal(staleCancelled.batch.state, 'Cancelled');
+        const rollbackAudit = await reviewCancellationAudit(pool,review4.id);
+        assert.equal(rollbackAudit.length,1);
+        assert.equal(rollbackAudit[0].old_value,null);
+        assert.deepEqual(rollbackAudit[0].new_value,{batchId:draft3.batch.id,instanceId:review4.id,invalidationId:rollbackAudit[0].entity_id});
         assert.equal(ok(await request(b + '/register')).items[0].id, item.id);
 
         const draft4 = ok(

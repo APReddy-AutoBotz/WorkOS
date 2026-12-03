@@ -1,4 +1,5 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import { runMigrations } from '../server/migration-runner.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -546,18 +547,28 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           assert.equal(blocked.status,409,JSON.stringify(blocked.body));
           assert.equal((await pool.query('select 1 from invoice_batch_approval_transitions where instance_id=$1',[firstReview.id])).rowCount,0);
         }
-        const withdrawn = ok(
-          await request(invoiceApproval + '/instances/' + firstReview.id + '/withdrawals', {
-            method: 'POST',
-            identity: ids.requester,
-            body: {
-              expectedOwnerKey: requesterInvoiceKey,
-              requestId: randomUUID(),
-              reason: 'Synthetic review withdrawal',
-            },
-          }),
-          201,
-        );
+        const withdraw = () => request(invoiceApproval + '/instances/' + firstReview.id + '/withdrawals', {
+          method: 'POST',
+          identity: ids.requester,
+          body: {
+            expectedOwnerKey: requesterInvoiceKey,
+            requestId: randomUUID(),
+            reason: 'Synthetic review withdrawal',
+          },
+        });
+        const withdrawalResponse = verifyPurchaseOrder
+          ? await withdraw() : await withLegacyReviewAudit(pool,true,withdraw);
+        const withdrawn = ok(withdrawalResponse,201);
+        if (verifyPurchaseOrder) {
+          await assertReviewCancellationAudit(pool,{instanceId:firstReview.id,batchId:draft.batch.id,
+            actor:ids.requester,headers:withdrawalResponse.response.headers,reason:'Scoped review withdrawal.'});
+        } else {
+          const historicalAudit = await reviewCancellationAudit(pool,firstReview.id);
+          assert.equal(historicalAudit.length,1);
+          assert.equal(historicalAudit[0].old_value,null);
+          assert.deepEqual(historicalAudit[0].new_value,{batchId:draft.batch.id,instanceId:firstReview.id,
+            invalidationId:historicalAudit[0].entity_id});
+        }
         assert.equal(withdrawn.approval.state.status, 'Cancelled');
         assert.equal(ok(await request(drafts + '/batches/' + draft.batch.id)).batch.state, 'Draft');
         assert.equal(

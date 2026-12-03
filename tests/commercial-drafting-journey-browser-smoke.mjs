@@ -3,6 +3,7 @@ import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import {verifyRecoveredCredit} from './support/retainer-credit-recovery.mjs';
 import {INVOICE_EXPORT_EVENT_KEYS} from '../shared/invoice-export-notification.mjs';
 import {verifyRetainerRiskDelivery} from './support/retainer-risk-delivery-journey.mjs';
+import {assertReviewCancellationAudit} from './support/invoice-review-audit-test.mjs';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
@@ -1050,6 +1051,8 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.equal((await cancelled.json()).receipt.state,'Cancelled');
           assert.equal(checked(await cancel(cancelled.request().postDataJSON()),200).replayed,true);
           assert.equal((await pool.query("select status from approval_records where entity_type='InvoiceBatchApproval' and entity_id=$1",[pending.id])).rows[0].status,'Cancelled');
+          await assertReviewCancellationAudit(pool,{instanceId:pending.id,batchId:correction.batchId,actor:finance,
+            headers:new Headers(await cancelled.allHeaders()),reason:'Scoped review cancellation.'});
           correction=checked(await apiRequest(reservePath,{method:'POST',identity:finance,body:{expectedOwnerKey:ownerKey,
             requestId:crypto.randomUUID(),reason:'Reacquire released adjustments',itemIds}})).receipt;
           const source=checked(await act('/sources/'+correction.batchId,finance),200).batch;
