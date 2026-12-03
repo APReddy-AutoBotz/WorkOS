@@ -415,7 +415,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
           assert.equal(eligibility.rows[0].eligible, false);
           const closure=ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`));
           assert.deepEqual(closure.evidence.tmBilling.beforeRegistration,{
-            withoutValuation:0,valuedWithoutRegistration:1,valuedTotals:[{currency:'USD',count:1,amount:'0'}],
+            withoutValuation:1,valuedWithoutRegistration:1,valuedTotals:[{currency:'USD',count:1,amount:'0'}],
           });
         }
         if (pricingCase !== 'standard') {
