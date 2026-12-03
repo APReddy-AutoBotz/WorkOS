@@ -11,41 +11,53 @@ const sensitiveIdentityKeys = new Set([
   'upn',
 ]);
 const sensitiveHistoryKeys = new Set(['actionurl']);
-const bearerTeamsActionUrlPattern = /(?:https?:\/\/[^\s\"'<>]*)?\/teams\/actions\/[a-z0-9_-]+/gi;
+const bearerTeamsActionUrlPattern = /(?:https?:\/\/[^\s\"'<>]*?)?\/teams\/actions\/([a-z0-9_-]+)/gi;
+const teamsActionTokenPattern = /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-f0-9]{64})$/i;
 
 const normalizeKey = key => key.toLowerCase().replaceAll('_', '').replaceAll('-', '');
 
-const collectSensitiveIdentityValues = (value, values = new Set()) => {
+const collectSensitiveHistoryValues = (value, values = {identities:new Set(), actionTokens:new Set()}) => {
+  if (typeof value === 'string') {
+    for (const [, token] of value.matchAll(bearerTeamsActionUrlPattern)) {
+      if (teamsActionTokenPattern.test(token)) values.actionTokens.add(token);
+    }
+    return values;
+  }
   if (Array.isArray(value)) {
-    value.forEach(item => collectSensitiveIdentityValues(item, values));
+    value.forEach(item => collectSensitiveHistoryValues(item, values));
     return values;
   }
   if (!value || typeof value !== 'object') return values;
   for (const [key, child] of Object.entries(value)) {
-    if (sensitiveIdentityKeys.has(normalizeKey(key)) && typeof child === 'string' && child) values.add(child);
-    collectSensitiveIdentityValues(child, values);
+    if (sensitiveIdentityKeys.has(normalizeKey(key)) && typeof child === 'string' && child) values.identities.add(child);
+    collectSensitiveHistoryValues(child, values);
   }
   return values;
 };
 
 export const redactIdentityFields = value => {
-  return redactIdentityFieldsWithValues(value, collectSensitiveIdentityValues(value));
+  return redactHistoryWithValues(value, collectSensitiveHistoryValues(value));
 };
 
-const redactIdentityFieldsWithValues = (value, sensitiveValues) => {
-  if (typeof value === 'string') {
-    return value.replace(bearerTeamsActionUrlPattern, '[redacted action URL]');
-  }
-  if (Array.isArray(value)) return value.map(item => redactIdentityFieldsWithValues(item, sensitiveValues));
+const redactHistoryText = (value, actionTokens) => {
+  if (typeof value !== 'string') return value;
+  let redacted = value.replace(bearerTeamsActionUrlPattern, '[redacted action URL]');
+  for (const token of actionTokens) redacted = redacted.replaceAll(token, '[redacted action token]');
+  return redacted;
+};
+
+const redactHistoryWithValues = (value, sensitiveValues) => {
+  if (typeof value === 'string') return redactHistoryText(value, sensitiveValues.actionTokens);
+  if (Array.isArray(value)) return value.map(item => redactHistoryWithValues(item, sensitiveValues));
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value)
     .filter(([key, child]) => {
       const normalizedKey = normalizeKey(key);
       return !sensitiveIdentityKeys.has(normalizedKey)
         && !sensitiveHistoryKeys.has(normalizedKey)
-        && !(normalizedKey === 'id' && containsSensitiveIdentityValue(child, sensitiveValues));
+        && !(normalizedKey === 'id' && containsSensitiveIdentityValue(child, sensitiveValues.identities));
     })
-    .map(([key, child]) => [key, redactIdentityFieldsWithValues(child, sensitiveValues)]));
+    .map(([key, child]) => [key, redactHistoryWithValues(child, sensitiveValues)]));
 };
 
 const containsSensitiveIdentityValue = (reference, sensitiveValues) => {
@@ -55,11 +67,13 @@ const containsSensitiveIdentityValue = (reference, sensitiveValues) => {
 };
 
 export const redactAuditHistoryRows = rows => rows.map(row => {
-  const sensitiveValues = collectSensitiveIdentityValues([row.old_value, row.new_value]);
+  const sensitiveValues = collectSensitiveHistoryValues([
+    row.old_value, row.new_value, row.details, row.reason, row.entity_id, row.source_identifier,
+  ]);
   const redacted = {
     ...row,
-    old_value: redactIdentityFieldsWithValues(row.old_value, sensitiveValues),
-    new_value: redactIdentityFieldsWithValues(row.new_value, sensitiveValues),
+    old_value: redactHistoryWithValues(row.old_value, sensitiveValues),
+    new_value: redactHistoryWithValues(row.new_value, sensitiveValues),
   };
   if (row.module === 'Notifications' && row.action === 'Send Notification') {
     for (const key of ['old_value','new_value']) {
@@ -67,27 +81,28 @@ export const redactAuditHistoryRows = rows => rows.map(row => {
         redacted[key] = {...redacted[key],deliveryResults:safeNotificationDeliveryResults(redacted[key].deliveryResults)};
     }
   }
-  if (Object.hasOwn(row, 'entity_id')) {
-    redacted.entity_id = containsSensitiveIdentityValue(row.entity_id, sensitiveValues) ? null : row.entity_id;
+  for (const key of ['details', 'reason']) {
+    if (Object.hasOwn(row, key)) redacted[key] = redactHistoryText(row[key], sensitiveValues.actionTokens);
   }
-  if (Object.hasOwn(row, 'source_identifier')) {
-    redacted.source_identifier = containsSensitiveIdentityValue(row.source_identifier, sensitiveValues)
-      ? null
-      : row.source_identifier;
+  for (const key of ['entity_id', 'source_identifier']) {
+    if (Object.hasOwn(row, key)) {
+      redacted[key] = containsSensitiveIdentityValue(row[key], sensitiveValues.identities)
+        ? null : redactHistoryText(row[key], sensitiveValues.actionTokens);
+    }
   }
   return redacted;
 });
 
 export const redactIntegrationHistoryRows = rows => rows.map(row => {
-  const sensitiveValues = collectSensitiveIdentityValues([row.request_payload, row.response_payload]);
+  const sensitiveValues = collectSensitiveHistoryValues([row.request_payload, row.response_payload, row.entity_id]);
   return {
     ...row,
-    entity_id: row.event_type === 'EntraLoginRejected' || containsSensitiveIdentityValue(row.entity_id, sensitiveValues)
+    entity_id: row.event_type === 'EntraLoginRejected' || containsSensitiveIdentityValue(row.entity_id, sensitiveValues.identities)
       ? null
-      : row.entity_id,
-    request_payload: isNotificationDeliveryEvent(row.event_type) ? {} : redactIdentityFieldsWithValues(row.request_payload, sensitiveValues),
+      : redactHistoryText(row.entity_id, sensitiveValues.actionTokens),
+    request_payload: isNotificationDeliveryEvent(row.event_type) ? {} : redactHistoryWithValues(row.request_payload, sensitiveValues),
     response_payload: isNotificationDeliveryEvent(row.event_type)
       ? safeNotificationMetadata(row.response_payload,row.status==='Failed')
-      : redactIdentityFieldsWithValues(row.response_payload, sensitiveValues),
+      : redactHistoryWithValues(row.response_payload, sensitiveValues),
   };
 });

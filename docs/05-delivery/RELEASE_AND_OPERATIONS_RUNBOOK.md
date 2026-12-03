@@ -10,7 +10,7 @@ Apply migration 142 before starting the updated application. It assigns referenc
 
 Find the action's non-bearer reference in Teams creation, delivery and execution history for the selected legal entity. Match each integration event to its audit by operation ID. The delivery audit records the recipient, notification and channel result. The recipient's message carries the action link. The execution audit shows when the action was consumed and, for a decision, links the pending and resulting approval states. The decision stores the same credential-redacted reason in approval history and the audit. If execution audit persistence fails, the token stays unused and any affected approval stays pending. Retry the original action after the audit store recovers.
 
-The delivery receipt applies to newly sent Teams actions. Historical audits retain their original data and follow the buyer's audit retention policy. Use the provider and delivery history to confirm an ambiguous send before repeating it.
+The delivery receipt applies to newly sent Teams actions. Historical audits retain their original data and follow the buyer's audit retention policy. Audit and integration history and audit CSV exports mask old action links and standalone action credentials identified from a link in the same record. Use the provider and delivery history to confirm an ambiguous send before repeating it.
 
 Run `npm run test:legacy-approval-scope` and `npm run test:legacy-approval-browser` against disposable PostgreSQL and Chromium for the issuance, decision and replay checks. Application rollback preserves existing tokens and audit history and requires no migration.
 

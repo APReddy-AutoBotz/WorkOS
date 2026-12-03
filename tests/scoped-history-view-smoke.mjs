@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {
   redactAuditHistoryRows,
   redactIdentityFields,
@@ -71,5 +72,18 @@ assert.equal(events[2].entity_id, 'portal-link-test');
 assert.equal(events[3].entity_id, null, 'integration history must hide a legacy row ID containing a provider subject');
 assert.deepEqual(events[3].response_payload, {nested: {}, status: 'Linked'},
   'integration history must also hide a nested ID whose matching subject appears elsewhere in the row');
+
+const firstAction = randomUUID();
+const secondAction = randomBytes(32).toString('hex');
+const safeReference = randomUUID();
+const [historicalDelivery] = redactIntegrationHistoryRows([{
+  event_type:'TeamsActionNotificationSent',
+  entity_id:safeReference,
+  request_payload:{details:`Actions ${firstAction} and ${secondAction}`},
+  response_payload:{message:`https://app.example.test/teams/actions/${firstAction},https://app.example.test/teams/actions/${secondAction}`},
+}]);
+assert.equal(historicalDelivery.entity_id, safeReference);
+assert.deepEqual(historicalDelivery.request_payload, {details:'Actions [redacted action token] and [redacted action token]'});
+assert.deepEqual(historicalDelivery.response_payload, {message:'[redacted action URL],[redacted action URL]'});
 
 console.log('Scoped history view smoke tests passed.');
