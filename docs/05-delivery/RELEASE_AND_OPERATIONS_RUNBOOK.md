@@ -167,7 +167,13 @@ Each of the four direct-manager phases runs six rounds of 75 simultaneous reques
 
 ### Dashboard startup
 
-Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scoped submitted count and at most one latest approved billable-hours row per visible worker. The endpoint uses the timesheet permission and row scope. When the dashboard report is unavailable, the overview count supplies **Pending Logs**. Header search uses employee directory records. Check the dashboard and search with a cached production frontend, confirm the overview request succeeds, and measure until the server-backed report is visible. The startup trace should contain no full timesheet history request. Rehearse with representative buyer hardware and network conditions for final acceptance. No migration is required. Roll back by deploying the previous application image.
+Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scoped submitted count and at most one latest approved billable-hours row per visible worker. The endpoint uses the timesheet permission and row scope. When the dashboard report is unavailable, the overview count supplies **Pending Logs**. Check the dashboard with a cached production frontend, confirm the overview request succeeds, and measure until the server-backed report is visible. The startup trace should contain no full timesheet history request. Rehearse with representative buyer hardware and network conditions for final acceptance. No migration is required. Roll back by deploying the previous application image.
+
+### Workspace header search
+
+Open the search control for permitted page shortcuts. When a search term is entered, `GET /api/v1/workspace-search` resolves the active role, legal entity, permissions and relevant worker, project and client relationships. Each response contains at most eight records with display fields and identifiers. Worker email can match an authorized record, while its address stays out of the response. An unavailable request keeps page shortcuts usable and shows the search error. The frontend cancels stale searches when the query changes or the role or legal entity switches.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` with the disposable PostgreSQL test service and pinned Chromium. Check the idle header request trace, entity scope, permission revocation, result cap and late responses. The schema requires no migration. Roll back by deploying the previous application image.
 
 ### Report export isolation
 

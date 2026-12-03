@@ -183,6 +183,8 @@ WOS-COM-003 and WOS-COM-006 — Adopted-rate ties return two scoped candidate ID
 
 WOS-COM-001–003 — The rate adoption browser journey compares the inspected adoption receipt with the original persisted decision and checks the resolved source binding, version, UTC effective range and priority.
 
+WOS-NFR-PERF-005 and WOS-IAM-005/010. Header search keeps page shortcuts local and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
+
 WOS-NFR-PERF-005 and WOS-NFR-SEC-004 — billing and cost candidate history uses bounded pages with a source-scoped version cursor. The rate-candidate browser/API journey checks navigation, concurrent insertion, source mismatch and denied access.
 
 WOS-NFR-PERF-001/002/003/008 — the Standard-profile release check measures 90 staged submissions, 90 first-stage decisions and 90 final decisions with concurrent employee reads and scoped reports. PostgreSQL assertions verify intermediate and final source state, independent actors and notification recipients.

@@ -325,6 +325,9 @@ jobs:
       - name: Verify scoped workforce directory journey
         run: npm run test:workforce-directory-journey
 
+      - name: Verify bounded workspace header search in Chromium and PostgreSQL
+        run: node tests/workspace-search-journey-browser-smoke.mjs
+
       - name: Verify billing and cost candidates journey
         run: npm run test:rate-candidate-journey
 
