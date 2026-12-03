@@ -6,6 +6,7 @@ import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
 import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 import {seedExpiredPurchaseOrder} from './purchase-order-expiry-fixture.mjs';
 import {verifyRiskNoticePolicyRevisions} from './risk-notice-policy-audit-test.mjs';
+import {assertRiskRoutingAssignmentAudits,rejectIncompleteRiskRoutingAudit} from './risk-routing-assignment-audit-test.mjs';
 
 export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId,orderNumber,commitmentLineId,scope,today,work,open,historicalOrder,origin}) {
   const assignment='/purchase-orders/'+orderId+'/risk-assignments', policy='/purchase-orders/'+orderId+'/risk-policy';
@@ -30,8 +31,15 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   assert.equal(sibling.status,201,JSON.stringify(sibling.body));
   const assigned=[roots.engagement.id,sibling.body.id];
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Employee','employees.view',true) on conflict(role_name,permission_key) do update set enabled=true");
-  const saved=await post(assignment,{expectedVersion:0,engagementIds:assigned,reason:'Route the shared order explicitly'});
+  const initialAssignment={expectedVersion:0,engagementIds:assigned,reason:'Route the shared order explicitly'};
+  assert.equal((await post(assignment,{...initialAssignment,engagementIds:['synthetic-unavailable-engagement']})).status,409);
+  const saved=await post(assignment,initialAssignment);
   assert.equal(saved.status,201,JSON.stringify(saved.body));
+  assert.deepEqual((await post(assignment,{...initialAssignment,engagementIds:[...assigned].reverse()})).body,saved.body);
+  const verifyAssignments=(sets)=>assertRiskRoutingAssignmentAudits({
+    pool,scope,actor:ids.requester,sourceId:orderId,family:'purchase_order',
+  },sets);
+  await verifyAssignments([assigned]);
   // Use the employee account already linked to the engagement owner, if present.
   let owner=(await pool.query('select id,username from users where employee_record_id=$1',[scope.ownerId])).rows[0];
   if (!owner) {
@@ -61,8 +69,13 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   await verifyRiskNoticePolicyRevisions({pool,scope,actor:ids.requester,sourceId:orderId,
     action:'Configure Purchase Order Risk Notices',entityType:'Purchase Order Risk Policy',prior:configured.body.latest,
     publish:input=>post(policy,input),read:()=>request(policy,{identity:ids.requester})});
-  const clear=await post(assignment,{expectedVersion:1,engagementIds:[],reason:'Review removed engagement assignment'});
+  const clearCommand={expectedVersion:1,engagementIds:[],reason:'Review removed engagement assignment'};
+  await rejectIncompleteRiskRoutingAudit({pool,clearCommand,publish:input=>post(assignment,input),
+    read:()=>request(assignment,{identity:ids.requester})});
+  await verifyAssignments([assigned]);
+  const clear=await post(assignment,clearCommand);
   assert.equal(clear.status,201);
+  assert.deepEqual((await post(assignment,clearCommand)).body,clear.body);
   const retry=async()=>{await pool.query('update po_risk_dispatch set next_attempt=now() where event_id=$1',[pending.id]);await processPurchaseOrderRisks(pool);};
   await retry();
   assert.equal((await state()).failure,'RECIPIENTS_UNAVAILABLE');
@@ -157,6 +170,7 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   }
 
   assert.equal((await post(assignment,{expectedVersion:3,engagementIds:[roots.engagement.id],reason:'Only the first engagement remains assigned'})).status,201);
+  await verifyAssignments([assigned,[],assigned,[roots.engagement.id]]);
   const revoked=await request(work+'/inbox/'+other.id+'/read',{identity:ids.optional,method:'POST',
     body:{expectedOwnerKey:(await request(work+'/inbox',{identity:ids.optional})).body.ownerKey}});
   assert.equal(revoked.status,404);

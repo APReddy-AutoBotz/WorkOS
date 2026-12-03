@@ -1281,6 +1281,12 @@ Apply migration 180 before activating expanded audit history for fixed-fee risk,
 
 An incomplete current audit rolls back the policy revision. Retry the original configuration to recover a committed version after an uncertain response. Keep migration 180 and existing audit receipts when rolling back the application. The earlier application can continue to publish with its original audit format.
 
+### Commercial risk-routing assignment audits
+
+Apply migration 181 before activating expanded assignment audit history. In the authorized legal entity's **Commercial Notifications** audit, find **Assign PO Risk Engagements** for the released purchase order or **Assign Retainer Risk Engagements** for the retainer contract version. The before and after values show the source, assignment revision and engagement identifiers. An empty engagement list records an explicit clearing. The authorized assignment ledger retains the buyer's reason, and delivery history shows each recipient outcome.
+
+An incomplete current audit rolls back the assignment revision. After an uncertain response, inspect the current assignment and retry the original command in the same scope with the original actor and active role. Keep migration 181 and existing receipts on application rollback. The earlier application can continue to record assignment revisions with its original audit format.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
