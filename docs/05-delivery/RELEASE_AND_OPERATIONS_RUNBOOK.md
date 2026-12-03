@@ -1263,6 +1263,12 @@ Apply migration 177 before activating policy publication audit snapshots for rat
 
 An incomplete current audit rolls back the policy publication. If a response was lost, resend the same request identifier and fields to recover the retained result. Application rollback can use the previous writer with migration 177 installed. Preserve the migration and existing audit rows in either format.
 
+### Commercial source lineage audits
+
+Apply migration 178 before activating expanded commercial source evidence. Look for **Adopt Approved Source** to find the approved candidate version, effective period, policy, owner event and final decision. Look for **Calculate Work** to find the resulting snapshot's source work date, decision, policy version and billing adoption. The general valuation audit records whether it used a protected cost source. Open the scoped valuation to inspect that source or any calculation amounts.
+
+Incomplete current evidence rolls back the adoption or calculation. Use the original scoped receipt to reconcile an uncertain request. Earlier application versions can continue to write their reference receipts with migration 178 installed. Retain the migration and both audit formats on application rollback.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

@@ -22,6 +22,7 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import { assertCommercialSourceLineageAudit, withMissingCommercialSourceLineage } from './support/commercial-source-lineage-audit-test.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -427,6 +428,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(created.billingAdoptionId, billing.id);
       assert.equal(created.costAdoptionId, cost.id);
       assert.equal(ok(await request(base + '/valuations', { method: 'POST', body: cmd })).replayed, true);
+      await assertCommercialSourceLineageAudit(pool, {
+        entityType: 'TMValuation', entityId: created.id, actor: ids.manager,
+        expected: { valuationId: created.id, submissionId: cmd.submissionId, entryId: cmd.entryId },
+      });
       assert.equal(
         (await request(base + '/valuations', { method: 'POST', body: { ...cmd, requestId: randomUUID() } }))
           .status,
@@ -653,6 +658,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal((await request(base + '/valuations', { method: 'POST', body: tiedCmd })).status, 409);
       const higher = await makeRate('billing', '90.0000', 2),
         thirdCmd = { ...tiedCmd, requestId: randomUUID(), billingAdoptionId: higher.id };
+      await withMissingCommercialSourceLineage(pool, () => request(base + '/valuations', { method: 'POST', body: thirdCmd }));
+      assert.equal((await pool.query('select count(*)::int n from commercial_tm_valuations where entry_id=$1',
+        [third.entryId])).rows[0].n, 0);
       await pool.query(
         "create function synthetic_tm_audit_failure() returns trigger language plpgsql as $$begin if new.module='T&M Valuation' then raise exception 'Synthetic audit unavailable';end if;return new;end$$;create trigger synthetic_tm_audit_failure before insert on audit_logs for each row execute function synthetic_tm_audit_failure()",
       );
@@ -671,7 +679,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           'drop trigger synthetic_tm_audit_failure on audit_logs;drop function synthetic_tm_audit_failure()',
         );
       }
-      ok(await request(base + '/valuations', { method: 'POST', body: thirdCmd }), 201);
+      const recovered = ok(await request(base + '/valuations', { method: 'POST', body: thirdCmd }), 201).valuation;
+      assert.equal(ok(await request(base + '/valuations', { method: 'POST', body: thirdCmd })).replayed, true);
+      await assertCommercialSourceLineageAudit(pool, {
+        entityType: 'TMValuation', entityId: recovered.id, actor: ids.manager,
+        expected: {
+          valuationId: recovered.id, submissionId: thirdCmd.submissionId, entryId: thirdCmd.entryId,
+          decisionId: recovered.decisionId, engagementId: thirdCmd.engagementId,
+          policyId: policy.id, policyVersion: policy.sequence, policyEffectiveFrom: policy.effectiveFrom,
+          workDate: fx.today, billingAdoptionId: higher.id, hasCostSource: true,
+        },
+      });
       assert.equal(
         ok(await request(base + '/valuations/' + created.id)).valuation.result.billableValue,
         '125.15',

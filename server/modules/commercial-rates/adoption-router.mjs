@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { rateAdoptionAuditValue } from '../approvals/commercial-source-lineage-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
@@ -204,7 +205,7 @@ export const createRateAdoptionRouter = (o) => {
         action: 'Adopt Approved Source',
         entityType: 'CommercialRateAdoption',
         entityId: eventId,
-        newValue: { adoptionId: eventId, candidateId: d.candidateId, approvalId: d.approvalId },
+        newValue: await rateAdoptionAuditValue(c, row, scope(r)),
         reason: 'Protected approved source adopted.',
         details: 'Explicit source authority only; no valuation or invoice.',
       });

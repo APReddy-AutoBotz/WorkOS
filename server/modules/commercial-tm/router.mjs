@@ -1,6 +1,7 @@
 import { registerPeriodRoutes } from './period-versions.mjs';
 import { effectiveTmPolicyReview, lockTmPolicyReview, registerTmPolicyReviews } from './policy-reviews.mjs';
 import { Router } from 'express';
+import { tmValuationAuditValue } from '../approvals/commercial-source-lineage-audit.mjs';
 import {approvedTmWorkSources, tmValuationReadPermissions} from './approved-work.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -546,7 +547,7 @@ export const createGovernedTmRouter = (o) => {
         action: 'Calculate Work',
         entityType: 'TMValuation',
         entityId: eventId,
-        newValue: { valuationId: eventId, submissionId: d.submissionId, entryId: d.entryId },
+        newValue: await tmValuationAuditValue(c, row, scope(r)),
         reason: 'Protected source-bound valuation.',
         details: 'Operational calculation evidence; no eligibility or invoice.',
       });
