@@ -1,6 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migration-runner.mjs';
@@ -393,6 +394,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(final.state.status, 'Approved');
       await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req2.id },
         [[admin, 'Pending'], [reviewer, 'Pending', 'Approved'], [fx.identities.reader, 'Approved', 'Approved']]);
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'CommercialCandidateApproval', policy: pol2, date: fx.today, actor: admin,
+        legacyAfter: { approvalEventId: pol2.id, instanceId: pol2.id },
+      });
+      const reviseRatePolicy = {
+        ...polCmd, requestId: randomUUID(), expectedLatestId: pol2.id, effectiveFrom: shift(fx.today, 1),
+        definition: { ...def2, stageDueMinutes: 5, templates: def2.templates.map(t => ({
+          ...t, subject: 'Synthetic next stage {{stageNumber}}',
+        })) },
+      };
+      const publishRatePolicy = (body) => request(root + '/policies', { method: 'POST', body });
+      await assertIncompletePolicyRejected(pool, 'CommercialCandidateApproval', reviseRatePolicy.requestId,
+        () => publishRatePolicy(reviseRatePolicy));
+      const revisedRatePolicy = ok(await publishRatePolicy(reviseRatePolicy), 201).policy;
+      assert.equal((await publishRatePolicy({ ...reviseRatePolicy, requestId: randomUUID() })).status, 409);
+      assert.equal(ok(await publishRatePolicy(reviseRatePolicy)).replayed, true);
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'CommercialCandidateApproval', policy: revisedRatePolicy, date: reviseRatePolicy.effectiveFrom,
+        actor: admin, prior: pol2, priorDate: fx.today, changedRules: ['templates', 'stageDueMinutes'],
+        legacyBefore: { approvalEventId: pol2.id, stageDueMinutes: null },
+        legacyAfter: { approvalEventId: revisedRatePolicy.id, instanceId: revisedRatePolicy.id, stageDueMinutes: 5 },
+      });
       await assertApprovalCompletionProjection(pool,'CommercialCandidate',req2.id);
       assert.equal(
         (await pool.query('select status from approval_records where entity_id=$1', [req2.id])).rows[0]
@@ -531,6 +554,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           }),
           201,
         ).approval;
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'CommercialCandidateApproval', policy: costPolicy, date: fx.today, actor: admin,
+        legacyAfter: { approvalEventId: costPolicy.id, instanceId: costPolicy.id },
+      });
       await assertCommercialPromptCurrent(pool,costIntent,false);
       assert.equal((await sendPrompt({...costCommand, requestId:randomUUID()})).status, 409);
       assert.deepEqual(ok(await sendPrompt(costCommand)).prompt, costPrompt);

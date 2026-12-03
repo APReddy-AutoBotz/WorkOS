@@ -1257,6 +1257,12 @@ Apply migration 176 before activating state capture for rate and cost candidate 
 
 The audit retains the acting account, active role and request identifiers. Financial values and the reason entered by the reviewer remain in the protected records. An incomplete current audit rolls back the review or decision and its effects. After an uncertain response, read the original scoped receipt before retrying. Roll back the application with migration 176 installed and retain the existing audit rows. Earlier writers continue to use their original receipt format.
 
+### Commercial policy publication audits
+
+Apply migration 177 before activating policy publication audit snapshots for rate and cost candidate approval, T&M and milestone eligibility, and invoice batch approval. In the authorized legal entity's audit history, find **Configure Candidate Approval** or **Configure Policy** using the published policy identifier. Compare the previous and published sequence, predecessor, effective date, and redacted review rules. The changed-rule list identifies reviewer assignment or template changes without including account identifiers or template text. Existing timing and notification audit details remain available, and the publication reason is retained with its protected policy.
+
+An incomplete current audit rolls back the policy publication. If a response was lost, resend the same request identifier and fields to recover the retained result. Application rollback can use the previous writer with migration 177 installed. Preserve the migration and existing audit rows in either format.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

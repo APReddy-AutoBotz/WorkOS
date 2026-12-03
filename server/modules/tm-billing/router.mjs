@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -435,7 +436,9 @@ export const createTmBillingRouter = (o) => {
         action: 'Configure Policy',
         entityType: 'TmBillingPolicy',
         entityId: pid,
-        newValue: { policyId: pid, engagementId: d.engagementId },
+        ...await commercialPolicyPublicationAudit(c, 'tm', pid, scope(r), {
+          newValue: { policyId: pid, engagementId: d.engagementId },
+        }),
         reason: 'Prospective billing review policy.',
         details: 'No role or account grant was created.',
       });

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -427,7 +428,9 @@ export const createMilestoneBillingRouter = (o) => {
         action: 'Configure Policy',
         entityType: 'MilestoneBillingPolicy',
         entityId: policyId,
-        newValue: { policyId, engagementId: d.engagementId },
+        ...await commercialPolicyPublicationAudit(c, 'milestone', policyId, scope(r), {
+          newValue: { policyId, engagementId: d.engagementId },
+        }),
         reason: 'Prospective milestone review policy.',
         details: 'No role or account grant was created.',
       });

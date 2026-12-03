@@ -1,5 +1,6 @@
 import { correctionApprovalBatch, correctionScopeAvailable } from './correction-batch.mjs';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { approvalBatchModel, loadMilestoneApprovalBatch } from './milestone-batch.mjs';
 import { Router } from 'express';
@@ -272,8 +273,10 @@ export const createInvoiceBatchApprovalRouter = (o) => {
         action: 'Configure Policy',
         entityType: 'InvoiceBatchPolicy',
         entityId: policyId,
-        oldValue: timed && prior ? { policyId: prior.id, stageDueMinutes: previousDuration } : null,
-        newValue: { policyId, engagementId: d.engagementId, ...(timed ? { stageDueMinutes: duration } : {}) },
+        ...await commercialPolicyPublicationAudit(c, 'invoice', policyId, scope(r), {
+          oldValue: timed && prior ? { policyId: prior.id, stageDueMinutes: previousDuration } : null,
+          newValue: { policyId, engagementId: d.engagementId, ...(timed ? { stageDueMinutes: duration } : {}) },
+        }),
         reason: 'Prospective invoice batch policy.',
         details: 'No role or account grant was created.',
       });
