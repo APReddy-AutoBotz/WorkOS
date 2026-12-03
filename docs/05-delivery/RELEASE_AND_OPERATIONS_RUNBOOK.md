@@ -1359,6 +1359,12 @@ Apply migration `182_wos06_billing_register_lifecycle_lock.sql` with the applica
 
 For application rollback, retain migration 182 and all existing register evidence. The trigger keeps the same lock for an older writer that reaches the register. Under contention the older writer can return a retryable conflict and leave its transaction uncommitted. Application rollback and migration replay leave the existing register rows and grants intact.
 
+### Registered billing in the closure preflight
+
+The preflight field `billingRegisterBlockers` reports a missing register item, an item awaiting billing confirmation, a mismatched confirmation or an unverified retained source. Invoice view access and every billing source permission applicable to the scoped engagements are required. If any permission is unavailable, the field is `null` and `registeredBilling` appears in `unresolvedChecks`. An empty array means every event in this register check has its exact registered item and confirmation. Work and charges awaiting eligibility, other commercial dependencies and ownership still require separate checks.
+
+Check each reported category in the billing register and invoice workflows. A charge and its credit each need their own confirmed line, even when their amounts offset. T&M uses the project retained on the original valuation. A project check includes non-T&M charges in its parent engagement and reports unverified attribution if a T&M source cannot be reliably assigned. Application rollback restores the workforce-only preflight and requires no schema change.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

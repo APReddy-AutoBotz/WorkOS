@@ -614,9 +614,27 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(preflight.response.headers.get('cache-control'),'no-store');
       assert.deepEqual(preflight.body,{entityType:type,entityId:id,checkedOn:today,available:false,
         workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
-        unresolvedChecks:['approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
+        billingRegisterBlockers:null,
+        unresolvedChecks:['registeredBilling','approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
+    const managedModel=models.find(({model})=>model==='managed_service');
+    const managedPreflight=preflightPath('Engagement',managedModel.engagement.id);
+    const addFinanceGrants=async keys=>(await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing returning permission_key`,[identities.manager.id,keys])).rows.map(row=>row.permission_key);
+    const invoiceGrants=await addFinanceGrants(['commercial.tm_billing.view','commercial.invoice_drafts.view',
+      'commercial.invoice_export.view','notifications.view','commercial.service_units.issue']);
+    const partialFinance=await request(managedPreflight);
+    assert.equal(partialFinance.status,200);
+    assert.equal(partialFinance.body.billingRegisterBlockers,null,'both managed-service billing source grants apply even before any register rows exist');
+    const periodGrant=await addFinanceGrants(['commercial.service_periods.issue']);
+    const completeFinance=await request(managedPreflight);
+    assert.equal(completeFinance.status,200);
+    assert.deepEqual(completeFinance.body.billingRegisterBlockers,[]);
+    assert.ok(!completeFinance.body.unresolvedChecks.includes('registeredBilling'));
+    assert.equal(completeFinance.body.available,false);
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
+      [identities.manager.id,[...invoiceGrants,...periodGrant]]);
     const raceProject=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-PREFLIGHT-RACE',engagement,{budgetAllocation:'0.0000'}));
     const racePath=preflightPath('Project',raceProject.id);
     const addAssignment=client=>client.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)

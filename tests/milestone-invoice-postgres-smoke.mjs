@@ -25,6 +25,7 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { readApprovedCreditsAwaitingRegistration } from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import { readMilestoneSettlement } from '../server/modules/commercial-drafting/closure-milestone-settlement.mjs';
 import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
+import { readClosureBillingRegisterDependencies } from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
 import { readBillingEligibilityReviews } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
 import { readClosurePurchaseOrders } from '../server/modules/commercial-drafting/closure-purchase-orders.mjs';
 import { chromium } from 'playwright';
@@ -61,6 +62,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
     'integrations.invoice_alert_routes.manage',
     'commercial.invoice_batch.confirm',
     'employees.view',
+    'projects.view',
+    'allocations.view',
+    'timesheets.submit',
     'notifications.view',
   ];
   for (const permission of permissions)
@@ -135,6 +139,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       )).milestone;
       const readSettlement=(client=pool)=>readMilestoneSettlement(client,settlementActor,[roots.engagement.id]);
       const readLedger=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingLedger.MILESTONE_ACCEPTANCE;
+      const readRegisterBlockers=client=>readClosureBillingRegisterDependencies(client,settlementActor,[roots.engagement.id],null);
       const readTerms=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingByContractVersion.MILESTONE_ACCEPTANCE;
       const ledgerCharge=(state,confirmationExceptions=0)=>({currency:'USD',state,count:1,gross:'125.15',credits:'0',net:'125.15',confirmationExceptions});
       const confirmedCredit={currency:'USD',state:'confirmed',count:1,gross:'0',credits:'-125.15',net:'-125.15',confirmationExceptions:0};
@@ -319,6 +324,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       assert.equal(register.items[0].evidence.milestoneId, milestone.id);
       assert.equal(register.items[0].currency, 'USD');
       assert.deepEqual(await readSettlement(),expectedSettlement());
+      assert.deepEqual(await readRegisterBlockers(pool),['awaitingBillingConfirmation']);
       assert.equal(await readMilestoneSettlement(pool,{...settlementActor,organizationScope:{
         ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
       }},[roots.engagement.id]),null);
@@ -330,16 +336,19 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
         assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
         assert.deepEqual(await readTerms(unchecked),[{...ledgerCharge('missingRegistration'),contractVersionId:roots.pin,contractVersion:1}]);
+        assert.deepEqual(await readRegisterBlockers(unchecked),['missingRegisterItem']);
         await unchecked.query(`insert into approved_unbilled_items
           select * from public.approved_unbilled_items where id=$1`,[final.itemId]);
         await unchecked.query('update approved_unbilled_items set version=version+1 where id=$1',[final.itemId]);
         assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
         assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
+        assert.deepEqual(await readRegisterBlockers(unchecked),['missingRegisterItem']);
         await unchecked.query('drop table pg_temp.approved_unbilled_items');
         await unchecked.query(`create temporary table billing_eligibility_events on commit drop as
           select * from public.billing_eligibility_events where id=$1`,[final.eventId]);
         await unchecked.query(`update billing_eligibility_events set billing_evidence=billing_evidence-'contractVersionId'`);
         assert.deepEqual(await readTerms(unchecked),[{...ledgerCharge('awaitingConfirmation'),contractVersionId:null,contractVersion:null}]);
+        assert.deepEqual(await readRegisterBlockers(unchecked),['awaitingBillingConfirmation','unverifiedBillingSource']);
       } finally {
         try {await unchecked.query('rollback');} finally {unchecked.release();}
       }
@@ -1214,6 +1223,10 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(acceptedCredit.total,issued.amount);
         assert.equal(acceptedCredit.schemaVersion,'workos.invoice-credit-csv/1');
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('071_wos06_credit_billing_confirmation'));
+        const preflight=async (type='Engagement',id=roots.engagement.id)=>ok(await request(`/lifecycle/${type}/${id}/preflight`));
+        for(const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
+          assert.deepEqual((await preflight(type,id)).billingRegisterBlockers,['awaitingBillingConfirmation']);
+        }
         const creditSource=ok(await request(csv+'/confirmation-sources/'+finalBatch)).source;
         assert.deepEqual(ok(await request(closurePath)).evidence.unregisteredApprovedCredits,[]);
         const outstanding = async () => ok(await request(closurePath)).evidence;
@@ -1272,6 +1285,10 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           confirmed.billingLedger.MILESTONE_ACCEPTANCE.map(row=>({...row,contractVersionId:roots.pin,contractVersion:1})));
         assert.deepEqual(confirmed.milestoneSettlement,
           expectedSettlement({registeredCredits:'-125.15',confirmedNet:'0',pendingConfirmation:0},true));
+        const confirmedPreflight=await preflight();
+        assert.deepEqual(confirmedPreflight.billingRegisterBlockers,[],'each positive and signed register item requires its own exact confirmation');
+        assert.ok(confirmedPreflight.unresolvedChecks.includes('approvedUnbilledWork'));
+        assert.equal(confirmedPreflight.available,false);
         const mismatched=await pool.connect();
         try {
           await mismatched.query('begin');
@@ -1281,6 +1298,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           assert.deepEqual(await readSettlement(mismatched),
             expectedSettlement({registeredCredits:'-125.15',confirmedNet:'-125.15'}));
           assert.deepEqual(await readLedger(mismatched),[ledgerCharge('awaitingConfirmation',1),confirmedCredit]);
+          assert.deepEqual(await readRegisterBlockers(mismatched),['billingConfirmationMismatch']);
         } finally {
           try {await mismatched.query('rollback');} finally {mismatched.release();}
         }
