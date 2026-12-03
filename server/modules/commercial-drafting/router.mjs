@@ -36,16 +36,16 @@ import {registerPurchaseOrderReviewRoutes} from './purchase-order-reviews.mjs';
 import {getContractReviewDetail,registerContractTermReviewRoutes} from './contract-term-reviews.mjs';
 import {commercialLifecycleLockKey,lockCommercialLifecycle} from './project-mutation.mjs';
 import {lifecycleTransitionSchema,projectBindingSchema,lifecycleQuerySchema} from './lifecycle-contracts.mjs';
-import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifecycleHistory,getClosureReadiness} from './lifecycle-service.mjs';
+import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifecycleHistory,getClosureReadiness,getClosurePreflight} from './lifecycle-service.mjs';
 import {Router} from 'express';
 import {CommercialDraftError,createContractSchema,appendContractSchema,createEngagementSchema,createPurchaseOrderSchema,createMilestoneSchema,workspaceQuerySchema} from './contracts.mjs';
 import {assertCommercialAuthority,getWorkspace,createContract,appendContractVersion,createEngagement,createPurchaseOrder,createMilestone} from './service.mjs';
 
-export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
+export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,isGlobalRole,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
   if(!pool?.connect || ![requireDatabase,requireAuth,audit,logError].every(value=>typeof value==='function'))throw new TypeError('Commercial drafting requires database, scope guards and transactional audit.');
   const router=Router();
   router.use(requireDatabase,requireAuth);
-  const handle=(schema,write,command,permission='commercial.contracts.manage',consistentWrite=false)=>async(req,res)=>{
+  const handle=(schema,write,command,permission='commercial.contracts.manage',lockSnapshot=false)=>async(req,res)=>{
     const parsed=schema.safeParse(write?req.body:req.query);
     if(!parsed.success){res.status(400).json({error:{code:'COMMERCIAL_INVALID_REQUEST',message:'Commercial input is invalid; check fields, decimal strings and dates.'}});return;}
     const valuationPeriodWrite=write && [progressGrant,elapsedGrant,transitionGrant,prepareCostGrant,decideCostGrant].includes(permission);
@@ -53,8 +53,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
     let client;let begun=false;let sessionKey;let discard=false;
     try{
       client=await pool.connect();
-      // Establish the repeatable-read snapshot only after prior statement writers have committed.
-      if (consistentWrite) {
+      // Establish the repeatable-read snapshot only after prior lifecycle writers have committed.
+      if (lockSnapshot) {
         sessionKey=commercialLifecycleLockKey(req.organizationScope);
         await client.query('select pg_advisory_lock(hashtextextended($1,0))',[sessionKey]);
       }
@@ -66,8 +66,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
           periodLocks.push(key);
         }
       }
-      await client.query(write && !consistentWrite?'begin':'begin isolation level repeatable read');begun=true;
-      if(write && !consistentWrite)await lockCommercialLifecycle(client,req.organizationScope);
+      await client.query(write && !lockSnapshot?'begin':'begin isolation level repeatable read');begun=true;
+      if(write && !lockSnapshot)await lockCommercialLifecycle(client,req.organizationScope);
       // A mutation also requires view permission, preventing write-only clients
       // from receiving confidential result DTOs through a command response.
       await assertCommercialAuthority(client,req,'commercial.contracts.view');
@@ -119,7 +119,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='RSR01')res.status(403).json({error:{code:'RETAINER_IDENTITY_DENIED',message:'Current, distinct worker identities are required to review the statement.'}});
       else if(error?.code==='RSR02')res.status(409).json({error:{code:'RETAINER_REVIEW_STALE',message:'Reload the latest retained statement.'}});
       else if(error?.code==='RST01')res.status(403).json({error:{code:'RETAINER_STATEMENT_DENIED',message:'Current statement preparation authority is required.'}});
-      else if(error?.code==='RST02' || (consistentWrite && error?.code==='40001'))res.status(409).json({error:{code:'RETAINER_STATEMENT_STALE',message:'Reload and review current statement evidence.'}});
+      else if(error?.code==='RST02' || (write && lockSnapshot && error?.code==='40001'))res.status(409).json({error:{code:'RETAINER_STATEMENT_STALE',message:'Reload and review current statement evidence.'}});
       else if(error?.code==='23505')res.status(409).json({error:{code:'COMMERCIAL_DUPLICATE',message:'This commercial identifier or version already exists in the selected scope.'}});
       else if(error?.code==='23514' && error.constraint==='retainer_rounding_valid') res.status(422).json({error:{
         code:'COMMERCIAL_RETAINER_ROUNDING_INVALID',message:'Retainer rounding requires explicit excess-hour pricing terms.'}});
@@ -158,6 +158,11 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   registerPurchaseOrderReviewRoutes(router,handle,audit);
   registerContractTermReviewRoutes(router,handle,audit);
   router.get('/lifecycle/workspace',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleWorkspace(client,req)));
+  router.get('/lifecycle/:type/:id/preflight',(_req,res,next)=>{
+    res.set('Cache-Control','no-store');
+    next();
+  },handle(lifecycleQuerySchema,false,(client,req)=>getClosurePreflight(client,req,req.params.type,req.params.id,
+    {buildEmployeeScopeWhere,getEffectivePermissionsForUser,isGlobalRole}),undefined,true));
   router.get('/lifecycle/:type/:id/readiness',handle(lifecycleQuerySchema,false,(client,req)=>getClosureReadiness(client,req,req.params.type,req.params.id,{buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere})));
   router.get('/lifecycle/:type/:id/history',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleHistory(client,req,req.params.type,req.params.id)));
   router.post('/lifecycle/:type/:id/transitions',handle(lifecycleTransitionSchema,true,(client,req,data)=>transitionLifecycle(client,req,req.params.type,req.params.id,data,audit),'commercial.lifecycle.manage'));

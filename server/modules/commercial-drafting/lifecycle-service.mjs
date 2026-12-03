@@ -2,7 +2,7 @@ import {readOutstandingInstallments} from './closure-installments.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from './closure-retainer-periods.mjs';
 import {readUnregisteredApprovedServicePeriods} from './closure-service-periods.mjs';
 import {readUnregisteredServiceUnitCharges} from './closure-service-units.mjs';
-import {readClosureWorkforce} from './closure-workforce.mjs';
+import {readClosureWorkforce,readClosureWorkforceDependencies} from './closure-workforce.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
 import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credits.mjs';
@@ -13,7 +13,7 @@ import {readClosurePurchaseOrders} from './closure-purchase-orders.mjs';
 import {readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
-import {getContract,validateEngagementReferences} from './service.mjs';
+import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
 import {lockCommercialLifecycle} from './project-mutation.mjs';
 
 const scope=req=>[req.organizationScope.organizationId,req.organizationScope.legalEntityId];
@@ -24,8 +24,9 @@ const lifecycleDto=row=>row?({id:row.id,sequence:row.sequence,state:row.state,ef
   actorId:row.actor_id,activeRole:row.active_role,correlationId:row.correlation_id,operationId:row.operation_id}):null;
 export const getLifecycle=async(client,req,type,id)=>lifecycleDto((await client.query(`select *,effective_on::text from commercial_lifecycle_events where ${where} and entity_type=$3 and entity_id=$4 order by sequence desc limit 1`,[...scope(req),type,id])).rows[0]);
 const scopedEntity=async(client,req,type,id,{lock=true}={})=>{
-  const table={Contract:'commercial_contracts',Engagement:'commercial_engagements',Project:'commercial_project_bindings'}[type];
-  if(!table)fail(404,'COMMERCIAL_NOT_FOUND','The scoped lifecycle record was not found.');
+  const tables={Contract:'commercial_contracts',Engagement:'commercial_engagements',Project:'commercial_project_bindings'};
+  if(!Object.hasOwn(tables,type))fail(404,'COMMERCIAL_NOT_FOUND','The scoped lifecycle record was not found.');
+  const table=tables[type];
   const row=(await client.query(`select *,${type==='Contract'?'created_at::text':'starts_on::text,ends_on::text'} from ${table} where ${where} and ${type==='Project'?'project_id':'id'}=$3${lock?' for update':''}`,[...scope(req),id])).rows[0];
   if(!row || row.origin==='legacy-neutral')fail(404,'COMMERCIAL_NOT_FOUND','The scoped lifecycle record was not found.');
   return row;
@@ -199,6 +200,35 @@ export const getLifecycleWorkspace=async(client,req)=>{
     closure:{available:false,unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption','milestone settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
 };
 
+async function closureDescendants(client,req,type,id,root) {
+  let engagementIds;
+  if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
+  else engagementIds=[type==='Engagement'?id:root.engagement_id];
+  const projectIds=type==='Project'?[id]:(await client.query(`select project_id from commercial_project_bindings where ${where} and engagement_id=any($3::text[])`,[...scope(req),engagementIds])).rows.map(x=>x.project_id);
+  return {engagementIds,projectIds};
+}
+
+const preflightWorkforcePermissions=['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view'];
+
+// Use the existing transaction. With repeatable read the caller must take the
+// lifecycle lock before starting the snapshot, as the HTTP adapter does.
+export async function getClosurePreflight(client,req,type,id,visibility) {
+  await lockCommercialLifecycle(client,req.organizationScope);
+  await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
+  const workerCoverage={};
+  visibility.buildEmployeeScopeWhere(req,[],'e',workerCoverage);
+  const permissions=await visibility.getEffectivePermissionsForUser(client,req.user.sub,req.user.activeRole);
+  if (!workerCoverage.entityWide || !visibility.isGlobalRole(req) || !preflightWorkforcePermissions.every(key=>permissions.includes(key)))
+    fail(403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED','Full worker, project, assignment, timesheet and approval access is required in the selected legal entity.');
+
+  const root=await scopedEntity(client,req,type,id,{lock:false});
+  const {projectIds}=await closureDescendants(client,req,type,id,root);
+  const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
+  return {entityType:type,entityId:id,checkedOn:await today(client),available:false,
+    workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
+    unresolvedChecks:['approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']};
+}
+
 // Informative only, never a close decision. Actual existing evidence is counted;
 // planned billing/settlement domains remain explicitly unavailable, not zero.
 export const getClosureReadiness=async(client,req,type,id,visibility)=>{
@@ -206,10 +236,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const checkedOn=await today(client);
   const root=type==='Contract'?entity:await applyAmendedSnapshot(client,req,type,id,entity,checkedOn);
   const contractId=type==='Contract'?id:root.contract_id;
-  let engagementIds=[];let projectIds=[];
-  if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
-  else engagementIds=[type==='Engagement'?id:root.engagement_id];
-  projectIds=type==='Project'?[id]:(await client.query(`select project_id from commercial_project_bindings where ${where} and engagement_id=any($3::text[])`,[...scope(req),engagementIds])).rows.map(x=>x.project_id);
+  const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
   const workforce=await readClosureWorkforce(client,req,projectIds,visibility);
   const result=(await client.query(`select
     case when milestone_billing_actor_valid($1,$2,$5::uuid,$6,'viewer') then (
