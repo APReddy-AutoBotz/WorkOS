@@ -1,4 +1,4 @@
-import {retainedBillingConfirmationExists} from './closure-billing.mjs';
+import {retainedBillingConfirmationExists,retainedBillingItemMatches} from './closure-billing.mjs';
 import {reversalReviewStateSql} from '../invoice-export/reversal-review.mjs';
 
 const DETAIL_LIMIT = 200;
@@ -42,8 +42,7 @@ export async function readMilestoneSettlement(client, req, engagementIds) {
           and ev.engagement_id=accepted.engagement_id and (
             ev.id=accepted.id or (ev.reverses_event_id=accepted.id and ev.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT'))
           )
-        left join approved_unbilled_items item on item.event_id=ev.id and item.source_type=ev.source_type
-          and item.organization_id=ev.organization_id and item.legal_entity_id=ev.legal_entity_id
+        left join approved_unbilled_items item on ${retainedBillingItemMatches}
       ), ledger as (
         select charge_id, bool_and(visible) as visible,
           count(*) filter(where not registered)::int as missing_registration,

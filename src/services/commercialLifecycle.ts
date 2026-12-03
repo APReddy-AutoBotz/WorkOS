@@ -57,6 +57,9 @@ export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: strin
 export type RegistrationTotals = {currency:string; count:number; amount:string}[];
 type BillingBalance = {currency:string; count:number; gross:string; credits:string; net:string};
 export type UnconfirmedBillingBalances = Partial<Record<keyof typeof closureBillingLabels, BillingBalance[] | null>>;
+const billingLedgerStates = ['missingRegistration','awaitingConfirmation','confirmed'] as const;
+type BillingLedgerRow = BillingBalance & {state:typeof billingLedgerStates[number]; confirmationExceptions:number};
+export type BillingLedger = Partial<Record<keyof typeof closureBillingLabels, BillingLedgerRow[] | null>>;
 export type MilestoneSettlement = {
   acceptedCount:number; reconciledCount:number; unverifiedCount:number; truncated:boolean;
   milestones:{milestoneId:string; engagementId:string; engagementCode:string; code:string; reconciled:boolean;
@@ -75,6 +78,7 @@ export type LifecycleReadiness = {
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     unconfirmedBillingBalances: UnconfirmedBillingBalances | null;
+    billingLedger: BillingLedger | null;
     milestoneSettlement: MilestoneSettlement | null;
     parentRegistrationModel: 'fixed_fee' | 'retainer' | 'managed_service' | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number;
@@ -140,11 +144,36 @@ function unconfirmedBillingBalances(value: unknown): UnconfirmedBillingBalances 
       if (!Array.isArray(balances)) throw invalid();
       const currencies = new Set<string>();
       return [source,balances.map(entry => {
-        const row = object(entry);
-        const code = currency(row.currency), gross = exactAmount(row.gross), credits = exactAmount(row.credits);
-        if (currencies.has(code) || gross.startsWith('-') || (!credits.startsWith('-') && /[1-9]/.test(credits))) throw invalid();
-        currencies.add(code);
-        return {currency:code,count:integer(row.count,1,Number.MAX_SAFE_INTEGER),gross,credits,net:exactAmount(row.net)};
+        const row = billingBalance(entry);
+        if (currencies.has(row.currency)) throw invalid();
+        currencies.add(row.currency);
+        return row;
+      })];
+    }));
+}
+function billingBalance(value: unknown): BillingBalance {
+  const row = object(value), gross = exactAmount(row.gross), credits = exactAmount(row.credits);
+  if (gross.startsWith('-') || (!credits.startsWith('-') && /[1-9]/.test(credits))) throw invalid();
+  return {currency:currency(row.currency),count:integer(row.count,1,Number.MAX_SAFE_INTEGER),gross,credits,net:exactAmount(row.net)};
+}
+function normalizeBillingLedger(value: unknown): BillingLedger | null {
+  if (value == null) return null;
+  const ledger = object(value);
+  return Object.fromEntries(Object.keys(closureBillingLabels)
+    .filter(source=>Object.hasOwn(ledger,source))
+    .map(source=>{
+      const rows = ledger[source];
+      if (rows === null) return [source,null];
+      if (!Array.isArray(rows)) throw invalid();
+      const keys = new Set<string>();
+      return [source,rows.map(value=>{
+        const row = object(value), balance = billingBalance(row);
+        const state = member(row.state,billingLedgerStates);
+        const confirmationExceptions = integer(row.confirmationExceptions,0,balance.count);
+        const key = balance.currency+':'+state;
+        if (keys.has(key) || (state!=='awaitingConfirmation' && confirmationExceptions!==0)) throw invalid();
+        keys.add(key);
+        return {...balance,state,confirmationExceptions};
       })];
     }));
 }
@@ -297,6 +326,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
       unconfirmedContractItems,
       unconfirmedBillingBalances:unconfirmedBillingBalances(evidence.unconfirmedBillingBalances),
+      billingLedger:normalizeBillingLedger(evidence.billingLedger),
       milestoneSettlement:normalizeMilestoneSettlement(evidence.milestoneSettlement),
       parentRegistrationModel:evidence.parentRegistrationModel == null ? null
         : member(evidence.parentRegistrationModel,['fixed_fee','retainer','managed_service'] as const),
