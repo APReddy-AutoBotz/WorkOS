@@ -1239,6 +1239,12 @@ After migration 174, inspect **Cancel Request** for a rate or cost approval and 
 
 The review invalidation, compatibility state and audit commit together. If the audit is rejected, inspect the pending review before retrying. Apply migration 174 to enable state capture. Older schemas and the previous application writer use the reference receipt format. Application rollback preserves migration 174 and both formats of historical evidence.
 
+### Milestone billing review cancellation audit
+
+Apply migration 175 before activating status capture for milestone billing eligibility. In the authorized legal entity's audit history, find **Cancel Review** using the review or milestone identifier. The audit records Pending and Cancelled values, the linked cancellation, the actor and active role, and the operation and correlation IDs. The reason provided by the actor remains in the protected cancellation receipt. The general audit uses fixed explanatory text and limits the before and after values to status and identifiers.
+
+The cancellation, the compatibility approval and the audit commit together. After an uncertain response, read the original scoped receipt before retrying. A cancelled review leaves the milestone awaiting acceptance. Application rollback can use the previous writer with migration 175 installed. Preserve the migration and existing audit rows in either format.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
