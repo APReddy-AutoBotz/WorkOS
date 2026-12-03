@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {readUnregisteredApprovedServicePeriods} from '../server/modules/commercial-drafting/closure-service-periods.mjs';
+import {readClosureBillingRegisterDependencies} from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
@@ -941,6 +942,21 @@ const verifyCommercialDrafting = async reversalScenario => {
         })));
         assert.deepEqual(readiness.body.evidence.billingByContractVersion[sourceType],
           readiness.body.evidence.billingLedger[sourceType].map(row=>({...row,...contractPin})));
+        if (status==='Available' || status==='Confirmed') {
+          const client=await pool.connect();
+          try {
+            await client.query('begin');
+            const managed=sourceType.startsWith('MANAGED_SERVICE_');
+            if (managed) await client.query(`insert into role_permissions(role_name,permission_key,enabled)
+              select $1,permission,true from unnest($2::text[]) permission
+              on conflict(role_name,permission_key) do update set enabled=true`,
+            [finance.role,['commercial.service_units.issue','commercial.service_periods.issue']]);
+            const blockers=await readClosureBillingRegisterDependencies(client,
+              {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},[engagementId],null);
+            if (status==='Available' || !managed) assert.deepEqual(blockers,status==='Available'?['awaitingBillingConfirmation']:[]);
+            else assert.ok(blockers.every(key=>key==='awaitingBillingConfirmation'));
+          } finally {await client.query('rollback');client.release();}
+        }
         const details=await apiRequest(chargeReport+'&controls=1',{identity:finance});
         assert.equal(details.status,200,JSON.stringify(details.body));
         assert.deepEqual(details.body.balances,expected);

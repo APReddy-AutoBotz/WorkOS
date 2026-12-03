@@ -20,6 +20,7 @@ import {
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import { readTmPreRegistration } from '../server/modules/commercial-tm/approved-work.mjs';
+import { readClosureBillingRegisterDependencies } from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -66,6 +67,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     'commercial.invoice_drafts.own',
     'commercial.invoice_drafts.cancel',
     'commercial.invoice_export.view',
+    'employees.view',
+    'projects.view',
+    'allocations.view',
+    'timesheets.submit',
+    'approvals.view',
+    'notifications.view',
     'reports.export',
   ])
     await pool.query(
@@ -830,8 +837,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         engagementId:roots.engagement.id,projectId:null,code:'SYN-TM-CLOSURE',name:'Synthetic sibling project',
         managerId:f.ownerId,startsOn:fx.today,endsOn:end,billable:true,budgetAllocation:'0.0000',reason:'Verify project attribution',
       }}),201);
+      const registerPreflight=async (type,id)=>ok(await request(`/lifecycle/${type}/${id}/preflight`));
       const availableBalance=[{currency:'USD',count:1,gross:availableReport.totals[0].amount,credits:'0',net:availableReport.totals[0].amount}];
       for(const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
+        const result=await registerPreflight(type,id);
+        assert.deepEqual(result.billingRegisterBlockers,['awaitingBillingConfirmation']);
+        assert.ok(!result.unresolvedChecks.includes('registeredBilling'));
         const evidence=await tmClosure(type,id);
         assert.equal(evidence.tmBilling.visibleUnconfirmedItems,1);
         assert.deepEqual(evidence.unconfirmedBillingBalances.TM_SNAPSHOT,availableBalance);
@@ -841,6 +852,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         })));
       }
       assert.equal(await closureCount('Project',sibling.id),0);
+      assert.deepEqual((await registerPreflight('Project',sibling.id)).billingRegisterBlockers,[]);
+      await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_export.view'");
+      try {
+        const limited=await registerPreflight('Project',roots.project.id);
+        assert.equal(limited.billingRegisterBlockers,null);
+        assert.ok(limited.unresolvedChecks.includes('registeredBilling'));
+      } finally {
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_export.view'");
+      }
+      const ambiguous=await pool.connect();
+      try {
+        await ambiguous.query('begin');
+        await ambiguous.query(`create temporary table commercial_tm_valuations on commit drop as
+          select * from public.commercial_tm_valuations where id=(select snapshot_id from billing_eligibility_events where id=$1)`,[final.eventId]);
+        await ambiguous.query("update commercial_tm_valuations set source_evidence=source_evidence-'projectId'");
+        const actor={organizationScope:f,user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+        assert.deepEqual(await readClosureBillingRegisterDependencies(ambiguous,actor,[roots.engagement.id],sibling.id),
+          ['awaitingBillingConfirmation','unverifiedBillingSource'],'missing retained attribution cannot establish a clear sibling project');
+      } finally {
+        await ambiguous.query('rollback');
+        ambiguous.release();
+      }
       assert.deepEqual(await closureBalances('Project',sibling.id),[]);
       assert.deepEqual(await beforeRegistration('Project',sibling.id),preRegistration(0,0));
       assert.equal(availableReport.items.length, 1);

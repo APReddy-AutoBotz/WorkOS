@@ -5,6 +5,7 @@ import {readUnregisteredServiceUnitCharges} from './closure-service-units.mjs';
 import {readClosureWorkforce,readClosureWorkforceDependencies} from './closure-workforce.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
+import {readClosureBillingRegisterDependencies} from './closure-billing-preflight.mjs';
 import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credits.mjs';
 import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {readMilestoneSettlement} from './closure-milestone-settlement.mjs';
@@ -222,11 +223,14 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
     fail(403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED','Full worker, project, assignment, timesheet and approval access is required in the selected legal entity.');
 
   const root=await scopedEntity(client,req,type,id,{lock:false});
-  const {projectIds}=await closureDescendants(client,req,type,id,root);
+  const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
   const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
+  const billingRegisterBlockers=await readClosureBillingRegisterDependencies(client,req,engagementIds,type==='Project'?id:null);
+  const unresolvedChecks=['approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership'];
+  if (billingRegisterBlockers===null) unresolvedChecks.unshift('registeredBilling');
   return {entityType:type,entityId:id,checkedOn:await today(client),available:false,
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
-    unresolvedChecks:['approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']};
+    billingRegisterBlockers,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;

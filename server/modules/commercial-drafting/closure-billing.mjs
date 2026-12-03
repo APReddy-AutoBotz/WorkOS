@@ -2,7 +2,7 @@ import {contractChargeSources} from '../invoice-drafts/contract-charge-sources.m
 import {visibleTmInvoiceBatches} from '../invoice-drafts/tm-batch-scope.mjs';
 import {readTmPreRegistration} from '../commercial-tm/approved-work.mjs';
 
-const sources = [
+export const billingRegisterSources = [
   {source:'MILESTONE_ACCEPTANCE', model:'milestone', permission:'commercial.milestone_billing.view'},
   {source:'TM_SNAPSHOT', model:'time_and_materials', permission:'commercial.tm_billing.view'},
   ...contractChargeSources,
@@ -27,7 +27,7 @@ export const retainedBillingConfirmationExists = (lineMatch='') => `exists (
   where occ.item_id=item.id and occ.item_version=item.version ${lineMatch}
 )`;
 
-const currentBillingConfirmationExists = `exists (
+export const currentBillingConfirmationExists = `exists (
   select 1 from invoice_draft_occupancies occ
   join invoice_batch_confirmations conf on conf.batch_id=occ.batch_id
     and conf.organization_id=ev.organization_id and conf.legal_entity_id=ev.legal_entity_id
@@ -36,7 +36,7 @@ const currentBillingConfirmationExists = `exists (
 
 // Corrections inherit the original charge's pin. The T&M event retains the
 // contract in its source references, while contract charges retain the ID directly.
-const retainedContractVersion = `case
+export const retainedContractVersion = `case
   when ev.contract_id is distinct from original.contract_id or ev.currency is distinct from original.currency then null
   when kind.source='TM_SNAPSHOT' then (
     select case when count(*)=1 and bool_and(ref.value->>'entityId'=original.contract_id)
@@ -50,7 +50,7 @@ end`;
 
 export async function readClosureBillingCounts(client, req, engagementIds, projectId, buildEmployeeScopeWhere) {
   const {organizationId, legalEntityId} = req.organizationScope;
-  const args = [organizationId, legalEntityId, engagementIds, req.user.sub, req.user.activeRole, JSON.stringify(sources), projectId];
+  const args = [organizationId, legalEntityId, engagementIds, req.user.sub, req.user.activeRole, JSON.stringify(billingRegisterSources), projectId];
   const workerVisible = buildEmployeeScopeWhere(req, args, 'worker');
   const batchVisible = buildEmployeeScopeWhere(req, args, 'batch_worker');
   const {rows} = await client.query(`
