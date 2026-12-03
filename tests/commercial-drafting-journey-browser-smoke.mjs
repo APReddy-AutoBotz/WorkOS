@@ -62,7 +62,7 @@ const verifyCommercialDrafting = async reversalScenario => {
   const currentSchema=reversalScenario==='stale reviewer';
   await withCommercialDraftingApi(async ({pool, databaseUrl, baseUrl: apiUrl, tokenFor, identities, actorId, scope, ownerId, clientId, request: apiRequest}) => {
   const checkBillingIssuanceAudit=(actor,receipt,action,source)=>
-    assertBillingIssuanceAudit(pool,scope,actor,receipt,action,currentSchema?source:null);
+    assertBillingIssuanceAudit(pool,scope,actor,receipt,action,source);
   await pool.query('update users set employee_record_id=$1 where id=$2',[ownerId,identities.manager.id]);
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values('syn-installment-reviewer','SYN-INSTALLMENT','Synthetic installment reviewer','installment@example.test','Manager','Delivery','US','director-commercial','Active',$1,$2)`,[scope.organizationId,scope.legalEntityId]);
@@ -310,10 +310,10 @@ const verifyCommercialDrafting = async reversalScenario => {
       (select count(*) from audit_logs where entity_id=$1::text and action='Approve Installment')::int audits,
       (select count(*) from invoice_draft_lines where event_id=$1::uuid)::int invoice_lines`,[registered.eventId])).rows[0];
     assert.deepEqual(totals,{items:1,audits:1,invoice_lines:0});
-    await checkBillingIssuanceAudit(identities.reader,registered,'Approve Installment',{
+    await checkBillingIssuanceAudit(identities.reader,registered,'Approve Installment',currentSchema?{
       sourceType:'FIXED_FEE_INSTALLMENT',contractId,engagementId:command.engagementId,
       contractVersionId:versionId,installment:1,dueOn:today,
-    });
+    }:null);
     const reconciles=async schedule=>(await pool.query(
       'select fixed_fee_schedule_preserves_issued($1,$2,$3,$4::jsonb) compatible',
       [scope.organizationId,scope.legalEntityId,contractId,JSON.stringify(schedule)])).rows[0].compatible;
@@ -658,25 +658,24 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await apiRequest(registerPath,{identity:finance})).body.receipt,null,'register membership rolls back with the audit');
     assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
     await pool.query('drop trigger reject_test_retainer_audit on audit_logs');
-    if (currentSchema) {
-      await pool.query(`
-        create function discard_test_issuance_lineage() returns trigger language plpgsql as $$
-        begin
-          new.new_value := jsonb_build_object('eventId',new.new_value->'eventId','itemId',new.new_value->'itemId');
-          return new;
-        end $$;
-        create trigger discard_test_issuance_lineage before insert on audit_logs
-          for each row when(new.action='Issue Retainer Charge') execute function discard_test_issuance_lineage();
-      `);
-      try {
-        assert.equal((await issueRetainer(retainerCommand)).status,503);
-        assert.equal((await apiRequest(registerPath,{identity:finance})).body.receipt,null);
-        assert.equal((await pool.query("select 1 from audit_logs where action='Issue Retainer Charge'")).rowCount,0);
-        assert.equal((await pool.query("select 1 from billing_eligibility_events where source_type='RETAINER_PERIOD'")).rowCount,0);
-        assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
-      } finally {
-        await pool.query('drop trigger discard_test_issuance_lineage on audit_logs; drop function discard_test_issuance_lineage()');
-      }
+    // The approved-credit journey installs the full schema in the preceding fixed-fee flow.
+    await pool.query(`
+      create function discard_test_issuance_lineage() returns trigger language plpgsql as $$
+      begin
+        new.new_value := jsonb_build_object('eventId',new.new_value->'eventId','itemId',new.new_value->'itemId');
+        return new;
+      end $$;
+      create trigger discard_test_issuance_lineage before insert on audit_logs
+        for each row when(new.action='Issue Retainer Charge') execute function discard_test_issuance_lineage();
+    `);
+    try {
+      assert.equal((await issueRetainer(retainerCommand)).status,503);
+      assert.equal((await apiRequest(registerPath,{identity:finance})).body.receipt,null);
+      assert.equal((await pool.query("select 1 from audit_logs where action='Issue Retainer Charge'")).rowCount,0);
+      assert.equal((await pool.query("select 1 from billing_eligibility_events where source_type='RETAINER_PERIOD'")).rowCount,0);
+      assert.deepEqual(await pendingRetainerPeriods(),[{currency:'GBP',count:1,amount:'3500'}]);
+    } finally {
+      await pool.query('drop trigger discard_test_issuance_lineage on audit_logs; drop function discard_test_issuance_lineage()');
     }
     const registerLock=await pool.connect();let parallelIssue;
     try {
