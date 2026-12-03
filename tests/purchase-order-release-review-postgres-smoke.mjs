@@ -95,8 +95,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     };
     const decide=(id,expectedStage,outcome,identity)=>post(`${id}/decide`,{requestId:randomUUID(),expectedStage,outcome,reason:'Synthetic independent decision'},identity);
     await propose(route);
-    const finalizer=await seedCommercialReviewDelegate(pool,first.role,
-      ['commercial.contracts.view','commercial.contracts.manage','commercial.purchase_orders.release']);
+    const finalizer={id:randomUUID(),username:'synthetic-order-finalizer',role:first.role};
+    await pool.query("insert into users(id,username,email,status) values($1,$2,$2||'@example.test','Active')",
+      [finalizer.id,finalizer.username]);
+    await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[finalizer.id,finalizer.role]);
+    await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
+      [finalizer.id,f.organizationId,f.legalEntityId]);
+    await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[])',
+      [finalizer.id,['commercial.contracts.view','commercial.contracts.manage','commercial.purchase_orders.release']]);
     assert.deepEqual(await closure(first),{pending:1,awaitingApplication:0});
     assert.deepEqual(await closure(finalizer),{pending:0,awaitingApplication:0});
     const overdueDraft=await seedElapsedCommercialReviewStage(pool,draft.id,author,31);
