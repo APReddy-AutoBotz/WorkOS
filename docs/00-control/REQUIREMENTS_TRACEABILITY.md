@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-RPT-006 and WOS-NFR-PERF-001/006. Audit CSV and Data Quality CSV share a dedicated database pool capped at two export transactions per application process. The [Standard-profile isolation fixture](../../tests/support/report-export-isolation.mjs) holds concurrent exports at the audit-write boundary, tests authenticated read latency, and verifies each returned file against its committed audit digest. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#report-export-isolation)
+
 WOS-CORE-003, WOS-IAM-005, WOS-RPT-001 and WOS-NFR-PERF-003/004/005. Operations Dashboard uses the scoped timesheet overview for the submitted count and the latest approved billable hours per worker. Header search reads employee directory rows. The [Standard-profile PostgreSQL suite](../../tests/standard-profile-performance.mjs) verifies the compact response against approved history, personal and direct-report scopes, authentication and cross-entity denial. [Dashboard verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#dashboard-startup)
 
 WOS-CORE-005, WOS-GOV-002 and WOS-IAM-005. Employee save and both Employee Master import aliases retain the sorted before and after country-director mappings in the employee audit operation. The [protected identity PostgreSQL journey](../../tests/protected-identity-administration-postgres-smoke.mjs) checks creation, coverage changes, authorization, import provenance, replay and rollback when audit persistence fails.
