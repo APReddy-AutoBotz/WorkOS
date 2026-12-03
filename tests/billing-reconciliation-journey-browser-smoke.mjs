@@ -1041,14 +1041,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             1,
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
-          const financeReviews=async(type='Project',identity=ids.requester)=>{
+          const financeScope={organizationId:f.organizationId,legalEntityId:f.legalEntityId};
+          const financeActor={sub:ids.requester.id,activeRole:ids.requester.role};
+          let lifecycleSchemaCurrent=!historicalOrder;
+          const financeReviews=async(type='Project')=>{
             const key=roots[type.toLowerCase()].id;
-            const {evidence}=ok(await request(`/lifecycle/${type}/${key}/readiness`,{identity}));
+            const evidence=lifecycleSchemaCurrent
+              ? ok(await request(`/lifecycle/${type}/${key}/readiness`,{identity:ids.requester})).evidence
+              : await readPendingFinanceReviews(pool,{organizationScope:financeScope,user:financeActor},
+                [roots.engagement.id],type==='Project'?key:null);
             return [evidence.pendingInvoiceBatchApprovals,evidence.pendingInvoiceCreditReviews];
           };
           for(const type of ['Contract','Engagement','Project']) assert.deepEqual(await financeReviews(type),[1,0]);
-          const financeScope={organizationId:f.organizationId,legalEntityId:f.legalEntityId};
-          const financeActor={sub:ids.requester.id,activeRole:ids.requester.role};
           assert.deepEqual(await readPendingFinanceReviews(pool,{organizationScope:financeScope,user:financeActor},
             [roots.engagement.id],'synthetic-unrelated-project'),{pendingInvoiceBatchApprovals:0,pendingInvoiceCreditReviews:0});
           assert.deepEqual(await readPendingFinanceReviews(pool,{
@@ -1060,8 +1064,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             name:'Inspect closure dependencies for '+roots.engagement.code,exact:true,
           }).click();
           const financeReviewCount=(label,count)=>closureDesk.p.getByText(label,{exact:true}).locator('..').getByText(String(count),{exact:true});
-          await inspectFinanceClosure();
-          await financeReviewCount('Visible invoice batches under review',1).waitFor();
+          if (lifecycleSchemaCurrent) {
+            await inspectFinanceClosure();
+            await financeReviewCount('Visible invoice batches under review',1).waitFor();
+          }
           for (const [identity, sequence] of [
             [ids.manager, 0],
             [ids.second, 1],
@@ -1195,7 +1201,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const riskRegister=ok(await request('/purchase-order-risks?expiresBy='+fx.today,{identity:ids.requester}));
           assert.deepEqual(riskRegister.orders.map(row=>[row.number,row.warning,row.exhausted,row.expiresInWindow,Number(row.remaining)]),
             [[orderNumber,true,!historicalOrder,false,orderRemaining]]);
-          if (historicalOrder) await migrateCommercialDatabase(pool);
+          if (historicalOrder) {
+            await migrateCommercialDatabase(pool);
+            lifecycleSchemaCurrent=true;
+          }
           const history=ok(await request('/purchase-orders/'+riskRegister.orders[0].id+'/risk-history',{identity:ids.requester}));
           assert.deepEqual(history.movements.map(m=>[Number(m.availableBefore),Number(m.availableAfter),m.warning,m.exhausted]),historicalOrder?[]:[[orderLimit,orderRemaining,true,true]]);
           assert.equal(history.priorCommitments,historicalOrder?1:0);
