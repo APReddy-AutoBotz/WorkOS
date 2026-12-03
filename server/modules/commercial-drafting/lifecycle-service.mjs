@@ -9,6 +9,7 @@ import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credit
 import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {readMilestoneSettlement} from './closure-milestone-settlement.mjs';
 import {readBillingEligibilityReviews} from './closure-eligibility-reviews.mjs';
+import {readClosurePurchaseOrders} from './closure-purchase-orders.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {getContract,validateEngagementReferences} from './service.mjs';
@@ -203,6 +204,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const entity=await scopedEntity(client,req,type,id,{lock:false});
   const checkedOn=await today(client);
   const root=type==='Contract'?entity:await applyAmendedSnapshot(client,req,type,id,entity,checkedOn);
+  const contractId=type==='Contract'?id:root.contract_id;
   let engagementIds=[];let projectIds=[];
   if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
   else engagementIds=[type==='Engagement'?id:root.engagement_id];
@@ -221,23 +223,8 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
             and i.organization_id=m.organization_id and i.legal_entity_id=m.legal_entity_id
         )
     ) end "unacceptedMilestones",
-    case when invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.contracts.manage')
-          and invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.purchase_orders.release') then (
-      select jsonb_build_object(
-        'committedOrders',coalesce(sum(t.committed_orders),0),
-        'balances',coalesce(jsonb_agg(jsonb_build_object('currency',t.currency,
-          'committed',t.committed::text,'consumed',t.consumed::text,'remaining',t.remaining::text)
-          order by t.currency),'[]'::jsonb))
-      from (select po.currency,count(*) filter(where balance.committed<>0) as committed_orders,
-        sum(balance.committed) committed,sum(balance.consumed) consumed,sum(balance.remaining) remaining
-        from commercial_purchase_orders po
-        join commercial_purchase_order_releases rel on rel.purchase_order_id=po.id
-        cross join lateral commercial_po_balance(po.id) balance
-        where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4
-        group by po.currency) t
-    ) end as purchase_orders,
     (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
-    [...scope(req),engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
+    [...scope(req),engagementIds,contractId,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
   const projectId=type==='Project'?id:null;
@@ -247,7 +234,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
   const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
   const billingEligibilityReviews=await readBillingEligibilityReviews(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
-  const contractId=type==='Contract'?id:root.contract_id;
+  const purchaseOrders=await readClosurePurchaseOrders(client,req,contractId);
   const parentRegistrationModel=type!=='Contract' && contractId &&
     ['fixed_fee','retainer','managed_service'].includes(root.model) ? root.model : null;
   const showFixedFee=type==='Contract'||parentRegistrationModel==='fixed_fee';
@@ -265,14 +252,15 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const serviceUnits=showManagedService ? {
     unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,contractId,engagementIds),
   } : {};
-  const {purchase_orders, ...dependencies}=result;
   const unavailableEvidence=['complete approved-unbilled balance including work awaiting registration',
-    purchase_orders?'other commercial balances':'commercial balances and PO consumption'];
+    purchaseOrders?'other commercial balances':'commercial balances and PO consumption'];
+  if (purchaseOrders?.balances.some(balance=>balance.confirmationExceptions.count>0))
+    unavailableEvidence.push('complete purchase order consumption');
   if (result.unacceptedMilestones===null) unavailableEvidence.push('milestone acceptance and settlement');
   else if (!milestoneSettlement||milestoneSettlement.unverifiedCount>0) unavailableEvidence.push('complete milestone settlement');
-  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedules,...serviceUnits,ownerActive,
+  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...result,...billing,...contractSchedules,...serviceUnits,ownerActive,
     unregisteredApprovedCredits,...financeReviews,milestoneSettlement,billingEligibilityReviews,
-    ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
+    ordersWithCommittedBalance:purchaseOrders?.committedOrders ?? null,purchaseOrderBalances:purchaseOrders?.balances ?? null},
     unavailableEvidence,
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
 };

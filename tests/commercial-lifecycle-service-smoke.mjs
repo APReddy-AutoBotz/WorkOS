@@ -221,12 +221,18 @@ assert.throws(()=>normalizeReadiness({...overlappingRetainers,evidence:{...overl
   unregisteredApprovedRetainerPeriods:periods}}),invalid);
 for(const bad of [[periods[0],periods[0]],[{...periods[0],count:0}],[{...periods[0],amount:'0'}],[{...periods[0],amount:'2.12345'}]])
   assert.throws(()=>normalizePeriodReviews(bad),invalid);
-const coverage=[{currency:'EUR',committed:'0',consumed:'1.1234',remaining:'99.0000'},
-  {currency:'USD',committed:'100000000000000.0001',consumed:'0',remaining:'0'}];
+const coverage=[{currency:'EUR',committed:'0',consumed:'1.1234',remaining:'99.0000',confirmationExceptions:{count:0,amount:'0'}},
+  {currency:'USD',committed:'100000000000000.0001',consumed:'0',remaining:'0',
+    confirmationExceptions:{count:2,amount:'100000000000000.0001'}}];
 const normalizeBalances=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,purchaseOrderBalances:value}}).evidence.purchaseOrderBalances;
 assert.deepEqual(normalizeBalances(coverage),coverage);
 assert.equal(normalizeBalances(undefined),null);
+assert.deepEqual(normalizeBalances([{...coverage[0],confirmationExceptions:undefined}]),[{...coverage[0],confirmationExceptions:null}]);
 for(const bad of [{},[coverage[0],coverage[0]],[{...coverage[0],remaining:0}],[{...coverage[0],currency:'usd'}]]) assert.throws(()=>normalizeBalances(bad),invalid);
+for (const confirmationExceptions of [{count:-1,amount:'1'},{count:0,amount:'1'},{count:1,amount:'0.0000'},
+  {count:1,amount:'-0.1'},{count:1,amount:1}]) {
+  assert.throws(()=>normalizeBalances([{...coverage[0],confirmationExceptions}]),invalid);
+}
 assert.equal(normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:undefined}}).evidence.tmBilling,null);
 assert.deepEqual(normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:null}}}).evidence.tmBilling,{visibleUnconfirmedItems:null,beforeRegistration:null});
 assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:'0'}}}),invalid);

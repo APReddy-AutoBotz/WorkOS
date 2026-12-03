@@ -1329,6 +1329,10 @@ When a visible eligibility event lacks its exact source-scoped register item, th
 
 In closure inspection, the **Billing eligibility reviews** section distinguishes pending decisions from reviews whose retained source, policy, owner or named reviewer needs revalidation. Use the milestone acceptance or T&M billing workspace to inspect the review history and follow its cancellation or reissue controls. The latest review for each visible milestone or valuation contributes at most once. Final approvals, rejections and explicit cancellations clear the review count. Project inspection uses the project retained on T&M valuations and the parent engagement's milestones. Review counts require the corresponding source permissions. Application rollback restores the prior inspection view without a database migration.
 
+### Released purchase order confirmation
+
+In closure inspection, compare **Committed**, **Consumed** and **Remaining** for the released contract orders. Consumption requires the commitment's exact retained invoice line, register version, current occupancy and matching artifact receipt. **Confirmation mismatch** shows how many affected commitments are still held and their amount in the order currency. Investigate the retained occupancy and receipt in the invoice workflow before relying on the consumption figure. Amounts stay held during reconciliation. The balanced view requires the existing contract management and purchase-order release permissions. Application rollback restores the prior closure view.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

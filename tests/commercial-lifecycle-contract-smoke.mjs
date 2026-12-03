@@ -109,6 +109,7 @@ const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
   if(sql.includes('as "milestoneSettlement"'))return {rows:[{milestoneSettlement:null}]};
   if(sql.includes('tm_billing_eligibility_instances'))return {rows:[{milestone:{pending:1,needsRevalidation:0},tm:null}]};
+  if(sql.includes('with released_orders as materialized'))return {rows:[{balances:{committedOrders:1,balances:[]}}]};
   if(sql.includes("to_regprocedure('public.invoice_credit_source(uuid)')"))return {rows:[{mode:null}]};
   if(sql.includes("to_regprocedure('public.invoice_reserved_batch_visible(invoice_draft_batches,uuid,text)')"))
     return {rows:[{batches:false,credits:false,reservedScope:true}]};
@@ -120,7 +121,7 @@ const readinessClient={query:async(sql,values=[])=>{
   if(sql.includes('from project_allocations'))return {rows:[{total:2}]};
   if(sql.includes('from timesheets t join employees'))return {rows:[{total:3}]};
   if(sql.includes('from approval_records ar'))return {rows:[{total:1}]};
-  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,purchase_orders:{committedOrders:1,balances:[]},unconfirmedMilestoneItems:2}]};
+  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,unconfirmedMilestoneItems:2}]};
   if(sql.includes('from employees'))return {rows:[{}],rowCount:1};
   if(sql.includes("now() at time zone 'UTC'"))return {rows:[{today:'2026-10-20'}],rowCount:1};
   assert.fail(`Unexpected readiness SQL: ${sql}`);
