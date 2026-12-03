@@ -143,6 +143,39 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await pool.query('update employees set reporting_manager_id=null where id=$1',[workerId]);
   assert.equal((await transition()).status,404,'A replay cannot reveal lifecycle evidence after worker scope changes');
   assert.deepEqual(await readAudit(),auditRows);
+
+  const {rows:[account]} = await pool.query(`insert into users(username,email,employee_record_id,status)
+    values('synthetic-transition-target','synthetic-transition-target@example.test',$1,'Active') returning id`,[workerId]);
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
+    [account.id,f.organizationId,f.legalEntityId]);
+  const readAccountAudit = async () => (await pool.query(`select old_value,new_value,source,reason,user_id,active_role,
+    operation_id,correlation_id,organization_id,legal_entity_id from audit_logs
+    where entity_type='User' and entity_id=$1 and action='Synchronize Worker Account Access' order by created_at,id`,[account.id])).rows;
+  const deactivate = {status:'Disabled',effectiveFrom:'2020-01-03',reason:'Synthetic governed account suspension',
+    idempotencyKey:'synthetic-worker-disable-2020'};
+  assert.equal((await transition(transitionPath,deactivate)).status,404);
+  assert.deepEqual(await readAccountAudit(),[]);
+  await pool.query('update employees set reporting_manager_id=$2 where id=$1',[workerId,leadId]);
+  const disabled = await transition(transitionPath,deactivate);
+  assert.equal(disabled.status,200,JSON.stringify(disabled.body));
+  assert.equal((await transition(transitionPath.replace('/api/v1/','/api/'),deactivate)).body.replayed,true);
+  const reactivate = {status:'Active',effectiveFrom:'2020-01-04',reason:'Synthetic governed account restoration',
+    idempotencyKey:'synthetic-worker-restore-2020'};
+  const restored = await transition(transitionPath,reactivate);
+  assert.equal(restored.status,200,JSON.stringify(restored.body));
+  const accountAudits = await readAccountAudit();
+  assert.equal(accountAudits.length,2);
+  const activeAccess = {employee_id:workerId,status:'Active',scope_active:true};
+  const disabledAccess = {employee_id:workerId,status:'Disabled',scope_active:false};
+  const cases = [[disabled,deactivate,activeAccess,disabledAccess],[restored,reactivate,disabledAccess,activeAccess]];
+  for (const [response,fields,oldValue,newValue] of cases) {
+   const operationId = response.response.headers.get('x-operation-id');
+   assert.deepEqual(accountAudits.find(row => row.operation_id === operationId),{
+    old_value:oldValue,new_value:newValue,source:'Web',reason:fields.reason,user_id:identities.denied.id,active_role:'TeamLead',
+    operation_id:operationId,correlation_id:response.response.headers.get('x-correlation-id'),
+    organization_id:f.organizationId,legal_entity_id:f.legalEntityId,
+   });
+  }
   await pool.query("update role_permissions set enabled=false where role_name='Employee' and permission_key='employees.view'");
   for(const endpoint of ['history']) assert.equal((await request(`/api/organization-setup/workers/${f.ownerId}/${endpoint}`,{identity:identities.reader})).status,403,'Own scope does not bypass required permission');
   await pool.query('alter table terminology_versions rename to synthetic_unavailable_terminology');
@@ -155,4 +188,4 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
   } finally { await pool.query('alter table synthetic_unavailable_terminology rename to terminology_versions'); }
  });
 });
-console.log('Setup API: scoped reads, same-scope lifecycle writes, locked relationship recheck, private replay, lifecycle audit and rollback passed.');
+console.log('Setup API: scoped reads, same-scope lifecycle writes, locked relationship recheck, private replay, lifecycle and account access audit, and rollback passed.');

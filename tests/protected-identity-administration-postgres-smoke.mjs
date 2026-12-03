@@ -16,6 +16,10 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
   const readClosures=async id=>(await pool.query(`select id,old_value,new_value,reason,source,user_id,active_role,operation_id,
     organization_id,legal_entity_id,import_batch_id,source_identifier,import_processing_result
     from audit_logs where entity_id=$1 and action='Close Superseded Worker History' order by created_at,id`,[id])).rows;
+  const readAccessAudit = async id => (await pool.query(`select a.old_value,a.new_value,a.reason,a.source,a.user_id,a.active_role,
+    a.operation_id,a.correlation_id,a.organization_id,a.legal_entity_id,a.import_batch_id,a.source_identifier,a.import_processing_result
+    from audit_logs a join users u on a.entity_type='User' and a.entity_id=u.id::text
+    where u.employee_record_id=$1 and a.action='Synchronize Worker Account Access' order by a.created_at,a.id`,[id])).rows;
   const readIdentity=async id=>(await pool.query(`select e.status employee_status,p.lifecycle_status,u.status user_status,s.active
     from employees e join worker_profiles p on p.employee_id=e.id join users u on u.employee_record_id=e.id
     join user_organization_scopes s on s.user_id=u.id and s.organization_id=e.organization_id and s.legal_entity_id=e.legal_entity_id
@@ -50,6 +54,17 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
       assert.equal(closure.source_identifier,worker.employee_id);
       assert.equal(closure.import_processing_result,'Success');
     }
+    const [access,...duplicates] = (await readAccessAudit(worker.id)).filter(row => row.operation_id === closure.operation_id);
+    assert.deepEqual(duplicates,[]);
+    assert.ok(access?.correlation_id);
+    const active = prior.status === 'Exited';
+    assert.deepEqual(access.old_value,{employee_id:worker.id,status:active?'Disabled':'Active',scope_active:!active});
+    assert.deepEqual(access.new_value,{employee_id:worker.id,status:active?'Active':'Disabled',scope_active:active});
+    assert.deepEqual([access.source,access.user_id,access.active_role,access.organization_id,access.legal_entity_id],
+      [source,actor.id,'Admin',fixture.organizationId,fixture.legalEntityId]);
+    assert.ok(access.reason);
+    assert.deepEqual([access.import_batch_id,access.source_identifier,access.import_processing_result],
+      [closure.import_batch_id,closure.source_identifier,closure.import_processing_result]);
     return closure;
   };
 
@@ -67,11 +82,17 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
   assert.deepEqual(await readIdentity(saved.id),{employee_status:'Active',lifecycle_status:'Active',user_status:'Active',active:true});
 
   const deactivated=await create('DELETE');
+  const deactivatedAccount=(await pool.query('select id from users where employee_record_id=$1',[deactivated.id])).rows[0].id;
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
+    [deactivatedAccount,fixture.organizationId,fixture.otherLegalEntityId]);
   const deactivate=()=>request('/api/employees/'+deactivated.id,{method:'DELETE',body:{reason:'Synthetic deactivation'}});
   assert.equal((await deactivate()).status,200);
   await verify(deactivated,deactivated.initialHistory,yesterday,'Deactivate Employee');
   assert.equal((await deactivate()).status,200);
   assert.equal((await readClosures(deactivated.id)).length,1,'the terminal-date replay retains one closure receipt');
+  assert.equal((await readAccessAudit(deactivated.id)).length,1,'terminal-date replay retains one account access receipt');
+  assert.deepEqual((await pool.query('select active from user_organization_scopes where user_id=$1 and legal_entity_id=$2',
+    [deactivatedAccount,fixture.otherLegalEntityId])).rows,[{active:true}]);
 
   const imported=await create('IMPORT');
   const importRow={employeeId:imported.employee_id,name:imported.name,email:imported.email,designation:imported.designation,
@@ -81,11 +102,12 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
   await pool.query(`create function refuse_worker_import_audit() returns trigger language plpgsql as $$
     begin raise exception 'Synthetic import audit failure'; end $$;
     create trigger refuse_worker_import_audit before insert on audit_logs for each row
-    when (new.action='Import Update Employee') execute function refuse_worker_import_audit()`);
+    when (new.action='Synchronize Worker Account Access') execute function refuse_worker_import_audit()`);
   assert.equal((await legacyExit()).status,500);
   assert.deepEqual(await readHistory(imported.id),[imported.initialHistory]);
   assert.deepEqual(await readIdentity(imported.id),{employee_status:'Active',lifecycle_status:'Active',user_status:'Active',active:true});
   assert.deepEqual(await readClosures(imported.id),[]);
+  assert.deepEqual(await readAccessAudit(imported.id),[]);
   await pool.query('drop trigger refuse_worker_import_audit on audit_logs');
   const importedExit=await legacyExit();
   assert.equal(importedExit.status,200,JSON.stringify(importedExit.body));
@@ -186,7 +208,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   await withCommercialApi({databaseUrl,identities,timeZone:'Asia/Kolkata'},async({request})=>{
     await verifyWorkerHistoryAudit(pool,request,identities.manager);
   });
-  console.log('Canonical worker lifecycle audit passed for save, deactivation, both import aliases, replay and rollback in Asia/Kolkata.');
+  console.log('Canonical worker lifecycle and account access audit passed for save, deactivation, both import aliases, replay and rollback in Asia/Kolkata.');
   await withCommercialApi({databaseUrl, identities}, async ({request}) => {
     const base = {employee_id:'ADMIN-SYNTHETIC', name:'Synthetic worker', email:'worker@example.test', designation:'Analyst', department:'Delivery',
       country:'US', primary_country_director_id:'director-commercial', initial_password:initialPassword};
