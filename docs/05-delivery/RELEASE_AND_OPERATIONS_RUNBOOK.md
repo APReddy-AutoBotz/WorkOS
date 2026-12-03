@@ -1365,6 +1365,12 @@ The preflight field `billingRegisterBlockers` reports a missing register item, a
 
 Check each reported category in the billing register and invoice workflows. A charge and its credit each need their own confirmed line, even when their amounts offset. T&M uses the project retained on the original valuation. A project check includes non-T&M charges in its parent engagement and reports unverified attribution if a T&M source cannot be reliably assigned. Application rollback restores the workforce-only preflight and requires no schema change.
 
+### Approved T&M work before billing registration
+
+`approvedTmWorkBlockers` lists approved billable work awaiting valuation, valued work awaiting an exact register item, and work whose latest submission, decision or retained line cannot be verified. An empty array clears this check for the selected projects. A missing required valuation or billing permission returns `null` and adds `approvedTmWorkBeforeRegistration` to `unresolvedChecks`. Use the work approval record, valuation and register to resolve a blocker. Follow the ordinary correction workflow for missing or conflicting approval evidence. The registered billing check separately verifies subsequent confirmation.
+
+The endpoint reports categories without exposing hours, amounts or worker details. Pre-registration checks for other engagement models and additional commercial dependencies remain open. Application rollback removes the T&M pre-registration field without a migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
