@@ -41,7 +41,7 @@ import {Router} from 'express';
 import {CommercialDraftError,createContractSchema,appendContractSchema,createEngagementSchema,createPurchaseOrderSchema,createMilestoneSchema,workspaceQuerySchema} from './contracts.mjs';
 import {assertCommercialAuthority,getWorkspace,createContract,appendContractVersion,createEngagement,createPurchaseOrder,createMilestone} from './service.mjs';
 
-export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
+export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,isGlobalRole,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
   if(!pool?.connect || ![requireDatabase,requireAuth,audit,logError].every(value=>typeof value==='function'))throw new TypeError('Commercial drafting requires database, scope guards and transactional audit.');
   const router=Router();
   router.use(requireDatabase,requireAuth);
@@ -162,7 +162,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
     res.set('Cache-Control','no-store');
     next();
   },handle(lifecycleQuerySchema,false,(client,req)=>getClosurePreflight(client,req,req.params.type,req.params.id,
-    {buildEmployeeScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere}),undefined,true));
+    {buildEmployeeScopeWhere,getEffectivePermissionsForUser,isGlobalRole}),undefined,true));
   router.get('/lifecycle/:type/:id/readiness',handle(lifecycleQuerySchema,false,(client,req)=>getClosureReadiness(client,req,req.params.type,req.params.id,{buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere})));
   router.get('/lifecycle/:type/:id/history',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleHistory(client,req,req.params.type,req.params.id)));
   router.post('/lifecycle/:type/:id/transitions',handle(lifecycleTransitionSchema,true,(client,req,data)=>transitionLifecycle(client,req,req.params.type,req.params.id,data,audit),'commercial.lifecycle.manage'));

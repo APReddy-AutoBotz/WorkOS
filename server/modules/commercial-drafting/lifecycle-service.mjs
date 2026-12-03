@@ -215,11 +215,10 @@ const preflightWorkforcePermissions=['employees.view','projects.view','allocatio
 export async function getClosurePreflight(client,req,type,id,visibility) {
   await lockCommercialLifecycle(client,req.organizationScope);
   await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
-  const workerCoverage={}, projectCoverage={};
+  const workerCoverage={};
   visibility.buildEmployeeScopeWhere(req,[],'e',workerCoverage);
-  visibility.buildProjectScopeWhere(req,[],'p',projectCoverage);
   const permissions=await visibility.getEffectivePermissionsForUser(client,req.user.sub,req.user.activeRole);
-  if (!workerCoverage.entityWide || !projectCoverage.entityWide || !preflightWorkforcePermissions.every(key=>permissions.includes(key)))
+  if (!workerCoverage.entityWide || !visibility.isGlobalRole(req) || !preflightWorkforcePermissions.every(key=>permissions.includes(key)))
     fail(403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED','Full worker, project, assignment, timesheet and approval access is required in the selected legal entity.');
 
   const root=await scopedEntity(client,req,type,id,{lock:false});

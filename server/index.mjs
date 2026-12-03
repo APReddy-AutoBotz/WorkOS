@@ -549,13 +549,10 @@ const buildEmployeeScopeWhere = (req, params, employeeAlias = 'e', coverage) => 
   return ownership;
 };
 
-const buildProjectScopeWhere = (req, params, projectAlias = 'p', coverage) => {
+const buildProjectScopeWhere = (req, params, projectAlias = 'p') => {
   params.push(req.organizationScope.organizationId, req.organizationScope.legalEntityId);
   const ownership = `${projectAlias}.organization_id = $${params.length - 1} and ${projectAlias}.legal_entity_id = $${params.length}`;
-  if (isGlobalRole(req)) {
-    if (coverage) coverage.entityWide = true;
-    return ownership;
-  }
+  if (isGlobalRole(req)) return ownership;
   if (req.user.activeRole === 'Employee' || req.user.activeRole === 'TeamLead') {
     params.push(req.user.employeeRecordId, req.user.employeeId);
     return `(${ownership}) and exists (
@@ -6605,7 +6602,7 @@ app.use('/api/v1/work-categories',createWorkCategoryRouter({pool,requireDatabase
 app.use('/api/v1/work-capture-modes',createCaptureModesRouter({pool,requireDatabase,requireAuth,requirePermission,audit}));
 app.use('/api/v1/work-submission-deadline',createSubmissionDeadlineRouter({pool,requireDatabase,requireAuth,requirePermission}));
 app.use('/api/v1/work-capture-policy',createCapturePolicyRouter({pool,requireDatabase,requireAuth,requirePermission,audit}));
-app.use('/api/v1/commercial-drafting', createCommercialDraftingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,audit}));
+app.use('/api/v1/commercial-drafting', createCommercialDraftingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,isGlobalRole,audit}));
 app.use('/api/v1/client-profiles', createClientProfilesRouter({pool,requireDatabase,requireAuth,audit}));
 
 app.use('/api/v1', versionedApiErrorHandler);
