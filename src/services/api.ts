@@ -634,7 +634,62 @@ async function decideTimesheet(timesheetId: string, status: 'Approved' | 'Reject
   decideLocalApprovalRecord('Timesheet', timesheetId, status, reason);
 }
 
+export type ApprovalDeskStatus = 'All' | 'Submitted' | 'Approved' | 'Rejected';
+const approvalDeskPath = '/api/v1/timesheets/approval-desk';
+type ApprovalDeskResponse = {rows: Record<string, unknown>[]; weeks: string[]; nextCursor: string | null};
+
 export const timesheetService = {
+  getApprovalDesk: async (status: ApprovalDeskStatus, week?: string, signal?: AbortSignal) => {
+    const scope = getOrganizationScope();
+    const token = getToken();
+    const backend = await checkBackend();
+    signal?.throwIfAborted();
+    if (!backend) {
+      const rows = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
+      return {rows: rows.filter(row => (status === 'All' || row.status === status) && (!week || row.weekEnding === week)),
+        weeks: Array.from(new Set(rows.map(row => row.weekEnding))).sort().reverse()};
+    }
+    if (!scope) throw new ApiClientError('Select an organization scope before reviewing approvals.', {status: 403});
+    const rows: TimesheetSummary[] = [];
+    const employeeMap = new Map<string, Employee>();
+    const query = new URLSearchParams({status});
+    if (week) query.set('week', week);
+    let weeks: string[] = [];
+    while (!signal?.aborted) {
+      const page = await api.requestWithContext<ApprovalDeskResponse>('GET',
+        approvalDeskPath + '?' + query, undefined, {scope, token}, signal);
+      rows.push(...page.rows.map(row => normalizeTimesheetSummary(row, employeeMap)));
+      if (!query.has('after')) weeks = page.weeks;
+      if (!page.nextCursor) break;
+      query.set('after', page.nextCursor);
+    }
+    signal?.throwIfAborted();
+    rows.sort((a, b) => b.weekEnding.localeCompare(a.weekEnding) ||
+      (b.updatedAt || '').localeCompare(a.updatedAt || '') || (a.id || '').localeCompare(b.id || ''));
+    return {rows, weeks};
+  },
+  getReviewedApprovalRows: async (keys: string[], current: () => boolean): Promise<TimesheetSummary[]> => {
+    const scope = getOrganizationScope();
+    const token = getToken();
+    const backend = await checkBackend();
+    if (!current()) return [];
+    if (!backend) {
+      const requested = new Set(keys);
+      return DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, [])
+        .filter(row => requested.has(row.id || row.employeeId + ':' + row.weekEnding));
+    }
+    if (!scope) throw new ApiClientError('Select an organization scope before refreshing decisions.', {status: 403});
+    const rows: TimesheetSummary[] = [];
+    const employeeMap = new Map<string, Employee>();
+    for (let offset = 0; offset < keys.length; offset += 25) {
+      if (!current()) return [];
+      const ids = keys.slice(offset, offset + 25).join(',');
+      const response = await api.requestWithContext<ApprovalDeskResponse>('GET',
+        approvalDeskPath + '?' + new URLSearchParams({ids}), undefined, {scope, token});
+      rows.push(...response.rows.map(row => normalizeTimesheetSummary(row, employeeMap)));
+    }
+    return rows;
+  },
   getAll: async (view?: 'approval'): Promise<TimesheetSummary[]> => {
     if (await checkBackend()) {
       const directReportReview = view === 'approval' && authService.getCurrentUser()?.role === 'TeamLead';

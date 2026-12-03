@@ -59,10 +59,11 @@ import {createResourceDemandRouter} from './modules/planning/resource-demand-rou
 import {createWorkforceCapabilitiesRouter} from './modules/workforce/capabilities-router.mjs';
 import {workSourceIdentityInput,validateWorkSourceReplacement} from './modules/work-capture/work-source-identity.mjs';
 import {createSubmissionDeadlineRouter} from './modules/work-capture/submission-deadline.mjs';
-import {timesheetReadScope,authorizeDirectReportReview} from './modules/work-capture/timesheet-read-scope.mjs';
+import {authorizeDirectReportReview} from './modules/work-capture/timesheet-read-scope.mjs';
+import {createTimesheetApprovalDeskHandler,createTimesheetListHandler} from './modules/work-capture/timesheet-approval-desk.mjs';
 import {createTimesheetOverviewHandler} from './modules/work-capture/timesheet-overview.mjs';
 import {createWorkHistoryRouter} from './modules/work-capture/work-history-router.mjs';
-import {checkDuplicateEntries,projectTimesheetDuplicateCheck,readDuplicateEntryCheck} from './modules/work-capture/duplicate-entry-check.mjs';
+import {checkDuplicateEntries,readDuplicateEntryCheck} from './modules/work-capture/duplicate-entry-check.mjs';
 import {workReferenceInput} from './modules/work-capture/work-reference.mjs';
 import {evidenceUrlInput,resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from './modules/work-capture/work-evidence.mjs';
 import {createCaptureModesRouter} from './modules/work-capture/capture-modes-router.mjs';
@@ -2827,42 +2828,10 @@ app.delete('/api/allocations/:id', requireDatabase, requireAuth, requirePermissi
 app.get('/api/v1/timesheets/overview', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
   authorizeDirectReportReview, createTimesheetOverviewHandler(run));
 
-app.get('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'), authorizeDirectReportReview, async (req, res) => {
-  const {params,where}=timesheetReadScope(req);
-  await run(res, `
-    with visible as (select
-      t header,t.id,t.updated_at,t.week_ending::text,work_capture_write_token(t.id) write_token,
-      (select json_build_object('id',w.id,'sequence',w.sequence,'policyVersion',w.policy_version,'entryCount',jsonb_array_length(w.entries),'governedEntryCount',(select count(*) from jsonb_array_elements(w.entries) x where x->>'kind'='governed'),'submissionTiming',w.submission_timing,'duplicateCheck',case when w.duplicate_entry_check is not null then json_build_object('version',w.duplicate_entry_check->>'version','groupCount',jsonb_array_length(w.duplicate_entry_check->'groups')) else null end) from work_submission_evidence w where w.timesheet_id=t.id and w.organization_id=t.organization_id and w.legal_entity_id=t.legal_entity_id order by w.sequence desc limit 1) work_assurance,
-      coalesce(json_agg((jsonb_build_object(
-        'id', te.id,
-        'employee_id', t.employee_id,
-        'project_id', te.project_id,
-        'project_name', p.name,
-        'work_type', te.work_type,
-        'client_name', te.client_name,
-        'category', te.category,
-        'work_date', te.work_date,
-        'hours', te.hours,
-        'hours_exact', te.hours::text,
-        'remark', te.remark,
-        'evidence_url', te.evidence_url,
-        'work_reference', te.work_reference,'source_identity',te.source_identity,
-        'status', t.status,
-        'billable', te.billable,
-        'week_ending', t.week_ending
-      )||case when te.category_reference is not null then jsonb_build_object('category_code',te.category_code,'category_reference',te.category_reference)else '{}'::jsonb end) order by te.work_date, te.id) filter (where te.id is not null), '[]') as entries
-    from timesheets t
-    join employees e on e.id = t.employee_id
-    left join timesheet_entries te on te.timesheet_id = t.id
-    left join projects p on p.id = te.project_id
-    ${where}
-    group by t.id
-    order by t.week_ending desc, t.updated_at desc)
-    select (v.header).*,v.week_ending,v.write_token,v.work_assurance,v.entries,coalesce(w.value->v.id::text,'[]'::jsonb) capture_warnings from visible v
-    cross join (select work_capture_overtime_warnings(array_agg(id)) value from visible) w
-    order by v.week_ending desc,v.updated_at desc
-  `, params, rows => rows.map(projectTimesheetDuplicateCheck));
-});
+app.get('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
+  authorizeDirectReportReview, createTimesheetListHandler(run));
+app.get('/api/v1/timesheets/approval-desk', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
+  createTimesheetApprovalDeskHandler(run, isStrictIsoDate));
 app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'), async (req, res) => {
   const entrySchema = z.object({
     id: z.string().optional(),

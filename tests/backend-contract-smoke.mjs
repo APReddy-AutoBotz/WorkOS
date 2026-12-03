@@ -23,6 +23,7 @@ const leaveRouter = readFileSync('server/modules/leave/leave-router.mjs', 'utf8'
 const availabilityReportRouter = readFileSync('server/modules/reports/availability-report-router.mjs', 'utf8');
 const importIdempotency = readFileSync('server/modules/imports/idempotency.mjs', 'utf8');
 const importOperationMigration = readFileSync('server/migrations/039_wos03_import_operation_contract.sql', 'utf8');
+const timesheetReadModule = readFileSync('server/modules/work-capture/timesheet-approval-desk.mjs', 'utf8');
 const allocationImportRoute = operationalImportRouter.slice(
   operationalImportRouter.indexOf("router.post('/imports/allocations/apply'"),
   operationalImportRouter.indexOf("router.post('/imports/timesheets/apply'"),
@@ -312,7 +313,10 @@ assert.match(server, /duplicateImportRows\.duplicateRowNumbers\.has\(rowNumber\)
 assert.match(server, /action: previous \? 'Update Client' : 'Create Client'/, 'client master changes must be audited with create/update actions');
 assert.match(server, /action: 'Deactivate Blocked'[\s\S]*active project\(s\) remain/, 'blocked client deactivation must be audited with dependency reason');
 assert.match(server, /action: 'Deactivate Client'[\s\S]*oldValue: previous[\s\S]*newValue: result\.rows\[0\]/, 'client deactivation must be audited with old and new values');
-assert.match(server, /json_agg\(\(?jsonb?_build_object/, 'timesheet API must include entries');
+assert.match(server, /app\.get\('\/api\/timesheets', requireDatabase, requireAuth, requirePermission\('timesheets\.submit'\),\s+authorizeDirectReportReview, createTimesheetListHandler\(run\)\)/,
+  'legacy timesheet reads must use the scoped list handler');
+assert.match(timesheetReadModule, /json_agg\(\(?jsonb?_build_object[\s\S]*?filter \(where te\.id is not null\), '\[\]'\) as entries/,
+  'the shared timesheet projection must include entries, with an empty array when absent');
 assert.match(server, /app\.get\('\/api\/reports\/planned-utilization'/, 'planned utilization report route must exist');
 assert.match(server, /app\.get\('\/api\/reports\/actual-utilization'/, 'actual utilization report route must exist');
 assert.match(server, /app\.get\('\/api\/reports\/forecast-utilization'/, 'forecast utilization report route must exist');
