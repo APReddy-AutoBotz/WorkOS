@@ -204,6 +204,7 @@ const expected = [
   '175_wos06_milestone_review_cancellation_audit',
   '176_wos06_commercial_review_state_audits',
   '177_wos06_commercial_policy_publication_audits',
+  '178_wos06_commercial_source_lineage_audits',
 ];
 
 export function expectedMigrationsFrom(first) {

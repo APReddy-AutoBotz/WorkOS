@@ -7,6 +7,7 @@ import {
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
 import { seedCapacity } from './support/worker-capacity-test.mjs';
+import { assertCommercialSourceLineageAudit, withMissingCommercialSourceLineage } from './support/commercial-source-lineage-audit-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 const candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -248,6 +249,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         created = ok(await request(adoptions + '/adoptions', { method: 'POST', body: cmd }), 201);
       assert.equal(created.adoption.candidateId, billing.candidate.id);
       assert.equal(ok(await request(adoptions + '/adoptions', { method: 'POST', body: cmd })).replayed, true);
+      const assertAdoption = (source, adoption, command) => assertCommercialSourceLineageAudit(pool, {
+        entityType: 'CommercialRateAdoption', entityId: adoption.id, actor: admin,
+        expected: {
+          adoptionId: adoption.id, candidateId: source.id, approvalId: command.approvalId,
+          candidateKind: source.kind, candidateVersion: source.sequence,
+          effectiveFrom: source.effectiveFrom, effectiveTo: source.effectiveTo,
+          ownerEventId: command.expectedOwnerEventId, policyId: command.expectedPolicyId,
+          finalTransitionId: command.expectedFinalTransitionId,
+        },
+      });
+      await assertAdoption(billing.candidate, created.adoption, cmd);
       assert.equal(
         (
           await request(adoptions + '/adoptions', {
@@ -343,7 +355,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .status,
         403,
       );
-      ok(await request(adoptions + '/adoptions', { method: 'POST', body: cc }), 201);
+      const adoptedCost = ok(await request(adoptions + '/adoptions', { method: 'POST', body: cc }), 201).adoption;
+      await assertAdoption(cost.candidate, adoptedCost, cc);
       assert.equal(ok(await resolve('cost', f.ownerId)).source.amount, '53.0200');
       assert.equal(
         (
@@ -507,6 +520,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       );
       const rollback = await make('billing', 3),
         rollbackCmd = await makeCommand(rollback);
+      await withMissingCommercialSourceLineage(pool,
+        () => request(adoptions + '/adoptions', { method: 'POST', body: rollbackCmd }));
+      assert.equal((await pool.query('select count(*)::int n from commercial_rate_adoptions where candidate_id=$1',
+        [rollback.candidate.id])).rows[0].n, 0);
       await pool.query(
         "create function synthetic_adoption_audit_failure() returns trigger language plpgsql as $$begin if new.module='Commercial Rate Adoption' then raise exception 'Synthetic audit unavailable';end if;return new;end$$;create trigger synthetic_adoption_audit_failure before insert on audit_logs for each row execute function synthetic_adoption_audit_failure()",
       );
@@ -528,7 +545,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           'drop trigger synthetic_adoption_audit_failure on audit_logs;drop function synthetic_adoption_audit_failure()',
         );
       }
-      ok(await request(adoptions + '/adoptions', { method: 'POST', body: rollbackCmd }), 201);
+      const retried = ok(await request(adoptions + '/adoptions', { method: 'POST', body: rollbackCmd }), 201).adoption;
+      await assertAdoption(rollback.candidate, retried, rollbackCmd);
       const eligibility = await make('billing', 1),
         eligibilityCmd = await makeCommand(eligibility),
         held = await pool.connect();
