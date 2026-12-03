@@ -106,6 +106,7 @@ const retainerBalances=[{currency:'USD',count:1,gross:'2',credits:'0',net:'2'}];
 const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
+  if(sql.includes('as "milestoneSettlement"'))return {rows:[{milestoneSettlement:null}]};
   if(sql.includes("to_regprocedure('public.invoice_credit_source(uuid)')"))return {rows:[{mode:null}]};
   if(sql.includes("to_regprocedure('public.invoice_reserved_batch_visible(invoice_draft_batches,uuid,text)')"))
     return {rows:[{batches:false,credits:false,reservedScope:true}]};
@@ -126,7 +127,7 @@ const readiness=await getClosureReadiness(readinessClient,req,'Project','project
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
 assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true,unregisteredApprovedCredits:null,
   unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:milestoneBalances,RETAINER_PERIOD:retainerBalances},
-  pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null});
+  pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const approvalCountQuery=readinessQueries.find(call=>call.sql.includes('from approval_records ar'));

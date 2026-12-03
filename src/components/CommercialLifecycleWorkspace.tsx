@@ -7,6 +7,7 @@ import {
   type CommercialLifecycleContext, type LifecycleWorkspace, type LifecycleEntityType, type LifecycleState,
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
+  type MilestoneSettlement,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -59,6 +60,37 @@ function PendingBillingConfirmation({balances, project}: {balances: UnconfirmedB
           <td>{row.currency}</td><td>{row.count}</td><td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td></tr>);
       })}</tbody>
     </table>}
+  </section>;
+}
+function MilestoneBillingSettlement({settlement, scope}: {settlement: MilestoneSettlement; scope: LifecycleEntityType}) {
+  const heading = 'Milestone billing settlement';
+  return <section className="overflow-x-auto" aria-label={heading}>
+    <h4 className="font-semibold">{heading}</h4>
+    {scope === 'Project' && <p>Shows milestones in the parent engagement.</p>}
+    {settlement.acceptedCount === 0 ? <p>No visible accepted milestones.</p> : <>
+      <p>{settlement.reconciledCount} of {settlement.acceptedCount} accepted milestones reconciled.</p>
+      {settlement.truncated && <p>Showing {settlement.milestones.length} milestones, with outstanding entries first.</p>}
+      <table className="w-full text-left" aria-label={heading}>
+        <thead><tr>{[...(scope==='Contract'?['Engagement']:[]),'Milestone','Currency','Accepted charge','Registered credits','Confirmed net','Billing evidence']
+          .map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{settlement.milestones.map(row=>{
+          const evidence=row.evidence;
+          const outstanding=evidence ? [
+            ['Missing register items',evidence.missingRegistration],['Items awaiting confirmation',evidence.pendingConfirmation],
+            ['Open correction requests',evidence.pendingCorrections],['Approved corrections awaiting registration',evidence.correctionsAwaitingRegistration],
+          ].filter(([,count])=>count!==0) : [];
+          return <tr key={row.milestoneId}>
+            {scope==='Contract' && <td>{row.engagementCode}</td>}<th scope="row">{row.code}</th>
+            {evidence ? <>
+              <td>{evidence.currency}</td><td>{evidence.charge}</td><td>{evidence.registeredCredits}</td>
+              <td>{evidence.confirmedNet ?? 'No confirmed amount'}</td>
+              <td>{row.reconciled ? 'Reconciled' : <ul>{outstanding.map(([label,count])=>
+                <li key={label}>{label} {count}</li>)}</ul>}</td>
+            </> : <td colSpan={5}>Billing evidence unavailable</td>}
+          </tr>;
+        })}</tbody>
+      </table>
+    </>}
   </section>;
 }
 const nextState = (event: LifecycleEvent | null): LifecycleState => event?.state === 'Active' ? 'On Hold' : 'Active';
@@ -402,6 +434,8 @@ export const CommercialLifecycleWorkspace = () => {
           <PendingRegistration heading="Visible unregistered T&M valuations"
             noun="valuation" empty="No visible unregistered valuations."
             totals={inspection.readiness.evidence.tmBilling?.beforeRegistration?.valuedTotals ?? null} />
+          {inspection.readiness.evidence.milestoneSettlement &&
+            <MilestoneBillingSettlement settlement={inspection.readiness.evidence.milestoneSettlement} scope={inspection.type} />}
           {inspection.readiness.evidence.unconfirmedBillingBalances !== null
             ? <PendingBillingConfirmation balances={inspection.readiness.evidence.unconfirmedBillingBalances} project={inspection.type === 'Project'} />
             : inspection.readiness.evidence.unconfirmedContractItems == null

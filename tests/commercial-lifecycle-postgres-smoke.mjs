@@ -556,7 +556,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const n of [1,2])await created(request,'/milestones',{engagementId:engagement.id,code:`SYN-READINESS-M${n}`,name:'Synthetic unaccepted milestone',dueOn:today,amount:'0.0000',currency:'USD',reason:'Synthetic readiness checkpoint'});
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
-    const noFinanceReviews={pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null};
+    const noFinanceReviews={pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null};
     const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:null},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews};
     for(const key of ['timesheets.submit','approvals.view']) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,false) on conflict(role_name,permission_key) do update set enabled=false',[identities.reader.role,key]);
