@@ -61,6 +61,8 @@ export type LifecycleReadiness = {
     unregisteredApprovedServicePeriods: RegistrationTotals | null;
     unregisteredApprovedRetainerPeriods: RegistrationTotals | null;
     unregisteredApprovedCredits: RegistrationTotals | null;
+    pendingInvoiceBatchApprovals: number | null;
+    pendingInvoiceCreditReviews: number | null;
     overlappingApprovedRetainerPeriods: boolean;
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
@@ -221,6 +223,8 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       unregisteredApprovedServicePeriods:registrationTotals(evidence.unregisteredApprovedServicePeriods),
       unregisteredApprovedRetainerPeriods:retainerPeriods,
       unregisteredApprovedCredits:registrationTotals(evidence.unregisteredApprovedCredits,true),
+      pendingInvoiceBatchApprovals:visibleCount(evidence.pendingInvoiceBatchApprovals ?? null),
+      pendingInvoiceCreditReviews:visibleCount(evidence.pendingInvoiceCreditReviews ?? null),
       overlappingApprovedRetainerPeriods:overlappingRetainerPeriods,
       unregisteredServiceUnitCharges:registrationTotals(evidence.unregisteredServiceUnitCharges),
       openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),

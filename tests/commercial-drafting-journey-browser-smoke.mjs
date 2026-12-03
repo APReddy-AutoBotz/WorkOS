@@ -996,8 +996,15 @@ const verifyCommercialDrafting = async reversalScenario => {
             requestPaths.set(review.body.review.id,path);
             return review.body.review.id;
           };
+          const openCreditReviews=async()=>{
+            const response=await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:finance});
+            assert.equal(response.status,200,JSON.stringify(response.body));
+            return response.body.evidence.pendingInvoiceCreditReviews;
+          };
+          assert.equal(await openCreditReviews(),1,'the full-line reversal is still in review');
           const discount=await submitAdjustment('Discount','2000');
           const writeOff=await submitAdjustment('Write-off','2000');
+          assert.equal(await openCreditReviews(),3);
           const finish=id=>decideAdjustment(id,alias,secondKey,1);
           const results=await Promise.all([finish(discount),finish(writeOff)]);
           assert.deepEqual(results.map(r=>r.status).sort(),[201,409],JSON.stringify(results));
@@ -1006,6 +1013,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.equal((await stageDecision(alias,secondKey,1)).status,409);
           const remainder=await submitAdjustment('Write-off','1500');
           assert.equal((await finish(remainder)).status,201);
+          assert.equal(await openCreditReviews(),2,'the full-line reversal and the adjustment with a failed final approval stay in review');
           await assertApprovalCompletionProjection(pool,'InvoiceReversal');
           const approved=[results[0].status===201?discount:writeOff,remainder];
           const pendingCredits=async()=>{

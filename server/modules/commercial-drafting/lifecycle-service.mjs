@@ -6,6 +6,7 @@ import {readClosureWorkforce} from './closure-workforce.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
 import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credits.mjs';
+import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {getContract,validateEngagementReferences} from './service.mjs';
@@ -240,6 +241,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const projectId=type==='Project'?id:null;
   const billing=await readClosureBillingCounts(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
   const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
+  const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
   const retainerPeriods=type==='Contract'
     ? await readUnregisteredApprovedRetainerPeriods(client,req,id,visibility.buildEmployeeScopeWhere) : null;
   const contractSchedules=type==='Contract' ? {
@@ -253,7 +255,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   } : {};
   const {purchase_orders, ...dependencies}=result;
   return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedules,...serviceUnits,ownerActive,
-    unregisteredApprovedCredits,
+    unregisteredApprovedCredits,...financeReviews,
     ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
     unavailableEvidence:['complete approved-unbilled balance including work awaiting registration',purchase_orders?'other commercial balances':'commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};

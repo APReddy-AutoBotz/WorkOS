@@ -104,6 +104,8 @@ const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
   if(sql.includes("to_regprocedure('public.invoice_credit_source(uuid)')"))return {rows:[{mode:null}]};
+  if(sql.includes("to_regprocedure('public.invoice_reserved_batch_visible(invoice_draft_batches,uuid,text)')"))
+    return {rows:[{batches:false,credits:false,reservedScope:true}]};
   if(sql.includes('jsonb_to_recordset'))return {rows:[{source:'MILESTONE_ACCEPTANCE',outstanding:2},{source:'RETAINER_PERIOD',outstanding:1}]};
   if(sql.includes('from commercial_project_bindings where') && sql.includes('project_id=$3'))return {rows:[{...root,project_id:'project-synthetic',engagement_id:root.id,manager_id:root.owner_id}],rowCount:1};
   if(sql.includes('from project_allocations'))return {rows:[{total:2}]};
@@ -116,7 +118,8 @@ const readinessClient={query:async(sql,values=[])=>{
 }};
 const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',{buildEmployeeScopeWhere:()=>'false',buildApprovalScopeWhere:()=>'true',getEffectivePermissionsForUser:async()=>['approvals.view','timesheets.submit']});
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
-assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true,unregisteredApprovedCredits:null});
+assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true,unregisteredApprovedCredits:null,
+  pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const approvalCountQuery=readinessQueries.find(call=>call.sql.includes('from approval_records ar'));

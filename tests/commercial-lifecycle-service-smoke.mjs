@@ -30,7 +30,7 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
   choices: {legacyProjects: [{id: 'legacy-a', code: 'SYN-LEGACY', name: 'Synthetic Proposed project', clientId: 'client-a', managerId: 'owner-a', startsOn: '2020-01-01', endsOn: '2099-12-31', billable: true, neutralMapped: true}], owners: [{id: 'owner-a', name: 'Synthetic owner'}]},
   limits: {pageSize: 200, truncated: Object.fromEntries(['contracts','engagements','projects','legacyProjects','owners'].map(key => [key, false]))}, closure};
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
-const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, unregisteredApprovedCredits:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
+const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, pendingInvoiceBatchApprovals:2,pendingInvoiceCreditReviews:1,unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, unregisteredApprovedCredits:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
@@ -148,6 +148,13 @@ assert.deepEqual(normalizeHistory({...history, events: []}), {...history, events
 for (const delta of [{available: true}, {checkedOn: '2026-02-30'}, {evidence: {...readiness.evidence, openAssignments: -1}}, {evidence: {...readiness.evidence, draftSubmittedWorkLines: '0'}}, {evidence: {...readiness.evidence, pendingTimesheetApprovals: 0.5}}, {evidence: {...readiness.evidence, ownerActive: 'unknown'}}, {unavailableEvidence: [null]}])
   assert.throws(() => normalizeReadiness({...readiness, ...delta}), invalid);
 assert.equal(normalizeReadiness({...readiness, evidence: {...readiness.evidence, ownerActive: null}}).evidence.ownerActive, null, 'unknown owner evidence is not converted to false or zero');
+for(const field of ['pendingInvoiceBatchApprovals','pendingInvoiceCreditReviews']) {
+  const normalize=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,[field]:value}}).evidence[field];
+  assert.equal(normalize(undefined),null);
+  assert.equal(normalize(0),0);
+  assert.throws(()=>normalize(-1),invalid);
+  assert.throws(()=>normalize('1'),invalid);
+}
 for (const value of [null, undefined]) {
   const evidence = {...readiness.evidence, ordersWithCommittedBalance:value};
   assert.equal(normalizeReadiness({...readiness,evidence}).evidence.ordersWithCommittedBalance,null);
