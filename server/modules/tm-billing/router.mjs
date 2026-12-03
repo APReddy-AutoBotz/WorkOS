@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { commercialApprovalRecipients } from '../../../shared/commercial-candidate-approval.mjs';
@@ -590,6 +591,7 @@ export const createTmBillingRouter = (o) => {
           r.body,
         );
       fence(r, d.expectedOwnerKey);
+      await lockCommercialLifecycle(c,r.organizationScope);
       await authorize(c, r, 'decider');
       const i = await instance(c, r, instanceId, true),
         digest = fingerprint(d);

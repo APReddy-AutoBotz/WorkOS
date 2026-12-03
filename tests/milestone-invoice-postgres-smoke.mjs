@@ -1,4 +1,6 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import { runMigrations } from '../server/migration-runner.mjs';
 import { readFile } from 'node:fs/promises';
@@ -1085,7 +1087,23 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         }});
         assert.equal((await issue()).status,403);
         await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Admin','commercial.reversal_eligibility.create',true) on conflict(role_name,permission_key) do update set enabled=true");
-        const issues = await Promise.all([issue(),issue()]);
+        const lifecycleReader=await pool.connect();
+        let issuing;
+        try {
+          await lifecycleReader.query('begin');
+          await lockCommercialLifecycle(lifecycleReader,f);
+          issuing=Promise.all([issue(),issue()]);
+          await waitForAdvisoryWaiter(pool,lifecycleReader.processID);
+          assert.equal((await lifecycleReader.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id])).rowCount,1,
+            'correction issuance waits for the lifecycle reader before locking the invoice batch');
+          assert.equal((await lifecycleReader.query('select id from billing_eligibility_events where reversal_decision_id=$1',[credit.source.decisionId])).rowCount,0);
+          await lifecycleReader.query('commit');
+        } finally {
+          await lifecycleReader.query('rollback');
+          lifecycleReader.release();
+          await issuing?.catch(()=>{});
+        }
+        const issues=await issuing;
         assert.deepEqual(issues.map(x=>x.status).sort(),[200,201],JSON.stringify(issues));
         const issued = ok(await request(creditPath)).receipt;
         assert.equal(issued.amount,credit.source.amount);

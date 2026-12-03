@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 
 const uuid = z.string().uuid();
 const command = z.object({
@@ -40,6 +41,7 @@ export function registerReversalEligibility(router, { path, handle, inspect, env
     if (!parsed.success) throw fail(400,'Inspect the approved reversal and supply an issuance reason.');
     const d=parsed.data;
     if(d.expectedOwnerKey!==workApprovalOwner(r)) throw fail(409,'Account or scope changed.');
+    await lockCommercialLifecycle(c,r.organizationScope);
     const {existing,row,source,receipt}=await load(c,r,true);
     if(!source || source.reviewId!==d.reviewId || source.decisionId!==d.decisionId) throw fail(409,'Final reversal approval unavailable.');
     const context=await envelope(c,r);
