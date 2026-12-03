@@ -19,6 +19,7 @@ import {createFinanceExportProvider} from './modules/invoice-export/finance-prov
 import {createOperationalAlertRoute} from './modules/integrations/operational-alert-route.mjs';
 import {createIntegrationAlertRouter} from './modules/integrations/integration-alert-router.mjs';
 import {startIntegrationAlertWorker} from './modules/integrations/integration-alert-service.mjs';
+import {teamsActionAuditReason, teamsActionAuditState} from './modules/integrations/teams-action-audit.mjs';
 import {createInvoiceBatchApprovalRouter} from './modules/invoice-approval/router.mjs';
 import {createInvoiceDraftRouter} from './modules/invoice-drafts/router.mjs';
 import {createGovernedTmRouter} from './modules/commercial-tm/router.mjs';
@@ -3949,13 +3950,15 @@ app.post('/api/integrations/teams-action-tokens', requireDatabase, requireAuth, 
     `, [token, parsed.data.entity_type, parsed.data.entity_id, parsed.data.action,
       parsed.data.target_url || null, parsed.data.expires_at, req.user.sub,
       req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
-    const responseToken = { ...result.rows[0], action_url: buildTeamsActionUrl(token) };
+    const savedAction = result.rows[0];
+    const responseToken = { ...savedAction, action_url: buildTeamsActionUrl(token) };
     await logIntegrationEvent(client, {
       provider: 'teams',
       eventType: 'TeamsActionTokenCreated',
       entityType: parsed.data.entity_type,
       entityId: parsed.data.entity_id,
-      responsePayload: { action: parsed.data.action, actionUrl: responseToken.action_url, deterministic: true },
+      responsePayload: { action: savedAction.action, actionReference: savedAction.id, deterministic: true,
+        operationId: req.operationId, correlationId: req.correlationId },
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
@@ -3963,7 +3966,7 @@ app.post('/api/integrations/teams-action-tokens', requireDatabase, requireAuth, 
       action: 'Create Teams Action Token',
       entityType: parsed.data.entity_type,
       entityId: parsed.data.entity_id,
-      newValue: { action: parsed.data.action, expires_at: parsed.data.expires_at },
+      newValue: teamsActionAuditState(savedAction),
       details: `Created deterministic Teams ${parsed.data.action} action token`,
       source: 'Teams',
     });
@@ -4018,6 +4021,9 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
       res.status(403).json({ error: 'Teams action target is outside active-role data scope' });
       return;
     }
+    let beforeApproval;
+    let afterApproval;
+    let decisionReason;
     if (actionToken.entity_type === 'ApprovalRecord' && ['approve', 'reject'].includes(actionToken.action)) {
       const approval = await client.query('select * from approval_records where id = $1 for update', [actionToken.entity_id]);
       if (!approval.rows[0] || ['CommercialCandidateApproval','TmBillingEligibilityApproval','InvoiceBatchApproval','MilestoneBillingEligibilityApproval'].includes(approval.rows[0].entity_type)) {
@@ -4048,12 +4054,15 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
         await client.query('rollback');
         return res.status(422).json({error: 'Enter a rejection reason'});
       }
-      await decideApprovalRecord(client, req, {
+      beforeApproval = record;
+      afterApproval = await decideApprovalRecord(client, req, {
         entityType: record.entity_type,
-        entityId: approval.rows[0].entity_id,
+        entityId: record.entity_id,
         status: actionToken.action === 'approve' ? 'Approved' : 'Rejected',
         comments: comments || null,
       });
+      if (afterApproval?.id !== beforeApproval.id) throw new Error('Teams approval decision could not be confirmed.');
+      decisionReason = teamsActionAuditReason(comments, actionToken.token);
     }
     const result = await client.query('update teams_action_tokens set used_at = now() where id = $1 returning *', [actionToken.id]);
     await logIntegrationEvent(client, {
@@ -4062,7 +4071,8 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
       requestPayload: { action: actionToken.action },
-      responsePayload: { deterministic: true },
+      responsePayload: { deterministic: true, actionReference: actionToken.id,
+        operationId: req.operationId, correlationId: req.correlationId },
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
@@ -4070,7 +4080,9 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
       action: 'Execute Teams Action Token',
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
-      newValue: { action: actionToken.action, used_at: result.rows[0].used_at },
+      oldValue: teamsActionAuditState(actionToken, beforeApproval),
+      newValue: teamsActionAuditState(result.rows[0], afterApproval),
+      reason: decisionReason,
       details: `Executed deterministic Teams ${actionToken.action} action`,
       source: 'Teams',
     });

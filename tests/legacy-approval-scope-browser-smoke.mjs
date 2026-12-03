@@ -89,9 +89,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await execute.click();
    await page.getByRole('alert').getByText('Enter a rejection reason',{exact:false}).waitFor();
    await page.getByLabel('Decision comment (required for rejection)').fill(reason);
+   const executedResponse = page.waitForResponse(r => new URL(r.url()).pathname === executePath && r.status() === 200);
    await execute.click();
    await page.getByText('Teams action completed: reject').waitFor();
    assert.deepEqual((await pool.query("select status,comments from approval_records where id='synthetic-teams-review'")).rows[0],{status:'Rejected',comments:reason});
+   const operation = (await executedResponse).headers()['x-operation-id'];
+   assert.ok(operation);
+   const actionAudits = await pool.query(`select old_value,new_value,reason,source,organization_id,legal_entity_id from audit_logs
+     where operation_id=$1 and action='Execute Teams Action Token'`, [operation]);
+   assert.equal(actionAudits.rowCount, 1);
+   const [receipt] = actionAudits.rows;
+   assert.equal(receipt.old_value.actionReference, issued.body.id);
+   assert.equal(receipt.old_value.approval.status, 'Pending');
+   assert.equal(receipt.new_value.approval.status, 'Rejected');
+   assert.equal(receipt.reason, reason);
+   assert.deepEqual([receipt.source,receipt.organization_id,receipt.legal_entity_id], ['Teams',f.organizationId,f.legalEntityId]);
    await page.goto(origin+'/admin/module-releases');
    await evidence.fill('Synthetic disable after review');
    await page.getByRole('button',{name:'Disable Teams',exact:true}).click();
