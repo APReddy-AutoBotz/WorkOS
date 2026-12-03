@@ -1319,6 +1319,12 @@ Current milestone, invoice and correction-preview access is required. When the r
 
 Open closure dependencies for a fixed-fee, retainer or managed-service engagement or project. The associated installment schedule, approved retainer statements or approved fixed-period reviews appear as parent-contract evidence. For managed-service projects, accepted unit receipts use the parent engagement. Compare each count and currency total with its corresponding registration workspace. Source permissions still govern the read, including contract-wide worker visibility for retainer statements. An unavailable scope has no reported amount. Application rollback restores the prior inspection view without a database migration.
 
+### Confirmed billing and register exceptions
+
+Open **Confirmed billing and register exceptions** in closure inspection to compare confirmed gross charges, signed credits and net by source and recorded currency. The retained confirmation must match the current occupancy, invoice line, artifact version, checksum, currency and total. A confirmation mismatch stays in the outstanding population until the underlying records reconcile.
+
+When a visible eligibility event lacks its exact source-scoped register item, the inspection shows the retained event amount under **Missing register item**. Use the source register and invoice evidence to investigate before relying on the balance. The same billing source permissions and retained T&M worker, invoice and project scope govern all populations. Application rollback restores the previous view without a database migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

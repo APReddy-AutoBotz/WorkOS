@@ -39,7 +39,7 @@ const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
   {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
-    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,milestoneSettlement:null,parentRegistrationModel:null}},
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,milestoneSettlement:null,parentRegistrationModel:null}},
     run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
@@ -169,6 +169,15 @@ const scheduled={contractVersionId:'test-version',currency:'GBP',dueCount:1,dueA
 const outstandingBalance={currency:'GBP',count:2,gross:'9007199254740993.0001',credits:'-9007199254740993.0001',net:'0'};
 const outstanding={MILESTONE_ACCEPTANCE:[outstandingBalance], TM_SNAPSHOT:[], RETAINER_PERIOD:null};
 const normalizeOutstanding=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:value}}).evidence.unconfirmedBillingBalances;
+const normalizeLedger=billingLedger=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingLedger}}).evidence.billingLedger;
+const confirmedBalance={...outstandingBalance,state:'confirmed',confirmationExceptions:0};
+const awaitingBalance={...outstandingBalance,state:'awaitingConfirmation',confirmationExceptions:1};
+assert.equal(normalizeLedger(undefined),null);
+assert.deepEqual(normalizeLedger({TM_SNAPSHOT:[confirmedBalance,awaitingBalance],MILESTONE_ACCEPTANCE:null}),
+  {TM_SNAPSHOT:[confirmedBalance,awaitingBalance],MILESTONE_ACCEPTANCE:null});
+for (const invalidRows of [[confirmedBalance,confirmedBalance],[{...confirmedBalance,confirmationExceptions:1}],
+  [{...awaitingBalance,confirmationExceptions:3}],[{...confirmedBalance,state:'paid'}]])
+  assert.throws(()=>normalizeLedger({TM_SNAPSHOT:invalidRows}),invalid);
 assert.deepEqual(normalizeOutstanding(outstanding),outstanding);
 assert.equal(normalizeOutstanding(undefined),null);
 assert.throws(()=>normalizeOutstanding({MILESTONE_ACCEPTANCE:[outstandingBalance,outstandingBalance]}),invalid);

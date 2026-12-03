@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { readApprovedCreditsAwaitingRegistration } from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import { readMilestoneSettlement } from '../server/modules/commercial-drafting/closure-milestone-settlement.mjs';
+import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
 import { chromium } from 'playwright';
 
 const ok = (r, status = 200) => {
@@ -123,6 +124,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       const settlementActor={organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},
         user:{sub:ids.manager.id,activeRole:ids.manager.role}};
       const readSettlement=(client=pool)=>readMilestoneSettlement(client,settlementActor,[roots.engagement.id]);
+      const readLedger=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingLedger.MILESTONE_ACCEPTANCE;
+      const ledgerCharge=(state,confirmationExceptions=0)=>({currency:'USD',state,count:1,gross:'125.15',credits:'0',net:'125.15',confirmationExceptions});
+      const confirmedCredit={currency:'USD',state:'confirmed',count:1,gross:'0',credits:'-125.15',net:'-125.15',confirmationExceptions:0};
       const expectedSettlement=(changes={},reconciled=false)=>({
         acceptedCount:1,reconciledCount:reconciled?1:0,unverifiedCount:0,truncated:false,
         milestones:[{milestoneId:milestone.id,engagementId:roots.engagement.id,engagementCode:roots.engagement.code,
@@ -298,6 +302,12 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         await unchecked.query(`create temporary table approved_unbilled_items on commit drop as
           select * from public.approved_unbilled_items where id<>$1`,[final.itemId]);
         assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
+        assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
+        await unchecked.query(`insert into approved_unbilled_items
+          select * from public.approved_unbilled_items where id=$1`,[final.itemId]);
+        await unchecked.query('update approved_unbilled_items set version=version+1 where id=$1',[final.itemId]);
+        assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
+        assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
       } finally {
         try {await unchecked.query('rollback');} finally {unchecked.release();}
       }
@@ -1108,6 +1118,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const hidden=await outstanding();
         assert.equal(hidden.unconfirmedMilestoneItems,null,'losing invoice reconciliation access hides the count immediately');
         assert.equal(hidden.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,null);
+        assert.equal(hidden.billingLedger.MILESTONE_ACCEPTANCE,null);
         assert.equal(hidden.milestoneSettlement,null);
         await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_export.view'");
         assert.equal(creditSource.sourceType,'FULL_LINE_REVERSAL');
@@ -1133,6 +1144,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(closure.evidence.unconfirmedMilestoneItems,1,'only the original charge remains after confirming the credit');
         assert.deepEqual(closure.evidence.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,
           [{currency:artifact.currency,count:1,gross:artifact.total,credits:'0',net:artifact.total}]);
+        assert.deepEqual(closure.evidence.billingLedger.MILESTONE_ACCEPTANCE,[ledgerCharge('awaitingConfirmation'),confirmedCredit]);
         assert.deepEqual(closure.evidence.milestoneSettlement,expectedSettlement({registeredCredits:'-125.15',confirmedNet:'-125.15'}));
         assert.equal(closure.available,false);
         assert.equal(recovered.total,issued.amount);
@@ -1142,6 +1154,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const confirmed=await outstanding();
         assert.equal(confirmed.unconfirmedMilestoneItems,0,'each issued register item has a matching confirmed artifact');
         assert.deepEqual(confirmed.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,[]);
+        assert.deepEqual(confirmed.billingLedger.MILESTONE_ACCEPTANCE,
+          [{...ledgerCharge('confirmed'),count:2,credits:'-125.15',net:'0'}]);
         assert.deepEqual(confirmed.milestoneSettlement,
           expectedSettlement({registeredCredits:'-125.15',confirmedNet:'0',pendingConfirmation:0},true));
         const mismatched=await pool.connect();
@@ -1152,6 +1166,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await mismatched.query("update invoice_batch_confirmations set artifact_sha256=repeat('0',64) where batch_id=$1",[draft.batch.id]);
           assert.deepEqual(await readSettlement(mismatched),
             expectedSettlement({registeredCredits:'-125.15',confirmedNet:'-125.15'}));
+          assert.deepEqual(await readLedger(mismatched),[ledgerCharge('awaitingConfirmation',1),confirmedCredit]);
         } finally {
           try {await mismatched.query('rollback');} finally {mismatched.release();}
         }
@@ -1162,6 +1177,10 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           .getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'SYN-MILESTONE-1',exact:true})});
         await settlementRow.getByRole('cell',{name:'Reconciled',exact:true}).waitFor();
         assert.deepEqual(await settlementRow.getByRole('cell').allTextContents(),['USD','125.15','-125.15','0','Reconciled']);
+        const ledger=settlementDesk.getByRole('table',{name:'Confirmed billing and register exceptions'});
+        const ledgerRow=ledger.getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'Milestones',exact:true})});
+        await ledgerRow.getByRole('cell',{name:'Confirmed',exact:true}).waitFor();
+        assert.deepEqual(await ledgerRow.getByRole('cell').allTextContents(),['USD','Confirmed','2','125.15','-125.15','0']);
         await settlementDesk.close();
         assert.equal(ok(await request(csv+'/confirmation-sources/'+draft.batch.id)).confirmation.reference,confirm.reference);
         const reverse=ok(await request(linkPath)).lines;

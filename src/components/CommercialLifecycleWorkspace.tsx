@@ -8,6 +8,7 @@ import {
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
   type MilestoneSettlement,
+  type BillingLedger,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -94,6 +95,34 @@ function PendingBillingConfirmation({balances, project}: {balances: UnconfirmedB
           <td>{row.currency}</td><td>{row.count}</td><td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td></tr>);
       })}</tbody>
     </table>}
+  </section>;
+}
+function BillingRegisterReconciliation({ledger}: {ledger: BillingLedger}) {
+  const heading = 'Confirmed billing and register exceptions';
+  const entries = Object.entries(ledger);
+  if (!entries.some(([,rows])=>rows!==null)) return null;
+  const details = entries.flatMap(([source,rows])=>(rows ?? []).flatMap(row=>{
+    if (row.state==='awaitingConfirmation' && !row.confirmationExceptions) return [];
+    const label = closureBillingLabels[source as keyof typeof closureBillingLabels];
+    const receiptException = row.state==='awaitingConfirmation';
+    const status = row.state==='confirmed' ? 'Confirmed'
+      : receiptException ? 'Confirmation mismatch' : 'Missing register item';
+    return <tr key={source+':'+row.currency+':'+row.state}>
+      <th scope="row">{label}</th><td>{row.currency}</td><td>{status}</td>
+      <td>{receiptException ? row.confirmationExceptions : row.count}</td>
+      {receiptException ? <td colSpan={3}>Review the retained invoice</td> : <>
+        <td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td>
+      </>}
+    </tr>;
+  }));
+  return <section className="overflow-x-auto" aria-label={heading}>
+    <h4 className="font-semibold">{heading}</h4>
+    {details.length===0 ? <p>No visible confirmed items or register exceptions.</p>
+      : <table className="w-full text-left" aria-label={heading}>
+        <thead><tr>{['Billing source','Currency','Evidence','Items','Charges','Credits','Net'].map(label=>
+          <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{details}</tbody>
+      </table>}
   </section>;
 }
 function MilestoneBillingSettlement({settlement, scope}: {settlement: MilestoneSettlement; scope: LifecycleEntityType}) {
@@ -452,6 +481,7 @@ export const CommercialLifecycleWorkspace = () => {
             totals={inspection.readiness.evidence.tmBilling?.beforeRegistration?.valuedTotals ?? null} />
           {inspection.readiness.evidence.milestoneSettlement &&
             <MilestoneBillingSettlement settlement={inspection.readiness.evidence.milestoneSettlement} scope={inspection.type} />}
+          {inspection.readiness.evidence.billingLedger && <BillingRegisterReconciliation ledger={inspection.readiness.evidence.billingLedger} />}
           {inspection.readiness.evidence.unconfirmedBillingBalances !== null
             ? <PendingBillingConfirmation balances={inspection.readiness.evidence.unconfirmedBillingBalances} project={inspection.type === 'Project'} />
             : inspection.readiness.evidence.unconfirmedContractItems == null

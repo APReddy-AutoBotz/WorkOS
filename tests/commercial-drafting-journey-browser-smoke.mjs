@@ -900,6 +900,10 @@ const verifyCommercialDrafting = async reversalScenario => {
           currency:row.currency,count:row[countKey]+row.credits,gross:row.gross,credits:row.adjustments,net:row.net,
         }));
         assert.deepEqual(readiness.body.evidence.unconfirmedBillingBalances[sourceType],outstanding);
+        assert.deepEqual(readiness.body.evidence.billingLedger[sourceType],expected.map(row=>({
+          currency:row.currency,state:row.status==='Confirmed'?'confirmed':'awaitingConfirmation',
+          count:row[countKey]+row.credits,gross:row.gross,credits:row.adjustments,net:row.net,confirmationExceptions:0,
+        })));
         const details=await apiRequest(chargeReport+'&controls=1',{identity:finance});
         assert.equal(details.status,200,JSON.stringify(details.body));
         assert.deepEqual(details.body.balances,expected);

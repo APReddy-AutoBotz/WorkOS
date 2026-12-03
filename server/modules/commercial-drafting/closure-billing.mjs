@@ -8,6 +8,9 @@ const sources = [
   ...contractChargeSources,
 ];
 
+export const retainedBillingItemMatches = `item.event_id=ev.id and item.source_type=ev.source_type
+  and item.organization_id=ev.organization_id and item.legal_entity_id=ev.legal_entity_id and item.version=ev.version`;
+
 export const retainedBillingConfirmationExists = `exists (
   select 1 from invoice_draft_occupancies occ
   join invoice_draft_lines line on line.id=occ.line_id and line.batch_id=occ.batch_id
@@ -24,6 +27,13 @@ export const retainedBillingConfirmationExists = `exists (
   where occ.item_id=item.id and occ.item_version=item.version
 )`;
 
+const currentBillingConfirmationExists = `exists (
+  select 1 from invoice_draft_occupancies occ
+  join invoice_batch_confirmations conf on conf.batch_id=occ.batch_id
+    and conf.organization_id=ev.organization_id and conf.legal_entity_id=ev.legal_entity_id
+  where occ.item_id=item.id and occ.item_version=item.version
+)`;
+
 export async function readClosureBillingCounts(client, req, engagementIds, projectId, buildEmployeeScopeWhere) {
   const {organizationId, legalEntityId} = req.organizationScope;
   const args = [organizationId, legalEntityId, engagementIds, req.user.sub, req.user.activeRole, JSON.stringify(sources), projectId];
@@ -32,18 +42,14 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
   const {rows} = await client.query(`
     select kind.source, case when invoice_csv_actor_valid($1,$2,$4::uuid,$5,'view')
       and invoice_notice_actor_has($1,$2,$4::uuid,$5,kind.permission) then (
-      select jsonb_build_object(
-        'count',coalesce(sum(balance.count),0)::int,
-        'balances',coalesce(jsonb_agg(to_jsonb(balance) order by balance.currency),'[]'::jsonb)
-      )
-      from (
-      select ev.currency,count(*)::int as count,
-        trim_scale(coalesce(sum(ev.amount) filter(where ev.amount>0),0))::text as gross,
-        trim_scale(coalesce(sum(ev.amount) filter(where ev.amount<0),0))::text as credits,
-        trim_scale(sum(ev.amount))::text as net
+      with scoped as (
+      select ev.currency,ev.amount,
+        case when item.id is null then 'missingRegistration'
+          when ${retainedBillingConfirmationExists} then 'confirmed'
+          else 'awaitingConfirmation' end as state,
+        ${currentBillingConfirmationExists} as has_confirmation
       from billing_eligibility_events ev
-      join approved_unbilled_items item on item.event_id=ev.id and item.source_type=ev.source_type
-        and item.organization_id=ev.organization_id and item.legal_entity_id=ev.legal_entity_id
+      left join approved_unbilled_items item on ${retainedBillingItemMatches}
       join billing_eligibility_events original on original.id=coalesce(ev.reverses_event_id,ev.id)
         and original.organization_id=ev.organization_id and original.legal_entity_id=ev.legal_entity_id
         and original.engagement_id=ev.engagement_id and original.source_type=kind.source
@@ -59,22 +65,34 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
             and ($7::text is null or v.source_evidence->>'projectId'=$7)
             and (${workerVisible}) and ${visibleTmInvoiceBatches(batchVisible)}
         ))
-        and not ${retainedBillingConfirmationExists}
-      group by ev.currency
-      ) balance
-    ) end as outstanding
+      ), balances as (
+        select currency,state,count(*)::int as count,
+          trim_scale(coalesce(sum(amount) filter(where amount>0),0))::text as gross,
+          trim_scale(coalesce(sum(amount) filter(where amount<0),0))::text as credits,
+          trim_scale(sum(amount))::text as net,
+          count(*) filter(where state='awaitingConfirmation' and has_confirmation)::int as "confirmationExceptions"
+        from scoped group by currency,state
+      )
+      select coalesce(jsonb_agg(to_jsonb(balances) order by currency,state),'[]'::jsonb) from balances
+    ) end as ledger
     from jsonb_to_recordset($6::jsonb) as kind(source text, model text, permission text)
     where kind.source='MILESTONE_ACCEPTANCE' or exists (
       select 1 from commercial_engagements e where e.organization_id=$1 and e.legal_entity_id=$2
         and e.id=any($3::text[]) and e.model=kind.model
     )
   `, args);
+  const billingLedger = Object.fromEntries(rows.map(row => [row.source,row.ledger]));
+  const unconfirmedBillingBalances = Object.fromEntries(rows.map(({source,ledger}) => [source,
+    ledger?.filter(({state})=>state==='awaitingConfirmation')
+      .map(({currency,count,gross,credits,net})=>({currency,count,gross,credits,net})) ?? null,
+  ]));
   const {MILESTONE_ACCEPTANCE: unconfirmedMilestoneItems, TM_SNAPSHOT: tmCount, ...unconfirmedContractItems} =
-    Object.fromEntries(rows.map(row => [row.source, row.outstanding?.count ?? null]));
-  const unconfirmedBillingBalances = Object.fromEntries(rows.map(row => [row.source,row.outstanding?.balances ?? null]));
+    Object.fromEntries(Object.entries(unconfirmedBillingBalances).map(([source,balances])=>[source,
+      balances?.reduce((count,row)=>count+row.count,0) ?? null,
+    ]));
   const tmBilling = tmCount === undefined ? null : {
     visibleUnconfirmedItems:tmCount,
     beforeRegistration:await readTmPreRegistration(client, req, engagementIds, projectId, buildEmployeeScopeWhere),
   };
-  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling, unconfirmedBillingBalances};
+  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling, unconfirmedBillingBalances, billingLedger};
 }
