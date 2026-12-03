@@ -412,7 +412,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 entityType: 'CommercialCandidateApproval', policy: latest, date: shift(fx.today, day), actor: ids.manager,
                 prior: previous, priorDate: shift(fx.today, day - 1),
                 changedRules: day === 1
-                  ? ['stageDueMinutes', 'reminderLeadMinutes', 'escalationUserId', 'overdueTemplate']
+                  ? ['stageDueMinutes', ...['reminderLeadMinutes', 'escalationUserId', 'overdueTemplate']
+                      .filter(field => Object.hasOwn(saved.policy.definition, field))]
                   : ['stageDueMinutes'],
                 legacyBefore: { approvalEventId: previous.id, stageDueMinutes: day === 1 ? originalDuration : 7 },
                 legacyAfter: { approvalEventId: latest.id, instanceId: latest.id, stageDueMinutes: day === 1 ? 7 : null },
