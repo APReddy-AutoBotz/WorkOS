@@ -69,7 +69,8 @@ export type LifecycleReadiness = {
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     unconfirmedBillingBalances: UnconfirmedBillingBalances | null;
-    tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
+    tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number;
+      valuedTotals:RegistrationTotals|null}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
 };
@@ -147,13 +148,14 @@ const rows = <T>(value: unknown, normalize: (row: unknown) => T): T[] => {
   if (!Array.isArray(value) || value.length > 200) throw invalid();
   return value.map(normalize);
 };
-function registrationTotals(value: unknown, credit = false): RegistrationTotals | null {
+function registrationTotals(value: unknown, sign: 'positive' | 'negative' | 'non-negative' = 'positive'): RegistrationTotals | null {
   if (value == null) return null;
+  const credit = sign === 'negative';
   const totals = rows(value, entry => {
     const row = object(entry), amount = text(row.amount);
     if (amount.startsWith('-') !== credit) throw invalid();
     const magnitude = credit ? amount.slice(1) : amount;
-    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(magnitude) || !/[1-9]/.test(magnitude)) throw invalid();
+    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(magnitude) || (sign !== 'non-negative' && !/[1-9]/.test(magnitude))) throw invalid();
     return {currency:currency(row.currency), count:integer(row.count,1,Number.MAX_SAFE_INTEGER), amount};
   });
   if (new Set(totals.map(row => row.currency)).size !== totals.length) throw invalid();
@@ -244,7 +246,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
     } : null,
       unregisteredApprovedServicePeriods:registrationTotals(evidence.unregisteredApprovedServicePeriods),
       unregisteredApprovedRetainerPeriods:retainerPeriods,
-      unregisteredApprovedCredits:registrationTotals(evidence.unregisteredApprovedCredits,true),
+      unregisteredApprovedCredits:registrationTotals(evidence.unregisteredApprovedCredits,'negative'),
       pendingInvoiceBatchApprovals:visibleCount(evidence.pendingInvoiceBatchApprovals ?? null),
       pendingInvoiceCreditReviews:visibleCount(evidence.pendingInvoiceCreditReviews ?? null),
       overlappingApprovedRetainerPeriods:overlappingRetainerPeriods,
@@ -258,7 +260,8 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       tmBilling:tmBilling && {
         visibleUnconfirmedItems:tmBilling.visibleUnconfirmedItems===null ? null : count(tmBilling.visibleUnconfirmedItems),
         beforeRegistration:beforeRegistration && {withoutValuation:count(beforeRegistration.withoutValuation),
-          valuedWithoutRegistration:count(beforeRegistration.valuedWithoutRegistration)},
+          valuedWithoutRegistration:count(beforeRegistration.valuedWithoutRegistration),
+          valuedTotals:registrationTotals(beforeRegistration.valuedTotals,'non-negative')},
       },
       purchaseOrderBalances: purchaseOrderBalances(evidence.purchaseOrderBalances),
       ordersWithCommittedBalance: evidence.ordersWithCommittedBalance == null ? null : count(evidence.ordersWithCommittedBalance),

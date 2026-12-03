@@ -30,7 +30,7 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
   choices: {legacyProjects: [{id: 'legacy-a', code: 'SYN-LEGACY', name: 'Synthetic Proposed project', clientId: 'client-a', managerId: 'owner-a', startsOn: '2020-01-01', endsOn: '2099-12-31', billable: true, neutralMapped: true}], owners: [{id: 'owner-a', name: 'Synthetic owner'}]},
   limits: {pageSize: 200, truncated: Object.fromEntries(['contracts','engagements','projects','legacyProjects','owners'].map(key => [key, false]))}, closure};
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
-const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, pendingInvoiceBatchApprovals:2,pendingInvoiceCreditReviews:1,unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, unregisteredApprovedCredits:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
+const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, pendingInvoiceBatchApprovals:2,pendingInvoiceCreditReviews:1,unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1,valuedTotals:null}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, unregisteredApprovedCredits:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
@@ -215,6 +215,16 @@ assert.deepEqual(normalizeReadiness({...readiness,evidence:{...readiness.evidenc
 assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:'0'}}}),invalid);
 for(const bad of [{withoutValuation:-1,valuedWithoutRegistration:1},{withoutValuation:0},{withoutValuation:'0',valuedWithoutRegistration:0}])
   assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:0,beforeRegistration:bad}}}),invalid);
+const normalizeTmTotals=valuedTotals=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{
+  visibleUnconfirmedItems:0,beforeRegistration:{withoutValuation:1,valuedWithoutRegistration:3,valuedTotals},
+}}}).evidence.tmBilling.beforeRegistration.valuedTotals;
+const valuedTm=[{currency:'EUR',count:2,amount:'9007199254740993.0001'},{currency:'USD',count:1,amount:'0'}];
+assert.deepEqual(normalizeTmTotals(valuedTm),valuedTm);
+assert.equal(normalizeTmTotals(undefined),null);
+assert.deepEqual(normalizeTmTotals([]),[]);
+for(const bad of [[valuedTm[0],valuedTm[0]],[{...valuedTm[0],count:0}],[{...valuedTm[0],amount:'-1'}],
+  [{...valuedTm[0],amount:'1.12345'}],[{...valuedTm[0],amount:0}]])
+  assert.throws(()=>normalizeTmTotals(bad),invalid);
 for(const malformed of [[],{RETAINER_PERIOD:'0'},{MANAGED_SERVICE_PERIOD:-1}])
   assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedContractItems:malformed}}),invalid);
 for (const delta of [{asOf: '2026-02-30'}, {closure: {...closure, available: true}}, {limits: {...workspace.limits, pageSize: 201}}, {contracts: [contract,contract]}, {projects: Array(201).fill(project)}, {engagements: [{...engagement, lifecycle: {...event, effectiveOn: '2027-01-01'}}]}, {projects: [{...project, lifecycle: null}]}, {choices: {...workspace.choices, owners: [{id: '', name: 'Synthetic'}]}}])

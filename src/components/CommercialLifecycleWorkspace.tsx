@@ -32,7 +32,7 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => {
 };
 const recordLabel = (row: RecordRow) => 'number' in row ? row.number : row.code;
 function PendingRegistration({heading, noun, empty, totals}: {
-  heading: string; noun: 'review' | 'receipt' | 'statement' | 'credit'; empty: string; totals: RegistrationTotals | null;
+  heading: string; noun: 'review' | 'receipt' | 'statement' | 'credit' | 'valuation'; empty: string; totals: RegistrationTotals | null;
 }) {
   if (totals === null) return null;
   return <section aria-label={heading}>
@@ -390,13 +390,18 @@ export const CommercialLifecycleWorkspace = () => {
           {inspection.readiness.evidence.tmBilling && <dl className="rounded-lg bg-slate-50 p-3">
             <dt className="font-semibold">Visible approved T&amp;M work entries without a valuation</dt>
             <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 'Valuation and billing review access required'}</dd>
-            <dt className="mt-2 font-semibold">Visible valued T&amp;M work entries without billing registration</dt>
-            <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 'Valuation and billing review access required'}</dd>
+            {inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedTotals == null && <>
+              <dt className="mt-2 font-semibold">Visible valued T&amp;M work entries without billing registration</dt>
+              <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 'Valuation and billing review access required'}</dd>
+            </>}
             {inspection.readiness.evidence.unconfirmedBillingBalances === null && <>
               <dt className="font-semibold">Visible time-and-materials charges and credits awaiting billing confirmation</dt>
               <dd>{inspection.readiness.evidence.tmBilling.visibleUnconfirmedItems ?? 'Billing review access required'}</dd>
             </>}
           </dl>}
+          <PendingRegistration heading="Visible unregistered T&M valuations"
+            noun="valuation" empty="No visible unregistered valuations."
+            totals={inspection.readiness.evidence.tmBilling?.beforeRegistration?.valuedTotals ?? null} />
           {inspection.readiness.evidence.unconfirmedBillingBalances !== null
             ? <PendingBillingConfirmation balances={inspection.readiness.evidence.unconfirmedBillingBalances} project={inspection.type === 'Project'} />
             : inspection.readiness.evidence.unconfirmedContractItems == null

@@ -1303,6 +1303,12 @@ In Commercial Lifecycle, compare **Registered charges and credits awaiting billi
 
 Invoice reconciliation access and the source-specific permission govern each row. In a project inspection, T&M follows retained project attribution and its worker and invoice scope. Other sources cover the parent engagement. A source with no visible outstanding items displays an empty result. A source the reader cannot review displays an access message. Terminal closure continues to require complete registration, commercial balance and milestone settlement evidence. Application rollback restores the previous view and requires no database migration.
 
+### T&M valuations before billing registration
+
+In Commercial Lifecycle, **Visible unregistered T&M valuations** reports the count and retained billable amount by currency for the current approved work. It uses the rounding, cap and exclusions already applied to each snapshot. Review work without a current valuation using the separate count. A zero-value valuation remains visible as retained evidence. The inspection uses current valuation and billing access plus retained worker, project and legal-entity scope.
+
+After the matching eligibility event and register item commit, follow the item under **Registered charges and credits awaiting billing confirmation**. An intermediate or rolled-back decision leaves the valuation visible. Use billing eligibility review to approve registration. Application rollback restores the previous closure view and requires no migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
