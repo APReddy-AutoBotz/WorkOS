@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -197,7 +198,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
       await assertCommercialAuthority(c, r, key);
     }
   };
-  const ctx = async (c, r, id = null) =>
+  const ctx = async (c, r, id = null, reviewAuditVersion) =>
     c.query("select set_config('workos.commercial_approval_context',$1,true)", [
       JSON.stringify({
         organizationId: scope(r)[0],
@@ -206,6 +207,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         activeRole: r.user.activeRole,
         operationId: r.operationId,
         instanceId: id,
+        reviewAuditVersion,
       }),
     ]);
   const audit = async (c, r, action, id, instanceId, timing) =>
@@ -622,8 +624,9 @@ export const createCommercialCandidateApprovalRouter = (o) => {
       const { state } = await instanceView(c, x);
       if (state.status !== 'Pending' || state.sequence !== (d.expectedSequence ?? 0))
         throw err(409, 'COMMERCIAL_APPROVAL_STAGE_CHANGED', 'Reload the current stage before cancelling.');
-      await ctx(c, r, id);
       const cid = randomUUID();
+      const evidence = await commercialCancellationAudit(c, id, cid);
+      await ctx(c, r, id, evidence.version);
       await c.query(
         'insert into commercial_candidate_approval_invalidations(id,instance_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)',
         [cid, id, r.user.sub, r.user.activeRole, d.requestId, digest, d.reason, r.operationId],
@@ -637,7 +640,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         action: 'Cancel Request',
         entityType: 'CommercialCandidateApproval',
         entityId: cid,
-        newValue: { cancellationId: cid, instanceId: id },
+        ...evidence.values,
         reason: 'Protected commercial approval cancellation retained.',
         details: 'No rate or cost details are included in general audit.',
       });
