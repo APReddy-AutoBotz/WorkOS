@@ -45,6 +45,48 @@ export async function verifyTeamsActionAuditEvidence({pool, request, actor}) {
   assert.equal(creation[0].organization_id, fixture.organizationId);
   assert.equal(creation[0].legal_entity_id, fixture.legalEntityId);
 
+  const sendPath = `${actionPath}/${token.token}/send`;
+  const send = recipient => request(sendPath, {method:'POST', body:{recipient_employee_id:recipient,
+    title:`Synthetic Teams title ${token.token}`, body:`Synthetic Teams message ${token.action_url}`}});
+  const deniedSend = await send(fixture.otherOwnerId);
+  assert.equal(deniedSend.status, 403);
+  const deniedOperation = deniedSend.response.headers.get('x-operation-id');
+  assert.ok(deniedOperation);
+  assert.deepEqual(await auditFor(deniedOperation), []);
+  assert.deepEqual(await eventsFor(deniedOperation), []);
+  assert.equal((await pool.query(`select count(*)::int as total from notification_events
+    where entity_id=$1 and event_type='TeamsAction'`,[target])).rows[0].total,0);
+
+  const sent = await send(fixture.ownerId);
+  assert.equal(sent.status, 200, `Unexpected send status ${sent.status}`);
+  assert.equal(sent.body.delivery_status, 'Simulated');
+  assert.equal(sent.body.action_url, token.action_url);
+  const sendOperation = sent.response.headers.get('x-operation-id');
+  assert.ok(sendOperation);
+  const [sendAudit] = await auditFor(sendOperation);
+  assertContext(sendAudit, sent.response);
+  const notificationId = sent.body.notification_id;
+  const sendState = {actionReference:token.id, recipientEmployeeId:fixture.ownerId, action:'reject',
+    notificationId, deliveryStatus:'Simulated'};
+  const notificationAudits = (await pool.query(`select old_value,new_value,details from audit_logs
+    where operation_id=$1 and module='Notifications'`,[sendOperation])).rows;
+  assert.equal(notificationAudits.length, 1);
+  const [notificationAudit] = notificationAudits;
+  assert.ok(!JSON.stringify(notificationAudit).includes(token.token), 'Notification audit must exclude the Teams bearer');
+  assert.equal(notificationAudit.old_value, null);
+  assert.deepEqual(notificationAudit.new_value, {id:notificationId, recipient_employee_id:fixture.ownerId,
+    event_type:'TeamsAction', actionReference:token.id, deliveryResults:[{channel:'Teams',provider:'mock',status:'Delivered'}]});
+  assert.equal(sendAudit.old_value, null);
+  assert.deepEqual(sendAudit.new_value, sendState);
+  const delivery = await eventsFor(sendOperation);
+  assert.equal(delivery.length, 1);
+  assert.equal(delivery[0].event_type, 'TeamsActionNotificationSent');
+  assert.deepEqual(delivery[0].response_payload, {notificationId, deliveryStatus:'Simulated', actionReference:token.id,
+    operationId:sendOperation, correlationId:sent.response.headers.get('x-correlation-id')});
+  const notification = (await pool.query('select body, recipient_employee_id from notification_events where id=$1', [notificationId])).rows[0];
+  assert.equal(notification.recipient_employee_id, fixture.ownerId);
+  assert.ok(notification.body.includes(`Action link: ${token.action_url}`), 'Recipient notification must keep the legitimate link');
+
   const path = `${actionPath}/${token.token}/execute`;
   const comments = `Synthetic Teams rejection ${token.token}`;
   await pool.query(`create function reject_teams_action_audit() returns trigger language plpgsql as $$
@@ -74,8 +116,9 @@ export async function verifyTeamsActionAuditEvidence({pool, request, actor}) {
   const [decision] = receipts;
   assertContext(decision, executed.response);
   assert.equal(decision.reason, 'Synthetic Teams rejection [redacted action token]');
-  const stored = (await pool.query('select status,decided_at from approval_records where id=$1',[target])).rows[0];
+  const stored = (await pool.query('select status,decided_at,comments from approval_records where id=$1',[target])).rows[0];
   assert.equal(stored.status, 'Rejected');
+  assert.equal(stored.comments, decision.reason, 'Approval history must retain the same safe reason as the audit');
   assert.deepEqual(decision.old_value, {...unused,approval:{id:target,status:'Pending',decided_at:null}});
   assert.deepEqual(decision.new_value, {...unused,used_at:executed.body.used_at,
     approval:{id:target,status:'Rejected',decided_at:stored.decided_at.toISOString()}});
@@ -85,8 +128,9 @@ export async function verifyTeamsActionAuditEvidence({pool, request, actor}) {
   assert.equal(events[0].response_payload.actionReference, token.id);
   assert.equal((await pool.query(`select count(*)::int as total from audit_logs
     where action='Execute Teams Action Token' and entity_id=$1`,[target])).rows[0].total,1);
-  const evidence = JSON.stringify([createAudit, creation, decision, events]);
+  const evidence = JSON.stringify([createAudit, creation, sendAudit, notificationAudit, delivery, decision, events]);
   assert.ok(!evidence.includes(token.token));
   assert.ok(!evidence.includes(token.action_url));
   console.log('Teams action creation, approval transition, scoped operation IDs, bearer redaction, audit rollback and concurrent replay passed.');
+  console.log('Teams delivery retains the recipient link, excludes the bearer from both audit records, and rejects an out-of-scope recipient.');
 }
