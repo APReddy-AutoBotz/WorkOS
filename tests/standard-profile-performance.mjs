@@ -82,6 +82,20 @@ await withCommercialDatabase(async database => {
     await verifyReportExportIsolation(pool, request);
     const samples = {};
     const thresholds = {};
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('Admin','employees.view',true)
+      on conflict(role_name,permission_key) do update set enabled=true`);
+    thresholds['workspace search'] = 2000;
+    samples['workspace search'] = await Promise.all(Array.from({length: 75}, async (_, index) => {
+      const start = performance.now();
+      const result = await request('/api/v1/workspace-search?q=Synthetic+worker',
+        {authenticated:false, headers:sessions[index % 5].headers});
+      const elapsed = performance.now() - start;
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.results.length, 8);
+      assert.ok(result.body.results.every(row => row.kind === 'worker' && row.id.startsWith('profile-worker-')));
+      assert.ok(JSON.stringify(result.body).length < 2048, 'Workspace search must return only compact display results');
+      return elapsed;
+    }));
     const receipts = new Map();
     const reviewed = new Map();
     const states = {save: 'Draft', submit: 'Submitted', review: 'Submitted', approve: 'Approved'};

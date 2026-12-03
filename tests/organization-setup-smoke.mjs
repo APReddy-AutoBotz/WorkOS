@@ -62,6 +62,7 @@ const guardedAuditRead = readFileSync('src/components/audit/useAuditRead.ts', 'u
 const deploymentAuditHistory = readFileSync('src/components/audit/DeploymentAuditHistory.tsx', 'utf8');
 const sidebar = readFileSync('src/components/Layout/Sidebar.tsx', 'utf8');
 const header = readFileSync('src/components/Layout/Header.tsx', 'utf8');
+const workspaceSearch = readFileSync('src/services/workspaceSearch.ts', 'utf8');
 const productConfig = readFileSync('src/config/productConfig.ts', 'utf8');
 
 const routeSource = (start, end) => {
@@ -457,8 +458,9 @@ assert.match(auditTrail, /const exportLogs = async \(logs:[^\n]+\) => \{\s*if \(
 assert.match(auditTrail, /onClick=\{\(\)=>void exportLogs\(\[selectedLog\]\)\}\s*disabled=\{!canExportScopedAudit \|\| exporting\}/, 'single-entry export must use the shared scoped export guard');
 assert.match(sidebar, /name: 'Audit Trail', path: '\/audit-trail',[\s\S]*roles: ROUTE_ROLES\.auditTrail/, 'explicitly designated auditors must retain a sidebar path to the audit page');
 assert.match(header, /id: 'page-audit',[\s\S]*path: '\/audit-trail',[\s\S]*roles: ROUTE_ROLES\.auditTrail/, 'explicitly designated auditors must retain the audit page in navigation search');
-assert.match(header, /canLoadScopedWorkspaceData = canFetchScopedWorkspaceData\([\s\S]*Boolean\(getOrganizationScope\(\)\)[\s\S]*isDemoFallbackAllowed\(\)/, 'the application header must make its scoped preload decision from the validated scope and safe demo mode rules');
-assert.match(header, /if \(!canLoadScopedWorkspaceData\)[\s\S]*setAllEmployees\(\[\]\)[\s\S]*return;/, 'the application header must not request scoped workspace data when the helper denies it');
+assert.match(header, /useWorkspaceSearch\(searchQuery\.trim\(\),\s*isSearchOpen/, 'the application header searches only when the search control is open');
+assert.match(workspaceSearch, /canFetchScopedWorkspaceData\(user, Boolean\(scope\), isDemoFallbackAllowed\(\)\)/, 'record search must use the selected scope and controlled demo mode rules');
+assert.match(workspaceSearch, /if \(!enabled\) return;[\s\S]*if \(!context\.scope\) return publish\(\[\], 'unavailable'\);[\s\S]*api\.requestWithContext/, 'search must omit backend requests without the selected scope');
 assert.match(scopeGate, /\/api\/auth\/organization-scopes[\s\S]*status === 'choosing'[\s\S]*data-testid=\{`organization-scope-option-/, 'the scope gate must render authorized choices before mounting protected application content');
 assert.match(scopeGate, /No active organization access/, 'users with no currently authorized scope must fail closed');
 assert.match(runtimeTerminology, /if \(!getOrganizationScope\(\)\)[\s\S]*applyPersistedTerminology\(\{\}\)/, 'runtime profile data must not be requested before a scope is chosen');
