@@ -245,16 +245,23 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     ? null : await readMilestoneSettlement(client,req,engagementIds);
   const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
   const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
-  const retainerPeriods=type==='Contract'
-    ? await readUnregisteredApprovedRetainerPeriods(client,req,id,visibility.buildEmployeeScopeWhere) : null;
-  const contractSchedules=type==='Contract' ? {
-    outstandingInstallments:await readOutstandingInstallments(client,req,id,checkedOn),
-    unregisteredApprovedRetainerPeriods:retainerPeriods?.totals ?? null,
-    overlappingApprovedRetainerPeriods:retainerPeriods?.overlappingPeriods ?? false,
-    unregisteredApprovedServicePeriods:await readUnregisteredApprovedServicePeriods(client,req,id),
-  } : {};
-  const serviceUnits=type==='Contract'||(type==='Engagement'&&root.model==='managed_service') ? {
-    unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,type==='Contract'?id:root.contract_id,engagementIds),
+  const contractId=type==='Contract'?id:root.contract_id;
+  const parentRegistrationModel=type!=='Contract' && contractId &&
+    ['fixed_fee','retainer','managed_service'].includes(root.model) ? root.model : null;
+  const showFixedFee=type==='Contract'||parentRegistrationModel==='fixed_fee';
+  const showRetainer=type==='Contract'||parentRegistrationModel==='retainer';
+  const showManagedService=type==='Contract'||parentRegistrationModel==='managed_service';
+  const retainerPeriods=showRetainer
+    ? await readUnregisteredApprovedRetainerPeriods(client,req,contractId,visibility.buildEmployeeScopeWhere) : null;
+  const contractSchedules={
+    ...(parentRegistrationModel ? {parentRegistrationModel} : {}),
+    ...(showFixedFee ? {outstandingInstallments:await readOutstandingInstallments(client,req,contractId,checkedOn)} : {}),
+    ...(showRetainer ? {unregisteredApprovedRetainerPeriods:retainerPeriods?.totals ?? null,
+      overlappingApprovedRetainerPeriods:retainerPeriods?.overlappingPeriods ?? false} : {}),
+    ...(showManagedService ? {unregisteredApprovedServicePeriods:await readUnregisteredApprovedServicePeriods(client,req,contractId)} : {}),
+  };
+  const serviceUnits=showManagedService ? {
+    unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,contractId,engagementIds),
   } : {};
   const {purchase_orders, ...dependencies}=result;
   const unavailableEvidence=['complete approved-unbilled balance including work awaiting registration',

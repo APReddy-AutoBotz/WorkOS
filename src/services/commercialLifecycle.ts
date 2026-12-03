@@ -76,6 +76,7 @@ export type LifecycleReadiness = {
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
     unconfirmedBillingBalances: UnconfirmedBillingBalances | null;
     milestoneSettlement: MilestoneSettlement | null;
+    parentRegistrationModel: 'fixed_fee' | 'retainer' | 'managed_service' | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number;
       valuedTotals:RegistrationTotals|null}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
@@ -297,6 +298,8 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       unconfirmedContractItems,
       unconfirmedBillingBalances:unconfirmedBillingBalances(evidence.unconfirmedBillingBalances),
       milestoneSettlement:normalizeMilestoneSettlement(evidence.milestoneSettlement),
+      parentRegistrationModel:evidence.parentRegistrationModel == null ? null
+        : member(evidence.parentRegistrationModel,['fixed_fee','retainer','managed_service'] as const),
       tmBilling:tmBilling && {
         visibleUnconfirmedItems:tmBilling.visibleUnconfirmedItems===null ? null : count(tmBilling.visibleUnconfirmedItems),
         beforeRegistration:beforeRegistration && {withoutValuation:count(beforeRegistration.withoutValuation),

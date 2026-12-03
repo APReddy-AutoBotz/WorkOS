@@ -202,6 +202,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         await page.getByText(label,{exact:true}).waitFor();
       }
       assert.equal(readiness.evidence.unacceptedMilestones,null);
+      assert.equal(readiness.evidence.parentRegistrationModel,'fixed_fee');
+      const parentSchedule=page.getByRole('region',{name:'Fixed-fee installments awaiting registration on the parent contract'});
+      await parentSchedule.getByText('1 installment · GBP 10000',{exact:true}).waitFor();
+      await parentSchedule.getByText('1 installment · GBP 15000.0001',{exact:true}).waitFor();
       assert.equal(readiness.evidence.unconfirmedMilestoneItems,null);
       assert.deepEqual(readiness.evidence.unconfirmedContractItems,{FIXED_FEE_INSTALLMENT:null});
       assert.deepEqual(readiness.evidence.unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:null,FIXED_FEE_INSTALLMENT:null});

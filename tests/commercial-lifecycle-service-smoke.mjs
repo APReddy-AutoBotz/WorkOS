@@ -39,7 +39,7 @@ const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
   {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
-    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,milestoneSettlement:null}},
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,milestoneSettlement:null,parentRegistrationModel:null}},
     run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
@@ -233,6 +233,12 @@ const redactedMilestone={...settledMilestone,milestoneId:'synthetic-other-milest
 const settlement={acceptedCount:2,reconciledCount:1,unverifiedCount:1,truncated:false,milestones:[redactedMilestone,settledMilestone]};
 assert.equal(normalizeSettlement(undefined),null);
 assert.deepEqual(normalizeSettlement(settlement),settlement);
+const parentRegistration=parentRegistrationModel=>normalizeReadiness({
+  ...readiness,evidence:{...readiness.evidence,parentRegistrationModel},
+}).evidence.parentRegistrationModel;
+assert.equal(parentRegistration(undefined),null);
+for(const model of ['fixed_fee','retainer','managed_service']) assert.equal(parentRegistration(model),model);
+assert.throws(()=>parentRegistration('time_and_materials'),invalid);
 for(const bad of [{acceptedCount:1},{reconciledCount:2},{truncated:true},{milestones:[settledMilestone,settledMilestone]},
   {milestones:[redactedMilestone,{...settledMilestone,evidence:{...settledMilestone.evidence,pendingConfirmation:1}}]},
   {milestones:[redactedMilestone,{...settledMilestone,evidence:{...settledMilestone.evidence,confirmedNet:0}}]}])
