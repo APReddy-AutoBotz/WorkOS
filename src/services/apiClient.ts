@@ -217,7 +217,7 @@ export const api = {
         'X-Legal-Entity-Id': context.scope.legalEntityId,
       },
       credentials: 'include',
-      signal,
+      ...(signal === undefined ? {} : {signal}),
       ...(body !== undefined ? {body: JSON.stringify(body)} : {}),
     });
     const json = await res.json().catch(() => ({}));
