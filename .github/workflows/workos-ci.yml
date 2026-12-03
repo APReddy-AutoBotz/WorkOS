@@ -134,9 +134,6 @@ jobs:
       - name: Verify effective assignment notices and delivery in PostgreSQL
         run: node tests/assignment-effective-notice-journey.mjs
 
-      - name: Verify commercial pre-submission notices and delivery in PostgreSQL
-        run: node tests/commercial-prompt-delivery-journey.mjs
-
       - name: Verify scoped workforce directory postgres
         run: npm run test:workforce-directory-postgres
 
@@ -349,12 +346,6 @@ jobs:
       - name: Verify real notification diagnostics browser journey
         run: npm run test:notification-diagnostics-browser
 
-      - name: Verify opt-in approval completion delivery
-        run: node tests/approval-completion-channel-postgres-smoke.mjs
-
-      - name: Verify opt-in informational digests
-        run: node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest
-
       - name: Verify provider degradation alerts and operational delivery
         run: npm run test:integration-alert-journey
 
@@ -542,6 +533,21 @@ jobs:
           node tests/rate-adoption-journey-browser-smoke.mjs
           node tests/tm-billing-eligibility-journey-browser-smoke.mjs
 
+  commercial-drafting-journeys:
+    name: Verify commercial drafting, lifecycle and notices
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - *chromium
+
       - name: Verify commercial drafting PostgreSQL migration and API acceptance
         run: npm run test:commercial-drafting-postgres
 
@@ -553,6 +559,15 @@ jobs:
 
       - name: Verify real governed lifecycle PostgreSQL browser journey
         run: npm run test:commercial-lifecycle-journey
+
+      - name: Verify commercial pre-submission notices and delivery in PostgreSQL
+        run: node tests/commercial-prompt-delivery-journey.mjs
+
+      - name: Verify opt-in approval completion delivery
+        run: node tests/approval-completion-channel-postgres-smoke.mjs
+
+      - name: Verify opt-in informational digests
+        run: node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest
 
   invoice-journeys:
     name: Verify invoice approval and delivery journeys
@@ -711,7 +726,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, leave-delegation, journeys, commercial-journeys, invoice-journeys, application, secret-scan]
+    needs: [scope, database, leave-delegation, journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -723,6 +738,7 @@ jobs:
           LEAVE_DELEGATION: ${{ needs.leave-delegation.result }}
           JOURNEYS: ${{ needs.journeys.result }}
           COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
+          COMMERCIAL_DRAFTING_JOURNEYS: ${{ needs.commercial-drafting-journeys.result }}
           INVOICE_JOURNEYS: ${{ needs.invoice-journeys.result }}
           APPLICATION: ${{ needs.application.result }}
           SECRETS: ${{ needs.secret-scan.result }}
@@ -735,10 +751,12 @@ jobs:
           fi
           if [[ "$PROSE" == true ]]; then
             [[ "$DATABASE" == skipped && "$LEAVE_DELEGATION" == skipped && "$JOURNEYS" == skipped &&
-               "$COMMERCIAL_JOURNEYS" == skipped && "$INVOICE_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
+               "$COMMERCIAL_JOURNEYS" == skipped && "$COMMERCIAL_DRAFTING_JOURNEYS" == skipped &&
+               "$INVOICE_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
           else
             [[ "$DATABASE" == success && "$LEAVE_DELEGATION" == success && "$JOURNEYS" == success &&
-               "$COMMERCIAL_JOURNEYS" == success && "$INVOICE_JOURNEYS" == success && "$APPLICATION" == success ]]
+               "$COMMERCIAL_JOURNEYS" == success && "$COMMERCIAL_DRAFTING_JOURNEYS" == success &&
+               "$INVOICE_JOURNEYS" == success && "$APPLICATION" == success ]]
             [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           fi
 

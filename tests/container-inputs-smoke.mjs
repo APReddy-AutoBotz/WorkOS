@@ -27,16 +27,20 @@ const workflow = ci.replaceAll('\r\n','\n');
 const database = workflow.split('\n  database:\n')[1].split('\n  leave-delegation:\n')[0];
 const leaveDelegation = workflow.split('\n  leave-delegation:\n')[1].split('\n  journeys:\n')[0];
 const journeys = workflow.split('\n  journeys:\n')[1].split('\n  commercial-journeys:\n')[0];
-const commercialJourneys = workflow.split('\n  commercial-journeys:\n')[1].split('\n  invoice-journeys:\n')[0];
+const commercialJourneys = workflow.split('\n  commercial-journeys:\n')[1].split('\n  commercial-drafting-journeys:\n')[0];
+const commercialDraftingJourneys = workflow.split('\n  commercial-drafting-journeys:\n')[1].split('\n  invoice-journeys:\n')[0];
 const invoiceJourneys = workflow.split('\n  invoice-journeys:\n')[1].split('\n  application:\n')[0];
 const application = workflow.split('\n  application:\n')[1].split('\n  validate:\n')[0];
 const validate = workflow.split('\n  validate:\n')[1].split('\n  secret-scan:\n')[0];
-for (const lane of [leaveDelegation,journeys,commercialJourneys,invoiceJourneys]) {
+for (const lane of [leaveDelegation,journeys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys]) {
   assert.match(lane, /^    needs: scope$/m);
   assert.match(lane, /^    if: needs\.scope\.outputs\.prose != 'true'$/m);
   assert.match(lane, /^    services: \*test_services$/m);
+  assert.match(lane, /^    env: \*test_env$/m);
 }
-for (const lane of [commercialJourneys,invoiceJourneys]) assert.match(lane, /^      - \*chromium$/m);
+for (const lane of [commercialJourneys,commercialDraftingJourneys,invoiceJourneys]) {
+  assert.match(lane, /^      - \*chromium$/m);
+}
 assert.match(leaveDelegation, /^      - name: Verify calendar leave intake and decisions in PostgreSQL$/m);
 assert.doesNotMatch(database, /^      - name: Verify calendar leave intake and decisions in PostgreSQL$/m);
 for (const group of ['invoice action notices','manual billing confirmation','approved invoice export','invoice batch approval','invoice draft reservations']) {
@@ -44,14 +48,28 @@ for (const group of ['invoice action notices','manual billing confirmation','app
   assert.match(invoiceJourneys,step);
   assert.doesNotMatch(commercialJourneys,step);
 }
+for (const name of [
+  'Verify commercial drafting PostgreSQL migration and API acceptance',
+  'Verify real commercial drafting PostgreSQL browser journey',
+  'Verify governed lifecycle PostgreSQL migration and API acceptance',
+  'Verify real governed lifecycle PostgreSQL browser journey',
+  'Verify commercial pre-submission notices and delivery in PostgreSQL',
+  'Verify opt-in approval completion delivery',
+  'Verify opt-in informational digests',
+]) {
+  const step = '      - name: ' + name + '\n';
+  assert.ok(commercialDraftingJourneys.includes(step), name + ' must run in the independent commercial drafting job');
+  assert.equal(workflow.split(step).length, 2, name + ' must run exactly once');
+}
 assert.match(application, /^    needs: scope$/m);
 assert.match(application, /^      container-artifact-id: \$\{\{ steps\.handoff\.outputs\.artifact-id \}\}$/m);
 assert.match(application, /^          name: ci-container-handoff-/m);
 assert.doesNotMatch(application, /^          name: tested-image-/m);
-assert.match(validate, /^    needs: \[scope, database, leave-delegation, journeys, commercial-journeys, invoice-journeys, application, secret-scan\]$/m);
+assert.match(validate, /^    needs: \[scope, database, leave-delegation, journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan\]$/m);
 const verificationJobs = {
   DATABASE:'database', LEAVE_DELEGATION:'leave-delegation', JOURNEYS:'journeys',
-  COMMERCIAL_JOURNEYS:'commercial-journeys', INVOICE_JOURNEYS:'invoice-journeys', APPLICATION:'application',
+  COMMERCIAL_JOURNEYS:'commercial-journeys', COMMERCIAL_DRAFTING_JOURNEYS:'commercial-drafting-journeys',
+  INVOICE_JOURNEYS:'invoice-journeys', APPLICATION:'application',
 };
 for (const [variable,job] of Object.entries(verificationJobs)) {
   assert.ok(validate.includes(`\n          ${variable}: \${{ needs.${job}.result }}\n`));

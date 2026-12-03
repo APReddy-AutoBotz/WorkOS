@@ -91,6 +91,8 @@ This read-only report adds no migration. Reverting its application release prese
 
 ## WOS03 integration verification
 
+The WorkOS CI job **Verify commercial drafting, lifecycle and notices** runs the drafting, governed lifecycle and notification checks on its own PostgreSQL service, alongside the remaining commercial, browser and database jobs. **Validate application, migrations, and container** requires every verification job to pass before publishing the tested image on code changes. On prose-only changes, the final job checks that every application verification job was skipped and the full-history secret scan passed. Run `node tests/container-inputs-smoke.mjs` with Bash available to verify these outcomes and the artifact handoff. Reverting the scheduling change restores the previous serial placement of the same checks.
+
 Run `node scripts/scan-bootstrap.mjs --self-test` as a required gate. It scans the candidate and checks adversarial fixtures; passing dependency audit alone does not satisfy it. Test credentials must remain ephemeral or explicitly approved placeholders. Keep the validation runner on Ubuntu24.04 while using the current Playwright lock; Ubuntu26.04 browser installation failed before tests in run43557067008. Changing the runner or browser version requires fresh browser acceptance.
 
 When a setup operator publishes a new organization catalog version that ends its predecessor, check **Close Superseded Catalog Version** and **Create Catalog Item** in the selected legal entity's audit history. Both rows share one operation ID. The closure record retains the old and new end dates. An audit failure rolls back both catalog writes. Application rollback requires no migration and preserves the catalog history and recorded audit.
