@@ -62,6 +62,8 @@ type BillingLedgerRow = BillingBalance & {state:typeof billingLedgerStates[numbe
 export type BillingLedger = Partial<Record<keyof typeof closureBillingLabels, BillingLedgerRow[] | null>>;
 type BillingEligibilityReviewCounts = {pending:number; needsRevalidation:number};
 export type BillingEligibilityReviews = {milestone:BillingEligibilityReviewCounts | null; tm:BillingEligibilityReviewCounts | null};
+type PurchaseOrderBalance = {currency:string; committed:string; consumed:string; remaining:string;
+  confirmationExceptions:{count:number; amount:string} | null};
 export type MilestoneSettlement = {
   acceptedCount:number; reconciledCount:number; unverifiedCount:number; truncated:boolean;
   milestones:{milestoneId:string; engagementId:string; engagementCode:string; code:string; reconciled:boolean;
@@ -86,7 +88,7 @@ export type LifecycleReadiness = {
     parentRegistrationModel: 'fixed_fee' | 'retainer' | 'managed_service' | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number;
       valuedTotals:RegistrationTotals|null}|null} | null;
-    draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
+    draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: PurchaseOrderBalance[] | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
 };
 export type LifecycleTransitionInput = {
@@ -125,7 +127,7 @@ const exactAmount = (value: unknown) => {
   if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(value)) throw invalid();
   return value;
 };
-function purchaseOrderBalances(value: unknown) {
+function purchaseOrderBalances(value: unknown): PurchaseOrderBalance[] | null {
   if (value == null) return null;
   if (!Array.isArray(value)) throw invalid();
   const currencies = new Set<string>();
@@ -133,7 +135,16 @@ function purchaseOrderBalances(value: unknown) {
     const row = object(entry), code = currency(row.currency);
     if (currencies.has(code)) throw invalid();
     currencies.add(code);
-    return {currency:code, committed:exactAmount(row.committed), consumed:exactAmount(row.consumed), remaining:exactAmount(row.remaining)};
+    let confirmationExceptions = null;
+    if (row.confirmationExceptions != null) {
+      const evidence = object(row.confirmationExceptions);
+      const count = integer(evidence.count,0,Number.MAX_SAFE_INTEGER);
+      const amount = exactAmount(evidence.amount);
+      if (amount.startsWith('-') || (count === 0) !== /^0(?:\.0+)?$/.test(amount)) throw invalid();
+      confirmationExceptions = {count,amount};
+    }
+    return {currency:code, committed:exactAmount(row.committed), consumed:exactAmount(row.consumed),
+      remaining:exactAmount(row.remaining), confirmationExceptions};
   });
 }
 function unconfirmedBillingBalances(value: unknown): UnconfirmedBillingBalances | null {

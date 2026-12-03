@@ -24,6 +24,7 @@ import { readApprovedCreditsAwaitingRegistration } from '../server/modules/comme
 import { readMilestoneSettlement } from '../server/modules/commercial-drafting/closure-milestone-settlement.mjs';
 import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
 import { readBillingEligibilityReviews } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
+import { readClosurePurchaseOrders } from '../server/modules/commercial-drafting/closure-purchase-orders.mjs';
 import { chromium } from 'playwright';
 
 const ok = (r, status = 200) => {
@@ -792,6 +793,12 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(csvSource.sourceCurrent, true);
         const poLine = csvSource.lines[0];
         const orderPath = csv + '/batches/' + draft.batch.id + '/lines/' + poLine.lineId + '/purchase-order';
+        const orderTotals=(committed,consumed,count=0,amount='0',remaining='24.8500')=>({
+          currency:'USD',committed,consumed,remaining,confirmationExceptions:{count,amount},
+        });
+        const committedOrder=orderTotals('125.1500','0');
+        const confirmedOrder=orderTotals('0','125.1500');
+        const closureOrders=async()=>ok(await request(closurePath)).evidence;
         if (verifyPurchaseOrder) {
           await page.goto(origin+'/tests/fixtures/invoice-csv.html?'+query);
           const orderUi=page.getByRole('region',{name:'Invoice CSV export'});
@@ -804,6 +811,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await orderUi.getByLabel('Allocation reason').fill('Reserve independently accepted charge');
           await orderUi.getByRole('button',{name:'Commit invoice line'}).click();
           await orderUi.getByText(/Order committed 125.1500.*Gross consumed 0.*Available 24.8500.*Warning threshold reached/).waitFor();
+          const evidence=await closureOrders();
+          assert.deepEqual(evidence.purchaseOrderBalances,[committedOrder]);
+          assert.equal(evidence.ordersWithCommittedBalance,1);
         }
         const exportCommand = {
           expectedOwnerKey: inspection.ownerKey,
@@ -887,11 +897,64 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           return saved;
         };
         if (verifyPurchaseOrder) {
+          assert.deepEqual((await closureOrders()).purchaseOrderBalances,[committedOrder],'export keeps the amount committed');
           const receipt=await confirmOriginal();
           assert.deepEqual(ok(await request(closurePath)).evidence.milestoneSettlement,
             expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15'},true));
           const poBalance=ok(await request(orderPath)).commitment;
           assert.deepEqual([poBalance.committed,poBalance.consumed,poBalance.remaining],['0','125.1500','24.8500']);
+          const closureTypePaths=[['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]];
+          for (const [type,id] of closureTypePaths) {
+            const evidence=ok(await request(`/lifecycle/${type}/${id}/readiness`)).evidence;
+            assert.deepEqual(evidence.purchaseOrderBalances,[confirmedOrder]);
+            assert.equal(evidence.ordersWithCommittedBalance,0);
+          }
+          const orderEvidence=await pool.connect();
+          let mismatch;
+          try {
+            await orderEvidence.query('begin');
+            const readOrder=()=>readClosurePurchaseOrders(orderEvidence,settlementActor,roots.contract.id);
+            await orderEvidence.query(`create temporary table invoice_batch_confirmations on commit drop as
+              select * from public.invoice_batch_confirmations where batch_id=$1`,[draft.batch.id]);
+            await orderEvidence.query(`update invoice_batch_confirmations set artifact_sha256=repeat('0',64)`);
+            mismatch=await readOrder();
+            assert.deepEqual(mismatch,{committedOrders:1,balances:[orderTotals('125.1500','0',1,'125.1500')]});
+            await orderEvidence.query(`update invoice_batch_confirmations set artifact_sha256=$1`,[artifact.sha256]);
+            assert.deepEqual(await readOrder(),{committedOrders:0,balances:[confirmedOrder]});
+            await orderEvidence.query(`create temporary table invoice_draft_occupancies on commit drop as
+              select * from public.invoice_draft_occupancies where line_id=$1`,[poLine.lineId]);
+            await orderEvidence.query('update invoice_draft_occupancies set item_version=item_version+1');
+            assert.deepEqual(await readOrder(),mismatch);
+            await orderEvidence.query('delete from invoice_batch_confirmations');
+            await orderEvidence.query(`create temporary table invoice_draft_cancellations on commit drop as
+              select batch_id,organization_id,legal_entity_id from public.invoice_draft_cancellations with no data`);
+            await orderEvidence.query('insert into invoice_draft_cancellations values($1,$2,$3)',[draft.batch.id,f.organizationId,f.legalEntityId]);
+            assert.deepEqual(await readOrder(),{committedOrders:0,balances:[orderTotals('0','0',0,'0','150.0000')]});
+          } finally {
+            try {await orderEvidence.query('rollback');} finally {orderEvidence.release();}
+          }
+          assert.equal(await readClosurePurchaseOrders(pool,{...settlementActor,organizationScope:{
+            ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
+          }},roots.contract.id),null);
+          const orderDesk=await context.newPage();
+          await orderDesk.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
+          const inspectOrder=()=>orderDesk.getByRole('button',{name:'Inspect closure dependencies for '+roots.engagement.code,exact:true}).click();
+          const orderRow=orderDesk.getByRole('region',{name:'Released purchase order balances for the contract'})
+            .getByRole('row').filter({has:orderDesk.getByRole('rowheader',{name:'USD',exact:true})});
+          await inspectOrder();
+          await orderRow.getByRole('cell',{name:'None',exact:true}).waitFor();
+          assert.deepEqual(await orderRow.getByRole('cell').allTextContents(),['0','125.1500','24.8500','None']);
+          await orderDesk.route('**'+closurePath,async route=>{
+            const response=await route.fetch();
+            const readiness=await response.json();
+            readiness.evidence.purchaseOrderBalances=mismatch.balances;
+            readiness.evidence.ordersWithCommittedBalance=mismatch.committedOrders;
+            await route.fulfill({response,json:readiness});
+          });
+          await inspectOrder();
+          await orderRow.getByRole('cell',{name:'1 · 125.1500 held',exact:true}).waitFor();
+          assert.deepEqual(await orderRow.getByRole('cell').allTextContents(),['125.1500','0','24.8500','1 · 125.1500 held']);
+          await orderDesk.close();
           await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.milestone_billing.view'");
           assert.equal((await request(orderPath)).status, 403);
           assert.equal((await request(orderPath, {
@@ -931,6 +994,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             decisionId:eligible.source.decisionId,confirmationId:receipt.id,eligibleOn:eligible.serverDate,
             reason:'Register synthetic milestone discount'}),201).receipt;
           assert.equal(registered.amount,'-25.15');
+          assert.deepEqual((await closureOrders()).purchaseOrderBalances,[confirmedOrder],'a credit does not replenish purchase authority');
           assert.deepEqual(await readSettlement(),expectedSettlement({registeredCredits:'-25.15',confirmedNet:'125.15'}));
           return;
         }

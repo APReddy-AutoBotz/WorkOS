@@ -25,7 +25,7 @@ export async function readMilestoneSettlement(client, req, engagementIds) {
         where milestone.organization_id=$1 and milestone.legal_entity_id=$2 and milestone.engagement_id=any($5::text[])
       ), event_checks as (
         select accepted.id as charge_id, ev.id, ev.amount, item.id is not null as registered,
-          ${retainedBillingConfirmationExists} as confirmed,
+          ${retainedBillingConfirmationExists()} as confirmed,
           ev.currency=accepted.currency and not exists (
             select 1 from invoice_draft_occupancies occ
             where occ.item_id=item.id and occ.item_version=item.version and not exists (

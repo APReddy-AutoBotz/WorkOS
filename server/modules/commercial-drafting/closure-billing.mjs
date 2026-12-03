@@ -11,7 +11,7 @@ const sources = [
 export const retainedBillingItemMatches = `item.event_id=ev.id and item.source_type=ev.source_type
   and item.organization_id=ev.organization_id and item.legal_entity_id=ev.legal_entity_id and item.version=ev.version`;
 
-export const retainedBillingConfirmationExists = `exists (
+export const retainedBillingConfirmationExists = (lineMatch='') => `exists (
   select 1 from invoice_draft_occupancies occ
   join invoice_draft_lines line on line.id=occ.line_id and line.batch_id=occ.batch_id
     and line.item_id=item.id and line.item_version=item.version and line.event_id=ev.id
@@ -24,7 +24,7 @@ export const retainedBillingConfirmationExists = `exists (
     and conf.organization_id=art.organization_id and conf.legal_entity_id=art.legal_entity_id
     and conf.artifact_version=art.version and conf.artifact_sha256=art.sha256
     and conf.currency=art.currency and conf.total=art.total
-  where occ.item_id=item.id and occ.item_version=item.version
+  where occ.item_id=item.id and occ.item_version=item.version ${lineMatch}
 )`;
 
 const currentBillingConfirmationExists = `exists (
@@ -45,7 +45,7 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
       with scoped as (
       select ev.currency,ev.amount,
         case when item.id is null then 'missingRegistration'
-          when ${retainedBillingConfirmationExists} then 'confirmed'
+          when ${retainedBillingConfirmationExists()} then 'confirmed'
           else 'awaitingConfirmation' end as state,
         ${currentBillingConfirmationExists} as has_confirmation
       from billing_eligibility_events ev
