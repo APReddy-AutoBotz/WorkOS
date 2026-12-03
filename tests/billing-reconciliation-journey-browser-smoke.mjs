@@ -1071,6 +1071,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await financeReviewCount('Visible invoice batches under review',1).waitFor();
             await tmBalanceRow.getByRole('cell',{name:'USD',exact:true}).waitFor();
             assert.deepEqual(await tmBalanceRow.getByRole('cell').allTextContents(),['USD','1',source.batch.total,'0',source.batch.total]);
+            await closureDesk.p.getByRole('region',{name:'Visible unregistered T&M valuations'})
+              .getByText('2 valuations · USD 160',{exact:true}).waitFor();
           }
           for (const [identity, sequence] of [
             [ids.manager, 0],
@@ -1660,6 +1662,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await inspectFinanceClosure();
           await financeReviewCount('Visible credit requests under review',0).waitFor();
           await tmBalanceRow.getByRole('cell',{name:'No visible items awaiting confirmation',exact:true}).waitFor();
+          await closureDesk.p.getByRole('region',{name:'Visible unregistered T&M valuations'})
+            .getByText('2 valuations · USD 160',{exact:true}).waitFor();
           assert.deepEqual(closureDesk.errors,[]);
           assert.deepEqual(closureDesk.external,[]);
           const eventKey = lastDecision === 'Approved' ? 'approval.completed' : 'approval.rejected_or_correction_required';

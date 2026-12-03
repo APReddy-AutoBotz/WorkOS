@@ -44,6 +44,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
     'commercial.cost_approvals.decide',
     'commercial.tm_valuation.view',
     'commercial.tm_valuation.create',
+    'commercial.tm_billing.view',
     'settings.manage',
     'periods.financial_reopen',
   ])
@@ -412,6 +413,10 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
             [f.organizationId, f.legalEntityId, roots.engagement.id, accepted.valuation.id],
           );
           assert.equal(eligibility.rows[0].eligible, false);
+          const closure=ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`));
+          assert.deepEqual(closure.evidence.tmBilling.beforeRegistration,{
+            withoutValuation:1,valuedWithoutRegistration:1,valuedTotals:[{currency:'USD',count:1,amount:'0'}],
+          });
         }
         if (pricingCase !== 'standard') {
           await tm.getByLabel('Work date from').fill(fx.today);
