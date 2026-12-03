@@ -19,6 +19,7 @@ const deploymentAuditHistoryQuery = `select al.* from audit_logs al
 
 export const createAuditHistoryRouter = ({
   pool,
+  exportPool = pool,
   requireDatabase,
   requireAuth,
   requireIdentity,
@@ -26,7 +27,7 @@ export const createAuditHistoryRouter = ({
   audit,
   logError = error => console.error(error),
 }) => {
-  if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function' || typeof audit !== 'function'
+  if (!pool || typeof pool.query !== 'function' || typeof exportPool?.connect !== 'function' || typeof audit !== 'function'
       || ![requireDatabase, requireAuth, requireIdentity, requirePermission].every(value => typeof value === 'function')
       || typeof logError !== 'function') {
     throw new TypeError('Audit history routes require a database, identity guards, permission guard, and error logger.');
@@ -78,7 +79,7 @@ export const createAuditHistoryRouter = ({
   });
 
   router.post('/audit-logs/export', requireDatabase, requireAuth, requirePermission('audit.view'),
-    requirePermission('reports.export'), createAuditCsvExport({pool, audit, logError, auditHistoryQuery}));
+    requirePermission('reports.export'), createAuditCsvExport({pool: exportPool, audit, logError, auditHistoryQuery}));
 
   router.get('/deployment-audit-logs', requireDatabase, requireIdentity,
     requireActiveAssignedRole, requirePermission(deploymentAuditPermission), requireExplicitDeploymentAuditGrant,

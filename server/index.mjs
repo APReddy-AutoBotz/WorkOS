@@ -127,13 +127,16 @@ const sessionSecret = process.env.API_SESSION_SECRET || 'dev-only-change-me';
 
 const app = express();
 const port = runtimeEnvironment.port;
-const pool = new Pool(databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
-  sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert}));
+const databaseOptions = databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
+  sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert});
+const pool = new Pool(databaseOptions);
+const reportExportPool = new Pool({...databaseOptions, max: 2});
+reportExportPool.on('error', () => console.error('Report export storage connection failed.'));
 const checkSessionLifetime = async (database = pool) => {
   if (isProduction) await assertSessionLifetime(database, runtimeEnvironment.sessionTtlMs);
 };
 await checkSessionLifetime();
-const shutdown = createRuntimeShutdown(() => Promise.all([pool.end(), authenticationThrottlePool.end()]));
+const shutdown = createRuntimeShutdown(() => Promise.all([pool.end(), authenticationThrottlePool.end(), reportExportPool.end()]));
 app.use(shutdown.admit);
 
 const round1 = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 10) / 10;
@@ -184,8 +187,7 @@ const {requireIdentity, requireAuth} = createIdentityAccessMiddleware({
   allowTestFallback: () => process.env.APP_MODE === 'test' && process.env.ALLOW_TEST_FALLBACK === 'true',
 });
 
-const authenticationThrottlePool = new Pool({...databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
-  sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert}),
+const authenticationThrottlePool = new Pool({...databaseOptions,
   max: 4, connectionTimeoutMillis: 1500, query_timeout: 3000, idleTimeoutMillis: 10000});
 authenticationThrottlePool.on('error', () => console.error('Authentication protection storage connection failed.'));
 const loginRateLimit = createPersistentLoginRateLimit({pool: authenticationThrottlePool, maxAttempts: runtimeEnvironment.loginRateLimit,
@@ -4961,6 +4963,7 @@ app.delete('/api/role-definitions/:id', requireDatabase, requireAuth, requirePer
 });
 const auditHistoryRouter = createAuditHistoryRouter({
   pool,
+  exportPool: reportExportPool,
   requireDatabase,
   requireAuth,
   requireIdentity,
@@ -5565,7 +5568,7 @@ app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermis
   }
 });
 app.post('/api/reports/data-quality/export', requireDatabase, requireAuth, requirePermission('reports.data_quality'),
-  requirePermission('reports.export'), dataQualityExport({pool, getDataQualityPayload, audit}));
+  requirePermission('reports.export'), dataQualityExport({pool: reportExportPool, getDataQualityPayload, audit}));
 
 app.get('/api/reports/dashboard/client-deployment',requireDatabase,requireAuth,
   ...['reports.view_utilization','employees.view','projects.view','allocations.view'].map(p=>requirePermission(p)),async(req,res)=>{

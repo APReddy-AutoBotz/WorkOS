@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {appendFile, readFile} from 'node:fs/promises';
 import {measureStagedApprovals} from './support/standard-profile-stages.mjs';
+import {verifyReportExportIsolation} from './support/report-export-isolation.mjs';
 import {performance} from 'node:perf_hooks';
 import {runMigrations} from '../server/migrate.mjs';
 import {
@@ -78,6 +79,7 @@ await withCommercialDatabase(async database => {
     assert.equal((await request(overviewPath,{authenticated:false})).status,401);
     assert.equal((await request(overviewPath,{scope:{organizationId:commercialFixture.organizationId,
       legalEntityId:commercialFixture.otherLegalEntityId}})).status,403);
+    await verifyReportExportIsolation(pool, request);
     const samples = {};
     const thresholds = {};
     const receipts = new Map();
