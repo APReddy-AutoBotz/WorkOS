@@ -373,17 +373,20 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal((await postAudit({rowIds:[projectAudit.id]},f.otherLegalEntityId)).status,403);
 
     const safetyRowId = randomUUID();
-    await pool.query(`insert into audit_logs(id,user_id,user_name,user_role,active_role,source,module,action,details,
+    const historicalAction = randomUUID();
+    await pool.query(`insert into audit_logs(id,user_id,user_name,user_role,active_role,source,module,action,details,reason,
       new_value,organization_id,legal_entity_id)
       values($1,$2,'=synthetic literal','Admin','Admin','Web','Fixture','Inspect',
-      '/teams/actions/synthetic-placeholder',$3,$4,$5)`,[safetyRowId,producerId,
+      $3,$4,$5,$6,$7)`,[safetyRowId,producerId,`/teams/actions/${historicalAction}`,`Inspect ${historicalAction}`,
       {provider_upn:'not-exported@example.test',status:'Linked'},f.organizationId,f.legalEntityId]);
     const safetyExport = await postAudit({rowIds:[safetyRowId]});
     assert.equal(safetyExport.status,200);
     const safetyCsv = (await safetyExport.json()).csv;
     assert(safetyCsv.includes('"\'=synthetic literal"'));
     assert(safetyCsv.includes('[redacted action URL]'));
-    assert(!/synthetic-placeholder|not-exported@example\.test/.test(safetyCsv));
+    assert(safetyCsv.includes('Inspect [redacted action token]'));
+    assert(!safetyCsv.includes(historicalAction));
+    assert(!safetyCsv.includes('not-exported@example.test'));
 
     const assertTraceability = async button => {
       const [response,file] = await Promise.all([exportResponse(),producerPage.waitForEvent('download'),button.click()]);
@@ -395,7 +398,9 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
       assert.equal(Buffer.concat(chunks).toString('utf8'),body.csv);
       assert.match(body.csv,/^"id","userId","userName","userRole","activeRole","source","correlationId"/);
       assert(body.csv.includes(projectAudit.id));
-      assert(!/synthetic-placeholder|not-exported@example\.test/.test(body.csv));
+      assert(body.csv.includes('Inspect [redacted action token]'));
+      assert(!body.csv.includes(historicalAction));
+      assert(!body.csv.includes('not-exported@example.test'));
       const receipt = (await pool.query("select new_value from audit_logs where action='Export Audit History' and entity_id=$1",
         [references(response).operationId])).rows[0].new_value;
       const history = (await pool.query('select * from import_export_logs where id=$1',[receipt.historyId])).rows[0];
