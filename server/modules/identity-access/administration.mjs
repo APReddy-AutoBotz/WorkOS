@@ -5,6 +5,19 @@ const denied = message => Object.assign(new Error(message), {statusCode: 403, co
 const invalid = message => Object.assign(new Error(message), {statusCode: 422, code: 'IDENTITY_ASSIGNMENT_INVALID'});
 const canonical = roles => [...new Set(roles)].sort();
 
+export async function replaceEmployeeDirectorScope(client, employeeId, directorIds) {
+  const removed = await client.query(`
+    delete from employee_country_director_map where employee_id=$1 returning country_director_id
+  `, [employeeId]);
+  const added = await client.query(`
+    insert into employee_country_director_map (employee_id, country_director_id)
+    select $1, id from unnest($2::text[]) as director(id)
+    on conflict do nothing returning country_director_id
+  `, [employeeId, directorIds]);
+  const sortedIds = ({rows}) => rows.map(row => row.country_director_id).sort();
+  return {before: sortedIds(removed), after: sortedIds(added)};
+}
+
 export const readAssignedRoles = async (client, userId) => (await client.query(`
   select r.name from user_roles ur join roles r on r.id=ur.role_id
   where ur.user_id=$1 order by r.name for share of ur`, [userId])).rows.map(row => row.name);

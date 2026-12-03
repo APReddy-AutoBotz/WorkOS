@@ -99,6 +99,8 @@ For worker exits and reactivations through employee save, deactivation or Employ
 
 For those actions and governed worker transitions, use **Synchronize Worker Account Access** to see the previous and current account status and the membership flag for the selected legal entity. The entry uses the same operation ID as the worker change. A retry with identical access state produces no extra account access entry. An account audit failure rolls back the worker, account and entity membership together. Application rollback requires no migration. Preserve existing audit rows and use the worker operation to inspect older changes.
 
+For employee save and Employee Master import, use the employee audit entry to compare `mapped_country_director_ids` before and after a change. These IDs are the mapping rows saved for the worker, including the primary director. Import entries retain the batch and source record references. A failed audit write rolls back the mapping with the employee transaction. An application revert requires no migration. Preserve existing audit entries.
+
 Before accepting PR41 against updated main, run its existing browser, migration, identity and API checks plus `npm run test:import-audit-journey` with a disposable local PostgreSQL service and installed Chromium. The journey uses two synthetic named accounts and the actual UI/API/database; it must not reach external providers. See [integration acceptance](../tasks/WOS-03-INTEGRATION-ACCEPTANCE.md). This increment adds no migration. A code rollback must preserve existing audit/import evidence and migration history; do not erase evidence to restore an older UI. Passing this journey does not establish retention-policy or buyer OIDC acceptance.
 
 ## Purpose

@@ -5,6 +5,68 @@ const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
 
+async function verifyDirectorScopeAudit(pool, request, actor) {
+  const primary = 'director-commercial';
+  const additional = ['director-synthetic-a','director-synthetic-z'];
+  for (const id of additional) {
+    await pool.query('insert into country_directors(id,name,region) values($1,$2,$3)', [id,'Synthetic additional director','Synthetic region']);
+  }
+  const profile = {employee_id:'SYN-DIRECTOR-AUDIT',name:'Synthetic scope subject',email:'director-audit@example.test',
+    designation:'Analyst',department:'Delivery',country:'US',primary_country_director_id:primary};
+  const save = (body, authenticated = true) => request('/api/employees',{method:'POST',body,authenticated});
+  const created = await save({...profile,initial_password:initialPassword,mapped_country_director_ids:[additional[1],additional[0],additional[1]]});
+  assert.equal(created.status,200,JSON.stringify(created.body));
+  assert.deepEqual(created.body.mapped_country_director_ids,[primary,additional[1],additional[0]]);
+  const employeeId = created.body.id;
+  const auditRows = async () => (await pool.query(`select old_value,new_value,source,user_id,active_role,operation_id,correlation_id,
+    organization_id,legal_entity_id,import_batch_id,source_identifier from audit_logs
+    where entity_type='Employee' and entity_id=$1 and action in ('Create Employee','Update Employee','Import Update Employee')`,[employeeId])).rows;
+  const persisted = async () => (await pool.query(`select country_director_id from employee_country_director_map
+    where employee_id=$1 order by country_director_id`,[employeeId])).rows.map(row => row.country_director_id);
+  const checkReceipt = async (response, before, after, source='Web') => {
+    assert.equal(response.status,200,JSON.stringify(response.body));
+    const [receipt,...duplicates] = (await auditRows()).filter(row=>row.operation_id===response.response.headers.get('x-operation-id'));
+    assert.deepEqual(duplicates,[]);
+    assert.deepEqual(receipt.old_value?.mapped_country_director_ids??null,before);
+    assert.deepEqual(receipt.new_value.mapped_country_director_ids,after);
+    assert.deepEqual([receipt.user_id,receipt.active_role,receipt.source,receipt.organization_id,receipt.legal_entity_id,receipt.correlation_id],
+      [actor.id,'Admin',source,fixture.organizationId,fixture.legalEntityId,response.response.headers.get('x-correlation-id')]);
+    if (source==='Employee Master CSV') {
+      assert.ok(receipt.import_batch_id);
+      assert.equal(receipt.source_identifier,profile.employee_id);
+    }
+    assert.deepEqual(await persisted(),after);
+  };
+  await checkReceipt(created,null,[primary,...additional]);
+  const update = {...profile,id:employeeId,mapped_country_director_ids:[additional[0]]};
+  assert.equal((await save(update,false)).status,401);
+  assert.equal((await auditRows()).length,1);
+  await checkReceipt(await save(update),[primary,...additional],[primary,additional[0]]);
+
+  const importRow = {employeeId:profile.employee_id,name:profile.name,email:profile.email,designation:profile.designation,
+    department:profile.department,country:profile.country,primaryCountryDirectorId:primary,mappedCountryDirectorIds:[additional[1]]};
+  const legacy = () => request('/api/imports/employees/apply',{method:'POST',body:{fileName:'synthetic-director-scope.csv',rows:[importRow]}});
+  await pool.query(`create function refuse_synthetic_director_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic director scope audit failure'; end $$;
+    create trigger refuse_synthetic_director_audit before insert on audit_logs for each row
+    when (new.action='Import Update Employee') execute function refuse_synthetic_director_audit()`);
+  try {
+    assert.equal((await legacy()).status,500);
+    assert.deepEqual(await persisted(),[primary,additional[0]]);
+    assert.equal((await auditRows()).length,2);
+  } finally { await pool.query('drop trigger refuse_synthetic_director_audit on audit_logs; drop function refuse_synthetic_director_audit()'); }
+  await checkReceipt(await legacy(),[primary,additional[0]],[primary,additional[1]],'Employee Master CSV');
+  const key = randomUUID();
+  const versioned = () => request('/api/v1/imports/employees/apply',{method:'POST',headers:{'Idempotency-Key':key},
+    body:{fileName:'synthetic-director-scope.csv',schemaVersion:'employee-master/1',dryRun:false,
+      rows:[{...importRow,mappedCountryDirectorIds:[]}]}});
+  await checkReceipt(await versioned(),[primary,additional[1]],[primary],'Employee Master CSV');
+  const replay = await versioned();
+  assert.equal(replay.status,200,JSON.stringify(replay.body));
+  assert.equal(replay.body.replayed,true);
+  assert.equal((await auditRows()).length,4);
+}
+
 async function verifyWorkerHistoryAudit(pool,request,actor){
   const {today,yesterday,beforeYesterday}=(await pool.query(`select (now() at time zone 'UTC')::date::text today,
     ((now() at time zone 'UTC')::date-1)::text yesterday,
@@ -206,8 +268,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('Admin','permissions.manage',true)
     on conflict(role_name,permission_key) do update set enabled=true`);
   await withCommercialApi({databaseUrl,identities,timeZone:'Asia/Kolkata'},async({request})=>{
+    await verifyDirectorScopeAudit(pool,request,identities.manager);
     await verifyWorkerHistoryAudit(pool,request,identities.manager);
   });
+  console.log('Employee country-director scope audit passed for save and both import aliases, same-operation provenance, replay and rollback.');
   console.log('Canonical worker lifecycle and account access audit passed for save, deactivation, both import aliases, replay and rollback in Asia/Kolkata.');
   await withCommercialApi({databaseUrl, identities}, async ({request}) => {
     const base = {employee_id:'ADMIN-SYNTHETIC', name:'Synthetic worker', email:'worker@example.test', designation:'Analyst', department:'Delivery',
