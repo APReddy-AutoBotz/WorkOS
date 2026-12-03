@@ -325,6 +325,8 @@ export const CommercialLifecycleWorkspace = () => {
             ['Visible open assignments', inspection.readiness.evidence.openAssignments ?? 'Source access required'], ['Visible draft / submitted work lines', inspection.readiness.evidence.draftSubmittedWorkLines ?? 'Source access required'],
             ['Visible pending assignment approvals', inspection.readiness.evidence.pendingAssignmentApprovals ?? 'Assignment review access required'],
             ['Visible pending timesheet approvals', inspection.readiness.evidence.pendingTimesheetApprovals ?? 'Source access required'],
+            [inspection.type === 'Project' ? 'Visible invoice batches under review for the project or engagement' : 'Visible invoice batches under review', inspection.readiness.evidence.pendingInvoiceBatchApprovals ?? 'Invoice review access required'],
+            [inspection.type === 'Project' ? 'Visible credit requests under review for the project or engagement' : 'Visible credit requests under review', inspection.readiness.evidence.pendingInvoiceCreditReviews ?? 'Credit review access required'],
             [inspection.type === 'Project' ? 'Unaccepted milestones in the engagement' : 'Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones ?? 'Milestone review access required'],
             [inspection.type === 'Project' ? 'Milestone charges and credits awaiting billing confirmation in the engagement' : 'Milestone charges and credits awaiting billing confirmation', inspection.readiness.evidence.unconfirmedMilestoneItems ?? 'Billing confirmation count unavailable'],
             ['Draft purchase orders on the contract', inspection.readiness.evidence.draftPurchaseOrders],

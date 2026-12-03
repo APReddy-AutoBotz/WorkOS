@@ -1293,6 +1293,10 @@ In Commercial Lifecycle, inspect the closure dependencies for the contract, enga
 
 Earlier database revisions can report their supported full-line reversals. Application rollback restores the earlier closure view. This read-only change requires no migration and preserves the correction, register and billing receipts.
 
+### Pending invoice and credit reviews
+
+In Commercial Lifecycle, the closure view counts visible invoice batches in **Under Review** and credit requests with pending reviews. The reader must have access to the complete invoice. Credit reviews also require reversal preview access. Project inspection uses the retained T&M project and shows other sources in their engagement context. A zero counts the reviews visible in that scope. Missing access displays an access message. A review stays open through intermediate decisions and leaves the count at its terminal state. Inspect individual reviews in their approval workspace. This read-only change requires no migration. Application rollback restores the previous closure view.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
