@@ -269,6 +269,12 @@ const verifyCommercialDrafting = async reversalScenario => {
       'insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[role,grant]);
     assert.equal((await issue(identities.reader)).status,409);
     if (reversalScenario==='stale reviewer') assert.deepEqual(await outstandingSchedule(),scheduled);
+    if (reversalScenario==='stale reviewer') {
+      const response=await apiRequest('/lifecycle/Engagement/'+engagement.result.id+'/readiness',{identity:identities.reader});
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      assert.equal(response.body.evidence.parentRegistrationModel,'fixed_fee');
+      assert.deepEqual(response.body.evidence.outstandingInstallments,scheduled);
+    }
     const activation=await apiRequest('/lifecycle/Engagement/'+engagement.result.id+'/transitions',{method:'POST',
       body:{expectedSequence:0,state:'Active',contractVersionId:versionId,reason:'Synthetic engagement activation',approvalReference:null}});
     assert.equal(activation.status,201,JSON.stringify(activation.body));
@@ -641,6 +647,14 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await issueRetainer({...retainerCommand,engagementId:engagement.result.id})).status,409);
     assert.equal((await issueRetainer({...retainerCommand,amount:'0.01'})).status,400);
     const issuer=await createContext(finance,[...reviewGrants,issueGrant]);
+    const retainerEngagementReadiness=async(identity=finance)=>{
+      const response=await apiRequest('/lifecycle/Engagement/'+eng.body.id+'/readiness',{identity});
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      assert.equal(response.body.evidence.parentRegistrationModel,'retainer');
+      return response.body.evidence.unregisteredApprovedRetainerPeriods;
+    };
+    assert.deepEqual(await retainerEngagementReadiness(),[{currency:'GBP',count:1,amount:'3500'}]);
+    assert.equal(await retainerEngagementReadiness(identities.reader),null);
     const showRetainerClosure=async()=>{
       await issuer.page.goto(baseUrl+'/tests/fixtures/commercial-lifecycle.html');
       await issuer.page.getByRole('button',{name:'Inspect closure dependencies for SYN-RETAINER-PERIOD',exact:true}).click();
@@ -689,6 +703,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     const issued=await issueRetainer(retainerCommand);
     assert.equal(issued.status,201,JSON.stringify(issued.body));assert.equal(issued.body.receipt.amount,'3500.0000');
     assert.deepEqual(await pendingRetainerPeriods(),[]);
+    assert.deepEqual(await retainerEngagementReadiness(),[]);
     await (await showRetainerClosure()).getByText('No approved retainer statements awaiting registration.',{exact:true}).waitFor();
     assert.equal((await issueRetainer({...retainerCommand,reason:'Changed registration'})).status,409);
     assert.equal((await pool.query("select count(*)::int n from billing_eligibility_events where source_type='RETAINER_PERIOD'")).rows[0].n,1);
@@ -1589,7 +1604,20 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       const engagementClosure=await apiRequest('/lifecycle/Engagement/'+serviceEng.body.id+'/readiness',{identity:finance});
       assert.equal(engagementClosure.status,200);
-      assert.equal(engagementClosure.body.evidence.unregisteredApprovedServicePeriods,undefined);
+      const approvedPeriod=[{currency:'GBP',count:1,amount:'100.025'}];
+      assert.equal(engagementClosure.body.evidence.parentRegistrationModel,'managed_service');
+      assert.deepEqual(engagementClosure.body.evidence.unregisteredApprovedServicePeriods,approvedPeriod);
+      const serviceProject=await apiRequest('/lifecycle/projects',{method:'POST',body:{
+        engagementId:serviceEng.body.id,projectId:null,code:'SYN-SERVICE-REGISTRATION',name:'Synthetic service workstream',
+        managerId:serviceEng.body.ownerId,startsOn:today,endsOn:today,billable:true,budgetAllocation:'0.0000',
+        reason:'Inspect governed parent registration evidence',
+      }});
+      assert.equal(serviceProject.status,201,JSON.stringify(serviceProject.body));
+      const projectClosurePath='/lifecycle/Project/'+serviceProject.body.id+'/readiness';
+      const serviceProjectClosure=await apiRequest(projectClosurePath,{identity:finance});
+      assert.equal(serviceProjectClosure.status,200);
+      assert.deepEqual(serviceProjectClosure.body.evidence.unregisteredApprovedServicePeriods,approvedPeriod);
+      assert.equal(serviceProjectClosure.body.evidence.unregisteredServiceUnitCharges,null);
       assert.equal((await issuePeriod()).body.charge.amount,'100.025');
       assert.equal((await issuePeriod({...issueBody,amount:'100.03'})).status,400);
       assert.equal((await issuePeriod({...issueBody,reviewId:crypto.randomUUID()})).status,409);
@@ -1630,6 +1658,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billDesk.getByText(/Approved unbilled · GBP 100.025/).waitFor();
       const issuedPeriod=(await issuePeriod()).body.receipt;
       assert.deepEqual(await pendingPeriodReviews(),[],'registration removes the review from the contract queue');
+      assert.deepEqual((await apiRequest(projectClosurePath,{identity:finance})).body.evidence.unregisteredApprovedServicePeriods,[]);
       await (await showPeriodClosure()).getByText('No approved reviews awaiting registration.',{exact:true}).waitFor();
       assert.equal((await issuePeriod(issueBody)).body.receipt.itemId,issuedPeriod.itemId);
       assert.equal((await issuePeriod({...issueBody,reason:'Changed decision'})).status,409);
@@ -1983,6 +2012,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       const openUnitCharge=[{currency:'GBP',count:1,amount:'150'}];
       assert.deepEqual(await pendingUnitCharges(),openUnitCharge);
       assert.deepEqual(await pendingUnitCharges('Engagement',serviceEng.body.id),openUnitCharge);
+      assert.deepEqual(await pendingUnitCharges('Project',serviceProject.body.id),openUnitCharge);
       assert.deepEqual(await pendingUnitCharges('Engagement',sibling.body.id),[]);
       assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
@@ -1995,6 +2025,9 @@ const verifyCommercialDrafting = async reversalScenario => {
         return billPage.getByRole('region',{name:'Accepted managed-service receipts awaiting billing registration'});
       };
       await (await showUnitClosure()).getByText('1 receipt · GBP 150',{exact:true}).waitFor();
+      await billPage.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE-REGISTRATION',exact:true}).click();
+      await billPage.getByRole('region',{name:'Accepted managed-service receipts awaiting billing registration in the parent engagement'})
+        .getByText('1 receipt · GBP 150',{exact:true}).waitFor();
       await billPage.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await billPage.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       await billPage.getByLabel('Service engagement').selectOption(serviceEng.body.id);
@@ -2004,6 +2037,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billPage.getByRole('button',{name:'Register accepted-unit charge',exact:true}).click();
       await billPage.getByText(/Approved unbilled · GBP 150.0000/).waitFor();
       assert.deepEqual(await pendingUnitCharges(),[]);
+      assert.deepEqual(await pendingUnitCharges('Project',serviceProject.body.id),[]);
       await (await showUnitClosure()).getByText('No accepted receipts with current charge evidence awaiting registration.',{exact:true}).waitFor();
       await billOperator.context.close();
       const billReceipt=await serviceBill(replay.body.id,accepted.body.id);

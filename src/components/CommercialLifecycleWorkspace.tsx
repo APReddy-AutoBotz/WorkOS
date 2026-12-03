@@ -32,16 +32,50 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => {
     {isValidElement<{id?: string}>(children) ? cloneElement(children, {id}) : children}</div>;
 };
 const recordLabel = (row: RecordRow) => 'number' in row ? row.number : row.code;
-function PendingRegistration({heading, noun, empty, totals}: {
-  heading: string; noun: 'review' | 'receipt' | 'statement' | 'credit' | 'valuation'; empty: string; totals: RegistrationTotals | null;
+function PendingRegistration({heading, noun, empty, totals, unavailable}: {
+  heading: string; noun: 'review' | 'receipt' | 'statement' | 'credit' | 'valuation'; empty: string;
+  totals: RegistrationTotals | null; unavailable?: string;
 }) {
-  if (totals === null) return null;
+  if (totals === null && !unavailable) return null;
   return <section aria-label={heading}>
     <h4 className="font-semibold">{heading}</h4>
-    {totals.length === 0 ? <p>{empty}</p> : <dl>{totals.map(row => <div key={row.currency}>
+    {totals === null ? <p>{unavailable}</p> : totals.length === 0 ? <p>{empty}</p> : <dl>{totals.map(row => <div key={row.currency}>
       <dt>{row.currency}</dt><dd>{row.count} {row.count === 1 ? noun : `${noun}s`} · {row.currency} {row.amount}</dd>
     </div>)}</dl>}
   </section>;
+}
+function OutstandingCommercialRegistration({readiness}: {readiness: LifecycleReadiness}) {
+  const {entityType, checkedOn, evidence}=readiness;
+  const contractView=entityType==='Contract';
+  const {parentRegistrationModel, outstandingInstallments: installments}=evidence;
+  const contractContext=contractView?'':' on the parent contract';
+  const unavailable=contractView?undefined:'Registration evidence unavailable for this scope or access level.';
+  const scheduleHeading='Fixed-fee installments awaiting registration'+contractContext;
+  const showManagedService=contractView||parentRegistrationModel==='managed_service';
+  return <>
+    {(contractView||parentRegistrationModel==='fixed_fee') && <section aria-label={scheduleHeading}>
+      <h4 className="font-semibold">{scheduleHeading}</h4>
+      {installments ? <dl>
+        <dt>Due through {checkedOn} UTC</dt>
+        <dd>{installments.dueCount} {installments.dueCount===1?'installment':'installments'} · {installments.currency} {installments.dueAmount}</dd>
+        <dt>Due later</dt>
+        <dd>{installments.futureCount} {installments.futureCount===1?'installment':'installments'} · {installments.currency} {installments.futureAmount}</dd>
+      </dl> : <p>Verified schedule unavailable for this contract or access level.</p>}
+    </section>}
+    {showManagedService && <PendingRegistration heading={'Approved fixed-period reviews awaiting billing registration'+contractContext}
+      noun="review" empty="No approved reviews awaiting registration." totals={evidence.unregisteredApprovedServicePeriods}
+      unavailable={unavailable} />}
+    {(contractView||parentRegistrationModel==='retainer') && <PendingRegistration heading={'Approved retainer statements awaiting billing registration'+contractContext}
+      noun="statement" empty="No approved retainer statements awaiting registration."
+      totals={evidence.unregisteredApprovedRetainerPeriods}
+      unavailable={evidence.overlappingApprovedRetainerPeriods?undefined:unavailable} />}
+    {evidence.overlappingApprovedRetainerPeriods &&
+      <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>}
+    {(showManagedService||entityType==='Engagement') && <PendingRegistration
+      heading={'Accepted managed-service receipts awaiting billing registration'+(entityType==='Project'?' in the parent engagement':'')}
+      noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
+      totals={evidence.unregisteredServiceUnitCharges} unavailable={showManagedService?unavailable:undefined} />}
+  </>;
 }
 function PendingBillingConfirmation({balances, project}: {balances: UnconfirmedBillingBalances; project: boolean}) {
   const heading = 'Registered charges and credits awaiting billing confirmation';
@@ -387,25 +421,7 @@ export const CommercialLifecycleWorkspace = () => {
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
-          {inspection.type === 'Contract' && <section aria-label="Fixed-fee installments awaiting registration">
-            <h4 className="font-semibold">Fixed-fee installments awaiting registration</h4>
-            {inspection.readiness.evidence.outstandingInstallments ? <dl>
-              <dt>Due through {inspection.readiness.checkedOn} UTC</dt>
-              <dd>{inspection.readiness.evidence.outstandingInstallments.dueCount} {inspection.readiness.evidence.outstandingInstallments.dueCount === 1 ? 'installment' : 'installments'} · {inspection.readiness.evidence.outstandingInstallments.currency} {inspection.readiness.evidence.outstandingInstallments.dueAmount}</dd>
-              <dt>Due later</dt>
-              <dd>{inspection.readiness.evidence.outstandingInstallments.futureCount} {inspection.readiness.evidence.outstandingInstallments.futureCount === 1 ? 'installment' : 'installments'} · {inspection.readiness.evidence.outstandingInstallments.currency} {inspection.readiness.evidence.outstandingInstallments.futureAmount}</dd>
-            </dl> : <p>Verified schedule unavailable for this contract or access level.</p>}
-          </section>}
-          {inspection.type === 'Contract' && <PendingRegistration heading="Approved fixed-period reviews awaiting billing registration"
-            noun="review" empty="No approved reviews awaiting registration." totals={inspection.readiness.evidence.unregisteredApprovedServicePeriods} />}
-          {inspection.type === 'Contract' && <PendingRegistration heading="Approved retainer statements awaiting billing registration"
-            noun="statement" empty="No approved retainer statements awaiting registration."
-            totals={inspection.readiness.evidence.unregisteredApprovedRetainerPeriods} />}
-          {inspection.type === 'Contract' && inspection.readiness.evidence.overlappingApprovedRetainerPeriods &&
-            <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>}
-          {inspection.type !== 'Project' && <PendingRegistration heading="Accepted managed-service receipts awaiting billing registration"
-            noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
-            totals={inspection.readiness.evidence.unregisteredServiceUnitCharges} />}
+          <OutstandingCommercialRegistration readiness={inspection.readiness} />
           <PendingRegistration heading={inspection.type === 'Project'
             ? 'Visible approved credits awaiting registration for the project and its engagement'
             : 'Visible approved credits awaiting registration'}

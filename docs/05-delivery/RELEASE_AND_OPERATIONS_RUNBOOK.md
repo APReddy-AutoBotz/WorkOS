@@ -1315,6 +1315,10 @@ In Commercial Lifecycle, open **Milestone billing settlement** to reconcile acce
 
 Current milestone, invoice and correction-preview access is required. When the reader lacks access to a linked invoice, its milestone shows unavailable billing evidence. Use the underlying invoice workspace to inspect detailed receipts. The table reports billing confirmation and supports closure inspection. Terminal closure remains subject to complete registration and commercial balance evidence. Application rollback restores the previous view without a database migration.
 
+### Registration evidence in engagement and project closure inspection
+
+Open closure dependencies for a fixed-fee, retainer or managed-service engagement or project. The associated installment schedule, approved retainer statements or approved fixed-period reviews appear as parent-contract evidence. For managed-service projects, accepted unit receipts use the parent engagement. Compare each count and currency total with its corresponding registration workspace. Source permissions still govern the read, including contract-wide worker visibility for retainer statements. An unavailable scope has no reported amount. Application rollback restores the prior inspection view without a database migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

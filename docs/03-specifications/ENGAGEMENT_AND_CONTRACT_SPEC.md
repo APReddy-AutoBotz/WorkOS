@@ -52,6 +52,8 @@ Contract and engagement closure inspection also includes accepted unit receipts 
 
 Retainer contract closure inspection includes the latest approved statements with a positive retained charge and no covering billing registration. Superseded statement revisions and overlapping registered periods are excluded. Retainer billing access and contract-wide worker visibility are required. The view withholds totals when approved statements overlap and asks the reviewer to reconcile the dates. Registration separately verifies the current work, terms and responsible engagement.
 
+For a fixed-fee, retainer or managed-service engagement or project, closure inspection displays the corresponding schedule, approved retainer statement or approved fixed-period review as parent-contract evidence. The same contract-level permissions apply. A managed-service project inspection also includes accepted unit receipts in its parent engagement under the service-unit registration permission. Labels identify the scope of each total.
+
 ## Migration and rollback
 
 Existing clients/projects migrate to neutral default engagements with preserved IDs/mappings where practical. The migration reconciles counts and dates. Rollback retains compatibility views until migrated records are proven; destructive removal waits for a later release.

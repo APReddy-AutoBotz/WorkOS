@@ -601,11 +601,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const evidence=await managedClosure(type,id);
       assert.deepEqual(evidence.unconfirmedContractItems,{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
       assert.deepEqual(evidence.unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:[],MANAGED_SERVICE_UNIT:[],MANAGED_SERVICE_PERIOD:null});
-      assert.deepEqual(evidence.unregisteredServiceUnitCharges,type==='Project'?undefined:[]);
+      assert.deepEqual(evidence.unregisteredServiceUnitCharges,[]);
+      assert.equal(evidence.unregisteredApprovedServicePeriods,null);
+      assert.equal(evidence.parentRegistrationModel,type==='Contract'?undefined:'managed_service');
     }
     await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[identities.reader.id,reportGrants]);
     assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedContractItems,noManagedAccess);
     assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:null,...noManagedAccess});
+    assert.equal((await managedClosure('Project',managed.project.id)).unregisteredServiceUnitCharges,null);
     assert.equal((await managedClosure('Engagement',managed.engagement.id)).unregisteredServiceUnitCharges,null);
     for (const permission of ['commercial.contracts.manage','commercial.purchase_orders.release']) {
       await pool.query('insert into user_permission_grants(user_id, permission_key) values($1,$2) on conflict do nothing',[identities.reader.id,permission]);
