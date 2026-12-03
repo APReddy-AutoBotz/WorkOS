@@ -557,7 +557,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
     const noFinanceReviews={pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null,
-      billingEligibilityReviews:{milestone:{pending:0,needsRevalidation:0},tm:null}};
+      billingEligibilityReviews:{milestone:{pending:0,needsRevalidation:0},tm:null},commercialSourceReviews:{}};
     const billingLedger={MILESTONE_ACCEPTANCE:null};
     const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:null},billingLedger:{...billingLedger,TM_SNAPSHOT:null},billingByContractVersion:{...billingLedger,TM_SNAPSHOT:null},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews};
     for(const key of ['timesheets.submit','approvals.view']) {

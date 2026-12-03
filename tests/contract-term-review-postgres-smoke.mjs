@@ -7,7 +7,7 @@ import {runMigrations} from '../server/migration-runner.mjs';
 import {processCommercialReviewStageNotices} from '../server/modules/commercial-drafting/review-stage-notices.mjs';
 import {assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
-import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {addUtcDays,amendmentWorkspace,seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
 import {termReviewPermissions,seedContractTermReview,grantContractTermReviewPermissions,setupTermReviewContract} from './support/contract-term-review-test.mjs';
 
@@ -36,6 +36,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const get=(path,identity=author)=>request(path,{identity});
     const post=(path,body,identity=author)=>request(path,{method:'POST',body,identity});
     const base=`/contracts/${contract.id}`, path=`${base}/term-reviews`;
+    const closure=closureReviewCounts(request,'Contract',contract.id,'ContractTerms');
     const at=async date=>check(await get(`/workspace?asOf=${date}`),200).contracts.find(row=>row.id===contract.id);
     const prior=contract.versions[0];
     assert.deepEqual((await withCommercialMigrationsThrough(153,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
@@ -63,6 +64,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const proposal={draftId:randomUUID(),expectedPolicyId:policyId,revision};
     check(await post(path,{...proposal,revision:{...revision,installments:[{dueOn:revision.effectiveFrom,amount:'21.0000'}]}}),422);
     const draft=check(await post(path,proposal),201);
+    assert.deepEqual(await closure(author),{pending:0,awaitingApplication:0},'unsubmitted proposals do not enter closure counts');
     assert.deepEqual(check(await post(path,proposal),201),draft);
     assert.equal(draft.terms.value,revision.value);
     assert.equal(draft.previousTerms.id,prior.id);
@@ -87,6 +89,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const decision=async(route,stage,outcome,who,status=201,requestId=randomUUID())=>
       check(await post(`${route}/decide`,{requestId,expectedStage:stage,outcome,reason:'Synthetic independent decision'},who),status);
     await submit(route);
+    for (const participant of [author,owner,first,delegate])
+      assert.deepEqual(await closure(participant),{pending:1,awaitingApplication:0});
+    assert.deepEqual(await closureReviewCounts(request,'Contract',legacy.contract.id,'ContractTerms')(author),
+      {pending:0,awaitingApplication:0},'a different contract cannot inherit the proposal');
     const overdueDraft=await seedElapsedCommercialReviewStage(pool,draft.id,author,31);
     await processCommercialReviewStageNotices(pool);
     const overdue=(await notices(first)).find(n=>n.draftId===overdueDraft&&n.eventKey==='approval.overdue_or_escalated');
@@ -139,11 +145,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await submit(approvedRoute);
     await decision(approvedRoute,0,'Approved',first);
     assert.equal((await decision(approvedRoute,1,'Approved',second)).status,'Approved');
+    assert.equal((await closure(author)).awaitingApplication,1);
     await assertApprovalCompletionProjection(pool,'ContractTerms');
     assert.equal(check(await get(base),200).latestVersion,1);
     assert.equal((await at(revision.effectiveFrom)).currentTerms.id,prior.id);
     check(await post(`${approvedRoute}/publish`,{},owner),403);
     const receipt=check(await post(`${approvedRoute}/publish`,{}),201);
+    assert.equal((await closure(author)).awaitingApplication,0);
     assert.deepEqual(check(await post(`${approvedRoute}/publish`,{}),201),receipt);
     const published=check(await get(base),200);
     assert.equal(published.latestVersion,2);

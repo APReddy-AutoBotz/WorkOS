@@ -14,7 +14,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const number='SYN-TERM-REVIEW-BROWSER';
     const {contract,revision}=await setupTermReviewContract(request,number,today);
     const base=`/contracts/${contract.id}`;
-    const fixture=await startFixtureServer({root,fixtures:['commercial-drafting','commercial-approval-inbox'],apiUrl});
+    const fixture=await startFixtureServer({root,fixtures:['commercial-drafting','commercial-approval-inbox','commercial-lifecycle'],apiUrl});
     let browser;
     try {
       browser=await chromium.launch({headless:true,...(process.env.WORKOS_CHROMIUM_PATH?{executablePath:process.env.WORKOS_CHROMIUM_PATH}:{})});
@@ -64,6 +64,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button(manager,'Submit contract term proposal').click();
       await manager.getByText('Pending · Stage 1',{exact:true}).waitFor();
       await manager.getByText(/^Stage 1 due /).waitFor();
+      const closure=await pageFor('manager','commercial-lifecycle');
+      const inspect=()=>button(closure,`Inspect closure dependencies for ${number}`).click();
+      const row=closure.getByRole('table',{name:'Visible commercial reviews'}).getByRole('row').filter({hasText:'Contract terms'});
+      await inspect();
+      await row.getByRole('cell',{name:'1',exact:true}).waitFor();
+      assert.deepEqual(await row.getByRole('cell').allTextContents(),['1','0']);
 
       const reviewer=await pageFor('denied');
       await reviewer.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);
@@ -73,6 +79,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await reviewer.getByLabel('Contract decision reason').fill('Synthetic independent terms approval');
       await button(reviewer,'Approve contract stage').click();
       await selected.getByText('Approved',{exact:true}).waitFor();
+      await inspect();
+      await row.getByRole('cell',{name:'1',exact:true}).waitFor();
+      assert.deepEqual(await row.getByRole('cell').allTextContents(),['0','1']);
       assert.equal(await button(reviewer,'Publish reviewed contract revision').count(),0);
       assert.equal((await request(base)).body.latestVersion,1);
       await button(manager,'Load contract term reviews').click();
@@ -83,6 +92,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(published.status(),201,await published.text());
       const {publishedVersionId}=await published.json();
       assert.ok(publishedVersionId);
+      await inspect();
+      await closure.getByText('No visible reviews are pending or awaiting application.',{exact:true}).waitFor();
       const contractRow=manager.getByRole('listitem').filter({has:manager.getByRole('heading',{name:new RegExp(`^${number} ·`)})});
       await contractRow.getByText(/^Latest saved version 2\./).waitFor();
       await button(contractRow,`Inspect ${number}`).click();
