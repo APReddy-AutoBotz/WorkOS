@@ -1333,6 +1333,10 @@ In closure inspection, the **Billing eligibility reviews** section distinguishes
 
 In closure inspection, compare **Committed**, **Consumed** and **Remaining** for the released contract orders. Consumption requires the commitment's exact retained invoice line, register version, current occupancy and matching artifact receipt. **Confirmation mismatch** shows how many affected commitments are still held and their amount in the order currency. Investigate the retained occupancy and receipt in the invoice workflow before relying on the consumption figure. Amounts stay held during reconciliation. The balanced view requires the existing contract management and purchase-order release permissions. Application rollback restores the prior closure view.
 
+### Billing by retained contract version
+
+Open **Billing by retained contract version** in closure inspection to trace visible amounts and their settlement state to the revision on the original charge. A later version leaves earlier billing and signed corrections on their retained revision. **Version unavailable** keeps the amount visible and calls for a review of the original billing event and contract history. Use the existing billing-source and worker scopes to inspect the underlying records. Application rollback restores the previous view.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

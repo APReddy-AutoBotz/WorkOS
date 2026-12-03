@@ -8,7 +8,7 @@ import {
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
   type MilestoneSettlement,
-  type BillingLedger, type BillingEligibilityReviews,
+  type BillingLedger, type BillingEligibilityReviews, type BillingByContractVersion,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -138,6 +138,25 @@ function BillingRegisterReconciliation({ledger}: {ledger: BillingLedger}) {
         <tbody>{details}</tbody>
       </table>}
   </section>;
+}
+function BillingContractVersions({ledger}: {ledger:BillingByContractVersion}) {
+  const heading = 'Billing by retained contract version';
+  const balances = Object.entries(ledger).flatMap(([source,rows])=>(rows ?? []).map(row=>({source,row})));
+  if (!balances.length) return null;
+  const status = {confirmed:'Confirmed',awaitingConfirmation:'Awaiting confirmation',missingRegistration:'Missing register item'};
+  return <details className="overflow-x-auto">
+    <summary className="cursor-pointer font-semibold">{heading}</summary>
+    <table className="mt-2 w-full text-left" aria-label={heading}>
+      <thead><tr>{['Billing source','Contract version','Currency','Evidence','Items','Charges','Credits','Net'].map(label=>
+        <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{balances.map(({source,row})=><tr key={`${source}:${row.currency}:${row.state}:${row.contractVersionId}`}>
+        <th scope="row">{closureBillingLabels[source as keyof typeof closureBillingLabels]}</th>
+        <td>{row.contractVersion===null ? 'Version unavailable' : `Version ${row.contractVersion}`}</td>
+        <td>{row.currency}</td><td>{status[row.state]}</td><td>{row.count}</td>
+        <td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td>
+      </tr>)}</tbody>
+    </table>
+  </details>;
 }
 function MilestoneBillingSettlement({settlement, scope}: {settlement: MilestoneSettlement; scope: LifecycleEntityType}) {
   const heading = 'Milestone billing settlement';
@@ -501,6 +520,7 @@ export const CommercialLifecycleWorkspace = () => {
           {inspection.readiness.evidence.milestoneSettlement &&
             <MilestoneBillingSettlement settlement={inspection.readiness.evidence.milestoneSettlement} scope={inspection.type} />}
           {inspection.readiness.evidence.billingLedger && <BillingRegisterReconciliation ledger={inspection.readiness.evidence.billingLedger} />}
+          {inspection.readiness.evidence.billingByContractVersion && <BillingContractVersions ledger={inspection.readiness.evidence.billingByContractVersion} />}
           {inspection.readiness.evidence.unconfirmedBillingBalances !== null
             ? <PendingBillingConfirmation balances={inspection.readiness.evidence.unconfirmedBillingBalances} project={inspection.type === 'Project'} />
             : inspection.readiness.evidence.unconfirmedContractItems == null

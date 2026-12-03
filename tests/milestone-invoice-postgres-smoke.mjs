@@ -133,6 +133,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       )).milestone;
       const readSettlement=(client=pool)=>readMilestoneSettlement(client,settlementActor,[roots.engagement.id]);
       const readLedger=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingLedger.MILESTONE_ACCEPTANCE;
+      const readTerms=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingByContractVersion.MILESTONE_ACCEPTANCE;
       const ledgerCharge=(state,confirmationExceptions=0)=>({currency:'USD',state,count:1,gross:'125.15',credits:'0',net:'125.15',confirmationExceptions});
       const confirmedCredit={currency:'USD',state:'confirmed',count:1,gross:'0',credits:'-125.15',net:'-125.15',confirmationExceptions:0};
       const expectedSettlement=(changes={},reconciled=false)=>({
@@ -326,11 +327,17 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           select * from public.approved_unbilled_items where id<>$1`,[final.itemId]);
         assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
         assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
+        assert.deepEqual(await readTerms(unchecked),[{...ledgerCharge('missingRegistration'),contractVersionId:roots.pin,contractVersion:1}]);
         await unchecked.query(`insert into approved_unbilled_items
           select * from public.approved_unbilled_items where id=$1`,[final.itemId]);
         await unchecked.query('update approved_unbilled_items set version=version+1 where id=$1',[final.itemId]);
         assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
         assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
+        await unchecked.query('drop table pg_temp.approved_unbilled_items');
+        await unchecked.query(`create temporary table billing_eligibility_events on commit drop as
+          select * from public.billing_eligibility_events where id=$1`,[final.eventId]);
+        await unchecked.query(`update billing_eligibility_events set billing_evidence=billing_evidence-'contractVersionId'`);
+        assert.deepEqual(await readTerms(unchecked),[{...ledgerCharge('awaitingConfirmation'),contractVersionId:null,contractVersion:null}]);
       } finally {
         try {await unchecked.query('rollback');} finally {unchecked.release();}
       }
@@ -1205,6 +1212,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(hidden.unconfirmedMilestoneItems,null,'losing invoice reconciliation access hides the count immediately');
         assert.equal(hidden.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,null);
         assert.equal(hidden.billingLedger.MILESTONE_ACCEPTANCE,null);
+        assert.equal(hidden.billingByContractVersion.MILESTONE_ACCEPTANCE,null);
         assert.equal(hidden.milestoneSettlement,null);
         await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_export.view'");
         assert.equal(creditSource.sourceType,'FULL_LINE_REVERSAL');
@@ -1242,6 +1250,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(confirmed.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,[]);
         assert.deepEqual(confirmed.billingLedger.MILESTONE_ACCEPTANCE,
           [{...ledgerCharge('confirmed'),count:2,credits:'-125.15',net:'0'}]);
+        assert.deepEqual(confirmed.billingByContractVersion.MILESTONE_ACCEPTANCE,
+          confirmed.billingLedger.MILESTONE_ACCEPTANCE.map(row=>({...row,contractVersionId:roots.pin,contractVersion:1})));
         assert.deepEqual(confirmed.milestoneSettlement,
           expectedSettlement({registeredCredits:'-125.15',confirmedNet:'0',pendingConfirmation:0},true));
         const mismatched=await pool.connect();
@@ -1270,6 +1280,10 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const ledgerRow=ledger.getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'Milestones',exact:true})});
         await ledgerRow.getByRole('cell',{name:'Confirmed',exact:true}).waitFor();
         assert.deepEqual(await ledgerRow.getByRole('cell').allTextContents(),['USD','Confirmed','2','125.15','-125.15','0']);
+        await settlementDesk.getByText('Billing by retained contract version',{exact:true}).click();
+        const termRow=settlementDesk.getByRole('table',{name:'Billing by retained contract version'})
+          .getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'Milestones',exact:true})});
+        assert.deepEqual(await termRow.getByRole('cell').allTextContents(),['Version 1','USD','Confirmed','2','125.15','-125.15','0']);
         await settlementDesk.close();
         assert.equal(ok(await request(csv+'/confirmation-sources/'+draft.batch.id)).confirmation.reference,confirm.reference);
         const reverse=ok(await request(linkPath)).lines;
