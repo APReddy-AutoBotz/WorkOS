@@ -1,4 +1,5 @@
 import { correctionApprovalBatch, correctionScopeAvailable } from './correction-batch.mjs';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { approvalBatchModel, loadMilestoneApprovalBatch } from './milestone-batch.mjs';
 import { Router } from 'express';
@@ -426,13 +427,14 @@ export const createInvoiceBatchApprovalRouter = (o) => {
     total: source.sum.total,
     lineCount: source.sum.n,
   });
-  const audit = async (c, r, action, entityId, i) =>
+  const audit = async (c, r, action, entityId, { oldValue, newValue }) =>
     o.audit(c, r, {
       module: 'Invoice Batch Approval',
       action,
       entityType: 'InvoiceBatchApproval',
       entityId,
-      newValue: { instanceId: i.id, batchId: i.batch_id },
+      oldValue,
+      newValue,
       reason: 'Scoped invoice batch review retained.',
       details: 'No financial amount in general audit.',
     });
@@ -666,7 +668,9 @@ export const createInvoiceBatchApprovalRouter = (o) => {
         ['invoice-batch-' + instanceId, instanceId],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Review', instanceId, i);
+      await audit(c, r, 'Request Review', instanceId, await commercialReviewStateAudit(c, {
+        instanceId, batchId: i.batch_id,
+      }));
       return { ...(await envelope(c, r)), approval: await approvalView(c, i), replayed: false };
     }),
   );
@@ -751,7 +755,9 @@ export const createInvoiceBatchApprovalRouter = (o) => {
         "update approval_records set status=$2,updated_at=now() where entity_type='InvoiceBatchApproval' and entity_id=$1",
         [i.id, status],
       );
-      await audit(c, r, 'Decide Review', transitionId, i);
+      await audit(c, r, 'Decide Review', transitionId, await commercialReviewStateAudit(c, {
+        instanceId: i.id, batchId: i.batch_id,
+      }, { before: state, decision: d.decision, status }));
       if (!final && d.decision === 'Approved')
         await emit(c, r, i, p, state.sequence + 1, state.currentStage + 1, 'approval.action_required');
       else if (d.decision === 'Rejected')

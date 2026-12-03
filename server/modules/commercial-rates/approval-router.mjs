@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -210,14 +211,14 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         reviewAuditVersion,
       }),
     ]);
-  const audit = async (c, r, action, id, instanceId, timing) =>
+  const audit = async (c, r, action, id, { oldValue, newValue }) =>
     o.audit(c, r, {
       module: 'Commercial Approval',
       action,
       entityType: 'CommercialCandidateApproval',
       entityId: id,
-      ...(timing ? { oldValue: timing.before } : {}),
-      newValue: { approvalEventId: id, instanceId, ...(timing ? { stageDueMinutes: timing.after } : {}) },
+      oldValue,
+      newValue,
       reason: 'Protected commercial approval evidence retained.',
       details: 'No rate or cost details are included in general audit.',
     });
@@ -372,7 +373,10 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         before: prior ? { approvalEventId: prior.id, stageDueMinutes: previousDuration ?? null } : null,
         after: duration ?? null,
       };
-      await audit(c, r, 'Configure Candidate Approval', id, id, timing);
+      await audit(c, r, 'Configure Candidate Approval', id, {
+        oldValue: timing?.before,
+        newValue: { approvalEventId: id, instanceId: id, ...(timing ? { stageDueMinutes: timing.after } : {}) },
+      });
       if (commercialStageNoticeFields.some(key => Object.hasOwn(row.definition,key) || (prior && Object.hasOwn(prior.definition,key)))) {
         const settings = (definition) => ({
           reminderLeadMinutes:definition.reminderLeadMinutes ?? null,
@@ -456,7 +460,9 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         ['commercial-candidate-' + id, id, source.kind === 'cost' ? source.binding_id : null],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Candidate Approval', id, id);
+      await audit(c, r, 'Request Candidate Approval', id, await commercialReviewStateAudit(c, {
+        approvalEventId: id, instanceId: id,
+      }));
       return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, i), replayed: false };
     }),
   );
@@ -567,6 +573,9 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         "update approval_records set status=$2,updated_at=now() where entity_type='CommercialCandidateApproval' and entity_id=$1",
         [id, status],
       );
+      await audit(c, r, 'Decide Candidate Approval', transitionId, await commercialReviewStateAudit(c, {
+        approvalEventId: transitionId, instanceId: id,
+      }, { before: state, decision: d.decision, status }));
       if (!final) await emit(c, r, x, p, seq, seq, 'approval.action_required');
       else if (d.decision === 'Rejected')
         await emit(c, r, x, p, seq, state.currentStage, 'approval.rejected_or_correction_required');
@@ -586,7 +595,6 @@ export const createCommercialCandidateApprovalRouter = (o) => {
           await c.query('release savepoint optional_commercial_notice');
         }
       }
-      await audit(c, r, 'Decide Candidate Approval', transitionId, id);
       return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, x), replayed: false };
     }),
   );

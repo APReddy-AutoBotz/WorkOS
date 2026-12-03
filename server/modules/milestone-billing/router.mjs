@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -577,7 +578,9 @@ export const createMilestoneBillingRouter = (o) => {
         ['milestone-billing-' + instanceId, instanceId],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Review', instanceId, { newValue: { instanceId, milestoneId: i.milestone_id } });
+      await audit(c, r, 'Request Review', instanceId, await commercialReviewStateAudit(c, {
+        instanceId, milestoneId: i.milestone_id,
+      }));
       return {
         ...(await envelope(c, r)),
         approval: await view(c, i),
@@ -679,7 +682,9 @@ export const createMilestoneBillingRouter = (o) => {
           [itemId, eventId, ...scope(r)],
         );
       }
-      await audit(c, r, 'Decide Review', transitionId, { newValue: { instanceId: i.id, milestoneId: i.milestone_id } });
+      await audit(c, r, 'Decide Review', transitionId, await commercialReviewStateAudit(c, {
+        instanceId: i.id, milestoneId: i.milestone_id,
+      }, { before: state, decision: d.decision, status }));
       if (!final && d.decision === 'Approved')
         await emit(c, r, i, p, state.sequence + 1, state.currentStage + 1, 'approval.action_required');
       else if (d.decision === 'Rejected')

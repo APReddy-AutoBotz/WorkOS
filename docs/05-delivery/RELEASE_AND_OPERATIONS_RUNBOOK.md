@@ -1245,6 +1245,12 @@ Apply migration 175 before activating status capture for milestone billing eligi
 
 The cancellation, the compatibility approval and the audit commit together. After an uncertain response, read the original scoped receipt before retrying. A cancelled review leaves the milestone awaiting acceptance. Application rollback can use the previous writer with migration 175 installed. Preserve the migration and existing audit rows in either format.
 
+### Commercial review opening and decision audits
+
+Apply migration 176 before activating state capture for rate and cost candidate review, T&M or milestone eligibility review, and invoice batch review. In the authorized legal entity's audit history, follow the review identifier from its request through its decisions. The request records Pending at the opening stage. A decision records the prior and resulting status and stage, including a Pending-to-Pending move to the next stage. Invoice records also capture the underlying batch moving among Draft, Under Review and Approved.
+
+The audit retains the acting account, active role and request identifiers. Financial values and the reason entered by the reviewer remain in the protected records. An incomplete current audit rolls back the review or decision and its effects. After an uncertain response, read the original scoped receipt before retrying. Roll back the application with migration 176 installed and retain the existing audit rows. Earlier writers continue to use their original receipt format.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

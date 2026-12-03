@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -230,13 +231,14 @@ export const createTmBillingRouter = (o) => {
       cancellation: cancel,
     };
   };
-  const audit = async (c, r, action, entityId, instanceId, snapshotId) =>
+  const audit = async (c, r, action, entityId, { oldValue, newValue }) =>
     o.audit(c, r, {
       module: 'T&M Billing Eligibility',
       action,
       entityType: 'TmBillingEligibilityApproval',
       entityId,
-      newValue: { instanceId, snapshotId },
+      oldValue,
+      newValue,
       reason: 'Scoped billing review retained.',
       details: 'Billing review evidence; no cost or margin values in general audit.',
     });
@@ -551,7 +553,9 @@ export const createTmBillingRouter = (o) => {
         ['tm-billing-' + instanceId, instanceId, source.row.workerId],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Review', instanceId, instanceId, i.snapshot_id);
+      await audit(c, r, 'Request Review', instanceId, await commercialReviewStateAudit(c, {
+        instanceId, snapshotId: i.snapshot_id,
+      }));
       return { ...(await envelope(c, r)), approval: await view(c, i), replayed: false };
     }),
   );
@@ -673,7 +677,9 @@ export const createTmBillingRouter = (o) => {
           [itemId, eventId, ...scope(r)],
         );
       }
-      await audit(c, r, 'Decide Review', transitionId, i.id, i.snapshot_id);
+      await audit(c, r, 'Decide Review', transitionId, await commercialReviewStateAudit(c, {
+        instanceId: i.id, snapshotId: i.snapshot_id,
+      }, { before: state, decision: d.decision, status }));
       if (!final && d.decision === 'Approved')
         await emit(c, r, i, p, state.sequence + 1, state.currentStage + 1, 'approval.action_required');
       else if (d.decision === 'Rejected')

@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
 import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
@@ -964,8 +965,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).rows[0].n,
           1,
         );
+        const incompleteDecision = await withIncompleteCommercialReviewAudit(pool, () => decision(ids.second, 1));
+        assert.equal(incompleteDecision.status, 409);
+        assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
+        const reviewRefs = { instanceId: submitted.id, batchId: draft.batch.id };
+        await assertCommercialReviewStates(pool, 'InvoiceBatchApproval', reviewRefs,
+          [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved']], { legacyRequest: true });
         const final = ok(await decision(ids.second, 1), 201);
         assert.equal(final.approval.state.status, 'Approved');
+        await assertCommercialReviewStates(pool, 'InvoiceBatchApproval', reviewRefs,
+          [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved'], [ids.second, 'Approved', 'Approved']],
+          { legacyRequest: true });
         assert.equal((await staleCancellation(lastStageToken)).status, 409);
         assert.equal((await staleCancellation(undefined)).status, 409);
         assert.equal(
@@ -1189,6 +1199,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         const rejected = ok(await rejectAsDelegate(),201);
         assert.equal(rejected.approval.state.status, 'Rejected');
+        await assertCommercialReviewStates(pool, 'InvoiceBatchApproval', { instanceId: review2.id, batchId: draft2.batch.id },
+          [[ids.requester, 'Pending'], [delegate, 'Rejected', 'Rejected']]);
         const [correctionDecision] = rejected.approval.transitions;
         assert.equal(correctionDecision.actorId,delegate.id);
         assert.equal(correctionDecision.delegationBindingId,binding.id);

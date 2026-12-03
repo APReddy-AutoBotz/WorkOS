@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migration-runner.mjs';
@@ -243,6 +244,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval;
       assert.equal(result.state.status, 'Rejected');
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req.id },
+        [[admin, 'Pending'], [reviewer, 'Rejected', 'Rejected']], { legacyRequest: true });
       assert.equal(
         ok(
           await request(root + '/instances/' + req.id + '/decisions', {
@@ -375,16 +378,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).approval;
       assert.deepEqual(mid.state, { status: 'Pending', sequence: 1, currentStage: 1 });
       const actor2 = ok(await request(root + '/instances/' + req2.id, { identity: fx.identities.reader })),
-        dec2 = { ...dec1, expectedOwnerKey: actor2.ownerKey, requestId: randomUUID(), expectedSequence: 1 },
-        final = ok(
-          await request(root + '/instances/' + req2.id + '/decisions', {
+        dec2 = { ...dec1, expectedOwnerKey: actor2.ownerKey, requestId: randomUUID(), expectedSequence: 1 };
+      const finishRateReview = () => request(root + '/instances/' + req2.id + '/decisions', {
             method: 'POST',
             body: dec2,
             identity: fx.identities.reader,
-          }),
-          201,
-        ).approval;
+      });
+      assert.equal((await withIncompleteCommercialReviewAudit(pool, finishRateReview)).status, 409);
+      const stillPending = ok(await request(root + '/instances/' + req2.id, { identity: fx.identities.reader }));
+      assert.deepEqual(stillPending.approval.state, mid.state);
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req2.id },
+        [[admin, 'Pending'], [reviewer, 'Pending', 'Approved']]);
+      const final = ok(await finishRateReview(), 201).approval;
       assert.equal(final.state.status, 'Approved');
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req2.id },
+        [[admin, 'Pending'], [reviewer, 'Pending', 'Approved'], [fx.identities.reader, 'Approved', 'Approved']]);
       await assertApprovalCompletionProjection(pool,'CommercialCandidate',req2.id);
       assert.equal(
         (await pool.query('select status from approval_records where entity_id=$1', [req2.id])).rows[0]
@@ -573,6 +581,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).approval.state.status,
         'Rejected',
       );
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: costReq.id },
+        [[admin, 'Pending'], [costApprover, 'Rejected', 'Rejected']]);
       const workerInbox = ok(
           await request('/api/v1/work-approvals/inbox', { identity: fx.identities.reader }),
         ),
