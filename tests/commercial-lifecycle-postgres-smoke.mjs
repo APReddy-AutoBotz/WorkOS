@@ -557,7 +557,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
     const noFinanceReviews={pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null};
-    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews};
+    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:null},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews};
     for(const key of ['timesheets.submit','approvals.view']) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,false) on conflict(role_name,permission_key) do update set enabled=false',[identities.reader.role,key]);
     }
@@ -589,7 +589,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(visible.body.evidence.pendingAssignmentApprovals,expected);
     }
     const zeroReadiness=await request(`/lifecycle/Engagement/${draftOnly.id}/readiness`,{identity:identities.reader});assert.equal(zeroReadiness.status,200);
-    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:null,draftPurchaseOrders:0,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews});
+    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:null},tmBilling:null,draftPurchaseOrders:0,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews});
     assert.equal(zeroReadiness.body.available,false,'zero existing dependencies cannot manufacture unavailable closure authority');
     const managed=models.find(row=>row.model==='managed_service');
     const managedClosure=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence;
@@ -600,10 +600,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const [type,id] of [['Project',managed.project.id],['Engagement',managed.engagement.id],['Contract',managed.contract.id]]) {
       const evidence=await managedClosure(type,id);
       assert.deepEqual(evidence.unconfirmedContractItems,{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
+      assert.deepEqual(evidence.unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:[],MANAGED_SERVICE_UNIT:[],MANAGED_SERVICE_PERIOD:null});
       assert.deepEqual(evidence.unregisteredServiceUnitCharges,type==='Project'?undefined:[]);
     }
     await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[identities.reader.id,reportGrants]);
     assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedContractItems,noManagedAccess);
+    assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:null,...noManagedAccess});
     assert.equal((await managedClosure('Engagement',managed.engagement.id)).unregisteredServiceUnitCharges,null);
     for (const permission of ['commercial.contracts.manage','commercial.purchase_orders.release']) {
       await pool.query('insert into user_permission_grants(user_id, permission_key) values($1,$2) on conflict do nothing',[identities.reader.id,permission]);

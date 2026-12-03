@@ -55,6 +55,8 @@ export type LifecycleWorkspace = {
 };
 export type LifecycleHistory = {entityType: LifecycleEntityType; entityId: string; events: LifecycleEvent[]; limit: 200};
 export type RegistrationTotals = {currency:string; count:number; amount:string}[];
+type BillingBalance = {currency:string; count:number; gross:string; credits:string; net:string};
+export type UnconfirmedBillingBalances = Partial<Record<keyof typeof closureBillingLabels, BillingBalance[] | null>>;
 export type LifecycleReadiness = {
   entityType: LifecycleEntityType; entityId: string; available: false; checkedOn: string;
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
@@ -66,6 +68,7 @@ export type LifecycleReadiness = {
     overlappingApprovedRetainerPeriods: boolean;
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
+    unconfirmedBillingBalances: UnconfirmedBillingBalances | null;
     tmBilling: {visibleUnconfirmedItems:number|null; beforeRegistration:{withoutValuation:number; valuedWithoutRegistration:number}|null} | null;
     draftPurchaseOrders: number; ordersWithCommittedBalance: number | null; purchaseOrderBalances: {currency:string; committed:string; consumed:string; remaining:string}[] | null; ownerActive: boolean | null};
   unavailableEvidence: string[]; message: string;
@@ -102,20 +105,39 @@ const dates = (item: Record<string, unknown>) => {
   return {startsOn, endsOn};
 };
 const currency = (value: unknown) => { const result = text(value); if (!/^[A-Z]{3}$/.test(result)) throw invalid(); return result; };
+const exactAmount = (value: unknown) => {
+  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(value)) throw invalid();
+  return value;
+};
 function purchaseOrderBalances(value: unknown) {
   if (value == null) return null;
   if (!Array.isArray(value)) throw invalid();
   const currencies = new Set<string>();
-  const amount = (v: unknown) => {
-    if (typeof v !== 'string' || !/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(v)) throw invalid();
-    return v;
-  };
   return value.map(entry => {
     const row = object(entry), code = currency(row.currency);
     if (currencies.has(code)) throw invalid();
     currencies.add(code);
-    return {currency:code, committed:amount(row.committed), consumed:amount(row.consumed), remaining:amount(row.remaining)};
+    return {currency:code, committed:exactAmount(row.committed), consumed:exactAmount(row.consumed), remaining:exactAmount(row.remaining)};
   });
+}
+function unconfirmedBillingBalances(value: unknown): UnconfirmedBillingBalances | null {
+  if (value == null) return null;
+  const sourceBalances = object(value);
+  return Object.fromEntries(Object.keys(closureBillingLabels)
+    .filter(source => Object.hasOwn(sourceBalances, source))
+    .map(source => {
+      const balances = sourceBalances[source];
+      if (balances === null) return [source,null];
+      if (!Array.isArray(balances)) throw invalid();
+      const currencies = new Set<string>();
+      return [source,balances.map(entry => {
+        const row = object(entry);
+        const code = currency(row.currency), gross = exactAmount(row.gross), credits = exactAmount(row.credits);
+        if (currencies.has(code) || gross.startsWith('-') || (!credits.startsWith('-') && /[1-9]/.test(credits))) throw invalid();
+        currencies.add(code);
+        return {currency:code,count:integer(row.count,1,Number.MAX_SAFE_INTEGER),gross,credits,net:exactAmount(row.net)};
+      })];
+    }));
 }
 const decimal = (value: unknown) => { const result = text(value); if (!/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/.test(result)) throw invalid(); return result; };
 const member = <T extends string>(value: unknown, choices: readonly T[]): T => {
@@ -232,6 +254,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
       draftPurchaseOrders: count(evidence.draftPurchaseOrders),
       unconfirmedMilestoneItems: evidence.unconfirmedMilestoneItems == null ? null : count(evidence.unconfirmedMilestoneItems),
       unconfirmedContractItems,
+      unconfirmedBillingBalances:unconfirmedBillingBalances(evidence.unconfirmedBillingBalances),
       tmBilling:tmBilling && {
         visibleUnconfirmedItems:tmBilling.visibleUnconfirmedItems===null ? null : count(tmBilling.visibleUnconfirmedItems),
         beforeRegistration:beforeRegistration && {withoutValuation:count(beforeRegistration.withoutValuation),
@@ -248,6 +271,11 @@ export const closureChargeLabels = {
   RETAINER_PERIOD: 'Retainer periods',
   MANAGED_SERVICE_UNIT: 'Managed service units',
   MANAGED_SERVICE_PERIOD: 'Managed service periods',
+} as const;
+export const closureBillingLabels = {
+  TM_SNAPSHOT: 'Time and materials',
+  MILESTONE_ACCEPTANCE: 'Milestones',
+  ...closureChargeLabels,
 } as const;
 const request = async <T>(context: CommercialDraftingContext | null, method: 'GET' | 'POST', path: string, body: unknown, normalize: (value: unknown) => T) => {
   const owner = assertCommercialLifecycleContext(context, method === 'POST');

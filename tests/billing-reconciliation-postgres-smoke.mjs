@@ -782,19 +782,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         };
       const reportPath = route + '/reconciliation?engagementId=' + encodeURIComponent(roots.engagement.id);
       const availableReport = ok(await request(reportPath));
-      const closureCount=async(type,id,identity=ids.manager)=>{
+      const tmClosure=async(type,id,identity=ids.manager)=>{
         const readiness=ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity}));
         assert.equal(readiness.available,false);
-        return readiness.evidence.tmBilling.visibleUnconfirmedItems;
+        return readiness.evidence;
       };
+      const closureCount=async(...args)=>(await tmClosure(...args)).tmBilling.visibleUnconfirmedItems;
+      const closureBalances=async(...args)=>(await tmClosure(...args)).unconfirmedBillingBalances.TM_SNAPSHOT;
       const sibling=ok(await request('/lifecycle/projects',{method:'POST',body:{
         engagementId:roots.engagement.id,projectId:null,code:'SYN-TM-CLOSURE',name:'Synthetic sibling project',
         managerId:f.ownerId,startsOn:fx.today,endsOn:end,billable:true,budgetAllocation:'0.0000',reason:'Verify project attribution',
       }}),201);
-      assert.equal(await closureCount('Contract',roots.contract.id),1);
-      assert.equal(await closureCount('Engagement',roots.engagement.id),1);
-      assert.equal(await closureCount('Project',roots.project.id),1);
+      const availableBalance=[{currency:'USD',count:1,gross:availableReport.totals[0].amount,credits:'0',net:availableReport.totals[0].amount}];
+      for(const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
+        const evidence=await tmClosure(type,id);
+        assert.equal(evidence.tmBilling.visibleUnconfirmedItems,1);
+        assert.deepEqual(evidence.unconfirmedBillingBalances.TM_SNAPSHOT,availableBalance);
+      }
       assert.equal(await closureCount('Project',sibling.id),0);
+      assert.deepEqual(await closureBalances('Project',sibling.id),[]);
       assert.deepEqual(await beforeRegistration('Project',sibling.id),{withoutValuation:0,valuedWithoutRegistration:0});
       assert.equal(availableReport.items.length, 1);
       assert.equal(availableReport.items[0].status, 'AVAILABLE');
@@ -1363,6 +1369,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(mixedLimited.items.length, 0);
       assert.equal(await closureCount('Engagement',roots.engagement.id),2);
       assert.equal(await closureCount('Engagement',roots.engagement.id,ids.denied),0,'mixed-worker batches suppress indirect counts');
+      assert.deepEqual(await closureBalances('Engagement',roots.engagement.id,ids.denied),[],'mixed-worker batches also suppress monetary amounts');
       assert.equal(await closureCount('Project',sibling.id),0);
       assert.equal(mixedLimited.controls.length, 0);
       assert(!JSON.stringify(mixedLimited).includes(second.batch.id));

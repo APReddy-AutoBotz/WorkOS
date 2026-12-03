@@ -3,10 +3,10 @@ import {termPluralTitle, termTitle} from '../config/terminology';
 import {ApiClientError} from '../services/apiClient';
 import {CommercialAmendmentWorkspace} from './CommercialAmendmentWorkspace';
 import {
-  captureCommercialLifecycleContext, closureChargeLabels, commercialLifecycleService, isCommercialLifecycleContextCurrent,
+  captureCommercialLifecycleContext, closureBillingLabels, closureChargeLabels, commercialLifecycleService, isCommercialLifecycleContextCurrent,
   type CommercialLifecycleContext, type LifecycleWorkspace, type LifecycleEntityType, type LifecycleState,
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
-  type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals,
+  type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -40,6 +40,25 @@ function PendingRegistration({heading, noun, empty, totals}: {
     {totals.length === 0 ? <p>{empty}</p> : <dl>{totals.map(row => <div key={row.currency}>
       <dt>{row.currency}</dt><dd>{row.count} {row.count === 1 ? noun : `${noun}s`} · {row.currency} {row.amount}</dd>
     </div>)}</dl>}
+  </section>;
+}
+function PendingBillingConfirmation({balances, project}: {balances: UnconfirmedBillingBalances; project: boolean}) {
+  const heading = 'Registered charges and credits awaiting billing confirmation';
+  const entries = Object.entries(balances);
+  return <section className="overflow-x-auto" aria-label={heading}>
+    <h4 className="font-semibold">{heading}</h4>
+    {project && <p>Time and materials follows this project. Other sources cover its engagement.</p>}
+    {entries.length === 0 ? <p>No billing sources apply.</p> : <table className="w-full text-left" aria-label={heading}>
+      <thead><tr>{['Billing source','Currency','Items','Charges','Credits','Net'].map(label =>
+        <th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{entries.flatMap(([source, rows]) => {
+        const label = closureBillingLabels[source as keyof typeof closureBillingLabels];
+        if (!rows?.length) return <tr key={source}><th scope="row">{label}</th>
+          <td colSpan={5}>{rows === null ? 'Billing review access required' : 'No visible items awaiting confirmation'}</td></tr>;
+        return rows.map(row => <tr key={`${source}:${row.currency}`}><th scope="row">{label}</th>
+          <td>{row.currency}</td><td>{row.count}</td><td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td></tr>);
+      })}</tbody>
+    </table>}
   </section>;
 }
 const nextState = (event: LifecycleEvent | null): LifecycleState => event?.state === 'Active' ? 'On Hold' : 'Active';
@@ -328,7 +347,10 @@ export const CommercialLifecycleWorkspace = () => {
             [inspection.type === 'Project' ? 'Visible invoice batches under review for the project or engagement' : 'Visible invoice batches under review', inspection.readiness.evidence.pendingInvoiceBatchApprovals ?? 'Invoice review access required'],
             [inspection.type === 'Project' ? 'Visible credit requests under review for the project or engagement' : 'Visible credit requests under review', inspection.readiness.evidence.pendingInvoiceCreditReviews ?? 'Credit review access required'],
             [inspection.type === 'Project' ? 'Unaccepted milestones in the engagement' : 'Unaccepted milestones', inspection.readiness.evidence.unacceptedMilestones ?? 'Milestone review access required'],
-            [inspection.type === 'Project' ? 'Milestone charges and credits awaiting billing confirmation in the engagement' : 'Milestone charges and credits awaiting billing confirmation', inspection.readiness.evidence.unconfirmedMilestoneItems ?? 'Billing confirmation count unavailable'],
+            ...(inspection.readiness.evidence.unconfirmedBillingBalances === null ? [[
+              inspection.type === 'Project' ? 'Milestone charges and credits awaiting billing confirmation in the engagement' : 'Milestone charges and credits awaiting billing confirmation',
+              inspection.readiness.evidence.unconfirmedMilestoneItems ?? 'Billing confirmation count unavailable',
+            ] as const] : []),
             ['Draft purchase orders on the contract', inspection.readiness.evidence.draftPurchaseOrders],
             ['Contract purchase orders with a nonzero committed balance', inspection.readiness.evidence.ordersWithCommittedBalance ?? 'Balance unavailable'],
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
@@ -370,10 +392,14 @@ export const CommercialLifecycleWorkspace = () => {
             <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 'Valuation and billing review access required'}</dd>
             <dt className="mt-2 font-semibold">Visible valued T&amp;M work entries without billing registration</dt>
             <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 'Valuation and billing review access required'}</dd>
-            <dt className="font-semibold">Visible time-and-materials charges and credits awaiting billing confirmation</dt>
-            <dd>{inspection.readiness.evidence.tmBilling.visibleUnconfirmedItems ?? 'Billing review access required'}</dd>
+            {inspection.readiness.evidence.unconfirmedBillingBalances === null && <>
+              <dt className="font-semibold">Visible time-and-materials charges and credits awaiting billing confirmation</dt>
+              <dd>{inspection.readiness.evidence.tmBilling.visibleUnconfirmedItems ?? 'Billing review access required'}</dd>
+            </>}
           </dl>}
-          {inspection.readiness.evidence.unconfirmedContractItems == null
+          {inspection.readiness.evidence.unconfirmedBillingBalances !== null
+            ? <PendingBillingConfirmation balances={inspection.readiness.evidence.unconfirmedBillingBalances} project={inspection.type === 'Project'} />
+            : inspection.readiness.evidence.unconfirmedContractItems == null
             ? <p>Contract charge confirmation counts unavailable.</p>
             : Object.keys(inspection.readiness.evidence.unconfirmedContractItems).length > 0 &&
               <div><h4 className="font-semibold">Charges and credits awaiting billing confirmation{inspection.type === 'Project' ? ' in the parent engagement' : ''}</h4>

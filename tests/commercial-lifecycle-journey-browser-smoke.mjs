@@ -204,9 +204,11 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal(readiness.evidence.unacceptedMilestones,null);
       assert.equal(readiness.evidence.unconfirmedMilestoneItems,null);
       assert.deepEqual(readiness.evidence.unconfirmedContractItems,{FIXED_FEE_INSTALLMENT:null});
-      await page.getByRole('heading',{name:'Charges and credits awaiting billing confirmation in the parent engagement'}).waitFor();
-      await page.getByText('Billing review access required',{exact:true}).waitFor();
-      await page.getByText('Billing confirmation count unavailable',{exact:true}).waitFor();
+      assert.deepEqual(readiness.evidence.unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:null,FIXED_FEE_INSTALLMENT:null});
+      const billingTable=page.getByRole('table',{name:'Registered charges and credits awaiting billing confirmation'});
+      await billingTable.getByRole('row',{name:'Fixed-fee installments Billing review access required'}).waitFor();
+      await billingTable.getByRole('row',{name:'Milestones Billing review access required'}).waitFor();
+      await page.getByText('Time and materials follows this project. Other sources cover its engagement.',{exact:true}).waitFor();
       await page.getByText('Milestone review access required',{exact:true}).waitFor();
       await page.getByText('Contract purchase orders with a nonzero committed balance',{exact:true}).waitFor();
       await page.getByRole('region',{name:'Released purchase order balances for the contract'})
@@ -214,12 +216,11 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert(readiness.unavailableEvidence.length > 0);assert.equal(await page.getByRole('button', {name: /^(Close|Delete|Complete) /}).count(), 0);
       assert.equal(writes.length, beforeInspectionWrites, 'history and closure dependency inspection never mutate');
       await button(`Inspect closure dependencies for ${tmEngagement.code}`).click();
-      const tmCount=page.getByText('Visible time-and-materials charges and credits awaiting billing confirmation',{exact:true});
-      await tmCount.waitFor();
-      await page.getByText('Visible approved T&M work entries without a valuation',{exact:true}).waitFor();
+      await billingTable.getByRole('row',{name:'Time and materials Billing review access required'}).waitFor();
+      const tmBeforeRegistration=page.getByText('Visible approved T&M work entries without a valuation',{exact:true});
+      await tmBeforeRegistration.waitFor();
       await page.getByText('Visible valued T&M work entries without billing registration',{exact:true}).waitFor();
-      assert.equal(await tmCount.locator('..').getByText('Valuation and billing review access required',{exact:true}).count(),2);
-      await tmCount.locator('..').getByText('Billing review access required',{exact:true}).waitFor();
+      assert.equal(await tmBeforeRegistration.locator('..').getByText('Valuation and billing review access required',{exact:true}).count(),2);
       assert.equal(writes.length,beforeInspectionWrites);
       await reload();await button(`Put ${created.code} on hold`).waitFor();await button(`Put ${promoted.code} on hold`).waitFor();assert.equal(await page.evaluate(() => window.syntheticLifecycleExecuted), undefined);
 

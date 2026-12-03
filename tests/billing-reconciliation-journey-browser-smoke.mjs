@@ -1064,9 +1064,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             name:'Inspect closure dependencies for '+roots.engagement.code,exact:true,
           }).click();
           const financeReviewCount=(label,count)=>closureDesk.p.getByText(label,{exact:true}).locator('..').getByText(String(count),{exact:true});
+          const tmBalanceRow=closureDesk.p.getByRole('table',{name:'Registered charges and credits awaiting billing confirmation'})
+            .getByRole('row').filter({has:closureDesk.p.getByRole('rowheader',{name:'Time and materials',exact:true})});
           if (lifecycleSchemaCurrent) {
             await inspectFinanceClosure();
             await financeReviewCount('Visible invoice batches under review',1).waitFor();
+            await tmBalanceRow.getByRole('cell',{name:'USD',exact:true}).waitFor();
+            assert.deepEqual(await tmBalanceRow.getByRole('cell').allTextContents(),['USD','1',source.batch.total,'0',source.batch.total]);
           }
           for (const [identity, sequence] of [
             [ids.manager, 0],
@@ -1655,6 +1659,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(await financeReviews(),[0,0]);
           await inspectFinanceClosure();
           await financeReviewCount('Visible credit requests under review',0).waitFor();
+          await tmBalanceRow.getByRole('cell',{name:'No visible items awaiting confirmation',exact:true}).waitFor();
           assert.deepEqual(closureDesk.errors,[]);
           assert.deepEqual(closureDesk.external,[]);
           const eventKey = lastDecision === 'Approved' ? 'approval.completed' : 'approval.rejected_or_correction_required';
