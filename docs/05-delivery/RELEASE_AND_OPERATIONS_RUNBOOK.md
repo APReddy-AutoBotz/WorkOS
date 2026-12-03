@@ -705,6 +705,12 @@ See [protected identity administration](../tasks/WOS-04-PROTECTED-IDENTITY-ADMIN
 
 Legacy identity unlink correction: clearing an explicitly supplied binding revokes employee/user fallback subjects and persists a Disabled link, with safe audit state. Omitting the field preserves identity. A callback revalidates current legacy state after its worker lock. Preserve Disabled records on rollback/recovery; do not delete them as cleanup, because their absence can restore legacy bootstrap semantics. The initial protected-identity candidate was blocked by review despite passing CI; require the separately corrected exact head.
 
+### Entra sign-in binding audit
+
+Match `Synchronize Entra Login Binding` to the `Entra Login` audit using the operation ID. The binding record shows the authenticated actor, active role and legal-entity scope, along with the opaque link reference, status and account or identifier change indicators. Repeated sign-in with the same binding still records its sign-in outcome. When the binding audit fails, PostgreSQL rolls back the binding change and integration outcome, and the callback returns without a session cookie. Start a fresh sign-in after restoring database writes because the original OAuth state was already consumed.
+
+The change requires no migration. Application rollback keeps the stored binding and audit history and stops recording the dedicated binding event for new sign-ins. Rehearse the callback with `npm run test:production-identity` and a disposable PostgreSQL database. The fixture uses a signed synthetic OIDC provider.
+
 
 ## Verified PostgreSQL transport
 
