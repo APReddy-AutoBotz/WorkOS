@@ -1,6 +1,12 @@
 import {billingRegisterSources, currentBillingConfirmationExists, retainedBillingConfirmationExists,
   retainedBillingItemMatches, retainedContractVersion} from './closure-billing.mjs';
 
+// The correction writer stores partial adjustments in the same line and batch
+// family as full reversals. The event and register still retain the exact kind.
+const confirmedRegisterItem = retainedBillingConfirmationExists(`
+  and line.source_type=case when ev.source_type='CHARGE_ADJUSTMENT' then 'FULL_LINE_REVERSAL' else ev.source_type end
+  and conf.source_type=line.source_type`);
+
 // The caller has already verified entity-wide project and worker access and
 // taken the lifecycle lock. Finance authority is checked separately here.
 export async function readClosureBillingRegisterDependencies(client, req, engagementIds, projectId) {
@@ -20,7 +26,7 @@ export async function readClosureBillingRegisterDependencies(client, req, engage
       ) then (
       with evidence as (
         select item.id is null as missing_item,
-          ${retainedBillingConfirmationExists('and line.source_type=ev.source_type')} as confirmed,
+          ${confirmedRegisterItem} as confirmed,
           ${currentBillingConfirmationExists} as has_confirmation,
           (kind.source is null or term.id is null or ev.contract_id is distinct from e.contract_id
             or ev.client_id is distinct from e.client_id or ev.client_id is distinct from original.client_id
