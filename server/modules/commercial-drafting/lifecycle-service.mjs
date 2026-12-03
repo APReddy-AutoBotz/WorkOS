@@ -8,6 +8,7 @@ import {readClosureBillingCounts} from './closure-billing.mjs';
 import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credits.mjs';
 import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {readMilestoneSettlement} from './closure-milestone-settlement.mjs';
+import {readBillingEligibilityReviews} from './closure-eligibility-reviews.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {getContract,validateEngagementReferences} from './service.mjs';
@@ -245,6 +246,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     ? null : await readMilestoneSettlement(client,req,engagementIds);
   const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
   const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
+  const billingEligibilityReviews=await readBillingEligibilityReviews(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
   const contractId=type==='Contract'?id:root.contract_id;
   const parentRegistrationModel=type!=='Contract' && contractId &&
     ['fixed_fee','retainer','managed_service'].includes(root.model) ? root.model : null;
@@ -269,7 +271,7 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   if (result.unacceptedMilestones===null) unavailableEvidence.push('milestone acceptance and settlement');
   else if (!milestoneSettlement||milestoneSettlement.unverifiedCount>0) unavailableEvidence.push('complete milestone settlement');
   return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedules,...serviceUnits,ownerActive,
-    unregisteredApprovedCredits,...financeReviews,milestoneSettlement,
+    unregisteredApprovedCredits,...financeReviews,milestoneSettlement,billingEligibilityReviews,
     ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
     unavailableEvidence,
     message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};

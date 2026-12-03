@@ -85,6 +85,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           engagement: { startsOn: fx.today, endsOn: end, currency: 'USD' },
           project: { startsOn: fx.today, endsOn: end },
         });
+      const tmReviews = async (type='Engagement',id=roots.engagement.id,identity=ids.manager) =>
+        ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity})).evidence.billingEligibilityReviews.tm;
+      const reviewCounts = (pending,needsRevalidation=0)=>({pending,needsRevalidation});
       ok(
         await request('/api/v1/work-categories/catalogs', {
           method: 'POST',
@@ -463,6 +466,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         201,
       ).approval;
       assert.equal(created.state.status, 'Pending');
+      assert.deepEqual(await tmReviews(),reviewCounts(1));
+      assert.deepEqual(await tmReviews('Contract',roots.contract.id),reviewCounts(1));
+      assert.deepEqual(await tmReviews('Project',roots.project.id),reviewCounts(1));
+      const sibling=ok(await request('/lifecycle/projects',{method:'POST',body:{
+        engagementId:roots.engagement.id,projectId:null,code:'SYN-TM-REVIEW-SIBLING',name:'Synthetic sibling project',
+        managerId:f.ownerId,startsOn:fx.today,endsOn:end,billable:true,budgetAllocation:'0',
+        reason:'Verify retained project scope for billing reviews',
+      }}),201);
+      assert.deepEqual(await tmReviews('Project',sibling.id),reviewCounts(0));
       assert.equal((await pool.query('select count(*)::int n from billing_eligibility_events')).rows[0].n, 0);
       assert.equal(
         ok(await request(b + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }))
@@ -511,6 +523,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           [k],
         );
       const limited = ok(await request(b + '/sources/' + calc.id, { identity: ids.reader }));
+      assert.deepEqual(await tmReviews('Project',roots.project.id,ids.reader),reviewCounts(1));
       assert(!JSON.stringify(limited).includes('costAdoptionId'));
       assert(!JSON.stringify(limited).includes('costValue'));
       assert(!JSON.stringify(limited).includes('marginValue'));
@@ -531,6 +544,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         'A billing viewer cannot inspect a foreign worker',
       );
       assert.equal(ok(await request(b + '/register', { identity: ids.denied })).items.length, 0);
+      assert.deepEqual(await tmReviews('Project',roots.project.id,ids.denied),reviewCounts(0));
       assert.equal(
         (
           await request(b + '/requests', {
@@ -1005,6 +1019,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await assertIncompletePolicyRejected(pool, 'TmBillingPolicy', replacePolicy.requestId,
         () => publishPolicy(replacePolicy));
       const nextPolicy = ok(await publishPolicy(replacePolicy), 201).policy;
+      assert.deepEqual(await tmReviews(),reviewCounts(0,1));
       assert.equal((await publishPolicy({ ...replacePolicy, requestId: randomUUID() })).status, 409);
       assert.equal(ok(await publishPolicy(replacePolicy)).replayed, true);
       await assertCommercialPolicyPublication(pool, {
@@ -1055,6 +1070,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         201,
       ).approval;
       assert.equal(fresh.state.status, 'Pending');
+      assert.deepEqual(await tmReviews(),reviewCounts(1));
       const advanced = ok(await request(b + '/instances/' + fresh.id + '/decisions', {
         method: 'POST', identity: ids.manager,
         body: { expectedOwnerKey: staleView.ownerKey, requestId: randomUUID(), expectedSequence: 0,
@@ -1071,6 +1087,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(ok(await request(b + '/instances/' + fresh.id,{identity:ids.requester})).approval.state.status,'Pending');
       const cancelResponse = await writeCancel(cancelBody);
       const recorded = ok(cancelResponse, 201).approval;
+      assert.deepEqual(await tmReviews(),reviewCounts(0));
       assert.equal(recorded.state.sequence, 1);
       assert.equal(recorded.state.status, 'Cancelled');
       assert.equal(ok(await writeCancel(cancelBody)).replayed, true);

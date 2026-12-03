@@ -1325,6 +1325,10 @@ Open **Confirmed billing and register exceptions** in closure inspection to comp
 
 When a visible eligibility event lacks its exact source-scoped register item, the inspection shows the retained event amount under **Missing register item**. Use the source register and invoice evidence to investigate before relying on the balance. The same billing source permissions and retained T&M worker, invoice and project scope govern all populations. Application rollback restores the previous view without a database migration.
 
+### Billing eligibility reviews
+
+In closure inspection, the **Billing eligibility reviews** section distinguishes pending decisions from reviews whose retained source, policy, owner or named reviewer needs revalidation. Use the milestone acceptance or T&M billing workspace to inspect the review history and follow its cancellation or reissue controls. The latest review for each visible milestone or valuation contributes at most once. Final approvals, rejections and explicit cancellations clear the review count. Project inspection uses the project retained on T&M valuations and the parent engagement's milestones. Review counts require the corresponding source permissions. Application rollback restores the prior inspection view without a database migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

@@ -8,10 +8,24 @@ import {
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
   type MilestoneSettlement,
-  type BillingLedger,
+  type BillingLedger, type BillingEligibilityReviews,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
+
+function BillingEligibilityReviewSummary({reviews, project}: {reviews:BillingEligibilityReviews; project:boolean}) {
+  return <section aria-label="Billing eligibility reviews" className="space-y-2">
+    <h4 className="font-semibold">Billing eligibility reviews</h4>
+    <dl className="grid gap-2 sm:grid-cols-2">{([
+      [project ? 'Milestone acceptance reviews in the engagement' : 'Milestone acceptance reviews', reviews.milestone],
+      [project ? 'Visible T&M billing reviews for the project' : 'Visible T&M billing reviews', reviews.tm],
+    ] as const).map(([label,counts]) => <div key={label} className="rounded-lg bg-slate-50 p-3">
+      <dt className="font-semibold">{label}</dt>
+      <dd>{counts ? `${counts.pending} pending · ${counts.needsRevalidation} need revalidation` : 'Source access required'}</dd>
+    </div>)}</dl>
+  </section>;
+}
+
 type Entity = {type: LifecycleEntityType; id: string; label: string};
 type TransitionDraft = Entity & {kind: 'transition'; lease: number; expectedSequence: number; state: LifecycleState;
   contractVersionId: string | null; reason: string; approvalReference: string};
@@ -451,6 +465,8 @@ export const CommercialLifecycleWorkspace = () => {
             ['Owner active', inspection.readiness.evidence.ownerActive === null ? 'Not applicable / unknown' : inspection.readiness.evidence.ownerActive ? 'Yes' : 'No'],
           ] as const).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-3"><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl>
           <OutstandingCommercialRegistration readiness={inspection.readiness} />
+          {inspection.readiness.evidence.billingEligibilityReviews && <BillingEligibilityReviewSummary
+            reviews={inspection.readiness.evidence.billingEligibilityReviews} project={inspection.type === 'Project'} />}
           <PendingRegistration heading={inspection.type === 'Project'
             ? 'Visible approved credits awaiting registration for the project and its engagement'
             : 'Visible approved credits awaiting registration'}

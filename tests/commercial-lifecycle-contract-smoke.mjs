@@ -108,6 +108,7 @@ const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
   if(sql.includes('as "milestoneSettlement"'))return {rows:[{milestoneSettlement:null}]};
+  if(sql.includes('tm_billing_eligibility_instances'))return {rows:[{milestone:{pending:1,needsRevalidation:0},tm:null}]};
   if(sql.includes("to_regprocedure('public.invoice_credit_source(uuid)')"))return {rows:[{mode:null}]};
   if(sql.includes("to_regprocedure('public.invoice_reserved_batch_visible(invoice_draft_batches,uuid,text)')"))
     return {rows:[{batches:false,credits:false,reservedScope:true}]};
@@ -129,6 +130,7 @@ assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-1
 assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true,unregisteredApprovedCredits:null,
   unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:milestoneBalances,RETAINER_PERIOD:retainerBalances},
   billingLedger:{MILESTONE_ACCEPTANCE:awaiting(milestoneBalances),RETAINER_PERIOD:awaiting(retainerBalances)},
+  billingEligibilityReviews:{milestone:{pending:1,needsRevalidation:0},tm:null},
   pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null});
 assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
