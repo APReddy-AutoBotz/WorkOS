@@ -1227,6 +1227,12 @@ In Commercial drafting, use **Reviewed invoice bulk decisions** to choose a scop
 
 A permission or stage refusal leaves that item unchanged. Reload and inspect the source before adding a fresh decision. After an uncertain write, read the original receipt in the original account, role and entity before resuming. Application rollback can restore the prior queue source coverage while retaining the original decisions and data. This change adds no migration.
 
+### Invoice review cancellation audit
+
+On migration 173, inspect the **Cancel Review** event in the authorized legal entity after a requester withdraws a review or an operator cancels a batch under review. The entry records the review moving from Pending to Cancelled, the linked batch and invalidation IDs, the acting account and role, and the operation and correlation IDs. The original reason remains in the protected review receipt. The general event uses a fixed reason and limits the before and after values to status and identifiers.
+
+Withdrawal returns the batch to Draft and keeps its occupied items. Cancelling a batch under review releases its occupancy and retains its prior line history. The review invalidation and its audit must commit together on either path. Apply migration 173 before activating this application revision. Application rollback can use the previous writer against the migrated database. Earlier receipts and their original audit format are preserved.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

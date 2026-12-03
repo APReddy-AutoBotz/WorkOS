@@ -12,6 +12,7 @@ import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { currentStageDeadline } from '../../../shared/approval-stage-deadline.mjs';
 import { invoiceStageNoticeHistory } from './stage-notices.mjs';
 import { invoiceDelegationEvidence } from './delegation.mjs';
+import {invoiceReviewAuditVersion, invoiceReviewCancellationAudit} from './review-cancellation-audit.mjs';
 import {
   validInvoiceBatchApprovalPolicy,
   invoiceBatchApprovalState,
@@ -814,7 +815,9 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       if (source.row.state !== 'Under Review')
         throw fail(409, 'INVOICE_APPROVAL_STALE', 'The review is no longer pending.');
       const invalidationId = randomUUID();
-      await context(c, r, { batchId: i.batch_id, instanceId: i.id, invalidationId });
+      await context(c, r, {
+        batchId: i.batch_id, instanceId: i.id, invalidationId, reviewAuditVersion: invoiceReviewAuditVersion,
+      });
       await c.query(
         'insert into invoice_batch_approval_invalidations(id,instance_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)',
         [invalidationId, i.id, r.user.sub, r.user.activeRole, d.requestId, fp, d.reason, r.operationId],
@@ -823,15 +826,10 @@ export const createInvoiceBatchApprovalRouter = (o) => {
         "update approval_records set status='Cancelled',updated_at=now() where entity_type='InvoiceBatchApproval' and entity_id=$1",
         [i.id],
       );
-      await o.audit(c, r, {
-        module: 'Invoice Batch Approval',
-        action: 'Cancel Review',
-        entityType: 'InvoiceBatchApproval',
-        entityId: invalidationId,
-        newValue: { invalidationId, instanceId: i.id, batchId: i.batch_id },
+      await o.audit(c, r, invoiceReviewCancellationAudit({
+        batchId: i.batch_id, instanceId: i.id, invalidationId,
         reason: 'Scoped review withdrawal.',
-        details: 'No financial amount in general audit.',
-      });
+      }));
       return { ...(await envelope(c, r)), approval: await approvalView(c, i), replayed: false };
     }),
   );
