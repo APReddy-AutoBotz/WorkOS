@@ -1289,13 +1289,19 @@ An incomplete current audit rolls back the assignment revision. After an uncerta
 
 ### Approved credits awaiting registration
 
-In Commercial Lifecycle, inspect the closure dependencies for the contract, engagement or project. With invoice reversal preview access, **Visible approved credits awaiting registration** totals final full-line reversals and partial adjustments by currency. The original invoice must be visible in full. A project inspection includes its retained T&M project source and the other credit sources in its parent engagement. Amounts are signed credits. After registration, reconcile the resulting register item using the existing billing confirmation counts. Terminal closure still requires reconciliation of outstanding dependencies, balances and settlement.
+In Commercial Lifecycle, inspect the closure dependencies for the contract, engagement or project. With invoice reversal preview access, **Visible approved credits awaiting registration** totals final full-line reversals and partial adjustments by currency. The original invoice must be visible in full. A project inspection includes its retained T&M project source and the other credit sources in its parent engagement. Amounts are signed credits. After registration, reconcile the resulting register item in **Registered charges and credits awaiting billing confirmation**. Terminal closure still requires reconciliation of outstanding dependencies, balances and settlement.
 
 Earlier database revisions can report their supported full-line reversals. Application rollback restores the earlier closure view. This read-only change requires no migration and preserves the correction, register and billing receipts.
 
 ### Pending invoice and credit reviews
 
 In Commercial Lifecycle, the closure view counts visible invoice batches in **Under Review** and credit requests with pending reviews. The reader must have access to the complete invoice. Credit reviews also require reversal preview access. Project inspection uses the retained T&M project and shows other sources in their engagement context. A zero counts the reviews visible in that scope. Missing access displays an access message. A review stays open through intermediate decisions and leaves the count at its terminal state. Inspect individual reviews in their approval workspace. This read-only change requires no migration. Application rollback restores the previous closure view.
+
+### Registered charges and credits awaiting billing confirmation
+
+In Commercial Lifecycle, compare **Registered charges and credits awaiting billing confirmation** with the invoice reconciliation report for the same source and engagement. Each currency shows the number of registered items, gross charges, signed credits, and net using the retained register amounts. Available, reserved and exported items stay in the balance until definitive downstream confirmation matches the current invoice artifact. An offsetting credit can bring the net to zero while both items remain outstanding.
+
+Invoice reconciliation access and the source-specific permission govern each row. In a project inspection, T&M follows retained project attribution and its worker and invoice scope. Other sources cover the parent engagement. A source with no visible outstanding items displays an empty result. A source the reader cannot review displays an access message. Terminal closure continues to require complete registration, commercial balance and milestone settlement evidence. Application rollback restores the previous view and requires no database migration.
 
 ### Credential change audit
 

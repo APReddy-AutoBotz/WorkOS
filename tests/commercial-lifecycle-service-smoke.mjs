@@ -38,7 +38,9 @@ const prefix = '/api/v1/commercial-drafting/lifecycle';
 const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
-  {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`, result: readiness, run: context => service.getReadiness('Project', project.id, context)},
+  {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null}},
+    run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
   {name: 'explicit promotion', method: 'POST', path: `${prefix}/projects`, body: {...projectInput, projectId: project.id}, result: {...project, origin: 'explicit-legacy-promotion'}, run: context => service.createProject({...projectInput, projectId: project.id, ...extra}, context)},
@@ -164,6 +166,14 @@ assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evid
 assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedMilestoneItems:-1}}),invalid);
 assert.equal(normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedContractItems:undefined}}).evidence.unconfirmedContractItems,null);
 const scheduled={contractVersionId:'test-version',currency:'GBP',dueCount:1,dueAmount:'12000',futureCount:1,futureAmount:'345.6789'};
+const outstandingBalance={currency:'GBP',count:2,gross:'9007199254740993.0001',credits:'-9007199254740993.0001',net:'0'};
+const outstanding={MILESTONE_ACCEPTANCE:[outstandingBalance], TM_SNAPSHOT:[], RETAINER_PERIOD:null};
+const normalizeOutstanding=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:value}}).evidence.unconfirmedBillingBalances;
+assert.deepEqual(normalizeOutstanding(outstanding),outstanding);
+assert.equal(normalizeOutstanding(undefined),null);
+assert.throws(()=>normalizeOutstanding({MILESTONE_ACCEPTANCE:[outstandingBalance,outstandingBalance]}),invalid);
+for(const delta of [{count:0},{gross:'-1'},{credits:'1'},{net:0},{net:'0.00001'},{currency:'gbp'}])
+  assert.throws(()=>normalizeOutstanding({MILESTONE_ACCEPTANCE:[{...outstandingBalance,...delta}]}),invalid);
 const normalizeSchedule=value=>normalizeReadiness({...readiness,entityType:'Contract',evidence:{...readiness.evidence,outstandingInstallments:value}}).evidence.outstandingInstallments;
 assert.deepEqual(normalizeSchedule(scheduled),scheduled);
 assert.equal(normalizeSchedule(undefined),null);

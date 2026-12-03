@@ -16,7 +16,16 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
   const {rows} = await client.query(`
     select kind.source, case when invoice_csv_actor_valid($1,$2,$4::uuid,$5,'view')
       and invoice_notice_actor_has($1,$2,$4::uuid,$5,kind.permission) then (
-      select count(*)::int from billing_eligibility_events ev
+      select jsonb_build_object(
+        'count',coalesce(sum(balance.count),0)::int,
+        'balances',coalesce(jsonb_agg(to_jsonb(balance) order by balance.currency),'[]'::jsonb)
+      )
+      from (
+      select ev.currency,count(*)::int as count,
+        trim_scale(coalesce(sum(ev.amount) filter(where ev.amount>0),0))::text as gross,
+        trim_scale(coalesce(sum(ev.amount) filter(where ev.amount<0),0))::text as credits,
+        trim_scale(sum(ev.amount))::text as net
+      from billing_eligibility_events ev
       join approved_unbilled_items item on item.event_id=ev.id and item.source_type=ev.source_type
         and item.organization_id=ev.organization_id and item.legal_entity_id=ev.legal_entity_id
       join billing_eligibility_events original on original.id=coalesce(ev.reverses_event_id,ev.id)
@@ -45,6 +54,8 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
             and conf.artifact_sha256=art.sha256 and conf.currency=art.currency and conf.total=art.total
           where occ.item_id=item.id and occ.item_version=item.version
         )
+      group by ev.currency
+      ) balance
     ) end as outstanding
     from jsonb_to_recordset($6::jsonb) as kind(source text, model text, permission text)
     where kind.source='MILESTONE_ACCEPTANCE' or exists (
@@ -53,10 +64,11 @@ export async function readClosureBillingCounts(client, req, engagementIds, proje
     )
   `, args);
   const {MILESTONE_ACCEPTANCE: unconfirmedMilestoneItems, TM_SNAPSHOT: tmCount, ...unconfirmedContractItems} =
-    Object.fromEntries(rows.map(row => [row.source, row.outstanding]));
+    Object.fromEntries(rows.map(row => [row.source, row.outstanding?.count ?? null]));
+  const unconfirmedBillingBalances = Object.fromEntries(rows.map(row => [row.source,row.outstanding?.balances ?? null]));
   const tmBilling = tmCount === undefined ? null : {
     visibleUnconfirmedItems:tmCount,
     beforeRegistration:await readTmPreRegistration(client, req, engagementIds, projectId, buildEmployeeScopeWhere),
   };
-  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling};
+  return {unconfirmedMilestoneItems, unconfirmedContractItems, tmBilling, unconfirmedBillingBalances};
 }
