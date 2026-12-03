@@ -39,7 +39,7 @@ const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
   {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
-    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingByContractVersion:null,billingEligibilityReviews:null,commercialSourceReviews:null,milestoneSettlement:null,parentRegistrationModel:null}},
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingByContractVersion:null,billingEligibilityReviews:null,commercialSourceReviews:null,approvedPeriodRegistrationExceptions:null,milestoneSettlement:null,parentRegistrationModel:null}},
     run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
@@ -217,6 +217,18 @@ assert.equal(normalizeSchedule(undefined),null);
 for(const bad of [{dueCount:-1},{futureCount:121},{dueAmount:1},{currency:'gbp'}]) assert.throws(()=>normalizeSchedule({...scheduled,...bad}),invalid);
 const normalizePeriodReviews=value=>normalizeReadiness({...readiness,entityType:'Contract',
   evidence:{...readiness.evidence,unregisteredApprovedServicePeriods:value}}).evidence.unregisteredApprovedServicePeriods;
+const normalizePeriodExceptions=approvedPeriodRegistrationExceptions=>normalizeReadiness({
+  ...readiness,evidence:{...readiness.evidence,approvedPeriodRegistrationExceptions},
+}).evidence.approvedPeriodRegistrationExceptions;
+const overlapping={currency:'GBP',count:1,amount:'3500',reason:'overlappingRegistration'};
+const unmatched={currency:'GBP',count:2,amount:'100.025',reason:'noMatchingSource'};
+assert.deepEqual(normalizePeriodExceptions({retainer:[overlapping,unmatched],managedService:null}),
+  {retainer:[overlapping,unmatched],managedService:null});
+assert.equal(normalizePeriodExceptions(undefined),null);
+for (const exceptions of [[overlapping,overlapping],[{...overlapping,count:0}],[{...overlapping,amount:'-1'}],
+  [{...overlapping,reason:'unknown'}]]) {
+  assert.throws(()=>normalizePeriodExceptions({retainer:exceptions,managedService:[]}),invalid);
+}
 const periods=[{currency:'EUR',count:2,amount:'100000000000000.0001'},{currency:'GBP',count:1,amount:'100.025'}];
 const normalizeCredits=value=>normalizeReadiness({...readiness,evidence:{
   ...readiness.evidence,unregisteredApprovedCredits:value,
