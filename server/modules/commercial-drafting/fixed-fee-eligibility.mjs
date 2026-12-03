@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {billingIssuanceAuditValue} from './billing-issuance-audit.mjs';
 
 export const fixedFeeGrant = 'commercial.fixed_fee_eligibility.issue';
 export const installmentCommand = z.object({
@@ -59,7 +60,7 @@ export async function fixedFeeRegister(c,req,command,audit) {
   const result=await receipts();
   const receipt=result.find(item=>item.eventId===event.id);
   await audit(c,req,{module:'Commercial Drafting',action:'Approve Installment',entityType:'Billing Eligibility Event',
-    entityId:event.id,oldValue:null,newValue:{eventId:event.id,itemId:receipt.itemId},source:'Web',
+    entityId:event.id,oldValue:null,newValue:await billingIssuanceAuditValue(c,receipt,req.organizationScope),source:'Web',
     reason:'Independent installment approval retained in protected billing evidence.',details:'Fixed-fee installment entered the approved-unbilled register.'});
   return {receipts:result};
 }

@@ -1269,6 +1269,12 @@ Apply migration 178 before activating expanded commercial source evidence. Look 
 
 Incomplete current evidence rolls back the adoption or calculation. Use the original scoped receipt to reconcile an uncertain request. Earlier application versions can continue to write their reference receipts with migration 178 installed. Retain the migration and both audit formats on application rollback.
 
+### Non-T&M billing issuance audits
+
+Apply migration 179 before activating expanded audit evidence for fixed-fee installments, retainer periods, managed-service units and managed-service periods. In the authorized legal entity's **Commercial Drafting** audit, find **Approve Installment**, **Issue Retainer Charge**, **Issue Service Unit Charge** or **Issue Service Period Charge** using the billing eligibility event identifier. The audit records the source, contract version and approved-unbilled item. Open the scoped billing receipt to inspect financial values and the decision reason.
+
+The billing event, approved-unbilled item and audit commit together. If the response is uncertain, inspect the register under the original legal entity and replay the original command with the same actor, active role and source if needed. An earlier application version can write its original ID-only receipt with migration 179 installed. Keep the migration and audit history on application rollback.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

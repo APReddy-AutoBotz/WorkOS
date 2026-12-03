@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {billingIssuanceAuditValue} from './billing-issuance-audit.mjs';
 
 export const periodIssueGrant='commercial.service_periods.issue';
 export async function servicePeriodRegister(client,req,command,audit) {
@@ -36,6 +37,7 @@ export async function servicePeriodRegister(client,req,command,audit) {
   if(!event.rowCount) fail(409,'SERVICE_PERIOD_INELIGIBLE','This approved period has no available contractual charge.');
   const issued=await readReceipt();
   await audit(client,req,{module:'Commercial Drafting',action:'Issue Service Period Charge',entityType:'Billing Eligibility Event',entityId:issued.eventId,
-    oldValue:null,newValue:{eventId:issued.eventId,itemId:issued.itemId},source:'Web',reason:'Decision reason retained in protected billing evidence.',details:'Registered an approved fixed-period service charge.'});
+    oldValue:null,newValue:await billingIssuanceAuditValue(client,issued,req.organizationScope),source:'Web',
+    reason:'Decision reason retained in protected billing evidence.',details:'Registered an approved fixed-period service charge.'});
   return {receipt:issued,charge:null};
 }
