@@ -11,6 +11,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await pool.query('update users set employee_record_id=$1 where id=$2',[identities.denied.employeeRecordId,identities.denied.id]);
  await pool.query('update employees set reporting_manager_id=$1 where id=$2',[identities.denied.employeeRecordId,f.ownerId]);
  for(const role of ['Admin','Employee','TeamLead'])await pool.query("insert into role_permissions(role_name,permission_key,enabled) values($1,'notifications.manage',true) on conflict(role_name,permission_key)do update set enabled=true",[role]);
+ await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','notifications.view',true),('Employee','notifications.view',true) on conflict(role_name,permission_key) do update set enabled=true");
  await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,organization_id,legal_entity_id,status)
  values('notification-other-local','SYN-NOTICE-OTHER','Synthetic unrelated worker','notice-other@example.test','Analyst','Delivery','US','director-commercial','org-default','legal-default','Active')`);
  for(const [key,worker] of [['own',f.ownerId],['unrelated','notification-other-local'],['legal',f.otherOwnerId],['foreign',f.foreignOwnerId],['orphan',null]]){
@@ -27,7 +28,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  values($1,'Synthetic administrator','Admin','Notifications','Send Notification','NotificationEvent','event-own','Synthetic notification audit',$2,$3,$4)`,[identities.manager.id,JSON.stringify({title:'Synthetic retained notice',deliveryResults:[{channel:'Email',provider:'graph',status:'Failed',error:privateDetail,nested:{token:privateDetail}}]}),f.organizationId,f.legalEntityId]);
  const retained=async()=>({attempts:(await pool.query('select * from notification_delivery_attempts order by id')).rows,integrations:(await pool.query('select * from integration_event_logs order by id')).rows,audit:(await pool.query('select * from audit_logs order by id')).rows});
 
- await withCommercialApi({databaseUrl,identities},async({request})=>{
+ const serverErrors = [];
+ await withCommercialApi({databaseUrl,identities,onServerError:error=>serverErrors.push(error)},async({request})=>{
   const release=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic scoped diagnostics'}});
   assert.equal(release.status,201,JSON.stringify(release.body));
   const before=await retained();
@@ -52,6 +54,61 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.deepEqual(await retained(),before,'Scoped/redacted readers do not rewrite historical records');
   await pool.query("update role_permissions set enabled=false where role_name='Employee' and permission_key='notifications.manage'");
   assert.equal((await request('/api/notification-delivery-attempts',{identity:identities.reader})).status,403);
+
+  const acknowledge = (id, options) => request(`/api/notifications/event-${id}/read`, {method:'PATCH', ...options});
+  const readAudit = async () => (await pool.query(`select user_id,active_role,source,entity_type,entity_id,
+      organization_id,legal_entity_id,operation_id,correlation_id,created_at,old_value,new_value
+    from audit_logs where module='Notifications' and action='Mark Notification Read' order by id`)).rows;
+  assert.equal((await acknowledge('own',{authenticated:false})).status,401);
+  assert.equal((await acknowledge('unrelated',{identity:identities.reader})).status,404);
+  for (const id of ['legal','foreign','orphan','missing']) assert.equal((await acknowledge(id)).status,404);
+  assert.deepEqual(await readAudit(),[]);
+  assert.equal((await pool.query('select count(*)::int as total from notification_events where read_at is not null')).rows[0].total,0);
+
+  const results = await Promise.all([acknowledge('own',{identity:identities.reader}),acknowledge('own')]);
+  for (const result of results) {
+    assert.equal(result.status,200,`${JSON.stringify(result.body)} ${serverErrors.join('')}`);
+    assert.ok(result.body.read_at);
+  }
+  const readAt = results[0].body.read_at;
+  assert.equal(results[1].body.read_at,readAt);
+  const [event,...duplicates] = await readAudit();
+  assert.deepEqual(duplicates,[]);
+  const winner = results.findIndex(result => result.response.headers.get('x-operation-id') === event.operation_id);
+  assert.ok(winner >= 0);
+  assert.deepEqual([event.user_id,event.active_role],winner === 0 ? [identities.reader.id,'Employee'] : [identities.manager.id,'Admin']);
+  assert.deepEqual([event.source,event.entity_type,event.entity_id,event.organization_id,event.legal_entity_id],
+    ['Web','NotificationEvent','event-own',f.organizationId,f.legalEntityId]);
+  assert.equal(event.correlation_id,results[winner].response.headers.get('x-correlation-id'));
+  assert.ok(event.created_at instanceof Date);
+  assert.deepEqual(event.old_value,{read_at:null});
+  assert.deepEqual(event.new_value,{read_at:readAt});
+  assert.equal((await acknowledge('own')).body.read_at,readAt);
+  await pool.query("update notification_events set read_at='2026-01-01T00:00:00Z' where id='event-unrelated'");
+  assert.equal((await acknowledge('unrelated')).body.read_at,'2026-01-01T00:00:00.000Z');
+  assert.deepEqual(await readAudit(),[event]);
+
+  await pool.query(`create function reject_synthetic_notice_read_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic read audit refusal'; end $$;
+    create trigger reject_synthetic_notice_read_audit before insert on audit_logs for each row
+    when (new.entity_id='event-legal' and new.action='Mark Notification Read')
+    execute function reject_synthetic_notice_read_audit()`);
+  const otherScope = {scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}};
+  try {
+    const refused = await acknowledge('legal',otherScope);
+    assert.equal(refused.status,500);
+    assert.deepEqual(refused.body,{error:'Notification read update failed'});
+    assert.equal((await pool.query("select read_at from notification_events where id='event-legal'")).rows[0].read_at,null);
+    assert.deepEqual(await readAudit(),[event]);
+  } finally {
+    await pool.query('drop trigger reject_synthetic_notice_read_audit on audit_logs; drop function reject_synthetic_notice_read_audit()');
+  }
+  const recovered = await acknowledge('legal',otherScope);
+  assert.equal(recovered.status,200,JSON.stringify(recovered.body));
+  assert.ok(recovered.body.read_at);
+  const otherEvent = (await readAudit()).find(row => row.entity_id === 'event-legal');
+  assert.equal(otherEvent.legal_entity_id,f.otherLegalEntityId);
+  assert.equal(otherEvent.operation_id,recovered.response.headers.get('x-operation-id'));
  });
  await withCommercialApi({databaseUrl,identities,emailProvider:'synthetic-unsupported-provider'},async({request})=>{
   const result=await request('/api/notifications/test-delivery',{method:'POST',body:{employee_id:f.ownerId,channels:['InApp','Email'],title:'Synthetic provider outcome',body:'Synthetic body'}});
@@ -69,4 +126,4 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.equal(failed.errorCode,'NOTIFICATION_DELIVERY_FAILED');assert.equal(Object.hasOwn(failed,'error'),false);
  });
 });
-console.log('Notification delivery history: active entity, own/direct-report scope, orphan exclusion, authentication and permission-loss checks passed.');
+console.log('Notification delivery history scope and sanitization, read acknowledgement actor and scope, concurrent replay, legacy timestamps and audit rollback passed.');

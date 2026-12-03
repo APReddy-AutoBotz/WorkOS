@@ -51,24 +51,47 @@ export const createNotificationRouter = ({
   });
 
   router.patch('/notifications/:id/read', requireDatabase, requireAuth, requirePermission('notifications.view'), async (req, res) => {
+    let client;
     try {
       const params = [req.params.id];
       const where = buildEmployeeScopeWhere(req, params, 'e');
-      const result = await pool.query(`
+      const scopedRecipient = `ne.id = $1 and e.id = ne.recipient_employee_id and (${where})`;
+      client = await pool.connect();
+      await client.query('begin');
+      const {rows: [updated]} = await client.query(`
         update notification_events ne
-        set read_at = coalesce(read_at, now())
+        set read_at = now()
         from employees e
-        where ne.id = $1 and e.id = ne.recipient_employee_id and ${where}
+        where ${scopedRecipient} and ne.read_at is null
         returning ne.*
       `, params);
-      if (!result.rows[0]) {
+      if (updated) {
+        await audit(client, req, {
+          module: 'Notifications',
+          action: 'Mark Notification Read',
+          entityType: 'NotificationEvent',
+          entityId: updated.id,
+          oldValue: {read_at: null},
+          newValue: {read_at: updated.read_at},
+          details: 'Recorded notification read acknowledgement',
+        });
+      }
+      const event = updated ?? (await client.query(`
+        select ne.* from notification_events ne, employees e
+        where ${scopedRecipient} and ne.read_at is not null
+      `, params)).rows[0];
+      await client.query('commit');
+      if (!event) {
         res.status(404).json({ error: 'Notification not found' });
         return;
       }
-      res.json(result.rows[0]);
+      res.json(event);
     } catch (error) {
+      await client?.query('rollback').catch(logError);
       logError(error);
       res.status(500).json({ error: 'Notification read update failed' });
+    } finally {
+      client?.release();
     }
   });
 

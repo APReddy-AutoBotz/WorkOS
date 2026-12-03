@@ -15,10 +15,6 @@ const pool = {
   async query(sql, params = []) {
     queries.push({sql, params});
     if (sql.includes('from notification_events ne') && sql.includes('order by ne.created_at')) return {rows: [{id: 'visible', recipient_name: 'Synthetic Employee'}]};
-    if (sql.includes('update notification_events ne')) {
-      if (failReadUpdate) throw new Error('synthetic notification database detail');
-      return {rows: params[0] === 'visible' ? [{id: 'visible', read_at: '2026-10-01T00:00:00.000Z'}] : []};
-    }
     if (sql.includes('select * from notification_templates order by')) return {rows: [{id: 'template-a'}]};
     if (sql.includes('select np.*, e.name as employee_name')) return {rows: [{id: 'preference-a'}]};
     if (sql.includes('from notification_delivery_attempts nda')) return {rows: [{id: 'delivery-a'}]};
@@ -31,6 +27,11 @@ const pool = {
       async query(sql, params = []) {
         clientQueries.push({sql, params});
         if (['begin', 'commit', 'rollback'].includes(sql)) return {rows: []};
+        if (sql.includes('update notification_events ne')) {
+          if (failReadUpdate) throw new Error('synthetic notification database detail');
+          return {rows: params[0] === 'visible' ? [{id: 'visible', read_at: '2026-10-01T00:00:00.000Z'}] : []};
+        }
+        if (sql.includes('select ne.* from notification_events ne')) return {rows: []};
         if (sql.includes('pg_advisory_xact_lock')) return {rows: []};
         if (sql.includes('from employees e') && sql.includes('e.id = $1 or e.employee_id = $1')) {
           return {rows: params[0] === 'E-1' ? [{id: 'employee-row-1', employee_id: 'E-1'}] : []};
@@ -103,7 +104,11 @@ try {
 
   const read = await request('/notifications/visible/read', {method: 'PATCH', role: 'Employee'});
   assert.equal(read.status, 200);
-  assert.deepEqual(queries.at(-1).params, ['visible', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
+  assert.deepEqual(clientQueries.find(({sql}) => sql.includes('update notification_events ne')).params,
+    ['visible', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
+  assert.equal(auditEvents.at(-1).action, 'Mark Notification Read');
+  assert.deepEqual(auditEvents.at(-1).oldValue, {read_at: null});
+  assert.deepEqual(auditEvents.at(-1).newValue, {read_at: '2026-10-01T00:00:00.000Z'});
   assert.equal((await request('/notifications/hidden/read', {method: 'PATCH', role: 'Employee'})).status, 404);
   failReadUpdate = true;
   const readFailure = await request('/notifications/visible/read', {method: 'PATCH', role: 'Employee'});
