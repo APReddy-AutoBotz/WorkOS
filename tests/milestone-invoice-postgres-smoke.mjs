@@ -20,6 +20,7 @@ import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
+import { readApprovedCreditsAwaitingRegistration } from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import { chromium } from 'playwright';
 
 const ok = (r, status = 200) => {
@@ -893,6 +894,12 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const correctionSource = ok(await request(correctionPath,{identity:ids.second})).review;
         assert.equal(correctionSource.sourceType,'MILESTONE_ACCEPTANCE');
         assert.equal(correctionSource.confirmationId,null);
+        const closurePath = `/lifecycle/Engagement/${roots.engagement.id}/readiness`;
+        const readMilestoneCredits=(projectId=null)=>readApprovedCreditsAwaitingRegistration(pool,{
+          organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},
+          user:{sub:ids.manager.id,activeRole:ids.manager.role},
+        },[roots.engagement.id],projectId);
+        assert.deepEqual(await readMilestoneCredits(),[],'pending review is not an approved credit');
         const acceptedCorrection = ok(await request(correctionPath+'/decisions',{
           method:'POST',identity:ids.second,body:{expectedOwnerKey:await readApprovalOwner(request,ids.second),expectedSequence:0,
             policyId:enabledPolicy.id,confirmationId:correctionSource.confirmationId,decision:'Approved',reason:'Synthetic milestone reversal approval'},
@@ -902,6 +909,12 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const credit = ok(await request(creditPath));
         assert.equal(credit.source.amount,'-'+correctionSource.amount);
         assert.equal(credit.source.confirmationId,correctionSource.confirmationId);
+        const expectedCredit=[{currency:credit.source.currency,count:1,amount:credit.source.amount}];
+        assert.deepEqual(await readMilestoneCredits(),expectedCredit);
+        assert.deepEqual(await readMilestoneCredits(roots.project.id),expectedCredit);
+        await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
+        assert.equal(await readMilestoneCredits(),null);
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
         const issue = () => request(creditPath,{method:'POST',body:{
           expectedOwnerKey:inspection.ownerKey, reviewId:milestoneReview.id, decisionId:credit.source.decisionId,
           confirmationId:credit.source.confirmationId,eligibleOn:credit.serverDate,reason:'Synthetic milestone credit',
@@ -912,6 +925,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(issues.map(x=>x.status).sort(),[200,201],JSON.stringify(issues));
         const issued = ok(await request(creditPath)).receipt;
         assert.equal(issued.amount,credit.source.amount);
+        assert.deepEqual(await readMilestoneCredits(),[],'registration moves the obligation out of the pre-registration count');
         const correctionDraftPath='/api/v1/invoice-csv/batches/'+artifact.batchId+'/correction-drafts';
         const prepare={expectedOwnerKey:inspection.ownerKey,requestId:randomUUID(),reason:'Synthetic correction reserve',itemIds:[issued.itemId]};
         const reserve=(overrides={})=>request(correctionDraftPath,{method:'POST',body:{...prepare,...overrides}});
@@ -1018,7 +1032,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(acceptedCredit.schemaVersion,'workos.invoice-credit-csv/1');
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('071_wos06_credit_billing_confirmation'));
         const creditSource=ok(await request(csv+'/confirmation-sources/'+finalBatch)).source;
-        const closurePath = `/lifecycle/Engagement/${roots.engagement.id}/readiness`;
+        assert.deepEqual(ok(await request(closurePath)).evidence.unregisteredApprovedCredits,[]);
         const outstanding = async () => ok(await request(closurePath)).evidence.unconfirmedMilestoneItems;
         assert.equal(await outstanding(),2,'exported charge and exported credit each await confirmation');
         assert.equal(ok(await request(`/lifecycle/Contract/${roots.contract.id}/readiness`)).evidence.unconfirmedMilestoneItems,2);

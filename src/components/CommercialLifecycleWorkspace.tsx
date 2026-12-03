@@ -32,7 +32,7 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => {
 };
 const recordLabel = (row: RecordRow) => 'number' in row ? row.number : row.code;
 function PendingRegistration({heading, noun, empty, totals}: {
-  heading: string; noun: 'review' | 'receipt' | 'statement'; empty: string; totals: RegistrationTotals | null;
+  heading: string; noun: 'review' | 'receipt' | 'statement' | 'credit'; empty: string; totals: RegistrationTotals | null;
 }) {
   if (totals === null) return null;
   return <section aria-label={heading}>
@@ -350,6 +350,11 @@ export const CommercialLifecycleWorkspace = () => {
           {inspection.type !== 'Project' && <PendingRegistration heading="Accepted managed-service receipts awaiting billing registration"
             noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
             totals={inspection.readiness.evidence.unregisteredServiceUnitCharges} />}
+          <PendingRegistration heading={inspection.type === 'Project'
+            ? 'Visible approved credits awaiting registration for the project and its engagement'
+            : 'Visible approved credits awaiting registration'}
+            noun="credit" empty="No visible approved credits awaiting registration."
+            totals={inspection.readiness.evidence.unregisteredApprovedCredits} />
           <section className="overflow-x-auto" aria-label="Released purchase order balances for the contract">
             <h4 className="font-semibold">Released purchase order balances for the contract</h4>
             {inspection.readiness.evidence.purchaseOrderBalances === null ? <p>Balance review access required or unavailable.</p>

@@ -60,6 +60,7 @@ export type LifecycleReadiness = {
   evidence: {outstandingInstallments:{contractVersionId:string;currency:string;dueCount:number;dueAmount:string;futureCount:number;futureAmount:string} | null; openAssignments: number | null; draftSubmittedWorkLines: number | null; pendingTimesheetApprovals: number | null; pendingAssignmentApprovals: number | null;
     unregisteredApprovedServicePeriods: RegistrationTotals | null;
     unregisteredApprovedRetainerPeriods: RegistrationTotals | null;
+    unregisteredApprovedCredits: RegistrationTotals | null;
     overlappingApprovedRetainerPeriods: boolean;
     unregisteredServiceUnitCharges: RegistrationTotals | null;
     unacceptedMilestones: number | null; unconfirmedMilestoneItems: number | null; unconfirmedContractItems: Partial<Record<keyof typeof closureChargeLabels, number | null>> | null;
@@ -122,11 +123,13 @@ const rows = <T>(value: unknown, normalize: (row: unknown) => T): T[] => {
   if (!Array.isArray(value) || value.length > 200) throw invalid();
   return value.map(normalize);
 };
-function registrationTotals(value: unknown): RegistrationTotals | null {
+function registrationTotals(value: unknown, credit = false): RegistrationTotals | null {
   if (value == null) return null;
   const totals = rows(value, entry => {
     const row = object(entry), amount = text(row.amount);
-    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(amount) || !/[1-9]/.test(amount)) throw invalid();
+    if (amount.startsWith('-') !== credit) throw invalid();
+    const magnitude = credit ? amount.slice(1) : amount;
+    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(magnitude) || !/[1-9]/.test(magnitude)) throw invalid();
     return {currency:currency(row.currency), count:integer(row.count,1,Number.MAX_SAFE_INTEGER), amount};
   });
   if (new Set(totals.map(row => row.currency)).size !== totals.length) throw invalid();
@@ -217,6 +220,7 @@ export const normalizeCommercialLifecycleReadiness = (value: unknown): Lifecycle
     } : null,
       unregisteredApprovedServicePeriods:registrationTotals(evidence.unregisteredApprovedServicePeriods),
       unregisteredApprovedRetainerPeriods:retainerPeriods,
+      unregisteredApprovedCredits:registrationTotals(evidence.unregisteredApprovedCredits,true),
       overlappingApprovedRetainerPeriods:overlappingRetainerPeriods,
       unregisteredServiceUnitCharges:registrationTotals(evidence.unregisteredServiceUnitCharges),
       openAssignments: visibleCount(evidence.openAssignments), draftSubmittedWorkLines: visibleCount(evidence.draftSubmittedWorkLines),
