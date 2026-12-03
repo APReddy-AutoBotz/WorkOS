@@ -549,10 +549,13 @@ const buildEmployeeScopeWhere = (req, params, employeeAlias = 'e', coverage) => 
   return ownership;
 };
 
-const buildProjectScopeWhere = (req, params, projectAlias = 'p') => {
+const buildProjectScopeWhere = (req, params, projectAlias = 'p', coverage) => {
   params.push(req.organizationScope.organizationId, req.organizationScope.legalEntityId);
   const ownership = `${projectAlias}.organization_id = $${params.length - 1} and ${projectAlias}.legal_entity_id = $${params.length}`;
-  if (isGlobalRole(req)) return ownership;
+  if (isGlobalRole(req)) {
+    if (coverage) coverage.entityWide = true;
+    return ownership;
+  }
   if (req.user.activeRole === 'Employee' || req.user.activeRole === 'TeamLead') {
     params.push(req.user.employeeRecordId, req.user.employeeId);
     return `(${ownership}) and exists (

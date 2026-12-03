@@ -1,4 +1,4 @@
-import {countPendingAssignmentApprovals} from '../server/modules/commercial-drafting/closure-workforce.mjs';
+import {countPendingAssignmentApprovals,readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
@@ -58,7 +58,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     const race = await Promise.all([post(), post()]); assert.deepEqual(race.map(r => r.status).sort(), [200, 201]); assert.equal(race[0].body.instance.id, race[1].body.instance.id);
     const created = race.find(r => r.status === 201);
     let v = created.body.instance; assert.equal(v.operationKind, 'Creation'); assert.equal(v.before, null);
+    const preflightPending=async()=> (await readClosureWorkforceDependencies(pool,f,[f.projectId])).pendingAssignmentApprovals;
     assert.equal(await countPending(pool),1,'new proposal counts before an allocation exists');
+    assert.equal(await preflightPending(),true,'a proposal without an allocation blocks the workforce preflight');
     assert.equal(await countPending(pool,false),0);
     assert.equal(await countPending(pool,true,false),0);
     assert.equal(await countPending(pool,true,true,['different-project']),0);
@@ -107,6 +109,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     const rejected = await create(), rejectedSource = JSON.stringify(rejected.proposed);
     assert.equal((await decideAssignment(request, ids.manager, rejected, 'Rejected')).status, 201); await noSource(rejected.assignmentId); assert.equal((await get(rejected.id)).state.status, 'Rejected'); assert.equal(JSON.stringify((await get(rejected.id)).proposed), rejectedSource);
     assert.equal(await countPending(pool),0,'rejected proposals are terminal');
+    assert.equal(await preflightPending(),false,'a terminal proposal clears the preflight approval blocker');
     const missing = await create(); await pool.query("update users set status='Inactive'where id=$1", [ids.reader.id]); const beforeMissing = await ledger();
     try { assert.equal((await decideAssignment(request, ids.manager, missing, 'Rejected')).status, 409); assert.deepEqual(await ledger(), beforeMissing); }
     finally { await pool.query("update users set status='Active'where id=$1", [ids.reader.id]); }

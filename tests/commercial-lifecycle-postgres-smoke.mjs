@@ -1,12 +1,15 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {runMigrations} from '../server/migrate.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createContract,createEngagement} from '../server/modules/commercial-drafting/service.mjs';
 import {COMMERCIAL_MODELS,ENGAGEMENT_MODELS} from '../server/modules/commercial-drafting/contracts.mjs';
+import {readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {localDatabaseUrl} from './support/import-audit-journey.mjs';
 import {
   commercialFixture as f,commercialPermissions,commercialServerDir,withCommercialDatabase,withPreCommercialMigrations,
@@ -59,6 +62,17 @@ const assertError=(result,status,code)=>{
   }
   assert.doesNotMatch(JSON.stringify(result.body),/postgres(?:ql)?:\/\/|insert into|select .* from|constraint .* violates/i,'safe errors never expose persistence details');
 };
+async function waitForAdvisoryWaiter(pool,blocker,waiter=null) {
+  const deadline=Date.now()+5000;
+  do {
+    const {rows}=await pool.query(`select exists(select 1 from pg_locks
+      where locktype='advisory' and not granted and $1::integer=any(pg_blocking_pids(pid))
+        and ($2::integer is null or pid=$2)) waiting`,[blocker,waiter]);
+    if(rows[0].waiting)return;
+    await delay(25);
+  }while(Date.now()<deadline);
+  assert.fail('The competing transaction did not wait for the lifecycle advisory lock.');
+}
 const snapshot=async(pool,tables)=>{
   const result={};for(const table of tables)result[table]=(await pool.query(`select to_jsonb(t) snapshot from ${table} t order by to_jsonb(t)::text`)).rows;
   return result;
@@ -583,6 +597,75 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.deepEqual(readiness.body.evidence,{...expectedEvidence,...(type==='Contract'?{outstandingInstallments:null,unregisteredApprovedRetainerPeriods:null,overlappingApprovedRetainerPeriods:false,unregisteredApprovedServicePeriods:null,unregisteredServiceUnitCharges:null}:{}),ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
       assert.ok(readiness.body.unavailableEvidence.length>=3,'missing commercial closure domains are never treated as zero');
       assertError(await request(`/lifecycle/${type}/${id}/readiness?asOf=${today}`),400,'COMMERCIAL_INVALID_REQUEST');
+    }
+    const workforceScope=['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view'];
+    await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[identities.manager.id,workforceScope]);
+    const preflightPath=(type,id)=>`/lifecycle/${type}/${id}/preflight`;
+    const projectPreflight=preflightPath('Project',readinessProject.id);
+    assertError(await request(projectPreflight,{authenticated:false}),401,'AUTHENTICATION_REQUIRED');
+    assertError(await request(projectPreflight,{identity:identities.reader}),403,'COMMERCIAL_PERMISSION_DENIED');
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.reader.id,lifecyclePermission]);
+    assertError(await request(projectPreflight,{identity:identities.reader}),403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED');
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.reader.id,lifecyclePermission]);
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.manager.id,'allocations.view']);
+    await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','allocations.view',false) on conflict(role_name,permission_key) do update set enabled=false");
+    assertError(await request(projectPreflight),403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED');
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'allocations.view']);
+    const otherEntity={organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId};
+    assertError(await request(projectPreflight,{identity:identities.reader,scope:otherEntity}),403,'ORG_SCOPE_DENIED');
+    assertError(await request(projectPreflight,{scope:otherEntity}),404,'COMMERCIAL_NOT_FOUND');
+    assertError(await request(projectPreflight+'?projectIds=forged'),400,'COMMERCIAL_INVALID_REQUEST');
+    assertError(await request(preflightPath('Project','missing')),404,'COMMERCIAL_NOT_FOUND');
+    assertError(await request(preflightPath('constructor',readinessProject.id)),404,'COMMERCIAL_NOT_FOUND');
+    const beforePreflight=await counts(pool);
+    for(const [type,id] of [['Project',readinessProject.id],['Engagement',engagement.id],['Contract',contract.id]]){
+      const preflight=await request(preflightPath(type,id));
+      assert.equal(preflight.status,200,JSON.stringify(preflight.body));
+      assert.equal(preflight.response.headers.get('cache-control'),'no-store');
+      assert.deepEqual(preflight.body,{entityType:type,entityId:id,checkedOn:today,available:false,
+        workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
+        unresolvedChecks:['approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
+    }
+    assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
+    const raceProject=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-PREFLIGHT-RACE',engagement,{budgetAllocation:'0.0000'}));
+    const racePath=preflightPath('Project',raceProject.id);
+    const addAssignment=client=>client.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
+      values($1,$2,$3,10,$4,$5,true,'Paused',$6,$7)`,[`allocation-${randomUUID()}`,f.ownerId,raceProject.id,dates.startsOn,dates.endsOn,f.organizationId,f.legalEntityId]);
+    const writer=await pool.connect();
+    const reader=await pool.connect();
+    let competing;
+    try {
+      for (const end of ['rollback','commit']) {
+        await writer.query('begin');
+        await addAssignment(writer);
+        competing=request(racePath);
+        await waitForAdvisoryWaiter(pool,writer.processID);
+        await writer.query(end);
+        const response=await competing;
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        assert.deepEqual(response.body.workforceBlockers,end==='commit'?['openAssignments']:[]);
+        assert.equal(response.body.available,false);
+      }
+      await pool.query("update project_allocations set status='Completed' where project_id=$1",[raceProject.id]);
+      await reader.query('begin');
+      await lockCommercialLifecycle(reader,fixtureScope);
+      await writer.query('begin');
+      await writer.query("set local statement_timeout='8s'");
+      competing=addAssignment(writer);
+      await waitForAdvisoryWaiter(pool,reader.processID,writer.processID);
+      const evidence=await readClosureWorkforceDependencies(reader,fixtureScope,[raceProject.id]);
+      assert.equal(evidence.openAssignments,false,'a later writer must wait through the preflight evidence read');
+      await reader.query('commit');
+      await competing;
+      await writer.query('commit');
+      assert.deepEqual((await request(racePath)).body.workforceBlockers,['openAssignments']);
+    } finally {
+      await reader.query('rollback');
+      await writer.query('rollback');
+      await competing?.catch(()=>{});
+      reader.release();
+      writer.release();
     }
     for(const [permission,expected] of [['projects.view',null],['allocations.view',0]]) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[identities.reader.role,permission]);

@@ -1347,6 +1347,12 @@ Review visibility follows the source workflow's proposer, owner, named reviewer,
 
 Open closure inspection to see approved retainer and managed-service fixed periods that overlap a different registration or lack a matching responsible engagement and terms. The table shows the retained amounts for affected records. Use the existing billing workspace to reconcile terms, evidence and any overlap before registration. Registration still checks current source evidence and the issue period. If approved retainer statements overlap one another, inspect that date conflict before using an aggregate. Application rollback restores the prior closure view.
 
+### Workforce preflight for commercial closure
+
+`GET /api/v1/commercial-drafting/lifecycle/{type}/{id}/preflight` checks assignments, draft and submitted timesheet work, pending timesheet approvals and pending assignment proposals. Select a specific organization and legal entity through the normal scope headers. The caller needs contract view and lifecycle management permissions, entity-wide worker and project scope, and the existing employee, project, allocation, timesheet and approval permissions. The response lists blocker categories without counts or worker data. Consult the source workflows for record details.
+
+The API takes the legal entity's lifecycle lock before opening its read snapshot. Existing allocation, timesheet and work-approval paths use that lock through their transaction. Releasing the preflight transaction lets queued writers proceed. A future close command must rerun the checks while holding the lock through the terminal state write. Approved-unbilled work, milestone settlement, purchase orders, commercial balances, other approvals and ownership still require authoritative checks before terminal closure. Application rollback removes the preflight endpoint and requires no schema change.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
