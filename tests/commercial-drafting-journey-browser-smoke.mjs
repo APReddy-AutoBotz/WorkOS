@@ -10,6 +10,7 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {readUnregisteredApprovedServicePeriods} from '../server/modules/commercial-drafting/closure-service-periods.mjs';
 import {readClosureBillingRegisterDependencies} from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
+import {readClosureContractRegistrationDependencies} from '../server/modules/commercial-drafting/closure-contract-registration.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
@@ -65,6 +66,10 @@ const verifyCommercialDrafting = async reversalScenario => {
   await withCommercialDraftingApi(async ({pool, databaseUrl, baseUrl: apiUrl, tokenFor, identities, actorId, scope, ownerId, clientId, request: apiRequest}) => {
   const checkBillingIssuanceAudit=(actor,receipt,action,source)=>
     assertBillingIssuanceAudit(pool,scope,actor,receipt,action,source);
+  const registrationPreflight=(identity,contractId,engagementIds=[],client=pool)=>readClosureContractRegistrationDependencies(client,
+    {organizationScope:scope,user:{sub:identity.id,activeRole:identity.role}},
+    {contractId,engagementIds,checkedOn:new Date().toISOString().slice(0,10)},
+    (_req,_args,_alias,coverage)=>{coverage.entityWide=['Admin','HR'].includes(identity.role);});
   await pool.query('update users set employee_record_id=$1 where id=$2',[ownerId,identities.manager.id]);
   await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     values('syn-installment-reviewer','SYN-INSTALLMENT','Synthetic installment reviewer','installment@example.test','Manager','Delivery','US','director-commercial','Active',$1,$2)`,[scope.organizationId,scope.legalEntityId]);
@@ -262,6 +267,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     };
     const scheduled={contractVersionId:versionId,currency:'GBP',dueCount:1,dueAmount:'12000',futureCount:1,futureAmount:'345.6789'};
     if (reversalScenario==='stale reviewer') assert.equal(await outstandingSchedule(),null);
+    if (currentSchema) assert.deepEqual(await registrationPreflight(identities.manager,contractId),{blockers:[],unresolvedChecks:['fixedFeeInstallmentSchedule']});
     const grant='commercial.fixed_fee_eligibility.issue';
     const path='/fixed-fee-schedules/'+versionId+'/register';
     const command={installment:1,engagementId:engagement.result.id,reason:'Reviewed contractually due installment'};
@@ -271,6 +277,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       'insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[role,grant]);
     assert.equal((await issue(identities.reader)).status,409);
     if (reversalScenario==='stale reviewer') assert.deepEqual(await outstandingSchedule(),scheduled);
+    if (currentSchema) assert.deepEqual(await registrationPreflight(identities.manager,contractId),{blockers:['dueInstallmentsAwaitingRegistration','futureInstallmentsAwaitingRegistration'],unresolvedChecks:[]});
     if (reversalScenario==='stale reviewer') {
       const response=await apiRequest('/lifecycle/Engagement/'+engagement.result.id+'/readiness',{identity:identities.reader});
       assert.equal(response.status,200,JSON.stringify(response.body));
@@ -311,6 +318,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     await schedule.getByText(/Approval identities verified/).waitFor();
     const registered=(await saved.json()).receipts[0];
     if (reversalScenario==='stale reviewer') assert.deepEqual(await outstandingSchedule(),{...scheduled,dueCount:0,dueAmount:'0'});
+    if (currentSchema) assert.deepEqual(await registrationPreflight(identities.manager,contractId),{blockers:['futureInstallmentsAwaitingRegistration'],unresolvedChecks:[]});
     assert.equal((await issue(identities.reader)).body.receipts[0].itemId,registered.itemId);
     assert.equal((await issue(identities.reader,{...command,reason:'Changed reason'})).status,409);
     assert.equal((await apiRequest(path,{identity:identities.reader,headers:{'x-legal-entity-id':'other-synthetic-entity'}})).status,403);
@@ -611,6 +619,9 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await issueRetainer(retainerCommand)).status,409,'draft terms cannot generate charges');
     const unresolvedRetainer={currency:'GBP',count:1,amount:'3500',reason:'noMatchingSource'};
     const draftRetainerClosure=await apiRequest(retainerClosurePath,{identity:finance});
+    assert.deepEqual(await registrationPreflight(finance,savedRetainer.result.id),{
+      blockers:['retainerPeriodsAwaitingRegistration','retainerRegistrationNeedsReconciliation'],unresolvedChecks:[],
+    });
     assert.equal(draftRetainerClosure.status,200,JSON.stringify(draftRetainerClosure.body));
     assert.deepEqual(draftRetainerClosure.body.evidence.approvedPeriodRegistrationExceptions.retainer,[unresolvedRetainer]);
     assert.ok(draftRetainerClosure.body.unavailableEvidence.includes('approved period registration reconciliation'));
@@ -732,8 +743,12 @@ const verifyCommercialDrafting = async reversalScenario => {
         (_req,_args,_name,coverage)=>{coverage.entityWide=true;});
       assert.deepEqual(retained,{overlappingPeriods:false,totals:[],
         exceptions:[{...unresolvedRetainer,reason:'overlappingRegistration'}]});
+      assert.deepEqual(await registrationPreflight(finance,savedRetainer.result.id,[eng.body.id],partial),{
+        blockers:['retainerRegistrationNeedsReconciliation'],unresolvedChecks:[],
+      });
     } finally {await partial.query('rollback');partial.release();}
     assert.deepEqual(await pendingRetainerPeriods(),[]);
+    assert.deepEqual(await registrationPreflight(finance,savedRetainer.result.id,[eng.body.id]),{blockers:[],unresolvedChecks:[]});
     assert.deepEqual(await retainerEngagementReadiness(),[]);
     await (await showRetainerClosure()).getByText('No approved retainer statements awaiting registration.',{exact:true}).waitFor();
     assert.equal((await issueRetainer({...retainerCommand,reason:'Changed registration'})).status,409);
@@ -1678,6 +1693,9 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal(serviceProjectClosure.status,200);
       assert.deepEqual(serviceProjectClosure.body.evidence.unregisteredApprovedServicePeriods,approvedPeriod);
       assert.equal(serviceProjectClosure.body.evidence.unregisteredServiceUnitCharges,null);
+      assert.deepEqual(await registrationPreflight(finance,saved.result.id,[serviceEng.body.id]),{
+        blockers:['servicePeriodsAwaitingRegistration'],unresolvedChecks:['acceptedServiceUnitRegistration'],
+      });
       assert.equal((await issuePeriod()).body.charge.amount,'100.025');
       const noEngagement=await pool.connect();
       try {
@@ -1688,6 +1706,8 @@ const verifyCommercialDrafting = async reversalScenario => {
           {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},saved.result.id),{
           totals:approvedPeriod,exceptions:[{...approvedPeriod[0],reason:'noMatchingSource'}],
         });
+        assert.deepEqual((await registrationPreflight(finance,saved.result.id,[],noEngagement)).blockers,
+          ['servicePeriodsAwaitingRegistration','servicePeriodRegistrationNeedsReconciliation']);
       } finally {await noEngagement.query('rollback');noEngagement.release();}
       assert.equal((await issuePeriod({...issueBody,amount:'100.03'})).status,400);
       assert.equal((await issuePeriod({...issueBody,reviewId:crypto.randomUUID()})).status,409);
@@ -2084,6 +2104,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual(await pendingUnitCharges('Engagement',serviceEng.body.id),openUnitCharge);
       assert.deepEqual(await pendingUnitCharges('Project',serviceProject.body.id),openUnitCharge);
       assert.deepEqual(await pendingUnitCharges('Engagement',sibling.body.id),[]);
+      assert.ok((await registrationPreflight(finance,saved.result.id,[serviceEng.body.id])).blockers.includes('serviceUnitsAwaitingRegistration'));
+      assert.ok(!(await registrationPreflight(finance,saved.result.id,[sibling.body.id])).blockers.includes('serviceUnitsAwaitingRegistration'));
       assert.equal((await apiRequest(closurePath,{identity:finance,scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
       assert.equal((await serviceBill(replay.body.id,accepted.body.id,{body:{reviewId:accepted.body.id,amount:'9000',reason:'Invalid forged amount'}})).status,400);
@@ -2108,6 +2130,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       await billPage.getByText(/Approved unbilled · GBP 150.0000/).waitFor();
       assert.deepEqual(await pendingUnitCharges(),[]);
       assert.deepEqual(await pendingUnitCharges('Project',serviceProject.body.id),[]);
+      assert.ok(!(await registrationPreflight(finance,saved.result.id,[serviceEng.body.id])).blockers.includes('serviceUnitsAwaitingRegistration'));
       await (await showUnitClosure()).getByText('No accepted receipts with current charge evidence awaiting registration.',{exact:true}).waitFor();
       await billOperator.context.close();
       const billReceipt=await serviceBill(replay.body.id,accepted.body.id);

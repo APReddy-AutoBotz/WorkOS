@@ -7,6 +7,7 @@ import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
 import {readClosureBillingRegisterDependencies} from './closure-billing-preflight.mjs';
 import {readApprovedTmWorkDependencies} from '../commercial-tm/approved-work.mjs';
+import {readClosureContractRegistrationDependencies} from './closure-contract-registration.mjs';
 import {readApprovedCreditsAwaitingRegistration} from './closure-approved-credits.mjs';
 import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {readMilestoneSettlement} from './closure-milestone-settlement.mjs';
@@ -224,17 +225,22 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
     fail(403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED','Full worker, project, assignment, timesheet and approval access is required in the selected legal entity.');
 
   const root=await scopedEntity(client,req,type,id,{lock:false});
+  const checkedOn=await today(client);
   const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
   const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
   const projectId=type==='Project'?id:null;
   const billingRegisterBlockers=await readClosureBillingRegisterDependencies(client,req,engagementIds,projectId);
   const approvedTmWorkBlockers=await readApprovedTmWorkDependencies(client,req,engagementIds,projectId);
-  const unresolvedChecks=['approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership'];
+  const contractRegistration=await readClosureContractRegistrationDependencies(client,req,{
+    contractId:type==='Contract'?id:root.contract_id,model:type==='Contract'?null:root.model,engagementIds,checkedOn,
+  },visibility.buildEmployeeScopeWhere);
+  const unresolvedChecks=[...contractRegistration.unresolvedChecks,
+    'approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership'];
   if (approvedTmWorkBlockers===null) unresolvedChecks.unshift('approvedTmWorkBeforeRegistration');
   if (billingRegisterBlockers===null) unresolvedChecks.unshift('registeredBilling');
-  return {entityType:type,entityId:id,checkedOn:await today(client),available:false,
+  return {entityType:type,entityId:id,checkedOn,available:false,
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
-    billingRegisterBlockers,approvedTmWorkBlockers,unresolvedChecks};
+    billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;

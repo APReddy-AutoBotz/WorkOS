@@ -614,7 +614,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(preflight.response.headers.get('cache-control'),'no-store');
       assert.deepEqual(preflight.body,{entityType:type,entityId:id,checkedOn:today,available:false,
         workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
-        billingRegisterBlockers:null,approvedTmWorkBlockers:null,
+        billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],
         unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
@@ -627,12 +627,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const partialFinance=await request(managedPreflight);
     assert.equal(partialFinance.status,200);
     assert.equal(partialFinance.body.billingRegisterBlockers,null,'both managed-service billing source grants apply even before any register rows exist');
+    assert.deepEqual(partialFinance.body.contractRegistrationBlockers,[]);
+    assert.ok(partialFinance.body.unresolvedChecks.includes('approvedServicePeriodRegistration'));
+    assert.ok(!partialFinance.body.unresolvedChecks.includes('acceptedServiceUnitRegistration'));
     const periodGrant=await addFinanceGrants(['commercial.service_periods.issue']);
     const completeFinance=await request(managedPreflight);
     assert.equal(completeFinance.status,200);
     assert.deepEqual(completeFinance.body.billingRegisterBlockers,[]);
     assert.deepEqual(completeFinance.body.approvedTmWorkBlockers,[],'an engagement without T&M has no T&M work checks');
     assert.ok(!completeFinance.body.unresolvedChecks.includes('registeredBilling'));
+    assert.ok(!completeFinance.body.unresolvedChecks.includes('approvedServicePeriodRegistration'));
     assert.equal(completeFinance.body.available,false);
     await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
       [identities.manager.id,[...invoiceGrants,...periodGrant]]);

@@ -1369,7 +1369,13 @@ Check each reported category in the billing register and invoice workflows. A ch
 
 `approvedTmWorkBlockers` lists approved billable work awaiting valuation, valued work awaiting an exact register item, and work whose latest submission, decision or retained line cannot be verified. An empty array clears this check for the selected projects. A missing required valuation or billing permission returns `null` and adds `approvedTmWorkBeforeRegistration` to `unresolvedChecks`. Use the work approval record, valuation and register to resolve a blocker. Follow the ordinary correction workflow for missing or conflicting approval evidence. The registered billing check separately verifies subsequent confirmation.
 
-The endpoint reports categories without exposing hours, amounts or worker details. Pre-registration checks for other engagement models and additional commercial dependencies remain open. Application rollback removes the T&M pre-registration field without a migration.
+The endpoint reports categories without exposing hours, amounts or worker details. Milestone settlement, approved credits and additional commercial dependencies require separate checks. Application rollback removes the T&M pre-registration field without a migration.
+
+### Contract charges before registration
+
+`contractRegistrationBlockers` checks due and future fixed-fee installments, approved retainer and service periods, and accepted service units with a current charge. Project and engagement preflight use the parent contract for installments and periods. Project preflight uses the parent engagement for units. The endpoint uses the original source workflows' billing permissions. Missing permissions and unusable retained schedules appear in `unresolvedChecks` even when the blocker array is empty.
+
+Use the billing workflow to inspect an outstanding category. A period with overlapping evidence or an unavailable responsible billing source needs reconciliation before it can be registered. The register and confirmation checks apply after issuance. Application rollback removes this preflight field and requires no schema change.
 
 ### Credential change audit
 
