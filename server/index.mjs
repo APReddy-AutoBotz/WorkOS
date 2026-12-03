@@ -88,7 +88,7 @@ import {createApiTrafficMetrics} from './api/traffic-metrics.mjs';
 import {createRequestContextMiddleware} from './api/request-context.mjs';
 import {versionedApiErrorHandler, versionedApiResponseContract} from './api/v1/error-contract.mjs';
 import {createIdentityAccessMiddleware, readCookie, sessionEntraGroups} from './modules/identity-access/middleware.mjs';
-import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator, synchronizeEntraBinding} from './modules/identity-access/administration.mjs';
+import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator, replaceEmployeeDirectorScope, synchronizeEntraBinding} from './modules/identity-access/administration.mjs';
 import {createIdentityReadRouter} from './modules/identity-access/read-router.mjs';
 import {effectiveReleases, moduleReleased} from './modules/module-releases.mjs';
 import {recordAuditEvent} from './modules/audit/audit-record.mjs';
@@ -1951,14 +1951,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       isNew: !previous,
     });
     const mappedIds = Array.from(new Set([parsed.data.primary_country_director_id, ...parsed.data.mapped_country_director_ids].filter(Boolean)));
-    await client.query('delete from employee_country_director_map where employee_id = $1', [employee.id]);
-    for (const directorId of mappedIds) {
-      await client.query(`
-        insert into employee_country_director_map (employee_id, country_director_id)
-        values ($1,$2)
-        on conflict do nothing
-      `, [employee.id, directorId]);
-    }
+    const directorScope = await replaceEmployeeDirectorScope(client, employee.id, mappedIds);
 
     const accessChanged = previous && ((previous.status === 'Exited') !== (employee.status === 'Exited'));
     const previousAccess = accessChanged ? await lockLinkedWorkerAccess(client, req, employee.id) : null;
@@ -2036,8 +2029,8 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       action: previous ? 'Update Employee' : 'Create Employee',
       entityType: 'Employee',
       entityId: employee.id,
-      oldValue: previous,
-      newValue: employee,
+      oldValue: previous ? {...previous, mapped_country_director_ids: directorScope.before} : null,
+      newValue: {...employee, mapped_country_director_ids: directorScope.after},
       details: `${previous ? 'Updated' : 'Created'} employee ${employee.employee_id} and synchronized login`,
     });
     await client.query('commit');
@@ -6057,14 +6050,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         isNew: !previous,
       });
       const allMappedIds = Array.from(new Set([primaryDirectorId, ...mappedIds].filter(Boolean)));
-      await client.query('delete from employee_country_director_map where employee_id = $1', [employee.id]);
-      for (const directorId of allMappedIds) {
-        await client.query(`
-          insert into employee_country_director_map (employee_id, country_director_id)
-          values ($1,$2)
-          on conflict do nothing
-        `, [employee.id, directorId]);
-      }
+      const directorScope = await replaceEmployeeDirectorScope(client, employee.id, allMappedIds);
 
       const accessChanged = previous && ((previous.status === 'Exited') !== (employee.status === 'Exited'));
       const previousAccess = accessChanged ? await lockLinkedWorkerAccess(client, req, employee.id) : null;
@@ -6153,8 +6139,8 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         action: previous ? 'Import Update Employee' : 'Import Create Employee',
         entityType: 'Employee',
         entityId: employee.id,
-        oldValue: previous,
-        newValue: employee,
+        oldValue: previous ? {...previous, mapped_country_director_ids: directorScope.before} : null,
+        newValue: {...employee, mapped_country_director_ids: directorScope.after},
         details: `${previous ? 'Updated' : 'Created'} employee master record from CSV import`,
         source: 'Employee Master CSV',
         importBatchId,
