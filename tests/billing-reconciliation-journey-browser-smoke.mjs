@@ -1659,7 +1659,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(await financeReviews(),[0,0]);
           await inspectFinanceClosure();
           await financeReviewCount('Visible credit requests under review',0).waitFor();
-          await tmBalanceRow.getByRole('cell',{name:'No items awaiting confirmation',exact:true}).waitFor();
+          await tmBalanceRow.getByRole('cell',{name:'No visible items awaiting confirmation',exact:true}).waitFor();
           assert.deepEqual(closureDesk.errors,[]);
           assert.deepEqual(closureDesk.external,[]);
           const eventKey = lastDecision === 'Approved' ? 'approval.completed' : 'approval.rejected_or_correction_required';

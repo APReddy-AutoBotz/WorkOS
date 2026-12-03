@@ -54,7 +54,7 @@ function PendingBillingConfirmation({balances, project}: {balances: UnconfirmedB
       <tbody>{entries.flatMap(([source, rows]) => {
         const label = closureBillingLabels[source as keyof typeof closureBillingLabels];
         if (!rows?.length) return <tr key={source}><th scope="row">{label}</th>
-          <td colSpan={5}>{rows === null ? 'Billing review access required' : 'No items awaiting confirmation'}</td></tr>;
+          <td colSpan={5}>{rows === null ? 'Billing review access required' : 'No visible items awaiting confirmation'}</td></tr>;
         return rows.map(row => <tr key={`${source}:${row.currency}`}><th scope="row">{label}</th>
           <td>{row.currency}</td><td>{row.count}</td><td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td></tr>);
       })}</tbody>
