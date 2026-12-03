@@ -86,10 +86,18 @@ async function measurePage({browser, baseUrl, spec, session, token}) {
         const assets = resources.filter(item => /^\/assets\/.*\.(?:js|css)$/.test(new URL(item.name).pathname));
         const cached = assets.filter(asset => asset.transferSize === 0 && asset.decodedBodySize > 0).length;
         const history = resources.filter(item => new URL(item.name).pathname === '/api/timesheets');
+        const approvalDesk = resources.filter(item => new URL(item.name).pathname === '/api/v1/timesheets/approval-desk');
         return {milliseconds, assets: assets.length, cached, legacyTimesheetRequests: history.length,
-          legacyTimesheetDecodedBytes: history.reduce((total, item) => total + item.decodedBodySize, 0)};
+          legacyTimesheetDecodedBytes: history.reduce((total, item) => total + item.decodedBodySize, 0),
+          approvalDeskStatuses: approvalDesk.map(item => new URL(item.name).searchParams.get('status')),
+          approvalDeskDecodedBytes: approvalDesk.reduce((total, item) => total + item.decodedBodySize, 0)};
       });
       assert.ok(result.assets > 0, spec.name + ' must load the production frontend');
+      if (spec.path === '/timesheets/approval') {
+        assert.equal(result.legacyTimesheetRequests, 0, 'Approval Desk must avoid the full history route on startup');
+        assert.ok(result.approvalDeskStatuses.length > 0 && result.approvalDeskStatuses.every(status => status === 'Submitted'),
+          'Approval Desk must fetch only its starting status');
+      }
       return result;
     };
     const cold = await takeSample(() => page.goto(baseUrl + spec.path, {waitUntil: 'commit'}));
@@ -163,6 +171,25 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         assert.ok(result.maxWarmMs <= warmLimitMs,
           `${result.name} took up to ${result.maxWarmMs} ms with the browser cache warm. Target is ${warmLimitMs} ms.`);
       }
+      const identity = accounts.find(account => account.role === 'Admin');
+      const historicalWeek = '/api/v1/timesheets/approval-desk?status=Approved&week=2024-01-07';
+      const historicalIds = new Set();
+      let after = null;
+      for (const expectedLength of [100, 100, 50]) {
+        const result = await request(historicalWeek + (after ? '&after=' + after : ''), {identity});
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        assert.equal(result.body.rows.length, expectedLength);
+        for (const row of result.body.rows) {
+          assert.equal(row.status, 'Approved');
+          assert.equal(row.week_ending, '2024-01-07');
+          assert.equal(row.entries.length, 5);
+          assert.ok(!historicalIds.has(row.id), 'A historical timesheet must appear on only one page');
+          historicalIds.add(row.id);
+        }
+        after = result.body.nextCursor;
+        assert.equal(Boolean(after), expectedLength === 100);
+      }
+      assert.equal(historicalIds.size, 250);
     } finally {
       await browser.close();
     }
