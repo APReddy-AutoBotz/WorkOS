@@ -1275,6 +1275,12 @@ Apply migration 179 before activating expanded audit evidence for fixed-fee inst
 
 The billing event, approved-unbilled item and audit commit together. If the response is uncertain, inspect the register under the original legal entity and replay the original command with the same actor, active role and source if needed. An earlier application version can write its original ID-only receipt with migration 179 installed. Keep the migration and audit history on application rollback.
 
+### Commercial risk-notice policy audits
+
+Apply migration 180 before activating expanded audit history for fixed-fee risk, managed-service margin, purchase-order risk and retainer risk notice policies. Look for the corresponding **Configure** action under **Commercial Notifications** in the authorized legal entity. Compare the source, policy revision, effective date and locale. The audit marks changes to the commercial manager, finance owner and template. Open the authorized policy to inspect account assignments, the template or the reason for the change.
+
+An incomplete current audit rolls back the policy revision. Retry the original configuration to recover a committed version after an uncertain response. Keep migration 180 and existing audit receipts when rolling back the application. The earlier application can continue to publish with its original audit format.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

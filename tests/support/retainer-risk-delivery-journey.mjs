@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {processRetainerRisks} from '../../server/modules/commercial-drafting/retainer-risk-worker.mjs';
 import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
+import {commercialFixture} from './commercial-drafting-test.mjs';
+import {verifyRiskNoticePolicyRevisions} from './risk-notice-policy-audit-test.mjs';
 
 export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,request,manager,finance,contract,versionId,engagement,otherEngagementId,
   siblingInput,createContext,baseUrl}) {
@@ -56,6 +58,9 @@ export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,re
   await config.getByRole('button',{name:'Save notice policy'}).click();
   const saved=await saving;
   assert.equal(saved.status(),201,await saved.text());
+  await verifyRiskNoticePolicyRevisions({pool,scope:commercialFixture,actor:manager,sourceId:versionId,
+    action:'Configure Retainer Risk Notices',entityType:'Retainer Risk Policy',prior:(await saved.json()).latest,
+    publish:input=>post(policy,input),read:()=>request(policy)});
   assert.equal((await post(assignments,{...body,expectedVersion:1,engagementIds:[]})).status,201);
   const retry=async()=>{await pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[event.id]);await processRetainerRisks(pool);};
   await retry();
