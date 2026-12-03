@@ -1,6 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -443,6 +444,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).policy;
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'TmBillingPolicy', policy: policyResult, date: fx.today, actor: ids.manager,
+        legacyAfter: { policyId: policyResult.id, engagementId: roots.engagement.id },
+      });
       const requesterKey = await readApprovalOwner(request, ids.requester),
         requestBody = {
           expectedOwnerKey: requesterKey,
@@ -991,21 +996,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval,
         staleView = ok(await request(b + '/instances/' + stale.id, { identity: ids.manager }));
-      const nextPolicy = ok(
-        await request(b + '/policies', {
-          method: 'POST',
-          body: {
-            expectedOwnerKey: initial.ownerKey,
-            requestId: randomUUID(),
-            engagementId: roots.engagement.id,
-            expectedLatestId: policyResult.id,
-            effectiveFrom: fx.today,
-            definition: approvalDefinition,
-            reason: 'Synthetic replacement policy',
-          },
-        }),
-        201,
-      ).policy;
+      const replacePolicy = {
+        expectedOwnerKey: initial.ownerKey, requestId: randomUUID(), engagementId: roots.engagement.id,
+        expectedLatestId: policyResult.id, effectiveFrom: fx.today,
+        definition: { ...approvalDefinition, completionInApp: false }, reason: 'Synthetic replacement policy',
+      };
+      const publishPolicy = (body) => request(b + '/policies', { method: 'POST', body });
+      await assertIncompletePolicyRejected(pool, 'TmBillingPolicy', replacePolicy.requestId,
+        () => publishPolicy(replacePolicy));
+      const nextPolicy = ok(await publishPolicy(replacePolicy), 201).policy;
+      assert.equal((await publishPolicy({ ...replacePolicy, requestId: randomUUID() })).status, 409);
+      assert.equal(ok(await publishPolicy(replacePolicy)).replayed, true);
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'TmBillingPolicy', policy: nextPolicy, date: fx.today, actor: ids.manager,
+        prior: policyResult, priorDate: fx.today, changedRules: ['completionInApp'],
+        legacyAfter: { policyId: nextPolicy.id, engagementId: roots.engagement.id },
+      });
       assert.equal(
         (
           await request(b + '/instances/' + stale.id + '/decisions', {

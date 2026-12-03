@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processInvoiceStageNotices } from '../server/modules/invoice-approval/stage-notices.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
+import { assertCommercialPolicyPublication } from './support/commercial-policy-publication-audit-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -945,16 +946,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               reason:'Synthetic unavailable escalation account',definition:{...policy.definition,escalationUserId:ids.reader.id}},
           });
           assert.equal(invalidEscalation.status,403,JSON.stringify(invalidEscalation.body));
-          const deadlineAudit = async (policyId) => (await pool.query(`select user_id,active_role,organization_id,legal_entity_id,old_value,new_value
-            from audit_logs where module='Invoice Batch Approval' and action='Configure Policy' and entity_id=$1`, [policyId])).rows;
-          assert.deepEqual(await deadlineAudit(policy.id), [{
-            user_id:ids.requester.id, active_role:'Admin', organization_id:f.organizationId, legal_entity_id:f.legalEntityId,
-            old_value:null, new_value:{policyId:policy.id, engagementId:roots.engagement.id, stageDueMinutes:2},
-          }]);
+          await assertCommercialPolicyPublication(pool, {
+            entityType: 'InvoiceBatchPolicy', policy, date: fx.today, actor: ids.requester,
+            legacyAfter: { policyId: policy.id, engagementId: roots.engagement.id, stageDueMinutes: 2 },
+          });
           await ui
             .getByText('Operation recorded. Reload the current batch and reviews before another action.')
             .waitFor();
-          let latest = policy.id;
+          let latest = policy;
           for (let day = 1; day <= 21; day++) {
             latest = ok(
               await request(approvalRoute + '/policies', {
@@ -963,7 +962,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 body: {
                   expectedOwnerKey: savedPolicy.ownerKey,
                   requestId: randomUUID(),
-                  expectedLatestId: latest,
+                  expectedLatestId: latest.id,
                   engagementId: roots.engagement.id,
                   effectiveFrom: shift(fx.today, day),
                   definition: policy.definition,
@@ -971,7 +970,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 },
               }),
               201,
-            ).policy.id;
+            ).policy;
           }
           const scheduled = await load(requester);
           assert.equal(scheduled.effectivePolicy.id, policy.id);
@@ -982,11 +981,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByRole('button', { name: 'Record invoice approval policy' }).click();
           const nextPolicy = (await body(policyWait, 201)).policy;
           assert.equal(nextPolicy.definition.stageDueMinutes, undefined);
-          assert.deepEqual(await deadlineAudit(nextPolicy.id), [{
-            user_id:ids.requester.id, active_role:'Admin', organization_id:f.organizationId, legal_entity_id:f.legalEntityId,
-            old_value:{policyId:latest, stageDueMinutes:2},
-            new_value:{policyId:nextPolicy.id, engagementId:roots.engagement.id, stageDueMinutes:null},
-          }]);
+          await assertCommercialPolicyPublication(pool, {
+            entityType: 'InvoiceBatchPolicy', policy: nextPolicy, date: shift(fx.today, 22), actor: ids.requester,
+            prior: latest, priorDate: shift(fx.today, 21),
+            changedRules: ['stageDueMinutes', 'reminderLeadMinutes', 'escalationUserId', 'overdueTemplate'],
+            legacyBefore: { policyId: latest.id, stageDueMinutes: 2 },
+            legacyAfter: { policyId: nextPolicy.id, engagementId: roots.engagement.id, stageDueMinutes: null },
+          });
           const unauditedDeadlineRequest = randomUUID();
           await pool.query(`create function omit_invoice_deadline_audit() returns trigger language plpgsql as $$
             begin new.new_value := new.new_value - 'stageDueMinutes'; return new; end $$;
@@ -1006,7 +1007,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           } finally {
             await pool.query('drop trigger omit_invoice_deadline_audit on audit_logs; drop function omit_invoice_deadline_audit()');
           }
-          assert.equal(nextPolicy.previousId, latest);
+          assert.equal(nextPolicy.previousId, latest.id);
           await ui
             .getByText('Operation recorded. Reload the current batch and reviews before another action.')
             .waitFor();

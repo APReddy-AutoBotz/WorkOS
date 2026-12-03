@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
 import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
@@ -1670,6 +1671,38 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).rows[0].n,
           1,
         );
+        const policySource = await createAmendmentHierarchy(request, 'SYN-INVOICE-AUDIT', {
+          contract: { model: 'time_and_materials', startsOn: fx.today, endsOn: end, effectiveFrom: fx.today, currency: 'USD' },
+          engagement: { startsOn: fx.today, endsOn: end, currency: 'USD' },
+          project: { startsOn: fx.today, endsOn: end },
+        });
+        const policyEngagement = policySource.engagement.id;
+        const newPolicyCommand = {
+          expectedOwnerKey: invoiceRequesterKey, requestId: randomUUID(), engagementId: policyEngagement,
+          expectedLatestId: null, effectiveFrom: fx.today, reason: 'Synthetic initial publication evidence',
+          definition: { ...policyInput, engagementId: policyEngagement },
+        };
+        const submitPolicy = (body) => request(approvalRoute + '/policies', { method: 'POST', identity: ids.requester, body });
+        const initialAuditPolicy = ok(await submitPolicy(newPolicyCommand), 201).policy;
+        await assertCommercialPolicyPublication(pool, {
+          entityType: 'InvoiceBatchPolicy', policy: initialAuditPolicy, date: fx.today, actor: ids.requester,
+          legacyAfter: { policyId: initialAuditPolicy.id, engagementId: policyEngagement },
+        });
+        const revisePolicy = {
+          ...newPolicyCommand, requestId: randomUUID(), expectedLatestId: initialAuditPolicy.id,
+          reason: 'Synthetic version with revised stage order',
+          definition: { ...newPolicyCommand.definition, stages: [...policyInput.stages].reverse(), stageDueMinutes: 5 },
+        };
+        await assertIncompletePolicyRejected(pool, 'InvoiceBatchPolicy', revisePolicy.requestId, () => submitPolicy(revisePolicy));
+        const revisedAuditPolicy = ok(await submitPolicy(revisePolicy), 201).policy;
+        assert.equal((await submitPolicy({ ...revisePolicy, requestId: randomUUID() })).status, 409);
+        assert.equal(ok(await submitPolicy(revisePolicy)).replayed, true);
+        await assertCommercialPolicyPublication(pool, {
+          entityType: 'InvoiceBatchPolicy', policy: revisedAuditPolicy, date: fx.today, actor: ids.requester,
+          prior: initialAuditPolicy, priorDate: fx.today, changedRules: ['stages', 'stageDueMinutes'],
+          legacyBefore: { policyId: initialAuditPolicy.id, stageDueMinutes: null },
+          legacyAfter: { policyId: revisedAuditPolicy.id, engagementId: policyEngagement, stageDueMinutes: 5 },
+        });
         console.log('configured invoice review and cancellation via disposable real API/PostgreSQL passed.');
       }
     },

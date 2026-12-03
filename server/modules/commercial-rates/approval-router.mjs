@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -373,10 +374,10 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         before: prior ? { approvalEventId: prior.id, stageDueMinutes: previousDuration ?? null } : null,
         after: duration ?? null,
       };
-      await audit(c, r, 'Configure Candidate Approval', id, {
+      await audit(c, r, 'Configure Candidate Approval', id, await commercialPolicyPublicationAudit(c, 'candidate', id, scope(r), {
         oldValue: timing?.before,
         newValue: { approvalEventId: id, instanceId: id, ...(timing ? { stageDueMinutes: timing.after } : {}) },
-      });
+      }));
       if (commercialStageNoticeFields.some(key => Object.hasOwn(row.definition,key) || (prior && Object.hasOwn(prior.definition,key)))) {
         const settings = (definition) => ({
           reminderLeadMinutes:definition.reminderLeadMinutes ?? null,

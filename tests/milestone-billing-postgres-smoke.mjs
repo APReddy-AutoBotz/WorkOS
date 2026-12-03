@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -102,6 +103,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).policy;
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'MilestoneBillingPolicy', policy, date: fx.today, actor: ids.manager,
+        legacyAfter: { policyId: policy.id, engagementId: roots.engagement.id },
+      });
       const requesterKey = await readApprovalOwner(request, ids.requester),
         evidence = [
           {
@@ -507,21 +512,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await request(cancelPath, { method: 'POST', identity: ids.second,
           body: { ...command, expectedSequence: 0 } })).status, 409);
         const stale = await another('SYN-MILESTONE-3');
-        ok(
-          await request(route + '/policies', {
-            method: 'POST',
-            body: {
-              expectedOwnerKey: initial.ownerKey,
-              requestId: randomUUID(),
-              engagementId: roots.engagement.id,
-              expectedLatestId: policy.id,
-              effectiveFrom: fx.today,
-              definition,
-              reason: 'Synthetic policy revision',
-            },
-          }),
-          201,
-        );
+        const revisedPolicyBody = {
+          expectedOwnerKey: initial.ownerKey, requestId: randomUUID(), engagementId: roots.engagement.id,
+          expectedLatestId: policy.id, effectiveFrom: fx.today, reason: 'Synthetic policy revision',
+          definition: { ...definition, templates: definition.templates.map(t => ({
+            ...t, subject: 'Synthetic revised milestone {{sourceRef}}',
+          })) },
+        };
+        const submitPolicy = (body) => request(route + '/policies', { method: 'POST', body });
+        await assertIncompletePolicyRejected(pool, 'MilestoneBillingPolicy', revisedPolicyBody.requestId,
+          () => submitPolicy(revisedPolicyBody));
+        const revisedPolicy = ok(await submitPolicy(revisedPolicyBody), 201).policy;
+        assert.equal((await submitPolicy({ ...revisedPolicyBody, requestId: randomUUID() })).status, 409);
+        assert.equal(ok(await submitPolicy(revisedPolicyBody)).replayed, true);
+        await assertCommercialPolicyPublication(pool, {
+          entityType: 'MilestoneBillingPolicy', policy: revisedPolicy, date: fx.today, actor: ids.manager,
+          prior: policy, priorDate: fx.today, changedRules: ['templates'],
+          legacyAfter: { policyId: revisedPolicy.id, engagementId: roots.engagement.id },
+        });
         assert.equal((await firstDecision(stale.id, 'Approved')).status, 409);
         assert.equal(
           (

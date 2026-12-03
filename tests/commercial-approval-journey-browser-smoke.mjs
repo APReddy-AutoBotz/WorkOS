@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
+import { assertCommercialPolicyPublication } from './support/commercial-policy-publication-audit-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -382,13 +383,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           where action='Configure Stage Notifications' and entity_id=$1`,[configured.policy.id])).rows,[{
           old_value:null,new_value:{reminderLeadMinutes:2,escalationUserId:ids.reader.id,overdueTemplateConfigured:true},
         }]);
-        assert.deepEqual((await pool.query(`select user_id,active_role,old_value,new_value from audit_logs
-          where action='Configure Candidate Approval' and entity_id=$1`, [configured.policy.id])).rows, [{
-          user_id:ids.manager.id, active_role:'Admin', old_value:null,
-          new_value:{approvalEventId:configured.policy.id,instanceId:configured.policy.id,stageDueMinutes:5},
-        }]);
+        await assertCommercialPolicyPublication(pool, {
+          entityType: 'CommercialCandidateApproval', policy: configured.policy, date: fx.today, actor: ids.manager,
+          legacyAfter: { approvalEventId: configured.policy.id, instanceId: configured.policy.id, stageDueMinutes: 5 },
+        });
         const schedulePolicies = async (saved) => {
-          let latest = saved.policy.id;
+          let latest = saved.policy;
           const {stageDueMinutes: originalDuration,reminderLeadMinutes:_lead,escalationUserId:_target,
             overdueTemplate:_template,...untimed} = saved.policy.definition;
           for (let day = 1; day <= 11; day++) {
@@ -400,20 +400,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 body: {
                   expectedOwnerKey: saved.ownerKey,
                   requestId: crypto.randomUUID(),
-                  expectedLatestId: latest,
+                  expectedLatestId: previous.id,
                   effectiveFrom: shift(fx.today, day),
                   definition: day === 11 ? untimed : {...untimed, stageDueMinutes:7},
                   reason: 'Synthetic scheduled candidate policy',
                 },
               }),
-            ).policy.id;
+            ).policy;
             if (day === 1 || day === 11) {
-              const audit = (await pool.query(`select old_value,new_value from audit_logs where entity_id=$1
-                and action='Configure Candidate Approval'`, [latest])).rows;
-              assert.deepEqual(audit, [{
-                old_value:{approvalEventId:previous,stageDueMinutes:day===1 ? originalDuration : 7},
-                new_value:{approvalEventId:latest,instanceId:latest,stageDueMinutes:day===1 ? 7 : null},
-              }]);
+              await assertCommercialPolicyPublication(pool, {
+                entityType: 'CommercialCandidateApproval', policy: latest, date: shift(fx.today, day), actor: ids.manager,
+                prior: previous, priorDate: shift(fx.today, day - 1),
+                changedRules: day === 1
+                  ? ['stageDueMinutes', ...['reminderLeadMinutes', 'escalationUserId', 'overdueTemplate']
+                      .filter(field => Object.hasOwn(saved.policy.definition, field))]
+                  : ['stageDueMinutes'],
+                legacyBefore: { approvalEventId: previous.id, stageDueMinutes: day === 1 ? originalDuration : 7 },
+                legacyAfter: { approvalEventId: latest.id, instanceId: latest.id, stageDueMinutes: day === 1 ? 7 : null },
+              });
             }
           }
         };
