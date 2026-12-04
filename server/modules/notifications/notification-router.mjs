@@ -5,6 +5,7 @@ import {safeNotificationDeliveryResults, safeNotificationMetadata, safeNotificat
 import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
 import {approvalCompletionKey, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptKey, commercialRiskKey, invoiceActionChannelLedger, invoiceExportSuccessKey, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
+import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage} from '../../../shared/operational-alerts.mjs';
 
 const requiredInAppEvents = new Set([protectedApprovalCorrectionKey, ...PERIOD_NOTICE_KEYS,
   ...approvalStageChannelLedger.eventKeys, ...assignmentNoticeChannelLedger.eventKeys,
@@ -183,7 +184,8 @@ export const createNotificationRouter = ({
       join employees e on e.id = np.employee_id
       where ${where}
       order by e.name, np.event_type
-    `, params);
+    `, params, rows => rows.map(row => OPERATIONAL_ALERT_EVENTS.includes(row.event_type)
+      ? {...row, in_app:true, external_delivery_policy:'ConfiguredAlertRoute'} : row));
   });
 
   router.post('/notification-preferences', requireDatabase, requireAuth, requirePermission('notifications.view'), requireNotificationRelease, async (req, res) => {
@@ -208,9 +210,6 @@ export const createNotificationRouter = ({
     }
     const {email_frequency:emailFrequency, teams_frequency:teamsFrequency} = parsed.data;
     const changesFrequency = emailFrequency !== undefined || teamsFrequency !== undefined;
-    if (changesFrequency && !digestEvents.has(parsed.data.event_type)) {
-      return res.status(400).json({error:'Delivery frequency applies only to informational notices.'});
-    }
     const client = await pool.connect();
     try {
       await client.query('begin');
@@ -227,6 +226,14 @@ export const createNotificationRouter = ({
         await client.query('rollback');
         res.status(403).json({ error: 'Notification preference is outside active-role data scope' });
         return;
+      }
+      if (OPERATIONAL_ALERT_EVENTS.includes(parsed.data.event_type)) {
+        await client.query('rollback');
+        return res.status(409).json({code:'OPERATIONAL_ALERT_POLICY_MANAGED', error:operationalAlertPreferenceMessage});
+      }
+      if (changesFrequency && !digestEvents.has(parsed.data.event_type)) {
+        await client.query('rollback');
+        return res.status(400).json({error:'Delivery frequency applies only to informational notices.'});
       }
       if (changesFrequency && targetEmployee.id !== req.user.employeeRecordId) {
         await client.query('rollback');

@@ -176,22 +176,29 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      if (new URL(req.url()).pathname.startsWith('/api/') && req.method() !== 'GET') mutations.push(req.method());
    };
    page.on('request', recordMutation);
-   const failedHealth = route => route.fulfill({status:503,json:{database:'connected'}});
+   let healthUnavailable = true;
+   const failedHealth = route => healthUnavailable
+     ? route.fulfill({status:503,headers:{'cache-control':'no-store'},json:{database:'connected'}})
+     : route.continue();
    await page.route('**/api/health', failedHealth);
    await page.goto(fixtureUrl + '?scope');
    const retryScope = page.getByRole('button',{name:'Try again',exact:true});
    await retryScope.waitFor();
    assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
-   await page.unroute('**/api/health', failedHealth);
+   healthUnavailable = false;
+   const ready = await page.request.get(fixtureServer.url + '/api/health');
+   assert.equal(ready.status(),200,'The fixture proxy must reach the restored API');
    await retryScope.click();
-   await page.getByTestId('organization-scope-selected').waitFor();
+   const selectedWorkspace = page.getByTestId('organization-scope-selected');
+   await selectedWorkspace.getByRole('heading',{name:'Notifications',level:1,exact:true}).waitFor();
+   assert.equal(await selectedWorkspace.getAttribute('data-legal-entity-id'),f.legalEntityId);
 
-   await page.route('**/api/health', failedHealth);
+   healthUnavailable = true;
    await page.goto(fixtureUrl);
    const retryReads = page.getByRole('button',{name:'Retry notification reads',exact:true});
    await retryReads.waitFor();
    assert.equal(await page.getByText('No notifications in this scope.',{exact:true}).count(),0);
-   await page.unroute('**/api/health', failedHealth);
+   healthUnavailable = false;
    const failHistory = route => route.fulfill({status:503,json:{error:'private-fixture-error'}});
    const denyPreferences = route => route.fulfill({status:403,json:{error:'private-fixture-error'}});
    await page.route('**/api/notification-delivery-attempts', failHistory);
@@ -214,6 +221,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.deepEqual(initialRows.map(row=>row.id),['local']);
    await table().getByText('Failed',{exact:true}).waitFor();
    await page.getByLabel('Preference employee').waitFor();
+   for (const event of ['invoice_batch.export_failed', 'integration.delivery_failed_or_degraded']) {
+     const alertPolicy = page.getByRole('group', {name:event, exact:true});
+     await alertPolicy.getByText(/external alerts follow the configured alert route/i).waitFor();
+     assert.equal(await alertPolicy.getByRole('button').count(), 0);
+     assert.equal(await alertPolicy.getByRole('combobox').count(), 0);
+   }
    assert.deepEqual(mutations,[]);
    page.off('request', recordMutation);
    const markRead = page.getByRole('button',{name:'Mark read',exact:true});

@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Operational alert preferences
+
+For an invoice export failure or degraded integration, check the designated recipients, configured alert route and delivery history. Notification Center shows the mandatory in-app policy for `invoice_batch.export_failed` and `integration.delivery_failed_or_degraded`. An authorized personal preference write for either event returns HTTP 409 with `OPERATIONAL_ALERT_POLICY_MANAGED`. An existing preference row reports `in_app: true` and `external_delivery_policy: ConfiguredAlertRoute`. Its historical Email and Teams flags describe prior personal choices. The configured operational route governs external delivery.
+
+Application rollback requires no migration. Preserve preference rows, audit history and alert receipts. Older applications can display or save a personal opt-out for these alerts. Verify their actual delivery through the operational route and receipt history.
+
 ## Trace a corrected timesheet approval
 
 Find the timesheet in the approval desk for its legal entity. A corrected submission returns to **Pending**. The reviewer, decision time and rejection reason from the previous review remain available in its retained history. The original approval ID and its creation time stay stable. Use the submission sequence to distinguish reviews.

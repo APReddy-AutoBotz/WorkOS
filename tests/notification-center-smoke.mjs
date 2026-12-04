@@ -20,7 +20,7 @@ globalThis.sessionStorage = {
   },
 };
 
-const { DataStorage } = await import('../src/services/storage.ts');
+const { DataStorage, STORAGE_KEYS } = await import('../src/services/storage.ts');
 const { authService } = await import('../src/services/authService.ts');
 const { employeeService, leaveService, approvalService, notificationService } = await import('../src/services/api.ts');
 
@@ -79,6 +79,15 @@ const preference = (await notificationService.getPreferences()).find((item) =>
 );
 assert.equal(preference?.email, true, 'notification preferences should save email channel choices');
 assert.equal(preference?.teams, true, 'notification preferences should save Teams channel choices');
+
+for (const eventType of ['invoice_batch.export_failed', 'integration.delivery_failed_or_degraded']) {
+  const historical = {...preference, id:eventType, eventType, inApp:false};
+  const saved = DataStorage.get(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
+  DataStorage.set(STORAGE_KEYS.NOTIFICATION_PREFERENCES, [...saved, historical]);
+  assert.equal((await notificationService.getPreferences()).find(row => row.id === historical.id).inApp, true);
+  await assert.rejects(notificationService.savePreference(historical), /configured alert route/);
+  assert.deepEqual(DataStorage.get(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []).at(-1), historical);
+}
 
 const attempts = await notificationService.getDeliveryAttempts();
 assert.ok(attempts.length >= 2, 'notification sends should write delivery attempts');
