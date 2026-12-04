@@ -619,6 +619,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         purchaseOrderDependencies:null,ownershipBlockers:[],
         financeApprovalBlockers:null,billingEligibilityApprovalBlockers:{milestone:null,tm:null},
         commercialChangeApprovalBlockers:{ContractTerms:[],PurchaseOrder:null,Engagement:null,Project:null,TmValuationPolicy:null},
+        retainerCapacityFindings:[],
         unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
           'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','commercialBalances','otherPendingApprovals']});
     }
