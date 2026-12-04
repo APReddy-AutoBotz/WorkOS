@@ -170,13 +170,52 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
        && request.headers()['x-organization-id'] === f.organizationId
        && request.headers()['x-legal-entity-id'] === legalEntityId;
    }, {timeout:60000});
+   const fixtureUrl = fixtureServer.url + '/tests/fixtures/notification-diagnostics.html';
+   const mutations = [];
+   const recordMutation = req => {
+     if (new URL(req.url()).pathname.startsWith('/api/') && req.method() !== 'GET') mutations.push(req.method());
+   };
+   page.on('request', recordMutation);
+   const failedHealth = route => route.fulfill({status:503,json:{database:'connected'}});
+   await page.route('**/api/health', failedHealth);
+   await page.goto(fixtureUrl + '?scope');
+   const retryScope = page.getByRole('button',{name:'Try again',exact:true});
+   await retryScope.waitFor();
+   assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
+   await page.unroute('**/api/health', failedHealth);
+   await retryScope.click();
+   await page.getByTestId('organization-scope-selected').waitFor();
+
+   await page.route('**/api/health', failedHealth);
+   await page.goto(fixtureUrl);
+   const retryReads = page.getByRole('button',{name:'Retry notification reads',exact:true});
+   await retryReads.waitFor();
+   assert.equal(await page.getByText('No notifications in this scope.',{exact:true}).count(),0);
+   await page.unroute('**/api/health', failedHealth);
+   const failHistory = route => route.fulfill({status:503,json:{error:'private-fixture-error'}});
+   const denyPreferences = route => route.fulfill({status:403,json:{error:'private-fixture-error'}});
+   await page.route('**/api/notification-delivery-attempts', failHistory);
+   await page.route('**/api/notification-preferences', denyPreferences);
+   await retryReads.click();
+   await table().getByRole('alert').getByText('Delivery history is unavailable.').waitFor();
+   await page.getByText('Access to delivery preference history could not be confirmed.').waitFor();
+   await page.getByRole('button',{name:'Mark read',exact:true}).waitFor();
+   assert.equal(await page.getByText('No delivery attempts recorded.',{exact:true}).count(),0);
+   assert.equal(await page.getByLabel('Preference employee').count(),0);
+   assert.equal(await page.getByText('private-fixture-error').count(),0);
+   await page.unroute('**/api/notification-delivery-attempts', failHistory);
+   await page.unroute('**/api/notification-preferences', denyPreferences);
    const [initialDiagnostics] = await Promise.all([
      diagnosticsResponse(f.legalEntityId),
-     page.goto(`${fixtureServer.url}/tests/fixtures/notification-diagnostics.html`, {waitUntil:'domcontentloaded',timeout:60000}),
+     table().getByRole('button',{name:'Retry notification reads'}).click(),
    ]);
    assert.equal(initialDiagnostics.status(),200);
    const initialRows = await initialDiagnostics.json();
    assert.deepEqual(initialRows.map(row=>row.id),['local']);
+   await table().getByText('Failed',{exact:true}).waitFor();
+   await page.getByLabel('Preference employee').waitFor();
+   assert.deepEqual(mutations,[]);
+   page.off('request', recordMutation);
    const markRead = page.getByRole('button',{name:'Mark read',exact:true});
    const [readResponse] = await Promise.all([
      page.waitForResponse(response => response.request().method() === 'PATCH' &&
@@ -423,10 +462,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await invoiceSuccessPreference.getByRole('button',{name:'In-app',exact:true}).getAttribute('aria-pressed'),'false');
    assert.equal(await duePreference.getByLabel('Email delivery frequency').count(),0);
 
-   await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId});
    const [switchedDiagnostics] = await Promise.all([
      diagnosticsResponse(f.otherLegalEntityId),
-     page.reload({waitUntil:'domcontentloaded'}),
+     page.evaluate(scope=>{
+       sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+       window.dispatchEvent(new Event('workos:organization-scope-changed'));
+     },{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}),
    ]);
    assert.equal(switchedDiagnostics.status(),200);
    const switchedRows = await switchedDiagnostics.json();

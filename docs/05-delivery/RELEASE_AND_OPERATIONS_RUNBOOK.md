@@ -2,6 +2,8 @@
 
 ## Legacy approval and allocation notices
 
+If the organization selector cannot confirm access after an outage, use **Try again** once the API is available. In Notification Center, **Retry notification reads** reloads the current inbox and settings. A delivery-history error leaves the failed-attempt count unavailable. A preference read error hides its edit controls. The retry issues reads only. Resume any separate delivery investigation from its existing receipt.
+
 In Notification Center, open **Delivery Monitoring** for the selected legal entity. A legacy Email or Teams attempt marked **Held for reconciliation** shows its provider request ID. Match that ID against provider history to resolve an uncertain send or an expired claim. WorkOS holds that delivery during investigation. A plain **Pending** row has no verified hold displayed.
 
 Apply migration 192 before enabling the updated producers. Historical inbox items retain their original delivery history. New approval requests, decisions and allocation changes commit an inbox receipt and the selected external channels in the source transaction. The notification worker uses the committed message and checks current source ownership, employee and account scope, preferences, releases and destination before dispatch.

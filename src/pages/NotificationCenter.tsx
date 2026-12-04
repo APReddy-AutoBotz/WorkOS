@@ -1,5 +1,5 @@
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, MailCheck, Send, Settings2, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -8,6 +8,7 @@ import { allocationService, employeeService, notificationService, projectService
   type ProtectedApprovalChannelAttempt, type ProtectedApprovalChannelPolicy, type ProtectedApprovalChannelSettings,
   type RetainedChannelEvent } from '../services/api';
 import { authService } from '../services/authService';
+import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import { canManageNotifications } from '../services/accessControl';
 import { hasPermission } from '../services/permissions';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
@@ -216,8 +217,40 @@ const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: strin
   </Card>
 );
 
+const readProblem = (error: unknown, subject: string) => {
+  if (error instanceof ApiClientError && [401, 403].includes(error.status)) return `Access to ${subject} could not be confirmed.`;
+  if (error instanceof ApiClientError && error.status === 500) return `Could not load ${subject}.`;
+  return `${subject[0].toUpperCase()}${subject.slice(1)} is unavailable.`;
+};
+
+const readPanel = async <T,>(request: Promise<T[]>, subject: string) => {
+  try {
+    return {rows: await request, problem: ''};
+  } catch (error) {
+    return {rows: [], problem: readProblem(error, subject)};
+  }
+};
+
+const ReadFailure = ({message, retry}: {message: string; retry: () => void}) => (
+  <div role="alert" className="space-y-2 py-3">
+    <p>{message}</p>
+    <button type="button" className="btn-secondary px-3 py-2" onClick={retry}>Retry notification reads</button>
+  </div>
+);
+
 export const NotificationCenter = () => {
+  const [scopeVersion, setScopeVersion] = useState(0);
+  useEffect(() => {
+    const changeScope = () => setScopeVersion(version => version + 1);
+    window.addEventListener('workos:organization-scope-changed', changeScope);
+    return () => window.removeEventListener('workos:organization-scope-changed', changeScope);
+  }, []);
+  return <ScopedNotificationCenter key={scopeVersion}/>;
+};
+
+const ScopedNotificationCenter = () => {
   const user = authService.getCurrentUser();
+  const canManageNotificationOperations = canManageNotifications(user);
   const [events, setEvents] = useState<NotificationEvent[]>([]);
   const [templates, setTemplates] = useState<NotificationTemplate[]>([]);
   const [preferences, setPreferences] = useState<NotificationPreference[]>([]);
@@ -226,6 +259,10 @@ export const NotificationCenter = () => {
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readError, setReadError] = useState('');
+  const [panelErrors, setPanelErrors] = useState({templates: '', preferences: '', attempts: ''});
+  const loadVersion = useRef(0);
+  const mounted = useRef(false);
   const [notice, setNotice] = useState('');
   const [testEmployeeId, setTestEmployeeId] = useState('');
   const [preferenceEmployeeId, setPreferenceEmployeeId] = useState('');
@@ -233,33 +270,53 @@ export const NotificationCenter = () => {
   const [testChannels, setTestChannels] = useState<Array<'InApp' | 'Email' | 'Teams'>>(['InApp']);
 
   const refresh = async () => {
+    if (!mounted.current) return;
+    const version = ++loadVersion.current;
     setLoading(true);
-    const [eventRows, templateRows, preferenceRows, attemptRows, employeeRows, allocationRows, projectRows] = await Promise.all([
-      notificationService.getAll(),
-      notificationService.getTemplates().catch(() => []),
-      notificationService.getPreferences().catch(() => []),
-      notificationService.getDeliveryAttempts().catch(() => []),
-      employeeService.getAll(),
-      allocationService.getAll(),
-      projectService.getAll(),
-    ]);
-    setEvents(eventRows);
-    setTemplates(templateRows);
-    setPreferences(preferenceRows);
-    setAttempts(attemptRows);
-    setEmployees(employeeRows);
-    setAllocations(allocationRows);
-    setProjects(projectRows);
-    setTestEmployeeId(current => current || employeeRows[0]?.id || '');
-    setPreferenceEmployeeId(current => current || user?.id || employeeRows[0]?.id || '');
-    setLoading(false);
+    setReadError('');
+    try {
+      const [eventRows, templateRead, preferenceRead, attemptRead, employeeRows, allocationRows, projectRows] = await Promise.all([
+        notificationService.getAll(),
+        readPanel(canManageNotificationOperations ? notificationService.getTemplates() : Promise.resolve([]), 'the template list'),
+        readPanel(notificationService.getPreferences(), 'delivery preference history'),
+        readPanel(canManageNotificationOperations ? notificationService.getDeliveryAttempts() : Promise.resolve([]), 'delivery history'),
+        hasPermission(user, 'employees.view') ? employeeService.getDirectory() : [],
+        hasPermission(user, 'allocations.view') && hasPermission(user, 'projects.view') ? allocationService.getAll() : [],
+        hasPermission(user, 'projects.view') ? projectService.getAll() : [],
+      ]);
+      if (version !== loadVersion.current) return;
+      setEvents(eventRows);
+      setTemplates(templateRead.rows);
+      setPreferences(preferenceRead.rows);
+      setAttempts(attemptRead.rows);
+      setPanelErrors({templates: templateRead.problem, preferences: preferenceRead.problem, attempts: attemptRead.problem});
+      setEmployees(employeeRows);
+      setAllocations(allocationRows);
+      setProjects(projectRows);
+      setTestEmployeeId(current => employeeRows.some(row => row.id === current) ? current : employeeRows[0]?.id || '');
+      setPreferenceEmployeeId(current => current === user?.id || employeeRows.some(row => row.id === current)
+        ? current : user?.id || employeeRows[0]?.id || '');
+    } catch (error) {
+      if (version === loadVersion.current) setReadError(readProblem(error, 'the notification center'));
+    } finally {
+      if (version === loadVersion.current) setLoading(false);
+    }
+  };
+
+  const retryReads = () => {
+    resetBackendCheck();
+    void refresh();
   };
 
   useEffect(() => {
-    refresh();
+    mounted.current = true;
+    void refresh();
+    return () => {
+      ++loadVersion.current;
+      mounted.current = false;
+    };
   }, []);
 
-  const canManageNotificationOperations = canManageNotifications(user);
   const scopedEmployeeIds = useMemo(() => new Set(filterEmployeesByOrgVisibility({
     user,
     employees,
@@ -362,13 +419,14 @@ export const NotificationCenter = () => {
         breadcrumb={['Workforce OS', 'Notifications']}
       />
       {notice && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
-      {loading ? <Card>Loading notification center...</Card> : (
+      {loading ? <Card><p role="status">Loading notification center...</p></Card>
+        : readError ? <Card><ReadFailure message={readError} retry={retryReads}/></Card> : (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
             <Metric label="Unread" value={unread.length} sub="Open in-app events" icon={MailCheck} />
-            {canManageNotificationOperations && <Metric label="Templates" value={templates.length} sub="Configured event templates" icon={Settings2} />}
-            {canManageNotificationOperations && <Metric label="Delivery Risk" value={failedAttempts.length} sub="Failed delivery attempts" icon={ShieldAlert} />}
-            <Metric label="Preferences" value={visiblePreferences.length || 'Default'} sub="User preference rows" icon={CheckCircle2} />
+            {canManageNotificationOperations && <Metric label="Templates" value={panelErrors.templates ? 'Unavailable' : templates.length} sub="Configured event templates" icon={Settings2} />}
+            {canManageNotificationOperations && <Metric label="Delivery Risk" value={panelErrors.attempts ? 'Unavailable' : failedAttempts.length} sub="Failed delivery attempts" icon={ShieldAlert} />}
+            <Metric label="Preferences" value={panelErrors.preferences ? 'Unavailable' : visiblePreferences.length || 'Default'} sub="User preference rows" icon={CheckCircle2} />
           </div>
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.2fr_0.8fr]">
             <Card title="Notification Inbox">
@@ -394,7 +452,7 @@ export const NotificationCenter = () => {
             </Card>
             <div className="space-y-6">
               <Card title="Notification Preferences">
-                <div className="space-y-3">
+                {panelErrors.preferences ? <ReadFailure message={panelErrors.preferences} retry={retryReads}/> : <div className="space-y-3">
                   {canManageNotificationOperations && preferenceEmployees.length > 0 && (
                     <select className="input-field" aria-label="Preference employee" value={preferenceEmployeeId}
                       onChange={event => setPreferenceEmployeeId(event.target.value)}>
@@ -451,10 +509,11 @@ export const NotificationCenter = () => {
                     </div>
                   ))}
                   {preferenceRows.length === 0 && <p className="py-8 text-center text-sm font-bold text-slate-400">No preference events are configured.</p>}
-                </div>
+                </div>}
               </Card>
               {canManageNotificationOperations && (
                 <Card title="Admin Notification Templates">
+                  {panelErrors.templates && <ReadFailure message={panelErrors.templates} retry={retryReads}/>}
                   <div className="space-y-3">
                     {templates.map(template => (
                       <div key={template.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
@@ -523,7 +582,8 @@ export const NotificationCenter = () => {
                         <td className="py-3 pr-4">{new Date(attempt.attemptedAt).toLocaleString()}</td>
                       </tr>
                     ))}
-                    {attempts.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-sm font-bold text-slate-400">No delivery attempts recorded.</td></tr>}
+                    {panelErrors.attempts ? <tr><td colSpan={4}><ReadFailure message={panelErrors.attempts} retry={retryReads}/></td></tr>
+                      : attempts.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-sm font-bold text-slate-400">No delivery attempts recorded.</td></tr>}
                   </tbody>
                 </table>
               </div>
