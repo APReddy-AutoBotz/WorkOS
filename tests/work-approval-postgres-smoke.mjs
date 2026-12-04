@@ -1,8 +1,10 @@
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migrate.mjs';
-import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
+import { commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
 import { WORK_APPROVAL_BASE as base, workApprovalWorkers as workers, seedWorkApproval, withPreWorkApprovalMigrations, stagedDefinition, readApprovalOwner, adoptStagedPolicy, prepareStagedWork, submitStagedWork, stagedWorkEntries } from './support/work-approval-test.mjs';
 import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 const table = async (p, t) => (await p.query(`select to_jsonb(t)v from ${t} t order by to_jsonb(t)::text`)).rows, newTables = ['work_approval_policy_versions', 'work_approval_templates', 'work_approval_instances', 'work_approval_transitions', 'work_approval_events', 'work_approval_recipients', 'work_approval_notification_failures', 'work_approval_reads'];
@@ -11,7 +13,10 @@ await withCommercialDatabase(async ({ pool }) => withPreWorkApprovalMigrations(a
     await seedWorkApproval(pool);
     const keep = ['timesheets', 'timesheet_entries', 'work_submission_evidence', 'work_submission_decisions', 'approval_records', 'approval_delegations', 'notification_events', 'notification_templates', 'notification_preferences', 'notification_delivery_attempts', 'role_permissions', 'users', 'project_allocations', 'assignment_versions', 'worker_capacity_versions', 'native_forecast_evidence'], before = Object.fromEntries(await Promise.all(keep.map(async (t) => [t, await table(pool, t)])));
     for(const row of before.project_allocations)row.v.fixed_hours=null;
- assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('063_wos05_staged_work_approvals'));
+    const through186=await withCommercialMigrationsThrough(186,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+    const remainingMigrations=expectedMigrationsFrom('187_wos05_work_approval_lifecycle_lock');
+    assert.deepEqual(through186.applied,expectedMigrationsFrom('063_wos05_staged_work_approvals').slice(0,-remainingMigrations.length));
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,remainingMigrations);
     await includeReleaseGrant(pool, before.role_permissions);
     for (const t of newTables)
         assert.deepEqual(await table(pool, t), []);
@@ -63,9 +68,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await request(base + '/policies', { method: 'POST', body: { expectedOwnerKey: own, expectedLatestId: policy.id, effectiveFrom: shiftCapacityDate(next, 1), definition: stagedDefinition(identities), reason: 'Synthetic stale policy' } })).status, 409);
         // A change of worker binding between stages must roll back the decision and its notice.
         const beforeRebinding = await counts();
-        await pool.query('update users set employee_record_id=null where id=$1', [identities.first.id]);
-        await pool.query('update users set employee_record_id=$1 where id=$2', [workers.first, identities.second.id]);
-        const invalidHandoff = await decide(v, identities.manager);
+        const workSource=await pool.connect();
+        let queuedDecision;
+        try {
+            await workSource.query('begin');
+            await lockCommercialLifecycle(workSource,f);
+            await workSource.query('update users set employee_record_id=null where id=$1',[identities.first.id]);
+            await workSource.query('update users set employee_record_id=$1 where id=$2',[workers.first,identities.second.id]);
+            queuedDecision=decide(v,identities.manager);
+            await waitForAdvisoryWaiter(pool,workSource.processID);
+            await assert.rejects(pool.query('insert into work_approval_transitions(instance_id) values($1)',[v.id]),{code:'40001'});
+            await assert.rejects(pool.query('insert into work_submission_decisions(submission_id) values($1)',[v.submissionId]),{code:'40001'});
+            await assert.rejects(pool.query('update approval_records set status=status where id=$1',[legacyApproval.id]),{code:'40001'});
+            await workSource.query('commit');
+        } finally {await workSource.query('rollback');workSource.release();}
+        const invalidHandoff=await queuedDecision;
         assert.equal(invalidHandoff.status, 403);
         assert.equal(invalidHandoff.body.error.code, 'WORK_APPROVAL_SELF_DECISION');
         assert.deepEqual(await counts(), beforeRebinding);

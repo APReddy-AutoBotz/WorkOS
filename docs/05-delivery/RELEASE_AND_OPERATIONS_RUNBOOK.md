@@ -1433,6 +1433,12 @@ Apply migration `186_wos06_invoice_review_lifecycle_lock.sql` with the applicati
 
 A contending direct or older writer returns a retryable conflict. Reload the current receipt and retry the complete operation with its original request identity where the workflow supports replay. Application rollback retains migration 186, reservations and review history.
 
+### Work approval snapshots during closure
+
+Apply migration `187_wos05_work_approval_lifecycle_lock.sql` with the application. Governed work approval commands acquire the lifecycle lock before establishing the repeatable-read snapshot, so queued reviewers see source and identity changes committed during the wait. The same legal-entity lock covers work submission and assignment approval evidence, named-stage decisions and timesheet approval compatibility writes.
+
+A contending older or direct writer receives a retryable conflict. Read the current scoped receipt before retrying the full transaction. Application rollback retains migration 187 and the existing immutable work and decision history.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
