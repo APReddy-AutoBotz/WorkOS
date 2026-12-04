@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Trace a timesheet entry replacement
+
+In the selected legal entity, use an account with `audit.view` to read `GET /api/audit-logs`. Find the `Timesheet` record for the timesheet ID and operation ID. Web saves record **Create Timesheet** or **Update Timesheet**. Timesheet Import records **Import Create Timesheet** or **Import Update Timesheet** and includes the import batch ID.
+
+Compare the two `entryEvidence` lists by date, project or client, work type and category. Each row carries its physical entry ID, exact saved hours and billability. Replacing a week assigns new physical IDs. A change can move work between dates or projects even when the totals match. The general audit retains the existing evidence and source references. Authorized work reviewers can consult the submission history for submitted remarks.
+
+To roll back, redeploy the preceding application and retain the audit and work records. This change requires no schema migration. Earlier audit rows and new writes made on the older build may contain only entry IDs and evidence references. Use contemporaneous submission evidence where available. Treat missing historical entry detail as unknown.
+
 ## Trace a timesheet decision
 
 Use an account with `audit.view` in the selected legal entity to read `GET /api/audit-logs`. Find the **Timesheet** entry for the source ID and decision operation ID. The old and new header values show the status, who approved or rejected the timesheet, the decision time and any rejection reason. The approval desk records an **ApprovalRecord** entry for the same operation. A configured stage records a **WorkApprovalInstance** entry. An intermediate stage leaves the timesheet submitted. A legacy approval desk cancellation records the approval as cancelled and the timesheet as rejected.

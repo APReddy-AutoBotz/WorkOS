@@ -46,6 +46,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const race=await Promise.all([request('/api/timesheets',{method:'POST',body:workInput(roots.project.id,today)}),request('/api/timesheets',{method:'POST',body:workInput(roots.project.id,today)})]);
     assert.deepEqual(race.map(x=>x.status).sort(),[200,409]);const submitted=race.find(x=>x.status===200).body;assert.equal(submitted.work_assurance.governedEntryCount,1);
     const evidence=(await pool.query('select * from work_submission_evidence where timesheet_id=$1',[submitted.id])).rows[0];assert.equal(evidence.sequence,1);assert.equal(evidence.entries[0].references.length,3);assert.equal(evidence.entries[0].references[0].contractVersionId,roots.pin);assert.equal(evidence.entries[0].remark,'Synthetic submitted work note');
+    const {rows: [audit]} = await pool.query(`select new_value from audit_logs where entity_type='Timesheet'
+      and entity_id=$1 and action='Create Timesheet'`, [submitted.id]);
+    const [auditedWork] = audit.new_value.entryEvidence;
+    assert.equal(auditedWork.project_id, roots.project.id);
+    assert.equal(auditedWork.billable, evidence.entries[0].billable);
+    assert.equal(auditedWork.hours, evidence.entries[0].hours);
+    assert.equal(auditedWork.work_date, today);
+    assert.ok(!Object.hasOwn(auditedWork, 'remark') && !Object.hasOwn(auditedWork, 'policy'));
     const broad=await request('/api/timesheets');assert.equal(broad.status,200);assert.equal(broad.body.find(x=>x.id===submitted.id).work_assurance.entryCount,1);assert.doesNotMatch(JSON.stringify(broad.body),/billing metadata|billing_terms|budget_allocation|commercial_amendments|contractVersionId/);
     for(const sql of ['update work_submission_evidence set sequence=2 where id=$1','delete from work_submission_evidence where id=$1'])await assert.rejects(pool.query(sql,[evidence.id]),error=>Boolean(error.code));
     await assert.rejects(pool.query("update timesheet_entries set hours=9 where timesheet_id=$1",[submitted.id]),{code:'WWP01'});

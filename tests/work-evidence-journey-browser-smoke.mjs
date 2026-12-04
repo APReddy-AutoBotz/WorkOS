@@ -27,8 +27,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await context.addInitScript(({session,scope,token})=>{sessionStorage.setItem('workos_session',JSON.stringify(session));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);},{session:{id:f.ownerId,employeeId:f.ownerId,name:'Synthetic evidence operator',role:'Admin',permissionRole:'Admin',permissions:workPermissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.manager)});
    const page=await context.newPage();page.setDefaultTimeout(20000);const errors=[],external=[],writes=[];
    page.on('pageerror',error=>errors.push(error.message));page.on('request',req=>{if(/^https?:/.test(req.url())&&new URL(req.url()).origin!==baseUrl)external.push(req.url());if(new URL(req.url()).pathname==='/api/timesheets'&&req.method()==='POST')writes.push(req.postDataJSON());});
-   const ready=async owner=>owner.waitForFunction(()=>!document.querySelector('select[aria-label="Capture mode"]')?.disabled);
-   const loadPast=async owner=>{await owner.goto(`${baseUrl}/tests/fixtures/work-capture-modes.html`);await ready(owner);await owner.getByRole('button',{name:'Previous week',exact:true}).click();await ready(owner);};
+   const enabledMode = owner => owner.locator('select[aria-label="Capture mode"]:enabled');
+   const ready = owner => enabledMode(owner).waitFor();
+   const loadPast = async owner => {
+     await owner.goto(`${baseUrl}/tests/fixtures/work-capture-modes.html`);
+     const unavailable = owner.getByText('Work could not be loaded. Reload before editing.', {exact: true});
+     await enabledMode(owner).or(unavailable).waitFor();
+     if (await unavailable.isVisible()) await owner.getByRole('button', {name: 'Reload work', exact: true}).click();
+     await ready(owner);
+     await owner.getByRole('button', {name: 'Previous week', exact: true}).click();
+     await ready(owner);
+   };
    const rowFor=(owner,category)=>owner.locator('tbody tr').filter({has:owner.locator(`input[value="${category}"]`)});
    const edit=async(owner,category,value,day='Monday')=>{await rowFor(owner,category).getByRole('button',{name:`Edit ${day} remark`,exact:true}).click();await owner.getByLabel('Evidence URL (optional)',{exact:true}).fill(value);await owner.getByRole('button',{name:'Save Daily Remark',exact:true}).click();};
    const save=async owner=>{const wait=owner.waitForResponse(response=>new URL(response.url()).pathname==='/api/timesheets'&&response.request().method()==='POST');await owner.getByRole('button',{name:'Save Draft',exact:true}).click();return (await wait).status();};
@@ -40,6 +49,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await save(page),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
    let stored=await entries();assert.equal(stored.find(row=>row.category==='Synthetic Monday').evidence_url,nextLink);assert.equal(stored.find(row=>row.category==='Synthetic weekend').evidence_url,'https://example.test/weekend');assert.equal(stored.find(row=>row.category==='Synthetic zero').evidence_url,'https://example.test/zero');
    assert.equal(writes.at(-1).entries.length,3);assert(writes.at(-1).entries.every(row=>Object.hasOwn(row,'evidence_url')),'new UI sends a complete explicit replacement');
+   const history = await request('/api/audit-logs');
+   assert.equal(history.status, 200);
+   const change = history.body.find(record => record.entity_id === header && record.action === 'Update Timesheet');
+   const entryFor = (snapshot, category) => snapshot.entryEvidence.find(entry => entry.category === category);
+   assert.equal(entryFor(change.old_value, 'Synthetic Monday').evidence_url, link);
+   assert.equal(entryFor(change.new_value, 'Synthetic Monday').evidence_url, nextLink);
+   for (const snapshot of [change.old_value, change.new_value]) {
+     assert.equal(entryFor(snapshot, 'Synthetic weekend').work_date, saturday);
+     assert.equal(entryFor(snapshot, 'Synthetic zero').hours, '0');
+     assert.equal(entryFor(snapshot, 'Synthetic Monday').billable, false);
+   }
    await page.getByRole('button',{name:'Reload work',exact:true}).click();await ready(page);await page.getByLabel('Capture mode',{exact:true}).selectOption('daily');await page.getByLabel('Work date',{exact:true}).selectOption('2');
    assert.equal(await rowFor(page,'Synthetic Monday').getByRole('link',{name:'Open evidence',exact:true}).getAttribute('href'),nextLink);
    await edit(page,'Synthetic Monday','');assert.equal(await save(page),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();assert.equal((await entries()).find(row=>row.category==='Synthetic Monday').evidence_url,null);
