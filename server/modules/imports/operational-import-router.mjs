@@ -684,7 +684,7 @@ export const createOperationalImportRouter = ({
           timesheet=(await client.query("update timesheets set status='Submitted',submitted_at=now(),updated_at=now() where id=$1 returning *",[timesheet.id])).rows[0];
           await retainWorkSubmission(client,req,{...timesheet,week_ending:group.weekEnding},savedEntries,'Timesheet Import CSV');
           if(typeof upsertWorkApproval!=='function')throw new Error('Work import submission requires an approval writer.');
-          await upsertWorkApproval(client,req,{entityType:'Timesheet',entityId:String(timesheet.id),subjectEmployeeId:group.employee.id,requesterId:group.employee.id,requesterName:group.employee.name,status:'Pending',source:'Timesheet Import CSV'});
+          await upsertWorkApproval(client,req,{entityType:'Timesheet',entityId:String(timesheet.id),subjectEmployeeId:group.employee.id,requesterId:group.employee.id,requesterName:group.employee.name,status:'Pending',source:'Timesheet Import CSV',importBatchId});
         }
         await audit(client, req, {
           module: 'Import',

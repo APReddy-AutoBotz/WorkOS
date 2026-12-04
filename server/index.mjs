@@ -30,6 +30,7 @@ import {createTmBillingRouter} from './modules/tm-billing/router.mjs';
 import {createRateCandidateRouter} from './modules/commercial-rates/router.mjs';
 import {createWorkforceDirectoryRouter} from './modules/workforce/directory-router.mjs';
 import {legacyApprovalScope} from './modules/approvals/legacy-approval-scope.mjs';
+import {currentApprovalRecord, saveApprovalRequest} from './modules/approvals/approval-request.mjs';
 import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegation-router.mjs';
 
 import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
@@ -679,51 +680,10 @@ const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reaso
   return updated;
 };
 
-const upsertApprovalRecord = async (client, req, {
-  entityType,
-  entityId,
-  subjectEmployeeId,
-  requesterId,
-  requesterName,
-  approverRole = null,
-  status = 'Pending',
-  comments = null,
-  source = 'Web',
-  dueAt = null,
-  suppressNotification = false,
-}) => {
-  const result = await client.query(`
-    insert into approval_records (
-      entity_type, entity_id, subject_employee_id, requester_id, requester_name,
-      approver_role, active_role, status, comments, source, due_at
-    )
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-    on conflict (entity_type, entity_id) do update set
-      subject_employee_id = excluded.subject_employee_id,
-      requester_id = excluded.requester_id,
-      requester_name = excluded.requester_name,
-      approver_role = coalesce(excluded.approver_role, approval_records.approver_role),
-      active_role = excluded.active_role,
-      status = excluded.status,
-      comments = excluded.comments,
-      source = excluded.source,
-      due_at = excluded.due_at,
-      updated_at = now()
-    returning *
-  `, [
-    entityType,
-    entityId,
-    subjectEmployeeId,
-    requesterId,
-    requesterName,
-    approverRole,
-    req.user?.activeRole || null,
-    status,
-    comments,
-    source,
-    dueAt,
-  ]);
-  if(status==='Pending'&&entityType==='Timesheet'&&await startWorkApproval(client,req,entityId,workApprovalOptions))return result.rows[0];
+const upsertApprovalRecord = async (client, req, input) => {
+  const approval = await saveApprovalRequest(client, req, input);
+  const {entityType, entityId, subjectEmployeeId, requesterName, status = 'Pending', suppressNotification} = input;
+  if (status === 'Pending' && entityType === 'Timesheet' && await startWorkApproval(client, req, entityId, workApprovalOptions)) return approval;
   if (status === 'Pending' && !suppressNotification) {
     await recordLegacyNotification(client, req, {
       recipientEmployeeId: subjectEmployeeId,
@@ -735,7 +695,7 @@ const upsertApprovalRecord = async (client, req, {
       severity: 'Info',
     }, audit);
   }
-  return result.rows[0];
+  return approval;
 };
 
 const decideApprovalRecord = async (client, req, { entityType, entityId, status, comments = null, suppressNotification = false }) => {
@@ -3336,7 +3296,7 @@ app.get('/api/approvals', requireDatabase, requireAuth, requirePermission('appro
     ${approvalSelect}
     where (${where}) and ar.entity_type not in ('CommercialCandidateApproval','TmBillingEligibilityApproval','InvoiceBatchApproval','MilestoneBillingEligibilityApproval')
     order by case when ar.status = 'Pending' then 0 else 1 end, ar.created_at desc
-  `, params);
+  `, params, rows => rows.map(currentApprovalRecord));
 });
 
 app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePermission('approvals.view'), async (req, res) => {
@@ -3480,7 +3440,7 @@ app.get('/api/reports/approval-sla', requireDatabase, requireAuth, requirePermis
       ${approvalSelect}
       where ${where}
       order by ar.created_at desc
-    `, params)).rows;
+    `, params)).rows.map(currentApprovalRecord);
     const pending = rows.filter(row => row.status === 'Pending');
     const now = Date.now();
     const ages = pending.map(row => Math.max(0, (now - new Date(row.created_at).getTime()) / 36e5));
