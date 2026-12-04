@@ -93,7 +93,7 @@ export const assignEmployeeRoles = async (client, req, {
 };
 
 export const synchronizeEntraBinding = async (client, req, {
-  employeeId, userId, previousSubject, nextSubject, subjectSpecified, getPermissions, audit,
+  employeeId, userId, previousSubject, nextSubject, subjectSpecified, getPermissions, audit, importBatchId, sourceIdentifier,
 }) => {
   if (!subjectSpecified) return;
   const before = previousSubject || null, after = nextSubject || null;
@@ -110,10 +110,20 @@ export const synchronizeEntraBinding = async (client, req, {
       {statusCode:403, code:'MODULE_DISABLED'});
   }
   if (after) {
-    await client.query(`insert into identity_provider_links(id,employee_id,provider,provider_subject,status)
+    const {rows: [saved]} = await client.query(`insert into identity_provider_links(id,employee_id,provider,provider_subject,status)
       values ('identity-link-'||gen_random_uuid()::text,$1,'entra',$2,'Linked')
-      on conflict(employee_id,provider) do update set provider_subject=excluded.provider_subject,status='Linked',updated_at=now()`,
+      on conflict(employee_id,provider) do update set provider_subject=excluded.provider_subject,status='Linked',updated_at=now()
+      returning provenance_reference, status`,
     [employeeId, after]);
+    await audit(client, req, {
+      module: 'Identity', action: 'Set Worker Identity Binding', entityType: 'IdentityProviderLink', entityId: saved.provenance_reference,
+      oldValue: {status: link?.status ?? null, hasEmployeeSubject: Boolean(before), hasUserSubject: Boolean(user?.entra_object_id)},
+      newValue: {status: saved.status, hasEmployeeSubject: true, hasUserSubject: true, providerIdentifierChanged: link?.provider_subject !== after},
+      details: link ? 'Updated the worker login binding.' : 'Created the worker login binding.',
+      source: importBatchId ? 'Employee Master CSV' : 'Web',
+      sourceIdentifier: sourceIdentifier ?? saved.provenance_reference, importBatchId,
+      importProcessingResult: importBatchId ? 'Success' : null,
+    });
   } else {
     // A durable revocation record must also cover pre-link legacy identities.
     // Otherwise callbacks can bootstrap the old user subject back into Linked.
