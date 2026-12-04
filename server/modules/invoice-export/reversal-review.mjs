@@ -66,5 +66,5 @@ export function registerReversalReview(router, { path, handle, inspect, envelope
         reviewerId: submitted.reviewerId, reviewerRole: submitted.reviewerRole, deliveryId },
       details: 'Submitted the retained reversal request to its first named reviewer.' });
     return { ...(await envelope(c, r)), requestId: existing.id, review: submitted, replayed: false };
-  }));
+  }, {sourceLock:true}));
 }

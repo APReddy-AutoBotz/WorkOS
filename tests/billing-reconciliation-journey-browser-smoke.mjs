@@ -2,6 +2,7 @@ import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
 import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDependencies} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import {readPendingFinanceReviews,readClosureFinanceApprovalDependencies} from '../server/modules/commercial-drafting/closure-finance-reviews.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import { canonicalHours } from '../shared/work-hours.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
@@ -1398,6 +1399,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Submit reversal for independent review' }).click();
           const submittedReview = (await body(sentReview, 201)).review;
           assert.equal(submittedReview.reviewerId, ids.manager.id);
+          if (!historicalOrder) {
+            const preflight=await pool.connect();
+            try {
+              await preflight.query('begin');
+              await lockCommercialLifecycle(preflight,f);
+              await assert.rejects(pool.query('insert into invoice_reversal_decisions(review_id) values($1)',[submittedReview.id]),{code:'40001'});
+            } finally {await preflight.query('rollback');preflight.release();}
+          }
           assert.deepEqual(await financeReviews(),[0,1]);
           assert.deepEqual(await financePreflight(),['creditReviewsAwaitingDecision']);
           await inspectFinanceClosure();

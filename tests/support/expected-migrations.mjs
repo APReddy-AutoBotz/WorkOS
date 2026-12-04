@@ -212,6 +212,7 @@ const expected = [
   '183_wos06_invoice_settlement_lifecycle_lock',
   '184_wos06_service_decision_lifecycle_lock',
   '185_wos06_project_cost_lifecycle_lock',
+  '186_wos06_invoice_review_lifecycle_lock',
 ];
 
 export function expectedMigrationsFrom(first) {

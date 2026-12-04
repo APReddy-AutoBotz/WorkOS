@@ -10,6 +10,7 @@ import { capacityCanonical, capacityHash } from '../planning/worker-capacity-ser
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { approvalEventIdentity } from '../../../shared/work-approval.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { currentStageDeadline } from '../../../shared/approval-stage-deadline.mjs';
 import { invoiceStageNoticeHistory } from './stage-notices.mjs';
@@ -66,6 +67,7 @@ export const createInvoiceBatchApprovalRouter = (o) => {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write) await lockCommercialLifecycle(c,r.organizationScope);
       const out = await fn(c, r);
       await c.query('commit');
       begun = false;

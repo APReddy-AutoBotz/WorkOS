@@ -75,5 +75,5 @@ export function registerReversalDecisions(router, { handle, requirePermission, a
       entityId: decisionId,reason:d.reason,newValue:{reviewId:review.id,sequence,decision:d.decision,confirmationId:d.confirmationId},
       details:'Recorded an independent reversal decision against the inspected export.' });
     return { status:201,body:{ review: await inspect(c,r,false), replayed:false } };
-  }));
+  }, {sourceLock:true}));
 }

@@ -85,7 +85,7 @@ export function registerCorrectionDrafts(router,{handle,authorize,batch,envelope
     await audit(c,r,{module:'Invoice Corrections',action:isCancel?'Cancel Correction Draft':'Reserve Correction Credits',entityType:'Correction Draft',
       entityId:cancellationId??batchId,reason:d.reason,details:isCancel?'Released all credit reservations.':'Reserved whole credits from the original export.',newValue:{batchId,itemIds:result.itemIds,currency:result.currency,total:result.total}});
     return {...await envelope(c,r),originalId:orig.id,receipt:result,replayed:false};
-  });
+  }, {sourceLock:true});
   router.post(path,write(false));
   router.post(path+'/cancel',write(true));
 }

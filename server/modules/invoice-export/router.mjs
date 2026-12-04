@@ -56,13 +56,14 @@ export const createInvoiceCsvRouter = (o) => {
     o.requireDatabase,
     o.requireAuth,
   );
-  const handle = (write, fn) => async (r, res) => {
+  const handle = (write, fn, {sourceLock=false}={}) => async (r, res) => {
     let c,
       begun = false;
     try {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write && sourceLock) await lockCommercialLifecycle(c,r.organizationScope);
       const out = await fn(c, r);
       await c.query('commit');
       begun = false;
