@@ -621,6 +621,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         commercialChangeApprovalBlockers:{ContractTerms:[],PurchaseOrder:null,Engagement:null,Project:null,TmValuationPolicy:null},
         retainerCapacityFindings:[],
         serviceDecisionBlockers:{retainer:[],servicePeriods:[],serviceUnits:[]},
+        fixedFeeExpenses:{approvalBlockers:[],budgetFindings:[]},
         unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
           'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','commercialBalances','otherPendingApprovals']});
     }
@@ -831,11 +832,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
 });
 await withCommercialDatabase(async({pool})=>{
   await withCommercialMigrationsThrough(183,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('184_wos06_service_decision_lifecycle_lock'));
+  const serviceUpgrade=await withCommercialMigrationsThrough(184,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+  assert.deepEqual(serviceUpgrade.applied,['184_wos06_service_decision_lifecycle_lock']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('185_wos06_project_cost_lifecycle_lock'));
   const sources=[
     ['commercial_retainer_statements','RST01'],['commercial_retainer_reviews','RSR02'],
     ['commercial_service_period_reviews','P0002'],['commercial_service_unit_evidence','MSU01'],
-    ['commercial_service_unit_reviews','MSU04'],
+    ['commercial_service_unit_reviews','MSU04'],['commercial_project_cost_entries','PCE01'],
   ];
   const locked=await pool.connect();
   try {

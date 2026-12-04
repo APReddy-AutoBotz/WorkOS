@@ -1421,6 +1421,12 @@ Follow the category in its source workflow. A superseded or invalid preparer or 
 
 Apply migration `184_wos06_service_decision_lifecycle_lock.sql` with the application revision. Retainer statement and review writes and managed-service period and unit writes acquire the legal entity's lifecycle lock. Under contention a direct or older writer must retry the complete transaction and recheck the source. Application rollback retains migration 184 and the recorded decisions.
 
+### Fixed-fee project costs and expense balances in closure preflight
+
+`fixedFeeExpenses` identifies undecided project costs and reports unused or exceeded expense budgets and approved spend against an unset budget. It uses only independently approved non-labor costs in the retained currency and expense budgets effective on the checked UTC day. Project preflight covers that project's expenses. Engagement and contract preflight include their scoped fixed-fee projects and engagement budgets. Finance source access is required. Missing permissions leave the relevant check unresolved.
+
+Review pending entries in the project cost workspace. Investigate an expense balance that needs reconciliation before relying on its amount. The preflight exposes categories without exact amounts or worker details. Its budget observations identify residuals for disposition. Apply migration `185_wos06_project_cost_lifecycle_lock.sql` with the application. Direct and older project cost writers under contention must retry the complete transaction. Application rollback retains migration 185, cost entries and decisions.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

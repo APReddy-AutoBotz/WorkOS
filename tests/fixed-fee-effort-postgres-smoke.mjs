@@ -4,6 +4,8 @@ import {verifyRiskDelivery} from './support/fixed-fee-risk-delivery-journey.mjs'
 import {verifyRiskNoticePolicy} from './support/fixed-fee-risk-policy-journey.mjs';
 import {assertRiskNoticePolicyAudit} from './support/risk-notice-policy-audit-test.mjs';
 import {budgetWarningStatus} from '../server/modules/commercial-drafting/fixed-fee-risk.mjs';
+import {readClosureFixedFeeExpenses} from '../server/modules/commercial-drafting/closure-fixed-fee-expenses.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {verifyFeeStatement} from './support/fixed-fee-statement-journey.mjs';
 import {withLockedFeeDate,assertFeePeriodConflict} from './support/fixed-fee-period-authority.mjs';
 import {verifyFixedFeeProgress} from './support/fixed-fee-progress-journey.mjs';
@@ -358,6 +360,9 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const expense={id:randomUUID(),projectId:project.id,day:today,amount:'12.3456',reference:'SYN-FIXED-TRAVEL'};
     const decision={id:expense.id,decision:'Approved',reason:'Synthetic finance verification'};
     const writeCost=(suffix,body,identity)=>request(expensePath+suffix,{method:'POST',body,identity});
+    const expenseClosure=(identity,projectId=null,client=pool)=>readClosureFixedFeeExpenses(client,
+      {organizationScope:commercialFixture,user:{sub:identity.id,activeRole:identity.role}},
+      {engagementIds:[engagement.id],projectId,checkedOn:today});
     assert.equal((await writeCost('',expense,identities.requester)).status,403);
     for(const account of [identities.requester,identities.second]){
       const worker='cost-worker-'+account.id;
@@ -368,12 +373,43 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.equal((await writeCost('',{...expense,id:randomUUID(),projectId:commercialFixture.foreignProjectId??'other-scoped-project'},identities.requester)).status,404);
     const prepared=await writeCost('',expense,identities.requester);
     assert.equal(prepared.status,201,JSON.stringify(prepared.body));
+    assert.deepEqual(await expenseClosure(identities.second),{approvalBlockers:['projectCostsAwaitingDecision'],budgetFindings:['unusedExpenseBudget']});
+    assert.deepEqual(await expenseClosure(identities.second,project.id),{approvalBlockers:['projectCostsAwaitingDecision'],budgetFindings:[]});
+    assert.deepEqual(await expenseClosure(identities.second,'other-scoped-project'),{approvalBlockers:[],budgetFindings:[]});
+    assert.deepEqual(await expenseClosure(identities.reader),{approvalBlockers:null,budgetFindings:null});
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.project_costs.decide'");
+    assert.deepEqual(await expenseClosure(identities.second),{approvalBlockers:null,budgetFindings:['unusedExpenseBudget']});
+    await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.project_costs.decide'");
+    const closureLock=await pool.connect();
+    try {
+      await closureLock.query('begin');
+      await lockCommercialLifecycle(closureLock,commercialFixture);
+      await assert.rejects(pool.query(`insert into commercial_project_cost_entries(organization_id,legal_entity_id) values($1,$2)`,
+        [commercialFixture.organizationId,commercialFixture.legalEntityId]),{code:'40001'});
+      await assert.rejects(pool.query('update commercial_project_cost_entries set decision=$2 where id=$1',[expense.id,'Approved']),{code:'40001'});
+    } finally {await closureLock.query('rollback');closureLock.release();}
     assert.equal((await writeCost('',{...expense,id:randomUUID()},identities.requester)).status,409);
     assert.equal((await writeCost('',expense,identities.requester)).status,201);
     assert.equal((await writeCost('/decisions',decision,identities.requester)).status,403);
     assert.equal((await request(comparisonPath)).body.projectCosts.amount,'0');
     const approved=await writeCost('/decisions',decision,identities.second);
     assert.equal(approved.status,201,JSON.stringify(approved.body));
+    assert.deepEqual(await expenseClosure(identities.second),{approvalBlockers:[],budgetFindings:['approvedExpenseWithoutBudget','expenseBudgetExceeded']});
+    assert.deepEqual(await expenseClosure(identities.second,project.id),{approvalBlockers:[],budgetFindings:['approvedExpenseWithoutBudget']});
+    await pool.query(`insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing`,
+      [identities.second.id,['projects.view','allocations.view','timesheets.submit','approvals.view','employees.view']]);
+    const closure=await request(`/lifecycle/Contract/${contract.id}/preflight`,{identity:identities.second});
+    assert.equal(closure.status,200,JSON.stringify(closure.body));
+    assert.deepEqual(closure.body.fixedFeeExpenses,{approvalBlockers:[],budgetFindings:['approvedExpenseWithoutBudget','expenseBudgetExceeded']});
+    const mismatchedCost=await pool.connect();
+    try {
+      await mismatchedCost.query('begin');
+      await mismatchedCost.query(`create temporary table commercial_project_cost_entries on commit drop as
+        select * from public.commercial_project_cost_entries`);
+      await mismatchedCost.query("update commercial_project_cost_entries set currency='USD' where id=$1",[expense.id]);
+      assert.deepEqual(await expenseClosure(identities.second,null,mismatchedCost),
+        {approvalBlockers:[],budgetFindings:['expenseBalancesNeedReconciliation']});
+    } finally {await mismatchedCost.query('rollback');mismatchedCost.release();}
     assert.equal((await writeCost('/decisions',decision,identities.second)).status,201);
     const total=(await request(comparisonPath)).body.projectCosts;
     assert.equal(total.entries,1);
@@ -418,6 +454,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.equal((await warnings()).body.budgetWarning.percent,'80');
     assert.equal(futureBudget.expenseBudget,'0');
     assert.deepEqual((await expenseRisk()).body.expenseBudget,{amount:'9.1234',amendmentId:event.id,effectiveOn:today});
+    assert.deepEqual((await expenseClosure(identities.second)).budgetFindings,['approvedExpenseWithoutBudget','expenseBudgetExceeded']);
     assert.equal((await request(riskPath+today+'&view=expense_budget',{identity:identities.reader})).status,403);
     assert.equal(futureBudget.laborCostBudget,'0');
     assert.equal(futureBudget.budgetHours,'0');
