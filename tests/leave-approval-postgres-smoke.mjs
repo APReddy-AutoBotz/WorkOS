@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
+import {assertLeaveDecisionAudit, readLeaveDecision, refuseLeaveDecisionAudit} from './support/leave-decision-audit.mjs';
 import {createNotificationProviders} from '../server/modules/notifications/notification-providers.mjs';
 import {processLegacyNotificationChannels} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
 import {randomUUID} from 'node:crypto';
@@ -63,6 +64,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   }finally{await sql.query('rollback');sql.release();}
   const original=await table(pool,'leave_approval_instances');
   ok(await decideLeave(request,ids.manager,i),201);const first=await readLeaveReview(request,i.id);assert.equal(first.state.status,'Pending');assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+  const interimAudit = await pool.query("select id from audit_logs where entity_type='LeaveRequest' and entity_id=$1 and action in ('Approved Leave','Rejected Leave')", [id]);
+  assert.equal(interimAudit.rowCount, 0, 'a pending stage does not decide the leave source');
   const oldTransitions=(await pool.query('select * from leave_approval_transitions where instance_id=$1 order by sequence',[i.id])).rows;
   ok(await request('/api/leave/requests/'+id,{method:'PATCH',identity:ids.reader,body:{...editBody,reason:'Synthetic revised private leave reason'}}));
   const revisions=await leaveReviews(request,id);assert.equal(revisions.length,2);assert.equal(revisions[0].current,false);assert.equal(revisions[1].revision,2);assert.equal(revisions[1].policy.id,p.id);assert.equal(revisions[1].state.sequence,0);assert.notEqual(revisions[1].sourceToken,i.sourceToken);assert.deepEqual((await table(pool,'leave_approval_instances')).filter(x=>original.some(y=>y.v.id===x.v.id)),original);assert.deepEqual((await pool.query('select * from leave_approval_transitions where instance_id=$1 order by sequence',[i.id])).rows,oldTransitions);
@@ -72,7 +75,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const race=await Promise.all([decideLeave(request,ids.manager,revised,'Approved',key),decideLeave(request,ids.manager,revised,'Approved',key)]);assert.deepEqual(race.map(r=>r.status).sort(),[200,201]);assert.deepEqual(race[0].body.receipt,race[1].body.receipt);assert.equal((await decideLeave(request,ids.manager,revised,'Approved',key,'Different content')).status,409);
   let current=await readLeaveReview(request,revised.id);assert.equal(current.state.sequence,1);assert.equal(await leaveCapacity(request,today,ids.reader),'8');
   const rejectedBefore=await before();await pool.query("update users set status='Inactive'where id=$1",[ids.reader.id]);try{assert.equal((await decideLeave(request,ids.second,current,'Rejected')).status,409);assert.deepEqual(await before(),rejectedBefore);}finally{await pool.query("update users set status='Active'where id=$1",[ids.reader.id]);}
-  const rejectKey=randomUUID();ok(await decideLeave(request,ids.second,current,'Rejected',rejectKey),201);assert.equal((await pool.query('select status from leave_requests where id=$1',[id])).rows[0].status,'Rejected');assert.equal(await leaveCapacity(request,today,ids.reader),'8');assert.equal((await pool.query("select count(*)::int n from leave_approval_recipients r join leave_approval_events e on e.id=r.event_id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'",[revised.id])).rows[0].n,1);
+  const rejectKey=randomUUID(), beforeRejection=await readLeaveDecision(pool,id);
+  const rejected=await decideLeave(request,ids.second,current,'Rejected',rejectKey);
+  ok(rejected,201);
+  await assertLeaveDecisionAudit(pool,{id,actor:ids.second,response:rejected.response,before:beforeRejection,
+    status:'Rejected',reason:rejected.body.receipt.reason});
+  assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+  assert.equal((await pool.query("select count(*)::int n from leave_approval_recipients r join leave_approval_events e on e.id=r.event_id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'",[revised.id])).rows[0].n,1);
   // A new request starts a new explicit source; rejection does not reopen it.
   const next=await createLeave(request,fx),firstNext=next.instance;ok(await decideLeave(request,ids.manager,firstNext),201);current=await readLeaveReview(request,firstNext.id);
   // Final calendar and paid-balance validation occurs before any final effect.
@@ -108,7 +117,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const {leave,instance}=await createLeave(request,fx);
   const balance=async()=>(await pool.query("select used_days::numeric::float8 used from leave_balances where employee_id=$1 and leave_type_id='leave-type-annual'",[f.ownerId])).rows[0].used;
   const previous=await balance();
-  ok(await decideLeave(request,ids.manager,instance),201);
+  const beforeDecision=await readLeaveDecision(pool,leave.id), key=randomUUID();
+  const affected=['leave_requests','leave_balances','approval_records','leave_approval_transitions',
+    'leave_approval_events','leave_approval_recipients','leave_approval_deliveries','audit_logs'];
+  const snapshot=()=>Promise.all(affected.map(name=>table(pool,name)));
+  const pending=await snapshot();
+  await refuseLeaveDecisionAudit(pool,async()=>{
+    const refused=await decideLeave(request,ids.manager,instance,'Approved',key);
+    assert.equal(refused.status,422);
+    assert.equal(refused.body.code,'WORK_APPROVAL_AUTHORITY');
+    assert.deepEqual(await snapshot(),pending);
+  });
+  const accepted=await decideLeave(request,ids.manager,instance,'Approved',key);
+  ok(accepted,201);
+  assert.equal(ok(await decideLeave(request,ids.manager,instance,'Approved',key)).replayed,true);
+  await assertLeaveDecisionAudit(pool,{id:leave.id,actor:ids.manager,response:accepted.response,
+    before:beforeDecision,status:'Approved',reason:accepted.body.receipt.reason});
   const final=await readLeaveReview(request,instance.id);
   assert.equal(final.state.status,'Approved');
   assert.equal(final.transitions.length,1);
