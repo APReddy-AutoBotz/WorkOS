@@ -618,8 +618,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],milestoneBlockers:null,approvedCreditBlockers:null,
         purchaseOrderDependencies:null,ownershipBlockers:[],
         financeApprovalBlockers:null,billingEligibilityApprovalBlockers:{milestone:null,tm:null},
+        commercialChangeApprovalBlockers:{ContractTerms:[],PurchaseOrder:null,Engagement:null,Project:null,TmValuationPolicy:null},
         unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
-          'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialBalances','otherPendingApprovals']});
+          'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','commercialBalances','otherPendingApprovals']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
     await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'commercial.purchase_orders.release']);
@@ -627,6 +628,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const result=await request(projectPreflight);
       assert.equal(result.status,200,JSON.stringify(result.body));
       assert.deepEqual(result.body.purchaseOrderDependencies,{blockers:['purchaseOrdersAwaitingRelease'],hasUnusedAuthority:false});
+      assert.deepEqual(result.body.commercialChangeApprovalBlockers.PurchaseOrder,[]);
       assert.ok(!result.body.unresolvedChecks.includes('purchaseOrders'));
     } finally {
       await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.manager.id,'commercial.purchase_orders.release']);

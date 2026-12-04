@@ -1401,6 +1401,12 @@ For application rollback, retain migration 183 and settlement history. Under con
 
 The API returns categories without counts, worker records or amounts. Missing invoice or source permissions return `null` for the affected check and add its key to `unresolvedChecks`. Application rollback removes these fields without a migration.
 
+### Pending commercial changes in closure preflight
+
+`commercialChangeApprovalBlockers` reports submitted contract term revisions, purchase-order releases, engagement and project budgets, and T&M valuation policies across the selected scope. The parent contract supplies contract and PO reviews. The parent engagement supplies its own budget and valuation reviews. Each selected project supplies its own budget reviews. An exact retained version, release or amendment clears the related approval. Rejected and unsubmitted proposals are excluded.
+
+Use the source workflow to inspect each open stage or approved change. `needsRevalidation` identifies an unapplied review whose effective policy, ownership or retained source pin has changed. Retain the review and follow the existing authorized commercial workflow for disposition. The API returns categories without proposal IDs, participant identities, terms or amounts. An applicable source without current access returns `null` and adds `commercialChangeApprovals` to `unresolvedChecks`. Application rollback removes this field without a migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
