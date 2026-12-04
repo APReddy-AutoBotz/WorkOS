@@ -17,6 +17,7 @@ import {readClosureOwnershipDependencies} from './closure-ownership.mjs';
 import {readClosureCommercialApprovalDependencies,readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
 import {readClosureRetainerCapacity} from './closure-retainer-capacity.mjs';
 import {readClosureServiceDecisions} from './closure-service-decisions.mjs';
+import {readClosureFixedFeeExpenses} from './closure-fixed-fee-expenses.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
@@ -247,8 +248,11 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
   const retainerCapacityFindings=await readClosureRetainerCapacity(client,req,{contractId,model:type==='Contract'?null:root.model,checkedOn});
   const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model:type==='Contract'?null:root.model,engagementIds,checkedOn});
+  const fixedFeeExpenses=await readClosureFixedFeeExpenses(client,req,{engagementIds,projectId,checkedOn});
   const unresolvedChecks=[...contractRegistration.unresolvedChecks,
     'commercialBalances','otherPendingApprovals'];
+  if (fixedFeeExpenses.approvalBlockers===null) unresolvedChecks.unshift('projectCostApprovals');
+  if (fixedFeeExpenses.budgetFindings===null) unresolvedChecks.unshift('fixedFeeExpenseBalances');
   if (Object.values(serviceDecisionBlockers).includes(null)) unresolvedChecks.unshift('serviceDecisions');
   if (retainerCapacityFindings===null) unresolvedChecks.unshift('retainerCapacity');
   if (Object.values(commercialChangeApprovalBlockers).includes(null)) unresolvedChecks.unshift('commercialChangeApprovals');
@@ -264,7 +268,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
     milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
-    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,unresolvedChecks};
+    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,fixedFeeExpenses,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;
