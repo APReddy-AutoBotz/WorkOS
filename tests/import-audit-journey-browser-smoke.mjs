@@ -461,7 +461,14 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await producerPage.getByRole('heading',{name:'Governance Review',exact:true}).waitFor();
     assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
     assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,5);
-    await producerPage.goto(browserUrl+'/import-export');
+    const [employeeWorkspace] = await Promise.all([
+      producerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/import-export-logs'
+        && r.request().headers()['x-legal-entity-id']===f.legalEntityId),
+      producerPage.goto(browserUrl+'/import-export'),
+    ]);
+    assert.equal(employeeWorkspace.status(),200);
+    await producerPage.getByTestId('organization-scope-selected').waitFor();
+    await producerPage.waitForLoadState('networkidle');
     const employees=producerPage.locator('div.bg-white.border.rounded-2xl').filter({has:producerPage.getByText(/^Bulk onboard or update /)});
     await employees.waitFor();
     const header=(await readFile(new URL('../templates/import/employees-template.csv',import.meta.url),'utf8')).trim().split(/\r?\n/)[0];
