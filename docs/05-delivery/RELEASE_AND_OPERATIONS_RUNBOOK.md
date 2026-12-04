@@ -1389,6 +1389,12 @@ Use the billing workflow to inspect an outstanding category. A period with overl
 
 `ownershipBlockers` verifies the contract customer and current scoped responsibility for the selected engagement and governed projects. The retained manager must match the project record. Effective amendments supply the applicable dates for an owner or manager, and internal and pre-sales ownership uses a scoped business unit or cost centre covering those dates. Correct a discrepancy in the source workspace. The API returns categories without names, owner IDs or order amounts. Application rollback removes these fields with zero migrations.
 
+### Invoice settlement writes and the lifecycle lock
+
+Apply migration `183_wos06_invoice_settlement_lifecycle_lock.sql` with the application revision. Purchase-order commitments and manual invoice confirmation take the legal entity's lifecycle lock before invoice or order row locks. The database guard makes a contending older or direct writer retry the entire transaction. Reinspect the current source before retrying and reuse the original request details when applicable. The lock covers database writes and audit evidence. Downstream delivery uses its existing workflow.
+
+For application rollback, retain migration 183 and settlement history. Under contention an older writer can return a retryable conflict and roll back. Migration replay preserves existing confirmations and order commitments. Terminal closure and the remaining writer protections require additional checks.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

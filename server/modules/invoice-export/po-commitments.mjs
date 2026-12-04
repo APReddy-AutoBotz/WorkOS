@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {assertCommercialAuthority} from '../commercial-drafting/service.mjs';
+import {lockCommercialLifecycle} from '../commercial-drafting/project-mutation.mjs';
 import {workApprovalOwner} from '../approvals/work-approval-service.mjs';
 
 export function registerPoCommitments(router,{handle,parse,batch,authorize,envelope,audit,fail}) {
@@ -43,6 +44,7 @@ export function registerPoCommitments(router,{handle,parse,batch,authorize,envel
   router.post(path,handle(true,async(c,r)=>{
     const data=parse(command,r.body);
     if(data.expectedOwnerKey!==workApprovalOwner(r)) throw fail(403,'PO_AUTHORITY_CHANGED','Reload the current scope.');
+    await lockCommercialLifecycle(c,r.organizationScope);
     const {id,lineId,row}=await access(c,r,true);
     const prior=await receipt(c,lineId);
     if(prior) {
