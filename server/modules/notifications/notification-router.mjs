@@ -3,13 +3,9 @@ import {Router} from 'express';
 import {z} from 'zod';
 import {safeNotificationDeliveryResults, safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
 import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
-import {approvalCompletionKey, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptKey, commercialRiskKey, invoiceActionChannelLedger, invoiceExportSuccessKey, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
-import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
-import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage} from '../../../shared/operational-alerts.mjs';
+import {approvalCompletionKey, invoiceExportSuccessKey} from './protected-approval-channel-queue.mjs';
+import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../../shared/notification-preferences.mjs';
 
-const requiredInAppEvents = new Set([protectedApprovalCorrectionKey, ...PERIOD_NOTICE_KEYS,
-  ...approvalStageChannelLedger.eventKeys, ...assignmentNoticeChannelLedger.eventKeys,
-  ...invoiceActionChannelLedger.eventKeys, commercialPromptKey, commercialRiskKey]);
 const digestEvents = new Set([approvalCompletionKey, invoiceExportSuccessKey]);
 const deliveryFrequency = z.enum(['Immediate', 'Daily']);
 
@@ -184,8 +180,11 @@ export const createNotificationRouter = ({
       join employees e on e.id = np.employee_id
       where ${where}
       order by e.name, np.event_type
-    `, params, rows => rows.map(row => OPERATIONAL_ALERT_EVENTS.includes(row.event_type)
-      ? {...row, in_app:true, external_delivery_policy:'ConfiguredAlertRoute'} : row));
+    `, params, rows => rows.map(row => ({
+      ...row,
+      in_app: requiresInAppReceipt(row.event_type) || row.in_app,
+      ...(OPERATIONAL_ALERT_EVENTS.includes(row.event_type) ? {external_delivery_policy:'ConfiguredAlertRoute'} : {}),
+    })));
   });
 
   router.post('/notification-preferences', requireDatabase, requireAuth, requirePermission('notifications.view'), requireNotificationRelease, async (req, res) => {
@@ -261,7 +260,7 @@ export const createNotificationRouter = ({
           updated_at = now()
         returning *
       `, [parsed.data.id || null, targetEmployee.id, parsed.data.event_type,
-        requiredInAppEvents.has(parsed.data.event_type) || parsed.data.in_app, parsed.data.email, parsed.data.teams]);
+        requiresInAppReceipt(parsed.data.event_type) || parsed.data.in_app, parsed.data.email, parsed.data.teams]);
       const preference = changesFrequency
         ? (await client.query(`update notification_preferences
             set email_frequency=coalesce($2,email_frequency), teams_frequency=coalesce($3,teams_frequency)

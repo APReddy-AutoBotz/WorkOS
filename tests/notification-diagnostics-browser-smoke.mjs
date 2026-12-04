@@ -398,6 +398,24 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
 
    const preferenceCard = page.locator('.dashboard-card').filter({has:page.getByRole('heading',{name:'Notification Preferences'})});
    await preferenceCard.getByLabel('Preference employee').selectOption(f.ownerId);
+   for (const key of ['ApprovalRequested','ApprovalDecided','AllocationChangeApproved']) {
+     const tile = preferenceCard.getByText(key,{exact:true}).locator('..');
+     const receipt = tile.getByRole('button',{name:'In-app required',exact:true});
+     assert.equal(await receipt.isDisabled(),true,key);
+     assert.equal(await receipt.getAttribute('aria-pressed'),'true');
+     assert.equal(await tile.getByRole('button',{name:'Email',exact:true}).isEnabled(),true);
+     assert.equal(await tile.getByRole('button',{name:'Teams',exact:true}).isEnabled(),true);
+   }
+   const allocationTile = preferenceCard.getByText('AllocationChangeApproved',{exact:true}).locator('..');
+   const [allocationWrite] = await Promise.all([
+     page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),
+     allocationTile.getByRole('button',{name:'Teams',exact:true}).click(),
+   ]);
+   assert.equal(allocationWrite.status(),200);
+   const allocationChannels = await allocationWrite.json();
+   assert.deepEqual([allocationChannels.employee_id,allocationChannels.event_type,allocationChannels.in_app,
+     allocationChannels.email,allocationChannels.teams],[f.ownerId,'AllocationChangeApproved',true,false,true]);
+   await page.getByText('AllocationChangeApproved teams preference updated.',{exact:true}).waitFor();
    const preferenceTile = preferenceCard.getByText('ApprovalRequested',{exact:true}).locator('..');
    const [preferenceWrite] = await Promise.all([
      page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/notification-preferences'),

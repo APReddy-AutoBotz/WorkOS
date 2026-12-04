@@ -1,5 +1,5 @@
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
-import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage} from '../../shared/operational-alerts.mjs';
+import {LEGACY_RECEIPT_EVENTS, OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, MailCheck, Send, Settings2, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -352,7 +352,7 @@ const ScopedNotificationCenter = () => {
 
   const eventTypes = useMemo(() => {
     const fromTemplates = templates.map(template => template.eventType);
-    return Array.from(new Set([...fromTemplates, 'ApprovalRequested', 'ApprovalDecided', 'TestDelivery',
+    return Array.from(new Set([...fromTemplates, ...LEGACY_RECEIPT_EVENTS, 'TestDelivery',
       ...Object.keys(retainedChannelEventLabels), ...OPERATIONAL_ALERT_EVENTS])).sort();
   }, [templates]);
 
@@ -495,8 +495,7 @@ const ScopedNotificationCenter = () => {
                           ['email', 'Email'],
                           ['teams', 'Teams'],
                         ] as const).map(([key, label]) => {
-                          const required = key === 'inApp' && !optionalRetainedChannelEvents.has(preference.eventType)
-                            && Object.hasOwn(retainedChannelEventLabels, preference.eventType);
+                          const required = key === 'inApp' && requiresInAppReceipt(preference.eventType);
                           return (
                             <button
                               key={key}

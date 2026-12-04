@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Approval and allocation channel preferences
+
+In Notification Center, open **Notification Preferences** for the scoped employee. `ApprovalRequested`, `ApprovalDecided` and `AllocationChangeApproved` each have a required inbox receipt and separate Email and Teams choices. The allocation choice is available before an administrator adds a template. The dispatch worker checks current preferences, releases and the recipient’s destination before sending.
+
+The preference API reports required in-app delivery even when an older row stored `false`. Reading the preference preserves that row. An authorized channel save records its actual prior values and the new settings. Canonical informational completion and invoice-success events retain their own in-app and digest choices.
+
+For application rollback, retain preference records and audit history. On an older build, the allocation controls may be absent and a displayed in-app opt-out can disagree with the committed inbox receipt. Verify delivery against the receipt and attempt history.
+
 ## Operational alert preferences
 
 For an invoice export failure or degraded integration, check the designated recipients, configured alert route and delivery history. Notification Center shows the mandatory in-app policy for `invoice_batch.export_failed` and `integration.delivery_failed_or_degraded`. An authorized personal preference write for either event returns HTTP 409 with `OPERATIONAL_ALERT_POLICY_MANAGED`. An existing preference row reports `in_app: true` and `external_delivery_policy: ConfiguredAlertRoute`. Its historical Email and Teams flags describe prior personal choices. The configured operational route governs external delivery.

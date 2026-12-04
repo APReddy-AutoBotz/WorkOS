@@ -89,6 +89,21 @@ for (const eventType of ['invoice_batch.export_failed', 'integration.delivery_fa
   assert.deepEqual(DataStorage.get(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []).at(-1), historical);
 }
 
+for (const eventType of ['ApprovalRequested','ApprovalDecided','AllocationChangeApproved','work_period.submission_overdue']) {
+  const historical = {...preference, id:'old-'+eventType, eventType, inApp:false, email:false, teams:true};
+  const saved = DataStorage.get(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
+  DataStorage.set(STORAGE_KEYS.NOTIFICATION_PREFERENCES, [...saved, historical]);
+  const visible = (await notificationService.getPreferences()).find(row => row.id === historical.id);
+  assert.deepEqual(visible, {...historical,inApp:true}, eventType);
+  assert.deepEqual(DataStorage.get(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []).at(-1), historical);
+  await notificationService.savePreference({...historical,email:true,teams:false});
+  assert.deepEqual(DataStorage.get(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []).at(-1),
+    {...historical,inApp:true,email:true,teams:false});
+}
+const optional = {...preference,id:'optional-completion',eventType:'approval.completed',inApp:false};
+await notificationService.savePreference(optional);
+assert.equal((await notificationService.getPreferences()).find(row=>row.id===optional.id).inApp,false);
+
 const attempts = await notificationService.getDeliveryAttempts();
 assert.ok(attempts.length >= 2, 'notification sends should write delivery attempts');
 assert.ok(attempts.every((attempt) => attempt.provider === 'mock'), 'local notification delivery should use mock provider');

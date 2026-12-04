@@ -1,14 +1,12 @@
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
 import {assignmentEffectiveNoticeKey} from '../../../shared/assignment-effective-notice.mjs';
 import {INVOICE_ACTION_REQUIRED} from '../../../shared/invoice-action-required.mjs';
+import {protectedApprovalCorrectionKey, approvalStageActionKey, approvalStageOverdueKey,
+  commercialPromptKey, commercialRiskKey} from '../../../shared/notification-preferences.mjs';
 
-export const protectedApprovalCorrectionKey = 'approval.rejected_or_correction_required';
-export const approvalStageActionKey = 'approval.action_required';
-export const approvalStageOverdueKey = 'approval.overdue_or_escalated';
+export {protectedApprovalCorrectionKey, approvalStageActionKey, approvalStageOverdueKey, commercialPromptKey, commercialRiskKey};
 export const approvalCompletionKey = 'approval.completed';
 export const invoiceExportSuccessKey = 'invoice_batch.exported_or_billed_confirmed';
-export const commercialPromptKey = 'commercial.approval_required';
-export const commercialRiskKey = 'commercial.risk_threshold_breached';
 
 export const protectedApprovalChannelLedger = Object.freeze({
   policies: 'protected_approval_channel_policies',
