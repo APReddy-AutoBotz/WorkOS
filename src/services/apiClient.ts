@@ -33,17 +33,9 @@ export const isDemoFallbackAllowed = () =>
 
 // ─── Backend availability detection ──────────────────────────────────────────
 
-let _backendStatus: 'unknown' | 'connected' | 'offline' = 'unknown';
 let _checkPromise: Promise<boolean> | null = null;
 
 export const checkBackend = (): Promise<boolean> => {
-  if (_backendStatus === 'connected') return Promise.resolve(true);
-  if (_backendStatus === 'offline') {
-    if (!isDemoFallbackAllowed()) {
-      return Promise.reject(new Error('Backend API is required because demo fallback is disabled.'));
-    }
-    return Promise.resolve(false);
-  }
   if (_checkPromise) return _checkPromise;
 
   _checkPromise = (async () => {
@@ -52,24 +44,21 @@ export const checkBackend = (): Promise<boolean> => {
         signal: AbortSignal.timeout(3000),
         credentials: 'include',
       });
-      if (!res.ok) { _backendStatus = 'offline'; }
-      const data = await res.json();
-      _backendStatus = data.database === 'connected' ? 'connected' : 'offline';
+      if (res.ok && (await res.json()).database === 'connected') return true;
     } catch {
-      _backendStatus = 'offline';
+      // A failed probe follows the same fallback policy as an unavailable database.
     }
-    if (_backendStatus !== 'connected' && !isDemoFallbackAllowed()) {
+    if (!isDemoFallbackAllowed()) {
       throw new Error('Backend API is required because demo fallback is disabled.');
     }
-    return _backendStatus === 'connected';
+    return false;
   })();
 
   return _checkPromise;
 };
 
-/** Force re-check (called on login/logout) */
+/** Start a fresh probe on the next read after a session change or explicit retry. */
 export const resetBackendCheck = () => {
-  _backendStatus = 'unknown';
   _checkPromise = null;
 };
 
