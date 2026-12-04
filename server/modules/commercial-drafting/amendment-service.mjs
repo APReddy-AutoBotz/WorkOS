@@ -64,6 +64,7 @@ const dependencySnapshot=async(client,req,type,id,effectiveOn)=>{
 export const validateAmendment=async(client,req,type,id,input)=>{
  await lockCommercialLifecycle(client,req.organizationScope);
  const data=await readRoot(client,req,type,id);const {root,lifecycle,contract,activationTerms,history}=data;const date=await today(client);
+ if(lifecycle.state==='Closed')fail(409,'COMMERCIAL_LIFECYCLE_CLOSED','A closed lifecycle cannot receive an amendment.');
  if(input.expectedSequence!==(history[0]?.sequence||0)||input.expectedLifecycleSequence!==lifecycle.sequence||input.expectedContractVersion!==contract.latestVersion)
   fail(409,'COMMERCIAL_AMENDMENT_CONFLICT','Commercial terms or lifecycle changed. Reload and preview again.');
  if(input.effectiveOn<date || (history[0] && (history[0].effectiveOn>=input.effectiveOn||history[0].effectiveOn>date)))

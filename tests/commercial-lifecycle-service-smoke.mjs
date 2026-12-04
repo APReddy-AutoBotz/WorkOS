@@ -32,6 +32,10 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
 const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, pendingInvoiceBatchApprovals:2,pendingInvoiceCreditReviews:1,unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1,valuedTotals:null}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, unregisteredApprovedCredits:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
+const closureInput = {expectedSequence: 1, requestId: 'b4e98f99-cb52-4509-85c0-206872c8cb55', reason: 'Synthetic closure reason'};
+const closedEvent = {...event, id: 'event-closed', sequence: 2, state: 'Closed', reason: closureInput.reason, approvalReference:null};
+const readyToClose = {state: 'Active', sequence: 1, available: true, terminalBlockers: [], unresolvedChecks: []};
+const preflightResult = {...readyToClose, entityType: 'Project', entityId: project.id};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
 const prefix = '/api/v1/commercial-drafting/lifecycle';
@@ -44,6 +48,8 @@ const operations = [
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
   {name: 'explicit promotion', method: 'POST', path: `${prefix}/projects`, body: {...projectInput, projectId: project.id}, result: {...project, origin: 'explicit-legacy-promotion'}, run: context => service.createProject({...projectInput, projectId: project.id, ...extra}, context)},
+  {name: 'closure', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/close`, body: closureInput, result: closedEvent,
+    run: context => service.close('Project', project.id, {...closureInput, ...extra}, context)},
 ];
 const calls = [];
 let payload, status, networkError, malformedJson, gate;
@@ -131,6 +137,16 @@ for (const [operation, delta] of [[operations[4], {engagementId: 'foreign-parent
   reset();payload = {...operation.result, ...delta};await assert.rejects(operation.run(capture()), invalid);assertRequest(operation);
 }
 const clone = value => structuredClone(value);
+reset();payload=preflightResult;
+assert.deepEqual(await service.getClosurePreflight('Project',project.id,capture()),readyToClose);
+assertRequest({name:'closure preflight',method:'GET',path:`${prefix}/Project/project%2Fa%20%3F/preflight`});
+for (const delta of [{entityId:'foreign-record'},{state:'Closed'},{sequence:0},{terminalBlockers:['openAssignments']},{unresolvedChecks:['registeredBilling']}]) {
+  reset();payload={...preflightResult,...delta};await assert.rejects(service.getClosurePreflight('Project',project.id,capture()),invalid);
+}
+reset();setUser({...user,permissions:['commercial.contracts.view']});
+await assert.rejects(service.getClosurePreflight('Project',project.id,capture()),denied);assert.equal(calls.length,0);
+assert.equal(normalizeHistory({...history,events:[closedEvent,event]}).events[0].state,'Closed');
+assert.throws(()=>normalizeHistory({...history,events:[{...event,sequence:3},closedEvent,event]}),invalid);
 for (const [key, values] of Object.entries({id: ['',null,1], sequence: [0,201,1.5,'1'], state: ['Draft','Completed','On Hold'], effectiveOn: ['2026-02-30','2026-10-20T00:00:00Z'], contractVersionId: [undefined,42], reason: ['',null], approvalReference: [undefined,42], actorId: ['',null], activeRole: ['',null], correlationId: ['',null], operationId: ['',null]}))
   for (const value of values) assert.throws(() => normalizeLifecycleEvent({...event, [key]: value}), invalid, `malformed lifecycle ${key}`);
 for (const delta of [{budgetAllocation: 1}, {budgetAllocation: '1e3'}, {budgetAllocation: '0.00001'}, {budgetAllocation: '100000000000000.0000'}, {billable: 'true'}, {currency: 'gbp'}, {origin: 'legacy-neutral'}, {model: 'legacy_unclassified'}, {contractVersionId: 'different-pin'}, {startsOn: '2026-02-30'}, {endsOn: '1900-01-01'}, {model: 'internal', billable: true}])

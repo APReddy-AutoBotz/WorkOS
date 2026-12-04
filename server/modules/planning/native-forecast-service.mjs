@@ -22,7 +22,7 @@ export const loadForecastProjects=async(c,req,ids)=>{
 export const forecastProjectState=(loaded,date)=>{
  if(!loaded)return'unavailable';
  if(loaded.binding&&loaded.entities.some(e=>!e.root||!e.lifecycle.some(l=>l.effective_on<=date)))return'unavailable';
- try{resolveProjectDate(loaded,date,{assignment:true});return'included';}catch(e){return['WORK_PROJECT_INACTIVE','WORK_PROJECT_DATES','WORK_LIFECYCLE_INACTIVE','WORK_TERMS_DATES'].includes(e.code)?'excluded':'unavailable';}
+ try{resolveProjectDate(loaded,date,{assignment:true,admission:false});return'included';}catch(e){return['WORK_PROJECT_INACTIVE','WORK_PROJECT_DATES','WORK_LIFECYCLE_INACTIVE','WORK_TERMS_DATES'].includes(e.code)?'excluded':'unavailable';}
 };
 // Read complete assignment ranges so leave outside the reporting window can affect its daily shares.
 export async function calculatePlannedLoad(rows, result, projectStates, readCapacity, collectAssignmentLoads=false) {
