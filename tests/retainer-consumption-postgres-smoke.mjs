@@ -175,6 +175,8 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     assert((await request(path.replace(pin,revised.versions[0].id))).body.periods.every(p=>!p.capacity));
     assert.deepEqual(await read(),approved);
     const futurePin=revised.versions[0].id;
+    assert.deepEqual((await readPreflight('Contract',contract.id)).retainerCapacityFindings,['hourlyOverage'],
+      'an unadopted prospective version cannot replace the retained overage terms');
     const gaps=(await request(register+'?view=routing')).body.findings;
     assert(gaps.some(f=>f.versionId===futurePin && f.kind==='missing_assignments'));
     await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.retainer_risk.configure',true) on conflict(role_name,permission_key) do update set enabled=true");
