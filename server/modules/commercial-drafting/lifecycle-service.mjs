@@ -246,8 +246,9 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const financeApprovalBlockers=await readClosureFinanceApprovalDependencies(client,req,engagementIds,projectId);
   const billingEligibilityApprovalBlockers=await readClosureBillingEligibilityDependencies(client,req,engagementIds,projectId);
   const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
-  const retainerCapacityFindings=await readClosureRetainerCapacity(client,req,{contractId,model:type==='Contract'?null:root.model,checkedOn});
-  const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model:type==='Contract'?null:root.model,engagementIds,checkedOn});
+  const model=type==='Contract'?null:root.model;
+  const {findings:retainerCapacityFindings,hourlyOveragePeriods}=await readClosureRetainerCapacity(client,req,{contractId,model,checkedOn});
+  const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model,engagementIds,checkedOn,hourlyOveragePeriods});
   const fixedFeeExpenses=await readClosureFixedFeeExpenses(client,req,{engagementIds,projectId,checkedOn});
   const unresolvedChecks=[...contractRegistration.unresolvedChecks,
     'commercialBalances','otherPendingApprovals'];

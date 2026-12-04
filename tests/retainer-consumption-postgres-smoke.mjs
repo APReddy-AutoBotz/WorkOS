@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {priceRetainerOverage} from '../server/modules/commercial-drafting/retainer-overage.mjs';
 import {retainerBalances} from '../server/modules/commercial-drafting/retainer-balances.mjs';
 import {readClosureRetainerCapacity} from '../server/modules/commercial-drafting/closure-retainer-capacity.mjs';
+import {readClosureServiceDecisions} from '../server/modules/commercial-drafting/closure-service-decisions.mjs';
 import {randomUUID} from 'node:crypto';
 import {commercialFixture, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
@@ -53,7 +54,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(r.status,status,JSON.stringify(r.body)); return r.body;
     };
     const tomorrow=addUtcDays(today,1),end=addUtcDays(today,30);
-    const periods=[today,tomorrow].map(day=>({startsOn:day,endsOn:day,includedHours:'1.0001',baseFee:'100.125'}));
+    const periods=[today,tomorrow].map(day=>({startsOn:day,endsOn:day,includedHours:'1.0001',baseFee:'0'}));
     const {project,contract,engagement,pin}=await createAmendmentHierarchy(request,'SYN-RETAINER-HOURS',{
       contract:{model:'retainer',startsOn:today,endsOn:end,effectiveFrom:today,retainerPeriods:periods,retainerCapacityPolicy:'all_rollover',retainerOveragePolicy:'contract_hourly_at_period_end',retainerRounding:{mode:'HALF_EVEN',precision:2}},
       engagement:{startsOn:today,endsOn:end},project:{startsOn:today,endsOn:end}});
@@ -113,7 +114,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
         select * from public.work_submission_decisions where false`);
       const req={organizationScope:commercialFixture,user:{sub:identities.manager.id,activeRole:identities.manager.role}};
       assert.deepEqual(await readClosureRetainerCapacity(readMissingDecision,req,{contractId:contract.id,checkedOn:today}),
-        ['capacityNeedsReconciliation']);
+        {findings:['capacityNeedsReconciliation'],hourlyOveragePeriods:[]});
     } finally {
       await readMissingDecision.query('rollback');
       readMissingDecision.release();
@@ -141,18 +142,29 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const preview=async()=>{const r=await request(previewPath);assert.equal(r.status,200,JSON.stringify(r.body));return r.body.periods[0];};
     await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.rate_candidates.view'");
     assert.equal((await request(previewPath)).status,403);
-    for (const [role,grants] of [['Admin',['commercial.rate_candidates.view','commercial.rate_candidates.manage','commercial.rate_approvals.decide','commercial.retainer_statements.prepare']],
+    for (const [role,grants] of [['Admin',['commercial.rate_candidates.view','commercial.rate_candidates.manage','commercial.rate_approvals.decide','commercial.retainer_statements.prepare','commercial.retainer_statements.decide']],
       ['Employee',['commercial.rate_candidates.view']]]) await pool.query(
       `insert into role_permissions(role_name,permission_key,enabled) select $1,k,true from unnest($2::text[]) k
        on conflict(role_name,permission_key) do update set enabled=true`,[role,grants]);
     assert.equal((await request(previewPath,{identity:identities.reader})).status,403);
     assert.equal((await preview()).status,'missing');
+    assert.deepEqual((await readPreflight('Contract',contract.id)).serviceDecisionBlockers.retainer,[],
+      'the inclusive end date is still open');
+    const req={organizationScope:commercialFixture,user:{sub:identities.manager.id,activeRole:identities.manager.role}};
+    const closedScope={contractId:contract.id,engagementIds:[engagement.id],checkedOn:addUtcDays(today,2)};
+    const {hourlyOveragePeriods}=await readClosureRetainerCapacity(pool,req,closedScope);
+    assert.deepEqual(hourlyOveragePeriods,[{versionId:pin,startsOn:today,endsOn:today,hours:'2.7499'}],
+      'the second zero-base period has unused capacity and no chargeable excess');
+    assert.deepEqual((await readClosureServiceDecisions(pool,req,{...closedScope,hourlyOveragePeriods})).retainer,
+      ['retainerStatementsAwaitingPreparation'],'chargeable excess awaits evidence even while an adopted rate is missing');
+    const limited={...req,user:{sub:identities.reader.id,activeRole:identities.reader.role}};
+    assert.equal((await readClosureServiceDecisions(pool,limited,{...closedScope,hourlyOveragePeriods})).retainer,null);
     const opts={request,ids:identities,contractId:contract.id,today,end,currency:contract.versions[0].currency};
     await adoptHourlyRate({...opts,currency:'JPY'},'billing','999.00');
     assert.equal((await preview()).status,'missing');
     const adoption=await adoptHourlyRate(opts,'billing','12.3456');
     const priced=await preview();
-    assert.deepEqual(priced.periodPrice,{baseFee:'100.12',overage:'33.95',total:'134.07'});
+    assert.deepEqual(priced.periodPrice,{baseFee:'0.00',overage:'33.95',total:'33.95'});
     assert.deepEqual([priced.status,priced.hours,priced.amount,priced.source.adoptionId,priced.source.effectiveFrom,priced.source.effectiveTo],
       ['priced','2.7499','33.94916544',adoption.id,today,end]);
     const statementPath=path.replace('retainer-consumption','retainer-statements/'+today);

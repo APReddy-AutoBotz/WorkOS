@@ -37,7 +37,8 @@ async function approvedWorkIsReconciled(client,scope,contractId,checkedOn,versio
 }
 
 export async function readClosureRetainerCapacity(client,req,{contractId,model,checkedOn}) {
-  if (!contractId || (model && model!=='retainer')) return [];
+  const hourlyOveragePeriods=[];
+  if (!contractId || (model && model!=='retainer')) return {findings:[],hourlyOveragePeriods};
   const {organizationId,legalEntityId}=req.organizationScope;
   const scope=[organizationId,legalEntityId];
   const {rows:[access]}=await client.query(`select
@@ -46,8 +47,8 @@ export async function readClosureRetainerCapacity(client,req,{contractId,model,c
     not exists(select from unnest($6::text[]) needed(permission)
       where invoice_notice_actor_has($1,$2,$4::uuid,$5,needed.permission) is not true) as authorized`,
   [...scope,contractId,req.user.sub,req.user.activeRole,capacityPermissions]);
-  if (!access.applicable) return [];
-  if (!access.authorized) return null;
+  if (!access.applicable) return {findings:[],hourlyOveragePeriods};
+  if (!access.authorized) return {findings:null,hourlyOveragePeriods};
 
   const {rows:versions}=await client.query(`select v.id,v.contract_id,v.retainer_periods,v.effective_from::text,
     v.retainer_capacity_policy,v.retainer_overage_policy,v.starts_on::text,v.ends_on::text
@@ -58,7 +59,7 @@ export async function readClosureRetainerCapacity(client,req,{contractId,model,c
       or exists(select from commercial_amendments a where (a.organization_id,a.legal_entity_id,a.entity_type,a.entity_id,a.contract_version_id)
         =($1,$2,'Contract',$3,v.id) and a.effective_on<=$4::date))`,[...scope,contractId,checkedOn]);
   if (versions.length && !await approvedWorkIsReconciled(client,scope,contractId,checkedOn,versions.map(v=>v.id)))
-    return ['capacityNeedsReconciliation'];
+    return {findings:['capacityNeedsReconciliation'],hourlyOveragePeriods};
   const findings=new Set();
   for (const version of versions) {
     if (!version.retainer_capacity_policy) {
@@ -77,10 +78,15 @@ export async function readClosureRetainerCapacity(client,req,{contractId,model,c
       if (compareHours(capacity.expired,'0')>0) findings.add('expiredCapacity');
       if (compareHours(capacity.overage,'0')>0) {
         if (version.retainer_overage_policy==='no_charge') findings.add('waivedOverage');
-        else if (version.retainer_overage_policy==='contract_hourly_at_period_end') findings.add('hourlyOverage');
+        else if (version.retainer_overage_policy==='contract_hourly_at_period_end') {
+          findings.add('hourlyOverage');
+          if (period.endsOn<checkedOn) hourlyOveragePeriods.push({
+            versionId:version.id,startsOn:period.startsOn,endsOn:period.endsOn,hours:capacity.overage,
+          });
+        }
         else findings.add('overagePolicyUnavailable');
       }
     }
   }
-  return [...findings].sort();
+  return {findings:[...findings].sort(),hourlyOveragePeriods};
 }
