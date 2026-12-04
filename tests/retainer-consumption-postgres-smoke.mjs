@@ -5,6 +5,7 @@ import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import assert from 'node:assert/strict';
 import {priceRetainerOverage} from '../server/modules/commercial-drafting/retainer-overage.mjs';
 import {retainerBalances} from '../server/modules/commercial-drafting/retainer-balances.mjs';
+import {readClosureRetainerCapacity} from '../server/modules/commercial-drafting/closure-retainer-capacity.mjs';
 import {randomUUID} from 'node:crypto';
 import {commercialFixture, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
@@ -87,6 +88,36 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     assert.deepEqual(full[0].capacity,{consumed:'3.75',carriedIn:'0',remaining:'0',overage:'2.7499',expired:'0',carriedOut:'0'});
     assert.equal(full[1].capacity,undefined);
     await migrateCommercialDatabase(pool);
+    await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[identities.manager.id,
+      ['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view']]);
+    const readPreflight=async(type,id)=>{
+      const result=await request(`/lifecycle/${type}/${id}/preflight`);
+      assert.equal(result.status,200,JSON.stringify(result.body));
+      return result.body;
+    };
+    for (const [type,id] of [['Contract',contract.id],['Engagement',engagement.id],['Project',project.id]])
+      assert.deepEqual((await readPreflight(type,id)).retainerCapacityFindings,['hourlyOverage']);
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='reports.view_utilization'");
+    try {
+      const missing=await readPreflight('Contract',contract.id);
+      assert.equal(missing.retainerCapacityFindings,null);
+      assert.ok(missing.unresolvedChecks.includes('retainerCapacity'));
+    } finally {
+      await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='reports.view_utilization'");
+    }
+    const readMissingDecision=await pool.connect();
+    try {
+      await readMissingDecision.query('begin');
+      await readMissingDecision.query(`create temporary table work_submission_decisions on commit drop as
+        select * from public.work_submission_decisions where false`);
+      const req={organizationScope:commercialFixture,user:{sub:identities.manager.id,activeRole:identities.manager.role}};
+      assert.deepEqual(await readClosureRetainerCapacity(readMissingDecision,req,{contractId:contract.id,checkedOn:today}),
+        ['capacityNeedsReconciliation']);
+    } finally {
+      await readMissingDecision.query('rollback');
+      readMissingDecision.release();
+    }
     await Promise.all([processRetainerRisks(pool),processRetainerRisks(pool)]);
     const observed=await pool.query(`select e.id,e.kind,e.hours::text,d.failure,d.attempts from retainer_risk_events e
       join retainer_risk_dispatch d on e.id=d.event_id where version_id=$1`,[pin]);
@@ -179,6 +210,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     await amendmentTransition(request,'Project',project.id,1,pin,'On Hold');
     await amendmentTransition(request,'Engagement',engagement.id,1,pin,'On Hold');
     await amendmentTransition(request,'Contract',contract.id,1,pin,'On Hold');
+    assert.deepEqual((await readPreflight('Contract',contract.id)).retainerCapacityFindings,['capacityNeedsReconciliation']);
     const interrupted=await request(register);
     assert.equal(interrupted.status,200);
     assert.deepEqual(interrupted.body.findings.filter(row=>row.versionId===pin),
@@ -204,6 +236,13 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const all=[...firstPage.findings,...secondPage.findings];
     assert.deepEqual(all.filter(row=>row.kind==='missing_policy').map(row=>row.versionId).sort(),missingPolicies.sort());
     assert.equal(new Set(all.map(row=>row.versionId)).size,11);
+    const missing=(await request(register)).body.findings.find(row=>row.kind==='missing_policy');
+    assert.deepEqual((await readPreflight('Contract',missing.contractId)).retainerCapacityFindings,['capacityPolicyUnavailable']);
+    const other=await createAmendmentHierarchy(request,'SYN-OTHER-RETAINER',{
+      contract:{model:'retainer',startsOn:today,endsOn:end,effectiveFrom:today,retainerPeriods:periods,
+        retainerCapacityPolicy:'all_rollover',retainerOveragePolicy:'no_charge',retainerRounding:{mode:'HALF_EVEN',precision:2}},
+      engagement:{startsOn:today,endsOn:end},project:{startsOn:today,endsOn:end}});
+    assert.deepEqual((await readPreflight('Contract',other.contract.id)).retainerCapacityFindings,['unusedCapacity']);
   });
 });
 console.log('Retainer consumption passed pending and final approval, decimal totals, period, version and worker scope.');

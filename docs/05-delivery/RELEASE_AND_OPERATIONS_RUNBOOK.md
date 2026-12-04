@@ -1407,6 +1407,12 @@ The API returns categories without counts, worker records or amounts. Missing in
 
 Use the source workflow to inspect each open stage or approved change. `needsRevalidation` identifies an unapplied review whose effective policy, ownership or retained source pin has changed. Retain the review and follow the existing authorized commercial workflow for disposition. The API returns categories without proposal IDs, participant identities, terms or amounts. An applicable source without current access returns `null` and adds `commercialChangeApprovals` to `unresolvedChecks`. Application rollback removes this field without a migration.
 
+### Retainer capacity balances in closure preflight
+
+`retainerCapacityFindings` reports unused, carried and expired capacity and distinguishes hourly, waived and unspecified overage using each activated or adopted retainer version. Contract, engagement and project preflight inspect the full parent-contract pool. Commercial view, workforce and utilization access are required. Missing permissions return `null` and add `retainerCapacity` to `unresolvedChecks`.
+
+Inspect `capacityNeedsReconciliation` in the retainer capacity and approval workflows. Interrupted terms and incomplete retained work can withhold balance categories. Review monetary overage and any invoice obligation through the separate statement, registration and invoice workflows. Capacity observations identify remaining hours under the adopted policy. Application rollback removes the field without a migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
