@@ -30,6 +30,7 @@ import {
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
+import { waitForAdvisoryWaiter } from './support/lifecycle-lock-test.mjs';
 const permanentRejection = process.argv.includes('--provider-rejected');
 const digestJourney = process.argv.includes('--digest');
 const providerJourney = permanentRejection || digestJourney || process.argv.includes('--provider');
@@ -41,6 +42,9 @@ const base = '/api/v1/governed-tm-valuations',
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
+const closureBillingBlockers = async (request, projectId) =>
+  ok(await request('/lifecycle/Project/'+projectId+'/preflight')).billingRegisterBlockers;
+
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   if (digestJourney) {
     await withCommercialMigrationsThrough(170,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
@@ -76,6 +80,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     assert.deepEqual(upgraded,{...preference,email_frequency:'Immediate',teams_frequency:'Immediate'});
   }
   let providerSuccess;
+  let closureReceipt;
   if (digestJourney) {
     const employee = await linkInvoiceSuccessRecipient(pool,ids.requester);
     Object.assign(ids.requester,{employeeId:employee,employeeRecordId:employee});
@@ -108,6 +113,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       "insert into role_permissions(role_name,permission_key,enabled)values('Admin',$1,true)on conflict(role_name,permission_key)do update set enabled=true",
       [k],
     );
+  if (providerJourney && !digestJourney) {
+    await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[ids.manager.id,[
+      'commercial.lifecycle.manage','employees.view','projects.view','allocations.view','timesheets.submit','approvals.view',
+      'commercial.invoice_batch.confirm',
+    ]]);
+  }
   await withCommercialApi(
     { databaseUrl, identities: ids, financeProviderFixture: permanentRejection ? 'reject' : providerJourney,
       opsAlertReceiver:providerJourney, onServerError: (s) => process.stderr.write(s) },
@@ -1056,6 +1068,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await reserve()).status,403);
           await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.invoice_export.deliver',true)");
           const reservation = ok(await reserve(),201);
+          const expectUnconfirmed = async () => {
+            if (!digestJourney) assert.deepEqual(await closureBillingBlockers(request,roots.project.id),['awaitingBillingConfirmation']);
+          };
+          await expectUnconfirmed();
           await noSuccessIntent();
           const verifyOperationalAlert = async () => {
             await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
@@ -1122,19 +1138,44 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           };
           if (permanentRejection) {
             assert.equal(ok(await deliver(),201).deliveryStatus,'permanently_rejected');
+            await expectUnconfirmed();
             await noSuccessIntent();
             await verifyOperationalAlert();
             assert.equal(ok(await deliver()).replayed,true);
             assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Approved');
             assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1',[cmd.batchId])).rowCount,1);
             ok(await cancel(),201);
+            await expectUnconfirmed();
             assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Cancelled');
             assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1',[cmd.batchId])).rowCount,0);
             assert.equal((await pool.query('select 1 from invoice_provider_attempts where export_id=$1',[reservation.exportId])).rowCount,1);
             console.log('Exact permanent rejection, replay and protected cancellation releasing occupancy passed.');
             return;
           }
-          assert.equal(ok(await deliver(),201).deliveryStatus,'unconfirmed');
+          const deliverWhileCheckingClosure = async () => {
+            if (digestJourney) return deliver();
+            await pool.query(`create function hold_provider_attempt_for_closure_test() returns trigger language plpgsql as $$
+              begin perform pg_advisory_xact_lock(hashtextextended('synthetic-provider-closure-hold',0)); return new; end $$;
+              create trigger zz_hold_provider_attempt_for_closure_test after insert on invoice_provider_attempts
+              for each row execute function hold_provider_attempt_for_closure_test()`);
+            const latch=await pool.connect();
+            let delivery;
+            try {
+              await latch.query('begin');
+              await latch.query("select pg_advisory_xact_lock(hashtextextended('synthetic-provider-closure-hold',0))");
+              delivery=deliver();
+              await waitForAdvisoryWaiter(pool,latch.processID);
+              await expectUnconfirmed();
+              await latch.query('commit');
+              return await delivery;
+            } finally {
+              await latch.query('rollback');latch.release();
+              await Promise.allSettled([delivery]);
+              await pool.query('drop trigger zz_hold_provider_attempt_for_closure_test on invoice_provider_attempts;drop function hold_provider_attempt_for_closure_test()');
+            }
+          };
+          assert.equal(ok(await deliverWhileCheckingClosure(),201).deliveryStatus,'unconfirmed');
+          await expectUnconfirmed();
           await noSuccessIntent();
           await verifyOperationalAlert();
           const failureEvents = await pool.query(
@@ -1147,6 +1188,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(pendingCancellation.status,409);
           assert.equal(pendingCancellation.body.error.code,'INVOICE_PROVIDER_PENDING');
           const accepted = ok(await deliver(),201);
+          await expectUnconfirmed();
           const projected = digestJourney ? await invoiceSuccessProjection(pool,accepted.artifact.id)
             : await assertInvoiceSuccessProjection(pool,accepted.artifact.id,'FinanceAcceptance',ids.manager.id,true,ids.second.id);
           assert.equal(ok(await deliver()).artifact.id,accepted.artifact.id);
@@ -1161,6 +1203,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const financeInbox = ok(await request(work + '/inbox',{identity:digestJourney ? ids.requester : ids.second})).notifications;
           assert.equal(financeInbox.some(item=>item.eventId===projected[0].event_id),!digestJourney);
           providerSuccess = accepted.artifact.id;
+          if (!digestJourney) closureReceipt = {projectId:roots.project.id,ownerKey:accepted.ownerKey,artifact:accepted.artifact};
           console.log('Provider receipt loss, protected retry, CSV/cancellation exclusion and final replay passed.');
           return;
         }
@@ -1358,5 +1401,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   } else if (providerSuccess) {
     await assertInvoiceSuccessDispatch(pool,databaseUrl,ids,providerSuccess);
     console.log('Accepted finance result delivered opt-in Email and Teams once with in-app disabled.');
+    const {projectId,ownerKey,artifact} = closureReceipt;
+    await withCommercialApi({databaseUrl,identities:ids},async({request})=>{
+      const confirmation={
+        expectedOwnerKey:ownerKey,requestId:randomUUID(),batchId:artifact.batchId,artifactId:artifact.id,
+        artifactVersion:artifact.version,artifactSha256:artifact.sha256,currency:artifact.currency,total:artifact.total,
+        reference:'SYNTHETIC-DOWNSTREAM-RECEIPT',reason:'Synthetic exact downstream confirmation',
+      };
+      const confirm=body=>request('/api/v1/invoice-csv/confirmations',{method:'POST',body});
+      assert.equal((await confirm({...confirmation,artifactSha256:'0'.repeat(64)})).status,409);
+      assert.deepEqual(await closureBillingBlockers(request,projectId),['awaitingBillingConfirmation']);
+      const result=ok(await confirm(confirmation),201);
+      assert.equal(result.confirmation.artifactId,artifact.id);
+      assert.deepEqual(await closureBillingBlockers(request,projectId),[]);
+      assert.equal(ok(await confirm(confirmation)).confirmation.id,result.confirmation.id);
+      console.log('Closure billing stayed outstanding through receipt loss and recovery and cleared only after the exact downstream confirmation.');
+    });
   }
 });
