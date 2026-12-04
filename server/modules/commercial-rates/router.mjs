@@ -136,6 +136,7 @@ export const createRateCandidateRouter = (o) => {
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
       if (e.statusCode) res.status(e.statusCode).json({ code: e.code, error: e.message });
+      else if (e.code === 'CLT01') res.status(409).json({ code: 'RATE_CONFLICT', error: 'The commercial lifecycle is closed.' });
       else if (
         [
           '23505',

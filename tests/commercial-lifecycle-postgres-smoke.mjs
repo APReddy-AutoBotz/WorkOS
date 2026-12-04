@@ -915,9 +915,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const pin=contract.versions[0].id;
     await changed(request,'Contract',contract.id,0,pin);
     const beforeUpgrade=await snapshot(pool,['commercial_lifecycle_events','commercial_contract_versions','audit_logs']);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('189_wos04_terminal_lifecycle'));
+    const applyTerminalMigration=()=>withCommercialMigrationsThrough(189,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+    assert.deepEqual((await applyTerminalMigration()).applied,['189_wos04_terminal_lifecycle']);
     assert.deepEqual(await snapshot(pool,['commercial_lifecycle_events','commercial_contract_versions','audit_logs']),beforeUpgrade);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    assert.deepEqual((await applyTerminalMigration()).applied,[]);
     const engagement=await created(request,'/engagements',engagementInput(dates,'SYN-TERMINAL-ENGAGEMENT',contract));
     await changed(request,'Engagement',engagement.id,0,pin);
     const project=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-TERMINAL-PROJECT',engagement));
@@ -1010,6 +1011,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(audit.actor_id??audit.user_id,identities.manager.id);
     assert.deepEqual(audit.new_value,{commercialEventId:closed.body.id,snapshot:'after'});
     assert.equal((await close('Engagement',engagement.id,{...closure,requestId:randomUUID()})).body.state,'Closed');
+    const policyId=randomUUID(),draftId=randomUUID(),actorId=identities.manager.id;
+    await pool.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,effective_from,
+      enabled,owner_role,owner_user_id,stages,actor_id,active_role,reason)
+      values($1,$2,$3,'ContractTerms',$4,1,$5,true,'Admin',$6,'[{}]',$6,'Admin','Synthetic unsubmitted review policy')`,
+    [policyId,f.organizationId,f.legalEntityId,contract.id,today,actorId]);
+    await pool.query(`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+      command,before_terms,after_terms,witness) values($1,$2,$3,'Admin',$3,$4,'{}','{}','{}',repeat('0',64))`,[draftId,policyId,actorId,f.ownerId]);
     const olderWriter=await pool.connect();
     try {
       await olderWriter.query('begin isolation level repeatable read');
@@ -1025,6 +1033,31 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await olderWriter.query('rollback');olderWriter.release();
     }
     assertError(await request('/engagements',{method:'POST',body:engagementInput(dates,'SYN-LATE-CHILD',contract)}),409,'COMMERCIAL_LIFECYCLE_CLOSED');
+    const sources=['commercial_lifecycle_events','commercial_contract_versions','commercial_purchase_orders','commercial_milestones',
+      'commercial_rate_candidates','budget_approval_drafts','budget_approval_transitions','audit_logs'];
+    const beforeSourceUpgrade=await snapshot(pool,sources);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('190_wos04_closed_commercial_source_admission'));
+    assert.deepEqual(await snapshot(pool,sources),beforeSourceUpgrade);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const {id:_id,version:_version,...terms}=contract.versions[0];
+    const closedWrites=[
+      [`/contracts/${contract.id}/versions`,{...terms,expectedVersion:1,effectiveFrom:dates.future,value:'2',reason:'Synthetic late terms'}],
+      ['/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-LATE-PO',value:'1',currency:'USD',
+        startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic late purchase order'}],
+      ['/milestones',{engagementId:engagement.id,code:'SYN-LATE-MILESTONE',name:'Synthetic late milestone',dueOn:today,
+        amount:'1',currency:'USD',reason:'Synthetic late milestone'}],
+    ];
+    for (const [endpoint,body] of closedWrites) {
+      assertError(await request(endpoint,{method:'POST',body}),409,'COMMERCIAL_LIFECYCLE_CLOSED');
+    }
+    const rate=await request('/api/v1/rate-candidates/candidates',{method:'POST',body:{requestId:randomUUID(),streamId:randomUUID(),
+      expectedLatestId:null,kind:'billing',bindingType:'engagement',bindingId:engagement.id,effectiveFrom:today,effectiveTo:today,
+      currency:'USD',unit:'HOUR',amount:'1',priority:10,reason:'Synthetic late billing rate'}});
+    assert.equal(rate.status,409,JSON.stringify(rate.body));assert.equal(rate.body.error.code,'RATE_CONFLICT');
+    await assert.rejects(pool.query(`insert into budget_approval_transitions(draft_id,sequence,outcome,request_id,operation_id,actor_id,active_role,reason)
+      values($1,0,'Submitted',$2,'synthetic-late-review',$3,'Admin','Synthetic late review submission')`,
+    [draftId,randomUUID(),actorId]),{code:'CLT01'});
+    assert.deepEqual(await snapshot(pool,sources),beforeSourceUpgrade);
   });
 });
-console.log('Terminal lifecycle PostgreSQL and API passed populated upgrade/replay, both race orders, audit rollback, replay, ordered closure and late work admission guards.');
+console.log('Terminal lifecycle PostgreSQL and API passed populated upgrades and replay, both race orders, audit rollback, ordered closure and late work and commercial source admission guards.');
