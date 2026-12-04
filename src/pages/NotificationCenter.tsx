@@ -1,4 +1,5 @@
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
+import {LEGACY_RECEIPT_EVENTS, OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, MailCheck, Send, Settings2, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -351,8 +352,8 @@ const ScopedNotificationCenter = () => {
 
   const eventTypes = useMemo(() => {
     const fromTemplates = templates.map(template => template.eventType);
-    return Array.from(new Set([...fromTemplates, 'ApprovalRequested', 'ApprovalDecided', 'TestDelivery',
-      ...Object.keys(retainedChannelEventLabels)])).sort();
+    return Array.from(new Set([...fromTemplates, ...LEGACY_RECEIPT_EVENTS, 'TestDelivery',
+      ...Object.keys(retainedChannelEventLabels), ...OPERATIONAL_ALERT_EVENTS])).sort();
   }, [templates]);
 
   const preferenceEmployees = useMemo(() => {
@@ -479,7 +480,12 @@ const ScopedNotificationCenter = () => {
                       {preferenceEmployees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
                     </select>
                   )}
-                  {preferenceRows.map(preference => (
+                  {preferenceRows.map(preference => OPERATIONAL_ALERT_EVENTS.includes(preference.eventType) ? (
+                    <div key={preference.id} role="group" aria-label={preference.eventType} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+                      <p className="text-sm font-black text-heading">{preference.eventType}</p>
+                      <p className="mt-1 text-xs text-body">{operationalAlertPreferenceMessage}</p>
+                    </div>
+                  ) : (
                     <div key={preference.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
                       <p className="text-sm font-black text-heading">{preference.eventType}</p>
                       <p className="mt-1 text-xs font-bold text-body/60">{preference.employeeName || 'Current user'} delivery choices</p>
@@ -489,8 +495,7 @@ const ScopedNotificationCenter = () => {
                           ['email', 'Email'],
                           ['teams', 'Teams'],
                         ] as const).map(([key, label]) => {
-                          const required = key === 'inApp' && !optionalRetainedChannelEvents.has(preference.eventType)
-                            && Object.hasOwn(retainedChannelEventLabels, preference.eventType);
+                          const required = key === 'inApp' && requiresInAppReceipt(preference.eventType);
                           return (
                             <button
                               key={key}

@@ -1,5 +1,68 @@
 import assert from 'node:assert/strict';
 import {withCommercialDatabase,migrateCommercialDatabase,seedCommercialIdentities,seedCommercialReferences,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+
+async function checkNotificationPreferences(pool, request, employee) {
+ const path = '/api/notification-preferences';
+ const keys = ['invoice_batch.export_failed', 'integration.delivery_failed_or_degraded'];
+ const write = (event, employeeId = f.ownerId, channels = {}) => request(path, {identity:employee, method:'POST',
+   body:{employee_id:employeeId, event_type:event, in_app:false, email:true, teams:false, ...channels}});
+ const history = () => pool.query(`select * from notification_preferences where event_type=any($1::text[]) order by id`, [keys]);
+ for (const key of keys) {
+   const attempted = await write(key);
+   assert.equal(attempted.status, 409);
+   assert.equal(attempted.body.code, 'OPERATIONAL_ALERT_POLICY_MANAGED');
+   assert.equal((await write(key, f.ownerId, {in_app:true, email_frequency:'Daily'})).status, 409);
+   assert.equal((await write(key, f.otherOwnerId)).status, 403);
+ }
+ assert.equal((await history()).rowCount, 0);
+ await pool.query(`insert into notification_preferences(employee_id,event_type,in_app,email,teams)
+   select $1, event, false, true, false from unnest($2::text[]) event`, [f.ownerId, keys]);
+ await pool.query(`insert into notification_preferences(employee_id,event_type,in_app)
+   values ($1,'invoice_batch.export_failed',false)`, [f.otherOwnerId]);
+ const previous = (await history()).rows;
+ const auditCount = async () => (await pool.query('select count(*)::int n from audit_logs')).rows[0].n;
+ const count = await auditCount();
+ const visible = await request(path, {identity:employee});
+ assert.equal(visible.status, 200);
+ const critical = visible.body.filter(p => keys.includes(p.event_type));
+ assert.deepEqual(critical.map(p => p.event_type).sort(), [...keys].sort());
+ assert(critical.every(p => p.employee_id === f.ownerId && p.in_app && p.external_delivery_policy === 'ConfiguredAlertRoute'));
+ for (const key of keys) assert.equal((await write(key)).status, 409);
+ assert.deepEqual((await history()).rows, previous);
+ assert.equal(await auditCount(), count);
+ const required = [
+   'ApprovalRequested', 'ApprovalDecided', 'AllocationChangeApproved', 'work_period.submission_due',
+   'work_period.submission_overdue', 'approval.action_required', 'approval.overdue_or_escalated',
+   'approval.rejected_or_correction_required', 'assignment.created_or_materially_changed',
+   'invoice_batch.action_required', 'commercial.approval_required', 'commercial.risk_threshold_breached',
+ ];
+ await pool.query(`insert into notification_preferences(employee_id,event_type,in_app,email,teams)
+   select $1, event, false, false, true from unnest($2::text[]) event`, [f.ownerId, required]);
+ const effective = await request(path, {identity:employee});
+ assert.equal(effective.status, 200);
+ const requiredReads = effective.body.filter(row => required.includes(row.event_type));
+ assert.deepEqual(requiredReads.map(row => row.event_type).sort(), [...required].sort());
+ for (const row of requiredReads) {
+   assert.deepEqual([row.in_app,row.email,row.teams], [true,false,true], row.event_type+' effective preference');
+ }
+ const untouched = await pool.query('select count(*)::int n from notification_preferences where employee_id=$1 and event_type=any($2) and not in_app',[f.ownerId,required]);
+ assert.equal(untouched.rows[0].n,required.length);
+ assert.equal(await auditCount(),count);
+ for (const key of required) {
+   const saved = await write(key);
+   assert.equal(saved.status,200);
+   assert.deepEqual([saved.body.in_app,saved.body.email,saved.body.teams],[true,true,false],key+' saved preference');
+ }
+ assert.equal((await write('AllocationChangeApproved',f.otherOwnerId)).status,403);
+ const reread = await request(path,{identity:employee});
+ assert.equal(reread.status,200);
+ assert.deepEqual(reread.body.filter(row=>required.includes(row.event_type) && row.in_app && row.email && !row.teams)
+   .map(row=>row.event_type).sort(),[...required].sort());
+ const informational = await write('approval.completed');
+ assert.equal(informational.status, 200);
+ assert.equal(informational.body.in_app, false);
+}
+
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);
  const identities=await seedCommercialIdentities(pool);
@@ -32,6 +95,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await withCommercialApi({databaseUrl,identities,onServerError:error=>serverErrors.push(error)},async({request})=>{
   const release=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic scoped diagnostics'}});
   assert.equal(release.status,201,JSON.stringify(release.body));
+  await checkNotificationPreferences(pool,request,identities.reader);
   const before=await retained();
   for(const prefix of ['/api']){
    const read=async(identity,scope)=>{const r=await request(prefix+'/notification-delivery-attempts',{identity,...scope?{scope}:{}});assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(JSON.stringify(r.body).includes(privateDetail),false);assert.ok(r.body.every(row=>JSON.stringify(row.response_metadata)===JSON.stringify({mode:'graph',statusCode:202})));return r.body.map(x=>x.id).sort();};

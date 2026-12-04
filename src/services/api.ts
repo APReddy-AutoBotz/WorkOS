@@ -1,4 +1,5 @@
 import {readOverlapAssessment,overlapWarningNotice,readOverlapImportWarnings} from '../../shared/assignment-overlap-policy.mjs';
+import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
 import {sourceIdentityCommandRequiresAcknowledgement,readSourceIdentityCheck} from '../../shared/work-source-identity.mjs';
 import {normalizeImportSubmissionTiming,type ImportSubmissionTiming} from './submissionDeadline';
 import {normalizeImportOvertimeWarnings,type ImportOvertimeWarnings} from './overtimeCapture';
@@ -1504,7 +1505,8 @@ export const notificationService = {
       const raw = await api.get<Record<string, unknown>[]>('/api/notification-preferences');
       return raw.map(normalizeNotificationPreference);
     }
-    return DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
+    return DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, [])
+      .map(row => requiresInAppReceipt(row.eventType) ? {...row, inApp:true} : row);
   },
   savePreference: async (preference: NotificationPreference,
     frequency?: Pick<NotificationPreference, 'emailFrequency' | 'teamsFrequency'>): Promise<void> => {
@@ -1521,9 +1523,11 @@ export const notificationService = {
       });
       return;
     }
+    if (OPERATIONAL_ALERT_EVENTS.includes(preference.eventType)) throw new Error(operationalAlertPreferenceMessage);
     const list = DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
     const idx = list.findIndex(item => item.id === preference.id);
-    const next = { ...preference, ...frequency, id: preference.id || crypto.randomUUID() };
+    const next = { ...preference, ...frequency, inApp: requiresInAppReceipt(preference.eventType) || preference.inApp,
+      id: preference.id || crypto.randomUUID() };
     if (idx >= 0) list[idx] = next; else list.push(next);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_PREFERENCES, list);
   },
