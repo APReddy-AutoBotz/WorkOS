@@ -1798,12 +1798,14 @@ export const integrationService = {
     });
     return next;
   },
-  sendTeamsActionNotification: async (token: string, recipientEmployeeId: string, title: string, body: string): Promise<TeamsActionToken> => {
+  sendTeamsActionNotification: async (token: string, recipientEmployeeId: string, title: string, body: string,
+    retryAfterAttemptId?: string): Promise<TeamsActionToken> => {
     if (await checkBackend()) {
       return normalizeTeamsActionToken(await api.post<Record<string, unknown>>(`/api/integrations/teams-action-tokens/${encodeURIComponent(token)}/send`, {
         recipient_employee_id: recipientEmployeeId,
         title,
         body,
+        ...(retryAfterAttemptId ? {retry_after_attempt_id:retryAfterAttemptId} : {}),
       }));
     }
     const tokens = DataStorage.get<TeamsActionToken[]>(STORAGE_KEYS.INTEGRATION_TEAMS_ACTION_TOKENS, []);
@@ -1811,12 +1813,20 @@ export const integrationService = {
     if (!existing) throw new Error('Teams action token was not found.');
     const appOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'http://localhost:3000';
     const actionUrl = `${appOrigin}/teams/actions/${encodeURIComponent(token)}`;
+    const events = DataStorage.get<NotificationEvent[]>(STORAGE_KEYS.NOTIFICATION_EVENTS, []);
+    const eventBody = `${body}\n\nAction link: ${actionUrl}`;
+    const retained = events.find(event => event.eventType === 'TeamsAction' && event.recipientEmployeeId === recipientEmployeeId &&
+      event.body.endsWith(`\n\nAction link: ${actionUrl}`));
+    if (retained) {
+      if (retained.title !== title || retained.body !== eventBody) throw new Error('Teams action delivery already has a different request.');
+      return {...existing, actionUrl, notificationId:retained.id, deliveryStatus:'Simulated'};
+    }
     const notificationEvent: NotificationEvent = {
       id: crypto.randomUUID(),
       recipientEmployeeId,
       eventType: 'TeamsAction',
       title,
-      body: `${body}\n\nAction link: ${actionUrl}`,
+      body: eventBody,
       entityType: existing.entityType,
       entityId: existing.entityId,
       severity: 'Info',
@@ -1831,7 +1841,7 @@ export const integrationService = {
       responseMetadata: { mode: 'mock', actionUrl, deterministic: true },
       attemptedAt: new Date().toISOString(),
     };
-    DataStorage.set(STORAGE_KEYS.NOTIFICATION_EVENTS, [notificationEvent, ...DataStorage.get<NotificationEvent[]>(STORAGE_KEYS.NOTIFICATION_EVENTS, [])]);
+    DataStorage.set(STORAGE_KEYS.NOTIFICATION_EVENTS, [notificationEvent, ...events]);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [attempt, ...DataStorage.get<NotificationDeliveryAttempt[]>(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [])]);
     writeLocalIntegrationLog({
       provider: 'teams',

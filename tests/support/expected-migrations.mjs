@@ -217,6 +217,7 @@ const expected = [
   '188_wos06_rate_review_lifecycle_lock',
   '189_wos04_terminal_lifecycle',
   '190_wos04_closed_commercial_source_admission',
+  '191_wos07_manual_teams_action_delivery',
 ];
 
 export function expectedMigrationsFrom(first) {

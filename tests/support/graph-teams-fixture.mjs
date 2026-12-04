@@ -1,6 +1,10 @@
 // Only preloaded in the disposable API child. No request leaves the process.
+import pg from 'pg';
+
 let protectedMailRefused = false;
 let digestMailRefused = false;
+let manualActionRefused = false;
+const manualDb = process.env.WORKOS_FIXTURE_MANUAL_TEAMS === 'true' ? new pg.Pool({connectionString:process.env.DATABASE_URL}) : null;
 globalThis.fetch = async (url, options) => {
   const target = new URL(url);
   if (options.method === 'POST' && target.origin === 'https://login.microsoftonline.com' &&
@@ -9,6 +13,21 @@ globalThis.fetch = async (url, options) => {
   if (options.method === 'POST' && target.origin === 'https://graph.microsoft.com' &&
       target.pathname.endsWith('/teamwork/sendActivityNotification')) {
     const digest = JSON.parse(options.body);
+    if (manualDb) {
+      const title = digest.topic.value;
+      const attemptId = options.headers['client-request-id'] ?? null;
+      const deferred = title === 'Synthetic deferred Teams action';
+      const retryable = title === 'Synthetic retryable Teams action' && !manualActionRefused;
+      const refused = deferred || retryable;
+      if (retryable) manualActionRefused = true;
+      await manualDb.query(`insert into synthetic_teams_provider_calls(title,attempt_id,reservation_visible,result)
+        select $1,$2,exists(select from teams_action_send_attempts attempt join audit_logs audit
+          on audit.operation_id=attempt.operation_id and audit.action='Reserve Teams Action Notification'
+          where attempt.id::text=$2 and attempt.finished_at is null),$3`, [title,attemptId,refused?'Refused':'Accepted']);
+      if (refused) return new Response('Synthetic Teams rate limit',{status:429,headers:{'Retry-After':deferred?'60':'0'}});
+      if (title === 'Synthetic uncertain Teams action') throw new Error('Synthetic lost Teams response');
+      return new Response(null,{status:204});
+    }
     if (digest.topic.value === 'Synthetic digest approval ready' &&
         digest.previewText.content === '• Synthetic digest approval ready\n/notifications' &&
         options.headers['client-request-id']) {

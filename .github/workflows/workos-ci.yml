@@ -344,6 +344,9 @@ jobs:
       - name: Verify real notification diagnostics browser journey
         run: npm run test:notification-diagnostics-browser
 
+      - name: Verify manual Teams action delivery intent and recovery
+        run: node tests/manual-teams-action-send-postgres-smoke.mjs
+
       - name: Verify provider degradation alerts and operational delivery
         run: npm run test:integration-alert-journey
 
