@@ -125,7 +125,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await refuseLeaveDecisionAudit(pool,async()=>{
     const refused=await decideLeave(request,ids.manager,instance,'Approved',key);
     assert.equal(refused.status,422);
-    assert.equal(refused.body.code,'WORK_APPROVAL_AUTHORITY');
+    assert.equal(refused.body.error.code,'WORK_APPROVAL_AUTHORITY');
     assert.deepEqual(await snapshot(),pending);
   });
   const accepted=await decideLeave(request,ids.manager,instance,'Approved',key);
