@@ -3,6 +3,7 @@ import { rateAdoptionAuditValue } from '../approvals/commercial-source-lineage-a
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext } from './router.mjs';
 
 const uuid = z.string().uuid(),
@@ -55,6 +56,7 @@ export const createRateAdoptionRouter = (o) => {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write) await lockCommercialLifecycle(c,r.organizationScope);
       const out = await fn(c, r);
       await c.query('commit');
       begun = false;

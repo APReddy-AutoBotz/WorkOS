@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 
@@ -127,6 +128,7 @@ export const createRateCandidateRouter = (o) => {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write) await lockCommercialLifecycle(c,r.organizationScope);
       const v = await fn(c, r);
       await c.query('commit');
       begun = false;

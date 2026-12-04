@@ -619,11 +619,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         purchaseOrderDependencies:null,ownershipBlockers:[],
         financeApprovalBlockers:null,billingEligibilityApprovalBlockers:{milestone:null,tm:null},
         commercialChangeApprovalBlockers:{ContractTerms:[],PurchaseOrder:null,Engagement:null,Project:null,TmValuationPolicy:null},
+        rateApprovalBlockers:null,
         retainerCapacityFindings:[],
         serviceDecisionBlockers:{retainer:[],servicePeriods:[],serviceUnits:[]},
         fixedFeeExpenses:{approvalBlockers:[],budgetFindings:[]},
         unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
-          'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','commercialBalances','otherPendingApprovals']});
+          'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','rateApprovals','commercialBalances','otherPendingApprovals']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
     await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'commercial.purchase_orders.release']);
