@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday,addUtcDays} from './support/commercial-amendments-test.mjs';
 import {workPermissions,grantWorkPermissions,workSnapshot} from './support/work-assignment-test.mjs';
+import {openPreviousWorkWeek, waitForWorkEditor as ready} from './support/work-capture-browser.mjs';
 const rootDir=fileURLToPath(new URL('../',import.meta.url)),link='https://example.test/work/42?revision=1#note',nextLink='https://example.test/work/43';
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);await seedCommercialLegacyWork(pool);const identities=await seedCommercialIdentities(pool);await grantWorkPermissions(pool);
@@ -27,17 +28,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await context.addInitScript(({session,scope,token})=>{sessionStorage.setItem('workos_session',JSON.stringify(session));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);},{session:{id:f.ownerId,employeeId:f.ownerId,name:'Synthetic evidence operator',role:'Admin',permissionRole:'Admin',permissions:workPermissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.manager)});
    const page=await context.newPage();page.setDefaultTimeout(20000);const errors=[],external=[],writes=[];
    page.on('pageerror',error=>errors.push(error.message));page.on('request',req=>{if(/^https?:/.test(req.url())&&new URL(req.url()).origin!==baseUrl)external.push(req.url());if(new URL(req.url()).pathname==='/api/timesheets'&&req.method()==='POST')writes.push(req.postDataJSON());});
-   const enabledMode = owner => owner.locator('select[aria-label="Capture mode"]:enabled');
-   const ready = owner => enabledMode(owner).waitFor();
-   const loadPast = async owner => {
-     await owner.goto(`${baseUrl}/tests/fixtures/work-capture-modes.html`);
-     const unavailable = owner.getByText('Work could not be loaded. Reload before editing.', {exact: true});
-     await enabledMode(owner).or(unavailable).waitFor();
-     if (await unavailable.isVisible()) await owner.getByRole('button', {name: 'Reload work', exact: true}).click();
-     await ready(owner);
-     await owner.getByRole('button', {name: 'Previous week', exact: true}).click();
-     await ready(owner);
-   };
+   const loadPast = owner => openPreviousWorkWeek(owner, `${baseUrl}/tests/fixtures/work-capture-modes.html`);
    const rowFor=(owner,category)=>owner.locator('tbody tr').filter({has:owner.locator(`input[value="${category}"]`)});
    const edit=async(owner,category,value,day='Monday')=>{await rowFor(owner,category).getByRole('button',{name:`Edit ${day} remark`,exact:true}).click();await owner.getByLabel('Evidence URL (optional)',{exact:true}).fill(value);await owner.getByRole('button',{name:'Save Daily Remark',exact:true}).click();};
    const save=async owner=>{const wait=owner.waitForResponse(response=>new URL(response.url()).pathname==='/api/timesheets'&&response.request().method()==='POST');await owner.getByRole('button',{name:'Save Draft',exact:true}).click();return (await wait).status();};

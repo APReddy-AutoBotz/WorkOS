@@ -160,6 +160,12 @@ function enrichEmployees(employees: Employee[], allocations: Allocation[], proje
 
 const getLocalApprovalRecords = () => DataStorage.get<ApprovalRecord[]>(STORAGE_KEYS.APPROVAL_RECORDS, []);
 
+const clearedDecision = {approverId: undefined, approverName: undefined, approverRole: undefined, decidedAt: undefined, comments: undefined};
+const currentLocalApproval = (record: ApprovalRecord): ApprovalRecord =>
+  record.entityType === 'Timesheet' && record.status === 'Pending' && record.decidedAt
+    ? {...record, ...clearedDecision}
+    : record;
+
 const saveLocalApprovalRecord = (record: ApprovalRecord) => {
   const records = getLocalApprovalRecords();
   DataStorage.set(STORAGE_KEYS.APPROVAL_RECORDS, [record, ...records.filter(item => item.id !== record.id)]);
@@ -167,14 +173,22 @@ const saveLocalApprovalRecord = (record: ApprovalRecord) => {
 
 const ensureLocalApprovalRecord = (record: Omit<ApprovalRecord, 'id' | 'createdAt'> & { id?: string; createdAt?: string }) => {
   const existing = getLocalApprovalRecords().find(item => item.entityType === record.entityType && item.entityId === record.entityId);
+  const resubmitted = existing && record.entityType === 'Timesheet' && record.status === 'Pending'
+    && (existing.status !== 'Pending' || existing.decidedAt);
   const next: ApprovalRecord = {
     ...existing,
+    ...(resubmitted ? clearedDecision : {}),
     ...record,
     id: existing?.id || record.id || crypto.randomUUID(),
     createdAt: existing?.createdAt || record.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
   saveLocalApprovalRecord(next);
+  if (resubmitted) {
+    const u = actor();
+    DataStorage.logAction(u.id, u.name, u.role, 'Resubmit Timesheet Approval', 'Approvals',
+      'Submitted corrected work for a new decision.', {entityType: 'ApprovalRecord', entityId: next.id, oldValue: existing, newValue: next});
+  }
   if (next.status === 'Pending') {
     const displayType = displayEntityType(next.entityType);
     createLocalNotification({
@@ -1243,7 +1257,7 @@ export const approvalService = {
       const raw = await api.get<Record<string, unknown>[]>('/api/approvals');
       return raw.map(normalizeApprovalRecord);
     }
-    return getLocalApprovalRecords().filter(canViewLocalApprovalRecord);
+    return getLocalApprovalRecords().map(currentLocalApproval).filter(canViewLocalApprovalRecord);
   },
   decide: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string): Promise<ApprovalRecord> => {
     if (await checkBackend()) {
@@ -1362,7 +1376,7 @@ export const approvalService = {
     if (await checkBackend()) {
       return normalizeApprovalSlaReport(await api.get<Record<string, unknown>>('/api/reports/approval-sla'));
     }
-    const rows = getLocalApprovalRecords();
+    const rows = getLocalApprovalRecords().map(currentLocalApproval);
     const now = Date.now();
     const pending = rows.filter(row => row.status === 'Pending');
     const ages = pending.map(row => Math.max(0, (now - new Date(row.createdAt).getTime()) / 36e5));

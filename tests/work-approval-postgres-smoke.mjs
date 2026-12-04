@@ -193,6 +193,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(corrected.instance.submissionSequence, 2);
         assert.notEqual(corrected.instance.id, cv.id);
         assert.equal(corrected.instance.state.sequence, 0);
+        const {rows: [correctedReview]} = await pool.query(`select status, decided_at, approver_id, approver_name, approver_role
+          from approval_records where entity_type='Timesheet' and entity_id=$1`, [cv.timesheetId]);
+        assert.deepEqual(correctedReview, {status:'Pending', decided_at:null, approver_id:null, approver_name:null, approver_role:null});
         const old = (await get(cv.id)).body.instance;
         assert.equal(old.state.status, 'Rejected');
         assert.equal(old.source.isCurrentSubmission, false);
