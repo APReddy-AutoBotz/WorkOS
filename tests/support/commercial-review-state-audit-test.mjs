@@ -78,3 +78,23 @@ export async function withIncompleteCommercialReviewAudit(pool, run) {
     await pool.query('drop trigger strip_commercial_review_state on audit_logs; drop function strip_commercial_review_state()');
   }
 }
+
+export async function assertCommercialPolicyAudit(pool, action, actor, response, {before, after}) {
+  const {rows} = await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,operation_id,correlation_id,
+    old_value,new_value,created_at,reason from audit_logs where action=$1 and entity_id=$2`,[action,after.policyId]);
+  assert.equal(rows.length,1);
+  const [audit] = rows;
+  assert.deepEqual([audit.user_id,audit.active_role,audit.source,audit.organization_id,audit.legal_entity_id],
+    [actor.id,actor.role,'Web',fixture.organizationId,fixture.legalEntityId]);
+  assert.ok(audit.created_at instanceof Date);
+  assert.equal(audit.operation_id,response.headers.get('x-operation-id'));
+  assert.equal(audit.correlation_id,response.headers.get('x-correlation-id'));
+  assert.ok(audit.operation_id && audit.correlation_id);
+  const project = value => value && Object.fromEntries(Object.keys(after).map(key => [key,value[key]]));
+  assert.deepEqual(project(audit.old_value),before);
+  assert.deepEqual(project(audit.new_value),after);
+  for (const snapshot of [audit.old_value,audit.new_value].filter(Boolean)) {
+    for (const field of ['owner','ownerUserId','stages','command','reason']) assert.equal(Object.hasOwn(snapshot,field),false);
+  }
+  return audit;
+}

@@ -10,6 +10,7 @@ import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './sup
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewBlockers,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {amendmentTransition} from './support/commercial-amendments-test.mjs';
 import {poReviewPermissions,seedPurchaseOrderReview,setupReviewOrders} from './support/purchase-order-review-test.mjs';
+import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 
@@ -54,7 +55,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',reminderLeadMinutes:10,escalation:account(owner)},reason:'Synthetic prospective order control'};
     ok(await post(`${path}/policy`,policy,first),403);
     ok(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
-    const configured=ok(await post(`${path}/policy`,policy),201).id;
+    const configuredResponse=await post(`${path}/policy`,policy);
+    const configured=ok(configuredResponse,201).id;
+    await assertCommercialPolicyAudit(pool,'Configure Purchase Order Review',author,configuredResponse.response,
+      {before:null,after:{policyId:configured,version:1,effectiveFrom:today,enabled:true,stageCount:2}});
     assert.equal(ok(await request(`${base}/release`),200).reviewRequired,true);
     assert.equal(ok(await post(`${base}/release`,external,first),409).error.code,'PURCHASE_ORDER_REVIEW_REQUIRED');
     const direct=await pool.connect();

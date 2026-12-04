@@ -5,8 +5,9 @@ import {approvalState,budgetApprovalEventIdentity} from '../../../shared/work-ap
 import {decimalAmount,fail} from './contracts.mjs';
 import {amendmentCommandSchema,stagedBudgetReference as reference} from './amendment-contracts.mjs';
 import {appendAmendment,getAmendmentWorkspace,validateAmendment} from './amendment-service.mjs';
-import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,commercialReviewStageNoticeHistory,
+import {commercialReviewNoticeSettings,commercialReviewStageNoticeHistory,
   validateCommercialReviewNotices} from './review-stage-notices.mjs';
+import {commercialReviewPolicyAudit,commercialReviewPolicyAuditColumns} from './review-policy-audit.mjs';
 import {commercialReviewCanDecide,commercialReviewDelegations,commercialReviewStageDelegate} from './review-delegation.mjs';
 import {commercialPromptKey, enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import {budgetReviewDecisionPermissions,commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
@@ -48,7 +49,8 @@ function source(r) {
 async function policy(c,r) {
   const keys=source(r);
   const current=await one(c,'select budget_approval_current_policy($1,$2,$3,$4) id',keys);
-  const latest=await one(c,`select *,effective_from::text as effective_date from budget_approval_policies where (organization_id,legal_entity_id,entity_type,entity_id)=($1,$2,$3,$4)
+  const latest=await one(c,`select *,effective_from::text as effective_date,jsonb_array_length(stages) as stage_count
+    from budget_approval_policies where (organization_id,legal_entity_id,entity_type,entity_id)=($1,$2,$3,$4)
     order by version desc limit 1`,keys);
   return {current:current.id,latest};
 }
@@ -241,21 +243,14 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const id=randomUUID();
     await validateCommercialReviewNotices(c,keys,input.stageNotices,input.stageDueMinutes);
     const threshold=input.minimumBudgetValue===undefined?[]:[input.minimumBudgetValue,record.identity.currency];
-    await c.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,effective_from,
+    const saved=await one(c,`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,effective_from,
       enabled,owner_role,stages,actor_id,active_role,reason,stage_due_minutes,stage_notices${threshold.length?',minimum_budget_value,minimum_budget_currency':''})
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15${threshold.length?',$16,$17':''})`,
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15${threshold.length?',$16,$17':''})
+      returning ${commercialReviewPolicyAuditColumns},minimum_budget_value,minimum_budget_currency`,
     [id,...keys,(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.ownerRole,JSON.stringify(input.stages),
       r.user.sub,r.user.activeRole,input.reason,input.stageDueMinutes??null,input.stageNotices??null,...threshold]);
-    const timed=input.stageDueMinutes!==undefined || configured.latest?.stage_due_minutes!=null;
-    const notices=input.stageNotices || configured.latest?.stage_notices;
-    await writeAudit(c,r,audit,'Configure Budget Approval',id,
-      configured.latest?{policyId:configured.latest.id,enabled:configured.latest.enabled,
-        minimumBudgetValue:configured.latest.minimum_budget_value??null,minimumBudgetCurrency:configured.latest.minimum_budget_currency??null,
-        ...(timed?{stageDueMinutes:configured.latest.stage_due_minutes}:{}),
-        ...(notices?{stageNotices:commercialReviewNoticeAudit(configured.latest.stage_notices)}:{})}:null,
-      {policyId:id,enabled:input.enabled,minimumBudgetValue:threshold[0]??null,minimumBudgetCurrency:threshold[1]??null,
-        ...(timed?{stageDueMinutes:input.stageDueMinutes??null}:{}),
-        ...(notices?{stageNotices:commercialReviewNoticeAudit(input.stageNotices)}:{})});
+    const {before,after}=commercialReviewPolicyAudit(configured.latest,saved,{includeBudgetThreshold:true});
+    await writeAudit(c,r,audit,'Configure Budget Approval',id,before,after);
     return {id};
   },configure));
 
