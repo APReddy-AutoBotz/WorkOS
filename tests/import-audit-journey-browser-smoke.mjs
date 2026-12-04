@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {createHash, randomUUID} from 'node:crypto';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {withImportAuditJourney, journeyFixture as f} from './support/import-audit-journey.mjs';
 
 // This is deliberately not one of the mocked component fixtures. The actual
@@ -197,12 +198,12 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.notEqual(readReferences.correlationId, dryRunReferences.correlationId);
     assert.equal(auditRows.find(row => row.id === projectAudit.id).user_id, producerId);
     assert.equal(await reviewerPage.evaluate(() => JSON.parse(sessionStorage.getItem('workos_session')).userName), f.reviewerUsername);
-    const inspectAudit = async (row, savedReferences, batchId, sourceIdentifier, result) => {
+    const inspectAudit = async (row, savedReferences, batchId, sourceIdentifier, result, source='Project Master CSV') => {
       await reviewerPage.getByRole('button', {name: `View audit entry ${row.id}`, exact: true}).click();
       const provenance = reviewerPage.getByRole('region', {name: 'Recorded audit provenance'});
       await provenance.waitFor();
       const expected = {
-        'Recorded source': 'Project Master CSV', 'Recorded active role': 'Admin',
+        'Recorded source': source, 'Recorded active role': 'Admin',
         'Saved correlation reference': savedReferences.correlationId,
         'Saved operation reference': savedReferences.operationId, 'Import batch reference': batchId,
         'Source identifier': sourceIdentifier || 'Not recorded or unavailable', 'Recorded processing result': result,
@@ -448,6 +449,36 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await producerPage.getByRole('heading',{name:'Governance Review',exact:true}).waitFor();
     assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
     assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,5);
+    await producerPage.goto(browserUrl+'/import-export');
+    const employees=producerPage.locator('div.bg-white.border.rounded-2xl').filter({has:producerPage.getByText(/^Bulk onboard or update /)});
+    await employees.waitFor();
+    const header=(await readFile(new URL('../templates/import/employees-template.csv',import.meta.url),'utf8')).trim().split(/\r?\n/)[0];
+    const worker={employeeId:'SYN-PROVISION-UI',name:'Synthetic onboarding worker',email:'onboarding@example.test',
+      designation:'Analyst',department:'Delivery',country:'US',primaryCountryDirectorId:'director-journey',status:'Active',
+      initialPassword:randomBytes(24).toString('base64url')+'Aa!9'};
+    const employeeCsv=header+'\n'+header.split(',').map(field=>worker[field]??'').join(',')+'\n';
+    const employeeReply=()=>producerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/imports/employees/apply' && r.request().method()==='POST');
+    const [check]=await Promise.all([employeeReply(),employees.locator('input[type=file]').setInputFiles({
+      name:'synthetic-onboarding.csv',mimeType:'text/csv',buffer:Buffer.from(employeeCsv)})]);
+    assert.equal(check.status(),200);
+    assert.equal((await check.json()).validRows,1);
+    const [provision]=await Promise.all([employeeReply(),producerPage.getByRole('button',{name:'Apply Valid Rows',exact:true}).click()]);
+    assert.equal(provision.status(),200);
+    const batch=await provision.json();
+    assert.equal(batch.validRows,1);
+    const {rows:accessRows}=await pool.query(`select id,old_value,new_value from audit_logs where action='Synchronize Worker Account Access'
+      and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
+    assert.equal(accessRows.length,1);
+    assert.equal(accessRows[0].old_value,null);
+    assert.equal(accessRows[0].new_value.scope_active,true);
+    const [otherHistory]=await Promise.all([reviewerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/audit-logs'),
+      reviewerPage.goto(browserUrl+'/audit-trail')]);
+    assert.equal(otherHistory.status(),200);
+    assert.equal(otherHistory.request().headers()['x-legal-entity-id'],f.otherLegalEntityId);
+    assert.equal((await otherHistory.json()).some(row=>row.id===accessRows[0].id),false);
+    await Promise.all([reviewerPage.waitForNavigation({waitUntil:'networkidle'}),
+      reviewerPage.getByRole('combobox',{name:'Organization context'}).selectOption(f.organizationId+':'+f.legalEntityId)]);
+    await inspectAudit(accessRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.equal(downloads.length,4,'only the successful authorized UI exports may download');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');
