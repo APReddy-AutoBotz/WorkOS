@@ -29,6 +29,7 @@ import {
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import {runMigrations} from '../server/migrate.mjs';
 import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
+import {readClosureBillingEligibilityDependencies} from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -109,6 +110,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         });
       const tmReviews = async (type='Engagement',id=roots.engagement.id,identity=ids.manager) =>
         ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity})).evidence.billingEligibilityReviews.tm;
+      const eligibilityActor={organizationScope:f,user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+      const preflightReviews=async(projectId=null,client=pool)=>(await readClosureBillingEligibilityDependencies(
+        client,eligibilityActor,[roots.engagement.id],projectId)).tm;
       const reviewCounts = (pending,needsRevalidation=0)=>({pending,needsRevalidation});
       ok(
         await request('/api/v1/work-categories/catalogs', {
@@ -491,12 +495,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.deepEqual(await tmReviews(),reviewCounts(1));
       assert.deepEqual(await tmReviews('Contract',roots.contract.id),reviewCounts(1));
       assert.deepEqual(await tmReviews('Project',roots.project.id),reviewCounts(1));
+      assert.deepEqual(await preflightReviews(roots.project.id),['awaitingDecision']);
       const sibling=ok(await request('/lifecycle/projects',{method:'POST',body:{
         engagementId:roots.engagement.id,projectId:null,code:'SYN-TM-REVIEW-SIBLING',name:'Synthetic sibling project',
         managerId:f.ownerId,startsOn:fx.today,endsOn:end,billable:true,budgetAllocation:'0',
         reason:'Verify retained project scope for billing reviews',
       }}),201);
       assert.deepEqual(await tmReviews('Project',sibling.id),reviewCounts(0));
+      assert.deepEqual(await preflightReviews(sibling.id),[]);
+      const missingAttribution=await pool.connect();
+      try {
+        await missingAttribution.query('begin');
+        await missingAttribution.query(`create temporary table commercial_tm_valuations on commit drop as
+          select * from public.commercial_tm_valuations where id=$1`,[requestBody.snapshotId]);
+        await missingAttribution.query("update commercial_tm_valuations set source_evidence=source_evidence-'bindingId'");
+        assert.deepEqual(await preflightReviews(sibling.id,missingAttribution),['needsRevalidation']);
+      } finally {await missingAttribution.query('rollback');missingAttribution.release();}
       assert.equal((await pool.query('select count(*)::int n from billing_eligibility_events')).rows[0].n, 0);
       assert.equal(
         ok(await request(b + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }))
@@ -1077,6 +1091,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         () => publishPolicy(replacePolicy));
       const nextPolicy = ok(await publishPolicy(replacePolicy), 201).policy;
       assert.deepEqual(await tmReviews(),reviewCounts(0,1));
+      assert.deepEqual(await preflightReviews(),['needsRevalidation']);
       assert.equal((await publishPolicy({ ...replacePolicy, requestId: randomUUID() })).status, 409);
       assert.equal(ok(await publishPolicy(replacePolicy)).replayed, true);
       await assertCommercialPolicyPublication(pool, {

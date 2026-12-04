@@ -617,7 +617,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
         billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],milestoneBlockers:null,approvedCreditBlockers:null,
         purchaseOrderDependencies:null,ownershipBlockers:[],
-        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders','commercialBalances','otherPendingApprovals']});
+        financeApprovalBlockers:null,billingEligibilityApprovalBlockers:{milestone:null,tm:null},
+        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
+          'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialBalances','otherPendingApprovals']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
     await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'commercial.purchase_orders.release']);
