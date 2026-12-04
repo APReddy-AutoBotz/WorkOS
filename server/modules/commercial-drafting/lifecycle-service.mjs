@@ -19,6 +19,7 @@ import {readClosureRetainerCapacity} from './closure-retainer-capacity.mjs';
 import {readClosureServiceDecisions} from './closure-service-decisions.mjs';
 import {readClosureFixedFeeExpenses} from './closure-fixed-fee-expenses.mjs';
 import {readClosureRateApprovalDependencies} from './closure-rate-approvals.mjs';
+import {readClosureDescendantLifecycle} from './closure-hierarchy.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
@@ -232,6 +233,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const root=await scopedEntity(client,req,type,id,{lock:false});
   const checkedOn=await today(client);
   const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
+  const descendantLifecycleBlockers=await readClosureDescendantLifecycle(client,req.organizationScope,{type,engagementIds,projectIds});
   const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
   const projectId=type==='Project'?id:null;
   const contractId=type==='Contract'?id:root.contract_id;
@@ -269,6 +271,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   if (approvedTmWorkBlockers===null) unresolvedChecks.unshift('approvedTmWorkBeforeRegistration');
   if (billingRegisterBlockers===null) unresolvedChecks.unshift('registeredBilling');
   return {entityType:type,entityId:id,checkedOn,available:false,
+    descendantLifecycleBlockers,
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
     milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
