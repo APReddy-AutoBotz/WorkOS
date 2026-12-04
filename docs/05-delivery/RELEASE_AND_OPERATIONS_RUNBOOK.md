@@ -765,6 +765,12 @@ See [protected identity administration](../tasks/WOS-04-PROTECTED-IDENTITY-ADMIN
 
 Legacy identity unlink correction: clearing an explicitly supplied binding revokes employee/user fallback subjects and persists a Disabled link, with safe audit state. Omitting the field preserves identity. A callback revalidates current legacy state after its worker lock. Preserve Disabled records on rollback/recovery; do not delete them as cleanup, because their absence can restore legacy bootstrap semantics. The initial protected-identity candidate was blocked by review despite passing CI; require the separately corrected exact head.
 
+### Employee save and import binding audit
+
+Use the operation ID to match `Set Worker Identity Binding` to the employee save or import in Audit Trail. The identity entry identifies the acting user, role, selected legal entity and opaque identity-link reference. It records link status, presence of the worker and account identifiers, and whether the provider identifier changed. Employee Master imports also record the batch ID and employee code. Employee profile snapshots from save, import and deactivation retain the presence of an Entra identifier. Existing history stays intact.
+
+If the identity audit write fails, the transaction rolls back the worker, account and link changes. Restore database writes before retrying. Use the same idempotency key for a versioned import. To roll back this application change, redeploy the preceding worker-access build and retain identity links, disabled revocation records and audit rows. The schema is compatible. Pause employee binding edits and imports containing Entra identifiers while the older build is active if continuous binding audit evidence is required.
+
 ### Entra sign-in binding audit
 
 Match `Synchronize Entra Login Binding` to the `Entra Login` audit using the operation ID. The binding record shows the authenticated actor, active role and legal-entity scope, along with the opaque link reference, status and account or identifier change indicators. Repeated sign-in with the same binding still records its sign-in outcome. When the binding audit fails, PostgreSQL rolls back the binding change and integration outcome, and the callback returns without a session cookie. Start a fresh sign-in after restoring database writes because the original OAuth state was already consumed.

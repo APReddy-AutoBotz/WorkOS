@@ -5,6 +5,70 @@ const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
 
+async function verifyWorkerIdentityBindingAudit(pool, request, identities) {
+  const code = 'SYN-WORKER-BINDING';
+  const profile = {employee_id:code, name:'Synthetic binding worker', email:'worker-binding@example.test',
+    designation:'Analyst', department:'Delivery', country:'US', primary_country_director_id:'director-commercial'};
+  const save = (body, identity=identities.manager) => request('/api/employees',{method:'POST',identity,body:{...profile,...body}});
+  const subjects = ['synthetic-worker-first','synthetic-worker-second','synthetic-worker-third','synthetic-worker-refused'];
+  const created = await save({initial_password:initialPassword,entra_object_id:subjects[0]});
+  assert.equal(created.status,200,JSON.stringify(created.body));
+  const employee = created.body.id;
+  const readState = async () => (await pool.query(`select l.provenance_reference,l.status,l.provider_subject,
+    e.entra_object_id as employee_subject,u.entra_object_id as user_subject from employees e
+    join users u on u.employee_record_id=e.id join identity_provider_links l on l.employee_id=e.id and l.provider='entra'
+    where e.id=$1`,[employee])).rows[0];
+  const reference = (await readState()).provenance_reference;
+  const readHistory = async () => (await pool.query(`select user_id,active_role,source,source_identifier,organization_id,legal_entity_id,
+    correlation_id,operation_id,import_batch_id,import_processing_result,old_value,new_value
+    from audit_logs where entity_type='IdentityProviderLink' and entity_id=$1 and action='Set Worker Identity Binding' order by created_at,id`,[reference])).rows;
+  const verify = async (reply,index,batch=null) => {
+    assert.equal(reply.status,200,JSON.stringify(reply.body));
+    const history = await readHistory();
+    assert.equal(history.length,index+1);
+    const row = history[index];
+    assert.deepEqual([row.user_id,row.active_role,row.organization_id,row.legal_entity_id],
+      [identities.manager.id,identities.manager.role,fixture.organizationId,fixture.legalEntityId]);
+    assert.deepEqual([row.operation_id,row.correlation_id],[reply.response.headers.get('x-operation-id'),reply.response.headers.get('x-correlation-id')]);
+    assert.deepEqual([row.source,row.source_identifier,row.import_batch_id,row.import_processing_result],
+      batch ? ['Employee Master CSV',code,batch,'Success'] : ['Web',reference,null,null]);
+    assert.deepEqual(row.old_value,{status:index ? 'Linked' : null,hasEmployeeSubject:index>0,hasUserSubject:index>0});
+    assert.deepEqual(row.new_value,{status:'Linked',hasEmployeeSubject:true,hasUserSubject:true,providerIdentifierChanged:true});
+    const state = await readState();
+    assert.deepEqual([state.provider_subject,state.employee_subject,state.user_subject],Array(3).fill(subjects[index]));
+  };
+  await verify(created,0);
+  assert.equal((await save({entra_object_id:subjects[0]})).status,200);
+  assert.equal((await save({entra_object_id:subjects[1]},identities.reader)).status,403);
+  assert.equal((await readHistory()).length,1);
+  const apply = (versioned,subject,key) => request(versioned?'/api/v1/imports/employees/apply':'/api/imports/employees/apply',{
+    method:'POST',headers:{'Idempotency-Key':key},body:{fileName:'synthetic-worker-binding.csv',
+      rows:[{employeeId:code,name:profile.name,email:profile.email,primaryCountryDirectorId:profile.primary_country_director_id,entraObjectId:subject}],
+      ...(versioned?{schemaVersion:'employee-master/1',dryRun:false}:{})},
+  });
+  const legacy = await apply(false,subjects[1],randomUUID());
+  await verify(legacy,1,legacy.body.log?.id);
+  const key = randomUUID();
+  const versioned = await apply(true,subjects[2],key);
+  await verify(versioned,2,versioned.body.log?.id);
+  const committed = await readHistory();
+  const replay = await apply(true,subjects[2],key);
+  assert.equal(replay.body.replayed,true);
+  assert.equal(replay.body.log.id,versioned.body.log.id);
+  await pool.query(`create function reject_worker_binding_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic worker binding audit unavailable'; end $$;
+    create trigger reject_worker_binding_audit before insert on audit_logs for each row
+    when (new.action='Set Worker Identity Binding') execute function reject_worker_binding_audit()`);
+  assert.equal((await save({entra_object_id:subjects[3]})).status,500);
+  assert.equal((await apply(true,subjects[3],randomUUID())).status,500);
+  assert.deepEqual(await readHistory(),committed);
+  const retained = await readState();
+  assert.deepEqual([retained.provider_subject,retained.employee_subject,retained.user_subject],Array(3).fill(subjects[2]));
+  const evidence = (await pool.query(`select old_value,new_value from audit_logs where entity_id in ($1,$2)`,[employee,reference])).rows;
+  for (const subject of subjects) assert.ok(!JSON.stringify(evidence).includes(subject),'Worker profile and link audit exclude provider subjects');
+  await pool.query('drop trigger reject_worker_binding_audit on audit_logs; drop function reject_worker_binding_audit()');
+}
+
 async function verifyDirectorScopeAudit(pool, request, actor) {
   const primary = 'director-commercial';
   const additional = ['director-synthetic-a','director-synthetic-z'];
@@ -476,6 +540,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(blockedBinding.body.code,'MODULE_DISABLED');
     assert.equal((await pool.query('select entra_object_id from employees where id=$1',[employeeId])).rows[0].entra_object_id,null);
     assert.equal((await release(true,2)).status,201);
+    await verifyWorkerIdentityBindingAudit(pool,request,identities);
 
     const importRow={employeeId:profile.employee_id,name:profile.name,email:profile.email,primaryCountryDirectorId:profile.primary_country_director_id};
     result=await request('/api/imports/employees/apply',{method:'POST',identity:identities.reader,body:{fileName:'synthetic.csv',rows:[{...importRow,roles:'Employee'}]}});

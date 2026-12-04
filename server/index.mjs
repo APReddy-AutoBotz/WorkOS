@@ -590,6 +590,7 @@ const getSetting = async (key, fallback) => {
 };
 
 const audit = recordAuditEvent;
+const employeeAuditSnapshot = ({entra_object_id, ...profile}) => ({...profile, hasEntraSubject: Boolean(entra_object_id)});
 
 const workerExitDependencies = async (client, employeeId, { organizationId, legalEntityId }, simulatedDirectReportIds) => {
   const directReportQuery = Array.isArray(simulatedDirectReportIds)
@@ -2050,8 +2051,8 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       action: previous ? 'Update Employee' : 'Create Employee',
       entityType: 'Employee',
       entityId: employee.id,
-      oldValue: previous ? {...previous, mapped_country_director_ids: directorScope.before} : null,
-      newValue: {...employee, mapped_country_director_ids: directorScope.after},
+      oldValue: previous ? {...employeeAuditSnapshot(previous), mapped_country_director_ids: directorScope.before} : null,
+      newValue: {...employeeAuditSnapshot(employee), mapped_country_director_ids: directorScope.after},
       details: `${previous ? 'Updated' : 'Created'} employee ${employee.employee_id} and synchronized login`,
     });
     await client.query('commit');
@@ -2109,8 +2110,8 @@ app.delete('/api/employees/:id', requireDatabase, requireAuth, requirePermission
       action: 'Deactivate Employee',
       entityType: 'Employee',
       entityId: req.params.id,
-      oldValue: previous,
-      newValue: result.rows[0],
+      oldValue: employeeAuditSnapshot(previous),
+      newValue: employeeAuditSnapshot(result.rows[0]),
       details: `Deactivated employee ${previous.employee_id} and disabled login`,
       reason: parsed.data.reason,
     });
@@ -5990,6 +5991,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         employeeId: employee.id, userId: userResult.rows[0].id,
         previousSubject: previous?.entra_object_id, nextSubject: employee.entra_object_id,
         subjectSpecified: row.entraObjectId !== undefined && row.entraObjectId !== '',
+        importBatchId, sourceIdentifier: employee.employee_id,
         getPermissions: getEffectivePermissionsForUser, audit,
       });
       if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
@@ -6004,8 +6006,8 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         action: previous ? 'Import Update Employee' : 'Import Create Employee',
         entityType: 'Employee',
         entityId: employee.id,
-        oldValue: previous ? {...previous, mapped_country_director_ids: directorScope.before} : null,
-        newValue: {...employee, mapped_country_director_ids: directorScope.after},
+        oldValue: previous ? {...employeeAuditSnapshot(previous), mapped_country_director_ids: directorScope.before} : null,
+        newValue: {...employeeAuditSnapshot(employee), mapped_country_director_ids: directorScope.after},
         details: `${previous ? 'Updated' : 'Created'} employee master record from CSV import`,
         source: 'Employee Master CSV',
         importBatchId,

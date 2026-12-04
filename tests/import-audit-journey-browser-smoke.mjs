@@ -414,6 +414,12 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await producerPage.goto(browserUrl+'/reports/center');
     const report = producerPage.locator('.dashboard-card').filter({has:producerPage.getByRole('heading',{name:'Full Traceability Audit'})});
     await assertTraceability(report.getByRole('button',{name:'CSV',exact:true}));
+    const activation=await fetch(browserUrl+'/api/organization-setup/module-releases/entra',{
+      method:'PUT',headers:{Authorization:`Bearer ${producer.token}`,'Content-Type':'application/json',
+        'X-Organization-Id':f.organizationId,'X-Legal-Entity-Id':f.legalEntityId},
+      body:JSON.stringify({enabled:true,expectedRevision:0,evidence:'Synthetic worker binding review'}),
+    });
+    assert.equal(activation.status,201);
     await producerPage.goto(browserUrl+'/import-export');
     await producerPage.getByRole('button',{name:'Data Exports',exact:true}).click();
     await assertTraceability(producerPage.getByTitle('Download Full Traceability Audit'));
@@ -455,7 +461,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     const header=(await readFile(new URL('../templates/import/employees-template.csv',import.meta.url),'utf8')).trim().split(/\r?\n/)[0];
     const worker={employeeId:'SYN-PROVISION-UI',name:'Synthetic onboarding worker',email:'onboarding@example.test',
       designation:'Analyst',department:'Delivery',country:'US',primaryCountryDirectorId:'director-journey',status:'Active',
-      initialPassword:randomBytes(24).toString('base64url')+'Aa!9'};
+      initialPassword:randomBytes(24).toString('base64url')+'Aa!9',entraObjectId:'synthetic-journey-worker-binding'};
     const employeeCsv=header+'\n'+header.split(',').map(field=>worker[field]??'').join(',')+'\n';
     const employeeReply=()=>producerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/imports/employees/apply' && r.request().method()==='POST');
     const [check]=await Promise.all([employeeReply(),employees.locator('input[type=file]').setInputFiles({
@@ -471,14 +477,18 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(accessRows.length,1);
     assert.equal(accessRows[0].old_value,null);
     assert.equal(accessRows[0].new_value.scope_active,true);
+    const {rows:bindingRows}=await pool.query(`select id from audit_logs where action='Set Worker Identity Binding'
+      and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
+    assert.equal(bindingRows.length,1);
     const [otherHistory]=await Promise.all([reviewerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/audit-logs'),
       reviewerPage.goto(browserUrl+'/audit-trail')]);
     assert.equal(otherHistory.status(),200);
     assert.equal(otherHistory.request().headers()['x-legal-entity-id'],f.otherLegalEntityId);
-    assert.equal((await otherHistory.json()).some(row=>row.id===accessRows[0].id),false);
+    assert.equal((await otherHistory.json()).some(row=>[accessRows[0].id,bindingRows[0].id].includes(row.id)),false);
     await Promise.all([reviewerPage.waitForNavigation({waitUntil:'networkidle'}),
       reviewerPage.getByRole('combobox',{name:'Organization context'}).selectOption(f.organizationId+':'+f.legalEntityId)]);
     await inspectAudit(accessRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
+    await inspectAudit(bindingRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.equal(downloads.length,4,'only the successful authorized UI exports may download');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');
