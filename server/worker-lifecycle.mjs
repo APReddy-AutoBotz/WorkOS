@@ -16,7 +16,13 @@ export async function lockLinkedWorkerAccess(client, req, employeeId) {
   return new Map(rows.map(({id, ...access}) => [id, {employee_id: employeeId, ...access}]));
 }
 
-export async function auditLinkedWorkerAccess(client, req, employeeId, before, evidence) {
+function accessSyncReason(prior, access, via) {
+  if (!prior) return `Provisioned worker account through ${via}`;
+  if (prior.status === access.status) return `Synchronized legal-entity membership through ${via}`;
+  return `${access.status === 'Disabled' ? 'Exited' : 'Reactivated'} through ${via}`;
+}
+
+export async function auditLinkedWorkerAccess(client, req, employeeId, before, {via, reason, ...evidence}) {
   const after = await lockLinkedWorkerAccess(client, req, employeeId);
   for (const [id, access] of after) {
     const prior = before.get(id);
@@ -30,6 +36,7 @@ export async function auditLinkedWorkerAccess(client, req, employeeId, before, e
       newValue: access,
       details: 'Synchronized account status and legal-entity membership with worker lifecycle',
       ...evidence,
+      reason: reason ?? accessSyncReason(prior, access, via),
     });
   }
 }

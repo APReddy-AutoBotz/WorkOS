@@ -86,11 +86,28 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
     from employees e join worker_profiles p on p.employee_id=e.id join users u on u.employee_record_id=e.id
     join user_organization_scopes s on s.user_id=u.id and s.organization_id=e.organization_id and s.legal_entity_id=e.legal_entity_id
     where e.id=$1`,[id])).rows[0];
+  const verifyInitialAccess=async (id,response,source='Web',batchId=null,sourceIdentifier=null)=>{
+    const rows=await readAccessAudit(id);
+    assert.equal(rows.length,1,'creating a linked account must record its initial legal-entity access');
+    const [audit]=rows;
+    const identity=await readIdentity(id);
+    assert.equal(audit.old_value,null);
+    assert.deepEqual(audit.new_value,{employee_id:id,status:identity.user_status,scope_active:identity.active});
+    assert.deepEqual([audit.source,audit.user_id,audit.active_role,audit.organization_id,audit.legal_entity_id],
+      [source,actor.id,actor.role,fixture.organizationId,fixture.legalEntityId]);
+    assert.deepEqual([audit.operation_id,audit.correlation_id],[response.headers.get('x-operation-id'),response.headers.get('x-correlation-id')]);
+    assert.deepEqual([audit.import_batch_id,audit.source_identifier,audit.import_processing_result],
+      [batchId,sourceIdentifier,batchId?'Success':null]);
+    const origin=source==='Employee Master CSV'?'Employee Master import':'employee save';
+    assert.equal(audit.reason,'Provisioned worker account through '+origin);
+    return audit;
+  };
   const create=async suffix=>{
     const body={employee_id:'SYN-AUDIT-'+suffix,name:'Synthetic lifecycle '+suffix,email:`lifecycle-${suffix.toLowerCase()}@example.test`,
       designation:'Analyst',department:'Delivery',country:'US',primary_country_director_id:'director-commercial',joining_date:start,status:'Active'};
     const created=await save({...body,initial_password:initialPassword});
     assert.equal(created.status,200);
+    await verifyInitialAccess(created.body.id,created.response);
     const history=(await readHistory(created.body.id))[0];
     assert.equal(history.effective_from,start);
     return {...body,id:created.body.id,initialHistory:history};
@@ -132,6 +149,24 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
 
   const saved=await create('SAVE');
   const {initialHistory:saveStart,...savedBody}=saved;
+  const originalAccess=await readAccessAudit(saved.id);
+  assert.equal((await save(savedBody)).status,200);
+  assert.deepEqual(await readAccessAudit(saved.id),originalAccess,'unchanged access on profile save adds no entry');
+  const {rows:[account]}=await pool.query('select id from users where employee_record_id=$1',[saved.id]);
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,false)',
+    [account.id,fixture.organizationId,fixture.otherLegalEntityId]);
+  await pool.query('delete from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+    [account.id,fixture.organizationId,fixture.legalEntityId]);
+  const addedMembership=await save(savedBody);
+  assert.equal(addedMembership.status,200);
+  const accessHistory=await readAccessAudit(saved.id);
+  assert.equal(accessHistory.length,2);
+  const [grant]=accessHistory.filter(row=>row.operation_id===addedMembership.response.headers.get('x-operation-id'));
+  assert.deepEqual(grant.old_value,{employee_id:saved.id,status:'Active',scope_active:null});
+  assert.deepEqual(grant.new_value,{employee_id:saved.id,status:'Active',scope_active:true});
+  assert.equal(grant.legal_entity_id,fixture.legalEntityId);
+  assert.deepEqual((await pool.query('select active from user_organization_scopes where user_id=$1 and legal_entity_id=$2',
+    [account.id,fixture.otherLegalEntityId])).rows,[{active:false}]);
   const exited=await save({...savedBody,status:'Exited',exit_date:yesterday});
   assert.equal(exited.status,200,JSON.stringify(exited.body));
   await verify(saved,saveStart,beforeYesterday,'Update Employee');
@@ -152,7 +187,7 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
   await verify(deactivated,deactivated.initialHistory,yesterday,'Deactivate Employee');
   assert.equal((await deactivate()).status,200);
   assert.equal((await readClosures(deactivated.id)).length,1,'the terminal-date replay retains one closure receipt');
-  assert.equal((await readAccessAudit(deactivated.id)).length,1,'terminal-date replay retains one account access receipt');
+  assert.equal((await readAccessAudit(deactivated.id)).length,2,'one provisioning and one deactivation entry survive replay');
   assert.deepEqual((await pool.query('select active from user_organization_scopes where user_id=$1 and legal_entity_id=$2',
     [deactivatedAccount,fixture.otherLegalEntityId])).rows,[{active:true}]);
 
@@ -161,16 +196,52 @@ async function verifyWorkerHistoryAudit(pool,request,actor){
     department:imported.department,country:imported.country,primaryCountryDirectorId:'director-commercial'};
   const legacyExit=()=>request('/api/imports/employees/apply',{method:'POST',body:{fileName:'synthetic-lifecycle.csv',
     rows:[{...importRow,status:'Exited',exitDate:yesterday}]}});
+  const provisionBefore=await readAccessAudit(imported.id);
+  const newRow={...importRow,employeeId:'SYN-AUDIT-NEW-V1',email:'new-v1@example.test'};
+  const key=randomUUID();
+  const applyVersioned=()=>request('/api/v1/imports/employees/apply',{method:'POST',headers:{'Idempotency-Key':key},
+    body:{fileName:'synthetic-new-workers.csv',schemaVersion:'employee-master/1',rows:[{...newRow,initialPassword}]}});
+  const preview=await request('/api/v1/imports/employees/apply',{method:'POST',headers:{'Idempotency-Key':randomUUID()},
+    body:{fileName:'Employee Master import.csv',schemaVersion:'employee-master/1',dryRun:true,rows:[{...newRow,initialPasswordPresent:true}]}});
+  assert.equal(preview.status,200);
+  assert.equal(preview.body.validRows,1);
+  const businessCounts=async()=>(await pool.query(`select (select count(*) from employees) employees,(select count(*) from users) users,
+    (select count(*) from user_organization_scopes) memberships,(select count(*) from user_roles) roles,
+    (select count(*) from worker_history) history,(select count(*) from audit_logs) audit,
+    (select count(*) from import_export_logs) batches,(select count(*) from import_export_idempotency) keys`)).rows[0];
+  const beforeFailure=await businessCounts();
+  assert.equal((await pool.query('select id from employees where employee_id=$1',[newRow.employeeId])).rowCount,0);
   await pool.query(`create function refuse_worker_import_audit() returns trigger language plpgsql as $$
     begin raise exception 'Synthetic import audit failure'; end $$;
     create trigger refuse_worker_import_audit before insert on audit_logs for each row
     when (new.action='Synchronize Worker Account Access') execute function refuse_worker_import_audit()`);
   assert.equal((await legacyExit()).status,500);
+  assert.equal((await applyVersioned()).status,500);
+  const rejectedSave=await save({...savedBody,id:undefined,employee_id:'SYN-AUDIT-NEW-SAVE',email:'new-save@example.test',initial_password:initialPassword});
+  assert.equal(rejectedSave.status,500);
+  assert.deepEqual(await businessCounts(),beforeFailure);
   assert.deepEqual(await readHistory(imported.id),[imported.initialHistory]);
   assert.deepEqual(await readIdentity(imported.id),{employee_status:'Active',lifecycle_status:'Active',user_status:'Active',active:true});
   assert.deepEqual(await readClosures(imported.id),[]);
-  assert.deepEqual(await readAccessAudit(imported.id),[]);
+  assert.deepEqual(await readAccessAudit(imported.id),provisionBefore);
   await pool.query('drop trigger refuse_worker_import_audit on audit_logs');
+  const results=await Promise.all([applyVersioned(),applyVersioned()]);
+  assert.deepEqual(results.map(result=>result.status),[200,200]);
+  assert.deepEqual(results.map(result=>result.body.replayed).sort(),[false,true]);
+  const applied=results.find(result=>!result.body.replayed);
+  assert.equal(applied.body.validRows,1);
+  assert.equal(results[0].body.log.id,results[1].body.log.id);
+  const createdId=async code=>(await pool.query('select id from employees where employee_id=$1',[code])).rows[0].id;
+  await verifyInitialAccess(await createdId(newRow.employeeId),applied.response,'Employee Master CSV',applied.body.log.id,newRow.employeeId);
+  const exitedRow={...newRow,employeeId:'SYN-AUDIT-NEW-LEGACY',email:'new-legacy@example.test',status:'Exited',joiningDate:start,exitDate:yesterday};
+  const legacyCreate=await request('/api/imports/employees/apply',{method:'POST',body:{
+    fileName:'synthetic-retired-workers.csv',rows:[{...exitedRow,initialPassword}]}});
+  assert.equal(legacyCreate.status,200);
+  assert.equal(legacyCreate.body.validRows,1);
+  const retiredId=await createdId(exitedRow.employeeId);
+  const disabled=await verifyInitialAccess(retiredId,legacyCreate.response,'Employee Master CSV',legacyCreate.body.log.id,exitedRow.employeeId);
+  assert.equal(disabled.new_value.status,'Disabled');
+  assert.equal(disabled.new_value.scope_active,false);
   const importedExit=await legacyExit();
   assert.equal(importedExit.status,200,JSON.stringify(importedExit.body));
   await verify(imported,imported.initialHistory,beforeYesterday,'Import Update Employee','Employee Master CSV');

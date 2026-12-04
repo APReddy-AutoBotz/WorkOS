@@ -1977,8 +1977,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     const mappedIds = Array.from(new Set([parsed.data.primary_country_director_id, ...parsed.data.mapped_country_director_ids].filter(Boolean)));
     const directorScope = await replaceEmployeeDirectorScope(client, employee.id, mappedIds);
 
-    const accessChanged = previous && ((previous.status === 'Exited') !== (employee.status === 'Exited'));
-    const previousAccess = accessChanged ? await lockLinkedWorkerAccess(client, req, employee.id) : null;
+    const previousAccess = await lockLinkedWorkerAccess(client, req, employee.id);
     const existingUser = (await client.query('select id, username from users where employee_record_id = $1', [employee.id])).rows[0];
     if (!existingUser && !parsed.data.initial_password) {
       throw new Error('initial_password is required when creating a new user.');
@@ -2045,9 +2044,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
       await synchronizeWorkerExit(client, req, employee, parsed.data.exit_date || new Date().toISOString().slice(0, 10), 'Employee save');
     }
-    if (previousAccess) await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {
-      reason: employee.status === 'Exited' ? 'Exited through employee save' : 'Reactivated through employee save',
-    });
+    await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {via: 'employee save'});
     await audit(client, req, {
       module: 'Employee',
       action: previous ? 'Update Employee' : 'Create Employee',
@@ -5921,8 +5918,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       const allMappedIds = Array.from(new Set([primaryDirectorId, ...mappedIds].filter(Boolean)));
       const directorScope = await replaceEmployeeDirectorScope(client, employee.id, allMappedIds);
 
-      const accessChanged = previous && ((previous.status === 'Exited') !== (employee.status === 'Exited'));
-      const previousAccess = accessChanged ? await lockLinkedWorkerAccess(client, req, employee.id) : null;
+      const previousAccess = await lockLinkedWorkerAccess(client, req, employee.id);
       const existingUser = (await client.query('select id, username from users where employee_record_id = $1', [employee.id])).rows[0];
       if (!existingUser && !row.initialPassword) {
         throw new Error(`initialPassword is required for new user ${row.employeeId}`);
@@ -5999,8 +5995,8 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
         await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`, importBatchId);
       }
-      if (previousAccess) await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {
-        reason: employee.status === 'Exited' ? 'Exited through Employee Master import' : 'Reactivated through Employee Master import',
+      await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {
+        via: 'Employee Master import',
         source: 'Employee Master CSV', importBatchId, sourceIdentifier: employee.employee_id, importProcessingResult: 'Success',
       });
       await audit(client, req, {
