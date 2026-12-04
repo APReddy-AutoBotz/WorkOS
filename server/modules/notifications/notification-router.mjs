@@ -1,7 +1,7 @@
 import {moduleReleased} from '../module-releases.mjs';
 import {Router} from 'express';
 import {z} from 'zod';
-import {safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
+import {safeNotificationDeliveryResults, safeNotificationMetadata, safeNotificationProvider} from './delivery-diagnostics.mjs';
 import {registerProtectedApprovalChannelRoutes} from './protected-approval-channel-router.mjs';
 import {approvalCompletionKey, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptKey, commercialRiskKey, invoiceActionChannelLedger, invoiceExportSuccessKey, protectedApprovalCorrectionKey} from './protected-approval-channel-queue.mjs';
 import {PERIOD_NOTICE_KEYS} from '../../../shared/work-period-notices.mjs';
@@ -332,7 +332,7 @@ export const createNotificationRouter = ({
         await client.query('rollback');
         return res.status(403).json({error:'Teams is disabled for this organization and environment',code:'MODULE_DISABLED'});
       }
-      const {event} = await sendNotification(client, req, {
+      const {event, deliveryResults} = await sendNotification(client, req, {
         recipientEmployeeId: targetEmployee.id,
         eventType: 'TestDelivery',
         title: parsed.data.title,
@@ -344,7 +344,7 @@ export const createNotificationRouter = ({
         actionUrl: process.env.APP_URL || null,
       });
       await client.query('commit');
-      res.json(event);
+      res.json({...event, deliveryResults: safeNotificationDeliveryResults(deliveryResults)});
     } catch (error) {
       await client.query('rollback');
       logError(error);

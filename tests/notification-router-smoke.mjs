@@ -77,7 +77,8 @@ const audit = async (_client, _req, event) => auditEvents.push(event);
 const sendNotification = async (_client, _req, event) => {
   if (failDelivery) throw new Error('synthetic delivery failure');
   deliveries.push(event);
-  return {event:{id: 'test-delivery-event', event_type: event.eventType}, deliveryResults:[]};
+  return {event:{id: 'test-delivery-event', event_type: event.eventType},
+    deliveryResults:[{channel:'InApp',provider:'internal',status:'Delivered',raw:'synthetic-private-adapter-detail'}]};
 };
 
 const app = express();
@@ -156,7 +157,8 @@ try {
   assert.equal(deliveries.length, 0, 'out-of-scope recipient must never reach the delivery adapter');
   const delivery = await request('/notifications/test-delivery', {method: 'POST', body: {employee_id: 'E-1', channels: ['InApp']}});
   assert.equal(delivery.status, 200);
-  assert.deepEqual(await delivery.json(), {id: 'test-delivery-event', event_type: 'TestDelivery'});
+  assert.deepEqual(await delivery.json(), {id: 'test-delivery-event', event_type: 'TestDelivery',
+    deliveryResults:[{channel:'InApp',provider:'internal',status:'Delivered'}]});
   assert.equal(deliveries.at(-1).recipientEmployeeId, 'employee-row-1');
   failDelivery = true;
   const deliveryFailure = await request('/notifications/test-delivery', {method: 'POST', body: {employee_id: 'E-1', channels: ['InApp']}});

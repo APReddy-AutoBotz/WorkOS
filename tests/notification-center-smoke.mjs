@@ -83,6 +83,12 @@ assert.equal(preference?.teams, true, 'notification preferences should save Team
 const attempts = await notificationService.getDeliveryAttempts();
 assert.ok(attempts.length >= 2, 'notification sends should write delivery attempts');
 assert.ok(attempts.every((attempt) => attempt.provider === 'mock'), 'local notification delivery should use mock provider');
+const testReceipt = await notificationService.sendTestDelivery('synthetic-test-recipient', ['InApp','Email','Teams']);
+assert.deepEqual(testReceipt, [
+  {channel:'InApp',provider:'internal',status:'Delivered'},
+  {channel:'Email',provider:'mock',status:'Delivered'},
+  {channel:'Teams',provider:'mock',status:'Delivered'},
+]);
 
 console.log(JSON.stringify({
   status: 'passed',

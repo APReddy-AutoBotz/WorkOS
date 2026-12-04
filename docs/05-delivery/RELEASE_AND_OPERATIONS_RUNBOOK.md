@@ -287,6 +287,10 @@ Buyer policy defines frequency, retention, encryption and RPO/RTO. Restore rehea
 
 ## Delivery monitoring
 
+Use **Test Send** in Notification Center to check the chosen recipient. Read the result for each attempted channel, including channels enabled by the recipient's preferences. A Graph acceptance confirms the provider accepted the request. Mock delivery is simulated. If the request is refused, check the current scope and module releases. If the reply is lost, inspect delivery history and provider evidence before sending again. The application submits each test once.
+
+For rollback, redeploy the preceding application image and preserve delivery attempts. On an older image, use the channel rows in delivery history to verify the result of Test Send. This receipt change requires no database migration.
+
 For Email and Teams, Integration Health reports `mock` for simulated delivery, `graph` for Microsoft Graph, and `unknown` for unsupported configuration. Graph readiness checks the configured tenant and client credentials, plus a sender mailbox for Email or an app ID for Teams. Verify the route with an authorized test notification before activation. The token and delivery requests each have a ten-second timeout. When delivery cannot be confirmed, check the provider and the persisted attempt before retrying. `NOTIFICATION_DELIVERY_FAILED` is the safe receipt for an external failure. The retained in-app notice remains available. Application rollback uses the prior compatible image and preserves delivery history.
 
 Run `npm run --silent ops:delivery-health` once per buyer database from the application runtime with its normal database TLS settings. Use a dedicated monitoring identity with CONNECT on the buyer database, USAGE on schema public and only these column grants (substitute the buyer's role name).

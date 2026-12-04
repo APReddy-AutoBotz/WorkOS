@@ -462,6 +462,60 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await invoiceSuccessPreference.getByRole('button',{name:'In-app',exact:true}).getAttribute('aria-pressed'),'false');
    assert.equal(await duePreference.getByLabel('Email delivery frequency').count(),0);
 
+   const testPreferences = email => request('/api/notification-preferences',{method:'POST',
+     body:{employee_id:f.ownerId,event_type:'TestDelivery',in_app:true,email,teams:false}});
+   assert.equal((await testPreferences(true)).status,200);
+   const recipient = page.getByLabel('Test notification recipient');
+   await recipient.selectOption(f.ownerId);
+   const controls = recipient.locator('..');
+   await controls.getByRole('button',{name:'Teams',exact:true}).click();
+   const testSend = controls.getByRole('button',{name:'Test Send',exact:true});
+   const testPath = '/api/notifications/test-delivery';
+   const [testReply] = await Promise.all([
+     page.waitForResponse(r=>new URL(r.url()).pathname===testPath), testSend.click(),
+   ]);
+   assert.equal(testReply.status(),200);
+   const testReceipt = await testReply.json();
+   assert.deepEqual(testReceipt.deliveryResults,[
+     {channel:'InApp',provider:'internal',status:'Delivered'},
+     {channel:'Teams',provider:'graph',status:'Failed',errorCode:'NOTIFICATION_DELIVERY_FAILED'},
+     {channel:'Email',provider:'graph',status:'Delivered'},
+   ]);
+   const recordedAttempts = await pool.query('select channel,status from notification_delivery_attempts where notification_id=$1 order by channel',[testReceipt.id]);
+   assert.deepEqual(recordedAttempts.rows,[{channel:'Email',status:'Delivered'},{channel:'InApp',status:'Delivered'},{channel:'Teams',status:'Failed'}]);
+   await page.getByText('In-app notice delivered. Teams attempt failed. Email accepted by provider.',{exact:true}).waitFor();
+   assert.equal((await testPreferences(false)).status,200);
+
+   // A lost reply is ambiguous even when the server has already committed its attempts.
+   let forwarded = 0;
+   const loseReply = async route => {
+     forwarded++;
+     assert.equal((await route.fetch()).status(),200);
+     await route.abort('failed');
+   };
+   await page.route('**'+testPath,loseReply);
+   await testSend.click();
+   await page.getByText('Test outcome unconfirmed. Check delivery history before sending again.',{exact:true}).waitFor();
+   await page.unroute('**'+testPath,loseReply);
+   assert.equal(forwarded,1);
+
+   const previousApi = async route => {
+     const response = await route.fetch();
+     const {deliveryResults, ...event} = await response.json();
+     assert.ok(deliveryResults.length);
+     await route.fulfill({response,json:event});
+   };
+   await page.route('**'+testPath,previousApi);
+   await testSend.click();
+   await page.getByText('Test recorded. Check delivery history for channel outcomes.',{exact:true}).waitFor();
+   await page.unroute('**'+testPath,previousApi);
+
+   const missingEvent = route => route.fulfill({status:200,json:{}});
+   await page.route('**'+testPath,missingEvent);
+   await testSend.click();
+   await page.getByText('Test outcome unconfirmed. Check delivery history before sending again.',{exact:true}).waitFor();
+   await page.unroute('**'+testPath,missingEvent);
+
    const [switchedDiagnostics] = await Promise.all([
      diagnosticsResponse(f.otherLegalEntityId),
      page.evaluate(scope=>{
