@@ -411,9 +411,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await saveDeliveryPreference(()=>teamsSchedule.selectOption('Daily'));
    await saveDeliveryPreference(()=>emailSchedule.selectOption('Immediate'));
    const heldAttemptId=await retainHeldReceipt(pool);
-   const [heldDiagnostics]=await Promise.all([diagnosticsResponse(f.legalEntityId),page.reload({waitUntil:'domcontentloaded'})]);
-   const heldRows=(await heldDiagnostics.json()).filter(row=>row.reconciliationAttemptId);
+   const heldDiagnostics=await request('/api/notification-delivery-attempts');
+   assert.equal(heldDiagnostics.status,200);
+   const heldRows=heldDiagnostics.body.filter(row=>row.reconciliationAttemptId);
    assert.deepEqual(heldRows.map(row=>[row.notification_id,row.reconciliationAttemptId]),[['held-legacy-notice',heldAttemptId]]);
+   await page.reload({waitUntil:'domcontentloaded'});
    await table().getByText('Held for reconciliation',{exact:true}).waitFor();
    await table().getByText(heldAttemptId,{exact:true}).waitFor();
    assert.equal(await emailSchedule.inputValue(),'Immediate');
