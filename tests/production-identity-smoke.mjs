@@ -78,6 +78,7 @@ const testKeys = [
   'NODE_EXTRA_CA_CERTS',
   'NODE_OPTIONS',
   'WOS_ENTRA_FIXTURE_ORIGIN',
+  'WORKOS_RELEASE_ENVIRONMENT',
   'IDENTITY_DISCOVERY_TIMEOUT_MS',
   'IDENTITY_DISCOVERY_RECHECK_MS',
   'LOCAL_LOGIN_ENABLED',
@@ -94,6 +95,7 @@ const cleanEnvironment = (overrides = {}) => {
   const values = {
     NODE_ENV: 'production',
     APP_MODE: 'production',
+    WORKOS_RELEASE_ENVIRONMENT: 'production',
     AUTO_SEED_DEMO: 'false',
     RESET_DEMO_DATA: 'false',
     DATABASE_URL: databaseUrl,
@@ -781,6 +783,14 @@ try {
     where entity_type='Module release' and action='Change module release' and entity_id=any($1::text[])
     group by entity_id`,[releaseIds]);
   assert.deepEqual(new Map(releaseAudits.rows.map(row => [row.entity_id,row.events])),new Map(releaseIds.map(id => [id,1])));
+  if (process.env.WORKOS_TEST_PRODUCTION_IMAGE || process.argv.includes('--rehearse-module-releases')) {
+    const {verifyProductionModuleReleases} = await import('./support/production-module-release-journey.mjs');
+    const decisions = await verifyProductionModuleReleases({
+      serviceOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
+      issuedSession, ownerId:syntheticUser.rows[0].id, pool,
+    });
+    results.push({name:'production-module-release-browser', decisions});
+  }
   const clearProfile=(await pool.query(`select employee_id,name,email,designation,department,country,primary_country_director_id
     from employees where id=$1`,[syntheticEmployee.rows[0].id])).rows[0];
   const clearBinding=await fetchWithTimeout(`${serviceOrigin}/api/employees`,{method:'POST',headers:{cookie:issuedSession,'content-type':'application/json'},
