@@ -450,7 +450,8 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
     assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,5);
     await producerPage.goto(browserUrl+'/import-export');
-    const employees=producerPage.locator('div.bg-white.border.rounded-2xl').filter({has:producerPage.getByRole('heading',{name:'Employee Master',exact:true})});
+    const employees=producerPage.locator('div.bg-white.border.rounded-2xl').filter({has:producerPage.getByText(/^Bulk onboard or update /)});
+    await employees.waitFor();
     const header=(await readFile(new URL('../templates/import/employees-template.csv',import.meta.url),'utf8')).trim().split(/\r?\n/)[0];
     const worker={employeeId:'SYN-PROVISION-UI',name:'Synthetic onboarding worker',email:'onboarding@example.test',
       designation:'Analyst',department:'Delivery',country:'US',primaryCountryDirectorId:'director-journey',status:'Active',
