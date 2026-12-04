@@ -73,7 +73,8 @@ import {captureModeWriteFields,refineCaptureModeWrite,assertCaptureModeWrite,ass
 import {createCapturePolicyRouter} from './modules/work-capture/capture-policy-router.mjs';
 import {validateCapturePolicy,captureHoursInput,assertCaptureReplacementPeriods} from './modules/work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from './modules/work-capture/work-hours.mjs';
-import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,retainWorkSubmission,retainWorkDecision,assertWorkDecisionAllowed,workPolicyError} from './modules/work-capture/assignment-work-policy.mjs';
+import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,retainWorkSubmission,assertWorkDecisionAllowed,workPolicyError} from './modules/work-capture/assignment-work-policy.mjs';
+import {applyTimesheetDecision} from './modules/work-capture/timesheet-decision.mjs';
 import {assertLegacyProjectMutationAllowed,lockCommercialLifecycle,sendGovernedProjectConflict} from './modules/commercial-drafting/project-mutation.mjs';
 import 'dotenv/config';
 import crypto from 'node:crypto';
@@ -3106,30 +3107,7 @@ app.patch('/api/timesheets/:id/status', requireDatabase, requireAuth, requirePer
     await assertLegacyWorkApproval(client,req,previous.id);
     await assertWorkDecisionAllowed(client,req,previous);
     await assertReviewedWorkVersion(client,previous.id,parsed.data.expected_write_token);
-    const approved = parsed.data.status === 'Approved';
-    const result = await client.query(`
-      update timesheets
-      set status = $2,
-        rejection_reason = case when $2 = 'Rejected' then $3 else null end,
-        approved_at = case when $2 = 'Approved' then now() else approved_at end,
-        approved_by = case when $2 = 'Approved' then $4 else approved_by end,
-        rejected_at = case when $2 = 'Rejected' then now() else rejected_at end,
-        rejected_by = case when $2 = 'Rejected' then $4 else rejected_by end,
-        updated_at = now()
-      where id = $1
-      returning *,week_ending::text
-    `, [req.params.id, parsed.data.status, parsed.data.reason || null, req.user.username]);
-    await retainWorkDecision(client,req,previous,parsed.data.status,parsed.data.reason,'Web');
-    await audit(client, req, {
-      module: 'Timesheets',
-      action: approved ? 'Approve Timesheet' : 'Reject Timesheet',
-      entityType: 'Timesheet',
-      entityId: req.params.id,
-      oldValue: previous,
-      newValue: result.rows[0],
-      details: `${approved ? 'Approved' : 'Rejected'} timesheet ${req.params.id}`,
-      reason: parsed.data.reason,
-    });
+    const saved = await applyTimesheetDecision(client, req, previous, parsed.data.status, parsed.data.reason, 'Web');
     await decideApprovalRecord(client, req, {
       entityType: 'Timesheet',
       entityId: req.params.id,
@@ -3137,7 +3115,7 @@ app.patch('/api/timesheets/:id/status', requireDatabase, requireAuth, requirePer
       comments: parsed.data.reason || null,
     });
     await client.query('commit');
-    res.json(result.rows[0]);
+    res.json(saved);
   } catch (error) {
     await client.query('rollback');
     if (sendReportingPeriodError(res, error)) return;
@@ -3347,7 +3325,7 @@ app.use('/api', createAvailabilityReportRouter({
 
 const buildApprovalScopeWhere = (req, params) => legacyApprovalScope(req, params, {isGlobalRole, buildEmployeeScopeWhere});
 
-const workApprovalOptions={getSetting,buildProjectScopeWhere,fetchUserAuthRowByWhere,getEffectivePermissionsForUser,buildEmployeeScopeWhere,audit,assertWorkDecisionAllowed,retainWorkDecision,decideApprovalRecord,upsertApprovalRecord,getBusinessLeaveDays,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee};
+const workApprovalOptions={getSetting,buildProjectScopeWhere,fetchUserAuthRowByWhere,getEffectivePermissionsForUser,buildEmployeeScopeWhere,audit,assertWorkDecisionAllowed,decideApprovalRecord,upsertApprovalRecord,getBusinessLeaveDays,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee};
 
 const approvalSelect = `
   select ar.*, e.name as subject_employee_name
@@ -3440,19 +3418,7 @@ app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePerm
         operation: REPORTING_PERIOD_OPERATIONS.DECISION,
       });
       await assertWorkDecisionAllowed(client,req,previous);
-      const nextStatus = parsed.data.status === 'Approved' ? 'Approved' : 'Rejected';
-      await client.query(`
-        update timesheets
-        set status = $2,
-          rejection_reason = case when $2 = 'Rejected' then $3 else null end,
-          approved_at = case when $2 = 'Approved' then now() else approved_at end,
-          approved_by = case when $2 = 'Approved' then $4 else approved_by end,
-          rejected_at = case when $2 = 'Rejected' then now() else rejected_at end,
-          rejected_by = case when $2 = 'Rejected' then $4 else rejected_by end,
-          updated_at = now()
-        where id = $1
-      `, [approval.entity_id, nextStatus, parsed.data.comments || null, req.user.username]);
-      await retainWorkDecision(client,req,previous,parsed.data.status,parsed.data.comments,'Approval workspace');
+      await applyTimesheetDecision(client, req, previous, parsed.data.status, parsed.data.comments, 'Approval workspace');
     }
 
     if (approval.entity_type === 'LeaveRequest') {
