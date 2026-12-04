@@ -3,6 +3,7 @@ import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval
 import {sourceReminderInboxRows} from './source-reminder-inbox.mjs';
 import {currentStageDeadline} from '../../../shared/approval-stage-deadline.mjs';
 import {assertIndependentLeaveDecision} from '../leave/decision-independence.mjs';
+import {applyLeaveApprovalDecision} from '../leave/approval-source-decision.mjs';
 import {delegationBindings,delegationReceiptProof,assertCanonicalActor,canonicalStageRecipients} from './canonical-delegation-service.mjs';
 import {randomUUID} from 'node:crypto';
 import {validLeaveApprovalPolicy,leaveApprovalIdentity} from '../../../shared/leave-approval.mjs';
@@ -102,7 +103,11 @@ export const decideLeaveApproval=async(c,req,id,input,o)=>{
   if(leaveType.paid&&balance){const reserved=(await c.query("select coalesce(sum(total_days),0)n from leave_requests where employee_id=$1 and leave_type_id=$2 and extract(year from start_date)::int=$3 and status in('Approved','Submitted')and id<>$4",[a.employee_id,a.leave_type_id,year,a.id])).rows[0].n,entitlement=Number(balance.opening_days)+Number(balance.accrued_days)+Number(balance.adjusted_days);if(entitlement-Number(reserved)<Number(a.total_days))fail('LEAVE_APPROVAL_BALANCE_CHANGED','Current paid leave balance no longer supports this request.',422);}
  }
  await setLeaveApprovalContext(c,req,id,'Decide');const t=(await c.query('insert into leave_approval_transitions(id,instance_id,sequence,stage,decision,actor_id,active_role,request_id,request_fingerprint,reason,operation_id,outcome)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)returning *',[randomUUID(),id,sequence,v.state.currentStage,input.decision,req.user.sub,req.user.activeRole,input.requestId,fingerprint,input.reason,req.operationId,next])).rows[0];
- if(next.status!=='Pending'){await c.query('update leave_requests set status=$2,comments=$3,approver_id=$4,approver_name=$5,decided_at=now(),updated_at=now()where id=$1',[a.id,next.status,input.reason,req.user.employeeRecordId||req.user.sub,req.user.username]);await o.refreshLeaveBalancesForEmployee(c,a.employee_id,o.getLeaveYear(a.start_date));await o.decideApprovalRecord(c,req,{entityType:'LeaveRequest',entityId:a.id,status:next.status,comments:input.reason,suppressNotification:true});}
+ if(next.status!=='Pending'){
+  await applyLeaveApprovalDecision(c,req,a,next.status,input.reason,o.audit);
+  await o.refreshLeaveBalancesForEmployee(c,a.employee_id,o.getLeaveYear(a.start_date));
+  await o.decideApprovalRecord(c,req,{entityType:'LeaveRequest',entityId:a.id,status:next.status,comments:input.reason,suppressNotification:true});
+ }
  await delegationReceiptProof(c,'Leave',[t]);
  if(next.status==='Pending')await emit(c,req,v,'approval.action_required',sequence,sequence,null,o);else if(next.status==='Rejected')await emit(c,req,v,'approval.rejected_or_correction_required',sequence,v.state.currentStage,input.reason,o);else{
   await c.query('savepoint leave_optional_completion');try{await emit(c,req,v,'approval.completed',sequence,v.state.currentStage,input.reason,o);await c.query('release savepoint leave_optional_completion');}catch{await c.query('rollback to savepoint leave_optional_completion');await c.query('release savepoint leave_optional_completion');await c.query("insert into leave_approval_notification_failures(id,instance_id,transition_sequence,code)values($1,$2,$3,'INFORMATIONAL_NOTIFICATION_UNAVAILABLE')",[randomUUID(),id,sequence]);}

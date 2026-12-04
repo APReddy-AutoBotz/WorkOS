@@ -90,7 +90,16 @@ await q.getByLabel('Leave approval instance',{exact:true}).fill(current.id);let 
       const fresh=await currentLeaveReview(request,editable.id);assert.equal(fresh.revision,2);assert.equal(fresh.state.sequence,0);assert.equal(fresh.policy.id,oldReview.policy.id);assert.notEqual(fresh.sourceToken,oldReview.sourceToken);assert.deepEqual((await readLeaveReview(request,oldReview.id)).transitions,oldPending.transitions);
       const stale=await request(paths.work+'/leave/instances/'+oldReview.id+'/decisions',{method:'POST',identity:ids.second,body:await leaveCommand(request,ids.second,oldPending)});assert.equal(stale.status,409);
       await nav(leaveSecond,'Staged work approvals');const staleUi=region(leaveSecond,'Configured leave approval inbox');await staleUi.getByLabel('Leave approval instance',{exact:true}).fill(oldReview.id);response=reply(leaveSecond,paths.work+'/leave/instances/'+oldReview.id);await staleUi.getByRole('button',{name:'Inspect current leave approval',exact:true}).click();await result(response);await staleUi.getByText('Retained review; decisions are unavailable.',{exact:false}).waitFor();assert.equal(await staleUi.getByRole('button',{name:'Approve current leave stage',exact:true}).count(),0);
-      await decideLeaveOnUI(ids.manager,fresh,'Synthetic fresh retained leave review');const pending=await readLeaveReview(request,fresh.id);await decideLeaveOnUI(ids.second,pending,'Synthetic named leave rejection','Rejected');assert.equal((await readLeaveReview(request,fresh.id)).state.status,'Rejected');assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+      await decideLeaveOnUI(ids.manager,fresh,'Synthetic fresh retained leave review');
+      const pending=await readLeaveReview(request,fresh.id);
+      const rejected=await decideLeaveOnUI(ids.second,pending,'Synthetic named leave rejection','Rejected');
+      assert.equal((await readLeaveReview(request,fresh.id)).state.status,'Rejected');
+      assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+      const {rows:sourceAudit}=await pool.query(`select operation_id, user_id,
+        old_value->>'status' as previous, new_value->>'status' as saved
+        from audit_logs where entity_type='LeaveRequest' and entity_id=$1 and action='Rejected Leave'`,[editable.id]);
+      assert.deepEqual(sourceAudit,[{operation_id:rejected.receipt.operationId,user_id:ids.second.id,
+        previous:'Submitted',saved:'Rejected'}]);
       console.log('Real UI Submitted edit after an intermediate leave stage retained old history, created fresh pinned review, hid stale decision controls, rejected old API token and completed named rejection with unchanged capacity.');
       assert.deepEqual(errors, []); assert.deepEqual(external, []);
       console.log('Configured named leave stages -> staged work/current full-day leave approval/cancellation -> own/report exact ratio and immutable downloaded CSV/history passed through actual React/API/PostgreSQL. Real UTC date; API submission distinguished from UI approval/request/export. No UAT, conversion or full milestone claim.');

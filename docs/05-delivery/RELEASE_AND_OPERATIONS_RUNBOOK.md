@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Trace a leave decision from the approval workspace
+
+Use an account with `audit.view` in the selected legal entity to read `GET /api/audit-logs`. Find the **LeaveRequest** entry by leave request ID. Its operation ID links the saved leave status to the approval record or configured stage that decided it. Check the prior and new status, approver reference, decision time and recorded decision reason. An intermediate stage that leaves the request submitted has a stage entry only.
+
+If the transaction fails, inspect the request status and approval history before retrying. For a configured stage, retry the original decision identity. To roll back, revert the application revision and retain the audit log. Earlier decisions keep their original evidence, and this change requires no database migration.
+
 ## Legacy approval and allocation notices
 
 If the organization selector cannot confirm access after an outage, use **Try again** once the API is available. In Notification Center, **Retry notification reads** reloads the current inbox and settings. A delivery-history error leaves the failed-attempt count unavailable. A preference read error hides its edit controls. The retry issues reads only. Resume any separate delivery investigation from its existing receipt.

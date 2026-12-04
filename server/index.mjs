@@ -114,6 +114,7 @@ import {createProjectCodeLockKey, createScopedIdempotencyLockKey, hashEmployeeIm
 import {createIntegrationHistoryRouter} from './modules/integrations/integration-history-router.mjs';
 import {createNotificationRouter} from './modules/notifications/notification-router.mjs';
 import {createLeaveRouter} from './modules/leave/leave-router.mjs';
+import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
@@ -3472,16 +3473,7 @@ app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePerm
         getEffectivePermissions:getEffectivePermissionsForUser, cancellation:parsed.data.status === 'Cancelled',
       });
       await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere,getBusinessLeaveDays);
-      await client.query(`
-        update leave_requests
-        set status = $2,
-          comments = $3,
-          approver_id = $4,
-          approver_name = $5,
-          decided_at = now(),
-          updated_at = now()
-        where id = $1
-      `, [approval.entity_id, parsed.data.status, parsed.data.comments || null, req.user.employeeRecordId || req.user.sub, req.user.username]);
+      await applyLeaveApprovalDecision(client, req, previous, parsed.data.status, parsed.data.comments || null, audit);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
     }
 
