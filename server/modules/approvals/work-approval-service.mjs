@@ -4,6 +4,7 @@ import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalState, approvalEven
 import { canonicalHours } from '../../../shared/work-hours.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { WorkPolicyError, lockWorkPolicy } from '../work-capture/assignment-work-policy.mjs';
+import {applyTimesheetDecision} from '../work-capture/timesheet-decision.mjs';
 import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 export const workApprovalFail = (code, message, status = 409) => { throw new WorkPolicyError(code, message, status); };
 export const workApprovalScope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
@@ -189,8 +190,7 @@ export const decideWorkApproval = async (c, req, id, input, o) => {
     const saved = (await c.query('insert into work_approval_transitions(id,instance_id,sequence,stage,decision,actor_id,active_role,request_id,request_fingerprint,reason,operation_id,outcome)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)returning *', [randomUUID(), id, sequence, v.state.currentStage, input.decision, req.user.sub, req.user.activeRole, input.requestId, fingerprint, input.reason, req.operationId, JSON.stringify(next)])).rows[0];
     await delegationReceiptProof(c,'Work',[saved]);
     if (next.status !== 'Pending') {
-        await c.query("update timesheets set status=$2,rejection_reason=case when $2='Rejected'then $3 else null end,approved_at=case when $2='Approved'then now()else approved_at end,approved_by=case when $2='Approved'then $4 else approved_by end,rejected_at=case when $2='Rejected'then now()else rejected_at end,rejected_by=case when $2='Rejected'then $4 else rejected_by end,updated_at=now()where id=$1", [t.id, next.status, input.reason, req.user.username]);
-        await o.retainWorkDecision(c, req, t, next.status, input.reason, 'Governed approval workspace');
+        await applyTimesheetDecision(c, req, t, next.status, input.reason, 'Governed approval workspace');
         await o.decideApprovalRecord(c, req, { entityType: 'Timesheet', entityId: t.id, status: next.status, comments: input.reason, suppressNotification: true });
     }
     if (next.status === 'Pending') {

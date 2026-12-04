@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Trace a timesheet decision
+
+Use an account with `audit.view` in the selected legal entity to read `GET /api/audit-logs`. Find the **Timesheet** entry for the source ID and decision operation ID. The old and new header values show the status, who approved or rejected the timesheet, the decision time and any rejection reason. The approval desk records an **ApprovalRecord** entry for the same operation. A configured stage records a **WorkApprovalInstance** entry. An intermediate stage leaves the timesheet submitted. A legacy approval desk cancellation records the approval as cancelled and the timesheet as rejected.
+
+If an audit write fails, check the request and approval history before resubmitting. Retry a configured decision with its original request ID. To roll back the application, deploy the previous tested revision and retain existing audit rows. This change requires no migration.
+
 ## Trace a leave decision from the approval workspace
 
 Use an account with `audit.view` in the selected legal entity to read `GET /api/audit-logs`. Find the **LeaveRequest** entry by leave request ID. Its operation ID links the saved leave status to the approval record or configured stage that decided it. Check the prior and new status, approver reference, decision time and recorded decision reason. An intermediate stage that leaves the request submitted has a stage entry only.
