@@ -4,10 +4,12 @@ import {runMigrations} from '../server/migration-runner.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {recordLegacyNotification} from '../server/modules/notifications/legacy-channel-delivery.mjs';
 import {processLegacyNotificationChannels} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
-import {commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough,
+import {commercialFixture as f, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
   migrateCommercialDatabase, seedCommercialReferences, seedCommercialIdentities} from './support/commercial-drafting-test.mjs';
 
-await withCommercialDatabase(async ({pool}) => {
+// The API fixture starts in test mode. Give its worker the same release decisions.
+process.env.WORKOS_RELEASE_ENVIRONMENT = 'test';
+await withCommercialDatabase(async ({pool,databaseUrl}) => {
   await withCommercialMigrationsThrough(191, rootDir => runMigrations({pool,rootDir,logger:{log() {}}}));
   await seedCommercialReferences(pool);
   const {manager,reader} = await seedCommercialIdentities(pool);
@@ -103,11 +105,34 @@ await withCommercialDatabase(async ({pool}) => {
   await drain();
   assert.deepEqual(await statuses(retry),[['Email','Pending',1],['Teams','Unconfirmed',1]]);
   assert.equal((await pool.query("select 1 from legacy_notification_channel_deliveries where status='Pending' and next_attempt_at>now()+interval '230 seconds'")).rowCount,1);
-  behavior = async () => ({statusCode:202});
-  await drain();
-  assert.equal(calls.filter(call=>call.source===retry).length,2);
-  await pool.query("update legacy_notification_channel_deliveries set next_attempt_at=now() where status='Pending'");
-  await Promise.all([drain(),drain()]);
+  const {rows:[queued]} = await pool.query(`select d.notification_id,d.next_attempt_at from legacy_notification_channel_deliveries d
+    join notification_events n on n.id=d.notification_id where n.entity_id=$1 and d.channel='Email'`,[retry]);
+  await withCommercialApi({databaseUrl,identities:{manager,reader}},async ({request}) => {
+    const route = '/api/notification-delivery-attempts';
+    assert.equal((await request(route,{identity:reader})).status,403);
+    const readHistory = async () => {
+      const response = await request(route);
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      return response.body.filter(row=>row.notification_id===queued.notification_id);
+    };
+    const before = await readHistory();
+    const refused = before.find(row=>row.channel==='Email');
+    assert.equal(refused.status,'Failed');
+    assert.equal(refused.nextAttemptAt,queued.next_attempt_at.toISOString());
+    const uncertain = before.find(row=>row.channel==='Teams');
+    assert.ok(uncertain.reconciliationAttemptId);
+    assert.equal(uncertain.nextAttemptAt,undefined);
+    behavior = async () => ({statusCode:202});
+    await drain();
+    assert.equal(calls.filter(call=>call.source===retry).length,2);
+    await pool.query("update legacy_notification_channel_deliveries set next_attempt_at=now() where status='Pending'");
+    await Promise.all([drain(),drain()]);
+    const after = await readHistory();
+    assert.ok(after.every(row=>row.nextAttemptAt===undefined));
+    assert.equal(after.find(row=>row.id===refused.id).status,'Failed');
+    assert.equal(after.filter(row=>row.channel==='Email' && row.status==='Delivered').length,1);
+    assert.equal(after.find(row=>row.id===uncertain.id).reconciliationAttemptId,uncertain.reconciliationAttemptId);
+  });
   assert.deepEqual(await statuses(retry),[['Email','Accepted',2],['Teams','Unconfirmed',1]]);
   assert.equal(calls.filter(call=>call.source===retry && call.channel==='Teams').length,1);
 

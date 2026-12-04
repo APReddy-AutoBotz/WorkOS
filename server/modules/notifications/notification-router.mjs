@@ -9,25 +9,28 @@ import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInA
 const digestEvents = new Set([approvalCompletionKey, invoiceExportSuccessKey]);
 const deliveryFrequency = z.enum(['Immediate', 'Daily']);
 
-async function heldDeliveryAttempts(pool, req, rows, buildEmployeeScopeWhere) {
-  const pending = rows.filter(row => row.status === 'Pending').map(row => row.id);
-  if (!pending.length) return new Map();
+async function legacyDeliveryDetails(pool, req, rows, buildEmployeeScopeWhere) {
+  const ids = rows.filter(row => row.status === 'Pending' || row.status === 'Failed').map(row => row.id);
+  if (!ids.length) return new Map();
   const {rows:[schema]} = await pool.query("select to_regclass('public.legacy_notification_channel_attempts') as available");
   if (!schema.available) return new Map();
-  const params = [pending];
+  const params = [ids];
   const where = buildEmployeeScopeWhere(req, params, 'e');
-  const {rows:held} = await pool.query(`
-    select receipt.id, a.id as attempt_id from notification_delivery_attempts receipt
+  const {rows:current} = await pool.query(`
+    select receipt.id, a.id as attempt_id, d.next_attempt_at from notification_delivery_attempts receipt
     join notification_events n on n.id=receipt.notification_id
     join employees e on e.id=n.recipient_employee_id
     join legacy_notification_channel_deliveries d on (d.notification_id,d.channel)=(n.id,receipt.channel)
       and (d.employee_id,d.organization_id,d.legal_entity_id)=(e.id,e.organization_id,e.legal_entity_id)
     join legacy_notification_channel_attempts a on (a.delivery_id,a.attempt)=(d.id,d.attempt_count)
-    where receipt.id=any($1::text[]) and (${where}) and receipt.status='Pending'
-      and d.status='Unconfirmed' and a.outcome='Unconfirmed' and a.provider=receipt.provider
+    where receipt.id=any($1::text[]) and (${where}) and a.provider=receipt.provider
       and a.id::text=receipt.response_metadata->>'attemptId'
+      and ((receipt.status='Pending' and d.status='Unconfirmed' and a.outcome='Unconfirmed')
+        or (receipt.status='Failed' and d.status='Pending' and a.outcome='NotDelivered' and d.next_attempt_at is not null))
   `, params);
-  return new Map(held.map(row => [row.id,row.attempt_id]));
+  return new Map(current.map(row => [row.id, row.next_attempt_at
+    ? {nextAttemptAt:row.next_attempt_at}
+    : {reconciliationAttemptId:row.attempt_id}]));
 }
 
 export const createNotificationRouter = ({
@@ -296,9 +299,9 @@ export const createNotificationRouter = ({
         join notification_events ne on ne.id=nda.notification_id
         join employees e on e.id=ne.recipient_employee_id
         where ${where} order by nda.attempted_at desc, nda.id desc limit 300`,params);
-      const held = await heldDeliveryAttempts(pool,req,result.rows,buildEmployeeScopeWhere);
+      const details = await legacyDeliveryDetails(pool,req,result.rows,buildEmployeeScopeWhere);
       res.json(result.rows.map(row => ({...row, provider: safeNotificationProvider(row.provider),
-        ...(held.has(row.id) ? {reconciliationAttemptId:held.get(row.id)} : {}),
+        ...details.get(row.id),
         response_metadata:safeNotificationMetadata(row.response_metadata,row.status==='Failed')})));
     } catch (error) {
       logError(error);
