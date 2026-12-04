@@ -140,7 +140,7 @@ assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:
   billingEligibilityReviews:{milestone:{pending:1,needsRevalidation:0},tm:null},
   commercialSourceReviews:null,
   pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null});
-assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
+assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/missing evidence remains unknown/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const approvalCountQuery=readinessQueries.find(call=>call.sql.includes('from approval_records ar'));
 assert.deepEqual(approvalCountQuery.values,[scope.organizationId,scope.legalEntityId,['project-synthetic']]);
@@ -211,7 +211,7 @@ try{
   auditFails=false;unavailable=true;result=await call('/lifecycle/workspace');assert.equal(result.status,503);assert.equal(result.body.error.code,'COMMERCIAL_UNAVAILABLE');
   assert.equal(connected,released+1,'failed connect has no acquired client to release');
   const close=await fetch(`http://127.0.0.1:${server.address().port}/api/v1/commercial-drafting/lifecycle/Engagement/engagement-synthetic/close`,{method:'POST'});
-  assert.equal(close.status,404,'terminal closure is not exposed without full evidence');
+  assert.equal(close.status,400,'terminal closure requires a valid sequence, request ID and reason');
 }finally{await new Promise(resolve=>server.close(resolve));}
 const migration=await readFile(new URL('../server/migrations/041_wos04_governed_lifecycle.sql',import.meta.url),'utf8');
 assert.doesNotMatch(migration,/insert\s+into\s+(role_permissions|user_permission_grants)/i,'041 adds no grants');

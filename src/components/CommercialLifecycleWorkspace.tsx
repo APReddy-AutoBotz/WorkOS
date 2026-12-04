@@ -4,12 +4,12 @@ import {ApiClientError} from '../services/apiClient';
 import {CommercialAmendmentWorkspace} from './CommercialAmendmentWorkspace';
 import {
   captureCommercialLifecycleContext, closureBillingLabels, closureChargeLabels, commercialLifecycleService, isCommercialLifecycleContextCurrent,
-  type CommercialLifecycleContext, type LifecycleWorkspace, type LifecycleEntityType, type LifecycleState,
+  type CommercialLifecycleContext, type LifecycleWorkspace, type LifecycleEntityType, type LifecycleTransitionState,
   type LifecycleEvent, type LifecycleHistory, type LifecycleReadiness, type LifecycleContract,
   type LifecycleEngagement, type GovernedProject, type CreateGovernedProjectInput, type RegistrationTotals, type UnconfirmedBillingBalances,
   type MilestoneSettlement,
   commercialReviewLabels, type BillingLedger, type BillingEligibilityReviews, type BillingByContractVersion, type CommercialSourceReviews,
-  type ApprovedPeriodRegistrationExceptions,
+  type ApprovedPeriodRegistrationExceptions, type LifecycleClosurePreflight,
 } from '../services/commercialLifecycle';
 
 type RecordRow = LifecycleContract | LifecycleEngagement | GovernedProject;
@@ -46,12 +46,13 @@ function CommercialSourceReviewSummary({reviews}: {reviews:CommercialSourceRevie
 }
 
 type Entity = {type: LifecycleEntityType; id: string; label: string};
-type TransitionDraft = Entity & {kind: 'transition'; lease: number; expectedSequence: number; state: LifecycleState;
+type TransitionDraft = Entity & {kind: 'transition'; lease: number; expectedSequence: number; state: LifecycleTransitionState;
   contractVersionId: string | null; reason: string; approvalReference: string};
+type ClosureDraft = Entity & {kind: 'closure'; lease: number; expectedSequence: number; requestId: string; reason: string};
 type ProjectDraft = CreateGovernedProjectInput & {kind: 'project'; lease: number; source: 'new' | 'legacy'; promotionConfirmed: boolean};
-type Draft = TransitionDraft | ProjectDraft;
-type Inspection = Entity & {sequence: number; kind: 'history' | 'readiness'; status: 'loading' | 'ready' | 'error';
-  history?: LifecycleHistory; readiness?: LifecycleReadiness};
+type Draft = TransitionDraft | ClosureDraft | ProjectDraft;
+type Inspection = Entity & {sequence: number; kind: 'history' | 'readiness' | 'preflight'; status: 'loading' | 'ready' | 'error';
+  history?: LifecycleHistory; readiness?: LifecycleReadiness; preflight?: LifecycleClosurePreflight; accessRequired?: boolean};
 type WorkspaceState = {
   generation: number; context: CommercialLifecycleContext | null; status: 'loading' | 'ready' | 'error' | 'blocked';
   workspace?: LifecycleWorkspace; draft?: Draft; inspection?: Inspection; saving?: boolean; requiresReload?: boolean;
@@ -228,7 +229,8 @@ function MilestoneBillingSettlement({settlement, scope}: {settlement: MilestoneS
     </>}
   </section>;
 }
-const nextState = (event: LifecycleEvent | null): LifecycleState => event?.state === 'Active' ? 'On Hold' : 'Active';
+const nextState = (event: LifecycleEvent | null): LifecycleTransitionState => event?.state === 'Active' ? 'On Hold' : 'Active';
+const closureCheckLabel = (check: string) => check.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, first => first.toUpperCase());
 const actionLabel = (event: LifecycleEvent | null) => event?.state === 'Active' ? 'Put on hold' : event ? 'Resume' : 'Activate';
 const errorStatus = (error: unknown) => error instanceof ApiClientError ? error.status : 0;
 const denied = (error: unknown) => [401, 403].includes(errorStatus(error));
@@ -245,6 +247,7 @@ const commandError = (error: unknown) => {
     COMMERCIAL_LEGACY_PROMOTION_MISMATCH: 'Not promoted. A Proposed project must still match the exact code, name, manager, dates, client and billability.',
     COMMERCIAL_LEGACY_PROVENANCE_REQUIRED: 'Not promoted. Creation evidence and exclusively Proposed history are required. Previously operational or unverifiable records need a separately governed conversion.',
     COMMERCIAL_INTERNAL_POLICY: 'Not saved. Internal and pre-sales projects must remain non-billable with zero commercial budget allocation.',
+    COMMERCIAL_CLOSURE_BLOCKED: 'New closure dependencies were found. Reload and check closure again before trying to close this record.',
   };
   if (code && known[code]) return known[code];
   if (errorStatus(error) === 409) return 'Not changed because lifecycle or linked records changed. Reload before trying again.';
@@ -305,7 +308,7 @@ export const CommercialLifecycleWorkspace = () => {
     const rows: RecordRow[] = type === 'Contract' ? owner.workspace?.contracts || [] : type === 'Engagement' ? owner.workspace?.engagements || [] : owner.workspace?.projects || [];
     return rows.find(row => row.id === id);
   };
-  const inspect = (kind: 'history' | 'readiness', type: LifecycleEntityType, id: string) => {
+  const inspect = (kind: Inspection['kind'], type: LifecycleEntityType, id: string) => {
     const owner = live.current;
     if (owner.generation !== state.generation || owner.saving || owner.status !== 'ready' || discardStale(owner)) return;
     const row = recordExists(owner, type, id); if (!row) return;
@@ -313,25 +316,37 @@ export const CommercialLifecycleWorkspace = () => {
     const inspection: Inspection = {type, id, label: recordLabel(row), sequence, kind, status: 'loading'};
     publish({...owner, inspection});
     const request = kind === 'history' ? commercialLifecycleService.getHistory(type, id, owner.context)
-      : commercialLifecycleService.getReadiness(type, id, owner.context);
+      : kind === 'readiness' ? commercialLifecycleService.getReadiness(type, id, owner.context)
+        : commercialLifecycleService.getClosurePreflight(type, id, owner.context);
     void request.then(value => {
       if (discardStale(owner) || sequence !== inspectionSequence.current || live.current.inspection?.sequence !== sequence) return;
       publish({...live.current, inspection: {...inspection, status: 'ready',
-        ...(kind === 'history' ? {history: value as LifecycleHistory} : {readiness: value as LifecycleReadiness})}});
+        ...(kind === 'history' ? {history: value as LifecycleHistory} : kind === 'readiness'
+          ? {readiness: value as LifecycleReadiness} : {preflight: value as LifecycleClosurePreflight})}});
     }).catch(error => {
       if (discardStale(owner) || sequence !== inspectionSequence.current || live.current.inspection?.sequence !== sequence) return;
-      if (denied(error)) {block(); return;}
-      publish({...live.current, inspection: {...inspection, status: 'error'}});
+      const accessRequired = kind === 'preflight' && error instanceof ApiClientError && error.code === 'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED';
+      if (denied(error) && !accessRequired) {block(); return;}
+      publish({...live.current, inspection: {...inspection, status: 'error', accessRequired}});
     });
   };
   const canEdit = (owner: WorkspaceState) => owner.generation === state.generation && owner.status === 'ready'
     && !owner.saving && !owner.requiresReload && Boolean(owner.context?.canManage) && !discardStale(owner);
   const startTransition = (type: LifecycleEntityType, id: string) => {
     const owner = live.current; if (!canEdit(owner)) return;
-    const row = recordExists(owner, type, id); if (!row || (row.lifecycle?.sequence || 0) >= 200) return;
+    const row = recordExists(owner, type, id); if (!row || row.lifecycle?.state === 'Closed' || (row.lifecycle?.sequence || 0) >= 200) return;
     const draft: TransitionDraft = {kind: 'transition', lease: ++draftLease.current, type, id, label: recordLabel(row),
       expectedSequence: row.lifecycle?.sequence || 0, state: nextState(row.lifecycle),
       contractVersionId: row.lifecycle ? row.lifecycle.contractVersionId : row.contractVersionId, reason: '', approvalReference: ''};
+    publish({...owner, draft, saveError: undefined, message: undefined});
+  };
+  const startClosure = () => {
+    const owner = live.current;
+    const inspection = owner.inspection;
+    if (!canEdit(owner) || !inspection?.preflight?.available || inspection.sequence !== state.inspection?.sequence) return;
+    const {type, id, label, preflight} = inspection;
+    const draft: ClosureDraft = {type, id, label, kind: 'closure', lease: ++draftLease.current,
+      expectedSequence: preflight.sequence, requestId: crypto.randomUUID(), reason: ''};
     publish({...owner, draft, saveError: undefined, message: undefined});
   };
   const startProject = () => {
@@ -340,7 +355,7 @@ export const CommercialLifecycleWorkspace = () => {
       code: '', name: '', managerId: '', startsOn: '', endsOn: '', billable: false, budgetAllocation: '0', reason: ''};
     publish({...owner, draft, saveError: undefined, message: undefined});
   };
-  const edit = (patch: Partial<TransitionDraft> | Partial<ProjectDraft>) => {
+  const edit = (patch: Partial<TransitionDraft> | Partial<ProjectDraft> | Partial<ClosureDraft>) => {
     const owner = live.current;
     if (!canEdit(owner) || !owner.draft || owner.draft.lease !== state.draft?.lease) return;
     publish({...owner, draft: {...owner.draft, ...patch} as Draft, saveError: undefined});
@@ -373,6 +388,9 @@ export const CommercialLifecycleWorkspace = () => {
       if (draft.kind === 'transition') await commercialLifecycleService.transition(draft.type, draft.id, {
         expectedSequence: draft.expectedSequence, state: draft.state, contractVersionId: draft.contractVersionId,
         reason: draft.reason, approvalReference: draft.approvalReference.trim() || null,
+      }, owner.context);
+      else if (draft.kind === 'closure') await commercialLifecycleService.close(draft.type, draft.id, {
+        expectedSequence: draft.expectedSequence, requestId: draft.requestId, reason: draft.reason,
       }, owner.context);
       else await commercialLifecycleService.createProject({engagementId: draft.engagementId, projectId: draft.source === 'legacy' ? draft.projectId : null,
         code: draft.code, name: draft.name, managerId: draft.managerId, startsOn: draft.startsOn, endsOn: draft.endsOn,
@@ -413,9 +431,13 @@ export const CommercialLifecycleWorkspace = () => {
   const ownerName = (id: string) => workspace?.choices.owners.find(row => row.id === id)?.name || id;
   const transitionTitle = draft?.kind === 'transition'
     ? `${draft.state === 'On Hold' ? 'Put on hold' : draft.expectedSequence ? 'Resume' : 'Activate'} ${draft.label}` : '';
+  const draftTitle = draft?.kind === 'closure' ? `Close ${draft.label}` : (transitionTitle ||
+    (legacy ? `Promote Proposed ${projectTitle.toLowerCase()}` : `New governed ${projectTitle.toLowerCase()}`));
   const actionButtons = (type: LifecycleEntityType, row: RecordRow) => <div className="mt-3 flex flex-wrap gap-2">
-    {canManage && <button type="button" className={buttonClass} disabled={busy || (row.lifecycle?.sequence || 0) >= 200}
+    {canManage && row.lifecycle?.state !== 'Closed' && <button type="button" className={buttonClass} disabled={busy || (row.lifecycle?.sequence || 0) >= 200}
       onClick={() => startTransition(type, row.id)}>{row.lifecycle?.state === 'Active' ? `Put ${recordLabel(row)} on hold` : `${actionLabel(row.lifecycle)} ${recordLabel(row)}`}</button>}
+    {canManage && row.lifecycle && row.lifecycle.state !== 'Closed' && <button type="button" className={buttonClass} disabled={busy}
+      onClick={() => inspect('preflight', type, row.id)}>Check closure for {recordLabel(row)}</button>}
     <button type="button" className={buttonClass} disabled={Boolean(state.saving)} onClick={() => inspect('history', type, row.id)}>View history for {recordLabel(row)}</button>
     <button type="button" className={buttonClass} disabled={Boolean(state.saving)} onClick={() => inspect('readiness', type, row.id)}>Inspect closure dependencies for {recordLabel(row)}</button>
   </div>;
@@ -445,23 +467,19 @@ export const CommercialLifecycleWorkspace = () => {
         <p className="mt-1">Activation and resumption require valid current dates and an Active parent on the exact immutable contract version. Hold active children before their parent. Changes are effective today in UTC; backdating and future-dating are not available.</p>
         {Object.values(workspace.limits.truncated).some(Boolean) && <p role="status" className="mt-2 font-semibold">Some results or choices were truncated at {workspace.limits.pageSize}. These lists are bounded and cannot prove that dependencies are absent.</p>}
       </div>
-      <aside aria-label="Closure unavailable" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
-        <p className="font-semibold">Terminal close and delete are unavailable.</p><p className="mt-1">{workspace.closure.message}</p>
-        <p className="mt-1">Missing evidence is unknown, never assumed zero: {workspace.closure.unavailableEvidence.join('; ')}.</p>
-      </aside>
       {canManage && <button type="button" className={buttonClass} disabled={busy} onClick={startProject}>New governed {projectTitle.toLowerCase()}</button>}
       {state.requiresReload && !draft && <p role="alert">Reload and inspect current server history before starting another command.</p>}
       {draft && <section className={panelClass} aria-label="Governed lifecycle editor">
-        <h3 className="mb-3 text-lg font-bold">{draft.kind === 'transition' ? transitionTitle : legacy ? `Promote Proposed ${projectTitle.toLowerCase()}` : `New governed ${projectTitle.toLowerCase()}`}</h3>
+        <h3 className="mb-3 text-lg font-bold">{draftTitle}</h3>
         {state.saveError && <p role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">{state.saveError}</p>}
         <form onSubmit={save}>
           <fieldset disabled={busy} className="grid min-w-0 gap-4 md:grid-cols-2">
-            <legend className="sr-only">{draft.kind === 'transition' ? 'Lifecycle transition fields' : `${projectTitle} binding fields`}</legend>
+            <legend className="sr-only">{draftTitle}</legend>
             {draft.kind === 'transition' ? <>
               <p className="text-sm md:col-span-2">Append {draft.state} at expected sequence {draft.expectedSequence}. Effective date is assigned by the server as today in UTC. This does not modify draft terms, authorize billing, or close the record.</p>
               <p className="break-all text-sm md:col-span-2">Immutable pinned contract version: {draft.contractVersionId || 'None (internal / pre-sales)'}. The pin cannot be changed here.</p>
               <Field label="Approval reference (optional)"><input className={inputClass} maxLength={200} value={draft.approvalReference} onChange={event => edit({approvalReference: event.target.value})} /></Field>
-            </> : <>
+            </> : draft.kind === 'closure' ? <p className="text-sm md:col-span-2">Closure is permanent. The server checks dependencies again before closing this record and retaining the decision in lifecycle history.</p> : <>
               <Field label={`Parent ${engagementTitle.toLowerCase()}`}><select className={inputClass} required value={draft.engagementId} onChange={event => chooseEngagement(event.target.value)}>
                 <option value="">Select Active {engagementTitle.toLowerCase()}</option>{workspace.engagements.filter(row => row.lifecycle?.state === 'Active').map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
               </select></Field>
@@ -491,15 +509,25 @@ export const CommercialLifecycleWorkspace = () => {
             </>}
             <div className="md:col-span-2"><Field label="Reason"><textarea className={inputClass} required minLength={3} maxLength={1000} rows={3} value={draft.reason} onChange={event => edit({reason: event.target.value})} /></Field></div>
           </fieldset>
-          <div className="mt-5 flex flex-wrap gap-2"><button type="submit" className={buttonClass} disabled={busy}>{state.saving ? 'Saving lifecycle command…' : draft.kind === 'transition' ? 'Confirm lifecycle transition' : `${legacy ? 'Promote' : 'Create'} and activate ${projectTitle.toLowerCase()}`}</button>
+          <div className="mt-5 flex flex-wrap gap-2"><button type="submit" className={buttonClass} disabled={busy}>{state.saving ? 'Saving lifecycle command…' : draft.kind === 'transition' ? 'Confirm lifecycle transition' : draft.kind === 'closure' ? 'Confirm permanent closure' : `${legacy ? 'Promote' : 'Create'} and activate ${projectTitle.toLowerCase()}`}</button>
             <button type="button" className={buttonClass} disabled={Boolean(state.saving)} onClick={dismissDraft}>Cancel lifecycle editor</button></div>
         </form>
       </section>}
-      {inspection && <section className={panelClass} aria-label={inspection.kind === 'history' ? 'Confidential lifecycle history' : 'Closure dependency inspection'}>
-        <h3 className="text-lg font-bold">{inspection.kind === 'history' ? 'Lifecycle history' : 'Closure dependencies'} · {inspection.label}</h3>
-        <p className="mt-1 text-sm text-slate-600">Commercial-only evidence. No close or delete action is available.</p>
+      {inspection && <section className={panelClass} aria-label={inspection.kind === 'history' ? 'Confidential lifecycle history' : inspection.kind === 'preflight' ? 'Closure check' : 'Closure dependency inspection'}>
+        <h3 className="text-lg font-bold">{inspection.kind === 'history' ? 'Lifecycle history' : inspection.kind === 'preflight' ? 'Closure check' : 'Closure dependencies'} · {inspection.label}</h3>
         {inspection.status === 'loading' && <p role="status" className="mt-3">Loading {inspection.kind === 'history' ? 'confidential lifecycle history' : 'closure dependencies'}…</p>}
-        {inspection.status === 'error' && <p role="alert" className="mt-3">The inspection could not be confirmed. Select the inspection again to retry the read.</p>}
+        {inspection.status === 'error' && <p role="alert" className="mt-3">{inspection.accessRequired
+          ? 'Checking closure requires legal-entity-wide access to workers, projects, assignments, timesheets and approvals.'
+          : 'The inspection could not be confirmed. Select the inspection again to retry.'}</p>}
+        {inspection.preflight && <div className="mt-3 space-y-3 text-sm">
+          <p>{inspection.preflight.available ? 'This record passed the closure check.' : 'This record cannot close yet.'}</p>
+          {([['Blocking dependencies', inspection.preflight.terminalBlockers], ['Checks requiring evidence', inspection.preflight.unresolvedChecks]] as const)
+            .map(([heading, checks]) => checks.length > 0 && <div key={heading}>
+              <h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{checks.map(check => <li key={check}>{closureCheckLabel(check)}</li>)}</ul>
+            </div>)}
+          {canManage && inspection.preflight.available && !draft && <button type="button" className={buttonClass} disabled={busy}
+            onClick={startClosure}>Close {inspection.label}…</button>}
+        </div>}
         {inspection.history && (inspection.history.events.length ? <ol className="mt-4 space-y-3" aria-label="Lifecycle events, newest first">{inspection.history.events.map(event => <li key={event.id} className="rounded-xl border border-slate-200 p-3 text-sm">
           <p className="font-semibold">Sequence {event.sequence} · {event.state} · {event.effectiveOn} UTC</p>
           <p className="mt-1 whitespace-pre-wrap break-words">Reason: {event.reason}</p><p className="mt-1 break-words">Approval reference: {event.approvalReference || 'None supplied'}</p>

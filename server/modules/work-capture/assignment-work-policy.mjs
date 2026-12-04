@@ -15,6 +15,7 @@ const scope=req=>[req.organizationScope.organizationId,req.organizationScope.leg
 const date=value=>value instanceof Date?value.toISOString().slice(0,10):String(value).slice(0,10);
 const shift=(value,days)=>{const d=new Date(`${value}T00:00:00Z`);d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};
 export const workPolicyError=(res,error)=>{
+  if(error?.code==='CLT01'){res.status(409).json({error:'The commercial work or assignment scope is closed.',code:'WORK_LIFECYCLE_CLOSED'});return true;}
   if(['ASA01','ASA02','ASA03','ASA04'].includes(error?.code)){res.status(409).json({error:'Configured assignment creation or material change requires its exact governed approval command. Read source/proposal history.',code:'ASSIGNMENT_APPROVAL_CONFLICT'});return true;}
   if(['WGA01','WGA02','WGA03','WGA04','WGA05'].includes(error?.code)){res.status(409).json({error:'The selected work approval policy, source or stage requires its governed command. Read current history.',code:'WORK_APPROVAL_CONFLICT'});return true;}
   if(['WCC02','WCC03'].includes(error?.code)){res.status(422).json({error:error.code==='WCC02'?'Choose an active category under the adopted catalog for this work date.':'The category context or authorized billability is invalid.',code:error.code==='WCC02'?'WORK_CATEGORY_REQUIRED':'WORK_CATEGORY_CONTEXT'});return true;}
@@ -89,7 +90,7 @@ const loadProject=async(client,req,id)=>{
 const lastAt=(rows,at)=>rows.filter(x=>x.effective_on<=at).at(-1);
 // Entity adoption is independent: a parent's later adoption never silently
 // changes a child's retained version. Each dated snapshot must cover the date.
-export const resolveProjectDate=(loaded,at,{assignment=false}={})=>{
+export const resolveProjectDate=(loaded,at,{assignment=false,admission=true}={})=>{
   const {project,binding,entities}=loaded;
   if(!binding){
     if(!(assignment?['Active','Proposed']:['Active','Proposed','On Hold']).includes(project.status))fail('WORK_PROJECT_INACTIVE','The legacy project does not permit this operation.');
@@ -98,6 +99,7 @@ export const resolveProjectDate=(loaded,at,{assignment=false}={})=>{
   }
   const references=[];
   for(const entity of entities){
+    if(admission&&entity.lifecycle.at(-1)?.state==='Closed')fail('WORK_LIFECYCLE_CLOSED','The commercial work or assignment scope is closed.',409);
     const lifecycle=lastAt(entity.lifecycle,at),amendment=lastAt(entity.amendments,at),terms=amendment||entity.root;
     if(lifecycle?.state!=='Active')fail('WORK_LIFECYCLE_INACTIVE','The governed project and every parent must be active on each relevant date.');
     if(at<terms.starts_on||at>terms.ends_on||(terms.effective_from&&at<terms.effective_from))fail('WORK_TERMS_DATES','Dates must fit each explicitly adopted project, engagement and contract term.');

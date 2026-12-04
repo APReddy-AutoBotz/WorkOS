@@ -25,7 +25,9 @@ export const assertCommercialLifecycleContext = (context: CommercialLifecycleCon
 };
 
 export type LifecycleEntityType = 'Contract' | 'Engagement' | 'Project';
-export type LifecycleState = 'Active' | 'On Hold';
+export type LifecycleTransitionState = 'Active' | 'On Hold';
+export type LifecycleState = LifecycleTransitionState | 'Closed';
+const lifecycleStates = ['Active', 'On Hold', 'Closed'] as const;
 export type LifecycleEvent = {
   id: string; sequence: number; state: LifecycleState; effectiveOn: string; contractVersionId: string | null;
   reason: string; approvalReference: string | null; actorId: string; activeRole: string; correlationId: string; operationId: string;
@@ -106,7 +108,13 @@ export type LifecycleReadiness = {
   unavailableEvidence: string[]; message: string;
 };
 export type LifecycleTransitionInput = {
-  expectedSequence: number; state: LifecycleState; contractVersionId: string | null; reason: string; approvalReference: string | null;
+  expectedSequence: number; state: LifecycleTransitionState; contractVersionId: string | null; reason: string; approvalReference: string | null;
+};
+export type LifecycleClosurePreflight = {
+  state: LifecycleState | null; sequence: number; available: boolean; terminalBlockers: string[]; unresolvedChecks: string[];
+};
+export type LifecycleClosureInput = {
+  expectedSequence: number; requestId: string; reason: string;
 };
 export type CreateGovernedProjectInput = {
   engagementId: string; projectId: string | null; code: string; name: string; managerId: string; startsOn: string; endsOn: string;
@@ -296,9 +304,8 @@ function normalizeMilestoneSettlement(value: unknown): MilestoneSettlement | nul
 }
 export const normalizeLifecycleEvent = (value: unknown): LifecycleEvent => {
   const item = object(value); const sequence = integer(item.sequence, 1, 200);
-  const state = member(item.state, ['Active', 'On Hold'] as const);
-  // The initial event is Active and this slice permits only alternating states.
-  if ((sequence % 2 === 1) !== (state === 'Active')) throw invalid();
+  const state = member(item.state, lifecycleStates);
+  if (state === 'Closed' ? sequence === 1 : (sequence % 2 === 1) !== (state === 'Active')) throw invalid();
   return {id: text(item.id), sequence, state, effectiveOn: date(item.effectiveOn), contractVersionId: nullableText(item.contractVersionId),
     reason: text(item.reason), approvalReference: nullableText(item.approvalReference), actorId: text(item.actorId),
     activeRole: text(item.activeRole), correlationId: text(item.correlationId), operationId: text(item.operationId)};
@@ -350,7 +357,7 @@ export const normalizeCommercialLifecycleWorkspace = (value: unknown): Lifecycle
 export const normalizeCommercialLifecycleHistory = (value: unknown): LifecycleHistory => {
   const item = object(value); const events = unique(rows(item.events, normalizeLifecycleEvent));
   if (item.limit !== 200 || events.some((event, index) => event.sequence !== events.length - index
-    || (index > 0 && (event.contractVersionId !== events[0].contractVersionId || event.effectiveOn > events[index - 1].effectiveOn)))) throw invalid();
+    || (index > 0 && (event.state === 'Closed' || event.contractVersionId !== events[0].contractVersionId || event.effectiveOn > events[index - 1].effectiveOn)))) throw invalid();
   return {entityType: member(item.entityType, ['Contract', 'Engagement', 'Project'] as const), entityId: text(item.entityId), events, limit: 200};
 };
 function normalizeCommercialSourceReviews(value: unknown): CommercialSourceReviews | null {
@@ -443,16 +450,29 @@ export const closureBillingLabels = {
   MILESTONE_ACCEPTANCE: 'Milestones',
   ...closureChargeLabels,
 } as const;
-const request = async <T>(context: CommercialDraftingContext | null, method: 'GET' | 'POST', path: string, body: unknown, normalize: (value: unknown) => T) => {
-  const owner = assertCommercialLifecycleContext(context, method === 'POST');
+const request = async <T>(context: CommercialDraftingContext | null, method: 'GET' | 'POST', path: string, body: unknown,
+  normalize: (value: unknown) => T, manage = method === 'POST') => {
+  const owner = assertCommercialLifecycleContext(context, manage);
   const result = await api.requestWithContext<unknown>(method, `${PREFIX}${path}`, body, owner.request);
-  assertCommercialLifecycleContext(owner, method === 'POST');
+  assertCommercialLifecycleContext(owner, manage);
   return normalize(result);
 };
 const entityPath = (type: LifecycleEntityType, id: string) => {
   member(type, ['Contract', 'Engagement', 'Project'] as const);
   return `/${type}/${encodeURIComponent(text(id))}`;
 };
+function normalizeClosurePreflight(value: unknown, type: LifecycleEntityType, id: string): LifecycleClosurePreflight {
+  const item = object(value);
+  if (item.entityType !== type || item.entityId !== id) throw invalid();
+  const state = item.state === null ? null : member(item.state, lifecycleStates);
+  const sequence = integer(item.sequence, 0, 200);
+  const available = flag(item.available);
+  const terminalBlockers = rows(item.terminalBlockers, text);
+  const unresolvedChecks = rows(item.unresolvedChecks, text);
+  if ((state === null) !== (sequence === 0) || (available && (state === null || state === 'Closed' || sequence >= 200
+    || terminalBlockers.length > 0 || unresolvedChecks.length > 0))) throw invalid();
+  return {state, sequence, available, terminalBlockers, unresolvedChecks};
+}
 // Only allowlisted command fields cross the service boundary. No caller-supplied
 // actor, role, scope, status projection, effective date or immutable terms do.
 export const commercialLifecycleService = {
@@ -465,6 +485,15 @@ export const commercialLifecycleService = {
     const result = normalizeCommercialLifecycleReadiness(value);
     if (result.entityType !== type || result.entityId !== id) throw invalid(); return result;
   }),
+  getClosurePreflight: (type: LifecycleEntityType, id: string, context: CommercialDraftingContext | null) =>
+    request(context, 'GET', `${entityPath(type, id)}/preflight`, undefined, value => normalizeClosurePreflight(value, type, id), true),
+  close: (type: LifecycleEntityType, id: string, input: LifecycleClosureInput, context: CommercialDraftingContext | null) =>
+    request(context, 'POST', `${entityPath(type, id)}/close`, {expectedSequence: input.expectedSequence, requestId: input.requestId,
+      reason: input.reason}, value => {
+      const result = normalizeLifecycleEvent(value);
+      if (result.state !== 'Closed' || result.sequence !== input.expectedSequence + 1) throw invalid();
+      return result;
+    }),
   transition: (type: LifecycleEntityType, id: string, input: LifecycleTransitionInput, context: CommercialDraftingContext | null) =>
     request(context, 'POST', `${entityPath(type, id)}/transitions`, {expectedSequence: input.expectedSequence, state: input.state,
       contractVersionId: input.contractVersionId, reason: input.reason, approvalReference: input.approvalReference}, value => {

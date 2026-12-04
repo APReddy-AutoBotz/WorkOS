@@ -20,6 +20,7 @@ import {readClosureServiceDecisions} from './closure-service-decisions.mjs';
 import {readClosureFixedFeeExpenses} from './closure-fixed-fee-expenses.mjs';
 import {readClosureRateApprovalDependencies} from './closure-rate-approvals.mjs';
 import {readClosureDescendantLifecycle} from './closure-hierarchy.mjs';
+import {closureDecision,readOtherClosureDependencies} from './closure-decision.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
@@ -82,13 +83,17 @@ const assertNoActiveChildren=async(client,req,type,id)=>{
 const auditPointer=async(audit,client,req,type,id,event,before)=>audit(client,req,{module:'Commercial Lifecycle',action:'Append Lifecycle',entityType:type,entityId:id,
   oldValue:before?{commercialEventId:event.id,snapshot:'before'}:null,newValue:{commercialEventId:event.id,snapshot:'after'},
   reason:'Commercial lifecycle operation; protected evidence retained.',source:'Web',details:'Opaque lifecycle pointer only. Commercial access is required for material evidence.'});
-const append=async(client,req,type,id,root,input,before,audit)=>{
+const append=async(client,req,type,id,root,input,before,audit,closure)=>{
   const eventId=`lifecycle-${randomUUID()}`;
   const after={entityId:id,state:input.state,sequence:(before?.sequence||0)+1,effectiveOn:await today(client),contractVersionId:input.contractVersionId};
+  if (closure) await client.query("select set_config('workos.lifecycle_close',$1,true)",[JSON.stringify({
+    eventId,organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,
+    actorId:req.user.sub,activeRole:req.user.activeRole,operationId:req.operationId,
+  })]);
   const row=(await client.query(`insert into commercial_lifecycle_events(id,organization_id,legal_entity_id,entity_type,entity_id,sequence,state,contract_id,contract_version_id,before_value,after_value,reason,approval_reference,actor_id,active_role,correlation_id,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15,$16,$17) returning *,effective_on::text`,
     [eventId,...scope(req),type,id,after.sequence,input.state,type==='Contract'?id:root.contract_id,input.contractVersionId,
-      before?JSON.stringify(before):null,JSON.stringify({lifecycle:after,snapshot:root}),input.reason,input.approvalReference,req.user.sub,req.user.activeRole,req.correlationId,req.operationId])).rows[0];
+      before?JSON.stringify(before):null,JSON.stringify({lifecycle:after,snapshot:root,...(closure?{closure}:{})}),input.reason,input.approvalReference,req.user.sub,req.user.activeRole,req.correlationId,req.operationId])).rows[0];
   await auditPointer(audit,client,req,type,id,row,before);return lifecycleDto(row);
 };
 export const transitionLifecycle=async(client,req,type,id,input,audit)=>{
@@ -96,6 +101,7 @@ export const transitionLifecycle=async(client,req,type,id,input,audit)=>{
   const activationRoot=await scopedEntity(client,req,type,id);
   const root=type==='Contract'?activationRoot:await applyAmendedSnapshot(client,req,type,id,activationRoot);
   const before=await getLifecycle(client,req,type,id);
+  if(before?.state==='Closed')fail(409,'COMMERCIAL_LIFECYCLE_CLOSED','A closed lifecycle is terminal.');
   if(input.expectedSequence!==(before?.sequence||0))fail(409,'COMMERCIAL_LIFECYCLE_CONFLICT','Lifecycle changed. Reload before acting.');
   if(before?.state===input.state || (!before && input.state!=='Active'))fail(409,'COMMERCIAL_INVALID_TRANSITION','First activate the draft; subsequent transitions alternate Active and On Hold.');
   if(before && input.contractVersionId!==before.contractVersionId)fail(409,'COMMERCIAL_PIN_CONFLICT','Lifecycle transitions cannot replace immutable pinned terms. A separately governed amendment is required.');
@@ -206,7 +212,7 @@ export const getLifecycleWorkspace=async(client,req)=>{
   const byId=new Map(events.map(x=>[`${x.entity_type}:${x.entity_id}`,lifecycleDto(x)]));
   for(const [type,rows] of [['Contract',contracts],['Engagement',engagements],['Project',projects]])for(const row of rows)row.lifecycle=byId.get(`${type}:${row.id}`)||null;
   return {asOf:await today(client),contracts,engagements,projects,choices:{legacyProjects,owners},limits:{pageSize:COMMERCIAL_PAGE_SIZE,truncated},
-    closure:{available:false,unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption','milestone settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
+    closure:{available:false,unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption','milestone settlement'],message:'Check closure for an individual governed record. Missing evidence is unknown, never assumed zero.'}};
 };
 
 async function closureDescendants(client,req,type,id,root) {
@@ -237,16 +243,16 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
   const projectId=type==='Project'?id:null;
   const contractId=type==='Contract'?id:root.contract_id;
-  const billingRegisterBlockers=await readClosureBillingRegisterDependencies(client,req,engagementIds,projectId);
+  const billingRegisterBlockers=contractId?await readClosureBillingRegisterDependencies(client,req,engagementIds,projectId):[];
   const approvedTmWorkBlockers=await readApprovedTmWorkDependencies(client,req,engagementIds,projectId);
   const contractRegistration=await readClosureContractRegistrationDependencies(client,req,{
     contractId,model:type==='Contract'?null:root.model,engagementIds,checkedOn,
   },visibility.buildEmployeeScopeWhere);
-  const milestoneBlockers=await readClosureMilestoneDependencies(client,req,engagementIds);
-  const approvedCreditBlockers=await readClosureApprovedCreditDependencies(client,req,engagementIds,projectId);
+  const milestoneBlockers=contractId?await readClosureMilestoneDependencies(client,req,engagementIds):[];
+  const approvedCreditBlockers=contractId?await readClosureApprovedCreditDependencies(client,req,engagementIds,projectId):[];
   const purchaseOrderDependencies=await readClosurePurchaseOrderDependencies(client,req,contractId);
   const ownershipBlockers=await readClosureOwnershipDependencies(client,req,{contractId,engagementIds,projectIds,checkedOn});
-  const financeApprovalBlockers=await readClosureFinanceApprovalDependencies(client,req,engagementIds,projectId);
+  const financeApprovalBlockers=contractId?await readClosureFinanceApprovalDependencies(client,req,engagementIds,projectId):[];
   const billingEligibilityApprovalBlockers=await readClosureBillingEligibilityDependencies(client,req,engagementIds,projectId);
   const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
   const rateApprovalBlockers=await readClosureRateApprovalDependencies(client,req,{contractId,engagementIds,checkedOn});
@@ -254,8 +260,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const {findings:retainerCapacityFindings,hourlyOveragePeriods}=await readClosureRetainerCapacity(client,req,{contractId,model,checkedOn});
   const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model,engagementIds,checkedOn,hourlyOveragePeriods});
   const fixedFeeExpenses=await readClosureFixedFeeExpenses(client,req,{engagementIds,projectId,checkedOn});
-  const unresolvedChecks=[...contractRegistration.unresolvedChecks,
-    'commercialBalances','otherPendingApprovals'];
+  const unresolvedChecks=[...contractRegistration.unresolvedChecks];
   if (fixedFeeExpenses.approvalBlockers===null) unresolvedChecks.unshift('projectCostApprovals');
   if (fixedFeeExpenses.budgetFindings===null) unresolvedChecks.unshift('fixedFeeExpenseBalances');
   if (Object.values(serviceDecisionBlockers).includes(null)) unresolvedChecks.unshift('serviceDecisions');
@@ -270,12 +275,42 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   if (milestoneBlockers===null) unresolvedChecks.unshift('milestoneSettlement');
   if (approvedTmWorkBlockers===null) unresolvedChecks.unshift('approvedTmWorkBeforeRegistration');
   if (billingRegisterBlockers===null) unresolvedChecks.unshift('registeredBilling');
-  return {entityType:type,entityId:id,checkedOn,available:false,
+  const evidence={entityType:type,entityId:id,checkedOn,
     descendantLifecycleBlockers,
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
     milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
     billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,rateApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,fixedFeeExpenses,unresolvedChecks};
+  const source=await readOtherClosureDependencies(client,req.organizationScope,{type,id,engagementIds,projectIds,contractId,checkedOn,model});
+  const decision=closureDecision(evidence,source);
+  const current=await getLifecycle(client,req,type,id);
+  const state=current?.state??null;
+  if (current?.sequence>=200 && state!=='Closed') decision.blockers.push('lifecycleHistoryLimit');
+  return {...evidence,state,sequence:current?.sequence??0,terminalBlockers:decision.blockers,
+    available:decision.ready && current?.sequence<200 && (state==='Active' || state==='On Hold')};
+}
+
+export async function closeLifecycle(client,req,type,id,input,visibility,audit) {
+  await lockCommercialLifecycle(client,req.organizationScope);
+  await client.query('select lock_commercial_candidate_identity($1,$2,$3::uuid,$4)',[...scope(req),req.user.sub,req.user.activeRole]);
+  await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
+  const activationRoot=await scopedEntity(client,req,type,id);
+  const before=await getLifecycle(client,req,type,id);
+  const {rows:[prior]}=await client.query(`select *, effective_on::text from commercial_lifecycle_events where ${where}
+    and state='Closed' and actor_id=$3 and after_value->'closure'->>'requestId'=$4`,[...scope(req),req.user.sub,input.requestId]);
+  if (prior) {
+    if (prior.entity_type!==type || prior.entity_id!==id || prior.active_role!==req.user.activeRole
+      || prior.sequence!==input.expectedSequence+1 || prior.reason!==input.reason)
+      fail(409,'COMMERCIAL_CLOSURE_KEY_CONFLICT','The original closure request differs.');
+    return lifecycleDto(prior);
+  }
+  if (!before || before.state==='Closed' || before.sequence!==input.expectedSequence)
+    fail(409,'COMMERCIAL_LIFECYCLE_CONFLICT','Reload the current active or held lifecycle before closing.');
+  const evidence=await getClosurePreflight(client,req,type,id,visibility);
+  if (!evidence.available) fail(409,'COMMERCIAL_CLOSURE_BLOCKED','Resolve the current closure blockers and unavailable checks before closing.');
+  const root=type==='Contract'?activationRoot:await applyAmendedSnapshot(client,req,type,id,activationRoot);
+  return append(client,req,type,id,root,{state:'Closed',contractVersionId:before.contractVersionId,
+    reason:input.reason,approvalReference:null},before,audit,{requestId:input.requestId,evidence});
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;
@@ -351,5 +386,5 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
     unregisteredApprovedCredits,...financeReviews,milestoneSettlement,billingEligibilityReviews,commercialSourceReviews,
     ordersWithCommittedBalance:purchaseOrders?.committedOrders ?? null,purchaseOrderBalances:purchaseOrders?.balances ?? null},
     unavailableEvidence,
-    message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
+    message:'Use the separate closure check for a decision. This inspection shows available evidence for your access; missing evidence remains unknown.'};
 };

@@ -35,8 +35,8 @@ import {registerBudgetAmendmentRoutes} from './budget-approvals.mjs';
 import {registerPurchaseOrderReviewRoutes} from './purchase-order-reviews.mjs';
 import {getContractReviewDetail,registerContractTermReviewRoutes} from './contract-term-reviews.mjs';
 import {commercialLifecycleLockKey,lockCommercialLifecycle} from './project-mutation.mjs';
-import {lifecycleTransitionSchema,projectBindingSchema,lifecycleQuerySchema} from './lifecycle-contracts.mjs';
-import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifecycleHistory,getClosureReadiness,getClosurePreflight} from './lifecycle-service.mjs';
+import {lifecycleTransitionSchema,lifecycleCloseSchema,projectBindingSchema,lifecycleQuerySchema} from './lifecycle-contracts.mjs';
+import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifecycleHistory,getClosureReadiness,getClosurePreflight,closeLifecycle} from './lifecycle-service.mjs';
 import {Router} from 'express';
 import {CommercialDraftError,createContractSchema,appendContractSchema,createEngagementSchema,createPurchaseOrderSchema,createMilestoneSchema,workspaceQuerySchema} from './contracts.mjs';
 import {assertCommercialAuthority,getWorkspace,createContract,appendContractVersion,createEngagement,createPurchaseOrder,createMilestone} from './service.mjs';
@@ -81,6 +81,10 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       const contractReview=req.path?.includes('/term-reviews');
       if(error instanceof CommercialDraftError || ['ORG_SCOPE_DENIED','ORG_SCOPE_UNAVAILABLE','RATE_AUTHORITY'].includes(error?.code)){
         res.status(error.statusCode||403).json({error:{code:error.code,message:error.message}});
+      }else if (error?.code==='CLT01'){
+        res.status(409).json({error:{code:'COMMERCIAL_LIFECYCLE_CLOSED',message:'The current lifecycle does not allow this operation.'}});
+      }else if (error?.code==='CLT02'){
+        res.status(409).json({error:{code:'COMMERCIAL_CLOSURE_BLOCKED',message:'The closure decision could not be confirmed. Reload before acting.'}});
       }else if (error?.code==='BAP01') res.status(403).json({error:orderReview?
         {code:'PURCHASE_ORDER_REVIEW_DENIED',message:'Current scoped purchase order review authority is required.'}:
         contractReview?{code:'CONTRACT_TERM_REVIEW_DENIED',message:'Current scoped contract term review authority is required.'}:
@@ -166,6 +170,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   router.get('/lifecycle/:type/:id/readiness',handle(lifecycleQuerySchema,false,(client,req)=>getClosureReadiness(client,req,req.params.type,req.params.id,{buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere})));
   router.get('/lifecycle/:type/:id/history',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleHistory(client,req,req.params.type,req.params.id)));
   router.post('/lifecycle/:type/:id/transitions',handle(lifecycleTransitionSchema,true,(client,req,data)=>transitionLifecycle(client,req,req.params.type,req.params.id,data,audit),'commercial.lifecycle.manage'));
+  router.post('/lifecycle/:type/:id/close',handle(lifecycleCloseSchema,true,(client,req,data)=>closeLifecycle(client,req,req.params.type,req.params.id,data,
+    {buildEmployeeScopeWhere,getEffectivePermissionsForUser,isGlobalRole},audit),'commercial.lifecycle.manage',true));
   router.post('/lifecycle/projects',handle(projectBindingSchema,true,(client,req,data)=>createGovernedProject(client,req,data,audit),'commercial.lifecycle.manage'));
   router.get('/workspace',handle(workspaceQuerySchema,false,(client,req,data)=>getWorkspace(client,req,data)));
   router.post('/engagements/:id/service-unit-evidence/:evidenceId/review',handle(serviceReviewCommand,true,(c,r,input)=>reviewServiceUnits(c,r,input,audit),serviceReviewGrant));
