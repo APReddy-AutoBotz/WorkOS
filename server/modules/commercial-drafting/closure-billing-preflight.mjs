@@ -3,9 +3,17 @@ import {billingRegisterSources, currentBillingConfirmationExists, retainedBillin
 
 // The correction writer stores partial adjustments in the same line and batch
 // family as full reversals. The event and register still retain the exact kind.
-const confirmedRegisterItem = retainedBillingConfirmationExists(`
+export const confirmedRegisterItem = retainedBillingConfirmationExists(`
   and line.source_type=case when ev.source_type='CHARGE_ADJUSTMENT' then 'FULL_LINE_REVERSAL' else ev.source_type end
   and conf.source_type=line.source_type`);
+
+export const retainedTmProjectBinding = `
+  left join commercial_tm_valuations valuation on original.source_type='TM_SNAPSHOT' and valuation.id=original.snapshot_id
+    and valuation.organization_id=original.organization_id and valuation.legal_entity_id=original.legal_entity_id
+    and valuation.engagement_id=original.engagement_id
+  left join commercial_project_bindings binding on binding.id=valuation.source_evidence->>'bindingId'
+    and binding.project_id=valuation.source_evidence->>'projectId' and binding.engagement_id=original.engagement_id
+    and binding.organization_id=original.organization_id and binding.legal_entity_id=original.legal_entity_id`;
 
 // The caller has already verified entity-wide project and worker access and
 // taken the lifecycle lock. Finance authority is checked separately here.
@@ -40,12 +48,7 @@ export async function readClosureBillingRegisterDependencies(client, req, engage
         left join commercial_contract_versions term on term.id=(${retainedContractVersion})
           and term.organization_id=original.organization_id and term.legal_entity_id=original.legal_entity_id
           and term.contract_id=original.contract_id and term.currency=ev.currency and term.model=kind.model
-        left join commercial_tm_valuations valuation on kind.source='TM_SNAPSHOT' and valuation.id=original.snapshot_id
-          and valuation.organization_id=original.organization_id and valuation.legal_entity_id=original.legal_entity_id
-          and valuation.engagement_id=original.engagement_id
-        left join commercial_project_bindings binding on binding.id=valuation.source_evidence->>'bindingId'
-          and binding.project_id=valuation.source_evidence->>'projectId' and binding.engagement_id=e.id
-          and binding.organization_id=ev.organization_id and binding.legal_entity_id=ev.legal_entity_id
+        ${retainedTmProjectBinding}
         left join approved_unbilled_items item on ${retainedBillingItemMatches}
         where ev.organization_id=$1 and ev.legal_entity_id=$2
           and ($7::text is null or kind.source is distinct from 'TM_SNAPSHOT'

@@ -1,18 +1,57 @@
 import {retainedBillingConfirmationExists,retainedBillingItemMatches} from './closure-billing.mjs';
+import {confirmedRegisterItem} from './closure-billing-preflight.mjs';
 import {reversalReviewStateSql} from '../invoice-export/reversal-review.mjs';
 
 const DETAIL_LIMIT = 200;
 
-export async function readMilestoneSettlement(client, req, engagementIds) {
+export const readMilestoneSettlement = (client,req,engagementIds) => readSettlement(client,req,engagementIds,false);
+
+export const readClosureMilestoneDependencies = (client,req,engagementIds) => readSettlement(client,req,engagementIds,true);
+
+const milestoneBlockerProjection = `select array_remove(array[
+  case when exists (
+    select 1 from commercial_milestones m
+    where m.organization_id=$1 and m.legal_entity_id=$2 and m.engagement_id=any($5::text[])
+      and not exists (select 1 from accepted a where a.milestone_id=m.id)
+  ) then 'milestonesAwaitingAcceptance' end,
+  case when bool_or(evidence is null or not acceptance_verified) then 'unverifiedMilestoneSettlement' end,
+  case when bool_or((evidence->>'missingRegistration')::int>0 or (evidence->>'pendingConfirmation')::int>0)
+    then 'milestoneChargesAwaitingSettlement' end,
+  case when bool_or((evidence->>'pendingCorrections')::int>0) then 'milestoneCorrectionsAwaitingApproval' end,
+  case when bool_or((evidence->>'correctionsAwaitingRegistration')::int>0) then 'milestoneCreditsAwaitingRegistration' end
+],null) from milestones`;
+
+const milestoneDetailProjection = `select jsonb_build_object(
+  'acceptedCount',count(*)::int,
+  'reconciledCount',count(*) filter(where reconciled)::int,
+  'unverifiedCount',count(*) filter(where evidence is null)::int,
+  'truncated',count(*)>$6,
+  'milestones',(select coalesce(jsonb_agg(to_jsonb(detail) order by reconciled,"engagementId",code,"milestoneId"),'[]'::jsonb)
+    from (select "milestoneId","engagementId","engagementCode",code,evidence,reconciled
+      from milestones order by reconciled,"engagementId",code,"milestoneId" limit $6) detail)
+) from milestones`;
+
+async function readSettlement(client, req, engagementIds, preflight) {
   const {organizationId, legalEntityId}=req.organizationScope;
-  const args=[organizationId,legalEntityId,req.user.sub,req.user.activeRole,engagementIds,DETAIL_LIMIT];
+  const args=[organizationId,legalEntityId,req.user.sub,req.user.activeRole,engagementIds];
+  if (!preflight) args.push(DETAIL_LIMIT);
   const {rows:[{milestoneSettlement}]}=await client.query(`
     select case when milestone_billing_actor_valid($1,$2,$3::uuid,$4,'viewer')
       and invoice_csv_actor_valid($1,$2,$3::uuid,$4,'view')
       and invoice_notice_actor_has($1,$2,$3::uuid,$4,'commercial.invoice_drafts.prepare') then (
       with accepted as materialized (
         select event.id, milestone.id as milestone_id, milestone.code, event.engagement_id, engagement.code as engagement_code,
-          event.currency, event.amount
+          event.currency, event.amount,
+          exists (
+            select 1 from milestone_billing_policies policy
+            join milestone_billing_transitions final on final.id=event.milestone_decision_id
+              and final.instance_id=review.id and final.decision='Approved'
+              and final.sequence=jsonb_array_length(policy.definition->'stages')
+            where policy.id=review.policy_id and policy.organization_id=$1 and policy.legal_entity_id=$2
+              and policy.engagement_id=milestone.engagement_id
+              and event.currency=milestone.currency and event.amount=milestone.amount
+              and event.billing_evidence->>'milestoneId'=milestone.id
+          ) as acceptance_verified
         from commercial_milestones milestone
         join milestone_billing_instances review on review.milestone_id=milestone.id
           and review.organization_id=milestone.organization_id and review.legal_entity_id=milestone.legal_entity_id
@@ -25,7 +64,7 @@ export async function readMilestoneSettlement(client, req, engagementIds) {
         where milestone.organization_id=$1 and milestone.legal_entity_id=$2 and milestone.engagement_id=any($5::text[])
       ), event_checks as (
         select accepted.id as charge_id, ev.id, ev.amount, item.id is not null as registered,
-          ${retainedBillingConfirmationExists()} as confirmed,
+          ${preflight?confirmedRegisterItem:retainedBillingConfirmationExists()} as confirmed,
           ev.currency=accepted.currency and not exists (
             select 1 from invoice_draft_occupancies occ
             where occ.item_id=item.id and occ.item_version=item.version and not exists (
@@ -77,7 +116,7 @@ export async function readMilestoneSettlement(client, req, engagementIds) {
         from correction_checks group by charge_id
       ), milestones as (
         select accepted.milestone_id as "milestoneId",accepted.engagement_id as "engagementId",
-          accepted.engagement_code as "engagementCode",accepted.code,
+          accepted.engagement_code as "engagementCode",accepted.code,accepted.acceptance_verified,
           case when ledger.visible then jsonb_build_object(
             'currency',accepted.currency,'charge',trim_scale(accepted.amount)::text,'registeredCredits',ledger.registered_credits,
             'confirmedNet',ledger.confirmed_net,'missingRegistration',ledger.missing_registration,
@@ -89,14 +128,7 @@ export async function readMilestoneSettlement(client, req, engagementIds) {
         from accepted join ledger on ledger.charge_id=accepted.id
         left join corrections on corrections.charge_id=accepted.id
       )
-      select jsonb_build_object(
-        'acceptedCount',count(*)::int,
-        'reconciledCount',count(*) filter(where reconciled)::int,
-        'unverifiedCount',count(*) filter(where evidence is null)::int,
-        'truncated',count(*)>$6,
-        'milestones',(select coalesce(jsonb_agg(to_jsonb(detail) order by reconciled,"engagementId",code,"milestoneId"),'[]'::jsonb)
-          from (select * from milestones order by reconciled,"engagementId",code,"milestoneId" limit $6) detail)
-      ) from milestones
+      ${preflight?milestoneBlockerProjection:milestoneDetailProjection}
     ) end as "milestoneSettlement"`,args);
   return milestoneSettlement;
 }

@@ -1,6 +1,6 @@
 import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
-import {readApprovedCreditsAwaitingRegistration} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
+import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDependencies} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
 import {readPendingFinanceReviews} from '../server/modules/commercial-drafting/closure-finance-reviews.mjs';
 import { canonicalHours } from '../shared/work-hours.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
@@ -1688,6 +1688,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const inspectedCredit = ok(await creditView());
           const pendingProjectCredits=async()=>ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`,
             {identity:ids.requester})).evidence.unregisteredApprovedCredits;
+          const creditActor={organizationScope:f,user:{sub:ids.requester.id,activeRole:ids.requester.role}};
+          const preflightCredits=(projectId=roots.project.id)=>readClosureApprovedCreditDependencies(pool,creditActor,[roots.engagement.id],projectId);
+          assert.deepEqual(await preflightCredits(),lastDecision==='Approved'?['approvedCreditsAwaitingRegistration']:[]);
+          assert.deepEqual(await preflightCredits('synthetic-unrelated-project'),[]);
           assert.deepEqual(await pendingProjectCredits(),lastDecision==='Approved'
             ? [{currency:inspectedCredit.source.currency,count:1,amount:inspectedCredit.source.amount}] : []);
           if (lastDecision==='Approved') {
@@ -1739,6 +1743,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const receipt = ok(await creditView()).receipt;
             assert.equal(receipt.amount,inspectedCredit.source.amount);
             assert.deepEqual(await pendingProjectCredits(),[]);
+            assert.deepEqual(await preflightCredits(),[]);
             const register = '/api/v1/invoice-csv/issued-credits?engagementId=' + encodeURIComponent(roots.engagement.id);
             const list = ok(await request(register,{identity:ids.requester}));
             assert.deepEqual(list.credits.map(c=>[c.itemId,c.eventId,c.originalEventId,c.amount]),[[receipt.itemId,receipt.eventId,receipt.originalEventId,receipt.amount]]);
