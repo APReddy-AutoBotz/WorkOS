@@ -12,6 +12,20 @@ const pendingAssignmentProposal = `from assignment_approval_instances i
     and not exists (select 1 from assignment_approval_transitions t where t.instance_id=i.id
       and (t.decision='Rejected' or t.stage+1=jsonb_array_length(policy.definition->'stages')))`;
 
+const pendingStagedWork = `from work_approval_instances instance
+  join work_submission_evidence submission
+    on (submission.organization_id,submission.legal_entity_id,submission.id,submission.timesheet_id,submission.sequence)
+      =(instance.organization_id,instance.legal_entity_id,instance.submission_id,instance.timesheet_id,instance.submission_sequence)
+  left join work_approval_policy_versions policy
+    on (policy.organization_id,policy.legal_entity_id,policy.id)
+      =(instance.organization_id,instance.legal_entity_id,instance.policy_id)
+  where instance.organization_id=$1 and instance.legal_entity_id=$2
+    and not exists (select 1 from work_approval_transitions decision where decision.instance_id=instance.id
+      and (decision.decision='Rejected' or (decision.decision='Approved'
+        and decision.sequence=jsonb_array_length(policy.definition->'stages'))))
+    and exists (select 1 from jsonb_array_elements(submission.entries) retained
+      where retained->>'projectId'=any($3::text[]))`;
+
 export async function readClosureWorkforceDependencies(client, {organizationId, legalEntityId}, projectIds) {
   const {rows} = await client.query(`select
     exists(select 1 from project_allocations a
@@ -20,11 +34,12 @@ export async function readClosureWorkforceDependencies(client, {organizationId, 
       join timesheet_entries te on te.timesheet_id=t.id
       where t.organization_id=$1 and t.legal_entity_id=$2 and te.project_id=any($3::text[])
         and t.status in ('Draft','Submitted')) "draftSubmittedWork",
-    exists(select 1 from approval_records ar
+    (exists(select 1 from approval_records ar
       join timesheets t on t.id::text=ar.entity_id and t.employee_id=ar.subject_employee_id
       where ar.entity_type='Timesheet' and ar.status='Pending'
         and t.organization_id=$1 and t.legal_entity_id=$2
-        and exists(select 1 from timesheet_entries te where te.timesheet_id=t.id and te.project_id=any($3::text[]))) "pendingTimesheetApprovals",
+        and exists(select 1 from timesheet_entries te where te.timesheet_id=t.id and te.project_id=any($3::text[])))
+      or exists(select 1 ${pendingStagedWork})) "pendingTimesheetApprovals",
     exists(select 1 ${pendingAssignmentProposal}) "pendingAssignmentApprovals"`,
   [organizationId, legalEntityId, projectIds]);
   return rows[0];
