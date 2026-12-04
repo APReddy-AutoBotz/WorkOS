@@ -17,7 +17,8 @@ const pool = {
     if (sql.includes('from notification_events ne') && sql.includes('order by ne.created_at')) return {rows: [{id: 'visible', recipient_name: 'Synthetic Employee'}]};
     if (sql.includes('select * from notification_templates order by')) return {rows: [{id: 'template-a'}]};
     if (sql.includes('select np.*, e.name as employee_name')) return {rows: [{id: 'preference-a'}]};
-    if (sql.includes('from notification_delivery_attempts nda')) return {rows: [{id: 'delivery-a'}]};
+    if (sql.includes('from notification_delivery_attempts nda')) return {rows: [{id: 'delivery-a',status:'Pending'}]};
+    if (sql.includes("to_regclass('public.legacy_notification_channel_attempts')")) return {rows: [{available:null}]};
     throw new Error(`Unexpected notification query: ${sql}`);
   },
   async connect() {
@@ -145,7 +146,11 @@ try {
   assert.equal(auditEvents.at(-1).action, 'Create Notification Preference');
   assert.equal(auditEvents.at(-1).newValue.id, 'preference-created');
 
-  assert.equal((await request('/notification-delivery-attempts')).status, 200);
+  const historicalAttempts=await request('/notification-delivery-attempts');
+  assert.equal(historicalAttempts.status,200);
+  const [historical]=await historicalAttempts.json();
+  assert.equal(historical.status,'Pending');
+  assert.equal(historical.reconciliationAttemptId,undefined);
   assert.equal(deliveries.length, 0);
   assert.equal((await request('/notifications/test-delivery', {method: 'POST', body: {employee_id: 'OUTSIDE'}})).status, 403);
   assert.equal(deliveries.length, 0, 'out-of-scope recipient must never reach the delivery adapter');

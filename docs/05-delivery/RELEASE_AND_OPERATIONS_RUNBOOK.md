@@ -2,6 +2,8 @@
 
 ## Legacy approval and allocation notices
 
+In Notification Center, open **Delivery Monitoring** for the selected legal entity. A legacy Email or Teams attempt marked **Held for reconciliation** shows its provider request ID. Match that ID against provider history to resolve an uncertain send or an expired claim. WorkOS holds that delivery during investigation. A plain **Pending** row has no verified hold displayed.
+
 Apply migration 192 before enabling the updated producers. Historical inbox items retain their original delivery history. New approval requests, decisions and allocation changes commit an inbox receipt and the selected external channels in the source transaction. The notification worker uses the committed message and checks current source ownership, employee and account scope, preferences, releases and destination before dispatch.
 
 For a scoped notification, match its ID to `legacy_notification_channel_deliveries.notification_id` and its delivery ID to `legacy_notification_channel_attempts.delivery_id`. The attempt ID is the provider request correlation ID. An accepted send is terminal. Confirmed refusals retry after one minute with exponential backoff, up to eight attempts, honoring longer provider delays. A revoked preference, release, account or destination suppresses that delivery. Investigate an unconfirmed or expired attempt against the provider history using its attempt ID. Preserve the receipt and leave it out of automatic replay.

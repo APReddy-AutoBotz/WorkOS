@@ -6,6 +6,22 @@ import {deliverToLinkedTeamsUser} from '../server/modules/notifications/linked-t
 import {withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialIdentities,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {linkInvoiceSuccessRecipient} from './support/invoice-success-channel-test.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
+async function retainHeldReceipt(pool) {
+  await pool.query(`insert into notification_events(id,recipient_employee_id,event_type,title,body)
+    values('held-legacy-notice',$1,'ApprovalDecided','Synthetic decision','Synthetic message')`,[f.ownerId]);
+  const {rows:[delivery]}=await pool.query(`insert into legacy_notification_channel_deliveries
+    (notification_id,organization_id,legal_entity_id,employee_id,operation_id,channel,subject,body,status,next_attempt_at,attempt_count)
+    values('held-legacy-notice',$1,$2,$3,'synthetic-held-operation','Teams','Synthetic decision','Synthetic message','Unconfirmed',null,1)
+    returning id`,[f.organizationId,f.legalEntityId,f.ownerId]);
+  const {rows:[attempt]}=await pool.query(`insert into legacy_notification_channel_attempts(delivery_id,attempt,provider)
+    values($1,1,'mock') returning id`,[delivery.id]);
+  await pool.query(`update legacy_notification_channel_attempts set outcome='Unconfirmed',code='ATTEMPT_EXPIRED',
+    settled_at=now() where id=$1`,[attempt.id]);
+  // An ordinary receipt in another entity cannot acquire the held operation's correlation ID.
+  await pool.query(`update notification_delivery_attempts set status='Pending',response_metadata=$1 where id='other'`,
+    [JSON.stringify({attemptId:attempt.id,outcome:'Unconfirmed',error:'synthetic-private-browser-diagnostic'})]);
+  return attempt.id;
+}
 async function checkTeamsRecipient(pool, employeeId) {
   const client = await pool.connect();
   const dispatches = [];
@@ -394,7 +410,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      [preferenceOwner,false,'Daily','Immediate']);
    await saveDeliveryPreference(()=>teamsSchedule.selectOption('Daily'));
    await saveDeliveryPreference(()=>emailSchedule.selectOption('Immediate'));
+   const heldAttemptId=await retainHeldReceipt(pool);
+   const heldDiagnostics=await request('/api/notification-delivery-attempts');
+   assert.equal(heldDiagnostics.status,200);
+   const heldRows=heldDiagnostics.body.filter(row=>row.reconciliationAttemptId);
+   assert.deepEqual(heldRows.map(row=>[row.notification_id,row.reconciliationAttemptId]),[['held-legacy-notice',heldAttemptId]]);
    await page.reload({waitUntil:'domcontentloaded'});
+   await table().getByText('Held for reconciliation',{exact:true}).waitFor();
+   await table().getByText(heldAttemptId,{exact:true}).waitFor();
    assert.equal(await emailSchedule.inputValue(),'Immediate');
    assert.equal(await teamsSchedule.inputValue(),'Daily');
    assert.equal(await invoiceSuccessPreference.getByRole('button',{name:'In-app',exact:true}).getAttribute('aria-pressed'),'false');
@@ -408,6 +431,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(switchedDiagnostics.status(),200);
    const switchedRows = await switchedDiagnostics.json();
    assert.deepEqual(switchedRows.map(row=>row.id),['other']);
+   assert.equal(JSON.stringify(switchedRows).includes(heldAttemptId),false);
+   await table().getByText('Pending',{exact:true}).waitFor();
+   assert.equal(await table().getByText('Held for reconciliation',{exact:true}).count(),0);
    assert.equal(JSON.stringify(switchedRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Teams',exact:true}).waitFor();assert.equal(await table().getByRole('cell',{name:'Email',exact:true}).count(),0);assert.equal(await table().locator('tbody tr').count(),1);
    assert.deepEqual(errors,[]);
