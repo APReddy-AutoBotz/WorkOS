@@ -11,6 +11,7 @@ import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {addUtcDays} from './support/commercial-amendments-test.mjs';
 import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewBlockers,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
+import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 
 const inbox='/api/v1/work-approvals/inbox';
 const migration='154_wos06_tm_valuation_policy_reviews';
@@ -57,7 +58,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     checked(await request(path,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
     checked(await post(path+'/policy',config),409);
     checked(await postReview(path+'/policy',{...config,stageNotices:{...config.stageNotices,escalation:account(owner)}}),403);
-    const policyId=checked(await postReview(path+'/policy',config),201).id;
+    const configured=await postReview(path+'/policy',config);
+    const policyId=checked(configured,201).id;
+    await assertCommercialPolicyAudit(pool,'Configure T&M Valuation Policy Review',author,configured.response,
+      {before:null,after:{policyId,version:1,effectiveFrom:today,enabled:true,stageCount:2}});
     assert.equal(checked(await get(policies+'?engagementId='+engagement.id),200).publicationReviewPolicyId,policyId);
     const {expectedOwnerKey,engagementId,...firstTerms}=first;
     const next={...firstTerms,requestId:randomUUID(),expectedLatestId:initial.id,effectiveFrom:addUtcDays(today,3),

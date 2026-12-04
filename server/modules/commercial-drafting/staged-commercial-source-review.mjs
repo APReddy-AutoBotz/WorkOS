@@ -3,7 +3,8 @@ import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
 import {fail} from './contracts.mjs';
 import {stagedCommercialReview} from './budget-approvals.mjs';
-import {commercialReviewNoticeAudit,commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
+import {commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
+import {commercialReviewPolicyAudit,commercialReviewPolicyAuditColumns} from './review-policy-audit.mjs';
 import {commercialReviewCanDecide,commercialReviewStageDelegate} from './review-delegation.mjs';
 import {commercialReviewApplicationPermissions,commercialReviewDecisionPermissions,commercialReviewFinalizerSql,commercialReviewOwnerSql,
   commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
@@ -33,7 +34,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
 
   async function policy(c,r) {
     const active=await one(c,'select budget_approval_current_policy($1,$2,$4,$3) id',[...keys(r),kind]);
-    const latest=await one(c,`select id,version,effective_from::text effective_date,enabled,stage_due_minutes,stage_notices from budget_approval_policies
+    const latest=await one(c,`select ${commercialReviewPolicyAuditColumns} from budget_approval_policies
       where (organization_id,legal_entity_id,entity_type,entity_id)=($1,$2,$4,$3) order by version desc limit 1`,[...keys(r),kind]);
     return {active:active.id,latest};
   }
@@ -148,18 +149,13 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     const id=randomUUID();
     const [org,legal,sourceId]=keys(r);
     await validateCommercialReviewNotices(c,[org,legal,kind,sourceId],input.stageNotices,input.stageDueMinutes);
-    await c.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,
+    const saved=await one(c,`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,
       effective_from,enabled,owner_user_id,owner_role,stages,actor_id,active_role,reason,stage_due_minutes,stage_notices)
-      values($1,$2,$3,$14,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$15,$16)`,
+      values($1,$2,$3,$14,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$15,$16) returning ${commercialReviewPolicyAuditColumns}`,
     [id,...keys(r),(configured.latest?.version??0)+1,input.effectiveFrom,input.enabled,input.owner.userId,input.owner.role,
       JSON.stringify(input.stages),r.user.sub,r.user.activeRole,input.reason,kind,input.stageDueMinutes??null,input.stageNotices??null]);
-    const timed=input.stageDueMinutes!==undefined || configured.latest?.stage_due_minutes!=null;
-    const notices=input.stageNotices || configured.latest?.stage_notices;
-    await recordAudit(c,r,audit,`Configure ${label}`,id,
-      configured.latest?{policyId:configured.latest.id,...(timed?{stageDueMinutes:configured.latest.stage_due_minutes}:{}),
-        ...(notices?{stageNotices:commercialReviewNoticeAudit(configured.latest.stage_notices)}:{})}:null,
-      {policyId:id,enabled:input.enabled,...(timed?{stageDueMinutes:input.stageDueMinutes??null}:{}),
-        ...(notices?{stageNotices:commercialReviewNoticeAudit(input.stageNotices)}:{})});
+    const {before,after}=commercialReviewPolicyAudit(configured.latest,saved);
+    await recordAudit(c,r,audit,`Configure ${label}`,id,before,after);
     return {id};
   },configure));
 

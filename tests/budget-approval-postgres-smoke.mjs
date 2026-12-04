@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
+import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -319,11 +320,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const deniedHistory=expect(await request(overduePath,{identity:applicant}),200).drafts.find(row=>row.id===deniedDelivery).stageNoticeHistory;
     assert.equal(deniedHistory[0].status,'Recipient unavailable');
     await pool.query('update user_organization_scopes set active=true where user_id=$1 and legal_entity_id=$2',[first.id,f.legalEntityId]);
-    const replacement=expect(await post(`${engagementPath}/budget-policy`,
-      {...config([first,second]),expectedPolicyId:engagementPolicy}),201).id;
+    const replaced=await post(`${engagementPath}/budget-policy`,{...config([first]),expectedPolicyId:engagementPolicy});
+    const replacement=expect(replaced,201).id;
     assert.deepEqual(expect(await request(overduePath,{identity:first}),200).drafts,[]);
     assert.equal((await pool.query('select stage_due_minutes from budget_approval_policies where id=$1',[engagementPolicy])).rows[0].stage_due_minutes,30);
-    const audit=(await pool.query(`select old_value,new_value from audit_logs where action='Configure Budget Approval' and entity_id=$1`,[replacement])).rows[0];
+    const audit=await assertCommercialPolicyAudit(pool,'Configure Budget Approval',applicant,replaced.response,{
+      before:{policyId:engagementPolicy,version:1,effectiveFrom:today,enabled:true,stageCount:2},
+      after:{policyId:replacement,version:2,effectiveFrom:today,enabled:true,stageCount:1},
+    });
     assert.equal(audit.old_value.stageDueMinutes,30);
     assert.equal(audit.new_value.stageDueMinutes,null);
     assert.match(audit.old_value.stageNotices.overdueTemplateDigest,/^[a-f0-9]{64}$/);

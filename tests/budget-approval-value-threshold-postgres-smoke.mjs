@@ -67,8 +67,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await pool.query('select minimum_budget_currency from budget_approval_policies where id=$1',[policy])).rows[0].minimum_budget_currency,'GBP');
     const audit=(await pool.query(`select old_value,new_value,user_id,active_role from audit_logs
       where entity_id=$1 and action='Configure Budget Approval'`,[policy])).rows[0];
-    assert.deepEqual(audit.old_value,{policyId:previous,enabled:true,minimumBudgetValue:null,minimumBudgetCurrency:null});
-    assert.deepEqual(audit.new_value,{budgetApprovalRecord:policy,policyId:policy,enabled:true,
+    assert.deepEqual(audit.old_value,{policyId:previous,version:1,effectiveFrom:today,enabled:true,stageCount:1,
+      minimumBudgetValue:null,minimumBudgetCurrency:null});
+    assert.deepEqual(audit.new_value,{budgetApprovalRecord:policy,policyId:policy,version:2,effectiveFrom:today,enabled:true,stageCount:1,
       minimumBudgetValue:'9000.0123',minimumBudgetCurrency:'GBP'});
     assert.equal(audit.user_id,manager.id);
     assert.equal(audit.active_role,manager.role);

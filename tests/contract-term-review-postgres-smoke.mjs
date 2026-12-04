@@ -10,6 +10,7 @@ import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './sup
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewBlockers,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {addUtcDays,amendmentWorkspace,seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
 import {termReviewPermissions,seedContractTermReview,grantContractTermReviewPermissions,setupTermReviewContract} from './support/contract-term-review-test.mjs';
+import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 
@@ -55,7 +56,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const policy={expectedPolicyId:null,effectiveFrom:today,enabled:true,owner:account(owner),stages:[account(first),account(second)],stageDueMinutes:30,stageNotices:{locale:'en',reminderLeadMinutes:10,escalation:account(owner)},reason:'Synthetic effective contract control'};
     check(await post(`${path}/policy`,policy,first),403);
     check(await post(`${path}/policy`,{...policy,stages:[account(owner)]}),403);
-    const policyId=check(await post(`${path}/policy`,policy),201).id;
+    const configured=await post(`${path}/policy`,policy);
+    const policyId=check(configured,201).id;
+    const initialAuditState={policyId,version:1,effectiveFrom:today,enabled:true,stageCount:2};
+    const policyAudit=(response,expected)=>assertCommercialPolicyAudit(pool,'Configure Contract Term Review',author,response.response,expected);
+    const initialAudit=await policyAudit(configured,{before:null,after:initialAuditState});
+    assert.equal(initialAudit.reason,'See the protected review record.');
+    assert.equal(initialAudit.new_value.stageDueMinutes,30);
     assert.equal(check(await get(base),200).termReviewPolicyId,policyId);
     assert.equal(check(await post(`${base}/versions`,revision),409).error.code,'CONTRACT_TERM_REVIEW_REQUIRED');
     await assert.rejects(seedApplicableAmendmentVersion(pool,author,contract,revision.effectiveFrom),{code:'CTR04'});
@@ -174,10 +181,34 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await amendmentWorkspace(request,'Contract',contract.id)).lifecycle.contractVersionId,prior.id);
     const next={...revision,expectedVersion:2,effectiveFrom:addUtcDays(revision.effectiveFrom,1)};
     check(await post(`${base}/versions`,next),409);
-    check(await post(`${path}/policy`,{...policy,expectedPolicyId:policyId,enabled:false,stageDueMinutes:undefined,stageNotices:undefined,reason:'Synthetic authorized rollback'}),201);
+    const disable={...policy,expectedPolicyId:policyId,enabled:false,stages:[account(first)],stageDueMinutes:undefined,
+      stageNotices:undefined,reason:'Synthetic authorized rollback'};
+    await pool.query(`create function refuse_term_policy_audit() returns trigger language plpgsql as $$
+      begin raise exception 'Synthetic audit unavailable'; end $$;
+      create trigger refuse_term_policy_audit before insert on audit_logs for each row
+      when (new.action='Configure Contract Term Review') execute function refuse_term_policy_audit()`);
+    try {
+      check(await post(`${path}/policy`,disable),503);
+      assert.equal(check(await get(path),200).latestPolicyId,policyId);
+      const retained=(await pool.query(`select id from budget_approval_policies where entity_type='ContractTerms' and entity_id=$1`,[contract.id])).rows;
+      assert.deepEqual(retained,[{id:policyId}]);
+    } finally {
+      await pool.query('drop trigger refuse_term_policy_audit on audit_logs; drop function refuse_term_policy_audit()');
+    }
+    const disabled=await post(`${path}/policy`,disable);
+    const disabledId=check(disabled,201).id;
+    const disabledAuditState={policyId:disabledId,version:2,effectiveFrom:today,enabled:false,stageCount:1};
+    const disabledAudit=await policyAudit(disabled,{before:initialAuditState,after:disabledAuditState});
+    assert.equal(disabledAudit.old_value.stageDueMinutes,30);
+    assert.equal(disabledAudit.new_value.stageDueMinutes,null);
+    assert.equal(disabledAudit.new_value.stageNotices,null);
     assert.equal(check(await post(`${base}/versions`,next),201).latestVersion,3);
     assert.deepEqual(check(await post(`${approvedRoute}/publish`,{}),201),receipt);
     assert((await notices(owner)).some(n=>n.id===notice.id&&n.readAt));
+    const scheduledDate=addUtcDays(today,1);
+    const scheduled=await post(`${path}/policy`,{...disable,expectedPolicyId:disabledId,effectiveFrom:scheduledDate});
+    const scheduledId=check(scheduled,201).id;
+    await policyAudit(scheduled,{before:disabledAuditState,after:{...disabledAuditState,policyId:scheduledId,version:3,effectiveFrom:scheduledDate}});
   });
 });
 console.log('Contract term review upgrade, isolation, immutable proposal, mandatory notices and exact publication passed.');
