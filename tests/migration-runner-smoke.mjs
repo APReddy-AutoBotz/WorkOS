@@ -919,19 +919,19 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(JSON.stringify(employeeV1FirstBody).includes(firstEmployeePassword), false,
       'the versioned Employee Master result must not return the submitted credential');
     const employeeV1FirstBatchId = employeeV1FirstBody.log.id;
-    const employeeV1InitialState = await pool.query(`select
+    const readEmployeeImportState = async () => (await pool.query(`select
         (select u.password_hash from users u join employees e on e.id=u.employee_record_id where e.employee_id='EMP-IMPORT-V1-IDEMPOTENT') as password_hash,
         (select count(*)::int from employees where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as employee_rows,
         (select count(*)::int from users where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as user_rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows,
+        (select array_agg(action order by action) from audit_logs where import_batch_id=$1) as audit_actions,
         (select count(*)::int from import_export_logs where id=$1) as batch_rows,
         (select count(*)::int from import_export_idempotency where batch_id=$1) as idempotency_rows`,
-    [employeeV1FirstBatchId]);
-    const initialState = employeeV1InitialState.rows[0];
+    [employeeV1FirstBatchId])).rows[0];
+    const initialState = await readEmployeeImportState();
     assert.deepEqual({employee_rows: initialState.employee_rows, user_rows: initialState.user_rows,
-      audit_rows: initialState.audit_rows, batch_rows: initialState.batch_rows, idempotency_rows: initialState.idempotency_rows},
-    {employee_rows: 1, user_rows: 1, audit_rows: 1, batch_rows: 1, idempotency_rows: 1},
-    'the first Employee Master v1 result, employee/user writes, audit and idempotency row commit atomically');
+      audit_actions: initialState.audit_actions, batch_rows: initialState.batch_rows, idempotency_rows: initialState.idempotency_rows},
+    {employee_rows: 1, user_rows: 1, audit_actions: ['Import Create Employee', 'Synchronize Worker Account Access'], batch_rows: 1, idempotency_rows: 1},
+    'the employee, account, both audit events, import batch and replay key commit atomically');
     assert.equal(typeof initialState.password_hash, 'string');
     const employeeV1Idempotency = await pool.query(`select request_hash from import_export_idempotency where batch_id=$1`,
       [employeeV1FirstBatchId]);
@@ -959,15 +959,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(employeeChangedCanonicalResponse.status, 409,
       'changing a non-credential Employee Master field under the same key must conflict');
     assert.equal((await employeeChangedCanonicalResponse.json()).error.code, 'IDEMPOTENCY_KEY_REUSED');
-    const employeeV1FinalState = await pool.query(`select
-        (select u.password_hash from users u join employees e on e.id=u.employee_record_id where e.employee_id='EMP-IMPORT-V1-IDEMPOTENT') as password_hash,
-        (select count(*)::int from employees where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as employee_rows,
-        (select count(*)::int from users where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as user_rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows,
-        (select count(*)::int from import_export_logs where id=$1) as batch_rows,
-        (select count(*)::int from import_export_idempotency where batch_id=$1) as idempotency_rows`,
-    [employeeV1FirstBatchId]);
-    assert.deepEqual(employeeV1FinalState.rows[0], initialState,
+    assert.deepEqual(await readEmployeeImportState(), initialState,
       'password-only replay and changed-field conflict must not change credentials or create duplicate domain, audit, batch or idempotency records');
     const employeeV1SavedEvidence = await pool.query(`select l.file_name,l.errors,a.details,a.new_value
       from import_export_logs l left join audit_logs a on a.import_batch_id=l.id where l.id=$1`, [employeeV1FirstBatchId]);
@@ -1047,8 +1039,8 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       sourceIdentifier: 'EMP-IMPORT-FAILED',
     }], 'the real employee apply route must preserve its existing row-error shape');
     const partialLog = (await pool.query(`select * from import_export_logs where id=$1`, [partialBody.log.id])).rows[0];
-    const partialAudit = await pool.query(`select source,source_identifier,import_batch_id,import_processing_result,details,organization_id,legal_entity_id
-      from audit_logs where import_batch_id=$1`, [partialBody.log.id]);
+    const partialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details,organization_id,legal_entity_id
+      from audit_logs where import_batch_id=$1 order by action`, [partialBody.log.id]);
     assert.equal(partialLog.status, 'Partial');
     assert.equal(partialLog.total_rows, 3);
     assert.equal(partialLog.valid_rows, 1);
@@ -1059,16 +1051,18 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'rejection provenance must not retain raw CSV fields');
     assert.equal(partialLog.organization_id, 'org-default');
     assert.equal(partialLog.legal_entity_id, 'legal-default');
-    assert.equal(partialAudit.rowCount, 1, 'a partial batch must audit only the successful row');
-    assert.deepEqual(partialAudit.rows[0], {
+    const successfulRowEvidence = {
       source: 'Employee Master CSV',
       source_identifier: 'EMP-IMPORT-SUCCESS',
       import_batch_id: partialBody.log.id,
       import_processing_result: 'Success',
-      details: 'Created employee master record from CSV import',
       organization_id: 'org-default',
       legal_entity_id: 'legal-default',
-    }, 'the persisted success audit must link source, identifier, result and batch');
+    };
+    assert.deepEqual(partialAudit.rows, [
+      {...successfulRowEvidence, action: 'Import Create Employee', details: 'Created employee master record from CSV import'},
+      {...successfulRowEvidence, action: 'Synchronize Worker Account Access', details: 'Synchronized account status and legal-entity membership with worker lifecycle'},
+    ], 'only the successful row produces employee and account evidence linked to this batch');
     assert.doesNotMatch(partialAudit.rows[0].details, /EMP-IMPORT-SUCCESS|synthetic-partial\.csv/,
       'audit details must not duplicate row identifiers or expose uploaded file contents');
 
