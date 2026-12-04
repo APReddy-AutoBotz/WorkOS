@@ -510,6 +510,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByText('Test recorded. Check delivery history for channel outcomes.',{exact:true}).waitFor();
    await page.unroute('**'+testPath,previousApi);
 
+   const missingEvent = route => route.fulfill({status:200,json:{}});
+   await page.route('**'+testPath,missingEvent);
+   await testSend.click();
+   await page.getByText('Test outcome unconfirmed. Check delivery history before sending again.',{exact:true}).waitFor();
+   await page.unroute('**'+testPath,missingEvent);
+
    const [switchedDiagnostics] = await Promise.all([
      diagnosticsResponse(f.otherLegalEntityId),
      page.evaluate(scope=>{

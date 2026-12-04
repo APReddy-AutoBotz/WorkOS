@@ -1522,12 +1522,16 @@ export const notificationService = {
   },
   sendTestDelivery: async (employeeId: string, channels: Array<'InApp' | 'Email' | 'Teams'>): Promise<NotificationTestOutcome[]> => {
     if (await checkBackend()) {
-      const receipt = await api.post<{deliveryResults?: NotificationTestOutcome[]}>('/api/notifications/test-delivery', {
+      const receipt = await api.post<{id: string; event_type: string; deliveryResults?: NotificationTestOutcome[]}>('/api/notifications/test-delivery', {
         employee_id: employeeId,
         channels,
         title: `${productConfig.productName} notification test`,
         body: `This validates configured notification delivery from ${productConfig.productName}.`,
       });
+      if (typeof receipt?.id !== 'string' || !receipt.id.trim() || receipt.event_type !== 'TestDelivery'
+        || (receipt.deliveryResults !== undefined && !Array.isArray(receipt.deliveryResults))) {
+        throw new Error('Notification test receipt unavailable.');
+      }
       return receipt.deliveryResults ?? [];
     }
     const now = new Date().toISOString();
