@@ -18,6 +18,7 @@ import {readClosureCommercialApprovalDependencies,readClosureCommercialReviews} 
 import {readClosureRetainerCapacity} from './closure-retainer-capacity.mjs';
 import {readClosureServiceDecisions} from './closure-service-decisions.mjs';
 import {readClosureFixedFeeExpenses} from './closure-fixed-fee-expenses.mjs';
+import {readClosureRateApprovalDependencies} from './closure-rate-approvals.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
@@ -246,6 +247,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const financeApprovalBlockers=await readClosureFinanceApprovalDependencies(client,req,engagementIds,projectId);
   const billingEligibilityApprovalBlockers=await readClosureBillingEligibilityDependencies(client,req,engagementIds,projectId);
   const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
+  const rateApprovalBlockers=await readClosureRateApprovalDependencies(client,req,{contractId,engagementIds,checkedOn});
   const model=type==='Contract'?null:root.model;
   const {findings:retainerCapacityFindings,hourlyOveragePeriods}=await readClosureRetainerCapacity(client,req,{contractId,model,checkedOn});
   const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model,engagementIds,checkedOn,hourlyOveragePeriods});
@@ -256,6 +258,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   if (fixedFeeExpenses.budgetFindings===null) unresolvedChecks.unshift('fixedFeeExpenseBalances');
   if (Object.values(serviceDecisionBlockers).includes(null)) unresolvedChecks.unshift('serviceDecisions');
   if (retainerCapacityFindings===null) unresolvedChecks.unshift('retainerCapacity');
+  if (rateApprovalBlockers===null) unresolvedChecks.unshift('rateApprovals');
   if (Object.values(commercialChangeApprovalBlockers).includes(null)) unresolvedChecks.unshift('commercialChangeApprovals');
   if (billingEligibilityApprovalBlockers.tm===null) unresolvedChecks.unshift('tmBillingApprovals');
   if (billingEligibilityApprovalBlockers.milestone===null) unresolvedChecks.unshift('milestoneBillingApprovals');
@@ -269,7 +272,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
     milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
-    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,fixedFeeExpenses,unresolvedChecks};
+    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,rateApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,fixedFeeExpenses,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;

@@ -3,12 +3,18 @@ import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
   migrateCommercialDatabase,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
 import { seedCapacity } from './support/worker-capacity-test.mjs';
 import { assertCommercialSourceLineageAudit, withMissingCommercialSourceLineage } from './support/commercial-source-lineage-audit-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import { runMigrations } from '../server/migrate.mjs';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
+import { lockCommercialLifecycle } from '../server/modules/commercial-drafting/project-mutation.mjs';
+import { readClosureRateApprovalDependencies } from '../server/modules/commercial-drafting/closure-rate-approvals.mjs';
+import { waitForAdvisoryWaiter } from './support/lifecycle-lock-test.mjs';
 const candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
   adoptions = '/api/v1/approved-rate-sources',
@@ -17,10 +23,12 @@ const candidates = '/api/v1/rate-candidates',
     return v.body;
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(187,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const fx = await seedCapacity(pool),
     admin = fx.identities.manager,
     reviewer = fx.identities.denied;
+  for (const k of ['commercial.lifecycle.manage','employees.view','projects.view','allocations.view','timesheets.submit','approvals.view'])
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2) on conflict do nothing',[admin.id,k]);
   for (const k of [
     'commercial.rate_candidates.view',
     'commercial.rate_candidates.manage',
@@ -106,9 +114,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         'approval.rejected_or_correction_required',
         'approval.completed',
       ];
-      const make = async (kind, priority, decision = 'Approved') => {
-        const bindingType = kind === 'billing' ? 'contract' : 'worker',
-          bindingId = kind === 'billing' ? contract.id : f.ownerId,
+      const make = async (kind, priority, decision = 'Approved', source = {}) => {
+        const bindingType = source.bindingType ?? (kind === 'billing' ? 'contract' : 'worker'),
+          bindingId = source.bindingId ?? (kind === 'billing' ? contract.id : f.ownerId),
           actor = kind === 'billing' ? reviewer : { ...reviewer, role: 'Admin' };
         const candidate = ok(
             await request(candidates + '/candidates', {
@@ -207,9 +215,57 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).approval;
         return { candidate, own, policy, approval, decided };
       };
+      const makeCommand = async (source) => {
+        const v = ok(await request(adoptions + '/candidates/' + source.candidate.id)),
+          r = v.reviews[0];
+        assert(r?.current);
+        return {
+          expectedOwnerKey: v.ownerKey,
+          requestId: randomUUID(),
+          candidateId: source.candidate.id,
+          expectedOwnerEventId: r.ownerEventId,
+          approvalId: r.approvalId,
+          expectedPolicyId: r.policyId,
+          expectedFinalTransitionId: r.finalTransitionId,
+          reason: 'Synthetic exact adoption',
+        };
+      };
+      const otherContract=ok(await request('/contracts',{method:'POST',body:{
+        number:'SYN-ADOPTION-OTHER',clientId:f.clientId,name:'Synthetic unrelated contract',model:'time_and_materials',
+        startsOn:fx.today,endsOn:end,effectiveFrom:fx.today,currency:'USD',value:'1000.0000',billingTerms:'Synthetic terms',
+        documents:[],reason:'Synthetic independent scope',
+      }}),201);
+      const priorRate=await make('billing',19,'Approved',{bindingId:otherContract.id});
+      const priorCommand=await makeCommand(priorRate);
+      const priorAdoption=ok(await request(adoptions+'/adoptions',{method:'POST',body:priorCommand}),201).adoption;
       const pending = await make('billing', 20, 'Pending'),
         pendingView = ok(await request(adoptions + '/candidates/' + pending.candidate.id));
       assert.deepEqual(pendingView.reviews, []);
+      const snapshot=async()=> (await pool.query(`select jsonb_build_object(
+        'candidates',(select jsonb_agg(to_jsonb(c) order by c.id) from commercial_rate_candidates c),
+        'owners',(select jsonb_agg(to_jsonb(o) order by o.id) from commercial_candidate_owners o),
+        'policies',(select jsonb_agg(to_jsonb(p) order by p.id) from commercial_candidate_approval_policies p),
+        'reviews',(select jsonb_agg(to_jsonb(r) order by r.id) from commercial_candidate_approval_instances r),
+        'transitions',(select jsonb_agg(to_jsonb(t) order by t.id) from commercial_candidate_approval_transitions t),
+        'adoptions',(select jsonb_agg(to_jsonb(a) order by a.id) from commercial_rate_adoptions a)) evidence`)).rows[0].evidence;
+      const beforeUpgrade=await snapshot();
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('188_wos06_rate_review_lifecycle_lock'));
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+      assert.deepEqual(await snapshot(),beforeUpgrade);
+      assert.equal(ok(await request(adoptions+'/receipts/'+priorCommand.requestId)).adoption.id,priorAdoption.id);
+      const query={contractId:contract.id,engagementIds:[engagement.id],checkedOn:fx.today};
+      const blockers=(client=pool,evidence=query,identity=admin,scope=f)=>readClosureRateApprovalDependencies(client,
+        {organizationScope:scope,user:{sub:identity.id,activeRole:identity.role}},evidence);
+      const preflight=async(type,id)=>ok(await request(`/lifecycle/${type}/${id}/preflight`));
+      assert.deepEqual((await preflight('Contract',contract.id)).rateApprovalBlockers,['awaitingDecision']);
+      assert.deepEqual((await preflight('Engagement',engagement.id)).rateApprovalBlockers,['awaitingDecision']);
+      assert.equal(await blockers(pool,query,fx.identities.reader),null);
+      assert.equal(await blockers(pool,query,admin,{...f,legalEntityId:f.otherLegalEntityId}),null);
+      assert.deepEqual((await preflight('Contract',otherContract.id)).rateApprovalBlockers,[]);
+      const excludedWorker=await make('cost',21,'Pending');
+      const scopedRate=await make('billing',22,'Pending',{bindingType:'engagement',bindingId:engagement.id});
+      assert.equal(excludedWorker.approval.state.status,'Pending');
+      assert.deepEqual(await blockers(pool,{...query,contractId:otherContract.id,engagementIds:[]}),[]);
       assert.equal(
         (
           await request(adoptions + '/adoptions', {
@@ -245,8 +301,63 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           expectedPolicyId: t.policyId,
           expectedFinalTransitionId: t.finalTransitionId,
           reason: 'Synthetic adoption',
+        };
+      assert.deepEqual(await blockers(),['approvedAwaitingAdoption','awaitingDecision']);
+      const close=await pool.connect();
+      let queuedAdoption;
+      try {
+        await close.query('begin');
+        await lockCommercialLifecycle(close,f);
+        queuedAdoption=request(adoptions+'/adoptions',{method:'POST',body:cmd});
+        await waitForAdvisoryWaiter(pool,close.processID);
+        assert.deepEqual(await blockers(close),['approvedAwaitingAdoption','awaitingDecision']);
+        await assert.rejects(pool.query('insert into commercial_rate_adoptions(organization_id,legal_entity_id) values($1,$2)',
+          [f.organizationId,f.legalEntityId]),{code:'40001'});
+        await assert.rejects(pool.query('insert into commercial_candidate_approval_transitions(instance_id) values($1)',
+          [scopedRate.approval.id]),{code:'40001'});
+        await assert.rejects(pool.query('insert into commercial_candidate_approval_invalidations(instance_id) values($1)',
+          [scopedRate.approval.id]),{code:'40001'});
+        await close.query('commit');
+      } finally {await close.query('rollback');close.release();}
+      const created=ok(await queuedAdoption,201);
+      assert.deepEqual(await blockers(),['awaitingDecision']);
+      ok(await request(approvals+'/instances/'+pending.approval.id+'/cancellations',{method:'POST',body:{
+        expectedOwnerKey:pendingView.ownerKey,requestId:randomUUID(),expectedSequence:0,reason:'Synthetic source cancelled',
+      }}),201);
+      assert.deepEqual(await blockers(),['awaitingDecision'],'the engagement review still needs its own decision');
+      const scopedView=ok(await request(approvals+'/instances/'+scopedRate.approval.id,{identity:reviewer}));
+      const decideScoped=()=>request(approvals+'/instances/'+scopedRate.approval.id+'/decisions',{
+        method:'POST',identity:reviewer,body:{
+          expectedOwnerKey:scopedView.ownerKey,requestId:randomUUID(),expectedCandidateId:scopedRate.candidate.id,
+          expectedOwnerEventId:scopedRate.own.owner.id,expectedPolicyId:scopedRate.policy.id,expectedSequence:0,
+          decision:'Rejected',reason:'Synthetic scope review correction',
         },
-        created = ok(await request(adoptions + '/adoptions', { method: 'POST', body: cmd }), 201);
+      });
+      await pool.query(`create function hold_rate_review_for_closure_test() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(hashtextextended('synthetic-rate-review-test-hold',0)); return new; end $$;
+        create trigger zz_hold_rate_review_for_closure_test after insert on commercial_candidate_approval_transitions
+        for each row execute function hold_rate_review_for_closure_test()`);
+      const pause=await pool.connect(), closureWaiter=await pool.connect();
+      let decision, closureLock;
+      try {
+        await pause.query('begin');
+        await pause.query("select pg_advisory_xact_lock(hashtextextended('synthetic-rate-review-test-hold',0))");
+        decision=decideScoped();
+        const writerPid=await waitForAdvisoryWaiter(pool,pause.processID);
+        await closureWaiter.query('begin');
+        closureLock=lockCommercialLifecycle(closureWaiter,f);
+        await waitForAdvisoryWaiter(pool,writerPid,closureWaiter.processID);
+        await pause.query('commit');
+        ok(await decision,201);
+        await closureLock;
+        assert.deepEqual(await blockers(closureWaiter),[],
+          'the closure check sees the committed engagement-bound rejection');
+      } finally {
+        await pause.query('rollback');pause.release();
+        await Promise.allSettled([decision,closureLock]);
+        await closureWaiter.query('rollback');closureWaiter.release();
+        await pool.query('drop trigger zz_hold_rate_review_for_closure_test on commercial_candidate_approval_transitions;drop function hold_rate_review_for_closure_test()');
+      }
       assert.equal(created.adoption.candidateId, billing.candidate.id);
       assert.equal(ok(await request(adoptions + '/adoptions', { method: 'POST', body: cmd })).replayed, true);
       const assertAdoption = (source, adoption, command) => assertCommercialSourceLineageAudit(pool, {
@@ -396,21 +507,6 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).rows[0].n,
         0,
       );
-      const makeCommand = async (source) => {
-        const v = ok(await request(adoptions + '/candidates/' + source.candidate.id)),
-          r = v.reviews[0];
-        assert(r?.current);
-        return {
-          expectedOwnerKey: v.ownerKey,
-          requestId: randomUUID(),
-          candidateId: source.candidate.id,
-          expectedOwnerEventId: r.ownerEventId,
-          approvalId: r.approvalId,
-          expectedPolicyId: r.policyId,
-          expectedFinalTransitionId: r.finalTransitionId,
-          reason: 'Synthetic exact adoption',
-        };
-      };
       const staleOwner = await make('billing', 5),
         staleOwnerCmd = await makeCommand(staleOwner);
       ok(
@@ -574,6 +670,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await held.query('commit');
         const denied = await pending;
         assert.equal(denied.status, 409, JSON.stringify(denied.body));
+        assert.deepEqual(await blockers(),['needsRevalidation']);
         assert.equal(
           (
             await pool.query('select count(*)::int n from commercial_rate_adoptions where candidate_id=$1', [
@@ -619,6 +716,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           (await pool.query("select * from audit_logs where module='Commercial Rate Adoption'")).rows,
         ).includes('53.0200'),
       );
+      await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.rate_candidates.view'");
+      try {
+        const limited=await preflight('Contract',contract.id);
+        assert.equal(limited.rateApprovalBlockers,null);
+        assert.ok(limited.unresolvedChecks.includes('rateApprovals'));
+      } finally {
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.rate_candidates.view'");
+      }
       console.log(
         'Approved source adoption, native resolution, tie, cost isolation, replay, rejected refusal and redacted audit passed.',
       );

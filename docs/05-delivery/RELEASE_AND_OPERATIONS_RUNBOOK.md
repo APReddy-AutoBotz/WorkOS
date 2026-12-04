@@ -1439,6 +1439,12 @@ Apply migration `187_wos05_work_approval_lifecycle_lock.sql` with the applicatio
 
 A contending older or direct writer receives a retryable conflict. Read the current scoped receipt before retrying the full transaction. Application rollback retains migration 187 and the existing immutable work and decision history.
 
+### Rate approval and adoption during closure
+
+Apply migration `188_wos06_rate_review_lifecycle_lock.sql` with the application. Inspect scoped rate approvals that are pending, ready for adoption or in need of revalidation before closing their contract, engagement or project. Resolve the billing review or adoption in its governed workspace. The preflight exposes only the categories under the existing billing rate and approval read permissions.
+
+Candidate, ownership, review, decision, cancellation and adoption writes coordinate with the legal-entity lifecycle lock. Older writers that encounter a conflict must retry the complete transaction using the original request identity where supported. An owner losing authority can require revalidation of an already outstanding review. That change preserves the outstanding blocker and does not delay revocation. Application rollback retains migration 188 and all recorded rates, reviews and adoptions.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
