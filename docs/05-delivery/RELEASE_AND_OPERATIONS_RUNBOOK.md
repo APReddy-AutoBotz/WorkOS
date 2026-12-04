@@ -1353,6 +1353,8 @@ Open closure inspection to see approved retainer and managed-service fixed perio
 
 The API takes the legal entity's lifecycle lock before opening its read snapshot. Existing allocation, timesheet and work-approval paths use that lock through their transaction. Releasing the preflight transaction lets queued writers proceed. A future close command must rerun the checks while holding the lock through the terminal state write. Approved-unbilled work, milestone settlement, purchase orders, commercial balances, other approvals and ownership still require authoritative checks before terminal closure. Application rollback removes the preflight endpoint and requires no schema change.
 
+Check both the retained staged review and the timesheet approval list when a project reports pending timesheet approvals. Preflight uses the retained work and named-stage decisions even when the compatibility list entry is unavailable. Ordinary allocation, work submission, imports and decisions are checked on committed evidence. Preserve the retained work and decision history during recovery.
+
 ### Billing register writes and the lifecycle lock
 
 Apply migration `182_wos06_billing_register_lifecycle_lock.sql` with the application revision. The T&M decision and invoice correction issuance paths take the existing organization and legal-entity lifecycle lock before narrower billing review and batch locks. The register trigger covers all billing sources. A caller that reaches the trigger while a lifecycle check owns the lock receives a retryable conflict. Reinspect current evidence and use the original request details for a retry. The guard leaves invoice ownership, amount, reporting-period and approval rules in force.

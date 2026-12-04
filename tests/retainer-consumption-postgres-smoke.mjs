@@ -7,6 +7,7 @@ import {priceRetainerOverage} from '../server/modules/commercial-drafting/retain
 import {retainerBalances} from '../server/modules/commercial-drafting/retainer-balances.mjs';
 import {readClosureRetainerCapacity} from '../server/modules/commercial-drafting/closure-retainer-capacity.mjs';
 import {readClosureServiceDecisions} from '../server/modules/commercial-drafting/closure-service-decisions.mjs';
+import {readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
 import {randomUUID} from 'node:crypto';
 import {commercialFixture, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
@@ -79,7 +80,20 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     };
     await decide(identities.manager);
     assert.deepEqual(await read(),empty);
+    await migrateCommercialDatabase(pool);
+    const stagedOnly=await pool.connect();
+    try {
+      await stagedOnly.query('begin');
+      await stagedOnly.query('create temporary table approval_records on commit drop as select * from public.approval_records where false');
+      assert.equal((await readClosureWorkforceDependencies(stagedOnly,commercialFixture,[project.id])).pendingTimesheetApprovals,true,
+        'retained project work with a remaining named stage blocks closure even without its compatibility approval record');
+      assert.equal((await readClosureWorkforceDependencies(stagedOnly,commercialFixture,['unrelated-project'])).pendingTimesheetApprovals,false);
+    } finally {
+      await stagedOnly.query('rollback');
+      stagedOnly.release();
+    }
     await decide(identities.second);
+    assert.equal((await readClosureWorkforceDependencies(pool,commercialFixture,[project.id])).pendingTimesheetApprovals,false);
     const approved=[['3.75','0'],['0','0']];
     assert.deepEqual(await read(),approved);
     assert.deepEqual(await read(identities.reader),approved);
@@ -88,7 +102,6 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const full=(await request(path)).body.periods;
     assert.deepEqual(full[0].capacity,{consumed:'3.75',carriedIn:'0',remaining:'0',overage:'2.7499',expired:'0',carriedOut:'0'});
     assert.equal(full[1].capacity,undefined);
-    await migrateCommercialDatabase(pool);
     await pool.query(`insert into user_permission_grants(user_id,permission_key)
       select $1,unnest($2::text[]) on conflict do nothing`,[identities.manager.id,
       ['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view']]);

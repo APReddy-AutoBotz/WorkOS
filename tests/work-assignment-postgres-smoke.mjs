@@ -8,6 +8,7 @@ import {runMigrations} from '../server/migrate.mjs';
 import {commercialFixture as f,commercialServerDir,withCommercialDatabase,withPreCommercialMigrations,migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday,addUtcDays,grantAmendmentPermissions,createAmendmentHierarchy,amendmentTransition,seedApplicableAmendmentVersion,amendmentWorkspace,amendmentInput,amendmentApply} from './support/commercial-amendments-test.mjs';
 import {grantWorkPermissions,seedWorkPeriods,workAllocation,workInput,workSnapshot,workPost,workImport,workImportRow} from './support/work-assignment-test.mjs';
+import {verifyClosureWorkforceAdmission} from './support/closure-workforce-admission-journey.mjs';
 const migration='044_wos04_work_submission_evidence';
 const quiet={log(){}};
 // Mandatory real PostgreSQL/HTTP tests: no fallback, no skipped missing service.
@@ -160,7 +161,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const path of [`/api/timesheets/${earlierWork.id}/status`,`/api/approvals/${(await pool.query("select id from approval_records where entity_type='Timesheet' and entity_id=$1",[earlierWork.id])).rows[0].id}/status`]){
       const blocked=await request(path,{method:'PATCH',body:{status:'Approved'}});assert.equal(blocked.status,409,JSON.stringify(blocked.body));assert.equal(blocked.body.code,'REPORTING_PERIOD_CLOSED');
     }
-
+    const admission=await createAmendmentHierarchy(request,'SYN-CLOSURE-ADMISSION');
+    await verifyClosureWorkforceAdmission({pool,request,today,projectId:admission.project.id});
+    console.log('Closure preflight passed both lock orders across legacy allocation, work capture, both import aliases and approval decisions.');
   });
 });
 async function permissionSnapshot(pool){return (await pool.query("select jsonb_build_object('definitions',(select jsonb_agg(to_jsonb(t) order by permission_key) from permission_definitions t),'roles',(select jsonb_agg(to_jsonb(t) order by role_name,permission_key) from role_permissions t),'users',(select jsonb_agg(to_jsonb(t) order by user_id,permission_key) from user_permission_grants t)) value")).rows;}
