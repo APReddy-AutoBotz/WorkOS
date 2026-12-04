@@ -35,6 +35,12 @@ const ok = (r, status = 200) => {
   return r.body;
 };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
+await withCommercialDatabase(async ({pool})=>{
+  await withCommercialMigrationsThrough(182,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('183_wos06_invoice_settlement_lifecycle_lock'));
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+});
+
 for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await withCommercialMigrationsThrough(verifyPurchaseOrder ? 81 : 67,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const fx = await seedWorkApproval(pool),
@@ -834,7 +840,20 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await orderUi.getByRole('button',{name:'Inspect order allocation'}).click();
           await orderUi.getByLabel('Released order number').fill(poNumber);
           await orderUi.getByLabel('Allocation reason').fill('Reserve independently accepted charge');
-          await orderUi.getByRole('button',{name:'Commit invoice line'}).click();
+          const firstCheck=await pool.connect();
+          try {
+            await firstCheck.query('begin');
+            await lockCommercialLifecycle(firstCheck,f);
+            for (const relation of ['commercial_po_line_commitments','invoice_batch_confirmations']) {
+              await assert.rejects(pool.query(`insert into ${relation}(organization_id,legal_entity_id) values($1,$2)`,
+                [f.organizationId,f.legalEntityId]),{code:'40001'},'direct writes use the lifecycle retry guard');
+            }
+            await orderUi.getByRole('button',{name:'Commit invoice line'}).click();
+            await waitForAdvisoryWaiter(pool,firstCheck.processID);
+            assert.equal((await firstCheck.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id])).rowCount,1);
+            assert.deepEqual(await orderPreflight(firstCheck),{blockers:[],hasUnusedAuthority:true});
+            await firstCheck.query('commit');
+          } finally {await firstCheck.query('rollback');firstCheck.release();}
           await orderUi.getByText(/Order committed 125.1500.*Gross consumed 0.*Available 24.8500.*Warning threshold reached/).waitFor();
           const evidence=await closureOrders();
           assert.deepEqual(evidence.purchaseOrderBalances,[committedOrder]);
@@ -913,15 +932,53 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           409,
         );
         const confirmOriginal = async () => {
-          const confirmations = await Promise.all([
-            request(csv + '/confirmations', { method: 'POST', body: confirm }),
-            request(csv + '/confirmations', { method: 'POST', body: confirm }),
+          const requestConfirmation=()=>request(csv + '/confirmations', { method: 'POST', body: confirm });
+          const confirmations = verifyPurchaseOrder ? await confirmWithLifecycleReads(requestConfirmation) : await Promise.all([
+            requestConfirmation(),requestConfirmation(),
           ]);
           assert.deepEqual(confirmations.map(x => x.status).sort(), [200, 201]);
           const saved=ok(confirmations.find(x => x.status === 201),201).confirmation;
           assert.equal(saved.method,'MANUAL_ATTESTATION');
           return saved;
         };
+        async function confirmWithLifecycleReads(requestConfirmation) {
+          await pool.query(`create function synthetic_confirmation_barrier() returns trigger language plpgsql as $$
+            begin perform pg_advisory_xact_lock(hashtextextended('synthetic-invoice-confirmation-barrier',0)); return new; end $$;
+            create trigger synthetic_confirmation_barrier after insert on invoice_batch_confirmations
+            for each row execute function synthetic_confirmation_barrier()`);
+          const lifecycleReader=await pool.connect(), observer=await pool.connect();
+          let writing, waiting, retrying;
+          try {
+            await lifecycleReader.query('begin');
+            await lockCommercialLifecycle(lifecycleReader,f);
+            await observer.query('begin');
+            await observer.query("select pg_advisory_xact_lock(hashtextextended('synthetic-invoice-confirmation-barrier',0))");
+            writing=requestConfirmation();
+            await waitForAdvisoryWaiter(pool,lifecycleReader.processID);
+            assert.equal((await lifecycleReader.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id])).rowCount,1);
+            assert.deepEqual(await orderPreflight(lifecycleReader),{blockers:['purchaseOrderCommitmentsAwaitingConfirmation'],hasUnusedAuthority:true});
+            await lifecycleReader.query('commit');
+
+            const confirmingWriter=await waitForAdvisoryWaiter(pool,observer.processID);
+            await lifecycleReader.query('begin');
+            waiting=lockCommercialLifecycle(lifecycleReader,f);
+            await waitForAdvisoryWaiter(pool,confirmingWriter,lifecycleReader.processID);
+            retrying=requestConfirmation();
+            await observer.query('commit');
+            await waiting;
+            assert.deepEqual(await orderPreflight(lifecycleReader),{blockers:[],hasUnusedAuthority:true});
+            await lifecycleReader.query('commit');
+            return await Promise.all([writing,retrying]);
+          } finally {
+            await observer.query('rollback');
+            await waiting?.catch(()=>{});
+            await lifecycleReader.query('rollback');
+            await Promise.allSettled([writing,retrying]);
+            lifecycleReader.release();
+            observer.release();
+            await pool.query('drop trigger synthetic_confirmation_barrier on invoice_batch_confirmations; drop function synthetic_confirmation_barrier()');
+          }
+        }
         if (verifyPurchaseOrder) {
           assert.deepEqual((await closureOrders()).purchaseOrderBalances,[committedOrder],'export keeps the amount committed');
           const receipt=await confirmOriginal();

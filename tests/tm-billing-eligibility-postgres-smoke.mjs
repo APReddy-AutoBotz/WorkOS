@@ -3,6 +3,7 @@ import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellation
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -47,7 +48,7 @@ await withCommercialDatabase(async ({pool}) => {
     (select count(*) from approved_unbilled_items) items`);
   const before=(await counts()).rows;
   const run=()=>runMigrations({pool,rootDir:commercialServerDir,logger});
-  assert.deepEqual((await run()).applied,[billingRegisterLockMigration]);
+  assert.deepEqual((await run()).applied,expectedMigrationsFrom(billingRegisterLockMigration));
   assert.deepEqual((await run()).applied,[]);
   assert.deepEqual((await counts()).rows,before);
 });

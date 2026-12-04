@@ -1,4 +1,5 @@
 import {registerPoCommitments} from './po-commitments.mjs';
+import {lockCommercialLifecycle} from '../commercial-drafting/project-mutation.mjs';
 import {readInvoiceLinePricing} from './line-pricing.mjs';
 import { CREDIT_CSV_SCHEMA } from '../../../shared/correction-invoice-csv.mjs';
 import { correctionArtifact,correctionExportBatch } from './correction-batch.mjs';
@@ -812,6 +813,7 @@ export const createInvoiceCsvRouter = (o) => {
         { expectedOwnerKey, ...cmd } = input;
       if (expectedOwnerKey !== workApprovalOwner(r))
         throw fail(409, 'INVOICE_CONFIRMATION_CONTEXT', 'Account, role or scope changed.');
+      await lockCommercialLifecycle(c,r.organizationScope);
       await authorize(c, r);
       await assertCommercialAuthority(c, r, 'commercial.invoice_batch.confirm');
       const { row } = await exportBatch(c, r, cmd.batchId, true);
