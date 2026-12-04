@@ -20,6 +20,7 @@ import {createOperationalAlertRoute} from './modules/integrations/operational-al
 import {createIntegrationAlertRouter} from './modules/integrations/integration-alert-router.mjs';
 import {startIntegrationAlertWorker} from './modules/integrations/integration-alert-service.mjs';
 import {teamsActionAuditReason, teamsActionAuditState} from './modules/integrations/teams-action-audit.mjs';
+import {createManualTeamsActionSendHandler} from './modules/integrations/manual-teams-action-send.mjs';
 import {createInvoiceBatchApprovalRouter} from './modules/invoice-approval/router.mjs';
 import {createInvoiceDraftRouter} from './modules/invoice-drafts/router.mjs';
 import {createGovernedTmRouter} from './modules/commercial-tm/router.mjs';
@@ -1039,6 +1040,14 @@ const fetchNotificationTemplate = async (client, eventType, channel) => {
   return result.rows[0] || null;
 };
 
+const createNotificationEvent = async (client, {
+  recipientEmployeeId = null, eventType, title, body, entityType = null, entityId = null, severity = 'Info',
+}) => (await client.query(`
+  insert into notification_events (recipient_employee_id, event_type, title, body, entity_type, entity_id, severity)
+  values ($1,$2,$3,$4,$5,$6,$7)
+  returning *
+`, [recipientEmployeeId, eventType, title, body, entityType, entityId, severity])).rows[0];
+
 const sendNotification = async (client, req, {
   recipientEmployeeId = null,
   eventType,
@@ -1052,13 +1061,13 @@ const sendNotification = async (client, req, {
   provider = null,
   actionUrl = null,
   teamsActionReference = null,
+  retainedEvent = null,
+  deliveryRequestId = null,
+  teamsOnly = false,
 }) => {
-  const eventResult = await client.query(`
-    insert into notification_events (recipient_employee_id, event_type, title, body, entity_type, entity_id, severity)
-    values ($1,$2,$3,$4,$5,$6,$7)
-    returning *
-  `, [recipientEmployeeId, eventType, title, body, entityType, entityId, severity]);
-  const event = eventResult.rows[0];
+  const event = retainedEvent ?? await createNotificationEvent(client, {
+    recipientEmployeeId, eventType, title, body, entityType, entityId, severity,
+  });
 
   const recipient = await fetchNotificationRecipient(client, recipientEmployeeId);
   // On pre-129 schemas the core notice is still delivered with workflow defaults.
@@ -1068,9 +1077,11 @@ const sendNotification = async (client, req, {
     ? (await client.query('select * from notification_preferences where employee_id = $1 and event_type = $2', [recipient.id, eventType])).rows[0]
     : null;
   const channelSet = new Set(Array.isArray(channels) && channels.length > 0 ? channels : [channel || 'InApp']);
-  if (preference?.in_app) channelSet.add('InApp');
-  if (preference?.email) channelSet.add('Email');
-  if (preference?.teams) channelSet.add('Teams');
+  if (!teamsOnly) {
+    if (preference?.in_app) channelSet.add('InApp');
+    if (preference?.email) channelSet.add('Email');
+    if (preference?.teams) channelSet.add('Teams');
+  }
   if (!releases.teams) {
     channelSet.delete('Teams');
   }
@@ -1090,6 +1101,7 @@ const sendNotification = async (client, req, {
     const subject = renderNotificationText(template?.subject, title, context);
     const messageBody = renderNotificationText(template?.body, body, context);
     const selectedProvider = notificationProviders.modeFor(deliveryChannel, provider);
+    let providerInvoked = false;
     try {
       let metadata = { mode: selectedProvider, deterministic: true };
       if (deliveryChannel === 'Email') {
@@ -1098,16 +1110,20 @@ const sendNotification = async (client, req, {
            where organization_id=$1 and current_date between effective_from and coalesce(effective_to,'infinity'::date)
            order by effective_from desc limit 1`, [recipient.organization_id],
         )).rows[0]?.label;
+        providerInvoked = true;
         const receipt = await notificationProviders.sendEmail(selectedProvider, {
-          recipient, subject: brand ? `${brand} · ${subject}` : subject, body: messageBody,
+          recipient, subject: brand ? `${brand} · ${subject}` : subject, body: messageBody, requestId:deliveryRequestId,
         });
         metadata = { ...metadata, ...receipt };
       } else if (deliveryChannel === 'Teams') {
-        const message = {subject, body: messageBody, actionUrl};
+        const message = {subject, body: messageBody, actionUrl, requestId:deliveryRequestId};
+        const deliver = teamsUser => {
+          providerInvoked = true;
+          return notificationProviders.sendTeams(selectedProvider, {...message, teamsUser});
+        };
         const receipt = selectedProvider === 'graph'
-          ? await deliverToLinkedTeamsUser(client, recipientEmployeeId, notificationProviders.teamsTenantId,
-            teamsUser => notificationProviders.sendTeams(selectedProvider, {...message, teamsUser}))
-          : await notificationProviders.sendTeams(selectedProvider, message);
+          ? await deliverToLinkedTeamsUser(client, recipientEmployeeId, notificationProviders.teamsTenantId, deliver)
+          : await deliver();
         metadata = { ...metadata, ...receipt };
       }
       await recordNotificationAttempt(client, {
@@ -1130,20 +1146,24 @@ const sendNotification = async (client, req, {
         });
       }
     } catch (error) {
+      const uncertain = deliveryRequestId && providerInvoked && error?.deliveryOutcome !== 'NotDelivered';
+      const status = uncertain ? 'Unconfirmed' : 'Failed';
       await recordNotificationAttempt(client, {
         notificationId: event.id,
         channel: deliveryChannel,
         provider: selectedProvider,
-        status: 'Failed',
-        responseMetadata: { errorCode: notificationFailureCode, deterministic: true },
+        status: uncertain ? 'Pending' : 'Failed',
+        responseMetadata: { errorCode: notificationFailureCode, deterministic: true,
+          ...(uncertain ? {deliveryOutcome:'Unconfirmed'} : {}) },
       });
-      deliveryResults.push({ channel: deliveryChannel, provider: selectedProvider, status: 'Failed', errorCode: notificationFailureCode });
+      deliveryResults.push({ channel: deliveryChannel, provider: selectedProvider, status, errorCode: notificationFailureCode,
+        ...(deliveryRequestId && !uncertain && Number.isInteger(error?.retryAfterSeconds) ? {retryAfterSeconds:error.retryAfterSeconds} : {}) });
       await logIntegrationEvent(client, {
         provider: deliveryChannel === 'Teams' ? 'teams' : deliveryChannel === 'Email' ? 'email' : selectedProvider,
-        eventType: `${deliveryChannel}NotificationFailed`,
+        eventType: `${deliveryChannel}Notification${status}`,
         entityType: entityType || 'NotificationEvent',
         entityId: entityId || event.id,
-        status: 'Failed',
+        status: uncertain ? 'Pending' : 'Failed',
         responsePayload: { errorCode: notificationFailureCode,
           ...(error?.code === graphTransportFailureCode && selectedProvider === 'graph' ? {mode:'graph'} : {}) },
         organizationScope: req?.organizationScope,
@@ -4073,111 +4093,14 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
   }
 });
 
-app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, requireAuth, requirePermission('integrations.teams_actions'), requireModuleRelease('teams'), async (req, res) => {
-  const schema = z.object({
-    recipient_employee_id: z.string().min(1),
-    title: z.string().min(1).default('Configured product action required'),
-    body: z.string().min(1).default('Open Configured product to complete this Teams action.'),
-  });
-  const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
-    return;
-  }
-  const client = await pool.connect();
-  try {
-    await client.query('begin');
-    const actionToken = (await client.query('select * from teams_action_tokens where token = $1', [req.params.token])).rows[0];
-    if (!actionToken) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Teams action token not found' });
-      return;
-    }
-    if (!actionToken.organization_id || !actionToken.legal_entity_id
-      || actionToken.organization_id !== req.organizationScope?.organizationId
-      || actionToken.legal_entity_id !== req.organizationScope?.legalEntityId) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Teams action token not found' });
-      return;
-    }
-    if (actionToken.used_at) {
-      await client.query('rollback');
-      res.status(409).json({ error: 'Teams action token was already used' });
-      return;
-    }
-    if (new Date(actionToken.expires_at).getTime() < Date.now()) {
-      await client.query('rollback');
-      res.status(410).json({ error: 'Teams action token expired' });
-      return;
-    }
-    const actionInScope = await isTeamsActionEntityInScope(client, req, actionToken.entity_type, actionToken.entity_id);
-    if (!actionInScope) {
-      await client.query('rollback');
-      res.status(403).json({ error: 'Teams action target is outside active-role data scope' });
-      return;
-    }
-    const scopeParams = [parsed.data.recipient_employee_id];
-    const scopeWhere = buildEmployeeScopeWhere(req, scopeParams, 'e');
-    const recipient = (await client.query(`
-      select e.*
-      from employees e
-      where (e.id = $1 or e.employee_id = $1) and ${scopeWhere}
-      limit 1
-    `, scopeParams)).rows[0];
-    if (!recipient) {
-      await client.query('rollback');
-      res.status(403).json({ error: 'Teams action recipient is outside active-role data scope' });
-      return;
-    }
-    const actionUrl = buildTeamsActionUrl(actionToken.token);
-    const {event, deliveryResults} = await sendNotification(client, req, {
-      recipientEmployeeId: recipient.id,
-      eventType: 'TeamsAction',
-      title: parsed.data.title,
-      body: `${parsed.data.body}\n\nAction link: ${actionUrl}`,
-      entityType: actionToken.entity_type,
-      entityId: actionToken.entity_id,
-      severity: 'Info',
-      channels: ['Teams'],
-      actionUrl,
-      teamsActionReference: actionToken.id,
-    });
-    const attempt = deliveryResults.find(result => result.channel === 'Teams');
-    let deliveryStatus = 'Unconfirmed';
-    if (attempt?.status === 'Failed') deliveryStatus = 'Failed';
-    if (attempt?.status === 'Delivered') deliveryStatus = attempt.provider === 'mock' ? 'Simulated' : 'Delivered';
-    const accepted = deliveryStatus === 'Delivered' || deliveryStatus === 'Simulated';
-    const actionReference = actionToken.id;
-    await logIntegrationEvent(client, {
-      provider: 'teams',
-      eventType: accepted ? 'TeamsActionNotificationSent' : 'TeamsActionNotificationIncomplete',
-      status: accepted ? 'Success' : deliveryStatus === 'Failed' ? 'Failed' : 'Pending',
-      entityType: actionToken.entity_type,
-      entityId: actionToken.entity_id,
-      requestPayload: { recipientEmployeeId: recipient.id, action: actionToken.action },
-      responsePayload: { notificationId: event.id, deliveryStatus, actionReference,
-        operationId: req.operationId, correlationId: req.correlationId },
-      organizationScope: req.organizationScope,
-    });
-    await audit(client, req, {
-      module: 'Integrations',
-      action: 'Send Teams Action Notification',
-      entityType: actionToken.entity_type,
-      entityId: actionToken.entity_id,
-      newValue: { recipientEmployeeId: recipient.id, action: actionToken.action, notificationId:event.id, deliveryStatus, actionReference },
-      details: `Teams action notification delivery status: ${deliveryStatus}`,
-      source: 'Teams',
-    });
-    await client.query('commit');
-    res.json({ ...actionToken, action_url: actionUrl, notification_id: event.id, delivery_status: deliveryStatus });
-  } catch (error) {
-    await client.query('rollback');
-    console.error(error);
-    res.status(500).json({ error: 'Teams action notification send failed' });
-  } finally {
-    client.release();
-  }
-});
+app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, requireAuth, requirePermission('integrations.teams_actions'), requireModuleRelease('teams'),
+  createManualTeamsActionSendHandler({
+    pool, audit, buildEmployeeScopeWhere, buildTeamsActionUrl, isTeamsActionEntityInScope,
+    createNotificationEvent, sendNotification, logIntegrationEvent,
+    canSend: async (client, req) => await moduleReleased(client, req.organizationScope.organizationId, 'teams') &&
+      (await getEffectivePermissionsForUser(client, req.user.sub, req.user.activeRole)).includes('integrations.teams_actions'),
+    logError: (req, error) => console.error('Teams action notification send failed', {correlationId:req.correlationId, code:error.code}),
+  }));
 
 const integrationHistoryRouter = createIntegrationHistoryRouter({pool, requireDatabase, requireAuth, requireIdentity, requirePermission});
 app.use('/api', integrationHistoryRouter);

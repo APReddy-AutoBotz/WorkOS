@@ -470,6 +470,8 @@ export interface TeamsActionToken {
   actionUrl?: string;
   notificationId?: string;
   deliveryStatus?: 'Delivered' | 'Failed' | 'Simulated' | 'Unconfirmed';
+  deliveryAttemptId?: string;
+  deliveryRetryAt?: string;
   expiresAt: string;
   usedAt?: string;
   createdBy?: string;

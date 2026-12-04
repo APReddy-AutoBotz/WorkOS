@@ -222,7 +222,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
   const baseUrl = `http://127.0.0.1:${port}`;
   const preload = [];
   if (financeProviderFixture) preload.push('--import','./tests/support/lost-finance-receipt.mjs');
-  if (teamsProviderFixture) preload.push('--import','./tests/support/graph-teams-fixture.mjs');
+  if (teamsProviderFixture) preload.push('--import',new URL('./graph-teams-fixture.mjs', import.meta.url).href);
   const child = spawn(process.execPath, [...preload,'server/index.mjs'], {cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'], env: {
     ...(financeProviderFixture ? {FINANCE_EXPORT_ENDPOINT:'https://finance.example.invalid/fixture', FINANCE_EXPORT_TOKEN:secret,WORKOS_FIXTURE_REJECT_INVOICE:String(financeProviderFixture==='reject')} : {}),
     ...(opsAlertReceiver ? {OPS_ALERT_ENDPOINT:'https://operations.example.invalid/alerts', OPS_ALERT_TOKEN:secret} : {}),
@@ -234,6 +234,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     NOTIFICATION_PROVIDER: 'mock', TEAMS_PROVIDER: 'mock', EMAIL_PROVIDER: emailProvider,
     ...(teamsProviderFixture ? {TEAMS_PROVIDER:'graph',TEAMS_APP_ID:'fixture-app',GRAPH_TENANT_ID:'tenant-fixture',
       GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret, GRAPH_SENDER_UPN:'sender@example.invalid'} : {}),
+    ...(teamsProviderFixture==='manual-action' ? {WORKOS_FIXTURE_MANUAL_TEAMS:'true'} : {}),
     ...(worklogProvider === undefined ? {} : {WORKLOG_IMPORT_PROVIDER: worklogProvider}),
   }});
   child.stdout.resume();

@@ -414,32 +414,50 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.legalEntityId});
    await page.goto(fixtureServer.url+'/tests/fixtures/notification-diagnostics.html?teams');
    await page.getByRole('combobox').selectOption(f.ownerId);
-   const sendAction = async expected => {
+   const sendAction = async (expected, button='Create & Send Link') => {
      const [reply] = await Promise.all([
        page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/send')),
-       page.getByRole('button',{name:'Create & Send Link'}).click(),
+       page.getByRole('button',{name:button}).click(),
      ]);
      assert.equal(reply.status(),200);
      const receipt = await reply.json();
      assert.equal(receipt.delivery_status,expected);
      await page.getByText(expected === 'Failed' ? 'Teams delivery failed. Check the recipient link and delivery history.' : /Teams accepted the action link for /).waitFor();
-     const event = await pool.query("select status,response_payload from integration_event_logs where response_payload->>'notificationId'=$1",[receipt.notification_id]);
+     const event = await pool.query("select status,response_payload from integration_event_logs where response_payload->>'deliveryAttemptId'=$1",[receipt.delivery_attempt_id]);
      assert.equal(event.rows[0].status,expected === 'Failed' ? 'Failed' : 'Success');
      assert.equal(event.rows[0].response_payload.deliveryStatus,expected);
-     const audit = await pool.query("select new_value from audit_logs where action='Send Teams Action Notification' and new_value->>'notificationId'=$1",[receipt.notification_id]);
+     const audit = await pool.query("select new_value from audit_logs where action='Send Teams Action Notification' and new_value->>'deliveryAttemptId'=$1",[receipt.delivery_attempt_id]);
      assert.equal(audit.rows[0].new_value.deliveryStatus,expected);
+     return receipt;
    };
-   await sendAction('Failed');
+   const failed = await sendAction('Failed');
    await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values($1,'synthetic-action-target','Linked')",[f.ownerId]);
-   await sendAction('Delivered');
+   const retried = await sendAction('Delivered','Retry Teams delivery');
+   assert.equal(retried.notification_id,failed.notification_id);
+   assert.equal(retried.token,failed.token);
    await page.route('**/teams-action-tokens/*/send',async route=>{
      const original = await route.fetch();
      const legacy = await original.json();
      delete legacy.delivery_status;
      await route.fulfill({response:original,json:legacy});
    });
-   await page.getByRole('button',{name:'Create & Send Link'}).click();
+   const [legacySend] = await Promise.all([
+     page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/send')),
+     page.getByRole('button',{name:'Create & Send Link'}).click(),
+   ]);
+   const ambiguous = await legacySend.json();
    await page.getByText('Teams delivery is unconfirmed. Check delivery history.',{exact:true}).waitFor();
+   assert.equal(await page.getByRole('button',{name:'Create & Send Link'}).isDisabled(),true);
+   await page.unroute('**/teams-action-tokens/*/send');
+   const [recoveredSend] = await Promise.all([
+     page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/send')),
+     page.getByRole('button',{name:'Recover original send'}).click(),
+   ]);
+   const recovered = await recoveredSend.json();
+   assert.equal(recovered.token,ambiguous.token);
+   assert.equal(recovered.notification_id,ambiguous.notification_id);
+   assert.equal(recovered.delivery_attempt_id,ambiguous.delivery_attempt_id);
+   assert.equal(recovered.delivery_status,'Delivered');
    await pool.query("delete from teams_user_links where employee_id=$1",[f.ownerId]);
   } finally {await browser?.close();await fixtureServer.close();}
   const checkAttempt = async expected => {

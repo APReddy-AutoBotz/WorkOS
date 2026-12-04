@@ -749,6 +749,8 @@ export const normalizeTeamsActionToken = (r: Record<string, unknown>): TeamsActi
   deliveryStatus: r.delivery_status === 'Delivered' || r.delivery_status === 'Failed' ||
     r.delivery_status === 'Simulated' || r.delivery_status === 'Unconfirmed'
     ? r.delivery_status : undefined,
+  deliveryAttemptId: typeof r.delivery_attempt_id === 'string' ? r.delivery_attempt_id : undefined,
+  deliveryRetryAt: typeof r.delivery_retry_at === 'string' ? r.delivery_retry_at : undefined,
   expiresAt: String(r.expires_at ?? r.expiresAt),
   usedAt: r.used_at ? String(r.used_at) : r.usedAt ? String(r.usedAt) : undefined,
   createdBy: r.created_by ? String(r.created_by) : r.createdBy ? String(r.createdBy) : undefined,
