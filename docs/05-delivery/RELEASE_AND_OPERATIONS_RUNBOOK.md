@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Legacy approval and allocation notices
+
+Apply migration 192 before enabling the updated producers. Historical inbox items retain their original delivery history. New approval requests, decisions and allocation changes commit an inbox receipt and the selected external channels in the source transaction. The notification worker uses the committed message and checks current source ownership, employee and account scope, preferences, releases and destination before dispatch.
+
+For a scoped notification, match its ID to `legacy_notification_channel_deliveries.notification_id` and its delivery ID to `legacy_notification_channel_attempts.delivery_id`. The attempt ID is the provider request correlation ID. An accepted send is terminal. Confirmed refusals retry after one minute with exponential backoff, up to eight attempts, honoring longer provider delays. A revoked preference, release, account or destination suppresses that delivery. Investigate an unconfirmed or expired attempt against the provider history using its attempt ID. Preserve the receipt and leave it out of automatic replay.
+
+For rollback, suspend affected source writes and stop the dispatch workers before switching application versions. Account for pending, sending and unconfirmed deliveries and retain migration 192 and both ledgers. Resume processing with a compatible worker. If the rollback build sends inline, disable the notifications module release for the affected organizations before resuming writes and keep optional delivery disabled until the compatible producer and worker are restored. Coordinate the wider notification-release impact with the deployment owner.
+
 ## Tracing a Teams mapping change
 
 Use the `teams-link-ref-` value to match a Teams mapping audit entry to its integration event in the selected legal entity. The audit entry shows the prior and resulting status. The three change indicators show whether the provider identifier, account address or tenant changed. Authorized operators can inspect current values in Teams Mapping.

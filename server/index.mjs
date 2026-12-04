@@ -35,6 +35,7 @@ import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegat
 import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
 import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
+import {recordLegacyNotification, renderNotificationText} from './modules/notifications/legacy-channel-delivery.mjs';
 import {startNotificationChannelWorkers} from './modules/notifications/protected-approval-channel-worker.mjs';
 import {startAssignmentEffectiveNoticeWorker} from './modules/notifications/assignment-effective-service.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
@@ -722,7 +723,7 @@ const upsertApprovalRecord = async (client, req, {
   ]);
   if(status==='Pending'&&entityType==='Timesheet'&&await startWorkApproval(client,req,entityId,workApprovalOptions))return result.rows[0];
   if (status === 'Pending' && !suppressNotification) {
-    await sendNotification(client, req, {
+    await recordLegacyNotification(client, req, {
       recipientEmployeeId: subjectEmployeeId,
       eventType: 'ApprovalRequested',
       title: `${entityType} approval requested`,
@@ -730,7 +731,7 @@ const upsertApprovalRecord = async (client, req, {
       entityType,
       entityId,
       severity: 'Info',
-    });
+    }, audit);
   }
   return result.rows[0];
 };
@@ -759,7 +760,7 @@ const decideApprovalRecord = async (client, req, { entityType, entityId, status,
   ]);
   const next = result.rows[0] || null;
   if (next && !suppressNotification) {
-    await sendNotification(client, req, {
+    await recordLegacyNotification(client, req, {
       recipientEmployeeId: next.subject_employee_id,
       eventType: 'ApprovalDecided',
       title: `${entityType} approval ${status.toLowerCase()}`,
@@ -767,7 +768,7 @@ const decideApprovalRecord = async (client, req, { entityType, entityId, status,
       entityType,
       entityId,
       severity: status === 'Rejected' ? 'Warning' : 'Info',
-    });
+    }, audit);
   }
   return next;
 };
@@ -797,7 +798,7 @@ const recordAllocationChangeApproval = async (client, req, { action, allocation,
       allocation,
     }),
   ]);
-  await sendNotification(client, req, {
+  await recordLegacyNotification(client, req, {
     recipientEmployeeId: allocation.employee_id,
     eventType: 'AllocationChangeApproved',
     title: `Allocation ${action.toLowerCase()} recorded`,
@@ -805,19 +806,11 @@ const recordAllocationChangeApproval = async (client, req, { action, allocation,
     entityType: 'AllocationChange',
     entityId,
     severity: 'Info',
-  });
+  }, audit);
   return result.rows[0];
 };
 
 const notificationProviders = createNotificationProviders();
-
-const renderNotificationText = (template, fallback, context) => {
-  const raw = template || fallback || '';
-  return raw.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_match, key) => {
-    const value = context[key];
-    return value === undefined || value === null ? '' : String(value);
-  });
-};
 
 const buildAppUrl = (path = '/') => {
   const base = process.env.APP_URL || 'http://localhost:3000';

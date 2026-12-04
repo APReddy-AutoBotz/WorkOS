@@ -1,4 +1,5 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
+import {legacyChannelLedger, legacyChannelAuthorizer} from './legacy-channel-delivery.mjs';
 import {protectedApprovalChannelAuthorizer} from './protected-approval-channel-authority.mjs';
 import {approvalCompletionChannelLedger, approvalStageChannelLedger, assignmentNoticeChannelLedger, commercialPromptChannelLedger, commercialRiskChannelLedger, invoiceActionChannelLedger, invoiceSuccessChannelLedger, protectedApprovalChannelLedger, restoreApprovalCompletionProjection, workPeriodChannelLedger} from './protected-approval-channel-queue.mjs';
 import {graphTransportFailureCode} from './notification-providers.mjs';
@@ -144,6 +145,10 @@ export function processProtectedApprovalChannels(pool, options, limit = 10) {
   return processChannels(pool, options, protectedApprovalChannelLedger, limit);
 }
 
+export function processLegacyNotificationChannels(pool, providers, limit = 10) {
+  return processChannels(pool, {providers, authorize:legacyChannelAuthorizer(providers)}, legacyChannelLedger, limit);
+}
+
 async function retryCompletionProjection(client) {
   const {rows:[failure]} = await client.query(`
     select f.id,f.organization_id,f.legal_entity_id,f.source_kind,f.operation_id
@@ -218,6 +223,7 @@ export function startNotificationChannelWorkers(pool, server, providers, approva
       [approvalStageChannelLedger, 'Approval-stage'], [commercialPromptChannelLedger, 'Commercial pre-submission'],
       [commercialRiskChannelLedger, 'Commercial risk'], [invoiceActionChannelLedger, 'Invoice remediation'],
       [approvalCompletionChannelLedger, 'Approval completion', completionOptions], [invoiceSuccessChannelLedger, 'Invoice completion'],
+      [legacyChannelLedger, 'Legacy approval and allocation', {providers, authorize:legacyChannelAuthorizer(providers)}],
       [informationalDigestLedger, 'Informational digest', digestOptions]),
   ];
   const stop = () => Promise.all(workers.map(stopWorker => stopWorker()));
