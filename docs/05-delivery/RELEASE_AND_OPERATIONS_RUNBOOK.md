@@ -1427,6 +1427,12 @@ Apply migration `184_wos06_service_decision_lifecycle_lock.sql` with the applica
 
 Review pending entries in the project cost workspace. Investigate an expense balance that needs reconciliation before relying on its amount. The preflight exposes categories without exact amounts or worker details. Its budget observations identify residuals for disposition. Apply migration `185_wos06_project_cost_lifecycle_lock.sql` with the application. Direct and older project cost writers under contention must retry the complete transaction. Application rollback retains migration 185, cost entries and decisions.
 
+### Invoice reservation and approval writes during closure
+
+Apply migration `186_wos06_invoice_review_lifecycle_lock.sql` with the application. Normal invoice draft reservation, cancellation, approval and charge-adjustment review commands acquire the legal entity's lifecycle lock before taking narrower batch or stage locks. Reservation and review child records use their retained parent to resolve the lock's legal entity. Corrections and reversals retain their existing independent authorization and transactional audit.
+
+A contending direct or older writer returns a retryable conflict. Reload the current receipt and retry the complete operation with its original request identity where the workflow supports replay. Application rollback retains migration 186, reservations and review history.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { loadMilestoneInvoiceItem, milestoneInvoiceAcquisitionAllowed } from './milestone-source.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { validInvoiceDraft, invoiceItemMatches } from '../../../shared/invoice-batch-draft.mjs';
@@ -84,6 +85,7 @@ export const createInvoiceDraftRouter = (o) => {
       }
       await c.query(write === true ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write === true) await lockCommercialLifecycle(c,r.organizationScope);
       const result = await fn(c, r);
       await c.query('commit');
       begun = false;

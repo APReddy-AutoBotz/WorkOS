@@ -114,5 +114,5 @@ export function registerLineReversalRequests(router, { handle, authorize, batch,
     await audit(c, r, { module: 'Invoice Corrections', action: partial ? 'Request Charge Adjustment' : 'Request Full Line Reversal', entityType: 'Invoice Line Reversal Request',
       entityId: request.id, reason: d.reason, newValue: { requestId: request.id, lineId: request.lineId, artifactId: artifact.id, confirmationId: artifact.confirmation, batchId: row.id, sha256: artifact.sha256, ...(partial ? {kind:d.kind,amount:d.amount,currency} : {}) }, details: 'Finance requested independent review of the exported charge.' });
     return { ...(await envelope(c, r)), request, replayed: false };
-  }));
+  }, {sourceLock:true}));
 }

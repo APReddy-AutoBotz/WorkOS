@@ -5,6 +5,8 @@ import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs'
 import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -875,7 +877,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           (select jsonb_agg(to_jsonb(o) order by o.line_id) from invoice_draft_occupancies o where o.batch_id=i.batch_id) as occupancy
           from invoice_batch_approval_instances i where i.id=$1`, [submitted.id]);
         const beforeUpgrade = (await retainedReview()).rows;
-        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('143_wos05_invoice_review_stage_deadlines'));
+        const through185=await withCommercialMigrationsThrough(185,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+        const remainingMigrations=expectedMigrationsFrom('186_wos06_invoice_review_lifecycle_lock');
+        assert.deepEqual(through185.applied,expectedMigrationsFrom('143_wos05_invoice_review_stage_deadlines').slice(0,-remainingMigrations.length));
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,remainingMigrations);
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
         await seedApprovalCompletionPolicy(pool,ids.manager.id);
         assert.deepEqual((await retainedReview()).rows, beforeUpgrade);
@@ -952,7 +957,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             },
           });
         const firstStageToken = await inspectCancellation(draft.batch.id);
-        assert.equal((await decision(ids.manager, 0)).status, 201);
+        let queuedDecision;
+        const preflight=await pool.connect();
+        try {
+          await preflight.query('begin isolation level repeatable read');
+          await lockCommercialLifecycle(preflight,f);
+          queuedDecision=decision(ids.manager,0);
+          await waitForAdvisoryWaiter(pool,preflight.processID);
+          // The queued API must not take its narrower batch row lock first.
+          await preflight.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id]);
+          await assert.rejects(pool.query('insert into invoice_batch_approval_transitions(instance_id) values($1)',[submitted.id]),{code:'40001'});
+          await assert.rejects(pool.query('insert into invoice_batch_approval_invalidations(instance_id) values($1)',[submitted.id]),{code:'40001'});
+          await assert.rejects(pool.query('delete from invoice_draft_occupancies where batch_id=$1',[draft.batch.id]),{code:'40001'});
+        } finally {
+          await preflight.query('rollback');
+          preflight.release();
+        }
+        assert.equal((await queuedDecision).status,201);
         assert.equal((await staleCancellation(firstStageToken)).status, 409);
         const lastStageToken = await inspectCancellation(draft.batch.id);
         assert.notEqual(lastStageToken, firstStageToken);
@@ -972,7 +993,38 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const reviewRefs = { instanceId: submitted.id, batchId: draft.batch.id };
         await assertCommercialReviewStates(pool, 'InvoiceBatchApproval', reviewRefs,
           [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved']], { legacyRequest: true });
-        const final = ok(await decision(ids.second, 1), 201);
+        const batchLock=await pool.connect();
+        const closure=await pool.connect();
+        let secondDecision,closureEvidence;
+        try {
+          await batchLock.query('begin');
+          await batchLock.query('select id from invoice_draft_batches where id=$1 for update',[draft.batch.id]);
+          secondDecision=decision(ids.second,1);
+          const deadline=Date.now()+5000;
+          let writer;
+          while (!writer && Date.now()<deadline) {
+            const {rows:[row]}=await pool.query(`select pid from pg_stat_activity
+              where $1::int=any(pg_blocking_pids(pid)) and query like '%for update of b%'`,[batchLock.processID]);
+            writer=row?.pid;
+            if (!writer) await delay(25);
+          }
+          assert.ok(writer,'The API decision must wait for the held batch row');
+          closureEvidence=(async()=>{
+            await closure.query('begin');
+            await lockCommercialLifecycle(closure,f);
+            return (await closure.query('select invoice_batch_governed_state($1) state',[draft.batch.id])).rows[0].state;
+          })();
+          await waitForAdvisoryWaiter(pool,writer,closure.processID);
+        } finally {
+          await batchLock.query('rollback');
+          batchLock.release();
+          try {await closureEvidence;} finally {
+            await closure.query('rollback');
+            closure.release();
+          }
+        }
+        const final = ok(await secondDecision, 201);
+        assert.equal(await closureEvidence,'Approved');
         assert.equal(final.approval.state.status, 'Approved');
         await assertCommercialReviewStates(pool, 'InvoiceBatchApproval', reviewRefs,
           [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved'], [ids.second, 'Approved', 'Approved']],
