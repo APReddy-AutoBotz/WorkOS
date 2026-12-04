@@ -37,7 +37,7 @@ const ok = (r, status = 200) => {
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
 await withCommercialDatabase(async ({pool})=>{
   await withCommercialMigrationsThrough(182,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['183_wos06_invoice_settlement_lifecycle_lock']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('183_wos06_invoice_settlement_lifecycle_lock'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
 });
 
