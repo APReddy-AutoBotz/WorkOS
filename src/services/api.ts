@@ -1429,6 +1429,8 @@ const retainedChannelPath = (event?: RetainedChannelEvent) => {
   return `/api/notifications/${path}/${encodeURIComponent(event)}`;
 };
 
+export type NotificationTestOutcome = Pick<NotificationDeliveryAttempt, 'channel' | 'provider' | 'status'>;
+
 export const notificationService = {
   getProtectedApprovalChannels: (event?: RetainedChannelEvent) =>
     api.get<ProtectedApprovalChannelSettings>(retainedChannelPath(event)),
@@ -1518,15 +1520,15 @@ export const notificationService = {
     }
     return DataStorage.get<NotificationDeliveryAttempt[]>(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, []);
   },
-  sendTestDelivery: async (employeeId: string, channels: Array<'InApp' | 'Email' | 'Teams'>): Promise<void> => {
+  sendTestDelivery: async (employeeId: string, channels: Array<'InApp' | 'Email' | 'Teams'>): Promise<NotificationTestOutcome[]> => {
     if (await checkBackend()) {
-      await api.post('/api/notifications/test-delivery', {
+      const receipt = await api.post<{deliveryResults?: NotificationTestOutcome[]}>('/api/notifications/test-delivery', {
         employee_id: employeeId,
         channels,
         title: `${productConfig.productName} notification test`,
         body: `This validates configured notification delivery from ${productConfig.productName}.`,
       });
-      return;
+      return receipt.deliveryResults ?? [];
     }
     const now = new Date().toISOString();
     const event: NotificationEvent = {
@@ -1551,6 +1553,7 @@ export const notificationService = {
     }));
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_EVENTS, [event, ...DataStorage.get<NotificationEvent[]>(STORAGE_KEYS.NOTIFICATION_EVENTS, [])]);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [...attempts, ...DataStorage.get<NotificationDeliveryAttempt[]>(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [])]);
+    return attempts.map(({channel, provider, status}) => ({channel, provider, status}));
   },
 };
 

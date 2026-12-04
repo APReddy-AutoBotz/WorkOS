@@ -6,7 +6,7 @@ import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { allocationService, employeeService, notificationService, projectService,
   type ProtectedApprovalChannelAttempt, type ProtectedApprovalChannelPolicy, type ProtectedApprovalChannelSettings,
-  type RetainedChannelEvent } from '../services/api';
+  type NotificationTestOutcome, type RetainedChannelEvent } from '../services/api';
 import { authService } from '../services/authService';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import { canManageNotifications } from '../services/accessControl';
@@ -238,6 +238,15 @@ const ReadFailure = ({message, retry}: {message: string; retry: () => void}) => 
   </div>
 );
 
+function describeTestOutcome({channel, provider, status}: NotificationTestOutcome) {
+  const label = channel === 'InApp' ? 'In-app' : channel;
+  if (status === 'Failed') return `${label} attempt failed.`;
+  if (status === 'Pending') return `${label} pending.`;
+  if (status !== 'Delivered') return `${label} outcome unconfirmed.`;
+  if (provider === 'mock') return `${label} delivery simulated.`;
+  return channel === 'InApp' ? 'In-app notice delivered.' : `${label} accepted by provider.`;
+}
+
 export const NotificationCenter = () => {
   const [scopeVersion, setScopeVersion] = useState(0);
   useEffect(() => {
@@ -265,6 +274,7 @@ const ScopedNotificationCenter = () => {
   const mounted = useRef(false);
   const [notice, setNotice] = useState('');
   const [testEmployeeId, setTestEmployeeId] = useState('');
+  const [sendingTest, setSendingTest] = useState(false);
   const [preferenceEmployeeId, setPreferenceEmployeeId] = useState('');
   const [savingPreference, setSavingPreference] = useState(false);
   const [testChannels, setTestChannels] = useState<Array<'InApp' | 'Email' | 'Teams'>>(['InApp']);
@@ -404,10 +414,20 @@ const ScopedNotificationCenter = () => {
   };
 
   const sendTestDelivery = async () => {
-    if (!testEmployeeId || testChannels.length === 0) return;
-    await notificationService.sendTestDelivery(testEmployeeId, testChannels);
-    setNotice(`Sent test delivery through ${testChannels.join(', ')}.`);
-    await refresh();
+    if (sendingTest || !testEmployeeId || testChannels.length === 0) return;
+    setSendingTest(true);
+    setNotice('');
+    try {
+      const outcomes = await notificationService.sendTestDelivery(testEmployeeId, testChannels);
+      setNotice(outcomes.length ? outcomes.map(describeTestOutcome).join(' ') : 'Test recorded. Check delivery history for channel outcomes.');
+    } catch (error) {
+      setNotice(error instanceof ApiClientError && [401, 403].includes(error.status)
+        ? 'Test request refused. Check access to the recipient and selected channels.'
+        : 'Test outcome unconfirmed. Check delivery history before sending again.');
+    } finally {
+      await refresh();
+      setSendingTest(false);
+    }
   };
 
   return (
@@ -418,7 +438,7 @@ const ScopedNotificationCenter = () => {
         subtitle="In-app notification inbox, preferences, templates, and delivery monitoring."
         breadcrumb={['Workforce OS', 'Notifications']}
       />
-      {notice && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
+      {notice && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
       {loading ? <Card><p role="status">Loading notification center...</p></Card>
         : readError ? <Card><ReadFailure message={readError} retry={retryReads}/></Card> : (
         <>
@@ -536,7 +556,7 @@ const ScopedNotificationCenter = () => {
             <Card title="Delivery Monitoring">
               <div className="mb-5 rounded-xl border border-slate-100 bg-slate-50 p-4">
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_auto_auto] lg:items-center">
-                  <select className="input-field" value={testEmployeeId} onChange={event => setTestEmployeeId(event.target.value)}>
+                  <select aria-label="Test notification recipient" className="input-field" value={testEmployeeId} onChange={event => setTestEmployeeId(event.target.value)}>
                     {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
                   </select>
                   <div className="flex flex-wrap gap-2">
@@ -545,14 +565,15 @@ const ScopedNotificationCenter = () => {
                         key={channel}
                         type="button"
                         onClick={() => toggleTestChannel(channel)}
+                        aria-pressed={testChannels.includes(channel)}
                         className={`rounded-lg border px-3 py-2 text-xs font-black uppercase tracking-widest ${testChannels.includes(channel) ? 'border-orange-300 bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500'}`}
                       >
                         {channel}
                       </button>
                     ))}
                   </div>
-                  <button type="button" onClick={sendTestDelivery} disabled={testChannels.length === 0} className="btn-primary flex items-center justify-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
-                    <Send size={16} /> Test Send
+                  <button type="button" onClick={sendTestDelivery} disabled={sendingTest || !testEmployeeId || testChannels.length === 0} className="btn-primary flex items-center justify-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
+                    <Send size={16} /> {sendingTest ? 'Sending…' : 'Test Send'}
                   </button>
                 </div>
               </div>

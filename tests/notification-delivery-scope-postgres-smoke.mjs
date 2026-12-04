@@ -113,6 +113,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await withCommercialApi({databaseUrl,identities,emailProvider:'synthetic-unsupported-provider'},async({request})=>{
   const result=await request('/api/notifications/test-delivery',{method:'POST',body:{employee_id:f.ownerId,channels:['InApp','Email'],title:'Synthetic provider outcome',body:'Synthetic body'}});
   assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.deepEqual(result.body.deliveryResults,[
+    {channel:'InApp',provider:'internal',status:'Delivered'},
+    {channel:'Email',provider:'unknown',status:'Failed',errorCode:'NOTIFICATION_DELIVERY_FAILED'},
+  ],'the receipt must distinguish the retained inbox notice from the failed external attempt');
   const attempts=(await pool.query('select channel,provider,status,response_metadata from notification_delivery_attempts where notification_id=$1 order by channel',[result.body.id])).rows;
   assert.deepEqual(attempts.map(r=>[r.channel,r.status]),[['Email','Failed'],['InApp','Delivered']]);
   assert.equal(attempts[0].provider,'unknown');
