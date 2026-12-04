@@ -995,6 +995,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             assert.equal(evidence.ordersWithCommittedBalance,0);
             const preflight=ok(await request(`/lifecycle/${type}/${id}/preflight`));
             assert.deepEqual(preflight.purchaseOrderDependencies,{blockers:[],hasUnusedAuthority:true});
+            assert.ok(preflight.terminalBlockers.includes('unusedPurchaseOrderAuthority'));
+            assert.equal(preflight.available,false);
             assert.deepEqual(preflight.ownershipBlockers,[]);
           }
           const orderEvidence=await pool.connect();
@@ -1384,7 +1386,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(confirmedPreflight.billingRegisterBlockers,[],'each positive and signed register item requires its own exact confirmation');
         assert.deepEqual(confirmedPreflight.milestoneBlockers,[]);
         assert.deepEqual(confirmedPreflight.approvedCreditBlockers,[]);
-        assert.ok(confirmedPreflight.terminalBlockers.includes('unusedPurchaseOrderAuthority'));
+        if (!verifyPurchaseOrder) assert.ok(confirmedPreflight.unresolvedChecks.includes('purchaseOrders'));
         assert.equal(confirmedPreflight.available,false);
         const mismatched=await pool.connect();
         try {
