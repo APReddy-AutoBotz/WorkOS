@@ -1395,6 +1395,12 @@ Apply migration `183_wos06_invoice_settlement_lifecycle_lock.sql` with the appli
 
 For application rollback, retain migration 183 and settlement history. Under contention an older writer can return a retryable conflict and roll back. Migration replay preserves existing confirmations and order commitments. Terminal closure and the remaining writer protections require additional checks.
 
+### Pending finance approvals in closure preflight
+
+`financeApprovalBlockers` reports invoice batches under review and unresolved correction requests. It checks complete invoice source coverage. `billingEligibilityApprovalBlockers` reports outstanding milestone and T&M decisions or reviews requiring revalidation. They use the latest retained review, policy and source. Ambiguous T&M attribution stays visible as a source problem for project closure. Use the relevant invoice or billing approval workflow to review the details.
+
+The API returns categories without counts, worker records or amounts. Missing invoice or source permissions return `null` for the affected check and add its key to `unresolvedChecks`. Application rollback removes these fields without a migration.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

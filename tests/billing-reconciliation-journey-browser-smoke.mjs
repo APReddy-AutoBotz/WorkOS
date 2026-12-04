@@ -1,7 +1,7 @@
 import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
 import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDependencies} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
-import {readPendingFinanceReviews} from '../server/modules/commercial-drafting/closure-finance-reviews.mjs';
+import {readPendingFinanceReviews,readClosureFinanceApprovalDependencies} from '../server/modules/commercial-drafting/closure-finance-reviews.mjs';
 import { canonicalHours } from '../shared/work-hours.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
@@ -1044,6 +1044,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const financeScope={organizationId:f.organizationId,legalEntityId:f.legalEntityId};
           const financeActor={sub:ids.requester.id,activeRole:ids.requester.role};
           let lifecycleSchemaCurrent=!historicalOrder;
+          const financePreflight=(projectId=roots.project.id)=>readClosureFinanceApprovalDependencies(pool,
+            {organizationScope:financeScope,user:financeActor},[roots.engagement.id],projectId);
           const financeReviews=async(type='Project')=>{
             const key=roots[type.toLowerCase()].id;
             const evidence=lifecycleSchemaCurrent
@@ -1053,6 +1055,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             return [evidence.pendingInvoiceBatchApprovals,evidence.pendingInvoiceCreditReviews];
           };
           for(const type of ['Contract','Engagement','Project']) assert.deepEqual(await financeReviews(type),[1,0]);
+          if (lifecycleSchemaCurrent) {
+            assert.deepEqual(await financePreflight(),['invoiceApprovalsAwaitingDecision']);
+            assert.deepEqual(await financePreflight('synthetic-unrelated-project'),[]);
+            const ambiguous=await pool.connect();
+            try {
+              await ambiguous.query('begin');
+              await ambiguous.query(`create temporary table commercial_tm_valuations on commit drop as
+                select * from public.commercial_tm_valuations where engagement_id=$1`,[roots.engagement.id]);
+              await ambiguous.query("update commercial_tm_valuations set source_evidence=source_evidence-'bindingId'");
+              assert.deepEqual(await readClosureFinanceApprovalDependencies(ambiguous,
+                {organizationScope:financeScope,user:financeActor},[roots.engagement.id],'synthetic-unrelated-project'),
+              ['unverifiedFinanceApprovalSource']);
+            } finally {await ambiguous.query('rollback');ambiguous.release();}
+          }
           assert.deepEqual(await readPendingFinanceReviews(pool,{organizationScope:financeScope,user:financeActor},
             [roots.engagement.id],'synthetic-unrelated-project'),{pendingInvoiceBatchApprovals:0,pendingInvoiceCreditReviews:0});
           assert.deepEqual(await readPendingFinanceReviews(pool,{
@@ -1111,6 +1127,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const decided = await body(w, 201);
             assert.equal(decided.approval.state.sequence, sequence + 1);
             assert.deepEqual(await financeReviews(),[sequence===0?1:0,0]);
+            if(lifecycleSchemaCurrent) assert.deepEqual(await financePreflight(),sequence===0?['invoiceApprovalsAwaitingDecision']:[]);
             assert.equal(
               (
                 await pool.query('select count(*)::int n from invoice_draft_occupancies where batch_id=$1', [
@@ -1350,6 +1367,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByLabel('Full reversal reason').fill('Synthetic exported line needs full reversal');
           await exportUi.getByRole('button', { name: 'Request full line reversal' }).click();
           await exportUi.getByText(/Reversal requested.*Synthetic exported line needs full reversal/).waitFor();
+          assert.deepEqual(await financePreflight(),['creditReviewsAwaitingDecision']);
           await exportUi.getByRole('button', { name: 'Check reversal request' }).click();
           await exportUi.getByText(/Reversal requested.*Synthetic exported line needs full reversal/).waitFor();
           const checkRoute = exportUi.getByRole('button', { name: 'Check reversal reviewers' });
@@ -1381,12 +1399,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const submittedReview = (await body(sentReview, 201)).review;
           assert.equal(submittedReview.reviewerId, ids.manager.id);
           assert.deepEqual(await financeReviews(),[0,1]);
+          assert.deepEqual(await financePreflight(),['creditReviewsAwaitingDecision']);
           await inspectFinanceClosure();
           await financeReviewCount('Visible invoice batches under review',0).waitFor();
           await financeReviewCount('Visible credit requests under review',1).waitFor();
           await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
           try {
             assert.deepEqual(await financeReviews(),[0,null]);
+            assert.equal(await financePreflight(),null);
           } finally {
             await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
           }
@@ -1659,6 +1679,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(ok(await decideReversal(ids.second,lastCommand)).replayed,true);
           assert.equal(ok(await request(submittedPath, {identity:ids.requester})).review.state,lastDecision);
           assert.deepEqual(await financeReviews(),[0,0]);
+          assert.deepEqual(await financePreflight(),[]);
           await inspectFinanceClosure();
           await financeReviewCount('Visible credit requests under review',0).waitFor();
           await tmBalanceRow.getByRole('cell',{name:'No visible items awaiting confirmation',exact:true}).waitFor();
@@ -1786,6 +1807,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await ui.getByRole('button',{name:'Submit invoice Draft for review'}).click();
             const creditReview=(await body(reviewResponse,201)).approval;
             assert.deepEqual(await financeReviews(),[1,0],'a correction batch follows its retained T&M project');
+            assert.deepEqual(await financePreflight(),['invoiceApprovalsAwaitingDecision']);
             const correctionDecision=approvalRoute+'/instances/'+creditReview.id+'/decisions';
             const firstCredit={expectedOwnerKey:await readApprovalOwner(request,ids.manager),requestId:randomUUID(),
               expectedSequence:0,decision:'Approved',reason:'Synthetic first correction decision'};

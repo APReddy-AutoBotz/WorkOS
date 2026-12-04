@@ -26,7 +26,7 @@ import { readApprovedCreditsAwaitingRegistration, readClosureApprovedCreditDepen
 import { readMilestoneSettlement, readClosureMilestoneDependencies } from '../server/modules/commercial-drafting/closure-milestone-settlement.mjs';
 import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
 import { readClosureBillingRegisterDependencies } from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
-import { readBillingEligibilityReviews } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
+import { readBillingEligibilityReviews, readClosureBillingEligibilityDependencies } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
 import { readClosurePurchaseOrders, readClosurePurchaseOrderDependencies } from '../server/modules/commercial-drafting/closure-purchase-orders.mjs';
 import { chromium } from 'playwright';
 
@@ -257,6 +257,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       ).approval;
       assert.equal(created.state.status, 'Pending');
       assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      assert.deepEqual(await readClosureBillingEligibilityDependencies(pool,settlementActor,[roots.engagement.id],roots.project.id),
+        {milestone:['awaitingDecision'],tm:[]});
       assert.equal(await milestoneReviews({...settlementActor,organizationScope:{
         ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
       }}),null);
