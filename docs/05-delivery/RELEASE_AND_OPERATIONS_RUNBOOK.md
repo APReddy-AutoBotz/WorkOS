@@ -1377,6 +1377,12 @@ The endpoint reports categories without exposing hours, amounts or worker detail
 
 Use the billing workflow to inspect an outstanding category. A period with overlapping evidence or an unavailable responsible billing source needs reconciliation before it can be registered. The register and confirmation checks apply after issuance. Application rollback removes this preflight field and requires no schema change.
 
+### Milestone settlement and approved credits in closure preflight
+
+`milestoneBlockers` reports milestones awaiting acceptance, settlement or a correction decision or registration. Accepted milestones require the retained final approval and exact billing confirmation. The preflight covers every milestone in the selected scope. Use the milestone and invoice workflows to inspect the individual evidence.
+
+`approvedCreditBlockers` checks final approved credits independently of the current invoice balance. An issued credit clears this check when it has the exact retained register item. A missing original line, approval source or reliable T&M project attribution requires reconciliation. Project T&M credits use the original valuation's project, while milestone and other credits use the parent engagement. Missing permissions return `null` and add the corresponding unresolved check. Application rollback removes these preflight fields with zero migrations.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

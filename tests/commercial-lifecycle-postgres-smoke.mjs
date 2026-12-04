@@ -614,8 +614,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(preflight.response.headers.get('cache-control'),'no-store');
       assert.deepEqual(preflight.body,{entityType:type,entityId:id,checkedOn:today,available:false,
         workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
-        billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],
-        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','approvedUnbilledWork','milestoneSettlement','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
+        billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],milestoneBlockers:null,approvedCreditBlockers:null,
+        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
     const managedModel=models.find(({model})=>model==='managed_service');
