@@ -10,6 +10,7 @@ import {createContract,createEngagement} from '../server/modules/commercial-draf
 import {COMMERCIAL_MODELS,ENGAGEMENT_MODELS} from '../server/modules/commercial-drafting/contracts.mjs';
 import {readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
 import {readClosureOwnershipDependencies} from '../server/modules/commercial-drafting/closure-ownership.mjs';
+import {readClosureDescendantLifecycle} from '../server/modules/commercial-drafting/closure-hierarchy.mjs';
 import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {localDatabaseUrl} from './support/import-audit-journey.mjs';
 import {
@@ -614,6 +615,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(preflight.status,200,JSON.stringify(preflight.body));
       assert.equal(preflight.response.headers.get('cache-control'),'no-store');
       assert.deepEqual(preflight.body,{entityType:type,entityId:id,checkedOn:today,available:false,
+        descendantLifecycleBlockers:type==='Contract'?['engagementsAwaitingClosure','projectsAwaitingClosure']:
+          type==='Engagement'?['projectsAwaitingClosure']:[],
         workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
         billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],milestoneBlockers:null,approvedCreditBlockers:null,
         purchaseOrderDependencies:null,ownershipBlockers:[],
@@ -627,6 +630,38 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','rateApprovals','commercialBalances','otherPendingApprovals']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
+    const tree=await created(request,'/contracts',contractInput(dates,'SYN-CLOSURE-TREE'));
+    const treePath=preflightPath('Contract',tree.id);
+    const descendantBlockers=async path=>{
+      const response=await request(path);
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      return response.body.descendantLifecycleBlockers;
+    };
+    assert.deepEqual(await descendantBlockers(treePath),[],'other contract children are not included');
+    const child=await created(request,'/engagements',engagementInput(dates,'SYN-CLOSURE-TREE-CHILD',tree));
+    assert.deepEqual(await descendantBlockers(treePath),['engagementDraftsAwaitingDisposition']);
+    const treePin=tree.versions[0].id;
+    await changed(request,'Contract',tree.id,0,treePin);
+    await changed(request,'Engagement',child.id,0,treePin);
+    assert.deepEqual(await descendantBlockers(treePath),['engagementsAwaitingClosure']);
+    const leaf=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-CLOSURE-TREE-LEAF',child));
+    assert.deepEqual(await descendantBlockers(preflightPath('Project',leaf.id)),[]);
+    assert.deepEqual(await descendantBlockers(preflightPath('Engagement',child.id)),['projectsAwaitingClosure']);
+    const incomplete=await pool.connect();
+    try {
+      await incomplete.query('begin');
+      await incomplete.query(`create temporary table commercial_lifecycle_events on commit drop as
+        select * from public.commercial_lifecycle_events where (entity_type,entity_id)<>('Project',$1)`,[leaf.id]);
+      assert.deepEqual(await readClosureDescendantLifecycle(incomplete,fixtureScope,{
+        type:'Contract',engagementIds:[child.id],projectIds:[leaf.id],
+      }),['engagementsAwaitingClosure','descendantLifecycleNeedsReconciliation']);
+    } finally {
+      await incomplete.query('rollback');
+      incomplete.release();
+    }
+    await changed(request,'Project',leaf.id,1,treePin,'On Hold');
+    await changed(request,'Engagement',child.id,1,treePin,'On Hold');
+    assert.deepEqual(await descendantBlockers(treePath),['engagementsAwaitingClosure','projectsAwaitingClosure']);
     await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'commercial.purchase_orders.release']);
     try {
       const result=await request(projectPreflight);

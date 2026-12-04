@@ -1355,6 +1355,8 @@ The API takes the legal entity's lifecycle lock before opening its read snapshot
 
 Check both the retained staged review and the timesheet approval list when a project reports pending timesheet approvals. Preflight uses the retained work and named-stage decisions even when the compatibility list entry is unavailable. Ordinary allocation, work submission, imports and decisions are checked on committed evidence. Preserve the retained work and decision history during recovery.
 
+`descendantLifecycleBlockers` shows draft engagements awaiting disposition and active or held governed children awaiting closure. Inspect the child history or reconcile missing project evidence from the scope reported by the preflight. Holding a child pauses that lifecycle and leaves it open for closure purposes.
+
 ### Billing register writes and the lifecycle lock
 
 Apply migration `182_wos06_billing_register_lifecycle_lock.sql` with the application revision. The T&M decision and invoice correction issuance paths take the existing organization and legal-entity lifecycle lock before narrower billing review and batch locks. The register trigger covers all billing sources. A caller that reaches the trigger while a lifecycle check owns the lock receives a retryable conflict. Reinspect current evidence and use the original request details for a retry. The guard leaves invoice ownership, amount, reporting-period and approval rules in force.
