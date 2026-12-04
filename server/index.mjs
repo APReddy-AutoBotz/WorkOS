@@ -65,9 +65,8 @@ import {authorizeDirectReportReview} from './modules/work-capture/timesheet-read
 import {createTimesheetApprovalDeskHandler,createTimesheetListHandler} from './modules/work-capture/timesheet-approval-desk.mjs';
 import {createTimesheetOverviewHandler} from './modules/work-capture/timesheet-overview.mjs';
 import {createWorkHistoryRouter} from './modules/work-capture/work-history-router.mjs';
-import {checkDuplicateEntries,readDuplicateEntryCheck} from './modules/work-capture/duplicate-entry-check.mjs';
 import {workReferenceInput} from './modules/work-capture/work-reference.mjs';
-import {evidenceUrlInput,resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from './modules/work-capture/work-evidence.mjs';
+import {evidenceUrlInput, resolveWorkEntryMetadataReplacement, readWorkEntryAudit, workEntryAudit} from './modules/work-capture/work-evidence.mjs';
 import {createCaptureModesRouter} from './modules/work-capture/capture-modes-router.mjs';
 import {captureModeWriteFields,refineCaptureModeWrite,assertCaptureModeWrite,assertReviewedWorkVersion} from './modules/work-capture/capture-modes.mjs';
 import {createCapturePolicyRouter} from './modules/work-capture/capture-policy-router.mjs';
@@ -2926,8 +2925,7 @@ app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('tim
     const previous = (await client.query('select * from timesheets where organization_id = $1 and legal_entity_id = $2 and employee_id = $3 and week_ending = $4 for update', [req.organizationScope.organizationId, req.organizationScope.legalEntityId, parsed.data.employee_id, parsed.data.week_ending])).rows[0];
     await assertCaptureModeWrite(client,req,parsed.data,previous);
     assertTimesheetEditable(previous);
-    const previousEvidence=await readWorkEvidenceAudit(client,previous?.id);
-    const previousDuplicateCheck=await readDuplicateEntryCheck(client,previous?.id);
+    const previousEntries = await readWorkEntryAudit(client, previous?.id);
     const evidenceEntries=await applyWorkCategories(client,req,employee.id,await resolveWorkEntryMetadataReplacement(client,previous?.id,policyEntries));
     await assertCaptureReplacementPeriods(client,req,previous?.id);
     parsed.data.entries=await validateCapturePolicy(client,req,employee.id,evidenceEntries,{replacementTimesheetId:previous?.id});
@@ -2976,7 +2974,7 @@ app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('tim
       ]);
       savedEntries.push({...inserted.rows[0],policy:entry.policy,capturePolicyReference:entry.capturePolicyReference});
     }
-    const duplicateEntryCheck=checkDuplicateEntries(savedEntries);
+    const savedEntryAudit = workEntryAudit(savedEntries);
     let workAssurance=null;
     if(parsed.data.status==='Submitted'){
       timesheet=(await client.query("update timesheets set status='Submitted',submitted_at=now(),updated_at=now() where id=$1 returning *,week_ending::text",[timesheet.id])).rows[0];
@@ -2999,15 +2997,15 @@ app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('tim
       action: previous ? 'Update Timesheet' : 'Create Timesheet',
       entityType: 'Timesheet',
       entityId: String(timesheet.id),
-      oldValue: previous?{...previous,entryEvidence:previousEvidence,duplicateEntryCheck:previousDuplicateCheck}:null,
-      newValue: {...timesheet,entryEvidence:savedEntries.map(entry=>({id:entry.id,evidence_url:entry.evidence_url,work_reference:entry.work_reference,source_identity:entry.source_identity,...(entry.category_reference?{category_code:entry.category_code,category_reference:entry.category_reference}:{})})),duplicateEntryCheck},
+      oldValue: previous ? {...previous, ...previousEntries} : null,
+      newValue: {...timesheet, ...savedEntryAudit},
       details: `${previous ? 'Updated' : 'Created'} ${parsed.data.status} timesheet for ${employee.employee_id}, week ending ${parsed.data.week_ending}`,
       reason: parsed.data.rejection_reason || null,
     });
     const writeToken=(await client.query('select work_capture_write_token($1) token',[timesheet.id])).rows[0].token;
     const captureWarnings=(await client.query("select coalesce(work_capture_overtime_warnings(array[$1::uuid])->$1::text,'[]'::jsonb) warnings",[timesheet.id])).rows[0].warnings;
     await client.query('commit');
-    res.json({ ...timesheet, capture_warnings:captureWarnings, write_token:writeToken, work_assurance:workAssurance, duplicate_entry_check:duplicateEntryCheck, entries:parsed.data.entries.map(({policy,capturePolicyReference,...entry})=>categoryEntryProjection(entry)) });
+    res.json({ ...timesheet, capture_warnings:captureWarnings, write_token:writeToken, work_assurance:workAssurance, duplicate_entry_check:savedEntryAudit.duplicateEntryCheck, entries:parsed.data.entries.map(({policy,capturePolicyReference,...entry})=>categoryEntryProjection(entry)) });
   } catch (error) {
     await client.query('rollback');
     if (sendReportingPeriodError(res, error)) return;

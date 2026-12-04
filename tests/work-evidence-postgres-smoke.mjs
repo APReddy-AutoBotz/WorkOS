@@ -9,6 +9,7 @@ import {commercialFixture as f,commercialServerDir,withCommercialDatabase,withPr
  seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday} from './support/commercial-amendments-test.mjs';
 import {grantWorkPermissions,workSnapshot,seedWorkPeriods} from './support/work-assignment-test.mjs';
+import {verifyTimesheetEntryAudit} from './support/timesheet-entry-audit.mjs';
 const migration='047_wos04_work_entry_evidence',link='https://example.test/work/42?revision=1#note',nextLink='https://example.test/work/43';
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await withPreCommercialMigrations(async rootDir=>{
@@ -53,6 +54,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  const entry={work_type:'Client Misc Task',client_name:'Synthetic evidence context',category:'Synthetic evidence category',work_date:today,hours:'0.25',remark:'Synthetic evidence comment',billable:false,evidence_url:link};
  const input=(employeeId,entries=[entry])=>({employee_id:employeeId,week_ending:today,status:'Draft',entries});
  await withCommercialApi({databaseUrl,identities},async({request})=>{
+  await verifyTimesheetEntryAudit({pool,request,worker,today,identities,scope:f});
   const post=body=>request('/api/timesheets',{method:'POST',body});
   const id=await worker();let saved=await post(input(id));assert.equal(saved.status,200,JSON.stringify(saved.body));
   const read=async()=>(await request('/api/timesheets')).body.find(row=>row.id===saved.body.id);
