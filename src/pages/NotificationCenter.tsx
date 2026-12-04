@@ -604,6 +604,9 @@ const ScopedNotificationCenter = () => {
                           {attempt.reconciliationAttemptId && <p className="mt-1 text-xs">
                             Provider request ID <code>{attempt.reconciliationAttemptId}</code>
                           </p>}
+                          {attempt.nextAttemptAt && <p className="mt-1 text-xs">
+                            Automatic retry scheduled for <time dateTime={attempt.nextAttemptAt}>{new Date(attempt.nextAttemptAt).toLocaleString()}</time>
+                          </p>}
                         </td>
                         <td className="py-3 pr-4">{new Date(attempt.attemptedAt).toLocaleString()}</td>
                       </tr>

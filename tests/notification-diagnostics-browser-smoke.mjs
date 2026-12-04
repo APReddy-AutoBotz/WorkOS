@@ -22,6 +22,23 @@ async function retainHeldReceipt(pool) {
     [JSON.stringify({attemptId:attempt.id,outcome:'Unconfirmed',error:'synthetic-private-browser-diagnostic'})]);
   return attempt.id;
 }
+async function retainScheduledRetry(pool) {
+  const {rows:[delivery]} = await pool.query(`insert into legacy_notification_channel_deliveries
+    (notification_id,organization_id,legal_entity_id,employee_id,operation_id,channel,subject,body,next_attempt_at,attempt_count)
+    values('held-legacy-notice',$1,$2,$3,'synthetic-held-operation','Email','Synthetic decision','Synthetic message',
+      clock_timestamp()+interval '4 minutes',2) returning id,next_attempt_at`,[f.organizationId,f.legalEntityId,f.ownerId]);
+  for (const number of [1,2]) {
+    const {rows:[attempt]} = await pool.query(`insert into legacy_notification_channel_attempts(delivery_id,attempt,provider)
+      values($1,$2,'mock') returning id`,[delivery.id,number]);
+    await pool.query(`update legacy_notification_channel_attempts set outcome='NotDelivered',code='PROVIDER_REJECTED',
+      status_code=429,settled_at=clock_timestamp() where id=$1`,[attempt.id]);
+  }
+  const {rows:[latest]} = await pool.query(`select receipt.id from notification_delivery_attempts receipt
+    join legacy_notification_channel_attempts a on a.id::text=receipt.response_metadata->>'attemptId'
+    where a.delivery_id=$1 and a.attempt=2`,[delivery.id]);
+  return {receiptId:latest.id, scheduled:delivery.next_attempt_at.toISOString()};
+}
+
 async function checkTeamsRecipient(pool, employeeId) {
   const client = await pool.connect();
   const dispatches = [];
@@ -481,13 +498,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await saveDeliveryPreference(()=>teamsSchedule.selectOption('Daily'));
    await saveDeliveryPreference(()=>emailSchedule.selectOption('Immediate'));
    const heldAttemptId=await retainHeldReceipt(pool);
+   const retry = await retainScheduledRetry(pool);
    const heldDiagnostics=await request('/api/notification-delivery-attempts');
    assert.equal(heldDiagnostics.status,200);
    const heldRows=heldDiagnostics.body.filter(row=>row.reconciliationAttemptId);
    assert.deepEqual(heldRows.map(row=>[row.notification_id,row.reconciliationAttemptId]),[['held-legacy-notice',heldAttemptId]]);
+   assert.deepEqual(heldDiagnostics.body.filter(row=>row.nextAttemptAt).map(row=>[row.id,row.status,row.nextAttemptAt]),
+     [[retry.receiptId,'Failed',retry.scheduled]]);
    await page.reload({waitUntil:'domcontentloaded'});
    await table().getByText('Held for reconciliation',{exact:true}).waitFor();
    await table().getByText(heldAttemptId,{exact:true}).waitFor();
+   const retryRow = table().getByRole('row').filter({hasText:'Automatic retry scheduled'});
+   await retryRow.getByText('Failed',{exact:true}).waitFor();
+   assert.equal(await retryRow.locator('time').getAttribute('datetime'),retry.scheduled);
    assert.equal(await emailSchedule.inputValue(),'Immediate');
    assert.equal(await teamsSchedule.inputValue(),'Daily');
    assert.equal(await invoiceSuccessPreference.getByRole('button',{name:'In-app',exact:true}).getAttribute('aria-pressed'),'false');
@@ -560,6 +583,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(JSON.stringify(switchedRows).includes(heldAttemptId),false);
    await table().getByText('Pending',{exact:true}).waitFor();
    assert.equal(await table().getByText('Held for reconciliation',{exact:true}).count(),0);
+   assert.equal(switchedRows.some(row=>row.nextAttemptAt),false);
+   assert.equal(await table().getByText(/Automatic retry scheduled/).count(),0);
    assert.equal(JSON.stringify(switchedRows).includes('synthetic-private-browser-diagnostic'),false);
    await table().getByRole('cell',{name:'Teams',exact:true}).waitFor();assert.equal(await table().getByRole('cell',{name:'Email',exact:true}).count(),0);assert.equal(await table().locator('tbody tr').count(),1);
    assert.deepEqual(errors,[]);

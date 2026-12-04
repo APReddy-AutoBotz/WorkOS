@@ -424,6 +424,7 @@ export interface NotificationDeliveryAttempt {
   status: 'Pending' | 'Delivered' | 'Failed' | string;
   responseMetadata?: Record<string, unknown>;
   reconciliationAttemptId?: string;
+  nextAttemptAt?: string;
   attemptedAt: string;
 }
 

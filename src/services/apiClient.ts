@@ -684,6 +684,7 @@ export const normalizeNotificationDeliveryAttempt = (r: Record<string, unknown>)
   channel: String(r.channel ?? 'InApp') as NotificationDeliveryAttempt['channel'],
   provider: String(r.provider ?? 'mock'),
   reconciliationAttemptId: typeof r.reconciliationAttemptId === 'string' ? r.reconciliationAttemptId : undefined,
+  nextAttemptAt: typeof r.nextAttemptAt === 'string' ? r.nextAttemptAt : undefined,
   status: String(r.status ?? 'Delivered') as NotificationDeliveryAttempt['status'],
   responseMetadata: r.response_metadata && typeof r.response_metadata === 'object'
     ? r.response_metadata as Record<string, unknown>
