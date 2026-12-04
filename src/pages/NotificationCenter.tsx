@@ -512,7 +512,14 @@ export const NotificationCenter = () => {
                       <tr key={attempt.id} className="border-b border-slate-50">
                         <td className="py-3 pr-4 font-bold text-heading">{attempt.channel}</td>
                         <td className="py-3 pr-4">{attempt.provider}</td>
-                        <td className="py-3 pr-4"><Badge variant={attempt.status === 'Delivered' ? 'success' : attempt.status === 'Failed' ? 'danger' : 'warning'}>{attempt.status}</Badge></td>
+                        <td className="py-3 pr-4">
+                          <Badge variant={attempt.status === 'Delivered' ? 'success' : attempt.status === 'Failed' ? 'danger' : 'warning'}>
+                            {attempt.reconciliationAttemptId ? 'Held for reconciliation' : attempt.status}
+                          </Badge>
+                          {attempt.reconciliationAttemptId && <p className="mt-1 text-xs">
+                            Provider request ID <code>{attempt.reconciliationAttemptId}</code>
+                          </p>}
+                        </td>
                         <td className="py-3 pr-4">{new Date(attempt.attemptedAt).toLocaleString()}</td>
                       </tr>
                     ))}

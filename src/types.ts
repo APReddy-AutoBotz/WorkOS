@@ -423,6 +423,7 @@ export interface NotificationDeliveryAttempt {
   provider: string;
   status: 'Pending' | 'Delivered' | 'Failed' | string;
   responseMetadata?: Record<string, unknown>;
+  reconciliationAttemptId?: string;
   attemptedAt: string;
 }
 
