@@ -12,6 +12,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import pg from 'pg';
 import {createDisposablePool,closeDisposablePool} from './disposable-postgres.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
+import {readClosureCommercialApprovalDependencies} from '../../server/modules/commercial-drafting/closure-commercial-reviews.mjs';
 import {localDatabaseUrl, signJourneySession} from './import-audit-journey.mjs';
 
 export const commercialServerDir = fileURLToPath(new URL('../../server/', import.meta.url));
@@ -279,6 +280,12 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     }
     await test({baseUrl, request, tokenFor});
   } finally { await stopApi(child); }
+};
+
+export const closureReviewBlockers=(pool,kind,{contractId=null,engagementIds=[],projectIds=[]}={})=>async identity=>{
+  const {organizationId,legalEntityId}=commercialFixture;
+  const req={organizationScope:{organizationId,legalEntityId},user:{sub:identity.id,activeRole:identity.role}};
+  return (await readClosureCommercialApprovalDependencies(pool,req,{contractId,engagementIds,projectIds}))[kind];
 };
 
 export const closureReviewCounts=(request,type,id,kind)=>async identity=>{

@@ -14,7 +14,7 @@ import {readMilestoneSettlement,readClosureMilestoneDependencies} from './closur
 import {readBillingEligibilityReviews,readClosureBillingEligibilityDependencies} from './closure-eligibility-reviews.mjs';
 import {readClosurePurchaseOrders,readClosurePurchaseOrderDependencies} from './closure-purchase-orders.mjs';
 import {readClosureOwnershipDependencies} from './closure-ownership.mjs';
-import {readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
+import {readClosureCommercialApprovalDependencies,readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
@@ -242,8 +242,10 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const ownershipBlockers=await readClosureOwnershipDependencies(client,req,{contractId,engagementIds,projectIds,checkedOn});
   const financeApprovalBlockers=await readClosureFinanceApprovalDependencies(client,req,engagementIds,projectId);
   const billingEligibilityApprovalBlockers=await readClosureBillingEligibilityDependencies(client,req,engagementIds,projectId);
+  const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
   const unresolvedChecks=[...contractRegistration.unresolvedChecks,
     'commercialBalances','otherPendingApprovals'];
+  if (Object.values(commercialChangeApprovalBlockers).includes(null)) unresolvedChecks.unshift('commercialChangeApprovals');
   if (billingEligibilityApprovalBlockers.tm===null) unresolvedChecks.unshift('tmBillingApprovals');
   if (billingEligibilityApprovalBlockers.milestone===null) unresolvedChecks.unshift('milestoneBillingApprovals');
   if (financeApprovalBlockers===null) unresolvedChecks.unshift('invoiceAndCreditApprovals');
@@ -256,7 +258,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
     milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
-    billingEligibilityApprovalBlockers,unresolvedChecks};
+    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;

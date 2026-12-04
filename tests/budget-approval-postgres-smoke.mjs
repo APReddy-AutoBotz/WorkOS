@@ -8,7 +8,7 @@ import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {assertCommercialPromptCurrent,assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
-  seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewCounts} from './support/commercial-drafting-test.mjs';
+  seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewBlockers,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
@@ -173,10 +173,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     async function submitAndAdopt(path,proposal,stages,{grant=grantReceipt,timing=false,engagementTiming=false}={}) {
       const [, , type, id]=path.split('/');
       const closure=closureReviewCounts(request,type,id,type);
+      const blockers=closureReviewBlockers(pool,type,type==='Engagement'?{engagementIds:[id]}:{projectIds:[id]});
       const saved=expect(await post(`${path}/budget-drafts`,proposal),201);
       const base=`${path}/budget-drafts/${saved.id}`;
       const submittedReview=expect(await post(`${base}/submit`,{requestId:randomUUID()}),201);
       assert.ok((await closure(applicant)).pending>0);
+      assert.ok((await blockers(applicant)).includes('awaitingDecision'));
       if (stages[0]===delegate) {
         const visible=(await scoped(path,delegate)).drafts.find(row=>row.id===saved.id);
         assert.equal(visible.canDecide,true);
@@ -219,8 +221,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       expect(await post(path,proposal.amendment),409);
       assert.equal((await pool.query('select id from commercial_amendments where budget_approval_id=$1',[saved.id])).rowCount,0);
       assert.equal((await closure(applicant)).awaitingApplication,1);
+      assert.ok((await blockers(applicant)).includes('approvedAwaitingApplication'));
       const applied=expect(await post(`${base}/adopt`,{}),201);
       assert.equal((await closure(applicant)).awaitingApplication,0);
+      assert.ok(!(await blockers(applicant)).includes('approvedAwaitingApplication'));
       assert.deepEqual(expect(await post(`${base}/adopt`,{}),201),applied);
       const row=(await pool.query('select budget::text,approval_reference from commercial_amendments where id=$1',[applied.id])).rows[0];
       assert.equal(row.approval_reference,saved.id);
