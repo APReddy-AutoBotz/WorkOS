@@ -12,7 +12,8 @@ import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDepende
 import {readPendingFinanceReviews} from './closure-finance-reviews.mjs';
 import {readMilestoneSettlement,readClosureMilestoneDependencies} from './closure-milestone-settlement.mjs';
 import {readBillingEligibilityReviews} from './closure-eligibility-reviews.mjs';
-import {readClosurePurchaseOrders} from './closure-purchase-orders.mjs';
+import {readClosurePurchaseOrders,readClosurePurchaseOrderDependencies} from './closure-purchase-orders.mjs';
+import {readClosureOwnershipDependencies} from './closure-ownership.mjs';
 import {readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
@@ -229,15 +230,19 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
   const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
   const projectId=type==='Project'?id:null;
+  const contractId=type==='Contract'?id:root.contract_id;
   const billingRegisterBlockers=await readClosureBillingRegisterDependencies(client,req,engagementIds,projectId);
   const approvedTmWorkBlockers=await readApprovedTmWorkDependencies(client,req,engagementIds,projectId);
   const contractRegistration=await readClosureContractRegistrationDependencies(client,req,{
-    contractId:type==='Contract'?id:root.contract_id,model:type==='Contract'?null:root.model,engagementIds,checkedOn,
+    contractId,model:type==='Contract'?null:root.model,engagementIds,checkedOn,
   },visibility.buildEmployeeScopeWhere);
   const milestoneBlockers=await readClosureMilestoneDependencies(client,req,engagementIds);
   const approvedCreditBlockers=await readClosureApprovedCreditDependencies(client,req,engagementIds,projectId);
+  const purchaseOrderDependencies=await readClosurePurchaseOrderDependencies(client,req,contractId);
+  const ownershipBlockers=await readClosureOwnershipDependencies(client,req,{contractId,engagementIds,projectIds,checkedOn});
   const unresolvedChecks=[...contractRegistration.unresolvedChecks,
-    'purchaseOrders','commercialBalances','otherPendingApprovals','ownership'];
+    'commercialBalances','otherPendingApprovals'];
+  if (purchaseOrderDependencies===null) unresolvedChecks.unshift('purchaseOrders');
   if (approvedCreditBlockers===null) unresolvedChecks.unshift('approvedCreditRegistration');
   if (milestoneBlockers===null) unresolvedChecks.unshift('milestoneSettlement');
   if (approvedTmWorkBlockers===null) unresolvedChecks.unshift('approvedTmWorkBeforeRegistration');
@@ -245,7 +250,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   return {entityType:type,entityId:id,checkedOn,available:false,
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
-    milestoneBlockers,approvedCreditBlockers,unresolvedChecks};
+    milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;

@@ -27,7 +27,7 @@ import { readMilestoneSettlement, readClosureMilestoneDependencies } from '../se
 import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
 import { readClosureBillingRegisterDependencies } from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
 import { readBillingEligibilityReviews } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
-import { readClosurePurchaseOrders } from '../server/modules/commercial-drafting/closure-purchase-orders.mjs';
+import { readClosurePurchaseOrders, readClosurePurchaseOrderDependencies } from '../server/modules/commercial-drafting/closure-purchase-orders.mjs';
 import { chromium } from 'playwright';
 
 const ok = (r, status = 200) => {
@@ -823,6 +823,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const committedOrder=orderTotals('125.1500','0');
         const confirmedOrder=orderTotals('0','125.1500');
         const closureOrders=async()=>ok(await request(closurePath)).evidence;
+        const orderPreflight=(client=pool)=>readClosurePurchaseOrderDependencies(client,settlementActor,roots.contract.id);
         if (verifyPurchaseOrder) {
           await page.goto(origin+'/tests/fixtures/invoice-csv.html?'+query);
           const orderUi=page.getByRole('region',{name:'Invoice CSV export'});
@@ -838,6 +839,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           const evidence=await closureOrders();
           assert.deepEqual(evidence.purchaseOrderBalances,[committedOrder]);
           assert.equal(evidence.ordersWithCommittedBalance,1);
+          assert.deepEqual(await orderPreflight(),{blockers:['purchaseOrderCommitmentsAwaitingConfirmation'],hasUnusedAuthority:true});
         }
         const exportCommand = {
           expectedOwnerKey: inspection.ownerKey,
@@ -932,6 +934,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             const evidence=ok(await request(`/lifecycle/${type}/${id}/readiness`)).evidence;
             assert.deepEqual(evidence.purchaseOrderBalances,[confirmedOrder]);
             assert.equal(evidence.ordersWithCommittedBalance,0);
+            const preflight=ok(await request(`/lifecycle/${type}/${id}/preflight`));
+            assert.deepEqual(preflight.purchaseOrderDependencies,{blockers:[],hasUnusedAuthority:true});
+            assert.deepEqual(preflight.ownershipBlockers,[]);
           }
           const orderEvidence=await pool.connect();
           let mismatch;
@@ -943,17 +948,20 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             await orderEvidence.query(`update invoice_batch_confirmations set artifact_sha256=repeat('0',64)`);
             mismatch=await readOrder();
             assert.deepEqual(mismatch,{committedOrders:1,balances:[orderTotals('125.1500','0',1,'125.1500')]});
+            assert.deepEqual(await orderPreflight(orderEvidence),{blockers:['purchaseOrderConfirmationMismatch'],hasUnusedAuthority:true});
             await orderEvidence.query(`update invoice_batch_confirmations set artifact_sha256=$1`,[artifact.sha256]);
             assert.deepEqual(await readOrder(),{committedOrders:0,balances:[confirmedOrder]});
             await orderEvidence.query(`create temporary table invoice_draft_occupancies on commit drop as
               select * from public.invoice_draft_occupancies where line_id=$1`,[poLine.lineId]);
             await orderEvidence.query('update invoice_draft_occupancies set item_version=item_version+1');
             assert.deepEqual(await readOrder(),mismatch);
+            assert.deepEqual(await orderPreflight(orderEvidence),{blockers:['unverifiedPurchaseOrderCommitments'],hasUnusedAuthority:false});
             await orderEvidence.query('delete from invoice_batch_confirmations');
             await orderEvidence.query(`create temporary table invoice_draft_cancellations on commit drop as
               select batch_id,organization_id,legal_entity_id from public.invoice_draft_cancellations with no data`);
             await orderEvidence.query('insert into invoice_draft_cancellations values($1,$2,$3)',[draft.batch.id,f.organizationId,f.legalEntityId]);
             assert.deepEqual(await readOrder(),{committedOrders:0,balances:[orderTotals('0','0',0,'0','150.0000')]});
+            assert.deepEqual(await orderPreflight(orderEvidence),{blockers:[],hasUnusedAuthority:true});
           } finally {
             try {await orderEvidence.query('rollback');} finally {orderEvidence.release();}
           }

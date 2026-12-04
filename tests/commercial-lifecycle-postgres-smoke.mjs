@@ -9,6 +9,7 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createContract,createEngagement} from '../server/modules/commercial-drafting/service.mjs';
 import {COMMERCIAL_MODELS,ENGAGEMENT_MODELS} from '../server/modules/commercial-drafting/contracts.mjs';
 import {readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
+import {readClosureOwnershipDependencies} from '../server/modules/commercial-drafting/closure-ownership.mjs';
 import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {localDatabaseUrl} from './support/import-audit-journey.mjs';
 import {
@@ -615,9 +616,43 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.deepEqual(preflight.body,{entityType:type,entityId:id,checkedOn:today,available:false,
         workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
         billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],milestoneBlockers:null,approvedCreditBlockers:null,
-        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders','commercialBalances','otherPendingApprovals','ownership']});
+        purchaseOrderDependencies:null,ownershipBlockers:[],
+        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders','commercialBalances','otherPendingApprovals']});
     }
     assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'commercial.purchase_orders.release']);
+    try {
+      const result=await request(projectPreflight);
+      assert.equal(result.status,200,JSON.stringify(result.body));
+      assert.deepEqual(result.body.purchaseOrderDependencies,{blockers:['purchaseOrdersAwaitingRelease'],hasUnusedAuthority:false});
+      assert.ok(!result.body.unresolvedChecks.includes('purchaseOrders'));
+    } finally {
+      await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.manager.id,'commercial.purchase_orders.release']);
+    }
+    const ownership=await pool.connect();
+    try {
+      await ownership.query('begin');
+      const req={organizationScope:fixtureScope};
+      const commercialTarget={contractId:contract.id,engagementIds:[engagement.id],projectIds:[readinessProject.id],checkedOn:today};
+      const internal=models.find(({model})=>model==='internal');
+      const internalTarget={contractId:null,engagementIds:[internal.engagement.id],projectIds:[internal.project.id],checkedOn:today};
+      const check=target=>readClosureOwnershipDependencies(ownership,req,target);
+      assert.deepEqual(await check(internalTarget),[]);
+      await ownership.query(`create temporary table organization_catalog_items on commit drop as
+        select * from public.organization_catalog_items where id=$1`,[f.businessUnitId]);
+      await ownership.query('update organization_catalog_items set active=false');
+      assert.deepEqual(await check(internalTarget),['internalAttributionUnavailable']);
+      await ownership.query('create temporary table employees on commit drop as select * from public.employees');
+      await ownership.query('update employees set exit_date=$2 where id=$1',[f.ownerId,dates.expired]);
+      assert.deepEqual(await check(commercialTarget),['engagementOwnerUnavailable','projectManagerUnavailable']);
+      await ownership.query(`create temporary table projects on commit drop as
+        select * from public.projects where id=$1`,[readinessProject.id]);
+      await ownership.query('update projects set manager_id=$1',[f.otherOwnerId]);
+      await ownership.query('create temporary table clients on commit drop as select * from public.clients where id<>$1',[f.clientId]);
+      assert.deepEqual(await check(commercialTarget),[
+        'unverifiedContractCustomer','unverifiedCommercialHierarchy','engagementOwnerUnavailable','projectManagerUnavailable',
+      ]);
+    } finally {await ownership.query('rollback');ownership.release();}
     const managedModel=models.find(({model})=>model==='managed_service');
     const managedPreflight=preflightPath('Engagement',managedModel.engagement.id);
     const addFinanceGrants=async keys=>(await pool.query(`insert into user_permission_grants(user_id,permission_key)

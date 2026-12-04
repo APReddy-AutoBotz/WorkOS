@@ -1383,6 +1383,12 @@ Use the billing workflow to inspect an outstanding category. A period with overl
 
 `approvedCreditBlockers` checks final approved credits independently of the current invoice balance. An issued credit clears this check when it has the exact retained register item. A missing original line, approval source or reliable T&M project attribution requires reconciliation. Project T&M credits use the original valuation's project, while milestone and other credits use the parent engagement. Missing permissions return `null` and add the corresponding unresolved check. Application rollback removes these preflight fields with zero migrations.
 
+### Purchase orders and ownership in closure preflight
+
+`purchaseOrderDependencies` uses the parent contract for all three lifecycle levels. Contract management and purchase-order release access are required. The check identifies unreleased orders, commitments awaiting billing confirmation, mismatched confirmations and unverified commitment evidence. It excludes properly cancelled batches. The separate `hasUnusedAuthority` finding indicates a verified released order with remaining authority. Inspect the order and invoice workflows before making a disposition decision.
+
+`ownershipBlockers` verifies the contract customer and current scoped responsibility for the selected engagement and governed projects. The retained manager must match the project record. Effective amendments supply the applicable dates for an owner or manager, and internal and pre-sales ownership uses a scoped business unit or cost centre covering those dates. Correct a discrepancy in the source workspace. The API returns categories without names, owner IDs or order amounts. Application rollback removes these fields with zero migrations.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
