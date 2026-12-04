@@ -347,6 +347,9 @@ jobs:
       - name: Verify manual Teams action delivery intent and recovery
         run: node tests/manual-teams-action-send-postgres-smoke.mjs
 
+      - name: Verify transactional legacy approval and allocation notifications
+        run: node tests/legacy-notification-channel-postgres-smoke.mjs
+
       - name: Verify provider degradation alerts and operational delivery
         run: npm run test:integration-alert-journey
 

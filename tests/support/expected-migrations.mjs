@@ -218,6 +218,7 @@ const expected = [
   '189_wos04_terminal_lifecycle',
   '190_wos04_closed_commercial_source_admission',
   '191_wos07_manual_teams_action_delivery',
+  '192_wos07_legacy_notification_channel_delivery',
 ];
 
 export function expectedMigrationsFrom(first) {

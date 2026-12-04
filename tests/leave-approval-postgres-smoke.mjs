@@ -1,5 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
+import {createNotificationProviders} from '../server/modules/notifications/notification-providers.mjs';
+import {processLegacyNotificationChannels} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
 import {randomUUID} from 'node:crypto';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f,withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
@@ -28,7 +30,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.equal(preferences.status,201,JSON.stringify(preferences.body));
   await adoptActualInputs(request,today);const permissions=await table(pool,'role_permissions'),owner=await readApprovalOwner(request,ids.manager);
   const old=await createLeave(request,fx);assert.equal(old.instance,undefined);const p=await adoptLeavePolicy(request,fx);assert.deepEqual(await table(pool,'role_permissions'),permissions);
-  const editBody={leave_type_id:'leave-type-annual',start_date:today,end_date:today,expected_calendar_token:old.quote.sourceToken,reason:'Synthetic old unconfigured edit after adoption'};ok(await request('/api/leave/requests/'+old.leave.id,{method:'PATCH',identity:ids.reader,body:editBody}));assert.deepEqual(await leaveReviews(request,old.leave.id),[]);await pool.query("insert into notification_preferences(employee_id,event_type,in_app,email,teams)values($1,'ApprovalDecided',true,true,true)on conflict(employee_id,event_type)do update set in_app=true,email=true,teams=true",[f.ownerId]);ok(await request('/api/leave/requests/'+old.leave.id+'/cancel',{method:'PATCH',identity:ids.reader}));const compatibilityDelivery=(await pool.query("select a.channel,a.provider from notification_delivery_attempts a join notification_events e on e.id=a.notification_id where e.entity_type='LeaveRequest'and e.event_type='ApprovalDecided'and e.entity_id=$1 order by a.channel",[old.leave.id])).rows;assert.deepEqual(compatibilityDelivery.map(r=>r.channel),['Email','InApp','Teams']);assert(compatibilityDelivery.filter(r=>r.channel!=='InApp').every(r=>r.provider==='mock'),'Only synthetic mock adapters are allowed in this compatibility test');
+  await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values($1,'synthetic-legacy-leave-recipient','Linked') on conflict(employee_id) do nothing",[f.ownerId]);
+  const editBody={leave_type_id:'leave-type-annual',start_date:today,end_date:today,expected_calendar_token:old.quote.sourceToken,reason:'Synthetic old unconfigured edit after adoption'};ok(await request('/api/leave/requests/'+old.leave.id,{method:'PATCH',identity:ids.reader,body:editBody}));assert.deepEqual(await leaveReviews(request,old.leave.id),[]);await pool.query("insert into notification_preferences(employee_id,event_type,in_app,email,teams)values($1,'ApprovalDecided',true,true,true)on conflict(employee_id,event_type)do update set in_app=true,email=true,teams=true",[f.ownerId]);ok(await request('/api/leave/requests/'+old.leave.id+'/cancel',{method:'PATCH',identity:ids.reader}));
+  const {rows:beforeDispatch}=await pool.query("select a.channel from notification_delivery_attempts a join notification_events e on e.id=a.notification_id where e.entity_id=$1 and e.event_type='ApprovalDecided'",[old.leave.id]);
+  assert.deepEqual(beforeDispatch,[{channel:'InApp'}]);
+  // The API fixture publishes module releases in its isolated test environment.
+  const priorEnvironment=process.env.WORKOS_RELEASE_ENVIRONMENT;
+  try {
+    process.env.WORKOS_RELEASE_ENVIRONMENT='test';
+    await processLegacyNotificationChannels(pool,createNotificationProviders({env:{}}));
+  } finally {
+    if(priorEnvironment===undefined) delete process.env.WORKOS_RELEASE_ENVIRONMENT;
+    else process.env.WORKOS_RELEASE_ENVIRONMENT=priorEnvironment;
+  }
+  const compatibilityDelivery=(await pool.query("select a.channel,a.provider,a.status from notification_delivery_attempts a join notification_events e on e.id=a.notification_id where e.entity_type='LeaveRequest'and e.event_type='ApprovalDecided'and e.entity_id=$1 order by a.channel",[old.leave.id])).rows;assert.deepEqual(compatibilityDelivery.map(r=>r.channel),['Email','InApp','Teams']);assert(compatibilityDelivery.filter(r=>r.channel!=='InApp').every(r=>r.provider==='mock' && r.status==='Delivered'),'Only synthetic mock adapters are allowed in this compatibility test');
   const disable=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:false,expectedRevision:1,evidence:'Verify mandatory leave notices after notification center rollback'}});
   assert.equal(disable.status,201,JSON.stringify(disable.body));
   const d=leaveDefinition(ids),yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10),tomorrow=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);

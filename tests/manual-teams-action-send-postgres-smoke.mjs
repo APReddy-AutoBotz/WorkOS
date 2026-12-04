@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomBytes} from 'node:crypto';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
@@ -43,7 +44,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   });
   const snapshotTokens = async () => (await pool.query('select * from teams_action_tokens order by id')).rows;
   const legacyState = await snapshotTokens();
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['191_wos07_manual_teams_action_delivery']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('191_wos07_manual_teams_action_delivery'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
   assert.deepEqual(await snapshotTokens(),legacyState);
   assert.equal((await pool.query('select count(*)::int as count from teams_action_send_requests')).rows[0].count,0);
