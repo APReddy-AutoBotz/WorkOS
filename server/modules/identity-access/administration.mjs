@@ -61,7 +61,7 @@ export const assertCredentialTarget = async (client, req, userId, getPermissions
 };
 
 export const assignEmployeeRoles = async (client, req, {
-  userId, requestedRoles, newAccount, supportedRoles, getPermissions, audit,
+  userId, requestedRoles, newAccount, supportedRoles, getPermissions, audit, importEvidence,
 }) => {
   await client.query("select pg_advisory_xact_lock(hashtext('workos:security-role-administration'))");
   const previous = await readAssignedRoles(client, userId);
@@ -89,11 +89,12 @@ export const assignEmployeeRoles = async (client, req, {
   await client.query('delete from user_roles where user_id=$1', [userId]);
   for (const role of rows.rows) await client.query('insert into user_roles(user_id,role_id)values($1,$2)', [userId, role.id]);
   await audit(client, req, {module: 'Identity', action: 'Assign User Roles', entityType: 'User', entityId: userId,
-    oldValue: {roles: previous}, newValue: {roles: next}, details: 'Explicit authorized role assignment; employee codes do not grant authority.'});
+    oldValue: {roles: previous}, newValue: {roles: next}, details: 'Explicit authorized role assignment; employee codes do not grant authority.',
+    ...importEvidence});
 };
 
 export const synchronizeEntraBinding = async (client, req, {
-  employeeId, userId, previousSubject, nextSubject, subjectSpecified, getPermissions, audit, importBatchId, sourceIdentifier,
+  employeeId, userId, previousSubject, nextSubject, subjectSpecified, getPermissions, audit, importEvidence,
 }) => {
   if (!subjectSpecified) return;
   const before = previousSubject || null, after = nextSubject || null;
@@ -120,9 +121,7 @@ export const synchronizeEntraBinding = async (client, req, {
       oldValue: {status: link?.status ?? null, hasEmployeeSubject: Boolean(before), hasUserSubject: Boolean(user?.entra_object_id)},
       newValue: {status: saved.status, hasEmployeeSubject: true, hasUserSubject: true, providerIdentifierChanged: link?.provider_subject !== after},
       details: link ? 'Updated the worker login binding.' : 'Created the worker login binding.',
-      source: importBatchId ? 'Employee Master CSV' : 'Web',
-      sourceIdentifier: sourceIdentifier ?? saved.provenance_reference, importBatchId,
-      importProcessingResult: importBatchId ? 'Success' : null,
+      sourceIdentifier: saved.provenance_reference, ...importEvidence,
     });
   } else {
     // A durable revocation record must also cover pre-link legacy identities.
