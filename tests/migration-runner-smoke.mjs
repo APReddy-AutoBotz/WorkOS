@@ -930,8 +930,8 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const initialState = await readEmployeeImportState();
     assert.deepEqual({employee_rows: initialState.employee_rows, user_rows: initialState.user_rows,
       audit_actions: initialState.audit_actions, batch_rows: initialState.batch_rows, idempotency_rows: initialState.idempotency_rows},
-    {employee_rows: 1, user_rows: 1, audit_actions: ['Import Create Employee', 'Synchronize Worker Account Access'], batch_rows: 1, idempotency_rows: 1},
-    'the employee, account, both audit events, import batch and replay key commit atomically');
+    {employee_rows: 1, user_rows: 1, audit_actions: ['Assign User Roles', 'Import Create Employee', 'Synchronize Worker Account Access'], batch_rows: 1, idempotency_rows: 1},
+    'the worker, account, default role, their audit events, import batch and replay key commit atomically');
     assert.equal(typeof initialState.password_hash, 'string');
     const employeeV1Idempotency = await pool.query(`select request_hash from import_export_idempotency where batch_id=$1`,
       [employeeV1FirstBatchId]);
@@ -1060,10 +1060,11 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       legal_entity_id: 'legal-default',
     };
     assert.deepEqual(partialAudit.rows, [
+      {...successfulRowEvidence, action: 'Assign User Roles', details: 'Explicit authorized role assignment; employee codes do not grant authority.'},
       {...successfulRowEvidence, action: 'Import Create Employee', details: 'Created employee master record from CSV import'},
       {...successfulRowEvidence, action: 'Synchronize Worker Account Access', details: 'Synchronized account status and legal-entity membership with worker lifecycle'},
-    ], 'only the successful row produces employee and account evidence linked to this batch');
-    assert.doesNotMatch(partialAudit.rows[0].details, /EMP-IMPORT-SUCCESS|synthetic-partial\.csv/,
+    ], 'only the successful row produces worker, account and role evidence linked to this batch');
+    assert.doesNotMatch(partialAudit.rows.map(row=>row.details).join(' '), /EMP-IMPORT-SUCCESS|synthetic-partial\.csv/,
       'audit details must not duplicate row identifiers or expose uploaded file contents');
 
     const malformedIdentifierResponse = await apply({

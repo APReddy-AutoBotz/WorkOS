@@ -80,7 +80,13 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.notEqual(producer.session.userName, reviewer.session.userName);
     const producerPage = await makeContext(producer);
     await producerPage.goto(`${browserUrl}/import-export`);
-    await producerPage.getByRole('heading', {name: 'Import / Export', exact: true}).waitFor();
+    const importHeading = producerPage.getByRole('heading', {name: 'Import / Export', exact: true});
+    const connectionFailure = producerPage.getByText('Backend API is required because demo fallback is disabled.', {exact:true});
+    await importHeading.or(connectionFailure).waitFor();
+    if (await connectionFailure.isVisible()) {
+      await producerPage.getByRole('button', {name:'Try again', exact:true}).click();
+    }
+    await importHeading.waitFor();
     await producerPage.getByTestId('organization-scope-selected').waitFor();
     await history(producerPage).getByText('No bulk data operations have been run yet in this workspace.', {exact: true}).waitFor();
     await producerPage.waitForLoadState('networkidle');
@@ -455,7 +461,14 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await producerPage.getByRole('heading',{name:'Governance Review',exact:true}).waitFor();
     assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
     assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,5);
-    await producerPage.goto(browserUrl+'/import-export');
+    const [employeeWorkspace] = await Promise.all([
+      producerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/import-export-logs'
+        && r.request().headers()['x-legal-entity-id']===f.legalEntityId),
+      producerPage.goto(browserUrl+'/import-export'),
+    ]);
+    assert.equal(employeeWorkspace.status(),200);
+    await producerPage.getByTestId('organization-scope-selected').waitFor();
+    await producerPage.waitForLoadState('networkidle');
     const employees=producerPage.locator('div.bg-white.border.rounded-2xl').filter({has:producerPage.getByText(/^Bulk onboard or update /)});
     await employees.waitFor();
     const header=(await readFile(new URL('../templates/import/employees-template.csv',import.meta.url),'utf8')).trim().split(/\r?\n/)[0];
@@ -480,15 +493,20 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     const {rows:bindingRows}=await pool.query(`select id from audit_logs where action='Set Worker Identity Binding'
       and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
     assert.equal(bindingRows.length,1);
+    const {rows:roleRows}=await pool.query(`select id,old_value,new_value from audit_logs where action='Assign User Roles'
+      and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
+    assert.equal(roleRows.length,1);
+    assert.deepEqual([roleRows[0].old_value,roleRows[0].new_value],[{roles:[]},{roles:['Employee']}]);
     const [otherHistory]=await Promise.all([reviewerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/audit-logs'),
       reviewerPage.goto(browserUrl+'/audit-trail')]);
     assert.equal(otherHistory.status(),200);
     assert.equal(otherHistory.request().headers()['x-legal-entity-id'],f.otherLegalEntityId);
-    assert.equal((await otherHistory.json()).some(row=>[accessRows[0].id,bindingRows[0].id].includes(row.id)),false);
+    assert.equal((await otherHistory.json()).some(row=>[accessRows[0].id,bindingRows[0].id,roleRows[0].id].includes(row.id)),false);
     await Promise.all([reviewerPage.waitForNavigation({waitUntil:'networkidle'}),
       reviewerPage.getByRole('combobox',{name:'Organization context'}).selectOption(f.organizationId+':'+f.legalEntityId)]);
     await inspectAudit(accessRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
     await inspectAudit(bindingRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
+    await inspectAudit(roleRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
     assert.equal(downloads.length,4,'only the successful authorized UI exports may download');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');

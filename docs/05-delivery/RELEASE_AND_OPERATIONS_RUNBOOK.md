@@ -765,6 +765,12 @@ See [protected identity administration](../tasks/WOS-04-PROTECTED-IDENTITY-ADMIN
 
 Legacy identity unlink correction: clearing an explicitly supplied binding revokes employee/user fallback subjects and persists a Disabled link, with safe audit state. Omitting the field preserves identity. A callback revalidates current legacy state after its worker lock. Preserve Disabled records on rollback/recovery; do not delete them as cleanup, because their absence can restore legacy bootstrap semantics. The initial protected-identity candidate was blocked by review despite passing CI; require the separately corrected exact head.
 
+### Employee Master role assignment audit
+
+For an imported role change, find `Assign User Roles` in the selected legal entity's Audit Trail. Match its batch ID, employee code and operation ID to the accepted Employee Master import. The entry identifies the affected account, acting user and active role, and shows the previous and saved role lists. A new worker's default Employee grant also appears in the batch. A preview, a rejected change and a repeat of an existing assignment add no role entry.
+
+If audit persistence fails, the transaction rolls back the assignment. After restoring audit writes, retry a versioned import with the same key. To roll back the application, deploy the preceding worker identity-link build and retain audit, role, import-batch and replay records. The schema is compatible. During rollback, use the recorded operation ID to correlate new role changes with their employee import.
+
 ### Employee save and import binding audit
 
 Use the operation ID to match `Set Worker Identity Binding` to the employee save or import in Audit Trail. The identity entry identifies the acting user, role, selected legal entity and opaque identity-link reference. It records link status, presence of the worker and account identifiers, and whether the provider identifier changed. Employee Master imports also record the batch ID and employee code. Employee profile snapshots from save, import and deactivation retain the presence of an Entra identifier. Existing history stays intact.

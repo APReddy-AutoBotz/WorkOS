@@ -5,6 +5,63 @@ const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
 
+async function verifyImportedRoleAudit(pool, request, identities) {
+  const code = 'SYN-IMPORT-ROLES';
+  const profile = {employee_id:code,name:'Synthetic role review worker',email:'import-roles@example.test',
+    designation:'Analyst',department:'Delivery',country:'US',primary_country_director_id:'director-commercial'};
+  const created = await request('/api/employees',{method:'POST',body:{...profile,initial_password:initialPassword}});
+  assert.equal(created.status,200,JSON.stringify(created.body));
+  const {rows:[account]} = await pool.query('select id from users where employee_record_id=$1',[created.body.id]);
+  const history = async () => (await pool.query(`select old_value,new_value,source,source_identifier,import_batch_id,
+    import_processing_result,user_id,active_role,operation_id,correlation_id,organization_id,legal_entity_id
+    from audit_logs where action='Assign User Roles' and entity_type='User' and entity_id=$1 order by created_at,id`,[account.id])).rows;
+  const roles = async () => (await pool.query(`select r.name from user_roles ur join roles r on r.id=ur.role_id
+    where ur.user_id=$1 order by r.name`,[account.id])).rows.map(row=>row.name);
+  const verify = async (reply,before,after) => {
+    assert.equal(reply.status,200,JSON.stringify(reply.body));
+    const [row] = (await history()).filter(entry=>entry.operation_id===reply.response.headers.get('x-operation-id'));
+    assert.ok(row,'the role assignment must be attributable to the accepted operation');
+    assert.equal(row.correlation_id,reply.response.headers.get('x-correlation-id'));
+    assert.deepEqual([row.user_id,row.active_role,row.organization_id,row.legal_entity_id],
+      [identities.manager.id,identities.manager.role,fixture.organizationId,fixture.legalEntityId]);
+    assert.deepEqual([row.source,row.source_identifier,row.import_batch_id,row.import_processing_result],
+      reply.body.log ? ['Employee Master CSV',code,reply.body.log.id,'Success'] : ['Web',null,null,null]);
+    assert.deepEqual([row.old_value,row.new_value],[{roles:before},{roles:after}]);
+    assert.deepEqual(await roles(),after);
+  };
+  const apply = (versioned,requestedRoles,{identity=identities.manager,key=randomUUID(),dryRun=false}={}) =>
+    request(versioned?'/api/v1/imports/employees/apply':'/api/imports/employees/apply',{method:'POST',identity,
+      headers:{'Idempotency-Key':key},body:{fileName:'Employee Master import.csv',rows:[{employeeId:code,name:profile.name,
+        email:profile.email,primaryCountryDirectorId:profile.primary_country_director_id,roles:requestedRoles}],
+      ...(versioned?{schemaVersion:'employee-master/1',dryRun}:{})}});
+  await verify(created,[],['Employee']);
+  await verify(await apply(false,'Employee|Admin'),['Employee'],['Admin','Employee']);
+  const prior = await history();
+  assert.equal((await apply(false,'Admin|Employee')).status,200);
+  assert.equal((await apply(true,undefined)).status,200);
+  assert.equal((await apply(true,'Employee',{dryRun:true})).status,200);
+  assert.equal((await apply(true,'Employee',{identity:identities.reader})).status,403);
+  assert.deepEqual(await history(),prior);
+  assert.deepEqual(await roles(),['Admin','Employee']);
+  const key = randomUUID();
+  await pool.query(`create function refuse_import_role_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic role evidence unavailable'; end $$;
+    create trigger refuse_import_role_audit before insert on audit_logs for each row
+    when (new.action='Assign User Roles' and new.source='Employee Master CSV') execute function refuse_import_role_audit()`);
+  const failed = await apply(true,'Employee',{key});
+  assert.equal(failed.status,500);
+  assert.deepEqual(await roles(),['Admin','Employee']);
+  assert.deepEqual(await history(),prior);
+  assert.equal((await pool.query('select 1 from import_export_idempotency where idempotency_key=$1',[key])).rowCount,0);
+  await pool.query('drop trigger refuse_import_role_audit on audit_logs; drop function refuse_import_role_audit()');
+  const replies = await Promise.all([apply(true,'Employee',{key}),apply(true,'Employee',{key})]);
+  assert.deepEqual(replies.map(reply=>reply.status),[200,200]);
+  assert.deepEqual(replies.map(reply=>reply.body.replayed).sort(),[false,true]);
+  assert.equal(replies[0].body.log.id,replies[1].body.log.id);
+  await verify(replies.find(reply=>!reply.body.replayed),['Admin','Employee'],['Employee']);
+  assert.equal((await history()).length,3);
+}
+
 async function verifyWorkerIdentityBindingAudit(pool, request, identities) {
   const code = 'SYN-WORKER-BINDING';
   const profile = {employee_id:code, name:'Synthetic binding worker', email:'worker-binding@example.test',
@@ -541,6 +598,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal((await pool.query('select entra_object_id from employees where id=$1',[employeeId])).rows[0].entra_object_id,null);
     assert.equal((await release(true,2)).status,201);
     await verifyWorkerIdentityBindingAudit(pool,request,identities);
+    await verifyImportedRoleAudit(pool,request,identities);
 
     const importRow={employeeId:profile.employee_id,name:profile.name,email:profile.email,primaryCountryDirectorId:profile.primary_country_director_id};
     result=await request('/api/imports/employees/apply',{method:'POST',identity:identities.reader,body:{fileName:'synthetic.csv',rows:[{...importRow,roles:'Employee'}]}});

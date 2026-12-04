@@ -5909,6 +5909,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         req.organizationScope.organizationId, req.organizationScope.legalEntityId,
       ]);
       const employee = employeeResult.rows[0];
+      const importEvidence = {source: 'Employee Master CSV', importBatchId, sourceIdentifier: employee.employee_id, importProcessingResult: 'Success'};
       await initializeNewWorkerLifecycle(client, {
         employeeId: employee.id,
         organizationId: req.organizationScope.organizationId,
@@ -5970,7 +5971,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
           });
           await audit(client, req, {
             ...workerHistoryClosureAudit(employee.id, closed, 'Reactivated through Employee Master import'),
-            source:'Employee Master CSV', importBatchId, sourceIdentifier:employee.employee_id, importProcessingResult:'Success',
+            ...importEvidence,
           });
           await client.query(`release savepoint ${reactivationSavepoint}`);
         } catch (error) {
@@ -5985,21 +5986,19 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       await assignEmployeeRoles(client, req, {
         userId: userResult.rows[0].id, requestedRoles: roleNames.length ? roleNames : undefined,
         newAccount: !existingUser, supportedRoles: ['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'],
-        getPermissions: getEffectivePermissionsForUser, audit,
+        getPermissions: getEffectivePermissionsForUser, audit, importEvidence,
       });
       await synchronizeEntraBinding(client, req, {
         employeeId: employee.id, userId: userResult.rows[0].id,
         previousSubject: previous?.entra_object_id, nextSubject: employee.entra_object_id,
         subjectSpecified: row.entraObjectId !== undefined && row.entraObjectId !== '',
-        importBatchId, sourceIdentifier: employee.employee_id,
-        getPermissions: getEffectivePermissionsForUser, audit,
+        getPermissions: getEffectivePermissionsForUser, audit, importEvidence,
       });
       if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
         await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`, importBatchId);
       }
       await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {
-        via: 'Employee Master import',
-        source: 'Employee Master CSV', importBatchId, sourceIdentifier: employee.employee_id, importProcessingResult: 'Success',
+        via: 'Employee Master import', ...importEvidence,
       });
       await audit(client, req, {
         module: 'Import',
@@ -6009,10 +6008,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         oldValue: previous ? {...employeeAuditSnapshot(previous), mapped_country_director_ids: directorScope.before} : null,
         newValue: {...employeeAuditSnapshot(employee), mapped_country_director_ids: directorScope.after},
         details: `${previous ? 'Updated' : 'Created'} employee master record from CSV import`,
-        source: 'Employee Master CSV',
-        importBatchId,
-        sourceIdentifier: employee.employee_id,
-        importProcessingResult: 'Success',
+        ...importEvidence,
       });
       saved += 1;
     }
