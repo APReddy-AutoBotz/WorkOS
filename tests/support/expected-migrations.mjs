@@ -210,6 +210,7 @@ const expected = [
   '181_wos07_commercial_risk_routing_assignment_audits',
   '182_wos06_billing_register_lifecycle_lock',
   '183_wos06_invoice_settlement_lifecycle_lock',
+  '184_wos06_service_decision_lifecycle_lock',
 ];
 
 export function expectedMigrationsFrom(first) {

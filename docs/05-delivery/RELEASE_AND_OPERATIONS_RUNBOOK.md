@@ -1413,6 +1413,14 @@ Use the source workflow to inspect each open stage or approved change. `needsRev
 
 Inspect `capacityNeedsReconciliation` in the retainer capacity and approval workflows. Interrupted terms and incomplete retained work can withhold balance categories. Review monetary overage and any invoice obligation through the separate statement, registration and invoice workflows. Capacity observations identify remaining hours under the adopted policy. Application rollback removes the field without a migration.
 
+### Retainer and managed-service decisions in closure preflight
+
+`serviceDecisionBlockers` identifies retained retainer statements and captured managed-service units awaiting a decision. It also identifies closed, adopted fixed-period charges awaiting review and closed retainer periods with a positive base fee awaiting preparation. Contract and child preflight use the parent contract for pooled periods. Unit decisions use the selected engagement or the contract's engagements. A future period remains outside the review queue.
+
+Follow the category in its source workflow. A superseded or invalid preparer or recorder identity needs revalidation. An interruption within the applicable terms needs reconciliation. Approved source decisions proceed through the existing separate charge registration and settlement checks. Each category requires the corresponding review permission. Retainer statements also require workforce, utilization and rate visibility. An unavailable category returns `null` and adds `serviceDecisions` to `unresolvedChecks`.
+
+Apply migration `184_wos06_service_decision_lifecycle_lock.sql` with the application revision. Retainer statement and review writes and managed-service period and unit writes acquire the legal entity's lifecycle lock. Under contention a direct or older writer must retry the complete transaction and recheck the source. Application rollback retains migration 184 and the recorded decisions.
+
 ### Credential change audit
 
 Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.

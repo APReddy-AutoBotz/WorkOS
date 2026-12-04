@@ -14,7 +14,7 @@ import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/pro
 import {localDatabaseUrl} from './support/import-audit-journey.mjs';
 import {
   commercialFixture as f,commercialPermissions,commercialServerDir,withCommercialDatabase,withPreCommercialMigrations,
-  migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi,
+  migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi,withCommercialMigrationsThrough,
 } from './support/commercial-drafting-test.mjs';
 
 // Required executable real PostgreSQL + real HTTP acceptance. Never launch a
@@ -620,6 +620,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         financeApprovalBlockers:null,billingEligibilityApprovalBlockers:{milestone:null,tm:null},
         commercialChangeApprovalBlockers:{ContractTerms:[],PurchaseOrder:null,Engagement:null,Project:null,TmValuationPolicy:null},
         retainerCapacityFindings:[],
+        serviceDecisionBlockers:{retainer:[],servicePeriods:[],serviceUnits:[]},
         unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
           'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','commercialBalances','otherPendingApprovals']});
     }
@@ -828,4 +829,32 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.equal(immutableAfter.projects,immutableBefore.projects+1,'only the explicit unbound test proposal was created');
   const replayBefore=await counts(pool);const replay=await migrateCommercialDatabase(pool);assert.deepEqual(replay.applied,[]);assert.deepEqual(await counts(pool),replayBefore);
 });
-console.log('Commercial lifecycle real PostgreSQL fresh/040 upgrade/replay, seven models, scoped permissions/history, immutable pins, atomic project promotion, race/budget safety, legacy writer rollback, audit integrity and DB tamper protections passed.');
+await withCommercialDatabase(async({pool})=>{
+  await withCommercialMigrationsThrough(183,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('184_wos06_service_decision_lifecycle_lock'));
+  const sources=[
+    ['commercial_retainer_statements','RST01'],['commercial_retainer_reviews','RSR02'],
+    ['commercial_service_period_reviews','P0002'],['commercial_service_unit_evidence','MSU01'],
+    ['commercial_service_unit_reviews','MSU04'],
+  ];
+  const locked=await pool.connect();
+  try {
+    await locked.query('begin');
+    await lockCommercialLifecycle(locked,fixtureScope);
+    for (const [table,domainError] of sources) {
+      const insert=`insert into ${table}(organization_id,legal_entity_id) values($1,$2)`;
+      await rejectSql(pool,insert,[f.organizationId,f.legalEntityId],'40001');
+      await rejectSql(pool,insert,[f.organizationId,f.otherLegalEntityId],domainError);
+    }
+  } finally {
+    await locked.query('rollback');
+    locked.release();
+  }
+  for (const [table,domainError] of sources) {
+    await rejectSql(pool,`insert into ${table}(organization_id,legal_entity_id) values($1,$2)`,
+      [f.organizationId,f.legalEntityId],domainError);
+    assert.equal((await pool.query(`select 1 from ${table}`)).rowCount,0);
+  }
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+});
+console.log('Commercial lifecycle real PostgreSQL fresh/040 and 183 upgrade/replay, seven models, scoped permissions/history, immutable pins, atomic project promotion, race/budget safety, service writer contention, legacy writer rollback, audit integrity and DB tamper protections passed.');

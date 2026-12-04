@@ -16,6 +16,7 @@ import {readClosurePurchaseOrders,readClosurePurchaseOrderDependencies} from './
 import {readClosureOwnershipDependencies} from './closure-ownership.mjs';
 import {readClosureCommercialApprovalDependencies,readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
 import {readClosureRetainerCapacity} from './closure-retainer-capacity.mjs';
+import {readClosureServiceDecisions} from './closure-service-decisions.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
 import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
@@ -245,8 +246,10 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
   const billingEligibilityApprovalBlockers=await readClosureBillingEligibilityDependencies(client,req,engagementIds,projectId);
   const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
   const retainerCapacityFindings=await readClosureRetainerCapacity(client,req,{contractId,model:type==='Contract'?null:root.model,checkedOn});
+  const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model:type==='Contract'?null:root.model,engagementIds,checkedOn});
   const unresolvedChecks=[...contractRegistration.unresolvedChecks,
     'commercialBalances','otherPendingApprovals'];
+  if (Object.values(serviceDecisionBlockers).includes(null)) unresolvedChecks.unshift('serviceDecisions');
   if (retainerCapacityFindings===null) unresolvedChecks.unshift('retainerCapacity');
   if (Object.values(commercialChangeApprovalBlockers).includes(null)) unresolvedChecks.unshift('commercialChangeApprovals');
   if (billingEligibilityApprovalBlockers.tm===null) unresolvedChecks.unshift('tmBillingApprovals');
@@ -261,7 +264,7 @@ export async function getClosurePreflight(client,req,type,id,visibility) {
     workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
     billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
     milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
-    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,retainerCapacityFindings,unresolvedChecks};
+    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,unresolvedChecks};
 }
 
 // Informative only, never a close decision. Actual existing evidence is counted;
