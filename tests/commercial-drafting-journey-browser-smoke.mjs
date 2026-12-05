@@ -4,6 +4,7 @@ import {verifyRecoveredCredit} from './support/retainer-credit-recovery.mjs';
 import {INVOICE_EXPORT_EVENT_KEYS} from '../shared/invoice-export-notification.mjs';
 import {verifyRetainerRiskDelivery} from './support/retainer-risk-delivery-journey.mjs';
 import {assertReviewCancellationAudit} from './support/invoice-review-audit-test.mjs';
+import {assertCorrectionDraftAudit,withLegacyCorrectionAudit} from './support/correction-draft-audit-test.mjs';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
@@ -1156,10 +1157,16 @@ const verifyCommercialDrafting = async reversalScenario => {
           };
           const [occupiedItem, availableItem] = itemIds;
           assert.notEqual(occupiedItem, availableItem);
-          const hold = checked(await reserveCredits({
+          const correctionAudit={scope,originalBatchId:batchId,actor:finance};
+          const holdCommand={
             expectedOwnerKey:ownerKey, requestId:crypto.randomUUID(), itemIds:[occupiedItem],
             reason:'Hold one issued adjustment',
-          })).receipt;
+          };
+          const holdWrite=await withLegacyCorrectionAudit(pool,true,()=>reserveCredits(holdCommand));
+          const hold=checked(holdWrite).receipt;
+          assert.equal(checked(await reserveCredits(holdCommand),200).replayed,true);
+          await assertCorrectionDraftAudit(pool,{...correctionAudit,receipt:hold,reason:holdCommand.reason,
+            headers:holdWrite.response.headers,legacy:true});
           assert.deepEqual(hold.itemIds, [occupiedItem]);
           assert.equal(hold.total, '-2000');
           const mixedRequestId = crypto.randomUUID();
@@ -1185,12 +1192,20 @@ const verifyCommercialDrafting = async reversalScenario => {
           }), 409);
           assert.equal(conflict.error?.code, 'CORRECTION_DRAFT');
           assert.deepEqual(await reservationEvidence(), beforeConflict);
-          const released = checked(await apiRequest(reservePath+'/cancel', {
-            method:'POST', identity:finance,
-            body:{expectedOwnerKey:ownerKey, requestId:crypto.randomUUID(), batchId:hold.batchId,
-              reason:'Release the held adjustment for both credits to be reviewed'},
-          })).receipt;
-          assert.equal(released.state, 'Cancelled');
+          const releaseCommand={expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),batchId:hold.batchId,
+            reason:'Release the held adjustment for both credits to be reviewed'};
+          const releaseWrite=await apiRequest(reservePath+'/cancel',{method:'POST',identity:finance,body:releaseCommand});
+          const released=checked(releaseWrite).receipt;
+          assert.equal(released.state,'Cancelled');
+          await assertCorrectionDraftAudit(pool,{...correctionAudit,receipt:released,reason:releaseCommand.reason,
+            headers:releaseWrite.response.headers,prior:{state:'Draft',reviewId:null,reservedItemIds:[occupiedItem]}});
+
+          const refusedReserve=await withLegacyCorrectionAudit(pool,false,()=>reserveCredits({
+            expectedOwnerKey:ownerKey,requestId:mixedRequestId,itemIds,reason:'Apply both approved adjustments',
+          }));
+          assert.equal(checked(refusedReserve,409).error.code,'INVOICE_CSV_CONFLICT');
+          const afterRefusal=await reservationEvidence();
+          assert.deepEqual(afterRefusal,{...beforeConflict,occupancies:null});
 
           await csvDesk.getByRole('button',{name:'View issued credits'}).click();
           for(const item of itemIds) await csvDesk.getByLabel('Select credit '+item).check();
@@ -1201,6 +1216,10 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.equal(saved.status(),201,await saved.text());
           let correction=(await saved.json()).receipt;
           assert.equal(correction.total,'-3500');
+          assert.deepEqual(correction.itemIds,[...itemIds].sort());
+          assert.equal(checked(await reserveCredits(saved.request().postDataJSON()),200).replayed,true);
+          await assertCorrectionDraftAudit(pool,{...correctionAudit,receipt:correction,reason:'Apply both approved adjustments',
+            headers:new Headers(await saved.allHeaders()),prior:{state:null,reviewId:null,reservedItemIds:[]}});
           const pendingSource=checked(await act('/sources/'+correction.batchId,finance),200).batch;
           const pending=checked(await act('/requests',finance,{expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),
             batchId:correction.batchId,expectedPolicyId:policyId,expectedLineCount:2,expectedLineageHash:pendingSource.lineageHash,
@@ -1212,27 +1231,54 @@ const verifyCommercialDrafting = async reversalScenario => {
           await pool.query("update role_permissions set enabled=false where role_name=$1 and permission_key='commercial.invoice_drafts.cancel'",[finance.role]);
           checked(await cancel(cancelBody),403);
           await pool.query("update role_permissions set enabled=true where role_name=$1 and permission_key='commercial.invoice_drafts.cancel'",[finance.role]);
+          const beforeRelease=await reservationEvidence();
+          const refusedRelease=await withLegacyCorrectionAudit(pool,false,()=>cancel(cancelBody));
+          assert.equal(checked(refusedRelease,409).error.code,'INVOICE_CSV_CONFLICT');
+          assert.deepEqual(await reservationEvidence(),beforeRelease);
+          assert.equal((await pool.query('select id from invoice_draft_cancellations where batch_id=$1',[correction.batchId])).rowCount,0);
+          assert.equal((await pool.query('select id from invoice_batch_approval_invalidations where instance_id=$1',[pending.id])).rowCount,0);
+          assert.equal((await pool.query("select status from approval_records where entity_type='InvoiceBatchApproval' and entity_id=$1",[pending.id])).rows[0].status,'Pending');
           await csvDesk.getByRole('button',{name:'View issued credits'}).click();
           await csvDesk.getByLabel('Correction batch reason').fill(cancelBody.reason);
           const cancelling=csvBrowser.page.waitForResponse(r=>r.url().endsWith(reservePath+'/cancel') && r.request().method()==='POST');
           await csvDesk.getByRole('button',{name:'Cancel correction batch'}).first().click();
           const cancelled=await cancelling;
           assert.equal(cancelled.status(),201,await cancelled.text());
-          assert.equal((await cancelled.json()).receipt.state,'Cancelled');
+          const releasedUnderReview=(await cancelled.json()).receipt;
+          assert.equal(releasedUnderReview.state,'Cancelled');
           assert.equal(checked(await cancel(cancelled.request().postDataJSON()),200).replayed,true);
+          await assertCorrectionDraftAudit(pool,{...correctionAudit,receipt:releasedUnderReview,reason:cancelBody.reason,
+            headers:new Headers(await cancelled.allHeaders()),
+            prior:{state:'Under Review',reviewId:pending.id,reservedItemIds:correction.itemIds}});
+          assert.equal((await pool.query('select item_id from invoice_draft_occupancies where batch_id=$1',[correction.batchId])).rowCount,0);
           assert.equal((await pool.query("select status from approval_records where entity_type='InvoiceBatchApproval' and entity_id=$1",[pending.id])).rows[0].status,'Cancelled');
           await assertReviewCancellationAudit(pool,{instanceId:pending.id,batchId:correction.batchId,actor:finance,
             headers:new Headers(await cancelled.allHeaders()),reason:'Scoped review cancellation.'});
-          correction=checked(await apiRequest(reservePath,{method:'POST',identity:finance,body:{expectedOwnerKey:ownerKey,
-            requestId:crypto.randomUUID(),reason:'Reacquire released adjustments',itemIds}})).receipt;
-          const source=checked(await act('/sources/'+correction.batchId,finance),200).batch;
-          assert.deepEqual(source.lines.map(l=>l.evidence.originalLineId),[lineId,lineId]);
-          const approval=checked(await act('/requests',finance,{expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),
-            batchId:correction.batchId,expectedPolicyId:policyId,expectedLineCount:2,expectedLineageHash:source.lineageHash,
-            reason:'Review signed adjustment batch'})).approval;
-          await reviewCreditInBulk(approval,'-3500');
-          checked(await act('/instances/'+approval.id+'/decisions',alias,{expectedOwnerKey:secondKey,requestId:crypto.randomUUID(),
-            expectedSequence:1,decision:'Approved',reason:'Verified partial charge evidence'}));
+          const reserveBoth=async()=>checked(await reserveCredits({expectedOwnerKey:ownerKey,
+            requestId:crypto.randomUUID(),reason:'Reacquire released adjustments',itemIds})).receipt;
+          const approveBoth=async batch=>{
+            const source=checked(await act('/sources/'+batch.batchId,finance),200).batch;
+            assert.deepEqual(source.lines.map(l=>l.evidence.originalLineId),[lineId,lineId]);
+            const approval=checked(await act('/requests',finance,{expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),
+              batchId:batch.batchId,expectedPolicyId:policyId,expectedLineCount:2,expectedLineageHash:source.lineageHash,
+              reason:'Review signed adjustment batch'})).approval;
+            await reviewCreditInBulk(approval,'-3500');
+            checked(await act('/instances/'+approval.id+'/decisions',alias,{expectedOwnerKey:secondKey,requestId:crypto.randomUUID(),
+              expectedSequence:1,decision:'Approved',reason:'Verified partial charge evidence'}));
+            return approval;
+          };
+          correction=await reserveBoth();
+          const releasedApproval=await approveBoth(correction);
+          const approvedRelease={expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),batchId:correction.batchId,
+            expectedState:'Approved',reason:'Release approved adjustments before export'};
+          const approvedReleaseWrite=await cancel(approvedRelease);
+          const releasedApproved=checked(approvedReleaseWrite).receipt;
+          assert.equal(releasedApproved.state,'Cancelled');
+          await assertCorrectionDraftAudit(pool,{...correctionAudit,receipt:releasedApproved,reason:approvedRelease.reason,
+            headers:approvedReleaseWrite.response.headers,
+            prior:{state:'Approved',reviewId:releasedApproval.id,reservedItemIds:correction.itemIds}});
+          correction=await reserveBoth();
+          const approval=await approveBoth(correction);
           const reviewed=checked(await apiRequest(csv+'/batches/'+correction.batchId,{identity:finance}),200).batch;
           const artifact=checked(await sendExport({...exportCmd,requestId:crypto.randomUUID(),batchId:correction.batchId,
             approvalId:approval.id,finalTransitionId:reviewed.finalTransitionId,lineageHash:reviewed.lineageHash,
@@ -1247,7 +1293,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           const lineageKinds=(await pool.query(`select ev.source_type as event, line.source_type as line
             from invoice_draft_lines line join billing_eligibility_events ev on ev.id=line.event_id where line.batch_id=$1`,[correction.batchId])).rows;
           assert.deepEqual(lineageKinds,Array(2).fill({event:'CHARGE_ADJUSTMENT',line:'FULL_LINE_REVERSAL'}));
-          await checkChargeBalance('Confirmed',2,{count:4,amount:'-2000'});
+          await checkChargeBalance('Confirmed',2,{count:6,amount:'-5500'});
           assert.equal(links.length,2);
           assert(links.every(link=>link.applicationAttested && link.kind && link.originalLineId===lineId && link.sha256===artifact.sha256));
           assert.equal((await apiRequest(reversalPath,{identity:finance})).body.chargeBalance.remaining,'0');
