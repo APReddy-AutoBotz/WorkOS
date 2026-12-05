@@ -43,6 +43,13 @@ async function inspect(c, r, write) {
   return { ...source, decisions, status, canDecide, stageCount: stages.length };
 }
 
+function reviewAuditState(review) {
+  return {
+    reviewId:review.id, policyId:review.policyId, confirmationId:review.confirmationId,
+    stageCount:review.stageCount, status:review.status, decisionsRecorded:review.decisions.length,
+  };
+}
+
 export function registerReversalDecisions(router, { handle, requirePermission, audit }) {
   const path = '/reversal-reviews/:id';
   router.get(path, requirePermission('notifications.view'), handle(false, async (c, r) => ({ review: await inspect(c, r, false) })));
@@ -71,9 +78,11 @@ export function registerReversalDecisions(router, { handle, requirePermission, a
         kind:'InvoiceReversal', sourceId:decisionId, operationId:r.operationId,
       });
     }
+    const updated = await inspect(c, r, false);
     await audit(c, r, { module: 'Invoice Corrections', action: review.kind ? 'Decide Charge Adjustment' : 'Decide Full Line Reversal', entityType: 'Invoice Reversal Decision',
-      entityId: decisionId,reason:d.reason,newValue:{reviewId:review.id,sequence,decision:d.decision,confirmationId:d.confirmationId},
+      entityId:decisionId, reason:d.reason, oldValue:reviewAuditState(review),
+      newValue:{...reviewAuditState(updated), sequence, decision:d.decision},
       details:'Recorded an independent reversal decision against the inspected export.' });
-    return { status:201,body:{ review: await inspect(c,r,false), replayed:false } };
+    return { status:201,body:{ review:updated, replayed:false } };
   }, {sourceLock:true}));
 }

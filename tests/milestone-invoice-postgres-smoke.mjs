@@ -5,6 +5,7 @@ import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAu
 import { runMigrations } from '../server/migration-runner.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -1075,11 +1076,17 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           assert.deepEqual(await readMilestoneBlockers(),['milestoneCorrectionsAwaitingApproval']);
           const review=ok(await postAdjustment('/review',{expectedOwnerKey:currentOwner,requestId:adjustmentId,
             policyId:adjustmentPolicy.id,inspectedState:'Billed/Confirmed'}),201).review;
-          const decision=ok(await request('/api/v1/work-approvals/reversal-reviews/'+review.id+'/decisions',{
+          const decisionPath='/api/v1/work-approvals/reversal-reviews/'+review.id;
+          const beforeDiscount=ok(await request(decisionPath,{identity:ids.second})).review;
+          const discountReason='Approve synthetic milestone discount';
+          const discountWrite=await request(decisionPath+'/decisions',{
             method:'POST',identity:ids.second,body:{expectedOwnerKey:await readApprovalOwner(request,ids.second),expectedSequence:0,
-              policyId:adjustmentPolicy.id,confirmationId:receipt.id,decision:'Approved',reason:'Approve synthetic milestone discount'},
-          }),201).review;
+              policyId:adjustmentPolicy.id,confirmationId:receipt.id,decision:'Approved',reason:discountReason},
+          });
+          const decision=ok(discountWrite,201).review;
           assert.equal(decision.status,'Approved');
+          await assertInvoiceCorrectionDecisionAudit(pool,{before:beforeDiscount,after:decision,actor:ids.second,
+            reason:discountReason,headers:discountWrite.response.headers});
           assert.deepEqual(await readSettlement(),
             expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15',correctionsAwaitingRegistration:1}));
           assert.deepEqual(await readMilestoneBlockers(),['milestoneCreditsAwaitingRegistration']);

@@ -11,6 +11,7 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
+import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -1666,16 +1667,27 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const decideReversal = (identity, data) => request(reviewPath + '/decisions', {method:'POST',identity,body:data});
           assert.equal((await decideReversal(ids.manager, {...firstCommand, confirmationId: null})).status,409);
           await pool.query("create function synthetic_refuse_stage() returns trigger language plpgsql as $$begin if new.action='Decide Full Line Reversal' then raise exception 'audit refused'; end if;return new;end$$;create trigger synthetic_refuse_stage before insert on audit_logs for each row execute function synthetic_refuse_stage()");
-          assert.equal((await decideReversal(ids.manager,firstCommand)).status,503);
+          const refusedDecision = await decideReversal(ids.manager,firstCommand);
+          assert.equal(refusedDecision.status,503);
+          const refusedOperation = refusedDecision.response.headers.get('x-operation-id');
+          assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decisions where review_id=$1',
+            [evidence.id])).rows[0].n,0);
+          assert.equal((await pool.query('select count(*)::int n from audit_logs where operation_id=$1',
+            [refusedOperation])).rows[0].n,0);
           assert.deepEqual(await financeReviews(),[0,1]);
           assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decision_notices')).rows[0].n,0);
           await pool.query('drop trigger synthetic_refuse_stage on audit_logs');
           await reversalCard.getByLabel('Reversal decision', {exact:true}).selectOption('Approved');
           await reversalCard.getByLabel('Reversal decision reason').fill(firstCommand.reason);
+          const firstWrite = wait(ownerUi.p, reviewPath + '/decisions', 'POST');
           await reversalCard.getByRole('button', {name:'Record reversal decision'}).click();
           await reversalCard.getByText(/1 of 2 decisions recorded/).waitFor();
+          const written = await firstWrite;
+          const afterFirst = (await body(written, 201)).review;
           assert.deepEqual(await financeReviews(),[0,1]);
           assert.equal(ok(await decideReversal(ids.manager,firstCommand)).replayed,true);
+          await assertInvoiceCorrectionDecisionAudit(pool,{before:evidence,after:afterFirst,actor:ids.manager,
+            reason:firstCommand.reason,headers:new Headers(await written.allHeaders())});
           assert.equal((await decideReversal(ids.manager,{...firstCommand,decision:'Rejected'})).status,409);
           const secondInbox = ok(await request(work+'/inbox',{identity:ids.second})).notifications;
           const assigned = secondInbox.find(n=>n.kind==='invoice-reversal-decision' && n.instanceId===submittedReview.id);
@@ -1684,8 +1696,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             body:{expectedOwnerKey:await readApprovalOwner(request,ids.second)}})).notification.id,assigned.id);
           const lastDecision = process.argv.includes('--reject-reversal') ? 'Rejected' : 'Approved';
           const lastCommand = {...firstCommand, decision:lastDecision, expectedSequence:1, expectedOwnerKey:await readApprovalOwner(request,ids.second), reason:'Synthetic final review'};
-          assert.equal(ok(await decideReversal(ids.second,lastCommand),201).review.status,lastDecision);
+          const beforeFinal = ok(await request(reviewPath,{identity:ids.second})).review;
+          const finalWrite = await decideReversal(ids.second,lastCommand);
+          const afterFinal = ok(finalWrite,201).review;
+          assert.equal(afterFinal.status,lastDecision);
           assert.equal(ok(await decideReversal(ids.second,lastCommand)).replayed,true);
+          await assertInvoiceCorrectionDecisionAudit(pool,{before:beforeFinal,after:afterFinal,actor:ids.second,
+            reason:lastCommand.reason,headers:finalWrite.response.headers});
           assert.equal(ok(await request(submittedPath, {identity:ids.requester})).review.state,lastDecision);
           assert.deepEqual(await financeReviews(),[0,0]);
           assert.deepEqual(await financePreflight(),[]);
