@@ -42,10 +42,17 @@ export function registerCommercialApprovalPrompts(router, {handle, parse, fence,
       [id, ...scope(r), data.candidateId, data.expectedOwnerEventId, data.expectedPolicyId,
         r.user.sub, r.user.activeRole, data.requestId, r.operationId]);
     await enqueueCandidatePromptChannels(c, r, row.id);
+    const {rows: [{ready}]} = await c.query(
+      "select to_regprocedure('public.commercial_approval_prompt_audit(public.commercial_approval_prompts,boolean)') is not null as ready",
+    );
+    const newValue = ready
+      ? (await c.query(`select commercial_approval_prompt_audit(p,true) as evidence
+          from commercial_approval_prompts p where id=$1`, [id])).rows[0].evidence
+      : {eventId:id, eventKey:row.event_key, policyClass:row.policy_class};
     await audit(c, r, {
       module: 'Commercial Approval', action: 'Send Commercial Approval Prompt',
       entityType: 'CommercialApprovalPrompt', entityId: id,
-      newValue: {eventId: id, eventKey: row.event_key, policyClass: row.policy_class},
+      newValue,
       details: 'In-app pre-submission evidence retained for the authorized relationships.',
     });
     return {...await rateCandidateContext(c, r), prompt: receipt(row), replayed: false};

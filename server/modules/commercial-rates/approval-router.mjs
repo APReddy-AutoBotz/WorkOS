@@ -210,6 +210,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         actorId: r.user.sub,
         activeRole: r.user.activeRole,
         operationId: r.operationId,
+        correlationId: r.correlationId,
         instanceId: id,
         reviewAuditVersion,
       }),
