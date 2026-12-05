@@ -5,7 +5,7 @@ import { capacityCanonical, capacityHash } from '../planning/worker-capacity-ser
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { validInvoiceExportNotificationPolicy } from '../../../shared/invoice-export-notification.mjs';
-// Routes identify internal outbox targets, never external addresses or providers.
+// HTTPS targets are selected from deployment configuration.
 export const createInvoiceNoticeConfigRouter = (o) => {
   const router = Router(),
     uuid = z.string().uuid(),
@@ -85,18 +85,34 @@ export const createInvoiceNoticeConfigRouter = (o) => {
     if (e?.model==='retainer') await assertCommercialAuthority(c,r,'commercial.retainer_eligibility.issue');
     if (e?.model === 'milestone') await assertCommercialAuthority(c, r, 'commercial.milestone_billing.view');
   };
-  const context = (c, r, id, destinationHash = null) =>
-    c.query("select set_config('workos.invoice_notice_context',$1,true)", [
+  const context = async (c, r, id, destinationHash = null) => {
+    const [organizationId,legalEntityId] = scope(r);
+    const {rows:[{auditEnabled}]} = await c.query(
+      `select exists(select from schema_migrations where id='204_wos06_invoice_notice_configuration_audit') as "auditEnabled"`,
+    );
+    await c.query("select set_config('workos.invoice_notice_context',$1,true)", [
       JSON.stringify({
         recordId: id,
-        organizationId: scope(r)[0],
-        legalEntityId: scope(r)[1],
+        organizationId,
+        legalEntityId,
         actorId: r.user.sub,
         activeRole: r.user.activeRole,
         operationId: r.operationId,
         ...(destinationHash ? {destinationHash} : {}),
+        ...(auditEnabled ? {auditVersion:'v1',correlationId:r.correlationId} : {}),
       }),
     ]);
+    return auditEnabled;
+  };
+  const auditValues = async (c, r, id, kind, auditEnabled, legacyValue) => {
+    if (!auditEnabled) return {newValue:legacyValue};
+    const {rows:[values]} = await c.query(
+      `select old_value as "oldValue", new_value as "newValue"
+       from invoice_notice_configuration_audit_values($1,$2,$3,$4)`,
+      [id,...scope(r),kind],
+    );
+    return values;
+  };
   const routeView = (x) => ({
     id: x.id,
     routeKey: x.route_key,
@@ -221,7 +237,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
           throw fail(409, 'INVOICE_ALERT_ROUTE_UNAVAILABLE', 'Apply the operational alert migration and configure the deployment HTTPS receiver before saving this route.');
       }
       const id = randomUUID();
-      await context(c, r, id, destinationHash);
+      const auditEnabled = await context(c, r, id, destinationHash);
       const x = (
         await c.query(
           `insert into invoice_alert_route_versions(
@@ -252,7 +268,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
         action: 'Configure Alert Route',
         entityType: 'InvoiceAlertRoute',
         entityId: id,
-        newValue: { routeId: id, routeKey: d.routeKey },
+        ...(await auditValues(c, r, id, 'route', auditEnabled, {routeId:id,routeKey:x.route_key})),
         reason: 'Scoped alert-route configuration.',
         details: routeKind === 'OPS_HTTPS' ? 'Pinned the configured HTTPS receiver.' : 'Saved a scoped internal outbox route.',
       });
@@ -317,7 +333,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
       if ((last?.id ?? null) !== d.expectedLatestId)
         throw fail(409, 'INVOICE_NOTICE_STALE', 'Policy version changed.');
       const id = randomUUID();
-      await context(c, r, id);
+      const auditEnabled = await context(c, r, id);
       const x = (
         await c.query(
           'insert into invoice_export_notice_policies(id,organization_id,legal_entity_id,engagement_id,sequence,previous_id,effective_from,route_id,finance_owner_id,finance_owner_role,integration_admin_id,integration_admin_role,definition,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19)returning *,effective_from::text effective_from',
@@ -348,7 +364,7 @@ export const createInvoiceNoticeConfigRouter = (o) => {
         action: 'Configure Invoice Notification',
         entityType: 'InvoiceExportNoticePolicy',
         entityId: id,
-        newValue: { policyId: id, engagementId: p.engagementId, routeId: p.alertRouteId },
+        ...(await auditValues(c, r, id, 'policy', auditEnabled, {policyId:id,engagementId:x.engagement_id,routeId:x.route_id})),
         reason: 'Scoped invoice notification configuration.',
         details: 'Explicit relationships and sanitized versioned templates.',
       });
