@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Leave balances (WOS-CORE-005, WOS-WKF-005).** Administrative adjustments return the same refreshed balance recorded in audit history, including when approved and submitted absences predate the first balance for that type and year. [PostgreSQL verification](../../tests/calendar-leave-postgres-smoke.mjs)
+
 **Platform audit coverage (WOS-CORE-005).** Shared leave types, policies and holiday calendars now retain successive administrators’ edits in commit order. The PostgreSQL regression compares each audit entry with persisted configuration and exercises rollback when audit storage refuses a write. Other production mutations remain under review. [Regression](../../tests/leave-configuration-history-postgres.mjs) · [Platform acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/5)
 
 **Engineering integration candidate, 5 December 2026.** Draft #619 combines transactional notifications and retry history, packaged branding checks, paid-leave amendments, project-scoped utilization reports and dated client planning hours for WOS-OPS-007/008. The PR lists the input commits and the image verification evidence as it becomes available. Match the archive’s `source-commit.txt` to the GitHub test merge and compare its tree to the candidate head. The finance worksheet uses the separately pinned release below. [Engineering candidate](https://github.com/APReddy-AutoBotz/WorkOS/pull/619) · [Historical acceptance evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/469)

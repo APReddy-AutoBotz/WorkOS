@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Leave balance saves return and audit the balance after approved and pending absences have been counted. This also covers the first balance created for a worker who has already requested unpaid leave.
+
 - Concurrent changes to a shared leave type, leave policy or holiday calendar retain the preceding saved version in audit history. Calendar history includes the holiday rows replaced by each save.
 
 - Legacy approval and allocation notices reach Email and Teams after the source transaction commits. Operators can inspect a refused delivery’s next scheduled retry. An uncertain delivery stays on hold for reconciliation.

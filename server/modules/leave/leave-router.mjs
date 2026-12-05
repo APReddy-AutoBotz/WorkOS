@@ -337,16 +337,17 @@ export const createLeaveRouter = ({
           adjusted_days = excluded.adjusted_days,
           available_days = greatest(0, excluded.opening_days + excluded.accrued_days + excluded.adjusted_days - leave_balances.used_days - leave_balances.pending_days),
           updated_at = now()
-        returning *
+        returning id
       `, [parsed.data.id || null, employee.id, parsed.data.leave_type_id, parsed.data.policy_id || null, parsed.data.year, parsed.data.opening_days, parsed.data.accrued_days, parsed.data.adjusted_days]);
       await refreshLeaveBalancesForEmployee(client, employee.id, parsed.data.year);
+      const {rows: [saved]} = await client.query('select * from leave_balances where id = $1', [result.rows[0].id]);
       await audit(client, req, {
         module: 'Leave',
         action: previous ? 'Update Leave Balance' : 'Create Leave Balance',
         entityType: 'LeaveBalance',
-        entityId: result.rows[0].id,
+        entityId: saved.id,
         oldValue: previous,
-        newValue: result.rows[0],
+        newValue: saved,
         details: `${previous ? 'Updated' : 'Created'} leave balance for ${employee.employee_id}`,
         organizationScope: {
           organizationId: employee.organization_id,
@@ -354,7 +355,7 @@ export const createLeaveRouter = ({
         },
       });
       await client.query('commit');
-      res.json(result.rows[0]);
+      res.json(saved);
     } catch (error) {
       await client.query('rollback');
       console.error(error);
