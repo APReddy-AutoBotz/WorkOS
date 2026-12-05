@@ -213,7 +213,7 @@
     "test:actual-work-service": "node --import tsx tests/actual-work-service-smoke.mjs",
     "test:actual-work-postgres": "node tests/actual-work-postgres-smoke.mjs",
     "test:actual-work-journey": "node tests/actual-work-journey-browser-smoke.mjs",
-    "test:calendar-leave-postgres": "node tests/calendar-leave-postgres-smoke.mjs",
+    "test:calendar-leave-postgres": "node tests/calendar-leave-postgres-smoke.mjs && node tests/leave-configuration-history-postgres.mjs",
     "test:calendar-leave": "node tests/calendar-leave-smoke.mjs",
     "test:calendar-leave-service": "node --import tsx tests/calendar-leave-service-smoke.mjs",
     "test:calendar-leave-journey": "node tests/calendar-leave-journey-browser-smoke.mjs",

@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Concurrent changes to a shared leave type, leave policy or holiday calendar retain the preceding saved version in audit history. Calendar history includes the holiday rows replaced by each save.
+
 - Legacy approval and allocation notices reach Email and Teams after the source transaction commits. Operators can inspect a refused delivery’s next scheduled retry. An uncertain delivery stays on hold for reconciliation.
 - Submitted paid-leave amendments use the entitlement for the requested year and leave type.
 - The source scan checks shared modules for prohibited branding, and the production build checks compiled frontend assets.

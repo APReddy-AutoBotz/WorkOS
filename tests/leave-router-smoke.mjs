@@ -53,6 +53,7 @@ const pool = {
     return {
       async query(sql, params = []) {
         transactionQueries.push({sql, params});
+        if (sql.startsWith('select pg_advisory_xact_lock(')) return {rows: []};
         if (sql.startsWith('select pg_advisory_lock(') || sql.startsWith('select pg_advisory_unlock(')) return {rows: []};
         if (sql.includes('from leave_approval_instances') || sql.includes('from leave_selected_approval_policy')) return {rows: [], rowCount: 0};
         if (['begin', 'commit', 'rollback'].includes(sql)) return {rows: []};
@@ -92,7 +93,7 @@ const pool = {
         }
         if (sql.includes('insert into leave_types')) {
           return {rows: [{
-            id: params[0] || 'leave-type-created', code: params[1].toUpperCase(), name: params[2],
+            id: params[0], code: params[1].toUpperCase(), name: params[2],
             paid: params[3], requires_approval: params[4], active: params[5],
           }]};
         }
@@ -213,14 +214,16 @@ try {
     body: {code: 'special', name: 'Special Leave', paid: false},
   });
   assert.equal(createType.status, 200);
-  assert.deepEqual(await createType.json(), {
-    id: 'leave-type-created', code: 'SPECIAL', name: 'Special Leave',
+  const {id: createdTypeId, ...createdType} = await createType.json();
+  assert.match(createdTypeId, /^leave-type-[0-9a-f-]{36}$/);
+  assert.deepEqual(createdType, {
+    code: 'SPECIAL', name: 'Special Leave',
     paid: false, requires_approval: true, active: true,
   });
   assert.equal(auditEvents.at(-1).actor.username, 'synthetic-user');
   assert.equal(auditEvents.at(-1).event.action, 'Create Leave Type');
   assert.equal(auditEvents.at(-1).event.oldValue, null);
-  assert.equal(auditEvents.at(-1).event.newValue.id, 'leave-type-created');
+  assert.equal(auditEvents.at(-1).event.newValue.id, createdTypeId);
   assert.equal(auditEvents.at(-1).event.organizationScope, null,
     'shared leave catalog audit ownership must remain deployment-wide');
   assert(transactionQueries.some(({sql}) => sql === 'commit'));

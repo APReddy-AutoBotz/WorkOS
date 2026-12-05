@@ -1,8 +1,28 @@
+import {randomUUID} from 'node:crypto';
 import {startLeaveApproval,prepareLeaveSourceEdit,retainLeaveCancellation,assertLegacyLeaveApproval,lockLeaveApprovalScope,unlockLeaveApprovalScope} from '../approvals/leave-approval-service.mjs';
 import {Router} from 'express';
 import {z} from 'zod';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './decision-independence.mjs';
 import {quoteCalendarLeave,requireCalendarLeaveQuote,retainCalendarLeave,assertCalendarLeaveDecision,calendarLeaveError} from './calendar-leave-service.mjs';
+
+async function lockLeaveConfiguration(client, kind, requestedId) {
+  const id = requestedId || `${kind}-${randomUUID()}`;
+  // A row lock alone cannot serialize two first saves for the same ID.
+  await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`workos:${kind}:${id}`]);
+  return id;
+}
+
+async function readHolidayCalendarSnapshot(client, id) {
+  const result = await client.query(`
+    select hc.*, coalesce((
+      select json_agg(json_build_object('id', h.id, 'name', h.name, 'date', h.holiday_date, 'type', h.holiday_type)
+        order by h.holiday_date, h.id)
+      from holidays h where h.calendar_id = hc.id
+    ), '[]') as holidays
+    from holiday_calendars hc where hc.id = $1
+  `, [id]);
+  return result.rows[0] ?? null;
+}
 
 export const createLeaveRouter = ({
   pool,
@@ -68,14 +88,15 @@ export const createLeaveRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query('select * from leave_types where id = $1', [parsed.data.id])).rows[0] : null;
+      const id = await lockLeaveConfiguration(client, 'leave-type', parsed.data.id);
+      const previous = (await client.query('select * from leave_types where id = $1', [id])).rows[0] ?? null;
       const result = await client.query(`
         insert into leave_types (id, code, name, paid, requires_approval, active)
-        values (coalesce($1, 'leave-type-' || gen_random_uuid()::text), upper($2), $3, $4, $5, $6)
+        values ($1, upper($2), $3, $4, $5, $6)
         on conflict (id) do update set code = upper(excluded.code), name = excluded.name, paid = excluded.paid,
           requires_approval = excluded.requires_approval, active = excluded.active, updated_at = now()
         returning *
-      `, [parsed.data.id || null, parsed.data.code, parsed.data.name, parsed.data.paid, parsed.data.requires_approval, parsed.data.active]);
+      `, [id, parsed.data.code, parsed.data.name, parsed.data.paid, parsed.data.requires_approval, parsed.data.active]);
       await audit(client, req, {
         module: 'Leave',
         action: previous ? 'Update Leave Type' : 'Create Leave Type',
@@ -121,15 +142,16 @@ export const createLeaveRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query(`${leavePolicySelect} having lp.id = $1`, [parsed.data.id])).rows[0] : null;
+      const id = await lockLeaveConfiguration(client, 'leave-policy', parsed.data.id);
+      const previous = (await client.query(`${leavePolicySelect} having lp.id = $1`, [id])).rows[0] ?? null;
       const result = await client.query(`
         insert into leave_policies (id, name, country, annual_allowance_days, carry_forward_days, accrual_method, status)
-        values (coalesce($1, 'leave-policy-' || gen_random_uuid()::text), $2, $3, $4, $5, $6, $7)
+        values ($1, $2, $3, $4, $5, $6, $7)
         on conflict (id) do update set name = excluded.name, country = excluded.country,
           annual_allowance_days = excluded.annual_allowance_days, carry_forward_days = excluded.carry_forward_days,
           accrual_method = excluded.accrual_method, status = excluded.status, updated_at = now()
         returning *
-      `, [parsed.data.id || null, parsed.data.name, parsed.data.country, parsed.data.annual_allowance_days, parsed.data.carry_forward_days, parsed.data.accrual_method, parsed.data.status]);
+      `, [id, parsed.data.name, parsed.data.country, parsed.data.annual_allowance_days, parsed.data.carry_forward_days, parsed.data.accrual_method, parsed.data.status]);
       await client.query('delete from leave_policy_types where policy_id = $1', [result.rows[0].id]);
       for (const leaveTypeId of parsed.data.leave_type_ids) {
         await client.query('insert into leave_policy_types (policy_id, leave_type_id) values ($1, $2) on conflict do nothing', [result.rows[0].id, leaveTypeId]);
@@ -197,14 +219,15 @@ export const createLeaveRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query('select * from holiday_calendars where id = $1', [parsed.data.id])).rows[0] : null;
+      const id = await lockLeaveConfiguration(client, 'holiday-calendar', parsed.data.id);
+      const previous = await readHolidayCalendarSnapshot(client, id);
       const result = await client.query(`
         insert into holiday_calendars (id, name, country, calendar_year, status)
-        values (coalesce($1, 'holiday-calendar-' || gen_random_uuid()::text), $2, $3, $4, $5)
+        values ($1, $2, $3, $4, $5)
         on conflict (id) do update set name = excluded.name, country = excluded.country,
           calendar_year = excluded.calendar_year, status = excluded.status, updated_at = now()
         returning *
-      `, [parsed.data.id || null, parsed.data.name, parsed.data.country, parsed.data.year, parsed.data.status]);
+      `, [id, parsed.data.name, parsed.data.country, parsed.data.year, parsed.data.status]);
       await client.query('delete from holidays where calendar_id = $1', [result.rows[0].id]);
       for (const holiday of parsed.data.holidays) {
         await client.query(`
@@ -218,7 +241,7 @@ export const createLeaveRouter = ({
         entityType: 'HolidayCalendar',
         entityId: result.rows[0].id,
         oldValue: previous,
-        newValue: { ...result.rows[0], holidays: parsed.data.holidays },
+        newValue: await readHolidayCalendarSnapshot(client, id),
         details: `${previous ? 'Updated' : 'Created'} holiday calendar ${result.rows[0].name}`,
         // Holiday calendars and their holiday rows are shared deployment configuration.
         organizationScope: null,
