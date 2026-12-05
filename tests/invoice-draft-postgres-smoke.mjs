@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertInvoiceDraftAudit,withLegacyInvoiceDraftAudit} from './support/invoice-draft-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -763,13 +764,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           definition: batchDefinition,
           reason: 'Synthetic draft',
         };
-      const first = ok(await request(route + '/batches', { method: 'POST', body: createBody }), 201);
+      const createDraft=()=>request(route + '/batches',{method:'POST',body:createBody});
+      const refusedDraft=await withLegacyInvoiceDraftAudit(pool,false,createDraft);
+      assert.equal(refusedDraft.status,409,JSON.stringify(refusedDraft.body));
+      assert.equal(refusedDraft.body.error.code,'INVOICE_DRAFT_CONFLICT');
+      assert.equal((await pool.query('select id from invoice_draft_batches where request_id=$1',[createBody.requestId])).rowCount,0);
+      const draftWrite=await createDraft();
+      const first=ok(draftWrite,201);
       assert.equal(first.batch.state, 'Draft');
       assert.equal(first.total.lineCount, 0);
       assert.equal(
         ok(await request(route + '/batches', { method: 'POST', body: createBody })).replayed,
         true,
       );
+      const scopedAudit={scope:f,actor:ids.manager};
+      await assertInvoiceDraftAudit(pool,{...scopedAudit,id:first.batch.id,action:'Create Draft',headers:draftWrite.response.headers,
+        before:{state:null,reservedLineCount:0},
+        after:{batchId:first.batch.id,state:'Draft',reservedLineCount:0,sourceType:'TM_SNAPSHOT',
+          ownerUserId:batchDefinition.ownerUserId,ownerRole:batchDefinition.ownerRole}});
       const addBody = {
           expectedOwnerKey: first.ownerKey,
           requestId: randomUUID(),
@@ -777,16 +789,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           itemVersion: 1,
           expectedLineCount: 0,
           reason: 'Synthetic acquire',
-        },
-        responses = await Promise.all([
-          request(route + '/batches/' + first.batch.id + '/lines', { method: 'POST', body: addBody }),
-          request(route + '/batches/' + first.batch.id + '/lines', { method: 'POST', body: addBody }),
-        ]);
-      assert.deepEqual(responses.map((x) => x.status).sort(), [200, 201]);
-      const added = ok(
-        responses.find((x) => x.status === 201),
-        201,
-      );
+        };
+      const acquireInitialLine=()=>request(route+'/batches/'+first.batch.id+'/lines',{method:'POST',body:addBody});
+      const refusedLine=await withLegacyInvoiceDraftAudit(pool,false,acquireInitialLine);
+      assert.equal(refusedLine.status,409,JSON.stringify(refusedLine.body));
+      assert.equal(refusedLine.body.error.code,'INVOICE_DRAFT_CONFLICT');
+      assert.equal((await pool.query('select item_id from invoice_draft_occupancies where item_id=$1',[itemId])).rowCount,0);
+      assert.equal((await pool.query('select id from invoice_draft_lines where batch_id=$1',[first.batch.id])).rowCount,0);
+      const responses=await Promise.all([acquireInitialLine(),acquireInitialLine()]);
+      assert.deepEqual(responses.map(x=>x.status).sort(),[200,201]);
+      const lineWrite=responses.find(x=>x.status===201);
+      const added=ok(lineWrite,201);
+      await assertInvoiceDraftAudit(pool,{...scopedAudit,id:added.line.id,action:'Acquire Item',headers:lineWrite.response.headers,
+        before:{state:'Draft',reservedLineCount:0},
+        after:{batchId:first.batch.id,lineId:added.line.id,itemId,state:'Draft',reservedLineCount:1,
+          sourceType:'TM_SNAPSHOT',eventId:added.line.eventId,itemVersion:1}});
       assert.equal(added.total.lineCount, 1);
       assert.equal(added.total.amount, '125.15');
       assert(!JSON.stringify(added).includes('costValue'));
@@ -831,13 +848,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ),
         'A foreign worker batch and its total are hidden from the list',
       );
-      const second = ok(
-        await request(route + '/batches', {
-          method: 'POST',
-          body: { ...createBody, requestId: randomUUID() },
-        }),
-        201,
-      );
+      const legacyRequest={...createBody,requestId:randomUUID()};
+      const legacyWrite=await withLegacyInvoiceDraftAudit(pool,true,()=>request(route+'/batches',{
+        method:'POST',body:legacyRequest,
+      }));
+      const second=ok(legacyWrite,201);
+      await assertInvoiceDraftAudit(pool,{...scopedAudit,id:second.batch.id,action:'Create Draft',
+        headers:legacyWrite.response.headers,before:null,after:{batchId:second.batch.id}});
       assert.equal(
         (
           await request(route + '/batches/' + second.batch.id + '/lines', {
@@ -883,36 +900,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         expectedLineCount: 1,
         reason: 'Synthetic cancellation',
       };
-      await pool.query(
-        "create function synthetic_invoice_cancel_audit_failure()returns trigger language plpgsql as $$begin if new.module='Invoice Draft' and new.action='Cancel Draft' then raise exception 'Synthetic audit refusal' using errcode='IDR03';end if;return new;end$$;create trigger synthetic_invoice_cancel_audit_failure before insert on audit_logs for each row execute function synthetic_invoice_cancel_audit_failure()",
-      );
-      assert.equal(
-        (
-          await request(route + '/batches/' + first.batch.id + '/cancellations', {
-            method: 'POST',
-            body: cancelBody,
-          })
-        ).status,
-        409,
-      );
+      const cancelDraft=()=>request(route+'/batches/'+first.batch.id+'/cancellations',{method:'POST',body:cancelBody});
+      const refusedCancel=await withLegacyInvoiceDraftAudit(pool,false,cancelDraft);
+      assert.equal(refusedCancel.status,409,JSON.stringify(refusedCancel.body));
+      assert.equal(refusedCancel.body.error.code,'INVOICE_DRAFT_CONFLICT');
       assert.equal(
         (await pool.query('select count(*)::int n from invoice_draft_occupancies where item_id=$1', [itemId]))
           .rows[0].n,
         1,
       );
-      await pool.query(
-        'drop trigger synthetic_invoice_cancel_audit_failure on audit_logs;drop function synthetic_invoice_cancel_audit_failure()',
-      );
-      assert.equal(
-        ok(
-          await request(route + '/batches/' + first.batch.id + '/cancellations', {
-            method: 'POST',
-            body: cancelBody,
-          }),
-          201,
-        ).batch.state,
-        'Cancelled',
-      );
+      assert.equal((await pool.query('select id from invoice_draft_cancellations where batch_id=$1',[first.batch.id])).rowCount,0);
+      const cancellationWrite=await cancelDraft();
+      const cancelledDraft=ok(cancellationWrite,201);
+      assert.equal(cancelledDraft.batch.state,'Cancelled');
       assert.equal(ok(await request(b + '/register')).items.length, 1);
       assert.equal(
         ok(
@@ -923,6 +923,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).replayed,
         true,
       );
+      await assertInvoiceDraftAudit(pool,{...scopedAudit,id:cancelledDraft.cancellation.id,action:'Cancel Draft',
+        headers:cancellationWrite.response.headers,before:{state:'Draft',reservedLineCount:1,reviewId:null},
+        after:{batchId:first.batch.id,cancellationId:cancelledDraft.cancellation.id,state:'Cancelled',
+          reservedLineCount:0,releasedLineCount:1,sourceType:'TM_SNAPSHOT'}});
       const reacquired = ok(
         await request(route + '/batches/' + second.batch.id + '/lines', {
           method: 'POST',
