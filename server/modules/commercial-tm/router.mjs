@@ -1,4 +1,5 @@
 import { registerPeriodRoutes } from './period-versions.mjs';
+import { tmPublicationAudit } from './publication-audit.mjs';
 import { effectiveTmPolicyReview, lockTmPolicyReview, registerTmPolicyReviews } from './policy-reviews.mjs';
 import { Router } from 'express';
 import { tmValuationAuditValue } from '../approvals/commercial-source-lineage-audit.mjs';
@@ -278,7 +279,7 @@ export const createGovernedTmRouter = (o) => {
       action: 'Configure Policy',
       entityType: 'TMPolicy',
       entityId: eventId,
-      newValue: { policyId: eventId, engagementId: d.engagementId },
+      ...(await tmPublicationAudit(c,r,'policy',eventId,{policyId:eventId,engagementId:d.engagementId})),
       reason: 'Protected explicit valuation policy.',
       details: 'No seeded rounding, grant or invoice authority.',
     });

@@ -13,6 +13,7 @@ import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough
 import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 import {assertStagedSourceReviewAudit,withMissingStagedReviewWitness} from './support/staged-source-review-audit-test.mjs';
+import {assertTmPublicationAudit,tmPolicyAuditSnapshot,withMissingTmPublicationPredecessor} from './support/tm-publication-audit-test.mjs';
 
 const inbox='/api/v1/work-approvals/inbox';
 const migration='154_wos06_tm_valuation_policy_reviews';
@@ -157,6 +158,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     checked(await postReview(route+'/publish',{},reviewer),403);
     const publish=()=>postReview(route+'/publish',{});
     checked(await withMissingStagedReviewWitness(pool,publish),409);
+    assert.equal(checked(await withMissingTmPublicationPredecessor(pool,publish),409).error.code,'TM_CONFLICT');
     assert.equal((await effective(next.effectiveFrom)).id,initial.id);
     const publication=await publish();
     const published=checked(publication,201);
@@ -170,6 +172,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const exact=await effective(next.effectiveFrom);
     assert.equal(exact.id,published.publishedPolicyId);
     assert.deepEqual(exact.definition,next.definition);
+    await assertTmPublicationAudit(pool,{scope:f,actor:author,id:exact.id,kind:'policy',
+      headers:publication.response.headers,before:tmPolicyAuditSnapshot(initial),
+      after:{...tmPolicyAuditSnapshot(exact),capChanged:false}});
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[exact.id])).rows[0].policy_review_id,saved.id);
     assert.equal(checked(await get(path,reviewer),200).drafts.find(row=>row.id===saved.id).status,'Applied');
     checked(await postReview(competingRoute+'/decide',{...decision,requestId:randomUUID()},reviewer),409);

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { periodMarginPercent } from './period-margin.mjs';
+import { tmPublicationAudit } from './publication-audit.mjs';
 
 export function registerPeriodRoutes(
   router,
@@ -316,7 +317,7 @@ export function registerPeriodRoutes(
         action: 'Retain Period',
         entityType: 'TMPeriod',
         entityId: id,
-        newValue: { engagementId: q.engagementId, sequence, membershipKey: q.membershipKey },
+        ...(await tmPublicationAudit(c,r,'period',id,{engagementId:q.engagementId,sequence,membershipKey:q.membershipKey})),
         reason: 'Retain inspected period valuations.',
         details: 'Historical native-currency totals.',
       });

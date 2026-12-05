@@ -25,6 +25,7 @@ import {
   adoptTmHierarchyAmendment,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {assertTmPublicationAudit,tmPolicyAuditSnapshot,withMissingTmPublicationPredecessor} from './support/tm-publication-audit-test.mjs';
 const base = '/api/v1/governed-tm-valuations',
   ok = (v, n = 200) => {
     assert.equal(v.status, n, JSON.stringify(v.body));
@@ -181,6 +182,9 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         pw = reply(base + '/policies', 'POST');
         await tm.getByRole('button', { name: 'Record explicit T&M policy', exact: true }).click();
         const policy = (await body(pw, 201)).policy;
+        await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:policy.id,kind:'policy',
+          headers:new Headers((await pw).headers()),before:null,
+          after:{...tmPolicyAuditSnapshot(policy),capChanged:policy.definition.capAmount!==undefined}});
         await tm.getByText(/Policy .* recorded/).waitFor();
         // Put today's policy beyond the default history page using ordinary, prospective writes.
         let latest = policy.id;
@@ -535,6 +539,9 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         ]);
         await tm.getByRole('cell', { name: '60.05%' }).waitFor();
         const versionPath = range.replace('/period-summary', '/period-versions');
+        const periodAuditSnapshot=(period,count)=>({periodId:period.id,engagementId:roots.engagement.id,
+          sequence:period.sequence,startsOn:fx.today,endsOn:fx.today,calculationVersion:'tm-period-margin/1',
+          membershipKey:period.membershipKey,valuationCount:count});
         const snapshotCommand = async (key) => ({
           engagementId: roots.engagement.id,
           start: fx.today,
@@ -546,6 +553,8 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await tm.getByRole('button', { name: 'Retain this period' }).click();
         const frozen = await body(firstWrite, 201);
         assert.equal(frozen.sequence, 1);
+        await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:frozen.id,kind:'period',
+          headers:new Headers((await firstWrite).headers()),before:null,after:periodAuditSnapshot(frozen,1)});
         await tm.getByRole('heading', { name: /Retained version 1/ }).waitFor();
         const firstCommand = await snapshotCommand(frozen.membershipKey);
         assert.equal(
@@ -679,15 +688,10 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         );
         const updated = ok(await request(range + '&includeMembershipKey=true'));
         const nextCommand = await snapshotCommand(updated.membershipKey);
-        await pool.query(
-          "create function synthetic_period_audit_failure() returns trigger language plpgsql as $$begin if new.action='Retain Period' then raise exception 'synthetic period audit failure' using errcode='CTM03'; end if; return new; end$$; create trigger synthetic_period_audit_failure before insert on audit_logs for each row execute function synthetic_period_audit_failure()",
-        );
-        assert.equal(
-          (await request(base + '/period-versions', { method: 'POST', body: nextCommand })).status,
-          409,
-        );
-        assert.equal(ok(await request(versionPath)).sequence, 1);
-        await pool.query('drop trigger synthetic_period_audit_failure on audit_logs');
+        const incomplete=await withMissingTmPublicationPredecessor(pool,()=>
+          request(base+'/period-versions',{method:'POST',body:nextCommand}));
+        assert.equal(ok(incomplete,409).error.code,'TM_CONFLICT');
+        assert.equal(ok(await request(versionPath)).sequence,1);
         const writes = await Promise.all(
           [1, 2].map(() => request(base + '/period-versions', { method: 'POST', body: nextCommand })),
         );
@@ -695,6 +699,9 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.equal(writes[0].body.id, writes[1].body.id);
         const latestPeriod = ok(await request(versionPath));
         assert.equal(latestPeriod.sequence, 2);
+        await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:latestPeriod.id,kind:'period',
+          headers:writes.find(write=>write.status===201).response.headers,before:periodAuditSnapshot(frozen,1),
+          after:periodAuditSnapshot(latestPeriod,2)});
         const nextBudgetPath = base + '/period-versions/' + latestPeriod.id + '/project-budgets?' +
           new URLSearchParams({engagementId:roots.engagement.id,start:fx.today,end:fx.today,sequence:'2'});
         assert.deepEqual(ok(await request(nextBudgetPath)).projects, [{...budgetRows[0], entryCount:'2',
