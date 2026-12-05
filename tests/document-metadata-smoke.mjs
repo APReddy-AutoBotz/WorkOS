@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {publicFrontendEnvironment} from '../scripts/frontend-environment.mjs';
+
+const publicSettings = {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'};
+const reverseOrder = Object.fromEntries(Object.entries(publicSettings).reverse());
+const serializedSettings = settings => JSON.stringify(publicFrontendEnvironment(settings, 'production', true));
+assert.equal(serializedSettings(publicSettings), serializedSettings(reverseOrder),
+  'public build settings must serialize identically in either host enumeration order');
+assert.equal(serializedSettings(publicSettings), serializedSettings({
+  VITE_ALLOW_TEST_FALLBACK: 'false', APP_MODE: 'production', PRIVATE_BUILD_INPUT: 'internal',
+}), 'equivalent resolved settings must produce the same public bundle input');
 
 const sourceDocument = readFileSync('index.html', 'utf8');
 assert.doesNotMatch(sourceDocument, /import\.meta\.env\.VITE_PRODUCT_(?:NAME|LOGO_URL)/);
