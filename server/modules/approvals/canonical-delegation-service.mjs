@@ -6,14 +6,20 @@ const fail=(message,status=409)=>{throw Object.assign(new Error(message),{code:'
 const iso=v=>v==null?null:new Date(v).toISOString();
 export const delegationAvailable=async c=>Boolean((await c.query("select to_regclass('public.canonical_delegations')t")).rows[0].t);
 export const delegationView=r=>({revocation:r.revocation?{id:r.revocation.id,actorId:r.revocation.actor_id,activeRole:r.revocation.active_role,requestId:r.revocation.request_id,reason:r.revocation.reason,operationId:r.revocation.operation_id,createdAt:iso(r.revocation.created_at)}:null,id:r.id,delegatorUserId:r.delegator_user_id,definition:r.definition,requestId:r.request_id,reason:r.reason,operationId:r.operation_id,createdAt:iso(r.created_at),revokedAt:iso(r.revoked_at??null)});
-function delegationAudit(view, reason) {
+function delegationAudit(view, reason, previous = null) {
  const sourceKind=view.definition.sourceKinds[0];
  const reviewPolicies=sourceKind===COMMERCIAL_REVIEW_DELEGATION_KIND;
- if (!reviewPolicies && !COMMERCIAL_DELEGATION_KINDS.includes(sourceKind)) return {newValue:view,reason};
+ if (!reviewPolicies && !COMMERCIAL_DELEGATION_KINDS.includes(sourceKind))
+  return {oldValue:previous,newValue:view,reason};
+ const summarize = state => ({
+  delegationId:state.id,delegatorUserId:state.delegatorUserId,delegateUserId:state.definition.delegateUserId,
+  role:state.definition.role,
+  sourceCount:(reviewPolicies?state.definition.commercialReviewPolicyIds:state.definition.commercialCandidateIds).length,
+  startsAt:state.definition.startsAt,endsAt:state.definition.endsAt,revokedAt:state.revokedAt,
+ });
  return {
-  newValue:{delegationId:view.id,delegatorUserId:view.delegatorUserId,delegateUserId:view.definition.delegateUserId,
-    role:view.definition.role,sourceCount:(reviewPolicies?view.definition.commercialReviewPolicyIds:view.definition.commercialCandidateIds).length,
-    startsAt:view.definition.startsAt,endsAt:view.definition.endsAt,revokedAt:view.revokedAt},
+  oldValue:previous?summarize(previous):null,
+  newValue:summarize(view),
   reason:'Protected commercial delegation evidence retained.',
  };
 }
@@ -63,5 +69,5 @@ export const revokeCanonicalDelegation=async(c,req,id,input,o)=>{
  const fingerprint=capacityHash({id,actorId:req.user.sub,activeRole:req.user.activeRole,...input}),old=(await c.query('select * from canonical_delegation_revocations where delegation_id=$1',[id])).rows[0];
  if(old){if(old.request_id!==input.requestId||old.request_fingerprint!==fingerprint)fail('A different revocation already exists. Read history.');return{delegation:delegationView({...d,revoked_at:old.created_at,revocation:old}),replayed:true};}
  await context(c,req);const revoked=(await c.query('insert into canonical_delegation_revocations(id,delegation_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)returning *',[randomUUID(),id,req.user.sub,req.user.activeRole,input.requestId,fingerprint,input.reason,req.operationId])).rows[0];
- const view=delegationView({...d,revoked_at:revoked.created_at,revocation:revoked});await o.audit(c,req,{module:'Approvals',action:'Revoke Canonical Delegation',entityType:'CanonicalDelegation',entityId:id,...delegationAudit(view,input.reason),details:'Future delegated decisions denied; prior source/actor/clock/receipt evidence retained.'});return{delegation:view,replayed:false};
+ const view=delegationView({...d,revoked_at:revoked.created_at,revocation:revoked});await o.audit(c,req,{module:'Approvals',action:'Revoke Canonical Delegation',entityType:'CanonicalDelegation',entityId:id,...delegationAudit(view,input.reason,delegationView(d)),details:'Future delegated decisions denied; prior source/actor/clock/receipt evidence retained.'});return{delegation:view,replayed:false};
 };

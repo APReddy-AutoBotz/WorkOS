@@ -1,5 +1,6 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
+import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID} from 'node:crypto';
@@ -243,7 +244,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     }
     const engagementDeliveries=await rejectDelegatedBudget(engagementPath,command,grantReceipt.delegation);
     const delegated=await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[delegate,second],{engagementTiming:true});
-    expect(await grantReceipt.revoke(),201);
+    const revokedGrant=await grantReceipt.revoke();
+    expect(revokedGrant,201);
+    await assertCanonicalRevocationAudit(pool,{grant:grantReceipt.delegation,result:revokedGrant,actor:first});
     assert(!(await notify(delegate)).some(notice=>notice.draftId===delegated));
     const retained=(await scoped(engagementPath,applicant)).drafts.find(row=>row.id===delegated);
     assert.equal(retained.delegations[0].eligible,false);

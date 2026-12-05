@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import { fileURLToPath } from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -178,9 +179,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       };
       const revokeGrant = async (grant,identity) => {
         const history = ok(await request(grantRoute,{identity}),200);
-        return ok(await request(grantRoute+'/'+grant.id+'/revoke',{method:'POST',identity,body:{
+        const result=await request(grantRoute+'/'+grant.id+'/revoke',{method:'POST',identity,body:{
           expectedOwnerKey:history.ownerKey,requestId:randomUUID(),reason:'Synthetic commercial grant revoked',
-        }})).delegation;
+        }});
+        const revoked=ok(result).delegation;
+        await assertCanonicalRevocationAudit(pool,{grant,result,actor:identity});
+        return revoked;
       };
       const browserNotice = async (context, origin, receipt, title) => {
         const page = await context.newPage();

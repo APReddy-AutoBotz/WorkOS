@@ -1,5 +1,6 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
+import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import {randomUUID} from 'node:crypto';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedDelegationFixture,proveDelegationFlow} from './support/canonical-delegation-test.mjs';
@@ -79,7 +80,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await pool.query(`create function synthetic_delegate_stage_failure()returns trigger language plpgsql as $$begin if exists(select 1 from assignment_approval_recipients r join assignment_approval_events e on e.id=r.event_id where r.id=new.recipient_id and e.instance_id='${corrected.id}'::uuid and e.transition_sequence=1)then raise exception 'Synthetic delegated decision handoff failure';end if;return new;end$$;create trigger synthetic_delegate_stage before insert on assignment_approval_deliveries for each row execute function synthetic_delegate_stage_failure()`);
   const exact=randomUUID();try{assert.equal((await decideDelegationInstance(request,ids.delegate,'Creation',corrected,'Approved',exact)).status,503);assert.deepEqual(await canonicalSnapshot(pool,protectedTables),decisionBefore);}finally{await pool.query('drop trigger synthetic_delegate_stage on assignment_approval_deliveries;drop function synthetic_delegate_stage_failure()');}
   const correctedDecision=ok(await decideDelegationInstance(request,ids.delegate,'Creation',corrected,'Approved',exact),201);assert(correctedDecision.receipt.delegationBindingId);assert.equal(ok(await decideDelegationInstance(request,ids.delegate,'Creation',corrected,'Approved',exact)).receipt.id,correctedDecision.receipt.id);
-  const revokeSource=ok(await create(),201).instance,revokeKey=randomUUID(),revocationRace=await Promise.all([decideDelegationInstance(request,ids.delegate,'Creation',revokeSource),revokeDelegation(request,ids.manager,adopted.id,revokeKey)]);assert.equal(revocationRace[1].status,201);assert([201,403].includes(revocationRace[0].status));assert.equal((await decideDelegationInstance(request,ids.delegate,'Creation',await readDelegationInstance(request,'Creation',current.id))).status,403);assert.equal(ok(await revokeDelegation(request,ids.manager,adopted.id,revokeKey)).replayed,true);
+  const revokeSource=ok(await create(),201).instance,revokeKey=randomUUID();
+  assert.equal((await revokeDelegation(request,ids.delegate,adopted.id,revokeKey)).status,404);
+  await pool.query(`create function refuse_delegation_revocation_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic revocation audit refusal'; end $$;
+    create trigger refuse_delegation_revocation_audit before insert on audit_logs for each row
+    when (new.action='Revoke Canonical Delegation') execute function refuse_delegation_revocation_audit()`);
+  try {
+    const refused=await revokeDelegation(request,ids.manager,adopted.id,revokeKey);
+    assert.equal(refused.status,503);
+    assert.equal((await pool.query('select count(*)::int n from canonical_delegation_revocations where delegation_id=$1',
+      [adopted.id])).rows[0].n,0);
+    assert.equal((await pool.query('select count(*)::int n from audit_logs where operation_id=$1',
+      [refused.response.headers.get('x-operation-id')])).rows[0].n,0);
+  } finally {
+    await pool.query('drop trigger refuse_delegation_revocation_audit on audit_logs; drop function refuse_delegation_revocation_audit()');
+  }
+  const revocationRace=await Promise.all([decideDelegationInstance(request,ids.delegate,'Creation',revokeSource),
+    revokeDelegation(request,ids.manager,adopted.id,revokeKey)]);
+  assert.equal(revocationRace[1].status,201);assert([201,403].includes(revocationRace[0].status));
+  assert.equal((await decideDelegationInstance(request,ids.delegate,'Creation',await readDelegationInstance(request,'Creation',current.id))).status,403);
+  assert.equal(ok(await revokeDelegation(request,ids.manager,adopted.id,revokeKey)).replayed,true);
+  await assertCanonicalRevocationAudit(pool,{grant:adopted,result:revocationRace[1],actor:ids.manager});
   const retained=await readDelegationInstance(request,'Creation',corrected.id);assert.equal(retained.transitions[0].actorId,ids.delegate.id);assert(retained.delegations[0].revokedAt);assert.equal(retained.delegations[0].eligible,false);
   // Real UTC expiry; no profile backdating or injected clock.
   const expiryDef=delegationDefinition(fx,{sourceKinds:['Creation'],workerIds:[f.ownerId],startsAt:new Date(Date.now()+1500).toISOString(),endsAt:new Date(Date.now()+5000).toISOString()}),expiry=ok(await adoptDelegation(request,ids.manager,expiryDef),201).delegation;await waitForDelegationStart(expiryDef);const beforeExpiry=ok(await create(),201).instance,afterExpiry=ok(await create(),201).instance,expiryRequest=randomUUID(),accepted=ok(await decideDelegationInstance(request,ids.delegate,'Creation',beforeExpiry,'Approved',expiryRequest),201);await delay(Math.max(0,Date.parse(expiryDef.endsAt)-Date.now()+50));assert.equal((await decideDelegationInstance(request,ids.delegate,'Creation',afterExpiry)).status,403);assert.equal(ok(await decideDelegationInstance(request,ids.delegate,'Creation',beforeExpiry,'Approved',expiryRequest)).receipt.id,accepted.receipt.id);assert.equal((await readDelegationInstance(request,'Creation',beforeExpiry.id)).transitions.length,1);

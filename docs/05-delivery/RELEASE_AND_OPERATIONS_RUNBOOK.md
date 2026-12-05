@@ -946,6 +946,10 @@ Delivery history uses current recipient organization/entity and worker visibilit
 
 In Notification Center, **Mark read** records the first read timestamp and a `Mark Notification Read` audit entry together. Use the response operation ID to locate the actor, active role, legal entity and before/after read timestamps. Concurrent and repeated acknowledgements return the stored timestamp. If audit persistence fails, the notification stays unread and the operator can retry after recovery. Existing read timestamps remain valid. Rollback requires only the application version. Preserve the audit history and recognize that an older build can record new read timestamps without audit entries.
 
+## Canonical delegation revocation audit
+
+Use the revocation operation ID to find the grant snapshot before and after revocation. Protected commercial grant snapshots contain the source count, actor identifiers, role, window, and revocation timestamp. Exact candidate and policy identifiers and free-text reasons stay in protected grant history. Audit failure rolls back the revocation. Exact replay returns the retained revocation without a second audit entry. Application rollback preserves grants and receipts. Restore the fixed build to resume before snapshots for new revocations.
+
 ## Invoice correction decision audit
 
 Apply migration 193 before enabling review snapshots for invoice correction decisions. Use the decision operation ID to locate the full-line reversal or charge-adjustment audit entry. Compare the review, policy, confirmation, stage count and the review status before and after the decision with the retained review and decision. An intermediate approval leaves the review pending. A duplicate request keeps the original decision and audit entry. If the audit write fails, the decision and its notices roll back together. Keep migration 193 during application rollback. The previous application revision can still save its original reference receipt. Existing decisions and audits are retained. Restore the fixed build to resume complete snapshots.
