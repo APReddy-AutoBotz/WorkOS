@@ -8,6 +8,7 @@ import {
   commercialFixture as scope,
 } from './support/commercial-drafting-test.mjs';
 import { runMigrations } from '../server/migration-runner.mjs';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import { seedWorkApproval, readApprovalOwner } from './support/work-approval-test.mjs';
 import {
   grantAmendmentPermissions,
@@ -119,7 +120,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(legacyReceipt.length,1);
       assert.equal(legacyReceipt[0].old_value,null);
       assert.deepEqual(legacyReceipt[0].new_value,{routeId:legacy.id,routeKey:legacy.routeKey});
-      assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[migration]);
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration));
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
       assert.equal(ok(await post('/routes',legacyCmd)).replayed,true);
       assert.deepEqual(await readAudit(legacy.id),legacyReceipt);
