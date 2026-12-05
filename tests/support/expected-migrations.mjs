@@ -220,6 +220,7 @@ const expected = [
   '191_wos07_manual_teams_action_delivery',
   '192_wos07_legacy_notification_channel_delivery',
   '193_wos06_invoice_reversal_decision_audit',
+  '194_wos06_invoice_confirmation_state_audit',
 ];
 
 export function expectedMigrationsFrom(first) {

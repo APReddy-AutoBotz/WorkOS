@@ -923,12 +923,19 @@ export const createInvoiceCsvRouter = (o) => {
             ['MILESTONE_ACCEPTANCE','FULL_LINE_REVERSAL','RETAINER_PERIOD','MANAGED_SERVICE_UNIT','MANAGED_SERVICE_PERIOD','FIXED_FEE_INSTALLMENT'].includes(row.source_type) ? [...confirmationArgs,row.source_type] : confirmationArgs,
           )
         ).rows[0];
+      const {rows:[{available: stateAudit}]} = await c.query(
+        "select exists(select 1 from schema_migrations where id = '194_wos06_invoice_confirmation_state_audit') as available",
+      );
+      const artifactEvidence = {batchId: row.id, artifactId: a.id, artifactVersion: a.version, sha256: a.sha256};
+      if (stateAudit) await c.query("select set_config('workos.invoice_confirmation_audit_version','state-v1',true)");
       await o.audit(c, r, {
         module: 'Invoice Billing Confirmation',
         action: 'Record Manual Attestation',
         entityType: 'InvoiceBatchConfirmation',
         entityId: confirmationId,
-        newValue: { confirmationId, batchId: row.id, artifactId: a.id, sha256: a.sha256 },
+        oldValue: stateAudit ? {...artifactEvidence, batchState: row.state, confirmationId: null} : null,
+        newValue: stateAudit ? {...artifactEvidence, batchState: 'Billed/Confirmed', confirmationId}
+          : {confirmationId, batchId: row.id, artifactId: a.id, sha256: a.sha256},
         reason: 'Scoped user attestation.',
         details: 'User-entered reference; no provider verification, payment or ledger posting.',
       });
