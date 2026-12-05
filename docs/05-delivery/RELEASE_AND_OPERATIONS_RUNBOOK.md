@@ -585,6 +585,14 @@ Reload terminology reads the currently effective version. Same-date saves replac
 Actor/role/permission/token/scope changes clear draft ownership. An already submitted save can complete in its original scope but cannot restore a stale draft or report success in a replacement context. Access/validation/conflict/unavailable/unknown outcomes use safe messages; unknown mutation outcomes require reload, not automatic retry. The [bounded task](../tasks/TERMINOLOGY-CONFIGURATION-EDITOR.md) records production-service/browser/runtime/date evidence and local limits. Roll back by reverting the isolated increment; no migrations or authoritative record conversion. Branding, production-email, whole guided setup and release acceptance remain separate.
 
 
+## Reconcile organization setup dates
+
+Use the stored calendar dates when reviewing catalog versions, working calendars, holidays and reporting periods. Each setup API returns effective dates, holiday dates and period boundaries as `YYYY-MM-DD`. Audit creation times and other timestamps still identify instants. Compare the effective dates in a new audit entry with the setup receipt. Older entries can show a timestamp for a date field. Reconcile those with the source record or corresponding version and preserve the original entry.
+
+To close approvals after submissions have closed, submit the period’s original name, start and end dates with the new status. A protected change of dates is refused. Financial locking continues through the separately authorized financial-period review. If an older instance refuses the original boundaries, retry on a corrected writer after checking the saved state.
+
+This is an application-only change. During rollback, keep setup writes for these catalogs, calendars, holidays and periods on a compatible version, or pause them across instances. Retain definitions, version history, period state and audit rows. Verify both setup API aliases read the stored dates before resuming writes.
+
 ## Working calendar inspector (bounded Draft increment)
 
 With settings-management access and an authorized selected organization/legal entity, use Admin → Working Calendars or Governance Settings → Inspect working calendars. These entry points do not wait for unrelated catalog loads. The inspector captures the current UTC calendar date once per reload and passes it to both existing GET readers. It shows effective saved calendar versions and lazily loads selected-calendar holiday versions. Active/inactive flags are persisted metadata. A holiday's saved date can be outside the current year; the effective bounds govern inclusion. Worker groups are displayed only as saved version-row IDs. No winning worker calendar, assignment, capacity or legacy utilization integration is implied.

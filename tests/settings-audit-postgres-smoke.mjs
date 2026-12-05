@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {checkReportingPeriodDates, checkSetupRetirementDates} from './support/setup-business-dates.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {commercialFixture as fixture, withCommercialApi, withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
@@ -174,6 +175,7 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   });
   const original=await publishCatalog('Synthetic original department','2030-01-01');
   assert.equal(original.status,201,JSON.stringify(original.body));
+  assert.equal(original.body.effective_from,'2030-01-01');
   assert.equal((await publishCatalog('Synthetic unauthorized department','2030-02-01',{identity:identities.reader})).status,403);
   assert.equal((await publishCatalog('Synthetic out-of-scope department','2030-02-01',{fields:{legalEntityId:fixture.otherLegalEntityId}})).status,403);
   const storedCatalog=()=>pool.query(`select id,effective_to::text,active from organization_catalog_items
@@ -205,7 +207,10 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   assert.deepEqual(closure.old_value,original.body);
   const {updated_at:updatedAt,...closedRecord}=closure.new_value;
   const {updated_at:originalUpdatedAt,...originalRecord}=original.body;
-  assert.deepEqual({...closedRecord,effective_to:closedRecord.effective_to.slice(0,10)},{...originalRecord,effective_to:'2030-01-31'});
+  assert.deepEqual(closedRecord,{...originalRecord,effective_to:'2030-01-31'});
+  const priorCatalog=await request(catalogPath+'?asOf=2030-01-31');
+  assert.equal(priorCatalog.status,200);
+  assert.deepEqual(priorCatalog.body.find(row=>row.id===original.body.id),closure.new_value);
   assert.ok(updatedAt>=originalUpdatedAt);
   assert.equal(creation.action,'Create Catalog Item');
   assert.deepEqual(creation.new_value,successor);
@@ -239,7 +244,7 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
     const closed=rows.find(row=>row.action===closeAction);
     const published=rows.find(row=>row.action===publishAction&&row.new_value.id===current.id);
     assert.deepEqual(closed.old_value,previous);
-    assert.deepEqual({...closed.new_value,effective_to:closed.new_value.effective_to.slice(0,10)},
+    assert.deepEqual(closed.new_value,
       {...previous,effective_to:dayBefore});
     assert.deepEqual(published.new_value,current);
     assert.ok(closed.operation_id);
@@ -261,6 +266,7 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
       hoursPerDay:8,effectiveFrom:'2030-01-01',applicability};
     const initial=await request(calendarPath,{method:'POST',body:fields});
     assert.equal(initial.status,201,JSON.stringify(initial.body));
+    assert.equal(initial.body.effective_from,fields.effectiveFrom);
     const replacement={...fields,hoursPerDay:7.5,effectiveFrom:'2030-02-01'};
     if(applicability.type==='legal_entity'){
       assert.equal((await request(calendarPath,{method:'POST',body:replacement,identity:identities.reader})).status,403);
@@ -291,6 +297,7 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   const holidayFields={holidayDate:'2030-05-10',label:'Synthetic company holiday',holidayType:'Company',effectiveFrom:'2030-02-10'};
   const holiday=await request(holidayPath,{method:'POST',body:holidayFields});
   assert.equal(holiday.status,201,JSON.stringify(holiday.body));
+  assert.deepEqual([holiday.body.holiday_date,holiday.body.effective_from],[holidayFields.holidayDate,holidayFields.effectiveFrom]);
   const reviseHoliday=holidayPath+'/'+holiday.body.holiday_id;
   const newHoliday={...holidayFields,label:'Synthetic revised company holiday',effectiveFrom:'2030-03-01'};
   await pool.query(`create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
@@ -302,11 +309,14 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
     [{id:holiday.body.id,effective_to:null}]);
   const holidayUpdate=await request(reviseHoliday.replace(calendarPath,calendarAlias),{method:'PUT',body:newHoliday});
   assert.equal(holidayUpdate.status,200,JSON.stringify(holidayUpdate.body));
+  assert.deepEqual([holidayUpdate.body.holiday_date,holidayUpdate.body.effective_from],[newHoliday.holidayDate,newHoliday.effectiveFrom]);
   assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,409);
   verifyCalendarAudit(await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id]),
     'Close Superseded Calendar Holiday Version','Update Calendar Holiday',holiday.body,holidayUpdate.body,'2030-02-28');
 
   const configurationDate='2040-01-01';
+  await checkReportingPeriodDates(pool, request, identities, fixture);
+  await checkSetupRetirementDates(pool, request);
   const terminology=Object.fromEntries(['employee','manager','teamLead','businessUnit','region','regionalOwner','engagement','project','worklog']
     .map(key=>[key,{singular:'Synthetic '+key,plural:'Synthetic '+key+'s',helpText:'Synthetic configuration'}]));
   const termPath='/api/v1/organization-setup/terminology';
@@ -501,5 +511,5 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   assert.equal((await save(42)).status,500);
   assert.deepEqual((await request('/api/settings')).body,before);
   assert.equal((await audit()).rowCount,3);
-},{afterApi:verifyLegalEntityProfileAudit});
+},{timeZone:'Asia/Kolkata',afterApi:verifyLegalEntityProfileAudit});
 console.log('Concurrent settings, catalog, role-permission and individual grant audit history, per-save responses and atomic rollback passed.');

@@ -80,7 +80,6 @@ export const resolveOrganizationScope = async (database, request) => {
 
 const asOfPredicate = (alias, parameter) =>
   `${alias}.effective_from <= ${parameter} and (${alias}.effective_to is null or ${alias}.effective_to >= ${parameter})`;
-const dateOnly = value => value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
 
 const isLocale = value => { try { return Intl.getCanonicalLocales(value).length === 1; } catch { return false; } };
 const isTimeZone = value => { try { new Intl.DateTimeFormat('en', { timeZone:value }).format(); return true; } catch { return false; } };
@@ -211,8 +210,8 @@ export const registerOrganizationSetupRoutes = ({
       const organization=(await client.query('select * from organizations where id=$1 for update',[req.organizationScope.organizationId])).rows[0];
       const organizationScope={organizationId:organization.id,legalEntityId:null};
       const latest=(await client.query('select *,effective_from::text effective_from,effective_to::text effective_to from organization_profile_versions where organization_id=$1 order by organization_profile_versions.effective_from desc limit 1 for update',[req.organizationScope.organizationId])).rows[0];
-      if(latest&&parsed.data.effectiveFrom<dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Organization profile version is stale',code:'ORGANIZATION_PROFILE_VERSION_CONFLICT'});}
-      if(latest&&parsed.data.effectiveFrom>dateOnly(latest.effective_from)&&latest.effective_to==null){
+      if(latest&&parsed.data.effectiveFrom<latest.effective_from){await client.query('rollback');return res.status(409).json({error:'Organization profile version is stale',code:'ORGANIZATION_PROFILE_VERSION_CONFLICT'});}
+      if(latest&&parsed.data.effectiveFrom>latest.effective_from&&latest.effective_to==null){
         const {rows:[closed]}=await client.query(`update organization_profile_versions set effective_to=$2::date-1
           where id=$1 returning *,effective_from::text effective_from,effective_to::text effective_to`,[latest.id,parsed.data.effectiveFrom]);
         await audit(client,req,{module:'Organization Setup',action:'Close Superseded Organization Profile',entityType:'Organization',
@@ -274,8 +273,8 @@ export const registerOrganizationSetupRoutes = ({
         authority_effective_to::text authority_effective_to from legal_entity_profile_versions
         where legal_entity_id=$1 order by legal_entity_profile_versions.effective_from desc limit 1 for update`,[previous?.id||''])).rows[0];
       const currentDate=new Date().toISOString().slice(0,10);
-      const exactVersionIsHistorical=exactVersion&&exactVersion.effective_to&&dateOnly(exactVersion.effective_to)<currentDate;
-      if(exactVersionIsHistorical||!exactVersion&&latest&&parsed.data.effectiveFrom<dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Legal entity profile version is stale',code:'LEGAL_ENTITY_VERSION_CONFLICT'});}
+      const exactVersionIsHistorical=exactVersion&&exactVersion.effective_to&&exactVersion.effective_to<currentDate;
+      if(exactVersionIsHistorical||!exactVersion&&latest&&parsed.data.effectiveFrom<latest.effective_from){await client.query('rollback');return res.status(409).json({error:'Legal entity profile version is stale',code:'LEGAL_ENTITY_VERSION_CONFLICT'});}
       if(previous&&(parsed.data.status==='Inactive'||parsed.data.effectiveTo)){
         const deps=await client.query(`select id from employees where organization_id=$1 and legal_entity_id=$2 and status<>'Exited'
           union all select id from projects where organization_id=$1 and legal_entity_id=$2 and status in ('Proposed','Active','On Hold')
@@ -295,7 +294,7 @@ export const registerOrganizationSetupRoutes = ({
         [id,parsed.data.legalName,parsed.data.address.countryCode,parsed.data.status,parsed.data.effectiveTo||null,parsed.data.effectiveFrom]):
         await client.query(`insert into legal_entities(id,organization_id,code,name,country_code,status,effective_from,effective_to) values($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
           [id,req.organizationScope.organizationId,parsed.data.code,parsed.data.legalName,parsed.data.address.countryCode,parsed.data.status,parsed.data.effectiveFrom,parsed.data.effectiveTo||null]);
-      if(!exactVersion&&latest&&parsed.data.effectiveFrom>dateOnly(latest.effective_from)&&latest.effective_to==null){
+      if(!exactVersion&&latest&&parsed.data.effectiveFrom>latest.effective_from&&latest.effective_to==null){
         const {rows:[closed]}=await client.query(`update legal_entity_profile_versions set effective_to=$2::date-1
           where id=$1 returning id,effective_from::text effective_from,effective_to::text effective_to`,[latest.id,parsed.data.effectiveFrom]);
         await audit(client,req,{module:'Organization Setup',action:'Close Superseded Legal Entity Profile',entityType:'Legal Entity',
@@ -326,7 +325,7 @@ export const registerOrganizationSetupRoutes = ({
   router.get('/catalogs/:type', requirePermission('settings.manage'), asyncHandler(async (req, res) => {
     if (!catalogTypes.includes(req.params.type)) return res.status(404).json({ error: 'Unknown organization catalog' });
     const asOf = req.setupAsOf;
-    const result = await pool.query(`select * from organization_catalog_items i where i.organization_id=$1
+    const result = await pool.query(`select *, effective_from::text, effective_to::text from organization_catalog_items i where i.organization_id=$1
       and i.catalog_type=$2 and (i.legal_entity_id is null or i.legal_entity_id=$3)
       and ${asOfPredicate('i', '$4')} order by i.name, i.code, i.effective_from desc limit $5`,
     [req.organizationScope.organizationId, req.params.type, req.organizationScope.legalEntityId, asOf, MAX_SETUP_ROWS]);
@@ -351,28 +350,28 @@ export const registerOrganizationSetupRoutes = ({
         [parsed.data.parentId, req.organizationScope.organizationId, req.params.type, req.organizationScope.legalEntityId]);
         if (!parent.rowCount) { await client.query('rollback'); return res.status(409).json({ error:'Parent is unavailable in this scope', code:'INVALID_CATALOG_PARENT' }); }
       }
-      const latest = (await client.query(`select * from organization_catalog_items
+      const latest = (await client.query(`select *, effective_from::text, effective_to::text from organization_catalog_items
         where organization_id=$1 and catalog_type=$2 and code=$3 and legal_entity_id=$4
-        order by effective_from desc limit 1 for update`,
+        order by organization_catalog_items.effective_from desc limit 1 for update`,
       [req.organizationScope.organizationId, req.params.type, parsed.data.code, legalEntityId])).rows[0];
-      if (latest && parsed.data.effectiveFrom <= dateOnly(latest.effective_from)) {
+      if (latest && parsed.data.effectiveFrom <= latest.effective_from) {
         await client.query('rollback');
         return res.status(409).json({ error:'Catalog versions must be added after the latest version', code:'CATALOG_VERSION_CONFLICT' });
       }
-      if (latest?.effective_to && parsed.data.effectiveFrom <= dateOnly(latest.effective_to)) {
+      if (latest?.effective_to && parsed.data.effectiveFrom <= latest.effective_to) {
         await client.query('rollback');
         return res.status(409).json({ error:'Catalog version overlaps existing history', code:'CATALOG_VERSION_CONFLICT' });
       }
       if (latest && latest.effective_to == null) {
         const {rows:[closed]} = await client.query(`update organization_catalog_items
-          set effective_to=$2::date-1,updated_at=now() where id=$1 returning *`, [latest.id,parsed.data.effectiveFrom]);
+          set effective_to=$2::date-1,updated_at=now() where id=$1 returning *, effective_from::text, effective_to::text`, [latest.id,parsed.data.effectiveFrom]);
         await audit(client,req,{module:'Organization Setup',action:'Close Superseded Catalog Version',entityType:req.params.type,
           entityId:latest.id,oldValue:latest,newValue:closed,reason:'New catalog version takes effect.',
           details:'Closed the preceding version when publishing its successor'});
       }
       const result = await client.query(`insert into organization_catalog_items
         (organization_id,legal_entity_id,catalog_type,code,name,parent_id,effective_from)
-        values($1,$2,$3,$4,$5,$6,$7) returning *`, [req.organizationScope.organizationId, legalEntityId,
+        values($1,$2,$3,$4,$5,$6,$7) returning *, effective_from::text, effective_to::text`, [req.organizationScope.organizationId, legalEntityId,
         req.params.type, parsed.data.code, parsed.data.name, parsed.data.parentId || null, parsed.data.effectiveFrom]);
       await audit(client, req, { module:'Organization Setup', action:'Create Catalog Item', entityType:req.params.type,
         entityId:result.rows[0].id, newValue:result.rows[0], details:'Created organization-scoped catalog item' });
@@ -389,7 +388,7 @@ export const registerOrganizationSetupRoutes = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const item = (await client.query(`select * from organization_catalog_items where id=$1 and organization_id=$2
+      const item = (await client.query(`select *, effective_from::text, effective_to::text from organization_catalog_items where id=$1 and organization_id=$2
         and catalog_type=$3 and legal_entity_id=$4 for update`,
       [req.params.id, req.organizationScope.organizationId, req.params.type, req.organizationScope.legalEntityId])).rows[0];
       if (!item) { await client.query('rollback'); return res.status(404).json({ error:'Catalog item not found' }); }
@@ -402,7 +401,7 @@ export const registerOrganizationSetupRoutes = ({
           and legal_entity_id=$3 and lifecycle_status in ('Active','On Leave') ${currentLegacy} limit $4`,
       [item.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId, MAX_DEPENDENCIES + 1]);
       if (dependencies.rows.length) { await client.query('rollback'); return res.status(409).json({ error:'Active dependencies prevent retirement', code:'CATALOG_IN_USE', dependencies:dependencies.rows.slice(0,MAX_DEPENDENCIES), truncated:dependencies.rows.length>MAX_DEPENDENCIES }); }
-      const result = await client.query('update organization_catalog_items set active=false,effective_to=coalesce(effective_to,current_date),updated_at=now() where id=$1 returning *',[item.id]);
+      const result = await client.query('update organization_catalog_items set active=false,effective_to=coalesce(effective_to,current_date),updated_at=now() where id=$1 returning *, effective_from::text, effective_to::text',[item.id]);
       await audit(client,req,{module:'Organization Setup',action:'Retire Catalog Item',entityType:req.params.type,entityId:item.id,oldValue:item,newValue:result.rows[0],details:'Retired catalog item after dependency analysis'});
       await client.query('commit'); res.json(result.rows[0]);
     } catch(error) { await client.query('rollback'); if(error.code==='WKT01')return res.status(409).json({error:'Current or scheduled worker assignments prevent retirement',code:'CATALOG_IN_USE'}); console.error(error); res.status(500).json({error:'Catalog retirement failed'}); } finally { client.release(); }
@@ -435,13 +434,13 @@ export const registerOrganizationSetupRoutes = ({
           and $4::date between effective_from and coalesce(effective_to,'infinity'::date)`,[scope.workerGroupId,req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.effectiveFrom]);
         if(!group.rowCount){await client.query('rollback');return res.status(404).json({error:'Worker group not found',code:'CALENDAR_WORKER_GROUP_NOT_FOUND'});}}
       const values=[req.organizationScope.organizationId,scope.applicabilityType,scope.legalEntityId,scope.countryCode,scope.countryAuthorityLegalEntityId,scope.workerGroupId,parsed.data.code];
-      const latest=(await client.query(`select * from working_calendars where organization_id=$1 and applicability_type=$2
+      const latest=(await client.query(`select *, effective_from::text, effective_to::text from working_calendars where organization_id=$1 and applicability_type=$2
         and legal_entity_id is not distinct from $3 and country_code is not distinct from $4
         and country_authority_legal_entity_id is not distinct from $5 and worker_group_id is not distinct from $6
-        and code=$7 order by effective_from desc limit 1 for update`,values)).rows[0];
-      if(latest&&parsed.data.effectiveFrom<=dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Calendar version conflict',code:'CALENDAR_VERSION_CONFLICT'});}
+        and code=$7 order by working_calendars.effective_from desc limit 1 for update`,values)).rows[0];
+      if(latest&&parsed.data.effectiveFrom<=latest.effective_from){await client.query('rollback');return res.status(409).json({error:'Calendar version conflict',code:'CALENDAR_VERSION_CONFLICT'});}
       if(latest&&latest.effective_to==null){
-        const {rows:[closed]}=await client.query('update working_calendars set effective_to=$2::date-1 where id=$1 returning *',
+        const {rows:[closed]}=await client.query('update working_calendars set effective_to=$2::date-1 where id=$1 returning *, effective_from::text, effective_to::text',
           [latest.id,parsed.data.effectiveFrom]);
         await audit(client,req,{module:'Organization Setup',action:'Close Superseded Calendar Version',entityType:'Working Calendar',
           entityId:latest.id,oldValue:latest,newValue:closed,reason:'New working calendar version takes effect.',
@@ -449,13 +448,13 @@ export const registerOrganizationSetupRoutes = ({
       }
       const result=await client.query(`insert into working_calendars(organization_id,applicability_type,legal_entity_id,country_code,
         country_authority_legal_entity_id,worker_group_id,code,name,timezone,working_days,hours_per_day,effective_from)
-        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,[...values,parsed.data.name,parsed.data.timezone,parsed.data.workingDays,parsed.data.hoursPerDay,parsed.data.effectiveFrom]);
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *, effective_from::text, effective_to::text`,[...values,parsed.data.name,parsed.data.timezone,parsed.data.workingDays,parsed.data.hoursPerDay,parsed.data.effectiveFrom]);
       await audit(client,req,{module:'Organization Setup',action:'Version Calendar',entityType:'Working Calendar',entityId:result.rows[0].id,newValue:result.rows[0],details:'Created an effective-dated working calendar version'}); await client.query('commit');res.status(201).json(result.rows[0]);
     }catch(error){await client.query('rollback');if(['23P01','23505'].includes(error.code))return res.status(409).json({error:'Calendar version conflict',code:'CALENDAR_VERSION_CONFLICT'});res.status(500).json({error:'Calendar creation failed'});}finally{client.release();}
   }));
   router.post('/calendars/:id/retire',requirePermission('settings.manage'),asyncHandler(async(req,res)=>{
     const client=await pool.connect();try{await client.query('begin');
-      const calendar=(await client.query(`select * from working_calendars where id=$1 and organization_id=$2 and (
+      const calendar=(await client.query(`select *, effective_from::text, effective_to::text from working_calendars where id=$1 and organization_id=$2 and (
         (applicability_type='legal_entity' and legal_entity_id=$3) or
         (applicability_type='country' and country_authority_legal_entity_id=$3) or
         (applicability_type='worker_group' and exists(select 1 from organization_catalog_items where id=worker_group_id and organization_id=$2 and (legal_entity_id is null or legal_entity_id=$3)))) for update`,[req.params.id,req.organizationScope.organizationId,req.organizationScope.legalEntityId])).rows[0];
@@ -465,7 +464,7 @@ export const registerOrganizationSetupRoutes = ({
         union all select holiday_id,'holiday' from working_calendar_holidays where calendar_id=$1 and organization_id=$2 and active=true
         and current_date between effective_from and coalesce(effective_to,'infinity'::date) limit $3`,[calendar.id,req.organizationScope.organizationId,MAX_DEPENDENCIES+1]);
       if(dependencies.rowCount){await client.query('rollback');return res.status(409).json({error:'Active dependencies prevent calendar retirement',code:'CALENDAR_IN_USE',dependencies:dependencies.rows.slice(0,MAX_DEPENDENCIES)});}
-      const result=await client.query(`update working_calendars set active=false,effective_to=least(coalesce(effective_to,current_date),current_date) where id=$1 returning *`,[calendar.id]);
+      const result=await client.query(`update working_calendars set active=false,effective_to=least(coalesce(effective_to,current_date),current_date) where id=$1 returning *, effective_from::text, effective_to::text`,[calendar.id]);
       await audit(client,req,{module:'Organization Setup',action:'Retire Calendar',entityType:'Working Calendar',entityId:calendar.id,oldValue:calendar,newValue:result.rows[0],details:'Retired working calendar after dependency analysis'});
       await client.query('commit');res.json(result.rows[0]);
     }catch(error){await client.query('rollback');res.status(500).json({error:'Calendar retirement failed'});}finally{client.release();}
@@ -493,18 +492,18 @@ export const registerOrganizationSetupRoutes = ({
         or (applicability_type='worker_group' and exists(select 1 from organization_catalog_items where id=worker_group_id and organization_id=$2 and (legal_entity_id is null or legal_entity_id=$3)))) for update`,[req.params.calendarId,req.organizationScope.organizationId,req.organizationScope.legalEntityId])).rows[0];
       if(!calendar){await client.query('rollback');return res.status(404).json({error:'Working calendar not found'});}
       const holidayId=req.params.holidayId||null;await client.query('select pg_advisory_xact_lock(hashtext($1))',[`calendar-holiday:${calendar.id}:${holidayId||parsed.data.holidayDate}`]);
-      const previous=holidayId?(await client.query(`select * from working_calendar_holidays where holiday_id=$1 and calendar_id=$2 and organization_id=$3 and active=true order by effective_from desc limit 1 for update`,[holidayId,calendar.id,req.organizationScope.organizationId])).rows[0]:null;
+      const previous=holidayId?(await client.query(`select *, holiday_date::text, effective_from::text, effective_to::text from working_calendar_holidays where holiday_id=$1 and calendar_id=$2 and organization_id=$3 and active=true order by working_calendar_holidays.effective_from desc limit 1 for update`,[holidayId,calendar.id,req.organizationScope.organizationId])).rows[0]:null;
       if(holidayId&&!previous){await client.query('rollback');return res.status(404).json({error:'Calendar holiday not found'});}
-      if(previous&&parsed.data.effectiveFrom<=dateOnly(previous.effective_from)){await client.query('rollback');return res.status(409).json({error:'Holiday version conflict',code:'CALENDAR_HOLIDAY_VERSION_CONFLICT'});}
+      if(previous&&parsed.data.effectiveFrom<=previous.effective_from){await client.query('rollback');return res.status(409).json({error:'Holiday version conflict',code:'CALENDAR_HOLIDAY_VERSION_CONFLICT'});}
       if(previous){
-        const {rows:[closed]}=await client.query('update working_calendar_holidays set effective_to=$2::date-1 where id=$1 returning *',
+        const {rows:[closed]}=await client.query('update working_calendar_holidays set effective_to=$2::date-1 where id=$1 returning *, holiday_date::text, effective_from::text, effective_to::text',
           [previous.id,parsed.data.effectiveFrom]);
         await audit(client,req,{module:'Organization Setup',action:'Close Superseded Calendar Holiday Version',entityType:'Calendar Holiday',
           entityId:previous.holiday_id,oldValue:previous,newValue:closed,reason:'New calendar holiday version takes effect.',
           details:'Closed the preceding version when publishing its successor'});
       }
       const result=await client.query(`insert into working_calendar_holidays(holiday_id,organization_id,calendar_id,holiday_date,label,holiday_type,effective_from,created_by)
-        values(coalesce($1,'calendar-holiday-'||gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8) returning *`,[holidayId,req.organizationScope.organizationId,calendar.id,parsed.data.holidayDate,parsed.data.label,parsed.data.holidayType,parsed.data.effectiveFrom,req.user.sub]);
+        values(coalesce($1,'calendar-holiday-'||gen_random_uuid()::text),$2,$3,$4,$5,$6,$7,$8) returning *, holiday_date::text, effective_from::text, effective_to::text`,[holidayId,req.organizationScope.organizationId,calendar.id,parsed.data.holidayDate,parsed.data.label,parsed.data.holidayType,parsed.data.effectiveFrom,req.user.sub]);
       await audit(client,req,{module:'Organization Setup',action:previous?'Update Calendar Holiday':'Create Calendar Holiday',entityType:'Calendar Holiday',entityId:result.rows[0].holiday_id,oldValue:previous,newValue:result.rows[0],details:`${parsed.data.holidayType} holiday authority for ${parsed.data.holidayDate}`});
       await client.query('commit');res.status(previous?200:201).json(result.rows[0]);
     }catch(error){await client.query('rollback');if(['23P01','23505'].includes(error.code))return res.status(409).json({error:'Holiday date conflicts with existing authority',code:'CALENDAR_HOLIDAY_CONFLICT'});res.status(500).json({error:'Calendar holiday mutation failed'});}finally{client.release();}
@@ -513,21 +512,21 @@ export const registerOrganizationSetupRoutes = ({
   router.put('/calendars/:calendarId/holidays/:holidayId',requirePermission('settings.manage'),mutateHoliday);
   router.post('/calendars/:calendarId/holidays/:holidayId/retire',requirePermission('settings.manage'),asyncHandler(async(req,res)=>{
     const client=await pool.connect();try{await client.query('begin');
-      const previous=(await client.query(`select h.* from working_calendar_holidays h join working_calendars c on c.id=h.calendar_id and c.organization_id=h.organization_id
+      const previous=(await client.query(`select h.*, h.holiday_date::text, h.effective_from::text, h.effective_to::text from working_calendar_holidays h join working_calendars c on c.id=h.calendar_id and c.organization_id=h.organization_id
         left join organization_catalog_items wg on wg.id=c.worker_group_id and wg.organization_id=c.organization_id
         where h.holiday_id=$1 and h.calendar_id=$2 and h.organization_id=$3 and h.active=true
         and ((c.applicability_type='legal_entity' and c.legal_entity_id=$4) or (c.applicability_type='country' and c.country_authority_legal_entity_id=$4)
           or (c.applicability_type='worker_group' and (wg.legal_entity_id is null or wg.legal_entity_id=$4))) order by h.effective_from desc limit 1 for update of h`,[req.params.holidayId,req.params.calendarId,req.organizationScope.organizationId,req.organizationScope.legalEntityId])).rows[0];
       if(!previous){await client.query('rollback');return res.status(404).json({error:'Calendar holiday not found'});}
-      const result=await client.query(`update working_calendar_holidays set active=false,effective_to=case when effective_from<current_date then least(coalesce(effective_to,current_date-1),current_date-1) else effective_to end where id=$1 returning *`,[previous.id]);
+      const result=await client.query(`update working_calendar_holidays set active=false,effective_to=case when effective_from<current_date then least(coalesce(effective_to,current_date-1),current_date-1) else effective_to end where id=$1 returning *, holiday_date::text, effective_from::text, effective_to::text`,[previous.id]);
       await audit(client,req,{module:'Organization Setup',action:'Retire Calendar Holiday',entityType:'Calendar Holiday',entityId:previous.holiday_id,oldValue:previous,newValue:result.rows[0],details:'Retired calendar holiday authority'});
       await client.query('commit');res.json(result.rows[0]);
     }catch(error){await client.query('rollback');res.status(500).json({error:'Calendar holiday retirement failed'});}finally{client.release();}
   }));
   registerFinancialPeriodRoutes(router,{pool,requirePermission,audit});
   router.get('/reporting-periods', requirePermission('settings.manage'), asyncHandler(async (req,res) => {
-    const result=await pool.query(`select * from reporting_periods where organization_id=$1
-      and (legal_entity_id is null or legal_entity_id=$2) order by starts_on desc limit $3`,
+    const result=await pool.query(`select *, starts_on::text, ends_on::text from reporting_periods where organization_id=$1
+      and (legal_entity_id is null or legal_entity_id=$2) order by reporting_periods.starts_on desc limit $3`,
     [req.organizationScope.organizationId,req.organizationScope.legalEntityId,MAX_SETUP_ROWS]); res.json(result.rows);
   }));
   router.post('/reporting-periods', requirePermission('settings.manage'), asyncHandler(async(req,res)=>{
@@ -538,7 +537,7 @@ export const registerOrganizationSetupRoutes = ({
       await client.query('begin');
       await lockCommercialLifecycle(client,req.organizationScope);
       await client.query('select pg_advisory_xact_lock(hashtext($1))',[`reporting-period:${req.organizationScope.organizationId}:${req.organizationScope.legalEntityId}:${parsed.data.frequency}`]);
-      const previous=(await client.query(`select * from reporting_periods where organization_id=$1 and legal_entity_id=$2 and frequency=$3 and code=$4 for update`,
+      const previous=(await client.query(`select *, starts_on::text, ends_on::text from reporting_periods where organization_id=$1 and legal_entity_id=$2 and frequency=$3 and code=$4 for update`,
         [req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.frequency,parsed.data.code])).rows[0];
       if(['Financially Locked','Closed'].includes(parsed.data.status) && previous?.status!==parsed.data.status){
         await client.query('rollback');return res.status(409).json({error:'Inspect the period and use its financial transition action',code:'REPORTING_PERIOD_REVIEW_REQUIRED'});
@@ -547,7 +546,7 @@ export const registerOrganizationSetupRoutes = ({
         await client.query('rollback');return res.status(409).json({error:'Reporting period state transition is not allowed',code:'REPORTING_PERIOD_TRANSITION_CONFLICT'});
       }
       if(previous&&['Submission Closed','Approval Closed','Financially Locked','Closed'].includes(previous.status)
-        && (parsed.data.name!==previous.name||parsed.data.startsOn!==dateOnly(previous.starts_on)||parsed.data.endsOn!==dateOnly(previous.ends_on))){
+        && (parsed.data.name!==previous.name||parsed.data.startsOn!==previous.starts_on||parsed.data.endsOn!==previous.ends_on)){
         await client.query('rollback');return res.status(409).json({error:'Closed reporting-period boundaries and identity are immutable',code:'REPORTING_PERIOD_IMMUTABLE'});
       }
       const overlap=(await client.query(`select id from reporting_periods where organization_id=$1 and legal_entity_id=$2 and frequency=$3
@@ -555,10 +554,10 @@ export const registerOrganizationSetupRoutes = ({
       [req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.frequency,previous?.id||null,parsed.data.startsOn,parsed.data.endsOn])).rows[0];
       if(overlap){await client.query('rollback');return res.status(409).json({error:'Reporting period overlaps existing authority',code:'REPORTING_PERIOD_OVERLAP'});}
       let result;
-      if(previous) result=await client.query(`update reporting_periods set name=$2,starts_on=$3,ends_on=$4,status=$5 where id=$1 returning *`,
+      if(previous) result=await client.query(`update reporting_periods set name=$2,starts_on=$3,ends_on=$4,status=$5 where id=$1 returning *, starts_on::text, ends_on::text`,
         [previous.id,parsed.data.name,parsed.data.startsOn,parsed.data.endsOn,parsed.data.status]);
       else result=await client.query(`insert into reporting_periods(organization_id,legal_entity_id,code,name,frequency,starts_on,ends_on,status)
-        values($1,$2,$3,$4,$5,$6,$7,$8) returning *`,[req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.code,parsed.data.name,parsed.data.frequency,parsed.data.startsOn,parsed.data.endsOn,parsed.data.status]);
+        values($1,$2,$3,$4,$5,$6,$7,$8) returning *, starts_on::text, ends_on::text`,[req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.code,parsed.data.name,parsed.data.frequency,parsed.data.startsOn,parsed.data.endsOn,parsed.data.status]);
       await audit(client,req,{module:'Organization Setup',action:previous?'Update Reporting Period':'Create Reporting Period',entityType:'Reporting Period',entityId:result.rows[0].id,
         oldValue:previous,newValue:result.rows[0],details:`${previous?'Updated':'Created'} ${parsed.data.frequency} reporting period ${parsed.data.code} in state ${parsed.data.status}`});
       await client.query('commit');res.status(previous?200:201).json(result.rows[0]);
@@ -589,8 +588,8 @@ export const registerOrganizationSetupRoutes = ({
       await client.query('begin');await client.query('select pg_advisory_xact_lock(hashtext($1))',[`terminology:${req.organizationScope.organizationId}`]);
       const organizationScope={organizationId:req.organizationScope.organizationId,legalEntityId:null};
       const versions=(await client.query('select *,effective_from::text effective_from,effective_to::text effective_to from terminology_versions where organization_id=$1 order by terminology_versions.effective_from desc for update',[req.organizationScope.organizationId])).rows;
-      const exact=versions.find(row=>dateOnly(row.effective_from)===parsed.data.effectiveFrom);const latest=versions[0];
-      if(!exact&&latest&&parsed.data.effectiveFrom<dateOnly(latest.effective_from)){await client.query('rollback');return res.status(409).json({error:'Terminology version is stale',code:'TERMINOLOGY_VERSION_CONFLICT'});}
+      const exact=versions.find(row=>row.effective_from===parsed.data.effectiveFrom);const latest=versions[0];
+      if(!exact&&latest&&parsed.data.effectiveFrom<latest.effective_from){await client.query('rollback');return res.status(409).json({error:'Terminology version is stale',code:'TERMINOLOGY_VERSION_CONFLICT'});}
       let result;if(exact) result=await client.query('update terminology_versions set terms=$3,created_by=$4 where organization_id=$1 and effective_from=$2 returning *,effective_from::text effective_from,effective_to::text effective_to',[req.organizationScope.organizationId,parsed.data.effectiveFrom,JSON.stringify(parsed.data.terms),req.user.sub]);
       else {
         if(latest){
@@ -700,7 +699,7 @@ export const registerOrganizationSetupRoutes = ({
       if(replay.rowCount){await client.query('rollback');return res.json({worker:replay.rows[0].snapshot,replayed:true});}
       const latestHistory=(await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1
         and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1 for update`,historyScope)).rows[0];
-      if(latestHistory && parsed.data.effectiveFrom <= dateOnly(latestHistory.effective_from)) {
+      if(latestHistory && parsed.data.effectiveFrom <= latestHistory.effective_from) {
         await client.query('rollback');
         return res.status(409).json({error:'Worker transition conflicts with existing history',code:'WORKER_VERSION_CONFLICT'});
       }
