@@ -84,6 +84,8 @@ Reporting acceptance for WOS-RPT-005 includes a team lead whose worker has assig
 
 Planning acceptance uses that mixed-project worker to check authorized detail, unavailable load, suppression of staffing signals and workforce command-center coverage. An administrator with complete visibility can still reconcile the worker’s combined load.
 
+The utilization acceptance journey checks mixed project visibility in all three report modes. The forecast browser journey checks CSV bytes and ensures a missing project permission cannot turn a partial local schedule into a worker forecast.
+
 | Issue | Evidence to reuse | Next action and exit condition | Accountable role |
 | --- | --- | --- | --- |
 | [WOS-01 #3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3) | Bootstrap import verified against all 118 included file hashes and five hosted acceptance jobs | Retain the historical import and reference-source attestations. [Buyer-configurable branding merged](https://github.com/APReddy-AutoBotz/WorkOS/pull/361). | Engineering release lead |

@@ -52,6 +52,7 @@ const rawSettings = [
 ];
 let empty = {employees: false, projects: false, allocations: false, report: false};
 let omitReportEmployee = false;
+let unavailablePlan = false;
 let periodOverride = {};
 const rawEmployees = () => empty.employees ? [] : baseEmployees;
 const rawProjects = () => empty.projects ? [] : baseProjects;
@@ -62,6 +63,7 @@ const rawReport = months => ({
   summary: {rows: empty.report ? 0 : omitReportEmployee ? 1 : 2, averagePlanned: 44.44, averageActual: 0, overloaded: 0, underutilized: 1, bench: 1},
   rows: empty.report ? [] : baseEmployees.slice(0, omitReportEmployee ? 1 : 2).map((employee, index) => ({...employee,
     planned_utilization: index ? 88.885 : 0, actual_utilization: index ? 46.755 : 80.255, active_project_count: index ? 1 : 3,
+    ...(unavailablePlan && index === 1 ? {planned_utilization:null,active_project_count:null,utilization_band:'Unavailable'} : {}),
   })),
 });
 const expectedRequests = months => [
@@ -242,6 +244,15 @@ assert.equal(omittedEmployee.forecastReportEmployees.length, 1, 'a successful re
 assert.equal(omittedEmployee.forecastReportEmployees[0].plannedUtilization, 0, 'an authoritative report zero remains zero');
 omitReportEmployee = false;
 assertParity(await readForecastUtilization(3));
+unavailablePlan = true;
+const partial = await readForecastUtilization(3);
+assert.equal(partial.unavailableCount,1);
+assert.deepEqual(partial.employees.map(worker=>worker.id),[baseEmployees[0].id]);
+assert.ok(partial.allocations.every(row=>row.employeeId!==baseEmployees[1].id));
+const partialReport = normalizeUtilizationReport(rawReport(3));
+assert.equal(partialReport.rows[0].plannedUtilization,0);
+assert.equal(partialReport.unavailablePlans[0].actualUtilization,46.8);
+unavailablePlan = false;
 assert(calls.every(call => call.init.method === undefined || call.init.method === 'GET'), 'read recovery performs no writes, exports, history or audit');
 
 const messages = {

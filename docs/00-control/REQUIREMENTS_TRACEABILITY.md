@@ -126,6 +126,8 @@ WOS-CORE-004/005, WOS-IAM-005 and WOS-WKF-006. The organization setup worker tra
 
 WOS-CORE-004/005 and WOS-WKF-006. Employee save, deactivation and Employee Master import record superseded worker history under the same audit operation as the employee mutation. Import closure evidence retains its batch and source reference. The [protected identity PostgreSQL journey](../../tests/protected-identity-administration-postgres-smoke.mjs) verifies both import aliases, exit and reactivation dates, terminal replay, linked identity state and atomic rollback in an Asia/Kolkata API process.
 
+WOS-IAM-005, WOS-RPT-002 and WOS-RPT-006. The [PostgreSQL utilization check](../../tests/native-forecast-postgres-smoke.mjs) compares full and partial project visibility, including independent actuals. The [forecast export journey](../../tests/forecast-utilization-browser-smoke.mjs) checks the displayed rows and the downloaded CSV for a mixed-visibility worker.
+
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
 
 WOS-RPT-002 and WOS-RES-004 count distinct projects per worker across utilization reports, workforce records and planning detail. The [PostgreSQL forecast journey](../../tests/native-forecast-postgres-smoke.mjs) reconciles three active assignments on one project to one project and their combined utilization.
