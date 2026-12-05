@@ -33,7 +33,6 @@ export const createLeaveRouter = ({
   requireLeaveRelease,
   buildEmployeeScopeWhere,
   audit,
-  getBusinessLeaveDays,
   getLeaveYear,
   ensureLeaveBalanceForRequest,
   refreshLeaveBalancesForEmployee,
@@ -43,18 +42,18 @@ export const createLeaveRouter = ({
   getEffectivePermissionsForUser,
 }) => {
   if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function'
-      || ![run, buildEmployeeScopeWhere, audit, getBusinessLeaveDays, getLeaveYear,
+      || ![run, buildEmployeeScopeWhere, audit, getLeaveYear,
         ensureLeaveBalanceForRequest, refreshLeaveBalancesForEmployee, upsertApprovalRecord,
         decideApprovalRecord].every(value => typeof value === 'function')
       || ![requireDatabase, requireAuth, requirePermission, requireLeaveRelease].every(value => typeof value === 'function')) {
     throw new TypeError('Leave routes require a database, identity guards, scope resolver, leave services, and audit writer.');
   }
 
-  const approvalOptions={buildEmployeeScopeWhere,audit,getBusinessLeaveDays,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee,upsertApprovalRecord,decideApprovalRecord,fetchUserAuthRowByWhere,getEffectivePermissionsForUser};
+  const approvalOptions={buildEmployeeScopeWhere,audit,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee,upsertApprovalRecord,decideApprovalRecord,fetchUserAuthRowByWhere,getEffectivePermissionsForUser};
   const approvalError=(res,error)=>{if(String(error.code).startsWith('LEAVE_APPROVAL_')){res.status(error.statusCode||409).json({error:error.message,code:error.code});return true;}if(['LGA01','LGA02','LGA03','LGA04','40001','40P01'].includes(error.code)){res.status(409).json({error:'Leave source or current approval authority changed. Inspect history before retrying.',code:'LEAVE_APPROVAL_CONFLICT'});return true;}return false;};
   const router = Router();
   router.get('/v1/leave-calendar/workers/:id/period', requireDatabase, requireAuth, requirePermission('leave.self_service'), requireLeaveRelease, async(req,res)=>{
-    let c;try{c=await pool.connect();await c.query('begin isolation level repeatable read');const q=z.object({startsOn:z.string(),endsOn:z.string()}).strict().safeParse(req.query);if(!q.success){await c.query('rollback');res.status(400).json({error:'Choose explicit leave dates.'});return;}const computed=await quoteCalendarLeave(c,req,req.params.id,q.data.startsOn,q.data.endsOn,buildEmployeeScopeWhere,getBusinessLeaveDays);await c.query('commit');res.json({contractVersion:'calendar-leave/1',organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,quote:computed.quote});}catch(e){if(c)await c.query('rollback').catch(()=>{});if(!calendarLeaveError(res,e))res.status(e.statusCode||503).json({error:'Calendar leave quote could not be confirmed. Reload explicitly.'});}finally{c?.release();}
+    let c;try{c=await pool.connect();await c.query('begin isolation level repeatable read');const q=z.object({startsOn:z.string(),endsOn:z.string()}).strict().safeParse(req.query);if(!q.success){await c.query('rollback');res.status(400).json({error:'Choose explicit leave dates.'});return;}const computed=await quoteCalendarLeave(c,req,req.params.id,q.data.startsOn,q.data.endsOn,buildEmployeeScopeWhere);await c.query('commit');res.json({contractVersion:'calendar-leave/1',organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,quote:computed.quote});}catch(e){if(c)await c.query('rollback').catch(()=>{});if(!calendarLeaveError(res,e))res.status(e.statusCode||503).json({error:'Calendar leave quote could not be confirmed. Reload explicitly.'});}finally{c?.release();}
   });
   router.get('/v1/leave-calendar/requests/:id/history',requireDatabase,requireAuth,requirePermission('leave.self_service'),async(req,res)=>{
     let c;try{c=await pool.connect();await c.query('begin isolation level repeatable read');const parsed=z.object({before:z.string().regex(/^[1-9]\d*$/).refine(v=>Number(v)<=2147483647).optional()}).strict().safeParse(req.query);if(!parsed.success){await c.query('rollback');res.status(400).json({error:'Invalid calendar history cursor.'});return;}const params=[req.params.id],where=buildEmployeeScopeWhere(req,params,'e'),row=(await c.query(`select lr.id,lr.employee_id from leave_requests lr join employees e on e.id=lr.employee_id where lr.id=$1 and ${where}`,params)).rows[0];if(!row){await c.query('rollback');res.status(404).json({error:'Leave calendar history is unavailable in this scope.'});return;}const rows=(await c.query('select id,sequence,created_at,active_role,source,quote from leave_calendar_evidence where request_id=$1 and employee_id=$2 and organization_id=$3 and legal_entity_id=$4 and($5::integer is null or sequence<$5)order by sequence desc limit 11',[row.id,row.employee_id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.before?Number(parsed.data.before):null])).rows;await c.query('commit');res.json({contractVersion:'calendar-leave/1',organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,requestId:row.id,employeeId:row.employee_id,evidence:rows.slice(0,10).map(e=>({id:e.id,sequence:e.sequence,createdAt:e.created_at,activeRole:e.active_role,source:e.source,quote:e.quote})),nextBefore:rows.length>10?rows[9].sequence:null});}catch(e){if(c)await c.query('rollback').catch(()=>{});res.status(503).json({error:'Leave calendar history could not be confirmed. Reload explicitly.'});}finally{c?.release();}
@@ -430,7 +429,7 @@ export const createLeaveRouter = ({
         res.status(403).json({ error: 'Leave request is outside active-role data scope' });
         return;
       }
-      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,getBusinessLeaveDays,true);
+      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,true);
       const totalDays=requireCalendarLeaveQuote(calendar,parsed.data.expected_calendar_token);
       if(totalDays<=0){await client.query('rollback');res.status(422).json({error:'Leave request must include at least one business day'});return;}
       const overlapping = (await client.query(`
@@ -553,7 +552,7 @@ export const createLeaveRouter = ({
         return;
       }
       const employee = (await client.query('select * from employees where id = $1', [previous.employee_id])).rows[0];
-      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,getBusinessLeaveDays,true);
+      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,true);
       const totalDays=requireCalendarLeaveQuote(calendar,parsed.data.expected_calendar_token);
       if(totalDays<=0){await client.query('rollback');res.status(422).json({error:'Leave request must include at least one business day'});return;}
       const previousYear = getLeaveYear(previous.start_date);
@@ -635,7 +634,7 @@ export const createLeaveRouter = ({
           decided_at = now(),
           updated_at = now()
         where id = $1
-        returning *
+        returning *, start_date::text, end_date::text
       `, [req.params.id, parsed.data.comments || null]);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
       await decideApprovalRecord(client, req, {
@@ -738,7 +737,7 @@ export const createLeaveRouter = ({
       if (parsed.data.status !== 'Cancelled') await assertIndependentLeaveDecision(client, req, previous, buildEmployeeScopeWhere);
       let governed=false;
       if(parsed.data.status==='Cancelled')governed=Boolean(await retainLeaveCancellation(client,req,previous,parsed.data.comments));else await assertLegacyLeaveApproval(client,previous.id);
-      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere,getBusinessLeaveDays);
+      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere);
       const result = await client.query(`
         update leave_requests
         set status = $2,
@@ -748,7 +747,7 @@ export const createLeaveRouter = ({
           decided_at = now(),
           updated_at = now()
         where id = $1
-        returning *
+        returning *, start_date::text, end_date::text
       `, [req.params.id, parsed.data.status, parsed.data.comments || null, req.user.employeeRecordId || req.user.sub, req.user.username]);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
       await audit(client, req, {

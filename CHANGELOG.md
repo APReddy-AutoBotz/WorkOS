@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Leave approvals and cancellations preserve the requested calendar dates in their receipts and audit history. Workers can submit a holiday-aware leave quote to another application instance with a different time zone.
+
 - Leave balance saves return and audit the balance after approved and pending absences have been counted. This also covers the first balance created for a worker who has already requested unpaid leave.
 
 - Concurrent changes to a shared leave type, leave policy or holiday calendar retain the preceding saved version in audit history. Calendar history includes the holiday rows replaced by each save.
