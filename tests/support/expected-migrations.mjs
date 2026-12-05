@@ -228,6 +228,7 @@ const expected = [
   '199_wos06_correction_draft_audit',
   '200_wos06_po_commitment_audit',
   '201_wos06_invoice_draft_lifecycle_audit',
+  '202_wos06_staged_source_review_audit',
 ];
 
 export function expectedMigrationsFrom(first) {

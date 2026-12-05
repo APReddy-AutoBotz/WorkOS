@@ -30,7 +30,7 @@ async function evidence(c,r,command,record) {
 export function registerPurchaseOrderReviewRoutes(router,handle,audit) {
   registerStagedCommercialSourceReview(router,handle,audit,{
     kind:'PurchaseOrder',path:'/purchase-orders/:id/release-reviews',configure:'commercial.purchase_order_reviews.configure',
-    decidePermission:release,finalPermission:release,finalAction:'release',finalSchema:z.object({reason}).strict(),
+    decidePermission:release,finalPermission:release,finalAction:'release',appliedIdField:'orderId',finalSchema:z.object({reason}).strict(),
     label:'Purchase Order Review',errorPrefix:'PURCHASE_ORDER_REVIEW',eventIdentity:purchaseOrderReviewEventIdentity,
     ownerError:'PURCHASE_ORDER_OWNER_UNAVAILABLE',canFinalizeOtherProposals:true,
     readSource,canPropose:(record,userId)=>record.created_by===userId,proposalSchema,

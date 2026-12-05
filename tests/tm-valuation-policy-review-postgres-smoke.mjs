@@ -12,6 +12,7 @@ import {addUtcDays} from './support/commercial-amendments-test.mjs';
 import {withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,seedElapsedCommercialReviewStage,commercialFixture as f,closureReviewBlockers,closureReviewCounts} from './support/commercial-drafting-test.mjs';
 import {createTmReviewEngagement,seedTmPolicyReview,grantTmPolicyReviewPermissions,tmPolicyReviewPermissions,decideTmReview,tmReviewTestAccount as account,valuationBase as base} from './support/tm-valuation-policy-review-test.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
+import {assertStagedSourceReviewAudit,withMissingStagedReviewWitness} from './support/staged-source-review-audit-test.mjs';
 
 const inbox='/api/v1/work-approvals/inbox';
 const migration='154_wos06_tm_valuation_policy_reviews';
@@ -154,10 +155,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await assertApprovalCompletionProjection(pool,'TmValuationPolicy');
     assert.equal((await effective(next.effectiveFrom)).id,initial.id);
     checked(await postReview(route+'/publish',{},reviewer),403);
-    const published=checked(await postReview(route+'/publish',{}),201);
+    const publish=()=>postReview(route+'/publish',{});
+    checked(await withMissingStagedReviewWitness(pool,publish),409);
+    assert.equal((await effective(next.effectiveFrom)).id,initial.id);
+    const publication=await publish();
+    const published=checked(publication,201);
     assert.equal((await closure(author)).awaitingApplication,0);
     assert.deepEqual(await blockers(author),['needsRevalidation']);
-    assert.deepEqual(checked(await postReview(route+'/publish',{}),201),published);
+    assert.deepEqual(checked(await publish(),201),published);
+    await assertStagedSourceReviewAudit(pool,{scope:f,label:'T&M Valuation Policy Review',draftId:saved.id,
+      sourceId:engagement.id,policyId,proposer:author,
+      applied:{id:published.publishedPolicyId,actor:author,headers:publication.response.headers}});
     assert.equal((await effective(today)).id,initial.id);
     const exact=await effective(next.effectiveFrom);
     assert.equal(exact.id,published.publishedPolicyId);
