@@ -99,11 +99,62 @@ for (const mode of ['due', 'overdue'])
                 await pool.query('drop trigger synthetic_notice_recipient_failure on work_period_notice_recipients');
                 await pool.query('drop function synthetic_notice_recipient_failure()');
             }
+            const evaluationAudits = async () => (await pool.query(`
+                select entity_id,user_id,active_role,source,organization_id,legal_entity_id,
+                    operation_id,correlation_id,reason,old_value,new_value,created_at
+                from audit_logs
+                where module='Notifications' and action='Evaluate Work Period Notice'
+                    and entity_type='WorkPeriodNoticeRun'
+                order by created_at,entity_id
+            `)).rows;
+            const assertEvaluationAudit = async (result, expectedCount) => {
+                const receipt = result.body.receipt;
+                const audits = await evaluationAudits();
+                assert.equal(audits.length, expectedCount);
+                const audit = audits.find(row => row.entity_id === receipt.id);
+                assert(audit, 'the evaluation should have its own audit record');
+                assert.deepEqual(
+                    [audit.user_id, audit.active_role, audit.source, audit.organization_id, audit.legal_entity_id],
+                    [identities.manager.id, identities.manager.role, 'Web', f.organizationId, f.legalEntityId],
+                );
+                assert.equal(audit.operation_id, result.response.headers.get('x-operation-id'));
+                assert.equal(audit.correlation_id, result.response.headers.get('x-correlation-id'));
+                assert.equal(audit.operation_id, receipt.operationId);
+                assert.equal(audit.correlation_id, receipt.correlationId);
+                assert.equal(audit.reason, receipt.reason);
+                assert.equal(audit.old_value, null);
+                assert.deepEqual(audit.new_value, receipt);
+                assert(Number.isFinite(audit.created_at.getTime()));
+            };
+
+            await pool.query(`
+                create function synthetic_notice_audit_failure() returns trigger language plpgsql as $$
+                begin
+                    if new.action='Evaluate Work Period Notice' then
+                        raise exception 'Synthetic deadline evaluation audit failure';
+                    end if;
+                    return new;
+                end $$;
+                create trigger synthetic_notice_audit_failure before insert on audit_logs
+                for each row execute function synthetic_notice_audit_failure();
+            `);
+            try {
+                const failed = await evaluatePeriodNotice(request, fx, p, key);
+                assert.equal(failed.status, 503, JSON.stringify(failed.body));
+                assert.deepEqual(await counts(), empty);
+                assert.deepEqual(await table(pool, 'work_period_channel_deliveries'), []);
+                assert.deepEqual(await evaluationAudits(), []);
+            } finally {
+                await pool.query('drop trigger synthetic_notice_audit_failure on audit_logs');
+                await pool.query('drop function synthetic_notice_audit_failure()');
+            }
+
             const race = await Promise.all([evaluatePeriodNotice(request, fx, p, key), evaluatePeriodNotice(request, fx, p, key)]);
             assert.deepEqual(race.map(r => r.status).sort(), [200, 201]);
             assert.deepEqual(race[0].body.receipt, race[1].body.receipt);
             assert.equal(race[0].body.receipt.outcome.disposition, 'Emitted');
             const emitted = race[0].body.receipt;
+            await assertEvaluationAudit(race.find(result => result.status === 201), 1);
             assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
             assert.equal((await table(pool, 'work_period_notice_recipients')).length, mode === 'due' ? 1 : 2);
             assert.equal((await table(pool, 'work_period_notice_deliveries')).length, mode === 'due' ? 1 : 2);
@@ -132,6 +183,7 @@ for (const mode of ['due', 'overdue'])
             assert.equal(again.status, 201, JSON.stringify(again.body));
             assert.equal(again.body.receipt.outcome.disposition, 'Existing');
             assert.equal(again.body.receipt.outcome.eventId, emitted.outcome.eventId);
+            await assertEvaluationAudit(again, 2);
             assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
             assert.deepEqual(await table(pool, 'work_period_channel_deliveries'), channelRows);
             const inbox = await request('/api/v1/work-approvals/inbox', { identity: identities.first });
@@ -152,7 +204,10 @@ for (const mode of ['due', 'overdue'])
             const accepted = (await previewPeriodNotice(request, fx)).body.preview;
             assert.equal(accepted.state, 'accepted', JSON.stringify(accepted));
             assert.equal(accepted.eventKey, null);
-            assert.equal((await evaluatePeriodNotice(request, fx, accepted)).body.receipt.outcome.disposition, 'NoEvent');
+            const suppressed = await evaluatePeriodNotice(request, fx, accepted);
+            assert.equal(suppressed.status, 201, JSON.stringify(suppressed.body));
+            assert.equal(suppressed.body.receipt.outcome.disposition, 'NoEvent');
+            await assertEvaluationAudit(suppressed, 3);
             assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
             // Both import aliases retain real accepted zero work and create no missing-submission event.
             for (const versioned of [false, true]) {
