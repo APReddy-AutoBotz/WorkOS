@@ -49,6 +49,27 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const inboxPath = '/api/v1/work-approvals/inbox';
       const promptCommand = ({reason: _reason, ...command}, overrides) => ({...command, requestId: randomUUID(), ...overrides});
       const sendPrompt = (body, options = {}) => request(root + '/prompts', {method: 'POST', body, ...options});
+      const assertPromptAudit = async (response, command, locale, recipients) => {
+        const {prompt} = ok(response, 201);
+        const {rows: [audit, duplicateAudit]} = await pool.query(`select organization_id,legal_entity_id,
+          user_id,active_role,source,entity_type,operation_id,correlation_id,old_value,new_value
+          from audit_logs where module='Commercial Approval' and action='Send Commercial Approval Prompt' and entity_id=$1`,
+        [prompt.id]);
+        assert.equal(duplicateAudit, undefined);
+        assert.deepEqual(audit, {
+          organization_id:f.organizationId, legal_entity_id:f.legalEntityId, user_id:admin.id,
+          active_role:admin.role, source:'Web', entity_type:'CommercialApprovalPrompt',
+          operation_id:response.response.headers.get('x-operation-id'),
+          correlation_id:response.response.headers.get('x-correlation-id'), old_value:null,
+          new_value:{
+            eventId:prompt.id, eventKey:'commercial.approval_required', policyClass:'ACTION_REQUIRED',
+            candidateId:command.candidateId, ownerEventId:command.expectedOwnerEventId,
+            policyId:command.expectedPolicyId, locale, templateVersion:1, inAppDeliveryCount:recipients,
+            emailIntentCount:recipients, teamsIntentCount:0, suppressedIntentCount:0,
+          },
+        });
+        return prompt;
+      };
       const contract = ok(
         await request('/contracts', {
           method: 'POST',
@@ -513,7 +534,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal((await sendPrompt(costCommand)).status, 403);
       assert.equal((await request(root + '/receipts/prompt/' + costCommand.requestId)).status, 404);
       await pool.query('update user_organization_scopes set active=true where user_id=$1', [costOwnerId]);
-      const costPrompt = ok(await sendPrompt(costCommand), 201).prompt;
+      const costPrompt = await assertPromptAudit(await sendPrompt(costCommand), costCommand, 'en', 2);
       for (const [identity, relationship] of [[admin, 'requester'], [costOwner, 'commercial_change_owner']]) {
         const inbox = ok(await request(inboxPath, {identity}));
         const card = inbox.notifications.find(n => n.eventId === costPrompt.id);
@@ -917,10 +938,39 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal((await sendPrompt(billingPromptCommand)).status, 503);
       assert.equal((await request(root + '/receipts/prompt/' + billingPromptCommand.requestId)).status, 404);
       await pool.query('drop trigger synthetic_prompt_refusal on commercial_approval_prompt_recipients; drop function synthetic_prompt_refusal()');
+      const promptCounts = async () => (await pool.query(`select
+        (select count(*)::int from commercial_approval_prompts) as prompts,
+        (select count(*)::int from commercial_approval_prompt_recipients) as recipients,
+        (select count(*)::int from commercial_prompt_channel_deliveries) as deliveries,
+        (select count(*)::int from audit_logs where action='Send Commercial Approval Prompt') as audits`)).rows[0];
+      const beforeAuditFailure = await promptCounts();
+      await pool.query(`create function synthetic_prompt_audit_mismatch() returns trigger language plpgsql as $$
+        begin
+          if new.action='Send Commercial Approval Prompt' then
+            new.new_value := new.new_value - 'inAppDeliveryCount';
+          end if;
+          return new;
+        end $$;
+        create trigger synthetic_prompt_audit_mismatch before insert on audit_logs
+        for each row execute function synthetic_prompt_audit_mismatch()`);
+      try {
+        const rejected = await sendPrompt(billingPromptCommand);
+        assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+        assert.equal(rejected.body.error.code, 'COMMERCIAL_APPROVAL_CONFLICT');
+        assert.equal((await request(root + '/receipts/prompt/' + billingPromptCommand.requestId)).status, 404);
+        assert.deepEqual(await promptCounts(), beforeAuditFailure);
+      } finally {
+        await pool.query('drop trigger synthetic_prompt_audit_mismatch on audit_logs; drop function synthetic_prompt_audit_mismatch()');
+      }
       const duplicate = await Promise.all([sendPrompt(billingPromptCommand), sendPrompt(billingPromptCommand)]);
       assert.deepEqual(duplicate.map(r => r.status).sort(), [200, 201]);
       assert.deepEqual(duplicate[0].body.prompt, duplicate[1].body.prompt);
-      const draftPrompt = duplicate[0].body.prompt;
+      const draftPrompt = await assertPromptAudit(duplicate.find(response => response.status === 201),
+        billingPromptCommand, 'es', 1);
+      assert.deepEqual(await promptCounts(), {
+        prompts:beforeAuditFailure.prompts+1, recipients:beforeAuditFailure.recipients+1,
+        deliveries:beforeAuditFailure.deliveries+1, audits:beforeAuditFailure.audits+1,
+      });
       const card = ok(await request(inboxPath)).notifications.find(n => n.eventId === draftPrompt.id);
       assert(card);
       assert.deepEqual(card.reasons, ['commercial_change_owner', 'requester']);
@@ -929,8 +979,6 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const retainedIntent=await assertCommercialPromptIntent(pool,card,admin.id,'CommercialPrompt');
       assert.equal((await sendPrompt({...billingPromptCommand, requestId:randomUUID()})).status, 409);
       assert.equal((await sendPrompt({...billingPromptCommand, expectedPolicyId:randomUUID()})).status, 409);
-      const promptAudit = (await pool.query('select new_value from audit_logs where entity_id=$1', [draftPrompt.id])).rows;
-      assert.deepEqual(promptAudit, [{new_value: {eventId:draftPrompt.id, eventKey:'commercial.approval_required', policyClass:'ACTION_REQUIRED'}}]);
       ok(await request(root + '/requests', {method:'POST', body:draft.command}), 201);
       await assertCommercialPromptCurrent(pool,retainedIntent,false);
       const simultaneous = await createReview('submit-or-prompt');
