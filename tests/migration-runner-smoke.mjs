@@ -3715,21 +3715,72 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
   assert.equal(staleOrganizationGrantManager.status, 403,
     'a manager whose active role was removed must lose grant authority immediately');
   await pool.query(`insert into user_roles (user_id,role_id) select $1,id from roles where name='Admin'`, [multiScopeActorId]);
-    const organizationGrantResponse = await fetch(`${baseUrl}/api/permissions/organization-audit-grants`, {
-      method: 'POST',
-      headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {'Content-Type': 'application/json'}),
-      body: JSON.stringify({userId: auditDeniedActorId}),
-      signal: AbortSignal.timeout(5000),
-    });
-    assert.equal(organizationGrantResponse.status, 201,
-      'a scoped permission manager can explicitly designate a different active user of any role for this organization');
+    const designateOrganizationAuditor = (prefix = '/api') =>
+      fetch(`${baseUrl}${prefix}/permissions/organization-audit-grants`, {
+        method: 'POST',
+        headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {'Content-Type': 'application/json'}),
+        body: JSON.stringify({userId: auditDeniedActorId}),
+        signal: AbortSignal.timeout(5000),
+      });
+    const withRefusedGrantAudit = async (exercise) => {
+      await pool.query(`
+        create function synthetic_refuse_organization_grant_audit() returns trigger language plpgsql as $$
+        begin
+          if new.entity_type='OrganizationAuditGrant' then raise exception 'Synthetic organization grant audit refusal'; end if;
+          return new;
+        end $$;
+        create trigger synthetic_refuse_organization_grant_audit before insert on audit_logs
+          for each row execute function synthetic_refuse_organization_grant_audit()
+      `);
+      try {
+        return await exercise();
+      } finally {
+        await pool.query('drop trigger synthetic_refuse_organization_grant_audit on audit_logs');
+        await pool.query('drop function synthetic_refuse_organization_grant_audit()');
+      }
+    };
+    const readOrganizationGrant = () => pool.query(`select * from organization_audit_grants
+      where organization_id='org-scope-beta' and user_id=$1`, [auditDeniedActorId]);
+    const readOrganizationGrantAudits = () => pool.query(`select action,entity_id,organization_id,legal_entity_id,
+      user_id,active_role,source,operation_id,correlation_id,old_value,new_value
+      from audit_logs where user_id=$1 and entity_type='OrganizationAuditGrant' order by action`,
+    [multiScopeActorId]);
+
+    assert.equal((await withRefusedGrantAudit(() => designateOrganizationAuditor('/api/v1'))).status, 500);
+    assert.deepEqual((await readOrganizationGrant()).rows, [], 'refusing the audit rolls back the designation');
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, []);
+
+    const grantResponses = await Promise.all([
+      designateOrganizationAuditor(), designateOrganizationAuditor('/api/v1'),
+    ]);
+    assert.deepEqual(grantResponses.map(response => response.status).sort(), [200, 201]);
+    const organizationGrantResponse = grantResponses.find(response => response.status === 201);
     const organizationGrant = await organizationGrantResponse.json();
+    assert.deepEqual(await grantResponses.find(response => response.status === 200).json(), organizationGrant);
+    const {rows: [persistedOrganizationGrant]} = await readOrganizationGrant();
+    assert.deepEqual(organizationGrant, JSON.parse(JSON.stringify(persistedOrganizationGrant)));
     assert.equal(organizationGrant.organization_id, 'org-scope-beta');
-    const organizationGrantAudit = await pool.query(`select organization_id,legal_entity_id
-      from audit_logs where user_id=$1 and entity_type='OrganizationAuditGrant' and entity_id=$2`,
-    [multiScopeActorId, organizationGrant.id]);
-    assert.deepEqual(organizationGrantAudit.rows, [{organization_id: 'org-scope-beta', legal_entity_id: null}],
-      'grant administration must be auditable at the affected organization scope');
+    assert.equal(organizationGrant.user_id, auditDeniedActorId);
+    const grantSnapshot = {
+      grantId: organizationGrant.id,
+      organizationId: organizationGrant.organization_id,
+      userId: organizationGrant.user_id,
+      grantedBy: organizationGrant.granted_by,
+      grantedByActiveRole: organizationGrant.granted_by_active_role,
+      createdAt: organizationGrant.created_at,
+    };
+    const grantAuditFor = (response, action, before, after) => {
+      const operation = response.headers.get('x-operation-id');
+      const correlation = response.headers.get('x-correlation-id');
+      assert(operation);
+      assert(correlation);
+      return {action, entity_id:organizationGrant.id, organization_id:'org-scope-beta', legal_entity_id:null,
+        user_id:multiScopeActorId, active_role:'Admin', source:'Web', operation_id:operation, correlation_id:correlation,
+        old_value:before, new_value:after};
+    };
+    const expectedGrantAudit = grantAuditFor(organizationGrantResponse, 'Grant Organization Audit Access', null, grantSnapshot);
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, [expectedGrantAudit],
+      'both aliases retain a single organization-scoped audit of the exact grant');
 
     const organizationAuditorToken = tokenFor(auditDeniedActorId, 'synthetic-no-audit', 'Employee');
     const organizationAuditorSession = await fetch(`${baseUrl}/api/auth/me`, {
@@ -3821,23 +3872,29 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     });
     assert.equal(disabledOrganizationAuditor.status, 403, 'disabled organization auditors must lose access immediately');
     await pool.query(`update users set status='Active' where id=$1`, [auditDeniedActorId]);
-    const organizationRevokeResponse = await fetch(`${baseUrl}/api/permissions/organization-audit-grants/${encodeURIComponent(organizationGrant.id)}`, {
-      method: 'DELETE',
-      headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
-    });
+    const revokeOrganizationAuditor = (prefix = '/api') =>
+      fetch(`${baseUrl}${prefix}/permissions/organization-audit-grants/${encodeURIComponent(organizationGrant.id)}`, {
+        method: 'DELETE',
+        headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
+        signal: AbortSignal.timeout(5000),
+      });
+    assert.equal((await withRefusedGrantAudit(revokeOrganizationAuditor)).status, 500);
+    assert.deepEqual((await readOrganizationGrant()).rows, [persistedOrganizationGrant],
+      'refusing the revoke audit preserves the original grant');
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, [expectedGrantAudit]);
+    const organizationRevokeResponse = await revokeOrganizationAuditor('/api/v1');
     assert.equal(organizationRevokeResponse.status, 200, 'the selected-organization permission manager can revoke its auditor designation');
+    assert.deepEqual((await readOrganizationGrant()).rows, []);
+    assert.equal((await revokeOrganizationAuditor()).status, 404);
     const revokedOrganizationAuditor = await fetch(`${baseUrl}/api/organization-audit-logs?organizationId=org-scope-beta`, {
       headers: {Authorization: `Bearer ${organizationAuditorToken}`}, signal: AbortSignal.timeout(5000),
     });
     assert.equal(revokedOrganizationAuditor.status, 403,
       'revoking the organization designation must remove access immediately');
-    const organizationGrantAuditHistory = await pool.query(`select action,organization_id,legal_entity_id
-      from audit_logs where user_id=$1 and entity_type='OrganizationAuditGrant' order by action`, [multiScopeActorId]);
-    assert.deepEqual(organizationGrantAuditHistory.rows, [
-      {action: 'Grant Organization Audit Access', organization_id: 'org-scope-beta', legal_entity_id: null},
-      {action: 'Revoke Organization Audit Access', organization_id: 'org-scope-beta', legal_entity_id: null},
-    ], 'grant and revoke history must remain append-only and organization-scoped');
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, [
+      expectedGrantAudit,
+      grantAuditFor(organizationRevokeResponse,'Revoke Organization Audit Access',grantSnapshot,null),
+    ], 'grant and revoke history retains the same grant snapshot at organization scope');
 
     const globalSettingsResponse = await postScopedJson('/api/settings', multiScopeToken,
       'org-scope-beta', 'legal-scope-beta', {
