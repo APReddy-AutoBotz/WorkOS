@@ -3,6 +3,7 @@ import {assertInvoiceSuccessProjection,configureInvoiceSuccessChannels,invoiceSu
   invoiceSuccessSettings} from './support/invoice-success-channel-test.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
+import {assertNoticeRecoveryAudit, noticeRecoveryState, readNoticeRecoveryAudit} from './support/invoice-notice-recovery-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -1180,8 +1181,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await recover({
           ...recoveryCommand,expectedOwnerKey:await readApprovalOwner(request,ids.reader),
         },ids.reader)).status,403);
-        const recovered = ok(await recover(),201).recovery;
+        const recoveredResponse = await recover();
+        const recovered = ok(recoveredResponse,201).recovery;
+        const preserved = await assertNoticeRecoveryAudit(pool,recoveredResponse,ids.manager,
+          noticeRecoveryState('DeliveryIncomplete',incomplete.eventId,beforeRecipients.length,true),
+          noticeRecoveryState('Recorded',incomplete.eventId,beforeRecipients.length));
         assert.equal(ok(await recover()).recovery.id,recovered.id);
+        assert.deepEqual(await readNoticeRecoveryAudit(pool,recovered.id),preserved);
         assert.equal((await recover({...recoveryCommand,requestId:randomUUID()})).status,409);
         assert.equal(ok(await request(confirmationStatus)).status.state,'Recorded');
         assert(!ok(await request(recoveryPath)).targets.some(target=>target.id===incomplete.eventId));

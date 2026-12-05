@@ -3,6 +3,7 @@ import {runMigrations} from '../server/migration-runner.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {configureInvoiceSuccessChannels,invoiceSuccessProjection} from './support/invoice-success-channel-test.mjs';
 import assert from 'node:assert/strict';
+import {assertNoticeRecoveryAudit, noticeRecoveryState, readNoticeRecoveryAudit} from './support/invoice-notice-recovery-audit-test.mjs';
 import {readDeliveryHealth} from '../server/delivery-health.mjs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1065,14 +1066,33 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ok(await request(csv + '/notification-status/' + cmd.requestId)).status.state,
           'EventUnavailable',
         );
+        const historicalCommand = {
+          expectedOwnerKey: await readApprovalOwner(request, ids.second),
+          requestId: randomUUID(), batchId: draft.batch.id, eventId: null,
+          producerFailureId: fallback.id, reason: 'Synthetic authorized recovery',
+        };
+        const recover = (body) => request(csv + '/notice-recoveries', {identity:ids.second, method:'POST', body});
+        const historicalResult = await recover(historicalCommand);
+        const historical = ok(historicalResult,201).recovery;
+        const historicalAudit = await assertNoticeRecoveryAudit(pool, historicalResult, ids.second, null, null);
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
           expectedMigrationsFrom('170_wos07_invoice_success_channels'));
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
         assert.deepEqual((await pool.query('select * from invoice_export_notice_producer_failures where id=$1',[fallback.id])).rows,[fallback]);
+        assert.equal(ok(await recover(historicalCommand)).recovery.id,historical.id);
+        assert.deepEqual(await readNoticeRecoveryAudit(pool,historical.id),historicalAudit);
         await configureInvoiceSuccessChannels(pool,request,ids.manager);
-        await pool.query(
-          'drop trigger synthetic_event_refusal on invoice_export_notice_events;drop function synthetic_event_refusal()',
-        );
+        const missingState = noticeRecoveryState('EventUnavailable');
+        try {
+          const failedResult = await recover({...historicalCommand, requestId:randomUUID()});
+          ok(failedResult,201);
+          await assertNoticeRecoveryAudit(pool, failedResult, ids.second, missingState, missingState);
+          assert.equal(ok(await request(csv + '/notification-status/' + cmd.requestId)).status.state,'EventUnavailable');
+        } finally {
+          await pool.query(
+            'drop trigger synthetic_event_refusal on invoice_export_notice_events;drop function synthetic_event_refusal()',
+          );
+        }
         const recoverSources = ok(
           await request(csv + '/notice-recovery-sources/' + draft.batch.id, { identity: ids.second }),
         );
@@ -1082,22 +1102,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .status,
           403,
         );
-        const recoverCmd = {
-            expectedOwnerKey: await readApprovalOwner(request, ids.second),
-            requestId: randomUUID(),
-            batchId: draft.batch.id,
-            eventId: null,
-            producerFailureId: fallback.id,
-            reason: 'Synthetic authorized recovery',
-          },
-          recovered = ok(
-            await request(csv + '/notice-recoveries', {
-              identity: ids.second,
-              method: 'POST',
-              body: recoverCmd,
-            }),
-            201,
-          );
+        const recoverCmd = {...historicalCommand, requestId:randomUUID()};
+        const recoveredResponse = await recover(recoverCmd);
+        const recovered = ok(recoveredResponse,201);
         assert.ok((await readDeliveryHealth(pool)).invoiceNoticeProducerFailures15m > 0);
         assert.equal(recovered.recovery.actorId, ids.second.id);
         assert.notEqual(recovered.recovery.actorId, result.artifact.actorId);
@@ -1107,6 +1114,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ])
         ).rows[0];
         assert.equal(event.operation_id, result.artifact.operationId);
+        const {rows:[{n:recipientCount}]} = await pool.query(
+          'select count(*)::int n from invoice_export_notice_recipients where event_id=$1', [event.id],
+        );
+        assert(recipientCount > 0);
+        const preserved = await assertNoticeRecoveryAudit(pool,recoveredResponse,ids.second,
+          missingState, noticeRecoveryState('Recorded',event.id,recipientCount));
         assert.deepEqual(await invoiceSuccessProjection(pool,result.artifact.id),[],
           'Recovery cannot apply a channel policy published after the original artifact was accepted');
         assert.equal(
@@ -1123,6 +1136,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).replayed,
           true,
         );
+        assert.deepEqual(await readNoticeRecoveryAudit(pool,recovered.recovery.id),preserved);
         assert.equal(
           ok(
             await request(csv + '/notice-recovery-receipts/' + recoverCmd.requestId, {

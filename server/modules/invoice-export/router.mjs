@@ -1123,9 +1123,13 @@ export const createInvoiceCsvRouter = (o) => {
       ).rows[0];
       if (!policy) throw fail(409, 'INVOICE_NOTICE_RECOVERY', 'Pinned notice policy is unavailable.');
       const recoveryId = randomUUID();
+      const {rows:[{available: stateAudit}]} = await c.query(
+        "select to_regprocedure('public.invoice_notice_recovery_audit_state(uuid,uuid,uuid)') is not null as available",
+      );
       await c.query("select set_config('workos.invoice_notice_recovery_context',$1,true)", [
         JSON.stringify({
           recoveryId,
+          auditVersion: stateAudit ? 'state-v1' : undefined,
           organizationId: scope(r)[0],
           legalEntityId: scope(r)[1],
           actorId: r.user.sub,
@@ -1152,20 +1156,6 @@ export const createInvoiceCsvRouter = (o) => {
           ],
         )
       ).rows[0];
-      await o.audit(c, r, {
-        module: 'Invoice Export Notifications',
-        action: 'Attempt Notice Recovery',
-        entityType: 'InvoiceExportNoticeRecovery',
-        entityId: recoveryId,
-        newValue: {
-          recoveryId,
-          batchId: row.id,
-          eventId: event?.id ?? null,
-          producerFailureId: producerFailure?.id ?? null,
-        },
-        reason: 'Scoped invoice notification recovery.',
-        details: 'Recovery restores notice evidence for the original invoice operation.',
-      });
       if (event?.projection_pending) await enqueueInvoiceSuccessChannels(c, r, event.id, event.operation_id);
       else if (event) await recoverInvoiceExportRecipients(c, r, { batch: row, policy, event, recoveryId });
       else {
@@ -1185,6 +1175,22 @@ export const createInvoiceCsvRouter = (o) => {
           recoveryId,
         });
       }
+      const legacyAudit = {recoveryId, batchId: row.id, eventId: recovery.event_id,
+        producerFailureId: recovery.producer_failure_id};
+      const auditState = stateAudit ? (await c.query(`
+        select current_setting('workos.invoice_notice_recovery_audit_before')::jsonb->'snapshot' as before,
+          invoice_notice_recovery_audit_state($1,$2,$3) as after
+      `, [row.id, recovery.event_id, recovery.producer_failure_id])).rows[0] : null;
+      await o.audit(c, r, {
+        module: 'Invoice Export Notifications',
+        action: 'Attempt Notice Recovery',
+        entityType: 'InvoiceExportNoticeRecovery',
+        entityId: recoveryId,
+        oldValue: auditState?.before,
+        newValue: auditState ? {...legacyAudit, policyId: policy.id, outcome: auditState.after} : legacyAudit,
+        reason: 'Scoped invoice notification recovery.',
+        details: 'Recovery records the outcome for the original invoice operation.',
+      });
       return { ...(await envelope(c, r)), recovery: recoveryView(recovery), replayed: false };
     }),
   );
