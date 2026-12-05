@@ -1,5 +1,6 @@
 import { registerReversalEligibility } from './reversal-eligibility.mjs';
 import { registerReversalReview } from './reversal-review.mjs';
+import { useReversalLifecycleAudit } from './reversal-lifecycle-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
@@ -106,13 +107,22 @@ export function registerLineReversalRequests(router, { handle, authorize, batch,
     }
     const currentState = artifact.confirmation ? 'Billed/Confirmed' : 'Exported';
     if (currentState !== d.inspectedState) throw fail(409, 'The billing state changed. Inspect the batch again.');
+    const lifecycleAudit = await useReversalLifecycleAudit(c);
     const request = (await c.query(
       `insert into invoice_line_reversal_requests(id,organization_id,legal_entity_id,line_id,artifact_id,confirmation_id,actor_id,active_role,reason,operation_id${partial ? ',adjustment_kind,requested_amount' : ''})
        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10${partial ? ',$11,$12' : ''}) returning ` + (partial ? adjustmentFields : fields),
       [r.params.adjustmentId ?? randomUUID(), row.organization_id, row.legal_entity_id, r.params.lineId, artifact.id, artifact.confirmation, r.user.sub, r.user.activeRole, d.reason, r.operationId, ...(partial ? [d.kind,d.amount] : [])],
     )).rows[0];
-    await audit(c, r, { module: 'Invoice Corrections', action: partial ? 'Request Charge Adjustment' : 'Request Full Line Reversal', entityType: 'Invoice Line Reversal Request',
-      entityId: request.id, reason: d.reason, newValue: { requestId: request.id, lineId: request.lineId, artifactId: artifact.id, confirmationId: artifact.confirmation, batchId: row.id, sha256: artifact.sha256, ...(partial ? {kind:d.kind,amount:d.amount,currency} : {}) }, details: 'Finance requested independent review of the exported charge.' });
+    const evidence = { requestId: request.id, lineId: request.lineId, artifactId: request.artifactId,
+      confirmationId: request.confirmationId, batchId: row.id, sha256: artifact.sha256,
+      ...(partial ? { kind: request.kind, amount: request.amount, currency } : {}) };
+    await audit(c, r, {
+      module: 'Invoice Corrections', action: partial ? 'Request Charge Adjustment' : 'Request Full Line Reversal',
+      entityType: 'Invoice Line Reversal Request', entityId: request.id, reason: request.reason,
+      oldValue: lifecycleAudit ? { requestId: null } : undefined,
+      newValue: lifecycleAudit ? { ...evidence, inspectedState: currentState } : evidence,
+      details: 'Finance requested independent review of the exported charge.',
+    });
     return { ...(await envelope(c, r)), request, replayed: false };
   }, {sourceLock:true}));
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID, createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
@@ -12,7 +13,7 @@ await withCommercialDatabase(async ({pool}) => withCommercialMigrationsThrough('
   const tables = ['users', 'user_roles', 'role_permissions', 'employees', 'projects', 'timesheets', 'timesheet_entries', 'approval_records', 'worker_capacity_versions', 'actual_work_evidence'];
   const snapshot = async () => Object.fromEntries(await Promise.all(tables.map(async table => [table, (await pool.query(`select to_jsonb(t) value from ${table} t order by to_jsonb(t)::text`)).rows])));
   const before = await snapshot();
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['197_wos07_project_contribution_evidence']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('197_wos07_project_contribution_evidence'));
   assert.deepEqual(await snapshot(), before);
   assert.equal((await pool.query('select count(*)::int n from project_contribution_evidence')).rows[0].n, 0);
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);

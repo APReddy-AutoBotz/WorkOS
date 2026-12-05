@@ -13,6 +13,7 @@ import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
 import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
+import {assertReversalLifecycleAudit,withIncompleteReversalAudit} from './support/invoice-reversal-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -1367,8 +1368,27 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const lineSelect = exportUi.getByLabel('Exported line to review');
           await lineSelect.selectOption({ index: 1 });
           await exportUi.getByRole('button', { name: 'Check reversal request' }).click();
-          await exportUi.getByLabel('Full reversal reason').fill('Synthetic exported line needs full reversal');
+          const reversalLineId=await lineSelect.inputValue();
+          const reversalBase = '/api/v1/invoice-csv/batches/' + draft.batch.id + '/lines/' + reversalLineId + '/reversal-request';
+          const reversalReason='Synthetic exported line needs full reversal';
+          const reversalCommand={expectedOwnerKey:requesterKey,artifactId:artifact.id,sha256:artifact.sha256,inspectedState:'Exported',reason:reversalReason};
+          const requestFullReversal=()=>request(reversalBase,{method:'POST',identity:ids.requester,body:reversalCommand});
+          if (!historicalOrder) {
+            await withIncompleteReversalAudit(pool,requestFullReversal);
+            assert.equal(ok(await request(reversalBase,{identity:ids.requester})).request,null);
+          }
+          await exportUi.getByLabel('Full reversal reason').fill(reversalReason);
+          const sentReversal=wait(requester.p,reversalBase,'POST');
           await exportUi.getByRole('button', { name: 'Request full line reversal' }).click();
+          const requestedReversal=(await body(sentReversal,201)).request;
+          assert.equal(ok(await requestFullReversal()).replayed,true);
+          const reversalAudit={scope:f,actor:ids.requester,reason:reversalReason};
+          const reversalReceipt={requestId:requestedReversal.id,lineId:reversalLineId,artifactId:artifact.id,
+            confirmationId:null,batchId:draft.batch.id,sha256:artifact.sha256};
+          await assertReversalLifecycleAudit(pool,{...reversalAudit,entityType:'Invoice Line Reversal Request',
+            id:requestedReversal.id,action:'Request Full Line Reversal',headers:new Headers(await (await sentReversal).allHeaders()),
+            before:historicalOrder?null:{requestId:null},
+            after:historicalOrder?reversalReceipt:{...reversalReceipt,inspectedState:'Exported'}});
           await exportUi.getByText(/Reversal requested.*Synthetic exported line needs full reversal/).waitFor();
           assert.deepEqual(await financePreflight(),['creditReviewsAwaitingDecision']);
           await exportUi.getByRole('button', { name: 'Check reversal request' }).click();
@@ -1381,7 +1401,6 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByText('The named reviewers do not meet current access or independence requirements.').waitFor();
           assert.equal(await exportUi.getByText('Review policy ' + policy.id, { exact: false }).count(), 0);
           await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_approval.decide'");
-          const reversalBase = '/api/v1/invoice-csv/batches/' + draft.batch.id + '/lines/' + await lineSelect.inputValue() + '/reversal-request';
           const submittedPath = reversalBase + '/review';
           const originalRequest = ok(await request(reversalBase, { identity: ids.requester })).request;
           const submission = { requestId: originalRequest.id, expectedOwnerKey: requesterKey, policyId: policy.id, inspectedState: 'Exported' };
@@ -1395,6 +1414,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await submitReview()).status, 503);
           assert.equal(ok(await request(submittedPath, { identity: ids.requester })).review, null);
           await pool.query("drop trigger synthetic_refuse_review_submit on audit_logs");
+          if (!historicalOrder) await withIncompleteReversalAudit(pool,submitReview);
+          assert.equal(ok(await request(submittedPath,{identity:ids.requester})).review,null);
           await checkRoute.click();
           await exportUi.getByRole('button', { name: 'Submit reversal for independent review' }).waitFor();
           const sentReview = wait(requester.p, submittedPath, 'POST');
@@ -1423,7 +1444,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           }
           await exportUi.getByText('Submitted reversal review ' + submittedReview.id, { exact: false }).waitFor();
           assert.equal(ok(await submitReview()).review.id, submittedReview.id);
-          assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_id=$1 and action='Submit Full Line Reversal'", [submittedReview.id])).rows[0].n, 1);
+          const {rows:[{delivery_id:deliveryId}]}=await pool.query('select delivery_id from invoice_reversal_reviews where id=$1',[submittedReview.id]);
+          const reviewReceipt={requestId:originalRequest.id,policyId:policy.id,confirmationId:null,reviewerId:ids.manager.id,
+            reviewerRole:ids.manager.role,deliveryId};
+          await assertReversalLifecycleAudit(pool,{...reversalAudit,entityType:'Invoice Reversal Review',
+            id:submittedReview.id,action:'Submit Full Line Reversal',headers:new Headers(await (await sentReview).allHeaders()),
+            before:historicalOrder?null:{requestId:originalRequest.id,reviewId:null},
+            after:historicalOrder?reviewReceipt:{...reviewReceipt,reviewId:submittedReview.id,lineId:reversalLineId,
+              batchId:draft.batch.id,state:'Pending'}});
           await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_approval.decide'");
           assert.equal((await request(work + '/inbox/' + submittedReview.id + '/read', {
             method: 'POST', identity: ids.manager, body: { expectedOwnerKey: await readApprovalOwner(request, ids.manager) },
@@ -1809,14 +1837,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               [{currency:inspectedCredit.source.currency,count:1,amount:inspectedCredit.source.amount}]);
             assert.equal((await pool.query('select count(*)::int n from billing_eligibility_events where reversal_decision_id=$1',[creditCommand.decisionId])).rows[0].n,0);
             await pool.query('drop trigger synthetic_refuse_credit on audit_logs');
+            await withIncompleteReversalAudit(pool,issueCredit);
+            assert.equal(ok(await creditView()).receipt,null);
             await lineSelect.selectOption(evidence.lineId);
             await exportUi.getByRole('button',{name:'Check reversal request'}).click();
             await checkRoute.click();
             await exportUi.getByRole('button',{name:'Inspect corrective billing eligibility'}).click();
             await exportUi.getByLabel('Credit issuance reason').fill(creditCommand.reason);
+            const sentCredit=wait(requester.p,creditPath,'POST');
             await exportUi.getByRole('button',{name:'Issue approved-unbilled credit'}).click();
             await exportUi.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
             const receipt = ok(await creditView()).receipt;
+            assert.equal(ok(await issueCredit()).replayed,true);
+            await assertReversalLifecycleAudit(pool,{...reversalAudit,reason:creditCommand.reason,entityType:'Billing Eligibility Event',
+              id:receipt.eventId,action:'Issue Full Line Reversal',headers:new Headers(await (await sentCredit).allHeaders()),
+              before:{decisionId:creditCommand.decisionId,eventId:null},
+              after:{eventId:receipt.eventId,itemId:receipt.itemId,reviewId:submittedReview.id,requestId:originalRequest.id,
+                decisionId:creditCommand.decisionId,originalEventId:inspectedCredit.source.originalEventId,
+                confirmationId:creditCommand.confirmationId,currency:inspectedCredit.source.currency,
+                amount:inspectedCredit.source.amount,eligibleOn:creditCommand.eligibleOn}});
             assert.equal(receipt.amount,inspectedCredit.source.amount);
             assert.deepEqual(await pendingProjectCredits(),[]);
             assert.deepEqual(await preflightCredits(),[]);
