@@ -1157,7 +1157,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               from invoice_csv_failures where id=$1
             `, [attemptId]);
             assert.equal(failure.code,code);
-            await assertCsvOperationAudit(pool,response,ids.manager,failure,{legacy:digestJourney});
+            await assertCsvOperationAudit(pool,response,ids.manager,failure);
             return failure;
           };
           const expectUnconfirmed = async () => {
@@ -1310,8 +1310,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const acceptedState = await assertAttemptAudit(acceptedResponse, unconfirmedAuditState, 'accepted', 3);
           assert.equal(acceptedState.artifactId, accepted.artifact.id);
           assert.equal(acceptedState.sha256, accepted.artifact.sha256);
-          const acceptedExportAudit = await assertCsvOperationAudit(pool,acceptedResponse,ids.manager,accepted.artifact,
-            {legacy:digestJourney});
+          const acceptedExportAudit = await assertCsvOperationAudit(pool,acceptedResponse,ids.manager,accepted.artifact);
           await expectUnconfirmed();
           const projected = digestJourney ? await invoiceSuccessProjection(pool,accepted.artifact.id)
             : await assertInvoiceSuccessProjection(pool,accepted.artifact.id,'FinanceAcceptance',ids.manager.id,true,ids.second.id);
