@@ -11,6 +11,7 @@ import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercial
 import {amendmentTransition} from './support/commercial-amendments-test.mjs';
 import {poReviewPermissions,seedPurchaseOrderReview,setupReviewOrders} from './support/purchase-order-review-test.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
+import {assertStagedSourceReviewAudit,withMissingStagedReviewWitness} from './support/staged-source-review-audit-test.mjs';
 
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 
@@ -173,11 +174,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await assertApprovalCompletionProjection(pool,'PurchaseOrder');
     assert.equal(ok(await request(`${base}/release`),200).release,null);
     ok(await post(`/purchase-orders/${other.id}/release-reviews/${replacement.id}/release`,{reason:'Synthetic wrong order'},first),404);
-    const released=ok(await post(`${replacementRoute}/release`,{reason:'Synthetic controlled release'},first),201);
+    const release=()=>post(replacementRoute+'/release',{reason:'Synthetic controlled release'},first);
+    ok(await withMissingStagedReviewWitness(pool,release),409);
+    assert.equal(ok(await request(base+'/release'),200).release,null);
+    const releaseWrite=await release();
+    const released=ok(releaseWrite,201);
     assert.deepEqual(await closure(finalizer),{pending:0,awaitingApplication:0});
     assert.deepEqual(await blockers(finalizer),[]);
     assert.equal(released.release.approvalReference,replacement.id);
-    assert.deepEqual(ok(await post(`${replacementRoute}/release`,{reason:'Synthetic controlled release'},first),201),released);
+    assert.deepEqual(ok(await release(),201),released);
+    await assertStagedSourceReviewAudit(pool,{scope:f,label:'Purchase Order Review',draftId:replacement.id,
+      sourceId:po.id,policyId:configured,proposer:author,
+      applied:{id:po.id,actor:first,headers:releaseWrite.response.headers}});
     assert.equal((await pool.query('select release_review_id from commercial_purchase_order_releases where purchase_order_id=$1',[po.id])).rows[0].release_review_id,replacement.id);
     assert.equal(ok(await request(`${base}/balance`,{identity:first}),200).remaining,'7500.4500');
 

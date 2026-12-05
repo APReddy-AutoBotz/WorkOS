@@ -11,6 +11,7 @@ import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercial
 import {addUtcDays,amendmentWorkspace,seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
 import {termReviewPermissions,seedContractTermReview,grantContractTermReviewPermissions,setupTermReviewContract} from './support/contract-term-review-test.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
+import {assertStagedSourceReviewAudit,withMissingStagedReviewWitness} from './support/staged-source-review-audit-test.mjs';
 
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 
@@ -71,6 +72,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const {delegation}=await grantCommercialReviewDelegation(request,first,delegate,[policyId]);
     const proposal={draftId:randomUUID(),expectedPolicyId:policyId,revision};
     check(await post(path,{...proposal,revision:{...revision,installments:[{dueOn:revision.effectiveFrom,amount:'21.0000'}]}}),422);
+    check(await withMissingStagedReviewWitness(pool,()=>post(path,proposal)),409);
+    assert.equal((await pool.query('select id from budget_approval_drafts where id=$1',[proposal.draftId])).rowCount,0);
     const draft=check(await post(path,proposal),201);
     assert.deepEqual(await closure(author),{pending:0,awaitingApplication:0},'unsubmitted proposals do not enter closure counts');
     assert.deepEqual(await blockers(author),[]);
@@ -97,7 +100,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     };
     const decision=async(route,stage,outcome,who,status=201,requestId=randomUUID())=>
       check(await post(`${route}/decide`,{requestId,expectedStage:stage,outcome,reason:'Synthetic independent decision'},who),status);
+    check(await withMissingStagedReviewWitness(pool,()=>post(route+'/submit',{requestId:randomUUID()})),409);
+    assert.equal((await pool.query('select sequence from budget_approval_transitions where draft_id=$1',[draft.id])).rowCount,0);
     await submit(route);
+    check(await withMissingStagedReviewWitness(pool,()=>post(route+'/decide',{
+      requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic audit refusal',
+    },first)),409);
+    assert.deepEqual((await pool.query('select sequence from budget_approval_transitions where draft_id=$1',[draft.id])).rows,[{sequence:0}]);
     assert.deepEqual(await blockers(author),['awaitingDecision']);
     assert.deepEqual(await blockers(owner),null,'contract viewing alone cannot inspect this preflight category');
     assert.deepEqual(await closureReviewBlockers(pool,'ContractTerms',{contractId:legacy.contract.id})(author),[]);
@@ -146,6 +155,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const correctionRequest=randomUUID();
     const returned=await decision(delegatedRoute,0,'Rejected',delegate,201,correctionRequest);
     assert.deepEqual((await decision(delegatedRoute,0,'Rejected',delegate,201,correctionRequest)).history,returned.history);
+    await assertStagedSourceReviewAudit(pool,{scope:f,label:'Contract Term Review',draftId:delegatedDraft.id,
+      sourceId:contract.id,policyId,proposer:author});
     const deliveryIds=await inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'ContractTerms',author,owner,delegate,grant:delegation});
     await verifyCommercialCorrectionEmails(pool,{databaseUrl,identities,deliveryIds});
     check(await post(`${route}/publish`,{}),409);
@@ -163,10 +174,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(check(await get(base),200).latestVersion,1);
     assert.equal((await at(revision.effectiveFrom)).currentTerms.id,prior.id);
     check(await post(`${approvedRoute}/publish`,{},owner),403);
-    const receipt=check(await post(`${approvedRoute}/publish`,{}),201);
+    const publish=()=>post(approvedRoute+'/publish',{});
+    check(await withMissingStagedReviewWitness(pool,publish),409);
+    assert.equal(check(await get(base),200).latestVersion,1);
+    assert.equal((await pool.query('select id from commercial_contract_versions where term_review_id=$1',[replacement.id])).rowCount,0);
+    const publication=await publish();
+    const receipt=check(publication,201);
     assert.equal((await closure(author)).awaitingApplication,0);
     assert.deepEqual(await blockers(author),['needsRevalidation']);
-    assert.deepEqual(check(await post(`${approvedRoute}/publish`,{}),201),receipt);
+    assert.deepEqual(check(await publish(),201),receipt);
+    await assertStagedSourceReviewAudit(pool,{scope:f,label:'Contract Term Review',draftId:replacement.id,
+      sourceId:contract.id,policyId,proposer:author,
+      applied:{id:receipt.publishedVersionId,actor:author,headers:publication.response.headers}});
     const published=check(await get(base),200);
     assert.equal(published.latestVersion,2);
     assert.equal(published.versions[0].id,receipt.publishedVersionId);

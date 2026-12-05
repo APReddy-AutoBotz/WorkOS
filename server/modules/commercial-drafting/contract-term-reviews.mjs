@@ -52,7 +52,7 @@ export function registerContractTermReviewRoutes(router,handle,audit) {
   registerStagedCommercialSourceReview(router,handle,audit,{
     kind,path:'/contracts/:id/term-reviews',configure:'commercial.contract_term_reviews.configure',
     decidePermission:'commercial.contract_term_reviews.decide',finalPermission:'commercial.contracts.manage',
-    finalAction:'publish',finalSchema:z.object({}).strict(),label:'Contract Term Review',errorPrefix:'CONTRACT_TERM_REVIEW',
+    finalAction:'publish',appliedIdField:'publishedVersionId',finalSchema:z.object({}).strict(),label:'Contract Term Review',errorPrefix:'CONTRACT_TERM_REVIEW',
     eventIdentity:contractTermReviewEventIdentity,readSource,canPropose:()=>true,proposalSchema,
     proposalCommand:({revision})=>revision,reason:command=>command.reason,evidence,
     join:'left join commercial_contract_versions v on v.term_review_id=d.id',linkedColumns:'v.id published_version_id',finalize:publish,

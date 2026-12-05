@@ -45,7 +45,7 @@ export function registerTmPolicyReviews(router,handle,audit,{policyCommand,publi
   registerStagedCommercialSourceReview(router,handle,audit,{
     kind:tmPolicyReviewKind,path:'/engagements/:id/valuation-policy-reviews',
     configure:'commercial.tm_policy_reviews.configure',decidePermission:'commercial.tm_policy_reviews.decide',
-    finalPermission:'commercial.contracts.manage',finalAction:'publish',finalSchema:z.object({}).strict(),
+    finalPermission:'commercial.contracts.manage',finalAction:'publish',appliedIdField:'publishedPolicyId',finalSchema:z.object({}).strict(),
     label:'T&M Valuation Policy Review',errorPrefix:'TM_POLICY_REVIEW',eventIdentity:tmValuationPolicyReviewEventIdentity,
     proposerPermissions:[...tmValuationReadPermissions,'commercial.tm_valuation.create'],reviewerPermissions:tmValuationReadPermissions,
     ownerWorker:async(c,r)=>(await readSource(c,r)).owner_id,

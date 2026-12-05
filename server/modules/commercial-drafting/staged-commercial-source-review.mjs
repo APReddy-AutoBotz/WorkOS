@@ -25,7 +25,7 @@ const actor=r=>({userId:r.user.sub,role:r.user.activeRole});
 const one=async(c,sql,args)=>(await c.query(sql,args)).rows[0];
 export function registerStagedCommercialSourceReview(router,handle,audit,source) {
   const {kind,path,configure,decidePermission,finalPermission,finalAction,finalSchema,
-    label,errorPrefix,readSource,canPropose,proposalSchema,proposalCommand,evidence,join,linkedColumns,finalize}=source;
+    label,errorPrefix,readSource,canPropose,proposalSchema,proposalCommand,evidence,join,linkedColumns,finalize,appliedIdField}=source;
   const proposerPermissions=[...new Set([...inbox,manage,...(source.proposerPermissions??[])])];
   const reviewerPermissions=commercialReviewDecisionPermissions(decidePermission,source.reviewerPermissions);
   const eventOptions={reviewPermissions:reviewerPermissions,eventIdentity:source.eventIdentity,authorize:identity,noticeSource:kind};
@@ -111,6 +111,21 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     entityType:label,entityId:id,oldValue,newValue,source:'Web',
     details:'Scoped commercial review evidence retained.',reason:'See the protected review record.'});
 
+  async function beginSourceAudit(c,r) {
+    const {available}=await one(c,
+      "select exists(select 1 from schema_migrations where id='202_wos06_staged_source_review_audit') available",[]);
+    if (available) await c.query("select set_config('workos.staged_source_review_audit',$1,true)",
+      [JSON.stringify({operationId:r.operationId,role:r.user.activeRole})]);
+    return available;
+  }
+
+  function recordSourceAudit(c,r,row,operation,enabled,before,after,transition={}) {
+    const refs={sourceId:r.params.id,policyId:row.policy_id,termsWitness:row.witness};
+    return recordAudit(c,r,audit,operation+' '+label,row.id,
+      enabled && before?{...refs,...before}:before,
+      enabled?{...refs,...after,...transition}:after);
+  }
+
 
   router.get(path,handle(reviewQuery,false,async(c,r,query)=>{
     const record=await readSource(c,r), configured=await policy(c,r), person=actor(r);
@@ -179,12 +194,13 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     const author=await identity(c,r,actor(r),proposerPermissions);
     for (const reviewer of active.stages) await independent(c,r,reviewer,author,changeOwner);
     const witness=createHash('sha256').update(JSON.stringify(terms)).digest('hex');
+    const sourceAudit=await beginSourceAudit(c,r);
     const row=await one(c,`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
       command,before_terms,after_terms,witness) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
     [input.draftId,active.id,r.user.sub,r.user.activeRole,changeOwner.id,changeOwner.employee_record_id,command,terms.before,terms.after,witness]);
     const saved={...row,organization_id:active.organization_id,legal_entity_id:active.legal_entity_id,owner_role:active.owner_role,stages:active.stages};
     await emit(c,r,saved,'commercial.approval_required',null,null,eventOptions);
-    await recordAudit(c,r,audit,`Save ${label}`,row.id,null,{status:'Draft'});
+    await recordSourceAudit(c,r,row,'Save',sourceAudit,null,sourceAudit?{status:'Draft',stage:null}:{status:'Draft'});
     return view(c,r,saved);
   },manage));
 
@@ -197,9 +213,11 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     if (state.status!=='Draft') stale();
     const {author,changeOwner}=await checkCurrent(c,r,row);
     for (const reviewer of row.stages) await independent(c,r,reviewer,author,changeOwner);
+    const sourceAudit=await beginSourceAudit(c,r);
     await transition(c,r,row,0,'Submitted',input.requestId,comment);
     await emit(c,r,row,'approval.action_required',0,row.stages[0],eventOptions);
-    await recordAudit(c,r,audit,`Submit ${label}`,row.id,{status:'Draft'},{status:'Pending',stage:0});
+    await recordSourceAudit(c,r,row,'Submit',sourceAudit,sourceAudit?{status:'Draft',stage:null}:{status:'Draft'},
+      {status:'Pending',stage:0},{sequence:0,outcome:'Submitted'});
     return view(c,r,row);
   },manage));
 
@@ -215,13 +233,14 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     await independent(c,r,reviewer,author,changeOwner);
     const next=input.outcome==='Approved'?row.stages[sequence]:null;
     if (next) await independent(c,r,next,author,changeOwner);
+    const sourceAudit=await beginSourceAudit(c,r);
     await transition(c,r,row,sequence,input.outcome,input.requestId,input.reason);
     const key=input.outcome==='Rejected'?'approval.rejected_or_correction_required':next?'approval.action_required':'approval.completed';
     await emit(c,r,row,key,sequence,next,eventOptions);
     const saved=await view(c,r,row);
     const {delegationBindingId}=saved.history.at(-1);
-    await recordAudit(c,r,audit,`Decide ${label}`,row.id,{status:state.status,stage:state.stage},
-      {status:saved.status,stage:saved.stage,...(delegationBindingId?{delegationBindingId}:{})});
+    await recordSourceAudit(c,r,row,'Decide',sourceAudit,{status:state.status,stage:state.stage},
+      {status:saved.status,stage:saved.stage,...(delegationBindingId?{delegationBindingId}:{})},{sequence,outcome:input.outcome});
     return saved;
   },decidePermission));
 
@@ -229,8 +248,13 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     const row=await review(c,r);
     if (source.canFinalizeOtherProposals!==true && (row.proposer_id!==r.user.sub || row.proposer_role!==r.user.activeRole)) denied();
     const state=await history(c,row);
-    if (state.status==='Approved') await checkCurrent(c,r,row);
-    else if (state.status!=='Applied') stale();
-    return finalize(c,r,row,input,audit,state.status);
+    if (state.status==='Applied') return finalize(c,r,row,input,audit,state.status);
+    if (state.status!=='Approved') stale();
+    await checkCurrent(c,r,row);
+    const sourceAudit=await beginSourceAudit(c,r);
+    const result=await finalize(c,r,row,input,audit,state.status);
+    if (sourceAudit) await recordSourceAudit(c,r,row,'Apply',true,{status:'Approved',stage:null},
+      {status:'Applied',stage:null,appliedId:result[appliedIdField]});
+    return result;
   },finalPermission));
 }
