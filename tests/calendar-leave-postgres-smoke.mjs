@@ -7,6 +7,53 @@ import {withPreCalendarLeaveMigrations} from './support/calendar-leave-test.mjs'
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {readCalendarLeaveQuote} from '../shared/calendar-leave.mjs';
 const table=async(p,t)=>(await p.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows;
+
+async function checkAmendedLeaveBalance(pool, request, identity) {
+  const annual = 'leave-type-annual';
+  const sick = 'leave-type-sick';
+  const source = '2030-06-03';
+  const destination = '2031-06-02';
+  await pool.query(`insert into leave_balances
+    (employee_id, leave_type_id, balance_year, accrued_days, adjusted_days)
+    values ($1, $2, 2030, 24, -23), ($1, $2, 2031, 24, -24), ($1, $3, 2030, 24, -24)`,
+    [f.ownerId, annual, sick]);
+  const body = (date, type) => ({
+    leave_type_id: type, start_date: date, end_date: date, reason: 'Synthetic amended leave'
+  });
+  const created = await request('/api/leave/requests', {
+    method: 'POST', identity, body: {...body(source, annual), employee_id: f.ownerId}
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const edit = (date, type) => request('/api/leave/requests/' + created.body.id, {
+    method: 'PATCH', identity, body: body(date, type)
+  });
+  const snapshot = async () => Promise.all(
+    ['leave_requests', 'leave_balances', 'approval_records', 'audit_logs', 'leave_calendar_evidence'].map(name => table(pool, name))
+  );
+  const deny = async (date, type) => {
+    const before = await snapshot();
+    const result = await edit(date, type);
+    assert.equal(result.status, 422, 'an unfunded destination must reject the amendment');
+    assert.match(result.body.error, /Insufficient leave balance/);
+    assert.deepEqual(await snapshot(), before, 'rejection preserves the reservation and workflow evidence');
+  };
+  await deny(destination, annual);
+  await deny(source, sick);
+  assert.equal((await edit(source, annual)).status, 200, 'the original reservation can be reused');
+  const adjust = (year, days) => pool.query(`update leave_balances set adjusted_days = $4
+    where employee_id = $1 and leave_type_id = $2 and balance_year = $3`, [f.ownerId, annual, year, days]);
+  await adjust(2030, -23.5);
+  await deny(source, annual);
+  await adjust(2031, -23);
+  const moved = await edit(destination, annual);
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  const balances = await pool.query(`select balance_year, pending_days::float8 as pending, available_days::float8 as available
+    from leave_balances where employee_id = $1 and leave_type_id = $2 and balance_year in (2030, 2031)
+    order by balance_year`, [f.ownerId, annual]);
+  assert.deepEqual(balances.rows, [
+    {balance_year: 2030, pending: 0, available: 0.5}, {balance_year: 2031, pending: 1, available: 0}
+  ]);
+}
 await withCommercialDatabase(async ({pool}) => withPreCalendarLeaveMigrations(async rootDir => {
   await runMigrations({pool, rootDir, logger:{log(){}}});
   await seedActualWork(pool);
@@ -31,6 +78,7 @@ await withCommercialDatabase(async ({pool}) => withPreCalendarLeaveMigrations(as
 }));
 await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercialDatabase(pool);const{identities,today}=await seedActualWork(pool);await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Employee','leave.self_service',true)on conflict(role_name,permission_key)do update set enabled=true");await withCommercialApi({enableLeave:true, databaseUrl,identities,timeZone:'Pacific/Kiritimati'},async({request})=>{
  const quotePath=id=>'/api/v1/leave-calendar/workers/'+id+'/period?',params=(from=today,to=today)=>new URLSearchParams({startsOn:from,endsOn:to}),quote=(from=today,to=today,id=f.ownerId,options={})=>request(quotePath(id)+params(from,to),{identity:identities.reader,...options}),post=(q,extra={},options={})=>request('/api/leave/requests',{method:'POST',identity:identities.reader,body:{employee_id:f.ownerId,leave_type_id:'leave-type-annual',start_date:q.startsOn,end_date:q.endsOn,total_days:99,expected_calendar_token:q.sourceToken,reason:'Synthetic private request',...extra},...options}),capacity=(from=today,to=today)=>request('/api/v1/worker-capacity/workers/'+f.ownerId+'/period?'+params(from,to)),direct=(id,status)=>request('/api/leave/requests/'+id+'/status',{method:'PATCH',body:{status,comments:'Synthetic business decision'}}),history=(id,before)=>request('/api/v1/leave-calendar/requests/'+id+'/history'+(before?'?before='+before:''),{identity:identities.reader});
+ await checkAmendedLeaveBalance(pool, request, identities.reader);
  assert.equal((await quote()).body.quote.mode,'legacy');assert.equal((await quote(today,today,f.foreignOwnerId)).status,404);assert.equal((await quote(today,today,f.ownerId,{authenticated:false})).status,401);assert.equal((await quote(today,shiftCapacityDate(today,-1))).status,400);assert.equal((await quote('2026-12-31','2027-01-01')).status,400);await adoptActualInputs(request,today);
  let q=(await quote()).body.quote;assert.equal(q.mode,'calendar');assert.equal(q.totalDaysExact,'1');readCalendarLeaveQuote(q,f.ownerId,today,today);assert.doesNotMatch(JSON.stringify(q),/private|email|reason.*Synthetic|contract|margin|cost_rate/);
  const keepRead=['leave_requests','leave_balances','approval_records','audit_logs','leave_calendar_evidence','timesheets','timesheet_entries'],beforeRead=Object.fromEntries(await Promise.all(keepRead.map(async t=>[t,await table(pool,t)])));await quote();for(const t of keepRead)assert.deepEqual(await table(pool,t),beforeRead[t],'quote is neutral');

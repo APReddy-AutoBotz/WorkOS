@@ -1184,6 +1184,8 @@ WOS-RES-008 extends the existing assignment policy with optional creation approv
 
 WOS-APR-001, WOS-APR-002, WOS-APR-003, WOS-APR-006 and WOS-INT-002. Migration 128 pins each governed leave revision to an effective policy. The leave approval database and browser journeys cover intermediate and final decisions, an edited source, recipient acknowledgements, leave balances and restoration of availability after cancellation. Timed leave reminders and delegation are tracked separately.
 
+WOS-CORE-003 and WOS-WKF-005. The server checks a submitted paid-leave amendment against the employee’s entitlement for the requested leave type and calendar year. The PostgreSQL calendar-leave test covers an exhausted destination year, a change of type, a reduced entitlement, reuse of an existing reservation, and transfer to a funded year. Rejected amendments preserve the request, balances, approvals, calendar evidence and audit entries. The leave-management smoke test covers the corresponding refusals in test mode.
+
 ### WOS-ORG-007 release decisions
 
 WOS-ORG-007 and WOS-CORE-005. In the production image, Chromium uses the synthetic provider's signed-in administrator session to open the shipped application. For each of the five optional modules it changes the release state twice, checks the workspace and its protected API, and matches the saved decision to its scoped audit by operation ID. The rehearsal restores each module's starting state. The hosted deployment job runs this [browser journey](../../tests/support/production-module-release-journey.mjs) before publishing the image.
