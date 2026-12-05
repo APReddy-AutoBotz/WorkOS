@@ -3357,7 +3357,7 @@ const findLeavePolicyForEmployee = async (client, employee) => {
   `)).rows[0] || null;
 };
 
-const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year, asOfDate, requestedDays, reservedDays = 0) => {
+const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year, asOfDate, requestedDays = 0, reservedDays = 0) => {
   const leaveType = (await client.query('select * from leave_types where id = $1 and active = true', [leaveTypeId])).rows[0];
   if (!leaveType) throw leaveValidationError('Leave request must reference an active leave type');
 
@@ -3371,7 +3371,7 @@ const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year,
     throw leaveValidationError('Selected leave type is not enabled in the employee leave policy');
   }
 
-  if (!leaveType.paid) return;
+  if (!leaveType.paid) return { leaveType, policy, balance: null };
 
   const accruedDays = calculateAccruedLeaveDays(policy, asOfDate);
   const currentBalance = (await client.query(`
@@ -3397,15 +3397,17 @@ const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year,
   }
 
   await refreshLeaveBalancesForEmployee(client, employee.id, year);
-  const {available, sufficient} = (await client.query(`
-    select available, available >= $5::numeric as sufficient
+  const {available_for_request: available, sufficient, ...balance} = (await client.query(`
+    select target_balance.*, available_for_request >= $5::numeric as sufficient
     from (
-      select greatest(0, opening_days + accrued_days + adjusted_days - used_days - pending_days + $4::numeric) as available
+      select leave_balances.*,
+        greatest(0, opening_days + accrued_days + adjusted_days - used_days - pending_days + $4::numeric) as available_for_request
       from leave_balances
       where employee_id = $1 and leave_type_id = $2 and balance_year = $3
     ) as target_balance
   `, [employee.id, leaveTypeId, year, reservedDays, requestedDays])).rows[0];
   if (!sufficient) throw leaveValidationError(`Insufficient leave balance. Available: ${available} day(s), requested: ${requestedDays} day(s)`);
+  return { leaveType, policy, balance };
 };
 
 const requireModuleRelease = module => async (req,res,next) => {
