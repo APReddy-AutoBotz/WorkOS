@@ -3,6 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
 import {fail} from './contracts.mjs';
 import {stagedCommercialReview} from './budget-approvals.mjs';
+import {beginStagedReviewAudit,stagedReviewAuditValues} from './staged-review-audit.mjs';
 import {commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
 import {commercialReviewPolicyAudit,commercialReviewPolicyAuditColumns} from './review-policy-audit.mjs';
 import {commercialReviewCanDecide,commercialReviewStageDelegate} from './review-delegation.mjs';
@@ -111,19 +112,11 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     entityType:label,entityId:id,oldValue,newValue,source:'Web',
     details:'Scoped commercial review evidence retained.',reason:'See the protected review record.'});
 
-  async function beginSourceAudit(c,r) {
-    const {available}=await one(c,
-      "select exists(select 1 from schema_migrations where id='202_wos06_staged_source_review_audit') available",[]);
-    if (available) await c.query("select set_config('workos.staged_source_review_audit',$1,true)",
-      [JSON.stringify({operationId:r.operationId,role:r.user.activeRole})]);
-    return available;
-  }
+  const beginSourceAudit=(c,r)=>beginStagedReviewAudit(c,r,'202_wos06_staged_source_review_audit');
 
-  function recordSourceAudit(c,r,row,operation,enabled,before,after,transition={}) {
-    const refs={sourceId:r.params.id,policyId:row.policy_id,termsWitness:row.witness};
-    return recordAudit(c,r,audit,operation+' '+label,row.id,
-      enabled && before?{...refs,...before}:before,
-      enabled?{...refs,...after,...transition}:after);
+  function recordSourceAudit(c,r,row,operation,enabled,before,after,transition) {
+    const values=stagedReviewAuditValues(r,row,enabled,before,after,transition);
+    return recordAudit(c,r,audit,operation+' '+label,row.id,values.before,values.after);
   }
 
 

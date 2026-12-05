@@ -93,6 +93,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
         {code:'PURCHASE_ORDER_REVIEW_STALE',message:'Reload the current order terms, policy and stage before continuing.'}:
         contractReview?{code:'CONTRACT_TERM_REVIEW_STALE',message:'Reload the current contract terms, policy and stage before continuing.'}:
         {code:'BUDGET_APPROVAL_REQUIRED',message:'Adopt the exact approved proposal from the budget approval workspace.'}});
+      else if (error?.code==='BAP03') res.status(409).json({error:{
+        code:'BUDGET_APPROVAL_AUDIT_UNAVAILABLE',message:'Budget approval audit evidence could not be recorded. Reload the approval workspace before retrying.'}});
       else if (error?.code==='CTR04') res.status(409).json({error:{code:'CONTRACT_TERM_REVIEW_REQUIRED',message:'Publish the exact approved revision from the contract term review workspace.'}});
       else if (['PRA01','RRA01'].includes(error?.code)) res.status(403).json({error:{code:'PO_ASSIGNMENT_DENIED',message:'Current purchase order authority is required.'}});
       else if (['PRA02','RRA02'].includes(error?.code)) res.status(409).json({error:{code:'PO_ASSIGNMENT_INVALID',message:'Review the assignment version and the engagements on this contract.'}});

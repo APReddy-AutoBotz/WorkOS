@@ -8,6 +8,7 @@ import {appendAmendment,getAmendmentWorkspace,validateAmendment} from './amendme
 import {commercialReviewNoticeSettings,commercialReviewStageNoticeHistory,
   validateCommercialReviewNotices} from './review-stage-notices.mjs';
 import {commercialReviewPolicyAudit,commercialReviewPolicyAuditColumns} from './review-policy-audit.mjs';
+import {beginStagedReviewAudit,stagedReviewAuditValues} from './staged-review-audit.mjs';
 import {commercialReviewCanDecide,commercialReviewDelegations,commercialReviewStageDelegate} from './review-delegation.mjs';
 import {commercialPromptKey, enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import {budgetReviewDecisionPermissions,commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
@@ -85,6 +86,13 @@ async function writeAudit(c,r,audit,action,id,before,after) {
   await audit(c,r,{module:'Budget Approvals',action,entityType:'BudgetApproval',entityId:id,
     oldValue:before,newValue:{budgetApprovalRecord:id,...after},reason:'Protected budget approval evidence retained.',source:'Web',
     details:'Review the scoped budget approval record for source and decision evidence.'});
+}
+
+const beginBudgetAudit=(c,r)=>beginStagedReviewAudit(c,r,'203_wos06_budget_amendment_review_audit');
+
+function writeBudgetReviewAudit(c,r,audit,action,row,enabled,before,after,transition) {
+  const values=stagedReviewAuditValues(r,row,enabled,before,after,{sourceType:r.params.type,...transition});
+  return writeAudit(c,r,audit,action,row.id,values.before,values.after);
 }
 
 function participants(row) {
@@ -278,12 +286,14 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     for (const prior of conflicts.rows) if ((await history(c,prior)).status!=='Rejected') stale();
     const author=await identity(c,r,currentActor(r),requester,true);
     for (const stage of active.stages) await ensureReviewer(c,r,stage,{...owner,employeeId},author);
+    const audited=await beginBudgetAudit(c,r);
     const saved=await one(c,`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,command,before_terms,after_terms,witness)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,[input.draftId,active.id,r.user.sub,r.user.activeRole,
        owner.userId,employeeId,command,preview.before,preview.after,witness]);
     const row={...saved,organization_id:active.organization_id,legal_entity_id:active.legal_entity_id,owner_role:active.owner_role,stages:active.stages};
     await emit(c,r,row,'commercial.approval_required',null);
-    await writeAudit(c,r,audit,'Save Budget Approval Draft',row.id,null,{status:'Draft'});
+    await writeBudgetReviewAudit(c,r,audit,'Save Budget Approval Draft',row,audited,null,
+      audited?{status:'Draft',stage:null}:{status:'Draft'});
     return view(row,await history(c,row),currentActor(r));
   },manage));
 
@@ -301,9 +311,11 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const author=await identity(c,r,currentActor(r),requester,true);
     const {owner}=participants(row);
     for (const stage of row.stages) await ensureReviewer(c,r,stage,{...owner,employeeId:row.owner_employee_id},author);
+    const audited=await beginBudgetAudit(c,r);
     await transition(c,r,row,0,'Submitted',input.requestId,'Submit budget proposal');
     await emit(c,r,row,'approval.action_required',0,row.stages[0]);
-    await writeAudit(c,r,audit,'Submit Budget Approval',row.id,{status:'Draft'},{status:'Pending',stage:0});
+    await writeBudgetReviewAudit(c,r,audit,'Submit Budget Approval',row,audited,
+      audited?{status:'Draft',stage:null}:{status:'Draft'},{status:'Pending',stage:0},{sequence:0,outcome:'Submitted'});
     return view(row,await history(c,row),currentActor(r));
   },manage));
 
@@ -323,12 +335,15 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     await ensureReviewer(c,r,current,{...owner,employeeId:row.owner_employee_id},proposer);
     const next=row.stages[input.expectedStage+1];
     if (input.outcome==='Approved'&&next) await ensureReviewer(c,r,next,{...owner,employeeId:row.owner_employee_id},proposer);
+    const audited=await beginBudgetAudit(c,r);
     await transition(c,r,row,input.expectedStage+1,input.outcome,input.requestId,input.reason);
     await emit(c,r,row,input.outcome==='Rejected'?'approval.rejected_or_correction_required':next?'approval.action_required':'approval.completed',input.expectedStage+1,next);
     const result=await history(c,row);
-    await writeAudit(c,r,audit,input.outcome==='Approved'?'Approve Budget Stage':'Reject Budget Proposal',row.id,
+    const decision=result.rows.at(-1);
+    await writeBudgetReviewAudit(c,r,audit,input.outcome==='Approved'?'Approve Budget Stage':'Reject Budget Proposal',row,audited,
       {status:state.status,stage:state.stage},{status:result.status,stage:result.stage,
-        ...(result.rows.at(-1).delegation_binding_id?{delegationBindingId:result.rows.at(-1).delegation_binding_id}:{})});
+        ...(decision.delegation_binding_id?{delegationBindingId:decision.delegation_binding_id}:{})},
+      {sequence:decision.sequence,outcome:decision.outcome});
     return view(row,result,currentActor(r));
   },decide));
 
@@ -341,7 +356,10 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     await checkCurrent(c,r,row);
     const {preview}=await validateAmendment(c,r,r.params.type,r.params.id,{...row.command,approvalReference:row.id});
     await c.query("select set_config('workos.budget_approval_context',$1,true)",[JSON.stringify({draftId:row.id,operationId:r.operationId})]);
+    const audited=await beginBudgetAudit(c,r);
     const result=await appendAmendment(c,r,r.params.type,r.params.id,{...row.command,approvalReference:row.id,previewToken:preview.previewToken},audit,row.id);
+    if (audited) await writeBudgetReviewAudit(c,r,audit,'Adopt Budget Approval',row,audited,
+      {status:'Approved',stage:null},{status:'Applied',stage:null,appliedId:result.id});
     return {id:result.id};
   },manage));
 }
