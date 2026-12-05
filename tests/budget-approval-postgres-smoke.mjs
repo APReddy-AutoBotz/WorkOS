@@ -2,6 +2,7 @@ import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from '.
 import assert from 'node:assert/strict';
 import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
+import {assertStagedSourceReviewAudit,withMissingStagedReviewWitness} from './support/staged-source-review-audit-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -51,6 +52,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await grant(owner,['notifications.view']);
     for (const stage of [first,second]) await grant(stage,['commercial.contracts.view','notifications.view','approvals.view','commercial.budget_approvals.decide']);
     const post=(path,body,identity=applicant)=>request(path,{method:'POST',body,identity});
+    async function assertAuditRollback(draftId,write) {
+      const snapshot=async()=> (await pool.query(`select
+        (select count(*) from budget_approval_drafts where id=$1) drafts,
+        (select count(*) from budget_approval_transitions where draft_id=$1) transitions,
+        (select count(*) from budget_approval_notices where draft_id=$1) notices,
+        (select count(*) from commercial_amendments where budget_approval_id=$1) amendments,
+        (select count(*) from audit_logs where module='Budget Approvals' and entity_id=$1::uuid::text) audits`,[draftId])).rows[0];
+      const before=await snapshot();
+      const response=await withMissingStagedReviewWitness(pool,write,'Budget Approvals');
+      assert.equal(expect(response,409).error.code,'BUDGET_APPROVAL_AUDIT_UNAVAILABLE');
+      assert.deepEqual(await snapshot(),before);
+    }
+
+    const budgetAudit=(type,id,draftId,policyId,applied)=>assertStagedSourceReviewAudit(pool,{
+      scope:f,label:'BudgetApproval',sourceType:type,sourceId:id,draftId,policyId,proposer:applicant,applied,
+    });
     const notify=async identity=>expect(await request(inboxPath,{identity}),200).notifications.filter(row=>row.kind==='budget-approval');
     const scoped=async(path,identity=applicant)=>expect(await request(`${path}/budget-approvals`,{identity}),200);
     const config=(stages)=>({expectedPolicyId:null,effectiveFrom:today,enabled:true,ownerRole:owner.role,
@@ -87,6 +104,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const command={draftId:randomUUID(),expectedPolicyId:engagementPolicy,amendment:{...terms,previewToken:preview.previewToken}};
     const bypass=expect(await post(engagementPath,command.amendment),409);
     assert.equal(bypass.error.code,'BUDGET_APPROVAL_REQUIRED');
+    await assertAuditRollback(command.draftId,()=>post(`${engagementPath}/budget-drafts`,command));
+    assert(!(await notify(owner)).some(n=>n.draftId===command.draftId));
     const draft=expect(await post(`${engagementPath}/budget-drafts`,command),201);
     const delegate=await seedCommercialReviewDelegate(pool,first.role,
       ['commercial.contracts.view','notifications.view','approvals.view','commercial.budget_approvals.decide']);
@@ -117,6 +136,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     expect(await post(`${action}/adopt`,{}),409);
     const submit={requestId:randomUUID()};
     expect(await post(`${action}/submit`,submit,owner),403);
+    await assertAuditRollback(draft.id,()=>post(`${action}/submit`,submit));
+    assert.equal((await scoped(engagementPath)).drafts.find(row=>row.id===draft.id).status,'Draft');
     const submitted=expect(await post(`${action}/submit`,submit),201);
     for (const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
       assert.deepEqual(await closureReviewCounts(request,type,id,'Engagement')(applicant),{pending:1,awaitingApplication:0});
@@ -142,6 +163,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     expect(await post(`${action}/decide`,approve,delegate),403);
     assert.equal((await scoped(engagementPath,delegate)).drafts.length,0);
     expect(await post(`${action}/decide`,{...approve,expectedStage:1},second),409);
+    await assertAuditRollback(draft.id,()=>post(`${action}/decide`,approve,first));
+    assert.equal((await scoped(engagementPath)).drafts.find(row=>row.id===draft.id).stage,0);
     const advanced=expect(await post(`${action}/decide`,approve,first),201);
     assert.equal(advanced.stage,1);
     assert.equal(advanced.stageDeadline.stage,1);
@@ -161,8 +184,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await scoped(engagementPath,second)).drafts.find(row=>row.id===draft.id).stage,1);
     assert(!(await notify(owner)).some(n=>n.draftId===draft.id&&n.eventKey==='approval.rejected_or_correction_required'));
     await pool.query('drop trigger reject_synthetic_budget_notice on budget_approval_notices');
+    await assertAuditRollback(draft.id,()=>post(`${action}/decide`,reject,second));
     const rejected=expect(await post(`${action}/decide`,reject,second),201);
     assert.equal(rejected.status,'Rejected');
+    await budgetAudit('Engagement',engagementId,draft.id,engagementPolicy);
     assert.equal(rejected.stageDeadline,undefined);
     const correction=(await notify(owner)).find(n=>n.draftId===draft.id&&n.eventKey==='approval.rejected_or_correction_required');
     assert(correction);
@@ -224,13 +249,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal((await pool.query('select id from commercial_amendments where budget_approval_id=$1',[saved.id])).rowCount,0);
       assert.equal((await closure(applicant)).awaitingApplication,1);
       assert.ok((await blockers(applicant)).includes('approvedAwaitingApplication'));
-      const applied=expect(await post(`${base}/adopt`,{}),201);
+      await assertAuditRollback(saved.id,()=>post(`${base}/adopt`,{}));
+      assert.equal((await closure(applicant)).awaitingApplication,1);
+      const response=await post(`${base}/adopt`,{});
+      const applied=expect(response,201);
       assert.equal((await closure(applicant)).awaitingApplication,0);
       assert.ok(!(await blockers(applicant)).includes('approvedAwaitingApplication'));
       assert.deepEqual(expect(await post(`${base}/adopt`,{}),201),applied);
       const row=(await pool.query('select budget::text,approval_reference from commercial_amendments where id=$1',[applied.id])).rows[0];
       assert.equal(row.approval_reference,saved.id);
       assert.equal(row.budget,proposal.amendment.budget);
+      await budgetAudit(type,id,saved.id,proposal.expectedPolicyId,{id:applied.id,actor:applicant,headers:response.response.headers});
       return saved.id;
     }
     async function rejectDelegatedBudget(path,proposal,grant) {
@@ -240,6 +269,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const reject={requestId:randomUUID(),expectedStage:0,outcome:'Rejected',reason:'Synthetic delegated budget correction'};
       const returned=expect(await post(`${base}/decide`,reject,delegate),201);
       assert.deepEqual(expect(await post(`${base}/decide`,reject,delegate),201).history,returned.history);
+      const [, , type, id]=path.split('/');
+      await budgetAudit(type,id,saved.id,proposal.expectedPolicyId);
       return inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'Budget',author:applicant,owner,delegate,grant});
     }
     const engagementDeliveries=await rejectDelegatedBudget(engagementPath,command,grantReceipt.delegation);
