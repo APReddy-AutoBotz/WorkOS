@@ -67,7 +67,18 @@ export function registerPoCommitments(router,{handle,parse,batch,authorize,envel
       if(e.code==='POC01')throw fail(409,'PO_LIMIT_EXCEEDED','This charge exceeds the available purchase order balance.');
       throw e;
     }
-    await audit(c,r,'Commit purchase order',lineId,{lineId,batchId:id});
+    const {rows:[{available: commitmentAudit}]}=await c.query(
+      "select exists(select 1 from schema_migrations where id='200_wos06_po_commitment_audit') as available",
+    );
+    if (commitmentAudit) await c.query("select set_config('workos.po_commit_audit_version','commitment-v1',true)");
+    const evidence={lineId,batchId:id};
+    await audit(c,r,{
+      module:'Invoice CSV',action:'Commit purchase order',entityType:'InvoiceCsvOperation',entityId:lineId,
+      oldValue:commitmentAudit?{...evidence,purchaseOrderId:null}:undefined,
+      newValue:commitmentAudit?{...evidence,purchaseOrderId:po.id,sourceType:row.source_type,batchState:row.state}:evidence,
+      reason:'Scoped invoice-ready CSV operation.',
+      details:'Retained purchase-order commitment evidence.',
+    });
     return {...await envelope(c,r),batchId:id,lineId,commitment:await receipt(c,lineId),replayed:false};
   }));
 }

@@ -6,6 +6,7 @@ import { runMigrations } from '../server/migration-runner.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
+import {assertPoCommitmentAudit} from './support/invoice-po-commitment-audit-test.mjs';
 import {assertReversalLifecycleAudit,withIncompleteReversalAudit} from './support/invoice-reversal-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -844,6 +845,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await orderUi.getByRole('button',{name:'Inspect order allocation'}).click();
           await orderUi.getByLabel('Released order number').fill(poNumber);
           await orderUi.getByLabel('Allocation reason').fill('Reserve independently accepted charge');
+          const committedResponse=page.waitForResponse(r=>r.url().endsWith(orderPath) && r.request().method()==='POST');
           const firstCheck=await pool.connect();
           try {
             await firstCheck.query('begin');
@@ -858,7 +860,17 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             assert.deepEqual(await orderPreflight(firstCheck),{blockers:[],hasUnusedAuthority:true});
             await firstCheck.query('commit');
           } finally {await firstCheck.query('rollback');firstCheck.release();}
+          const committed=await committedResponse;
+          assert.equal(committed.status(),201,await committed.text());
           await orderUi.getByText(/Order committed 125.1500.*Gross consumed 0.*Available 24.8500.*Warning threshold reached/).waitFor();
+          const replay=ok(await request(orderPath,{method:'POST',body:{expectedOwnerKey:inspection.ownerKey,
+            number:poNumber,reason:'Reserve independently accepted charge'}}));
+          assert.equal(replay.replayed,true);
+          const {rows:[releasedOrder]}=await pool.query('select id from commercial_purchase_orders where contract_id=$1 and number=$2',
+            [roots.contract.id,poNumber]);
+          await assertPoCommitmentAudit(pool,{scope:f,actor:ids.manager,lineId:poLine.lineId,batchId:draft.batch.id,
+            orderId:releasedOrder.id,sourceType:'MILESTONE_ACCEPTANCE',reason:'Reserve independently accepted charge',
+            headers:new Headers(await committed.allHeaders()),balances:['150','24.85']});
           const evidence=await closureOrders();
           assert.deepEqual(evidence.purchaseOrderBalances,[committedOrder]);
           assert.equal(evidence.ordersWithCommittedBalance,1);

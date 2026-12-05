@@ -2,7 +2,7 @@
 
 ## Launch acceptance checkpoint
 
-**Platform audit review (WOS-CORE-005).** The current route capture matches the register’s 241 HTTP write-method routes. The register links 160 routes to 69 reviewed cases. All nine notification channel policy routes now have PostgreSQL evidence for consecutive revisions, audit refusal and concurrent saves. The outstanding review covers 81 HTTP operations plus worker and database entry points. [Cases and open operations](../04-quality/PRODUCTION_MUTATION_REVIEW.md)
+**Platform audit review (WOS-CORE-005).** The current route capture matches the register’s 241 HTTP write-method routes. The register links 161 routes to 70 reviewed cases. All nine notification channel policy routes now have PostgreSQL evidence for consecutive revisions, audit refusal and concurrent saves. The outstanding review covers 80 HTTP operations plus worker and database entry points. [Cases and open operations](../04-quality/PRODUCTION_MUTATION_REVIEW.md)
 
 **Allocation imports and approvals (WOS-CORE-005, WOS-RES-003/008/009).** Previewing a CSV that moves an assignment and reuses its former day applies the same overlap limit as processing the file. An update to an adjacent day leaves the original day’s occupied capacity intact. New allocation audits and approval receipts preserve the dates stored with the assignment. [PostgreSQL regression](../../tests/support/allocation-change-dates.mjs)
 

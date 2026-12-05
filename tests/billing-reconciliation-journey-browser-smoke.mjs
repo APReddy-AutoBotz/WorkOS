@@ -13,6 +13,7 @@ import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
 import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
+import {assertPoCommitmentAudit} from './support/invoice-po-commitment-audit-test.mjs';
 import {assertReversalLifecycleAudit,withIncompleteReversalAudit} from './support/invoice-reversal-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1220,10 +1221,26 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await assignPo(orderNumber)).status,503);
           assert.equal(ok(await request(poPath,{identity:ids.requester})).commitment,null);
           await pool.query("drop trigger synthetic_po_audit_refusal on audit_logs");
+          if (!historicalOrder) {
+            await pool.query(`create function synthetic_drop_po_lineage() returns trigger language plpgsql as $$
+              begin new.old_value:=jsonb_build_object('artifactId',null); new.new_value:='{}'::jsonb; return new; end $$;
+              create trigger synthetic_drop_po_lineage before insert on audit_logs for each row
+              when(new.action='Commit purchase order') execute function synthetic_drop_po_lineage()`);
+            try {
+              const refused=await assignPo(orderNumber);
+              assert.equal(refused.status,409,JSON.stringify(refused.body));
+              assert.equal(refused.body.error.code,'INVOICE_CSV_CONFLICT');
+              assert.equal(ok(await request(poPath,{identity:ids.requester})).commitment,null);
+            } finally {
+              await pool.query('drop trigger synthetic_drop_po_lineage on audit_logs; drop function synthetic_drop_po_lineage()');
+            }
+          }
           await exportUi.getByRole('button',{name:'Inspect order allocation'}).first().click();
           await exportUi.getByLabel('Released order number').fill(orderNumber);
           await exportUi.getByLabel('Allocation reason').fill('Allocate approved line');
+          const committedResponse=wait(requester.p,poPath,'POST');
           await exportUi.getByRole('button',{name:'Commit invoice line'}).click();
+          await body(committedResponse,201);
           await exportUi.getByText(new RegExp(`Order committed 80.*Gross consumed 0.*Available ${orderRemaining}.*Warning threshold reached`)).waitFor();
           const riskRegister=ok(await request('/purchase-order-risks?expiresBy='+fx.today,{identity:ids.requester}));
           assert.deepEqual(riskRegister.orders.map(row=>[row.number,row.warning,row.exhausted,row.expiresInWindow,Number(row.remaining)]),
@@ -1237,6 +1254,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(history.priorCommitments,historicalOrder?1:0);
           const initial=ok(await assignPo(orderNumber));
           assert.equal(initial.replayed,true);
+          await assertPoCommitmentAudit(pool,{scope:f,actor:ids.requester,lineId:line.lineId,batchId:draft.batch.id,
+            orderId:riskRegister.orders[0].id,sourceType:'TM_SNAPSHOT',reason:'Allocate approved line',
+            headers:new Headers(await (await committedResponse).allHeaders()),legacy:historicalOrder,
+            balances:historicalOrder?[null,null]:[String(orderLimit),String(orderRemaining)]});
           assert.equal((await assignPo('SYN-PO-79')).status,409);
           assert.equal((await request(poPath,{identity:ids.denied})).status,403);
           const pricingWait=wait(requester.p,pricingPath);
