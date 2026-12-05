@@ -866,6 +866,8 @@ WOS-IAM-001 and WOS-NFR-SEC-001/002/013: shared auth throttle migration 057c, AP
 
 The production frontend build verifies WOS-ORG-005 document branding in `tests/document-metadata-smoke.mjs` and exercises the compiled login route in `tests/production-frontend-browser.mjs`. Build output checks cover default and configured metadata and a server-only environment marker. The compiled login check verifies that the deployment favicon survives runtime branding initialization.
 
+For WOS-CORE-007 and WOS-ORG-005, `node scripts/scan-bootstrap.mjs --self-test` checks shared runtime modules and exercises prohibited copy in a generated JavaScript fixture. The production build applies the same branding rules to emitted filenames and file contents, including copied public assets, before replacing `dist`. The document metadata test verifies that a prohibited asset fails the build and preserves the previous output.
+
 
 Notification diagnostics: WOS-IAM-005/010, CORE-003, INT-002/004, NFR-SEC-004/008/013 and PRV-001 map to scoped delivery SQL, the typed diagnostic projection, new notification writes, historical integration/audit readers and real API/browser negative tests. See [the task](../tasks/WOS-05-NOTIFICATION-DIAGNOSTIC-BOUNDARY.md). Broader notification policy/retry and deployment-wide support access remain separate.
 

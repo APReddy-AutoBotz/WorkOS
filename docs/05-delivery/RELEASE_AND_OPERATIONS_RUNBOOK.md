@@ -1211,6 +1211,8 @@ For an approved fixed-fee installment, inspect the line in the invoice CSV works
 
 ## Buyer branding (WOS-ORG-005)
 
+Run `node scripts/scan-bootstrap.mjs --self-test` and `npm run build` before packaging a buyer release. The build reports how many frontend files it checked. On a branding failure, use the reported rule and relative filename to locate the source, public asset or deployment branding value. Correct the input and rebuild. A rejected branding check preserves the previous local `dist`. For deployment rollback, redeploy the last verified image by digest with its matching configuration. This build check requires no database migration.
+
 Open **Governance Settings → Customize Branding** with settings-management authority. Supply image paths served by the buyer's frontend, review the preview, select the effective date and save the organization profile. Both accent colors need at least 4.5:1 contrast against white. Empty asset and color fields use deployment defaults. The report label prefixes report export filenames and the email label prefixes Graph notification subjects.
 
 To publish the effective product name, login logo, favicon and accents before authentication, set `PUBLIC_BRANDING_ORGANIZATION_ID` to the deployment's buyer organization. An unset selector leaves the deployment login brand in use. A profile without a favicon uses the deployment logo configured by `VITE_PRODUCT_LOGO_URL`. The login endpoint takes no organization selector from the browser. For rollback, restore the prior values through the profile editor and retain the profile versions and audit records.
