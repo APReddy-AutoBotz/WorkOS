@@ -12,6 +12,8 @@ Each worker’s active project count uses distinct project IDs on the reporting 
 
 Resource planning returns assignment details only for visible projects. If any applicable assignment falls outside the reviewer's project scope, whole-worker load, project count and roll-off are unavailable. The worker contributes no staffing band or command-center overload alert.
 
+Compatibility utilization reports withhold worker planned load, project count and band when dated assignments require project visibility outside the reviewer’s scope. Forecast coverage includes the source date through horizon end. Portfolio planned averages require complete coverage. Independently scoped approved actuals remain measurable.
+
 Forecast checkpoints and roll-offs use the UTC source date returned by the report. The chart labels individual checkpoint dates and the audited CSV includes the source and horizon end dates.
 
 The compatibility utilization report distinguishes approved zero billable hours from unapproved work or unavailable weekly capacity. Its global CSV uses the same inclusion rule. Weekly plan gaps require matching worker coverage. The missing-worker list uses the scoped eligible roster and all timesheets in the selected period. Weekly submission coverage counts each eligible worker once, independently of the review filter.
@@ -109,3 +111,5 @@ Negative cases include:
 ## Migration and rollback
 
 Imported legacy reports remain compatibility views until control totals and role journeys match. Compatibility reports must not expose a direct raw-source-to-batch interpretation, duplicate current line occupancy or split one approved-unbilled item across lines. Report changes are versioned; rollback restores the prior read model without rewriting authoritative snapshots, eligibility events, register items, line/membership history, current occupancy or finalized batch evidence.
+
+For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.

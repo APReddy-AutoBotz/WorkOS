@@ -797,7 +797,7 @@ export interface UtilizationReport {
   };
   summary: {
     rows: number;
-    averagePlanned: number;
+    averagePlanned: number | null;
     averageActual: number | null;
     actualWorkerCount: number;
     actualBelowThreshold: number;
@@ -806,4 +806,5 @@ export interface UtilizationReport {
     bench: number;
   };
   rows: (Employee & { latestApprovedWeek: string | null })[];
+  unavailablePlans?: Array<Pick<Employee, 'id' | 'employeeId' | 'name' | 'department' | 'actualUtilization'> & { latestApprovedWeek: string | null }>;
 }

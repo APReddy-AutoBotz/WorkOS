@@ -423,12 +423,7 @@ export const createLeaveRouter = ({
         res.status(422).json({ error: 'Leave request overlaps an existing draft, submitted, or approved request' });
         return;
       }
-      const { leaveType, balance } = await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date);
-      if (leaveType.paid && balance && Number(balance.available_days || 0) < totalDays) {
-        await client.query('rollback');
-        res.status(422).json({ error: `Insufficient leave balance. Available: ${Number(balance.available_days || 0)} day(s), requested: ${totalDays} day(s)` });
-        return;
-      }
+      await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date, totalDays);
       const result = await client.query(`
         insert into leave_requests (employee_id, leave_type_id, start_date, end_date, total_days, status, reason, submitted_at)
         values ($1, $2, $3, $4, $5, 'Submitted', $6, now())
@@ -460,7 +455,7 @@ export const createLeaveRouter = ({
     } catch (error) {
       await client.query('rollback');
       if(approvalError(res,error)||calendarLeaveError(res,error))return;
-      console.error(error);
+      if (!error.status || error.status >= 500) console.error(error);
       res.status(error.status || 500).json({ error: error.status ? error.message : 'Leave request submit failed' });
     } finally {
       let discard=false;try{await unlockLeaveApprovalScope(client,req);}catch{discard=true;}client.release(discard);
@@ -537,13 +532,9 @@ export const createLeaveRouter = ({
       const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,getBusinessLeaveDays,true);
       const totalDays=requireCalendarLeaveQuote(calendar,parsed.data.expected_calendar_token);
       if(totalDays<=0){await client.query('rollback');res.status(422).json({error:'Leave request must include at least one business day'});return;}
-      const { leaveType, balance } = await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date);
-      const previousDaysAdjustment = previous.leave_type_id === parsed.data.leave_type_id ? Number(previous.total_days || 0) : 0;
-      if (leaveType.paid && balance && Number(balance.available_days || 0) + previousDaysAdjustment < totalDays) {
-        await client.query('rollback');
-        res.status(422).json({ error: `Insufficient leave balance. Available: ${Number(balance.available_days || 0)} day(s), requested: ${totalDays} day(s)` });
-        return;
-      }
+      const previousYear = getLeaveYear(previous.start_date);
+      const reservedDays = previousYear === startYear && previous.leave_type_id === parsed.data.leave_type_id ? previous.total_days : 0;
+      await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date, totalDays, reservedDays);
       await prepareLeaveSourceEdit(client,req,req.params.id);
       const result = await client.query(`
         update leave_requests
@@ -558,7 +549,6 @@ export const createLeaveRouter = ({
       `, [req.params.id, parsed.data.leave_type_id, parsed.data.start_date, parsed.data.end_date, totalDays, parsed.data.reason || null]);
       result.rows[0]=await retainCalendarLeave(client,req,result.rows[0],calendar);
       await startLeaveApproval(client,req,result.rows[0],approvalOptions,false);
-      const previousYear = getLeaveYear(previous.start_date);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, previousYear);
       if (startYear !== previousYear) {
         await refreshLeaveBalancesForEmployee(client, previous.employee_id, startYear);
@@ -577,7 +567,7 @@ export const createLeaveRouter = ({
     } catch (error) {
       await client.query('rollback');
       if(approvalError(res,error)||calendarLeaveError(res,error))return;
-      console.error(error);
+      if (!error.status || error.status >= 500) console.error(error);
       res.status(error.status || 500).json({ error: error.status ? error.message : 'Leave request update failed' });
     } finally {
       let discard=false;try{await unlockLeaveApprovalScope(client,req);}catch{discard=true;}client.release(discard);

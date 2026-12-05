@@ -1,4 +1,4 @@
-import { adminService, allocationService, clientService, employeeService, projectService, timesheetService } from '../services/api';
+import { adminService, allocationService, clientService, employeeService, projectService, timesheetService, utilizationReportService } from '../services/api';
 import { downloadCsv, downloadCsvText } from './csv';
 
 import { productConfig } from '../config/productConfig';
@@ -92,14 +92,16 @@ export const downloadReportExport = async (id: string) => {
     }
     rows = await adminService.getAuditLogs();
   } else {
-    rows = (await employeeService.getAll()).map(e => ({
+    const [employees, report] = await Promise.all([employeeService.getAll(), utilizationReportService.getPlanned()]);
+    const verifiedPlans = new Map(report.rows.map(worker => [worker.id, worker]));
+    rows = employees.map(e => ({
       employeeId: e.employeeId,
       name: e.name,
       department: e.department,
       country: e.country,
-      plannedUtilization: e.plannedUtilization,
+      plannedUtilization: verifiedPlans.get(e.id)?.plannedUtilization ?? '',
       actualUtilization: e.actualUtilization,
-      activeProjectCount: e.activeProjectCount,
+      activeProjectCount: verifiedPlans.get(e.id)?.activeProjectCount ?? '',
       status: e.status,
     }));
   }

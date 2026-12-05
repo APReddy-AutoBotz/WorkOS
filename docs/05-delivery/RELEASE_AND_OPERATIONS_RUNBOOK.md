@@ -137,6 +137,10 @@ test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainer
 
 The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the previously accepted image ID for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
 
+For an integration PR, record the base SHA, head SHA and GitHub test merge from the successful run. Match the archive’s `source-commit.txt` to that merge. When reporting that the PR head itself was tested, compare the Git trees of the merge and head. If they differ, identify the tested tree explicitly. Retain the ZIP with its SHA-256 and image ID so that the same package can be checked after Actions retention expires.
+
+To reproduce the packaged frontend independently, use the pinned source with its original Git line endings, install the pinned dependencies in that source tree and supply the same public build settings as the Docker build. Compare the paths and SHA-256 digests of all files in `dist` with the image’s `/app/dist`. A Windows checkout that converts static assets to CRLF changes their bytes.
+
 The frontend build records the installed Tailwind versions and their licence texts in `dist/stylesheet-notices.txt`. Release packaging extracts that file from the tested image and includes it in `SHA256SUMS` alongside the runtime npm notices.
 
 Run `node tests/production-frontend-browser.mjs` with Chromium available to exercise the compiled preview. The test also stops its synthetic upstream and checks for HTTP 502 over a new client connection.
@@ -1211,6 +1215,8 @@ For an approved fixed-fee installment, inspect the line in the invoice CSV works
 
 ## Buyer branding (WOS-ORG-005)
 
+Run `node scripts/scan-bootstrap.mjs --self-test` and `npm run build` before packaging a buyer release. The build reports how many frontend files it checked. On a branding failure, use the reported rule and relative filename to locate the source, public asset or deployment branding value. Correct the input and rebuild. A rejected branding check preserves the previous local `dist`. For deployment rollback, redeploy the last verified image by digest with its matching configuration. This build check requires no database migration.
+
 Open **Governance Settings → Customize Branding** with settings-management authority. Supply image paths served by the buyer's frontend, review the preview, select the effective date and save the organization profile. Both accent colors need at least 4.5:1 contrast against white. Empty asset and color fields use deployment defaults. The report label prefixes report export filenames and the email label prefixes Graph notification subjects.
 
 To publish the effective product name, login logo, favicon and accents before authentication, set `PUBLIC_BRANDING_ORGANIZATION_ID` to the deployment's buyer organization. An unset selector leaves the deployment login brand in use. A profile without a favicon uses the deployment logo configured by `VITE_PRODUCT_LOGO_URL`. The login endpoint takes no organization selector from the browser. For rollback, restore the prior values through the profile editor and retain the profile versions and audit records.
@@ -1258,6 +1264,10 @@ Enable creation approval in the scoped assignment policy and select the workers 
 ### Configured leave approval
 
 In Approvals, adopt an effective leave policy for the selected workers and name the stage reviewers. Reviewers open the current request revision. Only the final approval changes the leave balance and availability. An edit restarts review on a new revision. For rollback, retain migration 128 and the application version capable of resolving pending stages. Disable prospective routing using a new policy with an empty worker selection.
+
+When a submitted paid-leave amendment reports insufficient balance, check the employee’s opening, accrued and adjusted days for the requested type and year. Deduct approved leave and other submitted requests in that balance. A move into another year or type needs enough entitlement there. If an entitlement reduction left an existing reservation underfunded, the employee can shorten the request to the funded amount, or the leave administrator can verify and correct the entitlement through the normal adjustment process.
+
+This balance check has no migration. Before rolling the application back to a version with the earlier amendment behavior, suspend leave submissions and edits using the organization’s leave release control. Retain reservations and audit history. Verify an unfunded cross-year edit is refused on the replacement version before re-enabling writes.
 
 ### Optional module release history
 

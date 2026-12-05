@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+WOS-OPS-007/008. The frontend build sorts the resolved public configuration before bundling. The document metadata regression compares the same settings in two host enumeration orders and checks the application-mode alias with an additional private input. [Build configuration](../../scripts/frontend-environment.mjs) · [Regression](../../tests/document-metadata-smoke.mjs)
+
+WOS-OPS-007/008. The integrated engineering candidate combines transactional notification delivery, governed leave decisions, the packaged branding check and the dated, project-scoped reporting changes. Its GitHub Actions run identifies the tested merge, and the retained archive records that revision and the image ID. The release reviewer can check the archive against the published digest and match the candidate tree before using its test evidence. [Candidate inputs](IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint) · [CI workflow](../../.github/workflows/workos-ci.yml)
+
 WOS-INT-002/005. Notification Center exposes Email and Teams choices for all three transactional approval and allocation notices, including deployments with no allocation template. Their source transactions retain the in-app receipt. Canonical action-required and mandatory-control preferences also report required in-app delivery for older rows. A scoped channel change records the new choices and the effective in-app setting. Historical reads preserve the stored values and audit history. [Database and scope checks](../../tests/notification-delivery-scope-postgres-smoke.mjs) · [Notification Center journey](../../tests/notification-diagnostics-browser-smoke.mjs) · [Transactional dispatch checks](../../tests/legacy-notification-channel-postgres-smoke.mjs)
 
 WOS-INT-002. Invoice export failures and degraded integrations require in-app delivery to designated recipients and a configured operational alert route. Notification Center shows the applicable policy. The preference API reports mandatory in-app delivery for older rows and returns a conflict for personal channel or digest changes to these two event types. The [PostgreSQL scope checks](../../tests/notification-delivery-scope-postgres-smoke.mjs) exercise historical reads, refused writes and an editable informational event. The [browser journey](../../tests/notification-diagnostics-browser-smoke.mjs) checks the controls displayed to the user.
@@ -123,6 +127,8 @@ WOS-CORE-004/005 and WOS-ORG-002. Legal-entity profile publication records the p
 WOS-CORE-004/005, WOS-IAM-005 and WOS-WKF-006. The organization setup worker transition checks the active role's worker relationship again after taking the worker lock. Replay and history writes use the exact legal entity. Predecessor closure and publication share an audit operation and record the history ID, dates and status. The [setup PostgreSQL journey](../../tests/setup-read-boundaries-postgres-smoke.mjs) verifies both API aliases, a relationship change while the write waits, scoped replay and rollback on audit failure.
 
 WOS-CORE-004/005 and WOS-WKF-006. Employee save, deactivation and Employee Master import record superseded worker history under the same audit operation as the employee mutation. Import closure evidence retains its batch and source reference. The [protected identity PostgreSQL journey](../../tests/protected-identity-administration-postgres-smoke.mjs) verifies both import aliases, exit and reactivation dates, terminal replay, linked identity state and atomic rollback in an Asia/Kolkata API process.
+
+WOS-IAM-005, WOS-RPT-002 and WOS-RPT-006. The [PostgreSQL utilization check](../../tests/native-forecast-postgres-smoke.mjs) compares full and partial project visibility, including independent actuals. The [forecast export journey](../../tests/forecast-utilization-browser-smoke.mjs) checks the displayed rows and the downloaded CSV for a mixed-visibility worker.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.
 
@@ -866,6 +872,8 @@ WOS-IAM-001 and WOS-NFR-SEC-001/002/013: shared auth throttle migration 057c, AP
 
 The production frontend build verifies WOS-ORG-005 document branding in `tests/document-metadata-smoke.mjs` and exercises the compiled login route in `tests/production-frontend-browser.mjs`. Build output checks cover default and configured metadata and a server-only environment marker. The compiled login check verifies that the deployment favicon survives runtime branding initialization.
 
+For WOS-CORE-007 and WOS-ORG-005, `node scripts/scan-bootstrap.mjs --self-test` checks shared runtime modules and exercises prohibited copy in a generated JavaScript fixture. The production build applies the same branding rules to emitted filenames and file contents, including copied public assets, before replacing `dist`. The document metadata test verifies that a prohibited asset fails the build and preserves the previous output.
+
 
 Notification diagnostics: WOS-IAM-005/010, CORE-003, INT-002/004, NFR-SEC-004/008/013 and PRV-001 map to scoped delivery SQL, the typed diagnostic projection, new notification writes, historical integration/audit readers and real API/browser negative tests. See [the task](../tasks/WOS-05-NOTIFICATION-DIAGNOSTIC-BOUNDARY.md). Broader notification policy/retry and deployment-wide support access remain separate.
 
@@ -1182,6 +1190,8 @@ WOS-RES-008 extends the existing assignment policy with optional creation approv
 
 WOS-APR-001, WOS-APR-002, WOS-APR-003, WOS-APR-006 and WOS-INT-002. Migration 128 pins each governed leave revision to an effective policy. The leave approval database and browser journeys cover intermediate and final decisions, an edited source, recipient acknowledgements, leave balances and restoration of availability after cancellation. Timed leave reminders and delegation are tracked separately.
 
+WOS-CORE-003 and WOS-WKF-005. The server checks a submitted paid-leave amendment against the employee’s entitlement for the requested leave type and calendar year. The PostgreSQL calendar-leave test covers an exhausted destination year, a change of type, a reduced entitlement, reuse of an existing reservation, and transfer to a funded year. Rejected amendments preserve the request, balances, approvals, calendar evidence and audit entries. The leave-management smoke test covers the corresponding refusals in test mode.
+
 ### WOS-ORG-007 release decisions
 
 WOS-ORG-007 and WOS-CORE-005. In the production image, Chromium uses the synthetic provider's signed-in administrator session to open the shipped application. For each of the five optional modules it changes the release state twice, checks the workspace and its protected API, and matches the saved decision to its scoped audit by operation ID. The rehearsal restores each module's starting state. The hosted deployment job runs this [browser journey](../../tests/support/production-module-release-journey.mjs) before publishing the image.
@@ -1239,3 +1249,5 @@ WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005.
 ### Budget value thresholds
 
 WOS-APR-002 and WOS-COM-014. Migration 155 adds exact native-currency value routing for engagement and project total budgets. The preview pins the current policy and the database enforces the same inclusive threshold. Other budget fields keep their configured review requirement. Tests cover populated upgrade, scoped enforcement, below-threshold direct adoption and staged approval at the boundary. [PostgreSQL acceptance](../../tests/budget-approval-value-threshold-postgres-smoke.mjs) · [Chromium journey](../../tests/budget-approval-journey-browser-smoke.mjs)
+
+For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.
