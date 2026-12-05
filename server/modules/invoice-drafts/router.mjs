@@ -152,8 +152,11 @@ export const createInvoiceDraftRouter = (o) => {
     );
     for (const k of keys) await assertCommercialAuthority(c, r, k);
   };
-  const context = async (c, r, batchId, lineId = null, cancellationId = null, expectedLineCount = null) =>
-    c.query("select set_config('workos.invoice_draft_context',$1,true)", [
+  const context = async (c, r, batchId, lineId = null, cancellationId = null, expectedLineCount = null, priorState = null) => {
+    const { rows: [{ available }] } = await c.query(
+      "select exists(select 1 from schema_migrations where id='201_wos06_invoice_draft_lifecycle_audit') as available",
+    );
+    await c.query("select set_config('workos.invoice_draft_context',$1,true)", [
       JSON.stringify({
         organizationId: scope(r)[0],
         legalEntityId: scope(r)[1],
@@ -164,8 +167,11 @@ export const createInvoiceDraftRouter = (o) => {
         lineId,
         cancellationId,
         expectedLineCount,
+        ...(available ? { draftAuditVersion: 1, priorState } : {}),
       }),
     ]);
+    return available;
+  };
   const worker = async (c, r, snapshotId, lock = false) => {
     const row = (
       await c.query(
@@ -282,13 +288,14 @@ export const createInvoiceDraftRouter = (o) => {
     await worker(c, r, x.snapshotId, lock);
     return x;
   };
-  const audit = async (c, r, action, entityId, value) =>
+  const audit = async (c, r, action, entityId, legacyReceipt, stateAudit, before, after) =>
     o.audit(c, r, {
       module: 'Invoice Draft',
       action,
       entityType: 'InvoiceDraft',
       entityId,
-      newValue: value,
+      oldValue: stateAudit ? before : undefined,
+      newValue: stateAudit ? { ...legacyReceipt, ...after } : legacyReceipt,
       reason: 'Scoped invoice draft operation retained.',
       details: 'No cost, invoice issuance, provider delivery or ledger posting.',
     });
@@ -337,7 +344,7 @@ export const createInvoiceDraftRouter = (o) => {
         if (v.periodBasis !== 'ELIGIBLE_DATE')
           throw fail(409, 'INVOICE_DRAFT_SOURCE', 'Milestone batches use their explicit eligibility date.');
       }
-      await context(c, r, id);
+      const stateAudit = await context(c, r, id);
       const args = [
         id,
         ...scope(r),
@@ -367,8 +374,12 @@ export const createInvoiceDraftRouter = (o) => {
           `insert into invoice_draft_batches(id,organization_id,legal_entity_id,client_id,contract_id,engagement_id,currency,period_start,period_end,period_basis,owner_user_id,owner_role,preparer_user_id,preparer_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
           args,
         );
-      await audit(c, r, 'Create Draft', id, { batchId: id });
-      return { ...(await detail(c, r, await batch(c, r, id))), replayed: false };
+      const saved = await batch(c, r, id);
+      await audit(c, r, 'Create Draft', id, { batchId: id }, stateAudit,
+        { state: null, reservedLineCount: 0 },
+        { state: saved.state, reservedLineCount: 0, sourceType: saved.sourceType ?? 'TM_SNAPSHOT',
+          ownerUserId: saved.ownerUserId, ownerRole: saved.ownerRole });
+      return { ...(await detail(c, r, saved)), replayed: false };
     }),
   );
   router.get(
@@ -680,7 +691,7 @@ export const createInvoiceDraftRouter = (o) => {
       if (b.state !== 'Draft' || !b.ownerCurrent || !matches)
         throw fail(409, 'INVOICE_DRAFT_SOURCE', 'The whole current item is unavailable for this draft.');
       const lineId = randomUUID();
-      await context(c, r, batchId, lineId, null, d.expectedLineCount);
+      const stateAudit = await context(c, r, batchId, lineId, null, d.expectedLineCount);
       const lineArgs = [
         lineId,
         ...scope(r),
@@ -714,9 +725,12 @@ export const createInvoiceDraftRouter = (o) => {
         'insert into invoice_draft_occupancies(item_id,item_version,batch_id,line_id)values($1,$2,$3,$4)',
         [d.itemId, d.itemVersion, batchId, lineId],
       );
-      await audit(c, r, 'Acquire Item', lineId, { batchId, lineId, itemId: d.itemId });
       const saved = (await c.query(`select ${lineFields} from invoice_draft_lines l where l.id=$1`, [lineId]))
         .rows[0];
+      await audit(c, r, 'Acquire Item', lineId, { batchId, lineId, itemId: saved.itemId }, stateAudit,
+        { state: b.state, reservedLineCount: saved.sequence - 1 },
+        { state: b.state, reservedLineCount: saved.sequence, sourceType: saved.sourceType,
+          eventId: saved.eventId, itemVersion: saved.itemVersion });
       return { ...(await detail(c, r, b)), line: lineView(saved), replayed: false };
     }),
   );
@@ -766,7 +780,7 @@ export const createInvoiceDraftRouter = (o) => {
       if (observed.state === 'Under Review') {
         await cancelInvoiceReview(c,r,batchId,d,digest,o.audit,observed.review_id);
       }
-      await context(c, r, batchId, null, cancellationId, d.expectedLineCount);
+      const stateAudit = await context(c, r, batchId, null, cancellationId, d.expectedLineCount, observed.state);
       const cancelArgs = [
         cancellationId,
         ...scope(r),
@@ -791,8 +805,11 @@ export const createInvoiceDraftRouter = (o) => {
           cancelArgs,
         );
       await c.query('delete from invoice_draft_occupancies where batch_id=$1', [batchId]);
-      await audit(c, r, 'Cancel Draft', cancellationId, { batchId, cancellationId });
-      return { ...(await detail(c, r, await batch(c, r, batchId))), replayed: false };
+      const saved = await batch(c, r, batchId);
+      await audit(c, r, 'Cancel Draft', cancellationId, { batchId, cancellationId }, stateAudit,
+        { state: observed.state, reservedLineCount: d.expectedLineCount, reviewId: observed.review_id },
+        { state: saved.state, reservedLineCount: 0, releasedLineCount: d.expectedLineCount, sourceType: saved.sourceType ?? 'TM_SNAPSHOT' });
+      return { ...(await detail(c, r, saved)), replayed: false };
     }),
   );
   router.get(

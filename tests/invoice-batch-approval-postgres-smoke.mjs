@@ -3,6 +3,7 @@ import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } fro
 import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
 import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
+import {assertInvoiceDraftAudit,withLegacyInvoiceDraftAudit} from './support/invoice-draft-lifecycle-audit-test.mjs';
 import {verifyInvoiceRemediation} from './support/invoice-action-remediation.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
@@ -1091,7 +1092,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         };
         const cancelApproved = (body) =>
           request(route + '/batches/' + draft.batch.id + '/cancellations', { method: 'POST', body });
-        const cancelled = ok(await cancelApproved(cancelCommand), 201);
+        const approvedCancellationWrite=await cancelApproved(cancelCommand);
+        const cancelled = ok(approvedCancellationWrite,201);
         const replay = ok(await cancelApproved(cancelCommand));
         assert.equal(replay.replayed, true);
         assert.equal(replay.cancellation.id, cancelled.cancellation.id);
@@ -1100,6 +1102,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           409,
         );
         assert.equal(cancelled.batch.state, 'Cancelled');
+        await assertInvoiceDraftAudit(pool,{scope:f,actor:ids.manager,id:cancelled.cancellation.id,action:'Cancel Draft',
+          headers:approvedCancellationWrite.response.headers,before:{state:'Approved',reservedLineCount:1,reviewId:submitted.id},
+          after:{batchId:draft.batch.id,cancellationId:cancelled.cancellation.id,state:'Cancelled',
+            reservedLineCount:0,releasedLineCount:1,sourceType:'TM_SNAPSHOT'}});
         await assertFinalInvoiceReview({pool, request, batchId: draft.batch.id, instanceId: submitted.id,
           requester: ids.requester, ownerKey: invoiceRequesterKey, state: 'Cancelled'});
         assert.equal(cancelled.lines.length, 1);
@@ -1442,10 +1448,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(ok(await request(route + '/batches/' + draft2.batch.id)).batch.state,'Under Review');
         assert.equal((await pool.query('select count(*)::int n from invoice_draft_occupancies where batch_id=$1',[draft2.batch.id])).rows[0].n,1);
 
+        const invalidDraftAudit=await withLegacyInvoiceDraftAudit(pool,false,cancelPending);
+        assert.equal(invalidDraftAudit.status,409,JSON.stringify(invalidDraftAudit.body));
+        assert.equal(invalidDraftAudit.body.error.code,'INVOICE_DRAFT_CONFLICT');
+        assert.deepEqual(await reviewCancellationAudit(pool,activeReview.id),[]);
+        assert.equal(ok(await request(route+'/batches/'+draft2.batch.id)).batch.state,'Under Review');
+        assert.equal((await pool.query('select item_id from invoice_draft_occupancies where batch_id=$1',[draft2.batch.id])).rowCount,1);
+
         const pendingCancellation = await cancelPending();
         const pendingCancel = ok(pendingCancellation,201);
         assert.equal(pendingCancel.batch.state, 'Cancelled');
         assert.equal(ok(await cancelPending()).replayed,true);
+        await assertInvoiceDraftAudit(pool,{scope:f,actor:ids.manager,id:pendingCancel.cancellation.id,action:'Cancel Draft',
+          headers:pendingCancellation.response.headers,before:{state:'Under Review',reservedLineCount:1,reviewId:activeReview.id},
+          after:{batchId:draft2.batch.id,cancellationId:pendingCancel.cancellation.id,state:'Cancelled',
+            reservedLineCount:0,releasedLineCount:1,sourceType:'TM_SNAPSHOT'}});
         await assertReviewCancellationAudit(pool,{instanceId:activeReview.id,batchId:draft2.batch.id,actor:ids.manager,
           headers:pendingCancellation.response.headers,reason:'Scoped review cancellation.'});
         assert.equal(
