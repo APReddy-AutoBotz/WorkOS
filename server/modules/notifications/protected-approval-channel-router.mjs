@@ -121,7 +121,7 @@ function registerChannelRoutes(router, options, path, ledger, {label, auditActio
       }
       const parameters = [organizationId, legalEntityId, selectedChannel.data];
       const {rows:[previous]} = await client.query(`
-        select ${policyFields} from ${ledger.policies}
+        select ${policyFields} ${byEvent ? ', event_key as "eventKey"' : ''} from ${ledger.policies}
         where (organization_id, legal_entity_id, channel) = ($1, $2, $3) ${eventClause(4)}
         order by revision desc limit 1
       `, eventParameters(req, parameters));

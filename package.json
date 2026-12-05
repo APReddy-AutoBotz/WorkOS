@@ -224,7 +224,7 @@
     "test:work-approval": "node tests/work-approval-smoke.mjs",
     "test:work-approval-service": "node --import tsx tests/work-approval-service-smoke.mjs",
     "test:work-approval-postgres": "node tests/work-approval-postgres-smoke.mjs",
-    "test:protected-approval-channels": "node tests/protected-approval-channel-postgres-smoke.mjs",
+    "test:protected-approval-channels": "node tests/protected-approval-channel-postgres-smoke.mjs && node tests/notification-channel-policy-history-postgres.mjs",
     "test:work-approval-journey": "node tests/work-approval-journey-browser-smoke.mjs",
     "test:work-period-notices": "node tests/work-period-notice-smoke.mjs",
     "test:work-period-notices-service": "node --import tsx tests/work-period-notice-service-smoke.mjs",
