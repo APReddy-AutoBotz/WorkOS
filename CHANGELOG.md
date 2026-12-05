@@ -7,6 +7,7 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 - Legacy approval and allocation notices reach Email and Teams after the source transaction commits. Operators can inspect a refused delivery’s next scheduled retry. An uncertain delivery stays on hold for reconciliation.
 - Submitted paid-leave amendments use the entitlement for the requested year and leave type.
 - The source scan checks shared modules for prohibited branding, and the production build checks compiled frontend assets.
+- Utilization reports and CSV exports withhold whole-worker planned totals when project visibility is incomplete. The planning workspace uses the report date for client deployment hours.
 
 - Updated React Router DOM and React Router to 7.18.7 for the upstream security fixes.
 
