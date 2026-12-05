@@ -2,10 +2,11 @@ import {expectedMigrationsFrom} from './expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {attestFixedFeeInBrowser,configureFixedFeeNotices,verifyFixedFeeExport} from './fixed-fee-export-journey.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
-import {withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
+import {commercialFixture as scope,withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
 import {randomUUID} from 'node:crypto';
 import {executeReviewedInvoiceSource,queueInvoiceSource} from './reviewed-invoice-source-journey.mjs';
 import {withMissingInvoiceReservation} from './invoice-action-remediation.mjs';
+import {assertPoCommitmentAudit} from './invoice-po-commitment-audit-test.mjs';
 
 export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext,baseUrl,identities,engagementId,today,draftGrants,grant,createCommand,lineCommand,registered,reversalScenario,order,releaseCommand}) {
   const preparer=identities.reader,reviewer=identities.manager;
@@ -158,9 +159,15 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await csv.getByRole('button',{name:'Inspect order allocation'}).click();
       await csv.getByLabel('Released order number').fill(number);
       await csv.getByLabel('Allocation reason').fill(commitment.reason);
+      const committedResponse=page.waitForResponse(r=>r.url().endsWith(poPath) && r.request().method()==='POST');
       await csv.getByRole('button',{name:'Commit invoice line'}).click();
+      const committed=await committedResponse;
+      assert.equal(committed.status(),201,await committed.text());
       await csv.getByText(/Order committed 12000.0000.*Available 300.6789.*Warning threshold reached/).waitFor();
       assert.equal(ok(await postOrder({...commitment,number}),200).replayed,true);
+      await assertPoCommitmentAudit(pool,{scope,actor:reviewer,lineId:line.line.id,batchId:batch.id,orderId:covering.id,
+        sourceType:'FIXED_FEE_INSTALLMENT',reason:commitment.reason,headers:new Headers(await committed.allHeaders()),
+        balances:['12300.6789','300.6789']});
       assert.equal((await orderEvidence()).ordersWithCommittedBalance, initialCommitted + 1);
       assert.deepEqual(await balances(),[priorHeld+installmentUnits,priorUsed,priorRemaining-installmentUnits]);
       const finance=await createContext(preparer,access);
