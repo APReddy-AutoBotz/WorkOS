@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {verifyGovernedAcknowledgement} from './support/governed-inbox-acknowledgement.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {assignmentEffectiveNoticeKey as key} from '../shared/assignment-effective-notice.mjs';
 import {commercialFixture as f, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase} from './support/commercial-drafting-test.mjs';
@@ -90,11 +91,11 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await assert.rejects(pool.query(`insert into assignment_effective_notice_recipients(version_id,user_id,reasons)
       values ($1,$2,array['assignment_manager'])`, [current.versionId, ids.requester.id]), {code:'ASN04'});
     const acknowledge = (id, ownerKey) => request(`${inbox}/${id}/read`, {method:'POST', identity:ids.reader, body:{expectedOwnerKey:ownerKey}});
-    assert.equal((await acknowledge(managerNotice.id, workerInbox.ownerKey)).status, 404);
     assert.equal((await request(inbox, {identity:ids.reader, scope:{organizationId:scope[0], legalEntityId:f.otherLegalEntityId}})).status, 403);
-    assert.ok(ok(await acknowledge(worker.id, workerInbox.ownerKey)).notification.readAt);
-    ok(await acknowledge(worker.id, workerInbox.ownerKey));
-    assert.equal((await pool.query('select count(*)::int as n from assignment_effective_notice_reads where recipient_id=$1', [worker.id])).rows[0].n, 1);
+    await verifyGovernedAcknowledgement({pool, table:'assignment_effective_notice_reads', notice:worker, actor:ids.reader,
+      acknowledge:() => acknowledge(worker.id, workerInbox.ownerKey),
+      deny:() => acknowledge(managerNotice.id, workerInbox.ownerKey),
+    });
     ok(await decideAssignment(request, ids.manager, pending), 201);
     pending = ok(await request(`${WORK_APPROVAL_BASE}/assignments/instances/${pending.id}`, {identity:ids.second})).instance;
     const material = ok(await decideAssignment(request, ids.second, pending), 201).receipt;

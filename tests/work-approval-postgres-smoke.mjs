@@ -2,6 +2,7 @@ import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-mi
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import assert from 'node:assert/strict';
+import {verifyGovernedAcknowledgement} from './support/governed-inbox-acknowledgement.mjs';
 import {assertTimesheetDecisionAudit,readTimesheetHeader,refuseApprovedTimesheetAudit} from './support/timesheet-decision-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migrate.mjs';
@@ -143,11 +144,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(inbox.status, 200);
         const notice = inbox.body.notifications.find(n => n.eventKey === 'approval.completed');
         assert(notice);
-        const read = await request(base + '/inbox/' + notice.id + '/read', { method: 'POST', identity: identities.first, body: { expectedOwnerKey: inbox.body.ownerKey } });
-        assert.equal(read.status, 200, JSON.stringify(read.body));
-        assert(read.body.notification.readAt);
-        assert.equal((await request(base + '/inbox/' + notice.id + '/read', { method: 'POST', body: { expectedOwnerKey: own } })).status, 404);
-        assert.equal((await request(base + '/inbox/' + notice.id + '/read', { method: 'POST', identity: identities.first, body: { expectedOwnerKey: inbox.body.ownerKey } })).body.notification.readAt, read.body.notification.readAt);
+        const readPath = base + '/inbox/' + notice.id + '/read';
+        await verifyGovernedAcknowledgement({pool, table:'work_approval_reads', notice, actor:identities.first,
+          acknowledge:() => request(readPath, {method:'POST', identity:identities.first, body:{expectedOwnerKey:inbox.body.ownerKey}}),
+          deny:() => request(readPath, {method:'POST', body:{expectedOwnerKey:own}}),
+        });
         // Protected recipient failure must not leave any source, stage, or delivery fragment.
         const corrective = await submitStagedWork(request, identities.requester, today, { employee_id: workers.correction }), cv = (await get(corrective.instance.id)).body.instance;
         assert.equal(cv.source.entries[0].hoursExact, '1.25');
