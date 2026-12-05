@@ -17,6 +17,8 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {assertInvoiceActionAudit,invoiceActionAssessmentSnapshot,invoiceActionTemplateSnapshot,
+  withIncompleteInvoiceActionAudit} from './support/invoice-action-audit-test.mjs';
 const ok = (v, n = 200) => {
   assert.equal(v.status, n, JSON.stringify(v.body));
   return v.body;
@@ -128,14 +130,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         body: { ...templateCommand, requestId: randomUUID(), definition: { ...definition, engagementId: fixed.engagement.id } },
       }), 201).template;
       assert.equal(fixedTemplate.engagementId, fixed.engagement.id);
-      const template = ok(
-        await request(route + '/templates', {
-          method: 'POST',
-          identity: ids.requester,
-          body: templateCommand,
-        }),
-        201,
-      ).template;
+      const saveTemplate=(body)=>request(route+'/templates',{method:'POST',identity:ids.requester,body});
+      const templateResponse=await saveTemplate(templateCommand);
+      const template=ok(templateResponse,201).template;
       assert.equal(
         ok(
           await request(route + '/templates', {
@@ -146,6 +143,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).replayed,
         true,
       );
+      await assertInvoiceActionAudit(pool,{recordId:template.id,actor:ids.requester,
+        headers:templateResponse.response.headers,kind:'template',before:null,
+        after:{...invoiceActionTemplateSnapshot(template),subjectChanged:true,bodyChanged:true}});
+
+      const revisionCommand={...templateCommand,requestId:randomUUID(),expectedLatestId:template.id,
+        effectiveFrom:shift(fx.today,1),definition:{...definition,locale:'fr-CA',subject:'Review the draft {{sourceRef}}'}};
+      const incompleteTemplate=await withIncompleteInvoiceActionAudit(pool,()=>saveTemplate(revisionCommand));
+      assert.equal(ok(incompleteTemplate,409).error.code,'INVOICE_ACTION_CONFLICT');
+      assert.equal((await request(route+'/template-receipts/'+revisionCommand.requestId,{identity:ids.requester})).status,404);
+      const revisions=await Promise.all([saveTemplate(revisionCommand),saveTemplate({...revisionCommand,requestId:randomUUID()})]);
+      assert.deepEqual(revisions.map(response=>response.status).sort(),[201,409]);
+      const revisionResponse=revisions.find(response=>response.status===201);
+      const revision=revisionResponse.body.template;
+      await assertInvoiceActionAudit(pool,{recordId:revision.id,actor:ids.requester,
+        headers:revisionResponse.response.headers,kind:'template',before:invoiceActionTemplateSnapshot(template),
+        after:{...invoiceActionTemplateSnapshot(revision),subjectChanged:true,bodyChanged:false}});
+
       const source = ok(await request(route + '/sources/' + draft.id, { identity: ids.requester })).source;
       assert.equal(source.state, 'Draft');
       assert.equal(source.lineCount, 0);
@@ -258,17 +272,29 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await pool.query(
         'drop trigger synthetic_invoice_action_owner_loss on invoice_action_events;drop function synthetic_invoice_action_owner_loss()',
       );
+      const incompleteAssessment=await withIncompleteInvoiceActionAudit(pool,()=>
+        request(route+'/assessments',{method:'POST',identity:ids.requester,body:command}));
+      assert.equal(ok(incompleteAssessment,409).error.code,'INVOICE_ACTION_CONFLICT');
+      assert.equal((await request(route+'/receipts/'+command.requestId,{identity:ids.requester})).status,404);
+      for (const table of ['invoice_action_events','invoice_action_recipients','invoice_action_deliveries','invoice_action_channel_deliveries'])
+        assert.equal((await pool.query('select count(*)::int n from '+table)).rows[0].n,0);
+
       const both = await Promise.all([
         request(route + '/assessments', { method: 'POST', identity: ids.requester, body: command }),
         request(route + '/assessments', { method: 'POST', identity: ids.requester, body: command }),
       ]);
       assert.deepEqual(both.map((x) => x.status).sort(), [200, 201]);
-      const event = both.find((x) => x.status === 201).body.event;
+      const eventResponse = both.find((x) => x.status === 201);
+      const event = eventResponse.body.event;
       assert.equal(event.eventKey, 'invoice_batch.action_required');
       const intents = (await channelRows()).filter((x) => x.event_id === event.id);
       assert.equal(intents.length, 4);
       assert(intents.every((x) => x.canonical_template_id === template.id && x.canonical_locale === 'en-US'));
       assert.equal(new Set(intents.map((x) => x.operation_id)).size, 1);
+      await assertInvoiceActionAudit(pool,{recordId:event.id,actor:ids.requester,
+        headers:eventResponse.response.headers,kind:'assessment',before:null,
+        after:invoiceActionAssessmentSnapshot(event,template,
+          {requiredRecipientCount:2,inAppDeliveryCount:2,externalChannelReceiptCount:4})});
       assert.equal(
         (
           await request(route + '/assessments', {

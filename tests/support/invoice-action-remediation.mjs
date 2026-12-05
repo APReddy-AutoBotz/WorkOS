@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import {assertInvoiceActionAudit,invoiceActionAssessmentSnapshot} from './invoice-action-audit-test.mjs';
 
 const route = '/api/v1/invoice-action-notices';
 const ok = (response, status = 200) => {
@@ -73,7 +74,8 @@ export async function verifyInvoiceRemediation({pool, request, identity, batchId
     const {expectedTrigger: _pinnedCause, ...legacy} = assess(current, kind);
     assert.equal((await create('/assessments', legacy)).status, 409);
     const command = assess(current, kind);
-    const {event} = ok(await create('/assessments', command), 201);
+    const response=await create('/assessments',command);
+    const {event}=ok(response,201);
     assert.equal(event.triggerKind, kind);
     assert.equal(event.lineCount, 1);
     assert.equal(ok(await create('/assessments', command)).event.id, event.id);
@@ -83,6 +85,9 @@ export async function verifyInvoiceRemediation({pool, request, identity, batchId
     assert.deepEqual(rows, [
       {reasons:['finance_preparer','invoice_batch_owner'], channel_decision:'Required', status:'Delivered'},
     ]);
+    await assertInvoiceActionAudit(pool,{recordId:event.id,actor:identity,headers:response.response.headers,
+      kind:'assessment',before:null,after:invoiceActionAssessmentSnapshot(event,template,
+        {requiredRecipientCount:1,inAppDeliveryCount:1,externalChannelReceiptCount:0})});
   };
   await withBrokenInvoiceEvidence(pool, batchId, () => record('EVIDENCE_REQUIRED'));
   // Discrepancy against the retained billing event is independently observable.

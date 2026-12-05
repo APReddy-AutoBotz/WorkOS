@@ -232,6 +232,7 @@ const expected = [
   '203_wos06_budget_amendment_review_audit',
   '204_wos06_invoice_notice_configuration_audit',
   '205_wos06_tm_valuation_publication_audit',
+  '206_wos07_invoice_action_notice_audit',
 ];
 
 export function expectedMigrationsFrom(first) {
