@@ -131,6 +131,9 @@ jobs:
           npm run test:assignment-approval-postgres
           npm run test:assignment-creation-postgres
 
+      - name: Verify prior approval-policy dates in PostgreSQL
+        run: node tests/approval-policy-audit-dates-postgres.mjs
+
       - name: Verify effective assignment notices and delivery in PostgreSQL
         run: node tests/assignment-effective-notice-journey.mjs
 

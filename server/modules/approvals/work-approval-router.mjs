@@ -124,7 +124,7 @@ export const createWorkApprovalRouter = options => {
     router.post('/policies', ...config, handle(true, async (c, req) => {
         const d = parse(z.object({ expectedOwnerKey: hash, expectedLatestId: uuid.nullable(), effectiveFrom: date, definition: z.unknown().refine(validWorkApprovalPolicy), reason }).strict(), req.body);
         await lockWorkPolicy(c, req);
-        const latest = (await c.query('select * from work_approval_policy_versions where organization_id=$1 and legal_entity_id=$2 order by sequence desc limit 1', workApprovalScope(req))).rows[0];
+        const latest = (await c.query('select *,effective_from::text from work_approval_policy_versions where organization_id=$1 and legal_entity_id=$2 order by sequence desc limit 1', workApprovalScope(req))).rows[0];
         if ((latest?.id ?? null) !== d.expectedLatestId)
             workApprovalFail('WORK_APPROVAL_POLICY_STALE', 'Policy changed. Reload its latest version.');
         const p = [], where = buildEmployeeScopeWhere(req, p, 'e');
