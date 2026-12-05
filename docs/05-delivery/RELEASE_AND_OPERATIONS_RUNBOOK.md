@@ -1269,6 +1269,12 @@ When a submitted paid-leave amendment reports insufficient balance, check the em
 
 This balance check has no migration. Before rolling the application back to a version with the earlier amendment behavior, suspend leave submissions and edits using the organization’s leave release control. Retain reservations and audit history. Verify an unfunded cross-year edit is refused on the replacement version before re-enabling writes.
 
+### Trace shared leave configuration changes
+
+Use a deployment audit reviewer and filter Leave events by the definition ID and entity type (`LeaveType`, `LeavePolicy` or `HolidayCalendar`). Each save records the acting administrator, active role, operation ID and the previous and saved definitions. These definitions are shared across the deployment, so their organization and legal-entity fields are empty. For a policy, compare its allowance and linked type IDs. For a calendar, compare the holiday IDs, names, dates and types under `holidays`. Earlier calendar events can lack the details of replaced holidays. Preserve those events as recorded.
+
+This change has no migration. During a rolling upgrade, route all three configuration writes to upgraded instances or pause the writes across replicas. Before reverting to an older application, pause these three administrator saves and retain the definition, holiday and audit rows. Resume writes when all writers can retain the committed predecessor and the stored holiday details.
+
 ### Optional module release history
 
 For an engineering rehearsal, use the hosted deployment job's packaged identity and module release check. Its `production-module-release-browser` result lists the two accepted revisions for each module. In an isolated local test environment with Chromium, a production frontend build and a disposable PostgreSQL database, run `npm run test:production-identity -- --rehearse-module-releases` to exercise the same journey.

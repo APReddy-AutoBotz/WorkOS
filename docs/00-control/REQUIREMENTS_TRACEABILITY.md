@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-CORE-005. Concurrent administrator saves of one shared leave type, leave policy or holiday calendar record the committed predecessor. Calendar entries include the stored holiday IDs, names, dates and types before and after replacement. If the audit write fails, the configuration and its children roll back together. [PostgreSQL regression](../../tests/leave-configuration-history-postgres.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#trace-shared-leave-configuration-changes)
+
 WOS-OPS-007/008. The frontend build sorts the resolved public configuration before bundling. The document metadata regression compares the same settings in two host enumeration orders and checks the application-mode alias with an additional private input. [Build configuration](../../scripts/frontend-environment.mjs) · [Regression](../../tests/document-metadata-smoke.mjs)
 
 WOS-OPS-007/008. The integrated engineering candidate combines transactional notification delivery, governed leave decisions, the packaged branding check and the dated, project-scoped reporting changes. Its GitHub Actions run identifies the tested merge, and the retained archive records that revision and the image ID. The release reviewer can check the archive against the published digest and match the candidate tree before using its test evidence. [Candidate inputs](IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint) · [CI workflow](../../.github/workflows/workos-ci.yml)
