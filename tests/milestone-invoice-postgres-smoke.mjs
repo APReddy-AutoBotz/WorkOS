@@ -1075,7 +1075,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             inspectedState:'Billed/Confirmed',kind:'Discount',amount:'25.15',reason:'Synthetic milestone discount'};
           const requestAdjustment=()=>postAdjustment('',adjustment);
           await withIncompleteReversalAudit(pool,requestAdjustment);
-          assert.equal(ok(await request(adjustmentPath)).request,null);
+          assert.equal((await pool.query('select id from invoice_line_reversal_requests where id=$1',[adjustmentId])).rowCount,0);
           const adjustmentWrite=await requestAdjustment();
           const discount=ok(adjustmentWrite,201).request;
           assert.equal(ok(await requestAdjustment()).replayed,true);

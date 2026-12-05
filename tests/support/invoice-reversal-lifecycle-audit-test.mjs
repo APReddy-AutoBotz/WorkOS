@@ -47,6 +47,7 @@ export async function withIncompleteReversalAudit(pool, mutate) {
   try {
     const response = await mutate();
     assert.equal(response.status, 409, JSON.stringify(response.body));
+    assert.equal(response.body.error.code, 'INVOICE_CSV_CONFLICT');
   } finally {
     await pool.query('drop trigger strip_reversal_audit_evidence on audit_logs');
   }
