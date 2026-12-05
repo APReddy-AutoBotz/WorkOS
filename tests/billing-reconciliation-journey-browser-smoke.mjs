@@ -11,6 +11,7 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1712,7 +1713,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               where d.review_id=$1 and a.action='Decide Full Line Reversal'`,[evidence.id]);
             const before = (await retainedAudit()).rows;
             assert.equal(before.length,1);
-            assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['193_wos06_invoice_reversal_decision_audit']);
+            assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('193_wos06_invoice_reversal_decision_audit'));
             assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
             assert.deepEqual((await retainedAudit()).rows,before);
           }
