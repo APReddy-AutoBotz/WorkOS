@@ -193,7 +193,6 @@ export const createOperationalImportRouter = ({
   attachImportErrorSourceIdentifiers,
   isAfterToday,
   isWorkDateInsideWeek,
-  toIsoDate,
   round1,
   getSetting,
   assertReportingPeriodAllows,
@@ -206,7 +205,7 @@ export const createOperationalImportRouter = ({
 }) => {
   const requiredFunctions = [requireDatabase, requireAuth, requirePermission, audit, parseBoolean,
     collectDuplicateImportRows, resolveImportApplyRowNumbers, attachImportErrorSourceIdentifiers,
-    isAfterToday, isWorkDateInsideWeek, toIsoDate, round1, getSetting, assertReportingPeriodAllows, sendReportingPeriodError, logError];
+    isAfterToday, isWorkDateInsideWeek, round1, getSetting, assertReportingPeriodAllows, sendReportingPeriodError, logError];
   if (!pool || typeof pool.connect !== 'function'
       || !requiredFunctions.every(value => typeof value === 'function')
       || typeof importErrorRowSchema?.safeParse !== 'function'
@@ -299,7 +298,7 @@ export const createOperationalImportRouter = ({
         }
 
         const previous = row.id
-          ? (await client.query(`select pa.* from project_allocations pa
+          ? (await client.query(`select pa.*,pa.start_date::text,pa.end_date::text from project_allocations pa
             join projects p on p.id=pa.project_id and p.organization_id=pa.organization_id
             join employees e on e.id=pa.employee_id and e.organization_id=pa.organization_id
             where pa.id=$1 and pa.organization_id=$2 and pa.legal_entity_id=$3 and p.legal_entity_id=$3 and e.legal_entity_id=$3 limit 1`,
@@ -343,8 +342,8 @@ export const createOperationalImportRouter = ({
             for (const staged of stagedAllocationChanges) {
               if (staged.previous?.status === 'Active'
                   && staged.previous.employee_id === employee.id
-                  && toIsoDate(staged.previous.start_date) <= row.endDate
-                  && toIsoDate(staged.previous.end_date) >= row.startDate) {
+                  && staged.previous.start_date <= row.endDate
+                  && staged.previous.end_date >= row.startDate) {
                 total -= parseFloat(staged.previous.percentage || 0);
               }
               if (staged.employeeId === employee.id && staged.next.status === 'Active'
@@ -399,7 +398,7 @@ export const createOperationalImportRouter = ({
             comments = excluded.comments,
             updated_at = now()
           where project_allocations.organization_id=excluded.organization_id and project_allocations.legal_entity_id=excluded.legal_entity_id
-          returning *
+          returning *,start_date::text,end_date::text
         `, [
           previous?.id || row.id || null,
           employee.id,

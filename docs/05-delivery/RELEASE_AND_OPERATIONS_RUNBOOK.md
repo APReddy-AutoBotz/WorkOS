@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Reconcile an allocation change
+
+Find the allocation ID in the scoped assignment version history. Compare the effective start and end dates of consecutive versions with the audit event for the operation. An allocation approval receipt records the previous and saved allocation. A configured final-stage decision links the change to the deciding user and operation. For a CSV change, use the import batch ID and source row identifier to locate its audit event.
+
+When a file moves an assignment, preview the entire batch before applying it. A later row can reuse capacity on the day the earlier row vacated. An adjacent day retains its own assignments. For a historical audit that contains a timestamp in a date field, use the retained assignment version for the corresponding change when available. Preserve the original receipt.
+
+This change needs no migration. If reverting the application, pause the affected allocation writes, imports and final-stage decisions or keep them on a compatible writer. Before resuming, verify a move off an occupied day, an over-limit row on the adjacent day, and the resulting dated audit. Keep earlier assignment versions, audit events, approval records and work evidence.
+
 ## Approval and allocation channel preferences
 
 In Notification Center, open **Notification Preferences** for the scoped employee. `ApprovalRequested`, `ApprovalDecided` and `AllocationChangeApproved` each have a required inbox receipt and separate Email and Teams choices. The allocation choice is available before an administrator adds a template. The dispatch worker checks current preferences, releases and the recipient’s destination before sending.

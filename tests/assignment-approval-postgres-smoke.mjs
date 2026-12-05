@@ -27,7 +27,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     await migrateCommercialDatabase(pool);
     const fx = await seedAssignmentApproval(pool), { identities } = fx;
     await seedApprovalCompletionPolicy(pool,identities.manager.id);
-    await withCommercialApi({ databaseUrl, identities, onServerError: s => console.error(s) }, async ({ request }) => {
+    await withCommercialApi({ databaseUrl, identities, timeZone:'Asia/Kolkata', onServerError: s => console.error(s) }, async ({ request }) => {
         const a = await createApprovalAssignment(request, fx), owner = await readApprovalOwner(request, identities.manager), d = assignmentApprovalDefinition(identities), policy = await adoptAssignmentApproval(request, fx), preserve = ['timesheets', 'timesheet_entries', 'work_submission_evidence', 'work_submission_decisions', 'resource_demand_versions', 'commercial_contract_versions', 'role_permissions', 'work_approval_instances', 'work_approval_events', 'work_period_notice_events'], frozen = await snapshot(pool, preserve), source = () => getAssignmentApprovalSource(request, a.id, identities.requester).then(r => r.body.source), amount = async () => (await pool.query('select trim_scale(percentage)::text n from project_allocations where id=$1', [a.id])).rows[0].n;
         const choices = await request(base + '/choices');
         assert.equal(choices.status, 200, JSON.stringify(choices.body));
@@ -111,6 +111,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.deepEqual(terminal[0].body.receipt, terminal[1].body.receipt);
         decision = terminal[0];
         assert.equal(decision.body.receipt.outcome.status, 'Approved');
+        const {rows:appliedDates} = await pool.query(`select old_value->>'startsOn' as prior_start, old_value->>'endsOn' as prior_end,
+          new_value->>'start_date' as applied_start, new_value->>'end_date' as applied_end from audit_logs
+          where entity_type='Allocation' and entity_id=$1 and operation_id=$2 and user_id=$3
+          and action='Apply Approved Material Assignment Change'`, [a.id,decision.body.receipt.operationId,identities.second.id]);
+        assert.deepEqual(appliedDates, [{
+          prior_start:i.before.startsOn, prior_end:i.before.endsOn,
+          applied_start:i.proposed.startsOn, applied_end:i.proposed.endsOn,
+        }]);
         await assertApprovalCompletionProjection(pool,'Assignment',i.id);
         assert.equal(await amount(), '25');
         assert.equal((await decideAssignment(request, identities.second, i)).status, 409);

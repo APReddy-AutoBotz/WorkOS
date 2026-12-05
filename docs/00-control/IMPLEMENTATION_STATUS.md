@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Allocation imports and approvals (WOS-CORE-005, WOS-RES-003/008/009).** Previewing a CSV that moves an assignment and reuses its former day applies the same overlap limit as processing the file. An update to an adjacent day leaves the original day’s occupied capacity intact. New allocation audits and approval receipts preserve the dates stored with the assignment. [PostgreSQL regression](../../tests/support/allocation-change-dates.mjs)
+
 **Organization setup dates (WOS-CORE-005, WOS-ORG-003/008/009).** Catalog, working-calendar and holiday versions retain their business dates through publication and retirement. Reporting-period setup preserves the original dates through submission and approval closure. [Setup audit regression](../../tests/settings-audit-postgres-smoke.mjs)
 
 **Leave business dates (WOS-CORE-005, WOS-WKF-005).** A leave quote with holidays can be issued on a UTC instance and submitted on a Pacific/Kiritimati instance. Decisions and cancellations retain the requested dates on both sides of the audit event. [PostgreSQL case](../../tests/support/legacy-leave-dates.mjs)
