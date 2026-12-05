@@ -137,6 +137,8 @@ test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainer
 
 The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the previously accepted image ID for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
 
+For an integration PR, record the base SHA, head SHA and GitHub test merge from the successful run. Match the archive’s `source-commit.txt` to that merge. When reporting that the PR head itself was tested, compare the Git trees of the merge and head. If they differ, identify the tested tree explicitly. Retain the ZIP with its SHA-256 and image ID so that the same package can be checked after Actions retention expires.
+
 The frontend build records the installed Tailwind versions and their licence texts in `dist/stylesheet-notices.txt`. Release packaging extracts that file from the tested image and includes it in `SHA256SUMS` alongside the runtime npm notices.
 
 Run `node tests/production-frontend-browser.mjs` with Chromium available to exercise the compiled preview. The test also stops its synthetic upstream and checks for HTTP 502 over a new client connection.
