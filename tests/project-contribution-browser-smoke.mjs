@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {createServer} from 'vite';
+import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const vite = await createServer({root, mode: 'production', logLevel: 'error', server: {host: '127.0.0.1', port: 0, hmr: false}, define: {'import.meta.env.VITE_APP_MODE': JSON.stringify('production'), 'import.meta.env.VITE_ALLOW_TEST_FALLBACK': JSON.stringify('false')}});
+const fixture = await startFixtureServer({root, fixtures: ['project-contribution']});
 let browser;
 try {
-  await vite.listen(); const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  const origin = fixture.url;
   browser = await chromium.launch({headless: true}); const page = await browser.newPage(); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -64,4 +64,4 @@ try {
   await page.getByRole('button', {name: 'Toggle report'}).click(); assert.equal(await page.getByRole('alert').count(), 0);
   assert.deepEqual(errors, []);
   console.log('Project contribution real React/client browser: explicit period, failures/retry, exact results, export uncertainty/read-only reconciliation, invalid-download refusal, verified download/history, changed project, empty/unresolved authority, scope invalidation and unmounted late response passed.');
-} finally {await browser?.close(); await vite.close();}
+} finally {await browser?.close(); await fixture.close();}

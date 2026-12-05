@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {createServer} from 'vite';
+import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
 import {commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedActualWork, adoptActualInputs, actualEntries} from './support/actual-work-test.mjs';
@@ -16,11 +16,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       employee_id: f.ownerId, week_ending: today, status: 'Submitted', entries: actualEntries(today)}});
     assert.equal(work.status, 200, JSON.stringify(work.body));
     assert.equal((await request(`/api/timesheets/${work.body.id}/status`, {method: 'PATCH', body: {status: 'Approved'}})).status, 200);
-    const vite = await createServer({root, mode: 'production', logLevel: 'error', server: {host: '127.0.0.1', port: 0, hmr: false,
-      proxy: {'/api': {target: apiUrl, changeOrigin: true}}}, define: {'import.meta.env.VITE_APP_MODE': JSON.stringify('production'), 'import.meta.env.VITE_ALLOW_TEST_FALLBACK': JSON.stringify('false')}});
+    const fixture = await startFixtureServer({root, fixtures: ['project-contribution-real'], apiUrl});
     let browser;
     try {
-      await vite.listen(); const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
+      const origin = fixture.url;
       browser = await chromium.launch({headless: true});
       const context = await browser.newContext({viewport: {width: 1280, height: 960}, acceptDownloads: true});
       await context.addInitScript(({scope, token, user}) => {
@@ -79,7 +78,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal(audit.rows.filter(row => row.action === 'Retain Project Contribution Evidence').length, 1);
       assert.equal(audit.rows.filter(row => row.action === 'Retrieve Project Contribution Artifact').length, 2);
       assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    } finally {await browser?.close(); await vite.close();}
+    } finally {await browser?.close(); await fixture.close();}
   });
 });
 console.log('Project contribution real React/API/PostgreSQL journey passed: approved source, exact report, committed lost acknowledgement, read-only reconciliation, immutable verified download, stale-source refusal, history and live export revocation.');
