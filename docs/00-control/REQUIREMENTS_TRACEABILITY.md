@@ -1247,3 +1247,5 @@ WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005.
 ### Budget value thresholds
 
 WOS-APR-002 and WOS-COM-014. Migration 155 adds exact native-currency value routing for engagement and project total budgets. The preview pins the current policy and the database enforces the same inclusive threshold. Other budget fields keep their configured review requirement. Tests cover populated upgrade, scoped enforcement, below-threshold direct adoption and staged approval at the boundary. [PostgreSQL acceptance](../../tests/budget-approval-value-threshold-postgres-smoke.mjs) · [Chromium journey](../../tests/budget-approval-journey-browser-smoke.mjs)
+
+For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.
