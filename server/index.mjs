@@ -50,6 +50,7 @@ import {startWorkApproval,assertLegacyWorkApproval} from './modules/approvals/wo
 import {assertCalendarLeaveDecision,calendarLeaveError} from './modules/leave/calendar-leave-service.mjs';
 import {createNativeForecastRouter} from './modules/planning/native-forecast-router.mjs';
 import {createActualWorkRouter} from './modules/planning/actual-work-router.mjs';
+import {createProjectContributionRouter} from './modules/planning/project-contribution-router.mjs';
 import {createWorkCategoryRouter} from './modules/work-capture/work-category-router.mjs';
 import {categoryCodeInput,applyWorkCategories,categoryEntryProjection} from './modules/work-capture/work-category.mjs';
 import {createAssignmentOverlapRouter} from './modules/planning/assignment-overlap-router.mjs';
@@ -6376,6 +6377,7 @@ app.use('/api/v1/worker-capacity',createWorkerCapacityRouter({pool,requireDataba
 app.use('/api/v1/assignment-versions',createAssignmentVersionRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,getSetting,audit,recordAllocationChangeApproval}));
 app.use('/api/v1/native-forecast',createNativeForecastRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,audit}));
 app.use('/api/v1/actual-work',createActualWorkRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
+app.use('/api/v1/project-contribution',createProjectContributionRouter({pool,exportPool:reportExportPool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,audit}));
 app.use('/api/v1/my-actual-work',createActualWorkRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit,own:true}));
 app.use('/api/v1/assignment-overlap',createAssignmentOverlapRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
 app.use('/api/v1/commercial-candidate-approvals',createCommercialCandidateApprovalRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Commercial candidate approval failed',e?.code||'UNKNOWN')}));
