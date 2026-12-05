@@ -34,11 +34,13 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(observation.response.headers.get('cache-control'), 'no-store');
     const input = {startsOn: today, endsOn: today, expectedSourceToken: observation.body.result.sourceToken, requestId: randomUUID(), reason: 'Synthetic report retention'};
     const save = body => request(path + '/evidence', {method: 'POST', body});
-    assert.equal((await save({...input, expectedSourceToken: '0'.repeat(64)})).status, 409);
+    const unrelatedReportHash = createHash('sha256').update('Unrelated synthetic report').digest('hex');
+    assert.equal((await save({...input, expectedSourceToken: unrelatedReportHash})).status, 409);
     assert.equal((await save({...input, actorId: 'forged'})).status, 400);
     const concurrent = await Promise.all([save(input), save(input)]);
     assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 201], JSON.stringify(concurrent));
-    const saved = concurrent.find(response => response.status === 201).body;
+    const retainedResponse = concurrent.find(response => response.status === 201);
+    const saved = retainedResponse.body;
     assert.equal(saved.replayed, false);
     assert.equal(concurrent.find(response => response.status === 200).body.csv, saved.csv);
     assert.equal(saved.evidence.result.includedHoursExact, '2');
@@ -115,7 +117,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await assert.rejects(pool.query('delete from project_contribution_evidence where id=$1', [saved.evidence.id]));
     const tamper = await pool.connect();
     try {
-      for (const patch of [{artifact_sha256: '0'.repeat(64)}, {source_token: '0'.repeat(64)}, {worker_ids: [f.foreignOwnerId]}]) {
+      for (const patch of [{artifact_sha256: unrelatedReportHash}, {source_token: unrelatedReportHash}, {worker_ids: [f.foreignOwnerId]}]) {
         await tamper.query('begin');
         const id = randomUUID();
         await tamper.query("select set_config('workos.project_contribution_context',$1,true)", [JSON.stringify({recordId: id,
@@ -139,7 +141,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       values('synthetic-retention-holiday',$1,'synthetic-actual-calendar',$2,'Synthetic holiday','Company',true,'1970-01-01')`, [f.organizationId, today]);
     assert.equal((await save({...input, requestId: randomUUID()})).status, 409);
     assert.equal((await save(input)).body.csv, saved.csv);
-    assert.equal((await request(artifactPath)).body.csv, saved.csv);
+    const replayedDownload = await request(artifactPath);
+    assert.equal(replayedDownload.body.csv, saved.csv);
     const audit = await pool.query(`select action,user_id,active_role,source,organization_id,legal_entity_id,operation_id,correlation_id,reason,new_value
       from audit_logs where entity_type='ProjectContributionEvidence' and entity_id=$1`, [saved.evidence.id]);
     const retention = audit.rows.filter(row => row.action === 'Retain Project Contribution Evidence');
@@ -151,9 +154,15 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     for (const evidence of audit.rows) {
       assert.deepEqual([evidence.user_id, evidence.active_role, evidence.source, evidence.organization_id, evidence.legal_entity_id],
         [identities.manager.id, identities.manager.role, 'Web', f.organizationId, f.legalEntityId]);
-      assert.ok(evidence.operation_id && evidence.correlation_id);
+      assert.ok(evidence.correlation_id);
     }
     assert.equal(retention[0].reason, input.reason);
+    assert.equal(retention[0].correlation_id, retainedResponse.response.headers.get('x-correlation-id'));
+    assert.ok(retention[0].operation_id);
+    assert.equal(retention[0].operation_id, retainedResponse.response.headers.get('x-operation-id'));
+    assert.deepEqual(downloads.map(row => row.operation_id), [null, null]);
+    assert.deepEqual(downloads.map(row => row.correlation_id).sort(),
+      [download, replayedDownload].map(response => response.response.headers.get('x-correlation-id')).sort());
     assert.deepEqual(retention[0].new_value, {...artifactReceipt, startsOn: today, endsOn: today, calculationVersion: 'project-contribution/1'});
     for (const evidence of downloads) assert.deepEqual(evidence.new_value, artifactReceipt);
     const finalObservation = await request(path + '/period?' + new URLSearchParams({startsOn: today, endsOn: today}));

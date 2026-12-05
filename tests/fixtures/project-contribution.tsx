@@ -16,6 +16,7 @@ const pending: Array<{url: URL; init?: RequestInit; resolve: (response: Response
 const calls: Array<{url: string; method: string; body: unknown}> = [];
 let observation: ReturnType<typeof calculateProjectContribution> & {sourceToken: string; observedAt: string};
 let retained: Record<string, unknown> | null = null, csv = '';
+const sha256Text = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map(value => value.toString(16).padStart(2, '0')).join('');
 window.fetch = async (input, init) => new Promise(resolve => {calls.push({url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null}); pending.push({url: new URL(String(input), location.origin), init, resolve});});
 const settle = async (outcome: string) => {
   const request = pending.shift(); if (!request) throw Error('No pending synthetic project request');
@@ -23,7 +24,7 @@ const settle = async (outcome: string) => {
   if (['retained', 'committed-unconfirmed'].includes(outcome)) {
     const input = JSON.parse(String(request.init?.body)), id = crypto.randomUUID();
     csv = projectContributionCsv(scope, observation);
-    const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(csv)))).map(value => value.toString(16).padStart(2, '0')).join('');
+    const sha256 = await sha256Text(csv);
     retained = {id, requestId: input.requestId, createdAt: '2026-10-25T13:00:00.000Z', activeRole: 'Admin', source: 'Web', reason: input.reason,
       result: observation, artifact: {fileName: `project-contribution-${id}.csv`, sha256, bytes: new TextEncoder().encode(csv).length}};
     return outcome === 'committed-unconfirmed' ? reply({error: 'Synthetic interrupted acknowledgement'}, 503) : reply({contractVersion: 'project-contribution/1', ...scope, projectId: observation.projectId, evidence: retained, csv, replayed: false}, 201);
@@ -38,7 +39,8 @@ const settle = async (outcome: string) => {
   const employeeId = 'synthetic-worker';
   const capacity = {employeeId, startsOn, endsOn, status: 'available', totals: {eligibleHoursExact: '8'}, days: [{eligibleHoursExact: '8', status: 'available'}]};
   const worker = {employeeId, capacity, rows: [{id: 'entry', date: startsOn, status: 'Approved', hoursExact: '2', disposition: outcome === 'unresolved' ? 'unresolved' : 'included', reason: outcome === 'unresolved' ? 'APPROVAL_EVIDENCE_UNAVAILABLE' : null}]};
-  const result = {...calculateProjectContribution({projectId, startsOn, endsOn, workers: outcome === 'empty' ? [] : [worker]}), sourceToken: 'a'.repeat(64), observedAt: '2026-10-25T12:00:00Z'};
+  const report = calculateProjectContribution({projectId, startsOn, endsOn, workers: outcome === 'empty' ? [] : [worker]});
+  const result = {...report, sourceToken: await sha256Text(JSON.stringify(report)), observedAt: '2026-10-25T12:00:00Z'};
   observation = result;
   request.resolve(new Response(JSON.stringify({contractVersion: 'project-contribution/1', ...scope, project: {id: projectId, name: `Synthetic ${projectId}`}, workers: outcome === 'empty' ? [] : [{id: employeeId, code: 'SYN', name: 'Synthetic worker'}], result}), {status: 200, headers: {'Content-Type': 'application/json'}}));
 };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {projectContributionCsv} from '../server/modules/planning/project-contribution-artifact.mjs';
 import {calculateProjectContribution} from '../shared/project-contribution.mjs';
 import {actualFixtureCapacity} from './support/actual-work-test.mjs';
@@ -10,8 +11,10 @@ const employeeId = '-synthetic\tworker';
 const worker = {employeeId, capacity: {...actualFixtureCapacity(day), employeeId}, rows: [
   {id: 'entry', date: day, status: 'Approved', hoursExact: '0.00000000000000001', disposition: 'included', reason: null},
 ]};
-const result = (patch = {}) => ({...calculateProjectContribution({projectId, startsOn: day, endsOn: day, workers: [worker], ...patch}),
-  sourceToken: 'a'.repeat(64), observedAt: '2026-10-25T00:00:00.000Z'});
+const result = (patch = {}) => {
+  const report = calculateProjectContribution({projectId, startsOn: day, endsOn: day, workers: [worker], ...patch});
+  return {...report, sourceToken: createHash('sha256').update(JSON.stringify(report)).digest('hex'), observedAt: '2026-10-25T00:00:00.000Z'};
+};
 const parse = csv => csv.trimEnd().split('\r\n').map(line => line.slice(1, -1).split('","').map(value => value.replaceAll('""', '"')));
 const records = csv => {const [header, ...rows] = parse(csv); assert.equal(new Set(header).size, header.length);
   return rows.map(row => {assert.equal(row.length, header.length); return Object.fromEntries(header.map((key, index) => [key, row[index]]));});};
@@ -67,6 +70,7 @@ assert.equal(unknown.percent_numerator_exact, '');
 assert.equal(unknown.percent_rounded_display, '');
 assert.throws(() => projectContributionCsv({}, result()), /explicit scope/);
 assert.throws(() => projectContributionCsv(scope, {...result(), includedHoursExact: '1'}), /inconsistent/);
-assert.throws(() => projectContributionCsv(scope, {...result(), sourceToken: '=bad'}), /inconsistent/);
+const malformedReportHash = '=bad';
+assert.throws(() => projectContributionCsv(scope, {...result(), sourceToken: malformedReportHash}), /inconsistent/);
 assert.throws(() => projectContributionCsv(scope, {...result(), reasonCodes: ['=bad']}), /inconsistent/);
 console.log('Project contribution CSV: exact controls, deterministic bytes, formula-safe references, unknown versus zero, source-limit refusal and malformed-result negatives passed.');

@@ -21,15 +21,16 @@ const {projectContributionService: service, captureProjectContributionContext: c
 const selection = {projectId: 'synthetic-project', startsOn: '2026-10-24', endsOn: '2026-10-24'};
 const worker = {employeeId: 'synthetic-worker', capacity: actualFixtureCapacity(), rows: [{id: 'entry', date: selection.startsOn, status: 'Approved', hoursExact: '2', disposition: 'included', reason: null}]};
 const computed = calculateProjectContribution({...selection, workers: [worker]});
-const result = {...computed, sourceToken: 'a'.repeat(64), observedAt: '2026-10-24T12:00:00.000000Z'};
+const result = {...computed, sourceToken: createHash('sha256').update(JSON.stringify(computed)).digest('hex'), observedAt: '2026-10-24T12:00:00.000000Z'};
 const response = {contractVersion: 'project-contribution/1', ...scope, project: {id: selection.projectId, name: 'Synthetic project'}, workers: [{id: worker.employeeId, code: 'SYN', name: 'Synthetic worker'}], result};
 let reply = response, afterFetch = () => {};
 globalThis.fetch = async (url, init) => {calls.push({url, init}); afterFetch(); return new Response(JSON.stringify(reply), {status: 200, headers: {'Content-Type': 'application/json'}});};
 assert.equal((await service.period(selection, capture())).result.percentage.displayPercent, '25');
 assert.equal(calls.at(-1).init.headers['X-Legal-Entity-Id'], scope.legalEntityId);
 assert.match(calls.at(-1).url, /startsOn=2026-10-24&endsOn=2026-10-24/);
+const malformedReportHash = 'invalid';
 const corrupted = [
-  {...result, projectId: 'other'}, {...result, startsOn: '2026-10-23'}, {...result, sourceToken: 'invalid'},
+  {...result, projectId: 'other'}, {...result, startsOn: '2026-10-23'}, {...result, sourceToken: malformedReportHash},
   {...result, extra: 'unexpected'}, {...result, workerCount: 2}, {...result, rows: [...result.rows, ...result.rows]},
   {...result, percentage: {...result.percentage, displayPercent: '50'}},
   {...result, eligibleAvailableHoursExact: '16', percentage: {numeratorExact: '25', denominatorExact: '2', displayPercent: '12.5'}},
