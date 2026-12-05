@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Organization setup dates (WOS-CORE-005, WOS-ORG-003/008/009).** Catalog, working-calendar and holiday versions retain their business dates through publication and retirement. Reporting-period setup preserves the original dates through submission and approval closure. [Setup audit regression](../../tests/settings-audit-postgres-smoke.mjs)
+
 **Leave business dates (WOS-CORE-005, WOS-WKF-005).** A leave quote with holidays can be issued on a UTC instance and submitted on a Pacific/Kiritimati instance. Decisions and cancellations retain the requested dates on both sides of the audit event. [PostgreSQL case](../../tests/support/legacy-leave-dates.mjs)
 
 **Leave balances (WOS-CORE-005, WOS-WKF-005).** Administrative adjustments return the same refreshed balance recorded in audit history, including when approved and submitted absences predate the first balance for that type and year. [PostgreSQL verification](../../tests/calendar-leave-postgres-smoke.mjs)
