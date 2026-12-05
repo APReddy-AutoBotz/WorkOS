@@ -42,6 +42,47 @@ const base = '/api/v1/governed-tm-valuations',
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
+const readProviderAudits = async (pool, exportId = null) => (await pool.query(`
+  select action,entity_id,user_id,active_role,source,organization_id,legal_entity_id,reason,
+    operation_id,correlation_id,old_value,new_value
+  from audit_logs where module='Invoice Export' and entity_type='InvoiceProviderExport'
+    and ($1::text is null or entity_id=$1)
+  order by created_at,id
+`, [exportId])).rows;
+
+const assertProviderAudit = (audit, response, {action, actor, exportId, oldValue, newValue}) => {
+  assert.deepEqual(audit, {
+    action, entity_id: exportId, user_id: actor.id, active_role: actor.role, source: 'Web',
+    organization_id: f.organizationId, legal_entity_id: f.legalEntityId,
+    reason: 'Scoped delivery of an approved invoice batch.',
+    operation_id: response.response.headers.get('x-operation-id'),
+    correlation_id: response.response.headers.get('x-correlation-id'),
+    old_value: oldValue, new_value: newValue,
+  });
+  assert(audit.operation_id);
+  assert(audit.correlation_id);
+};
+
+const withProviderAuditRefusal = async (pool, exercise) => {
+  await pool.query(`
+    create function synthetic_provider_audit_refusal() returns trigger language plpgsql as $$
+    begin
+      if new.module='Invoice Export' and new.entity_type='InvoiceProviderExport' then
+        raise exception 'Synthetic finance export audit refusal';
+      end if;
+      return new;
+    end $$;
+    create trigger synthetic_provider_audit_refusal before insert on audit_logs
+    for each row execute function synthetic_provider_audit_refusal();
+  `);
+  try {
+    await exercise();
+  } finally {
+    await pool.query('drop trigger synthetic_provider_audit_refusal on audit_logs');
+    await pool.query('drop function synthetic_provider_audit_refusal()');
+  }
+};
+
 const closureBillingBlockers = async (request, projectId) =>
   ok(await request('/lifecycle/Project/'+projectId+'/preflight')).billingRegisterBlockers;
 
@@ -1067,7 +1108,48 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const reserve = () => request(csv + '/provider-exports', {method:'POST', body:cmd});
           assert.equal((await reserve()).status,403);
           await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.invoice_export.deliver',true)");
-          const reservation = ok(await reserve(),201);
+          if (!digestJourney) {
+            await withProviderAuditRefusal(pool, async () => {
+              const refused = await reserve();
+              assert.equal(refused.status, 503, JSON.stringify(refused.body));
+              assert.equal((await pool.query('select 1 from invoice_provider_exports where batch_id=$1', [cmd.batchId])).rowCount, 0);
+              assert.deepEqual(await readProviderAudits(pool), []);
+            });
+          }
+          const reserveResponse = await reserve();
+          const reservation = ok(reserveResponse,201);
+          const auditRows = () => readProviderAudits(pool, reservation.exportId);
+          const {rows:[retained]} = await pool.query(
+            'select sha256,approval_id,final_transition_id,schema_version from invoice_provider_exports where id=$1',
+            [reservation.exportId],
+          );
+          assert.deepEqual([retained.approval_id, retained.final_transition_id, retained.schema_version],
+            [cmd.approvalId, cmd.finalTransitionId, cmd.schemaVersion]);
+          const reservedAuditState = {
+            batchId: cmd.batchId, approvalId: cmd.approvalId, finalTransitionId: cmd.finalTransitionId,
+            schemaVersion: cmd.schemaVersion, sha256: retained.sha256, batchState: 'Approved',
+            deliveryStatus: 'reserved', attemptId: null, artifactId: null,
+          };
+          const [reservedAudit] = await auditRows();
+          assertProviderAudit(reservedAudit, reserveResponse, {
+            action: 'Reserve provider delivery', actor: ids.manager, exportId: reservation.exportId,
+            oldValue: null, newValue: reservedAuditState,
+          });
+          const assertAttemptAudit = async (response, previousState, deliveryStatus, count) => {
+            const audits = await auditRows();
+            assert.equal(audits.length, count);
+            const {rows:[attempt]} = await pool.query(
+              'select id, artifact_id from invoice_provider_attempts where export_id=$1 and result=$2',
+              [reservation.exportId, deliveryStatus],
+            );
+            const nextState = {...reservedAuditState, deliveryStatus, attemptId: attempt.id,
+              artifactId: attempt.artifact_id, batchState: attempt.artifact_id ? 'Exported' : 'Approved'};
+            assertProviderAudit(audits.at(-1), response, {
+              action: 'Record provider delivery result', actor: ids.manager, exportId: reservation.exportId,
+              oldValue: previousState, newValue: nextState,
+            });
+            return nextState;
+          };
           const expectUnconfirmed = async () => {
             if (!digestJourney) assert.deepEqual(await closureBillingBlockers(request,roots.project.id),['awaitingBillingConfirmation']);
           };
@@ -1130,6 +1212,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const deliver = () => request(csv + '/provider-exports/' + reservation.exportId + '/deliver',
             {method:'POST',body:{expectedOwnerKey:cmd.expectedOwnerKey}});
           assert.equal(ok(await reserve()).exportId,reservation.exportId);
+          assert.deepEqual(await auditRows(), [reservedAudit]);
           const cancel = async () => {
             const inspected = ok(await request(route + '/batches/' + cmd.batchId + '?forCancellation=true'));
             return request(route + '/batches/' + cmd.batchId + '/cancellations',{method:'POST',
@@ -1137,11 +1220,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 requestId:randomUUID(),expectedLineCount:1,reason:'Replace rejected export'}});
           };
           if (permanentRejection) {
-            assert.equal(ok(await deliver(),201).deliveryStatus,'permanently_rejected');
+            const rejectedResponse = await deliver();
+            assert.equal(ok(rejectedResponse,201).deliveryStatus,'permanently_rejected');
+            await assertAttemptAudit(rejectedResponse, reservedAuditState, 'permanently_rejected', 2);
             await expectUnconfirmed();
             await noSuccessIntent();
             await verifyOperationalAlert();
+            const rejectedAudits = await auditRows();
             assert.equal(ok(await deliver()).replayed,true);
+            assert.deepEqual(await auditRows(), rejectedAudits);
             assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Approved');
             assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1',[cmd.batchId])).rowCount,1);
             ok(await cancel(),201);
@@ -1174,7 +1261,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await pool.query('drop trigger zz_hold_provider_attempt_for_closure_test on invoice_provider_attempts;drop function hold_provider_attempt_for_closure_test()');
             }
           };
-          assert.equal(ok(await deliverWhileCheckingClosure(),201).deliveryStatus,'unconfirmed');
+          const unconfirmedResponse = await deliverWhileCheckingClosure();
+          assert.equal(ok(unconfirmedResponse,201).deliveryStatus,'unconfirmed');
+          const unconfirmedAuditState = await assertAttemptAudit(unconfirmedResponse, reservedAuditState, 'unconfirmed', 2);
           await expectUnconfirmed();
           await noSuccessIntent();
           await verifyOperationalAlert();
@@ -1187,11 +1276,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const pendingCancellation = await cancel();
           assert.equal(pendingCancellation.status,409);
           assert.equal(pendingCancellation.body.error.code,'INVOICE_PROVIDER_PENDING');
-          const accepted = ok(await deliver(),201);
+          if (!digestJourney) {
+            const beforeRefusal = await auditRows();
+            await withProviderAuditRefusal(pool, async () => {
+              const refused = await deliver();
+              assert.equal(refused.status, 503, JSON.stringify(refused.body));
+              assert.deepEqual(await auditRows(), beforeRefusal);
+              assert.equal((await pool.query('select 1 from invoice_provider_attempts where export_id=$1', [reservation.exportId])).rowCount, 1);
+              assert.equal((await pool.query('select 1 from invoice_csv_artifacts where batch_id=$1', [cmd.batchId])).rowCount, 0);
+              assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1', [cmd.batchId])).rowCount, 1);
+              assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state, 'Approved');
+              await noSuccessIntent();
+            });
+          }
+          const acceptedResponse = await deliver();
+          const accepted = ok(acceptedResponse,201);
+          const acceptedState = await assertAttemptAudit(acceptedResponse, unconfirmedAuditState, 'accepted', 3);
+          assert.equal(acceptedState.artifactId, accepted.artifact.id);
+          assert.equal(acceptedState.sha256, accepted.artifact.sha256);
           await expectUnconfirmed();
           const projected = digestJourney ? await invoiceSuccessProjection(pool,accepted.artifact.id)
             : await assertInvoiceSuccessProjection(pool,accepted.artifact.id,'FinanceAcceptance',ids.manager.id,true,ids.second.id);
+          const acceptedAudits = await auditRows();
           assert.equal(ok(await deliver()).artifact.id,accepted.artifact.id);
+          assert.deepEqual(await auditRows(), acceptedAudits);
           assert.deepEqual((await invoiceSuccessProjection(pool,accepted.artifact.id)).map(row=>row.id),projected.map(row=>row.id));
           assert.equal(ok(await request(csv + '/batches/' + cmd.batchId)).batch.state,'Exported');
           const attempts = await pool.query('select result from invoice_provider_attempts where export_id=$1 order by attempted_at',[reservation.exportId]);

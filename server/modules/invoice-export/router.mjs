@@ -385,10 +385,12 @@ export const createInvoiceCsvRouter = (o) => {
       };
     }),
   );
-  const providerAudit = (c, r, action, id, newValue) => o.audit(c, r, {
-    module:'Invoice Export', entityType:'InvoiceProviderExport', entityId:id, action, newValue,
+  const providerAudit = (c, r, action, id, {oldValue, newValue}) => o.audit(c, r, {
+    module:'Invoice Export', entityType:'InvoiceProviderExport', entityId:id, action, oldValue, newValue,
     reason:'Scoped delivery of an approved invoice batch.', details:action,
   });
+  const providerAuditLineage = ({batchId, approvalId, finalTransitionId, schemaVersion, sha256}) =>
+    ({batchId, approvalId, finalTransitionId, schemaVersion, sha256});
   const acceptArtifact = async (c, r, { d, row, notificationPolicy, rendered, fp, artifactId }) => {
       await context(c, r, { batchId: d.batchId, artifactId });
       const a = (
@@ -481,7 +483,10 @@ export const createInvoiceCsvRouter = (o) => {
         o.financeProvider.destinationHash,d.approvalId,d.finalTransitionId,d.lineageHash,
         rendered.schemaVersion,rendered.bytes,rendered.lineCount,rendered.currency,rendered.total,d.reason],
     );
-    await providerAudit(c, r, 'Reserve provider delivery', exportId, {batchId: d.batchId, sha256: rendered.sha256});
+    await providerAudit(c, r, 'Reserve provider delivery', exportId, {
+      newValue: {...providerAuditLineage({...d, sha256: rendered.sha256}), batchState: row.state,
+        deliveryStatus: 'reserved', attemptId: null, artifactId: null},
+    });
     return { ...(await envelope(c, r)), exportId, replayed: false };
   }));
 
@@ -509,8 +514,13 @@ export const createInvoiceCsvRouter = (o) => {
       [exportId],
     )).rows[0];
     if (accepted) return { ...(await envelope(c,r)), artifact: artifactView(accepted), replayed: true };
-    const rejected = await c.query("select 1 from invoice_provider_attempts where export_id=$1 and result='permanently_rejected'", [exportId]);
-    if (rejected.rowCount) return { ...(await envelope(c,r)), exportId, deliveryStatus:'permanently_rejected', replayed:true };
+    const previous = (await c.query(
+      `select id,result from invoice_provider_attempts where export_id=$1
+       order by (result='permanently_rejected') desc, attempted_at desc, id desc limit 1`,
+      [exportId],
+    )).rows[0];
+    if (previous?.result === 'permanently_rejected')
+      return { ...(await envelope(c,r)), exportId, deliveryStatus:'permanently_rejected', replayed:true };
     const review=(await c.query(
       `select i.id,i.lineage_hash,t.id final_transition_id,
          (invoice_provider_approval_current(b,i) and invoice_provider_actor_valid(b,$2,$3)) current
@@ -543,8 +553,15 @@ export const createInvoiceCsvRouter = (o) => {
       'insert into invoice_provider_attempts(id,export_id,actor_id,active_role,result,artifact_id) values($1,$2,$3,$4,$5,$6)',
       [attemptId,exportId,r.user.sub,r.user.activeRole,deliveryStatus,artifactId],
     );
-    await providerAudit(c,r,'Record provider delivery result',exportId,
-      {batchId:row.id,attemptId,artifactId,deliveryStatus});
+    const lineage = providerAuditLineage({
+      batchId: row.id, approvalId: reservation.approval_id, finalTransitionId: reservation.final_transition_id,
+      schemaVersion: reservation.schema_version, sha256: reservation.sha256,
+    });
+    await providerAudit(c,r,'Record provider delivery result',exportId, {
+      oldValue: {...lineage, batchState: row.state, deliveryStatus: previous?.result ?? 'reserved',
+        attemptId: previous?.id ?? null, artifactId: null},
+      newValue: {...lineage, batchState: artifactId ? 'Exported' : row.state, deliveryStatus, attemptId, artifactId},
+    });
     if (!artifactId) {
       const code = deliveryStatus === 'permanently_rejected' ? 'PROVIDER_DELIVERY_REJECTED' : 'PROVIDER_DELIVERY_UNCONFIRMED';
       await context(c,r,{batchId:row.id,failureId:attemptId});
