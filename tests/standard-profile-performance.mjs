@@ -119,6 +119,33 @@ await withCommercialDatabase(async database => {
       assert.equal(result.body.length, 8);
       assert.ok(result.body.every(sheet => sheet.employee_id === actor.worker && sheet.entries.length === 5));
     }
+    const contributionMetric = 'report during project contribution';
+    const contributionReadMetric = 'read during project contribution';
+    samples[contributionMetric] = [];
+    samples[contributionReadMetric] = [];
+    thresholds[contributionMetric] = 5000;
+    thresholds[contributionReadMetric] = 2000;
+    const contributionPeriod = new URLSearchParams({startsOn: '2024-01-01', endsOn: '2024-02-25'});
+    for (let round = 0; round < 6; round++) {
+      await Promise.all(sessions.slice(0, 75).map(async (actor, index) => {
+        if (index >= 5) {
+          await readOwnWork(actor, contributionReadMetric);
+          return;
+        }
+        const projectId = 'profile-project-' + (index + 1);
+        const start = performance.now();
+        const response = await request('/api/v1/project-contribution/projects/' + projectId + '/period?' + contributionPeriod,
+          {authenticated: false, headers: actor.headers});
+        samples[contributionMetric].push(performance.now() - start);
+        assert.equal(response.status, 200, JSON.stringify(response.body));
+        const {result} = response.body;
+        assert.equal(result.projectId, projectId);
+        assert.equal(result.workerCount, 5);
+        assert.equal(result.controls.approvedEntryCount, 200);
+        assert.equal(result.controls.hoursByStatus.Approved, '1600');
+        assert.equal(result.percentage, null, 'upgraded historical work must remain unresolved without qualifying evidence');
+      }));
+    }
     const reviewers = sessions.slice(75);
     for (const [phase, status] of Object.entries(states)) {
       const readKey = 'read during ' + phase;
