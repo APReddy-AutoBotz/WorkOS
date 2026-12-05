@@ -252,16 +252,25 @@ export const createInvoiceCsvRouter = (o) => {
     operationId: f.operation_id,
     createdAt: f.created_at,
   });
-  const audit = async (c, r, action, id, newValue) =>
-    o.audit(c, r, {
+  const audit = async (c, r, action, id, batchRow, legacyValue, outcome) => {
+    const {rows:[{available: stateAudit}]} = await c.query(
+      "select exists(select 1 from schema_migrations where id = '196_wos06_invoice_csv_state_audit') as available",
+    );
+    if (stateAudit) await c.query("select set_config('workos.invoice_csv_audit_version','state-v1',true)");
+    await o.audit(c, r, {
       module: 'Invoice CSV',
       action,
       entityType: 'InvoiceCsvOperation',
       entityId: id,
-      newValue,
+      oldValue: stateAudit ? {batchId: batchRow.id, batchState: batchRow.state, artifactId: null} : null,
+      newValue: stateAudit ? {...legacyValue, ...outcome} : legacyValue,
       reason: 'Scoped invoice-ready CSV operation.',
       details: 'Retained invoice export evidence.',
     });
+  };
+  const auditCsvFailure = (c, r, row, failureId, code) =>
+    audit(c, r, 'Record CSV Failure', failureId, row, {batchId: row.id, failureId, code},
+      {batchState: row.state, artifactId: null});
   registerCorrectionReviewEvidence(router,{handle,authorize,batch,envelope});
   registerCorrectionDrafts(router,{handle,authorize,batch,envelope,audit:o.audit});
   registerIssuedCredits(router, { handle, authorize, envelope });
@@ -418,10 +427,11 @@ export const createInvoiceCsvRouter = (o) => {
           ],
         )
       ).rows[0];
-      await audit(c, r, 'Accept CSV', artifactId, {
-        batchId: d.batchId,
-        artifactId,
-        sha256: rendered.sha256,
+      await audit(c, r, 'Accept CSV', artifactId, row, {
+        batchId: a.batch_id, artifactId: a.id, sha256: a.sha256,
+      }, {
+        batchState: 'Exported', artifactVersion: a.version, approvalId: a.approval_id,
+        finalTransitionId: a.final_transition_id, schemaVersion: a.schema_version,
       });
       await emitInvoiceExportNotice(c, r, {
         batch: row,
@@ -571,7 +581,7 @@ export const createInvoiceCsvRouter = (o) => {
         [attemptId,row.id,...scope(r),r.user.sub,r.user.activeRole,reservation.request_fingerprint,
           reservation.reason,code,r.operationId],
       );
-      await audit(c,r,'Record CSV Failure',attemptId,{batchId:row.id,failureId:attemptId,code});
+      await auditCsvFailure(c,r,row,attemptId,code);
       await emitInvoiceExportNotice(c,r,{batch:row,policy:notificationPolicy,resultId:attemptId,kind:'failure'});
       return {...await envelope(c,r), exportId, deliveryStatus, replayed:false};
     }
@@ -648,7 +658,7 @@ export const createInvoiceCsvRouter = (o) => {
             ],
           )
         ).rows[0];
-        await audit(c, r, 'Record CSV Failure', failureId, { batchId: d.batchId, failureId, code: f.code });
+        await auditCsvFailure(c,r,row,failureId,f.code);
         await emitInvoiceExportNotice(c, r, {
           batch: row,
           policy: notificationPolicy,
