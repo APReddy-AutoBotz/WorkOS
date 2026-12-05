@@ -946,6 +946,10 @@ Delivery history uses current recipient organization/entity and worker visibilit
 
 In Notification Center, **Mark read** records the first read timestamp and a `Mark Notification Read` audit entry together. Use the response operation ID to locate the actor, active role, legal entity and before/after read timestamps. Concurrent and repeated acknowledgements return the stored timestamp. If audit persistence fails, the notification stays unread and the operator can retry after recovery. Existing read timestamps remain valid. Rollback requires only the application version. Preserve the audit history and recognize that an older build can record new read timestamps without audit entries.
 
+## Invoice correction decision audit
+
+Apply migration 193 before enabling review snapshots for invoice correction decisions. Use the decision operation ID to locate the full-line reversal or charge-adjustment audit entry. Compare the review, policy, confirmation, stage count and the review status before and after the decision with the retained review and decision. An intermediate approval leaves the review pending. A duplicate request keeps the original decision and audit entry. If the audit write fails, the decision and its notices roll back together. Keep migration 193 during application rollback. The previous application revision can still save its original reference receipt. Existing decisions and audits are retained. Restore the fixed build to resume complete snapshots.
+
 ## Approval policy effective dates in audit history
 
 When reviewing a replacement for a work, leave, assignment or submission-deadline policy, compare both audit snapshots with the corresponding saved calendar dates. Use the publication operation ID to locate the authorized actor and scope. Existing audit entries are retained. Application rollback requires no schema change. Older builds can render the previous date as a timestamp in new audit records, so verify historical dates against the retained policy versions.
