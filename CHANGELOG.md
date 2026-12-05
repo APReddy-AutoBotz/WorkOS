@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Allocation CSV previews use the same assignment dates as apply when a batch moves work between days. Manual, imported and approved changes preserve the business dates in their history.
+
 - Organization setup preserves effective dates in catalog, calendar and holiday history. Closing a reporting period with its original boundaries now works on API instances east of UTC.
 
 - Leave approvals and cancellations preserve the requested calendar dates in their receipts and audit history. Workers can submit a holiday-aware leave quote to another application instance with a different time zone.

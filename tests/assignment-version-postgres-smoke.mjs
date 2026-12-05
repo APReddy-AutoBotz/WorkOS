@@ -8,8 +8,14 @@ import {commercialFixture as f,commercialServerDir,withCommercialDatabase,withPr
 import {runMigrations} from '../server/migrate.mjs';
 import {seedCapacity,capacityDefinition,approveCapacityLeave,rejectCalendarHolidayAndRetainLegacyFixture} from './support/worker-capacity-test.mjs';
 import {seedWorkPeriods,workInput} from './support/work-assignment-test.mjs';
+import {verifyAllocationChangeDates} from './support/allocation-change-dates.mjs';
 const prefix='/api/v1/assignment-versions/assignments/',table=async(p,t)=>(await p.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows;
 const legacy=(today,end,extra={})=>({employee_id:f.ownerId,project_id:f.projectId,role_on_project:'Synthetic assignment role',percentage:20,start_date:today,end_date:end,billable:false,status:'Active',comments:'Synthetic assignment source',...extra});
+await withCommercialDatabase(async ({pool,databaseUrl}) => {
+  await migrateCommercialDatabase(pool);
+  const {dates,identities} = await seedCapacity(pool);
+  await verifyAllocationChangeDates({pool,databaseUrl,identities,dates});
+});
 const def=s=>Object.fromEntries(['role','quantityUnit','quantityExact','startsOn','endsOn','billable','status','comment'].map(k=>[k,s[k]]));
 await withCommercialDatabase(async({pool,databaseUrl})=>withPreCommercialMigrations(async rootDir=>{
  for(const name of(await readdir(join(commercialServerDir,'migrations'))).filter(n=>/^0(?:4\d|5[0-6][a-z]?)_/.test(n)))await copyFile(join(commercialServerDir,'migrations',name),join(rootDir,'migrations',name));await runMigrations({pool,rootDir,logger:{log(){}}});const fixture=await seedCapacity(pool),keep=['project_allocations','employees','working_calendars','leave_requests','role_permissions','timesheets','timesheet_entries','work_submission_evidence','commercial_contract_versions','resource_demand_versions','worker_capacity_versions','worker_capacity_evidence'],before=Object.fromEntries(await Promise.all(keep.map(async t=>[t,await table(pool,t)])));for(const row of before.project_allocations)row.value.fixed_hours=null;for(const row of before.leave_requests){row.value.calendar_evidence_id=null;}for(const row of before.timesheet_entries){row.value.category_code=null;row.value.category_reference=null;}

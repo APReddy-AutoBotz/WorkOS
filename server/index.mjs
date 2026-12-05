@@ -2641,7 +2641,7 @@ app.post('/api/allocations', requireDatabase, requireAuth, requirePermission('al
     }
 
     const previousResult = parsed.data.id
-      ? await client.query('select * from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [parsed.data.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])
+      ? await client.query('select *,start_date::text,end_date::text from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [parsed.data.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])
       : null;
     const previous = previousResult?.rows[0] ?? null;
     // A percentage-only insert also works before migration 133. An upsert on the
@@ -2728,7 +2728,7 @@ app.delete('/api/allocations/:id', requireDatabase, requireAuth, requirePermissi
   try {
     await client.query('begin');
     await lockWorkPolicy(client,req);
-    const previous = (await client.query('select * from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
+    const previous = (await client.query('select *,start_date::text,end_date::text from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
     if (!previous) {
       await client.query('rollback');
       res.status(404).json({ error: 'Allocation not found' });
@@ -6346,7 +6346,6 @@ const operationalImportRouter = createOperationalImportRouter({
   attachImportErrorSourceIdentifiers,
   isAfterToday,
   isWorkDateInsideWeek,
-  toIsoDate,
   round1,
   getSetting,
   assertReportingPeriodAllows,
