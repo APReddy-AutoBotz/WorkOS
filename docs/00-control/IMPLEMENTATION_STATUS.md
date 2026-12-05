@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Platform audit review (WOS-CORE-005).** The engineering register maps 124 of 240 registered HTTP write-method routes to 53 reviewed cases at `1a9f8a48`. It lists the other 116 operations by handler and identifies worker and database review still outstanding. [Cases and open operations](../04-quality/PRODUCTION_MUTATION_REVIEW.md)
+
 **Allocation imports and approvals (WOS-CORE-005, WOS-RES-003/008/009).** Previewing a CSV that moves an assignment and reuses its former day applies the same overlap limit as processing the file. An update to an adjacent day leaves the original day’s occupied capacity intact. New allocation audits and approval receipts preserve the dates stored with the assignment. [PostgreSQL regression](../../tests/support/allocation-change-dates.mjs)
 
 **Organization setup dates (WOS-CORE-005, WOS-ORG-003/008/009).** Catalog, working-calendar and holiday versions retain their business dates through publication and retirement. Reporting-period setup preserves the original dates through submission and approval closure. [Setup audit regression](../../tests/settings-audit-postgres-smoke.mjs)
