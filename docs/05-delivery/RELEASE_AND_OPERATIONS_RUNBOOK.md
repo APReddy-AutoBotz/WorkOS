@@ -1269,6 +1269,12 @@ When a submitted paid-leave amendment reports insufficient balance, check the em
 
 This balance check has no migration. Before rolling the application back to a version with the earlier amendment behavior, suspend leave submissions and edits using the organization’s leave release control. Retain reservations and audit history. Verify an unfunded cross-year edit is refused on the replacement version before re-enabling writes.
 
+### Check a leave balance adjustment
+
+From the employee’s organization and legal entity, compare the saved `LeaveBalance` audit event with the adjustment response. Both report the entitlement, approved usage, pending reservations and resulting availability for the employee, leave type and year. A later leave decision can change the current balance. When reconciling an older audit entry, use the requests and decisions in effect at the time of that save. In older releases the receipt could omit existing absences when it showed a newly created balance.
+
+This change has no migration. Before reverting to an older build, pause administrator balance saves across application instances and retain balances, leave requests and audit history. Resume those saves on a compatible build after checking that the response and audit entry match the recalculated balance.
+
 ### Trace shared leave configuration changes
 
 Use a deployment audit reviewer and filter Leave events by the definition ID and entity type (`LeaveType`, `LeavePolicy` or `HolidayCalendar`). Each save records the acting administrator, active role, operation ID and the previous and saved definitions. These definitions are shared across the deployment, so their organization and legal-entity fields are empty. For a policy, compare its allowance and linked type IDs. For a calendar, compare the holiday IDs, names, dates and types under `holidays`. Earlier calendar events can lack the details of replaced holidays. Preserve those events as recorded.

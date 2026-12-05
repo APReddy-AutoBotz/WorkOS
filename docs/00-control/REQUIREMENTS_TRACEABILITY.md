@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-CORE-005 and WOS-WKF-005. The leave balance administrator receives the saved entitlement, used days, pending days and availability after the server applies existing requests. The audit entry records the same row in the employee’s organization and legal entity. The PostgreSQL test covers an initial balance with approved and pending unpaid leave, a fractional adjustment and rollback when the audit write fails. [Balance regression](../../tests/calendar-leave-postgres-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-leave-balance-adjustment)
+
 WOS-CORE-005. Concurrent administrator saves of one shared leave type, leave policy or holiday calendar record the committed predecessor. Calendar entries include the stored holiday IDs, names, dates and types before and after replacement. If the audit write fails, the configuration and its children roll back together. [PostgreSQL regression](../../tests/leave-configuration-history-postgres.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#trace-shared-leave-configuration-changes)
 
 WOS-OPS-007/008. The frontend build sorts the resolved public configuration before bundling. The document metadata regression compares the same settings in two host enumeration orders and checks the application-mode alias with an additional private input. [Build configuration](../../scripts/frontend-environment.mjs) · [Regression](../../tests/document-metadata-smoke.mjs)
