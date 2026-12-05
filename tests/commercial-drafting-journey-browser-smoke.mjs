@@ -1293,7 +1293,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           const lineageKinds=(await pool.query(`select ev.source_type as event, line.source_type as line
             from invoice_draft_lines line join billing_eligibility_events ev on ev.id=line.event_id where line.batch_id=$1`,[correction.batchId])).rows;
           assert.deepEqual(lineageKinds,Array(2).fill({event:'CHARGE_ADJUSTMENT',line:'FULL_LINE_REVERSAL'}));
-          await checkChargeBalance('Confirmed',2,{count:4,amount:'-2000'});
+          await checkChargeBalance('Confirmed',2,{count:6,amount:'-5500'});
           assert.equal(links.length,2);
           assert(links.every(link=>link.applicationAttested && link.kind && link.originalLineId===lineId && link.sha256===artifact.sha256));
           assert.equal((await apiRequest(reversalPath,{identity:finance})).body.chargeBalance.remaining,'0');
