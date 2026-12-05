@@ -6,6 +6,7 @@ import { runMigrations } from '../server/migration-runner.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
+import {assertReversalLifecycleAudit,withIncompleteReversalAudit} from './support/invoice-reversal-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -1070,12 +1071,36 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           }),201).policy;
           const currentOwner=await readApprovalOwner(request,ids.manager);
           const postAdjustment=(suffix,body)=>request(adjustmentPath+suffix,{method:'POST',body});
-          ok(await postAdjustment('',{expectedOwnerKey:currentOwner,artifactId:artifact.id,sha256:artifact.sha256,
-            inspectedState:'Billed/Confirmed',kind:'Discount',amount:'25.15',reason:'Synthetic milestone discount'}),201);
+          const adjustment={expectedOwnerKey:currentOwner,artifactId:artifact.id,sha256:artifact.sha256,
+            inspectedState:'Billed/Confirmed',kind:'Discount',amount:'25.15',reason:'Synthetic milestone discount'};
+          const requestAdjustment=()=>postAdjustment('',adjustment);
+          await withIncompleteReversalAudit(pool,requestAdjustment);
+          assert.equal((await pool.query('select id from invoice_line_reversal_requests where id=$1',[adjustmentId])).rowCount,0);
+          const adjustmentWrite=await requestAdjustment();
+          const discount=ok(adjustmentWrite,201).request;
+          assert.equal(ok(await requestAdjustment()).replayed,true);
+          const discountAudit={scope:f,actor:ids.manager,reason:adjustment.reason};
+          await assertReversalLifecycleAudit(pool,{...discountAudit,entityType:'Invoice Line Reversal Request',
+            id:discount.id,action:'Request Charge Adjustment',headers:adjustmentWrite.response.headers,
+            before:{requestId:null},after:{requestId:discount.id,lineId:csvSource.lines[0].lineId,artifactId:artifact.id,
+              confirmationId:receipt.id,batchId:draft.batch.id,sha256:artifact.sha256,kind:'Discount',
+              amount:'25.15',currency:artifact.currency,inspectedState:'Billed/Confirmed'}});
           assert.deepEqual(await readSettlement(),expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15',pendingCorrections:1}));
           assert.deepEqual(await readMilestoneBlockers(),['milestoneCorrectionsAwaitingApproval']);
-          const review=ok(await postAdjustment('/review',{expectedOwnerKey:currentOwner,requestId:adjustmentId,
-            policyId:adjustmentPolicy.id,inspectedState:'Billed/Confirmed'}),201).review;
+          const submitDiscount=()=>postAdjustment('/review',{expectedOwnerKey:currentOwner,requestId:adjustmentId,
+            policyId:adjustmentPolicy.id,inspectedState:'Billed/Confirmed'});
+          await withIncompleteReversalAudit(pool,submitDiscount);
+          assert.equal(ok(await request(adjustmentPath+'/review')).review,null);
+          const reviewWrite=await submitDiscount();
+          const review=ok(reviewWrite,201).review;
+          assert.equal(ok(await submitDiscount()).replayed,true);
+          const {rows:[{delivery_id:deliveryId}]}=await pool.query('select delivery_id from invoice_reversal_reviews where id=$1',[review.id]);
+          await assertReversalLifecycleAudit(pool,{...discountAudit,entityType:'Invoice Reversal Review',
+            id:review.id,action:'Submit Charge Adjustment',headers:reviewWrite.response.headers,
+            before:{requestId:adjustmentId,reviewId:null},
+            after:{reviewId:review.id,requestId:adjustmentId,lineId:discount.lineId,batchId:draft.batch.id,
+              policyId:adjustmentPolicy.id,confirmationId:receipt.id,reviewerId:ids.second.id,reviewerRole:ids.second.role,
+              deliveryId,state:'Pending'}});
           const decisionPath='/api/v1/work-approvals/reversal-reviews/'+review.id;
           const beforeDiscount=ok(await request(decisionPath,{identity:ids.second})).review;
           const discountReason='Approve synthetic milestone discount';
@@ -1101,9 +1126,21 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           } finally {await malformed.query('rollback');malformed.release();}
           await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Admin','commercial.reversal_eligibility.create',true) on conflict(role_name,permission_key) do update set enabled=true");
           const eligible=ok(await request(adjustmentPath+'/eligibility'));
-          const registered=ok(await postAdjustment('/eligibility',{expectedOwnerKey:currentOwner,reviewId:review.id,
-            decisionId:eligible.source.decisionId,confirmationId:receipt.id,eligibleOn:eligible.serverDate,
-            reason:'Register synthetic milestone discount'}),201).receipt;
+          const issuanceReason='Register synthetic milestone discount';
+          const issueDiscount=()=>postAdjustment('/eligibility',{expectedOwnerKey:currentOwner,reviewId:review.id,
+            decisionId:eligible.source.decisionId,confirmationId:receipt.id,eligibleOn:eligible.serverDate,reason:issuanceReason});
+          await withIncompleteReversalAudit(pool,issueDiscount);
+          assert.equal(ok(await request(adjustmentPath+'/eligibility')).receipt,null);
+          assert.equal((await pool.query('select id from billing_eligibility_events where reversal_decision_id=$1',[eligible.source.decisionId])).rowCount,0);
+          const issueWrite=await issueDiscount();
+          const registered=ok(issueWrite,201).receipt;
+          assert.equal(ok(await issueDiscount()).replayed,true);
+          await assertReversalLifecycleAudit(pool,{...discountAudit,reason:issuanceReason,entityType:'Billing Eligibility Event',
+            id:registered.eventId,action:'Issue Charge Adjustment',headers:issueWrite.response.headers,
+            before:{decisionId:eligible.source.decisionId,eventId:null},
+            after:{eventId:registered.eventId,itemId:registered.itemId,reviewId:review.id,requestId:adjustmentId,
+              decisionId:eligible.source.decisionId,originalEventId:eligible.source.originalEventId,confirmationId:receipt.id,
+              currency:eligible.source.currency,amount:'-25.15',eligibleOn:eligible.serverDate}});
           assert.equal(registered.amount,'-25.15');
           assert.deepEqual(await readCreditBlockers(),[]);
           const missingCreditItem=await pool.connect();
