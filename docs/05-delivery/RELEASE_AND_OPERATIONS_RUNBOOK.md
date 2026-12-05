@@ -946,6 +946,10 @@ Delivery history uses current recipient organization/entity and worker visibilit
 
 In Notification Center, **Mark read** records the first read timestamp and a `Mark Notification Read` audit entry together. Use the response operation ID to locate the actor, active role, legal entity and before/after read timestamps. Concurrent and repeated acknowledgements return the stored timestamp. If audit persistence fails, the notification stays unread and the operator can retry after recovery. Existing read timestamps remain valid. Rollback requires only the application version. Preserve the audit history and recognize that an older build can record new read timestamps without audit entries.
 
+## Approval policy effective dates in audit history
+
+When reviewing a replacement for a work, leave, assignment or submission-deadline policy, compare both audit snapshots with the corresponding saved calendar dates. Use the publication operation ID to locate the authorized actor and scope. Existing audit entries are retained. Application rollback requires no schema change. Older builds can render the previous date as a timestamp in new audit records, so verify historical dates against the retained policy versions.
+
 ## Governed inbox acknowledgements
 
 In the governed work inbox, **Mark read** records the first read timestamp with the scoped audit entry. Look up the response operation ID in audit history and compare the recipient, event ID and saved read time with the acknowledgement. Repeated and concurrent requests retain the original timestamp and one audit entry. If the audit write fails, the notice remains unread and the recipient can retry after recovery. An application rollback keeps existing receipts and audit history. Apply a corrected build to restore before and after timestamps for future acknowledgements.
