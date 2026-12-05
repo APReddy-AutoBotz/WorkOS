@@ -234,6 +234,7 @@ const expected = [
   '205_wos06_tm_valuation_publication_audit',
   '206_wos07_invoice_action_notice_audit',
   '207_wos04_workforce_evidence_audit',
+  '208_wos06_candidate_revision_audit',
 ];
 
 export function expectedMigrationsFrom(first) {
