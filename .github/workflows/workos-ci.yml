@@ -145,6 +145,8 @@ jobs:
 
       - name: Verify approved actual work reconciliation in PostgreSQL
         run: npm run test:actual-work-postgres
+      - name: Verify scoped project contribution and retained export in PostgreSQL
+        run: npm run test:project-contribution-postgres
 
       - name: Verify work category API and migration
         run: npm run test:work-category-postgres
@@ -331,6 +333,10 @@ jobs:
 
       - name: Verify actual utilization and evidence download in Chromium
         run: npm run test:actual-work-journey
+      - name: Verify project contribution export recovery in React
+        run: npm run test:project-contribution-browser
+      - name: Verify project contribution and retained export in Chromium
+        run: npm run test:project-contribution-journey
 
       - name: Verify governed work category browser journey
         run: npm run test:work-category-journey

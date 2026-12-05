@@ -1621,6 +1621,14 @@ Open **Personal Actions** on the employee hub to resume the current Friday draft
 
 The employee overview and **Work & Utilization** show the latest approved week's date range, approved included hours and effective eligible available hours. Choose **Refresh actual utilization** after an approval or capacity correction. Use the selected-period panel to inspect another range. An unavailable result needs complete dated capacity and approved category evidence. A code revert restores the previous employee display and preserves all source, approval and retained report evidence. This change requires zero migrations.
 
+### Project contribution and retained exports
+
+Open **Project contribution** on Project Detail and select a reporting period. The percentage divides approved, included work for the selected project by the eligible capacity of each visible worker across the period. Each worker counts once. Use the work controls to inspect excluded and unresolved approval evidence. An unavailable result needs complete source and capacity evidence.
+
+View access uses the current project and employee scope. Export access also requires the report export permission. Enter a reason to retain the report and download its CSV. If the save result is uncertain, check the original request from the same account, role and legal entity. Obtain a fresh report if its source token has changed. History and artifact retrieval recheck the current project and each retained worker before returning evidence.
+
+Apply migration 197 before starting the new application. A rollback to the previous application removes access to the new screens and endpoints. Keep migration 197, retained CSV artifacts, and the related audit records when rolling back.
+
 ### Commercial approval prompts before submission
 
 In a billing-rate or confidential-cost candidate, open **Review approval for version**, load approval and owner, and select the effective policy. The proposer or assigned change owner with current management access can select **Send pre-submission approval prompt**. Resolve any stale owner, version or policy by reloading. If the write could have committed, use **Read original approval receipt** from the same account, role and legal entity.
