@@ -98,7 +98,7 @@ export const decideLeaveApproval=async(c,req,id,input,o)=>{
  const sequence=v.state.sequence+1,next=approvalState(v.p.definition.stages,[...v.transitions,{sequence,stage:v.state.currentStage,decision:input.decision}]);
  if(next.status==='Approved'){
   if(!a.calendar_evidence_id)fail('LEAVE_APPROVAL_CALENDAR_UNAVAILABLE','Retained explicit calendar authority is unavailable. Establish the calendar and edit/requote this Submitted request before final approval.',422);
-  await assertCalendarLeaveDecision(c,req,a,'Approved',o.buildEmployeeScopeWhere,o.getBusinessLeaveDays);
+  await assertCalendarLeaveDecision(c,req,a,'Approved',o.buildEmployeeScopeWhere);
   const employee=(await c.query('select * from employees where id=$1 for update',[a.employee_id])).rows[0],year=o.getLeaveYear(a.start_date),{leaveType,balance}=await o.ensureLeaveBalanceForRequest(c,employee,a.leave_type_id,year,a.start_date);
   if(leaveType.paid&&balance){const reserved=(await c.query("select coalesce(sum(total_days),0)n from leave_requests where employee_id=$1 and leave_type_id=$2 and extract(year from start_date)::int=$3 and status in('Approved','Submitted')and id<>$4",[a.employee_id,a.leave_type_id,year,a.id])).rows[0].n,entitlement=Number(balance.opening_days)+Number(balance.accrued_days)+Number(balance.adjusted_days);if(entitlement-Number(reserved)<Number(a.total_days))fail('LEAVE_APPROVAL_BALANCE_CHANGED','Current paid leave balance no longer supports this request.',422);}
  }

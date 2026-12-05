@@ -3130,30 +3130,6 @@ const refreshLeaveBalancesForEmployee = async (client, employeeId, year) => {
 
 const leaveValidationError = (message, status = 422) => Object.assign(new Error(message), { status });
 
-const getBusinessLeaveDays = async (client, startDate, endDate, employee = {}) => {
-  const start = new Date(`${startDate}T00:00:00`);
-  const end = new Date(`${endDate}T00:00:00`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
-  const holidayResult = await client.query(`
-    select h.holiday_date
-    from holidays h
-    join holiday_calendars c on c.id = h.calendar_id
-    where c.status = 'Active'
-      and (lower(c.country) = lower($1) or lower(c.country) = 'global')
-      and h.holiday_date between $2::date and $3::date
-  `, [employee.country || 'Global', startDate, endDate]);
-  const holidays = new Set(holidayResult.rows.map(row => toIsoDate(row.holiday_date)));
-  let days = 0;
-  const cursor = new Date(start);
-  while (cursor <= end) {
-    const day = cursor.getDay();
-    const dateValue = cursor.toISOString().slice(0, 10);
-    if (day !== 0 && day !== 6 && !holidays.has(dateValue)) days += 1;
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return days;
-};
-
 const getLeaveYear = (dateValue) => Number(toIsoDate(dateValue).slice(0, 4));
 
 const calculateAccruedLeaveDays = (policy, asOfDate) => {
@@ -3266,7 +3242,6 @@ app.use('/api', createLeaveRouter({
   requirePermission,
   buildEmployeeScopeWhere,
   audit,
-  getBusinessLeaveDays,
   getLeaveYear,
   ensureLeaveBalanceForRequest,
   refreshLeaveBalancesForEmployee,
@@ -3286,7 +3261,7 @@ app.use('/api', createAvailabilityReportRouter({
 
 const buildApprovalScopeWhere = (req, params) => legacyApprovalScope(req, params, {isGlobalRole, buildEmployeeScopeWhere});
 
-const workApprovalOptions={getSetting,buildProjectScopeWhere,fetchUserAuthRowByWhere,getEffectivePermissionsForUser,buildEmployeeScopeWhere,audit,assertWorkDecisionAllowed,decideApprovalRecord,upsertApprovalRecord,getBusinessLeaveDays,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee};
+const workApprovalOptions={getSetting,buildProjectScopeWhere,fetchUserAuthRowByWhere,getEffectivePermissionsForUser,buildEmployeeScopeWhere,audit,assertWorkDecisionAllowed,decideApprovalRecord,upsertApprovalRecord,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee};
 
 const approvalSelect = `
   select ar.*, e.name as subject_employee_name
@@ -3399,7 +3374,7 @@ app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePerm
       await assertIndependentLeaveDecision(client, req, previous, buildEmployeeScopeWhere, {
         getEffectivePermissions:getEffectivePermissionsForUser, cancellation:parsed.data.status === 'Cancelled',
       });
-      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere,getBusinessLeaveDays);
+      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere);
       await applyLeaveApprovalDecision(client, req, previous, parsed.data.status, parsed.data.comments || null, audit);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
     }

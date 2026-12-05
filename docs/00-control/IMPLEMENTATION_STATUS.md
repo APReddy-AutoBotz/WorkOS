@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Leave business dates (WOS-CORE-005, WOS-WKF-005).** A leave quote with holidays can be issued on a UTC instance and submitted on a Pacific/Kiritimati instance. Decisions and cancellations retain the requested dates on both sides of the audit event. [PostgreSQL case](../../tests/support/legacy-leave-dates.mjs)
+
 **Leave balances (WOS-CORE-005, WOS-WKF-005).** Administrative adjustments return the same refreshed balance recorded in audit history, including when approved and submitted absences predate the first balance for that type and year. [PostgreSQL verification](../../tests/calendar-leave-postgres-smoke.mjs)
 
 **Platform audit coverage (WOS-CORE-005).** Shared leave types, policies and holiday calendars now retain successive administrators’ edits in commit order. The PostgreSQL regression compares each audit entry with persisted configuration and exercises rollback when audit storage refuses a write. Other production mutations remain under review. [Regression](../../tests/leave-configuration-history-postgres.mjs) · [Platform acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/5)

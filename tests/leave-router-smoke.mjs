@@ -144,7 +144,6 @@ const leaveRouter = createLeaveRouter({
   requirePermission,
   buildEmployeeScopeWhere,
   audit,
-  getBusinessLeaveDays: async () => 1,
   getLeaveYear: () => 2026,
   ensureLeaveBalanceForRequest: async () => ({leaveType: {paid: false}, balance: null}),
   refreshLeaveBalancesForEmployee: async (client, employeeId, year) => balanceRefreshes.push({client, employeeId, year}),

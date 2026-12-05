@@ -1269,6 +1269,14 @@ When a submitted paid-leave amendment reports insufficient balance, check the em
 
 This balance check has no migration. Before rolling the application back to a version with the earlier amendment behavior, suspend leave submissions and edits using the organization’s leave release control. Retain reservations and audit history. Verify an unfunded cross-year edit is refused on the replacement version before re-enabling writes.
 
+### Reconcile leave dates across application instances
+
+Use the request’s start and end dates to reconcile an approval or cancellation. The decision timestamp identifies when the action took place. Older decision receipts and audit entries can contain a timestamp for a date field, which can display the preceding day. Compare those entries with the locked request’s dates recorded in the same event, or its retained calendar revision. Preserve the original audit entries.
+
+During rollout, a previously issued legacy quote that includes a holiday can ask the worker to recalculate. Refresh the quote through **Calculate leave dates**, review it, then submit. A move of a holiday can require a fresh quote even when the number of leave days is unchanged.
+
+This change has no migration. Before reverting, route legacy leave quotes and submissions to a consistent application version and keep direct approval, rejection and cancellation on writers that return business dates. If those writers are unavailable, pause the affected actions until a compatible version is restored. Retain all leave, balance and audit records.
+
 ### Check a leave balance adjustment
 
 From the employee’s organization and legal entity, compare the saved `LeaveBalance` audit event with the adjustment response. Both report the entitlement, approved usage, pending reservations and resulting availability for the employee, leave type and year. A later leave decision can change the current balance. When reconciling an older audit entry, use the requests and decisions in effect at the time of that save. In older releases the receipt could omit existing absences when it showed a newly created balance.

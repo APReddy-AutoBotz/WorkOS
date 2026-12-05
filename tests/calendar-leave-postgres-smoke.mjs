@@ -4,6 +4,7 @@ import {runMigrations} from '../server/migrate.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedActualWork,adoptActualInputs,actualCapacityDefinition} from './support/actual-work-test.mjs';
 import {withPreCalendarLeaveMigrations} from './support/calendar-leave-test.mjs';
+import {checkLegacyLeaveDates} from './support/legacy-leave-dates.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {readCalendarLeaveQuote} from '../shared/calendar-leave.mjs';
 const table=async(p,t)=>(await p.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows;
@@ -141,6 +142,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const quotePath=id=>'/api/v1/leave-calendar/workers/'+id+'/period?',params=(from=today,to=today)=>new URLSearchParams({startsOn:from,endsOn:to}),quote=(from=today,to=today,id=f.ownerId,options={})=>request(quotePath(id)+params(from,to),{identity:identities.reader,...options}),post=(q,extra={},options={})=>request('/api/leave/requests',{method:'POST',identity:identities.reader,body:{employee_id:f.ownerId,leave_type_id:'leave-type-annual',start_date:q.startsOn,end_date:q.endsOn,total_days:99,expected_calendar_token:q.sourceToken,reason:'Synthetic private request',...extra},...options}),capacity=(from=today,to=today)=>request('/api/v1/worker-capacity/workers/'+f.ownerId+'/period?'+params(from,to)),direct=(id,status)=>request('/api/leave/requests/'+id+'/status',{method:'PATCH',body:{status,comments:'Synthetic business decision'}}),history=(id,before)=>request('/api/v1/leave-calendar/requests/'+id+'/history'+(before?'?before='+before:''),{identity:identities.reader});
  await checkAmendedLeaveBalance(pool, request, identities.reader);
  await checkBalanceReceipt(pool, request, identities.reader);
+ await checkLegacyLeaveDates(pool, databaseUrl, identities, request);
  assert.equal((await quote()).body.quote.mode,'legacy');assert.equal((await quote(today,today,f.foreignOwnerId)).status,404);assert.equal((await quote(today,today,f.ownerId,{authenticated:false})).status,401);assert.equal((await quote(today,shiftCapacityDate(today,-1))).status,400);assert.equal((await quote('2026-12-31','2027-01-01')).status,400);await adoptActualInputs(request,today);
  let q=(await quote()).body.quote;assert.equal(q.mode,'calendar');assert.equal(q.totalDaysExact,'1');readCalendarLeaveQuote(q,f.ownerId,today,today);assert.doesNotMatch(JSON.stringify(q),/private|email|reason.*Synthetic|contract|margin|cost_rate/);
  const keepRead=['leave_requests','leave_balances','approval_records','audit_logs','leave_calendar_evidence','timesheets','timesheet_entries'],beforeRead=Object.fromEntries(await Promise.all(keepRead.map(async t=>[t,await table(pool,t)])));await quote();for(const t of keepRead)assert.deepEqual(await table(pool,t),beforeRead[t],'quote is neutral');
