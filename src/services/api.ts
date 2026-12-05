@@ -738,7 +738,19 @@ const findLocalLeavePolicyForEmployee = (employee: Employee) => {
     || policies.find(policy => policy.status === 'Active' && policy.country.toLowerCase() === 'global');
 };
 
-const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: string, year: number, asOfDate: string) => {
+const localLeaveUsage = (balance: LeaveBalance, requests: LeaveRequest[]) => {
+  const matching = requests.filter(request => request.employeeId === balance.employeeId &&
+    request.leaveTypeId === balance.leaveTypeId && leaveYear(request.startDate) === balance.year);
+  const days = (status: LeaveRequest['status']) => matching.filter(request => request.status === status)
+    .reduce((sum, request) => sum + request.totalDays, 0);
+  const usedDays = days('Approved');
+  const pendingDays = days('Submitted');
+  const availableDays = Math.max(0, balance.openingDays + balance.accruedDays + balance.adjustedDays - usedDays - pendingDays);
+  return {usedDays, pendingDays, availableDays};
+};
+
+const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: string, asOfDate: string, requestedDays: number, otherRequests: LeaveRequest[]) => {
+  const year = leaveYear(asOfDate);
   const leaveTypes = DataStorage.get<LeaveType[]>(STORAGE_KEYS.LEAVE_TYPES, []);
   const leaveType = leaveTypes.find(type => type.id === leaveTypeId && type.active);
   if (!leaveType) throw new Error('Leave request must reference an active leave type.');
@@ -749,7 +761,7 @@ const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: stri
     throw new Error('Selected leave type is not enabled in the employee leave policy.');
   }
 
-  if (!leaveType.paid) return { leaveType, policy, balance: undefined };
+  if (!leaveType.paid) return;
 
   const accruedDays = calculateLocalAccruedLeaveDays(policy, asOfDate);
   const balances = DataStorage.get<LeaveBalance[]>(STORAGE_KEYS.LEAVE_BALANCES, []);
@@ -759,38 +771,32 @@ const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: stri
     balance.year === year
   );
 
-  if (!existing) {
-    const nextBalance: LeaveBalance = {
-      id: crypto.randomUUID(),
-      employeeId: employee.id,
-      employeeName: employee.name,
-      leaveTypeId,
-      leaveTypeName: leaveType.name,
-      policyId: policy?.id,
-      year,
-      openingDays: 0,
-      accruedDays,
-      usedDays: 0,
-      adjustedDays: 0,
-      pendingDays: 0,
-      availableDays: accruedDays,
-      updatedAt: new Date().toISOString(),
-    };
-    DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, [nextBalance, ...balances]);
-  } else if ((policy?.id && existing.policyId !== policy.id) || accruedDays > existing.accruedDays) {
-    DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, balances.map(balance =>
-      balance.id === existing.id
-        ? { ...balance, policyId: policy?.id || balance.policyId, accruedDays: Math.max(balance.accruedDays, accruedDays), updatedAt: new Date().toISOString() }
-        : balance
-    ));
-  }
-
-  const refreshed = refreshLocalLeaveBalances();
-  return {
-    leaveType,
-    policy,
-    balance: refreshed.find(balance => balance.employeeId === employee.id && balance.leaveTypeId === leaveTypeId && balance.year === year),
+  const target: LeaveBalance = existing ? {
+    ...existing,
+    policyId: policy?.id || existing.policyId,
+    accruedDays: Math.max(existing.accruedDays, accruedDays),
+  } : {
+    id: crypto.randomUUID(),
+    employeeId: employee.id,
+    employeeName: employee.name,
+    leaveTypeId,
+    leaveTypeName: leaveType.name,
+    policyId: policy?.id,
+    year,
+    openingDays: 0,
+    accruedDays,
+    usedDays: 0,
+    adjustedDays: 0,
+    pendingDays: 0,
+    availableDays: accruedDays,
+    updatedAt: new Date().toISOString(),
   };
+  const {availableDays} = localLeaveUsage(target, otherRequests);
+  if (availableDays < requestedDays) {
+    throw new Error(`Insufficient leave balance. Available: ${availableDays} day(s), requested: ${requestedDays} day(s).`);
+  }
+  DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, existing ?
+    balances.map(balance => balance.id === existing.id ? target : balance) : [target, ...balances]);
 };
 
 const refreshLocalLeaveBalances = () => {
@@ -801,25 +807,11 @@ const refreshLocalLeaveBalances = () => {
   const employeesById = new Map(employees.map(employee => [employee.id, employee]));
   const leaveTypeById = new Map(leaveTypes.map(type => [type.id, type]));
   const next = balances.map(balance => {
-    const matchingRequests = requests.filter(request =>
-      request.employeeId === balance.employeeId &&
-      request.leaveTypeId === balance.leaveTypeId &&
-      new Date(`${request.startDate}T00:00:00`).getFullYear() === balance.year
-    );
-    const usedDays = matchingRequests
-      .filter(request => request.status === 'Approved')
-      .reduce((sum, request) => sum + request.totalDays, 0);
-    const pendingDays = matchingRequests
-      .filter(request => request.status === 'Submitted')
-      .reduce((sum, request) => sum + request.totalDays, 0);
-    const availableDays = Math.max(0, balance.openingDays + balance.accruedDays + balance.adjustedDays - usedDays - pendingDays);
     return {
       ...balance,
       employeeName: balance.employeeName || employeesById.get(balance.employeeId)?.name,
       leaveTypeName: balance.leaveTypeName || leaveTypeById.get(balance.leaveTypeId)?.name,
-      usedDays,
-      pendingDays,
-      availableDays,
+      ...localLeaveUsage(balance, requests),
       updatedAt: new Date().toISOString(),
     };
   });
@@ -1016,10 +1008,7 @@ export const leaveService = {
       item.id !== request.id
     );
     if (overlapping) throw new Error('Leave request overlaps an existing draft, submitted, or approved request.');
-    const { leaveType, balance } = ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, leaveYear(request.startDate), request.startDate);
-    if (leaveType.paid && balance && balance.availableDays < totalDays) {
-      throw new Error(`Insufficient leave balance. Available: ${balance.availableDays} day(s), requested: ${totalDays} day(s).`);
-    }
+    ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, request.startDate, totalDays, existingRequests);
     const types = DataStorage.get<LeaveType[]>(STORAGE_KEYS.LEAVE_TYPES, []);
     const next: LeaveRequest = {
       ...request,
@@ -1079,10 +1068,7 @@ export const leaveService = {
     const employees = DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []);
     const employee = employees.find(item => item.id === previous.employeeId);
     if (!employee) throw new Error('Leave request employee was not found.');
-    const { leaveType, balance } = ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, leaveYear(request.startDate), request.startDate);
-    if (leaveType.paid && balance && balance.availableDays + previous.totalDays < totalDays) {
-      throw new Error(`Insufficient leave balance. Available: ${balance.availableDays} day(s), requested: ${totalDays} day(s).`);
-    }
+    ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, request.startDate, totalDays, existingRequests);
     const types = DataStorage.get<LeaveType[]>(STORAGE_KEYS.LEAVE_TYPES, []);
     const next: LeaveRequest = {
       ...previous,

@@ -970,6 +970,10 @@ Enable creation approval in the scoped assignment policy and select the workers 
 
 In Approvals, adopt an effective leave policy for the selected workers and name the stage reviewers. Reviewers open the current request revision. Only the final approval changes the leave balance and availability. An edit restarts review on a new revision. For rollback, retain migration 128 and the application version capable of resolving pending stages. Disable prospective routing using a new policy with an empty worker selection.
 
+When a submitted paid-leave amendment reports insufficient balance, check the employee’s opening, accrued and adjusted days for the requested type and year. Deduct approved leave and other submitted requests in that balance. A move into another year or type needs enough entitlement there. If an entitlement reduction left an existing reservation underfunded, the employee can shorten the request to the funded amount, or the leave administrator can verify and correct the entitlement through the normal adjustment process.
+
+This balance check has no migration. Before rolling the application back to a version with the earlier amendment behavior, suspend leave submissions and edits using the organization’s leave release control. Retain reservations and audit history. Verify an unfunded cross-year edit is refused on the replacement version before re-enabling writes.
+
 ### Optional module release history
 
 In Governance Settings, open **Manage module releases**. Select Teams, Entra administration, Planning workspace, Notification center or Leave, check the organization, environment and latest decision, enter the evidence, and enable or disable the module. The server records the acting administrator and activation time. Migration 129 assigns the protected `releases.manage` permission to Admin. Set `WORKOS_RELEASE_ENVIRONMENT` to a stable lowercase name when staging and production share the same `APP_MODE`.
