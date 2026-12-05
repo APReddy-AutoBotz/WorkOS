@@ -99,17 +99,33 @@ export const createInvoiceActionRouter = (o) => {
     if (workApprovalOwner(r) !== k)
       throw fail(409, 'INVOICE_ACTION_CONTEXT', 'Account, role or scope changed. Reload.');
   };
-  const context = (c, r, x) =>
-    c.query("select set_config('workos.invoice_action_context',$1,true)", [
+  const context = async (c, r, x) => {
+    const [organizationId,legalEntityId]=scope(r);
+    const {rows:[{auditEnabled}]}=await c.query(
+      `select exists(select from schema_migrations where id='206_wos07_invoice_action_notice_audit') as "auditEnabled"`,
+    );
+    await c.query("select set_config('workos.invoice_action_context',$1,true)", [
       JSON.stringify({
-        organizationId: scope(r)[0],
-        legalEntityId: scope(r)[1],
+        organizationId,
+        legalEntityId,
         actorId: r.user.sub,
         activeRole: r.user.activeRole,
         operationId: r.operationId,
+        ...(auditEnabled?{auditVersion:'v1',correlationId:r.correlationId}:{}),
         ...x,
       }),
     ]);
+    return auditEnabled;
+  };
+  const auditValues=async(c,r,id,kind,auditEnabled,legacyValue)=>{
+    if (!auditEnabled) return {newValue:legacyValue};
+    const {rows:[values]}=await c.query(
+      `select old_value as "oldValue",new_value as "newValue"
+       from invoice_action_audit_values($1,$2,$3,$4)`,
+      [id,...scope(r),kind],
+    );
+    return values;
+  };
   const assertEngagement = async (c, r, engagementId) => {
     const result = await c.query('select invoice_action_engagement_supported($1,$2,$3) as supported', [
       ...scope(r),
@@ -263,7 +279,7 @@ export const createInvoiceActionRouter = (o) => {
       if ((prev?.id ?? null) !== d.expectedLatestId)
         throw fail(409, 'INVOICE_ACTION_TEMPLATE', 'Template version changed.');
       const templateId = randomUUID();
-      await context(c, r, { templateId });
+      const auditEnabled = await context(c, r, { templateId });
       const x = (
         await c.query(
           'insert into invoice_action_templates(id,organization_id,legal_entity_id,engagement_id,sequence,previous_id,effective_from,definition,actor_id,active_role,request_id,request_fingerprint,reason,operation_id) values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14) returning *,effective_from::text',
@@ -289,7 +305,7 @@ export const createInvoiceActionRouter = (o) => {
         action: 'Configure Template',
         entityType: 'InvoiceActionTemplate',
         entityId: templateId,
-        newValue: { templateId, engagementId: def.engagementId },
+        ...(await auditValues(c,r,templateId,'template',auditEnabled,{templateId,engagementId:x.engagement_id})),
         reason: 'Explicit prospective template.',
         details: 'No recipient override, external route or grant.',
       });
@@ -411,7 +427,7 @@ export const createInvoiceActionRouter = (o) => {
           { userId: b.owner_user_id, role: b.owner_role },
           { userId: b.preparer_user_id, role: b.preparer_role },
         );
-      await context(c, r, { eventId, batchId: b.id, templateId: p.id });
+      const auditEnabled = await context(c, r, { eventId, batchId: b.id, templateId: p.id });
       const ev = (
         await c.query(
           `insert into invoice_action_events(id,organization_id,legal_entity_id,batch_id,template_id,event_key,
@@ -456,7 +472,8 @@ export const createInvoiceActionRouter = (o) => {
         action: current.trigger_kind === 'EMPTY_DRAFT_ASSESSMENT' ? 'Assess Empty Draft' : 'Assess Draft Remediation',
         entityType: 'InvoiceActionEvent',
         entityId: eventId,
-        newValue: { eventId, batchId: b.id, templateId: p.id, lineageHash: current.lineage_hash },
+        ...(await auditValues(c,r,eventId,'assessment',auditEnabled,
+          {eventId,batchId:ev.batch_id,templateId:ev.template_id,lineageHash:ev.lineage_hash})),
         reason: 'Scoped Draft remediation assessment.',
         details: 'Required in-app recipients and any configured external intents retained.',
       });
