@@ -69,7 +69,11 @@ export function registerReversalDecisions(router, { handle, requirePermission, a
     }
     if (!review.canDecide || review.decisions.length !== d.expectedSequence || review.confirmationId !== d.confirmationId)
       throw fail(409, 'Stage or billing evidence changed. Inspect again.');
+    const {rows:[{available: statusAudit}]} = await c.query(
+      "select exists(select 1 from schema_migrations where id = '193_wos06_invoice_reversal_decision_audit') as available",
+    );
     await setWorkApprovalContext(c, r);
+    if (statusAudit) await c.query("select set_config('workos.reversal_decision_audit_version','status-v1',true)");
     const decisionId = randomUUID(), sequence = d.expectedSequence + 1;
     await c.query('insert into invoice_reversal_decisions(id,review_id,sequence,decision,actor_id,active_role,reason,confirmation_id,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9)',
       [decisionId,review.id,sequence,d.decision,r.user.sub,r.user.activeRole,d.reason,d.confirmationId,r.operationId]);
@@ -79,9 +83,12 @@ export function registerReversalDecisions(router, { handle, requirePermission, a
       });
     }
     const updated = await inspect(c, r, false);
+    const reference = {reviewId:review.id, sequence, decision:d.decision, confirmationId:d.confirmationId};
+    const auditState = statusAudit
+      ? {oldValue:reviewAuditState(review), newValue:{...reviewAuditState(updated), ...reference}}
+      : {newValue:reference};
     await audit(c, r, { module: 'Invoice Corrections', action: review.kind ? 'Decide Charge Adjustment' : 'Decide Full Line Reversal', entityType: 'Invoice Reversal Decision',
-      entityId:decisionId, reason:d.reason, oldValue:reviewAuditState(review),
-      newValue:{...reviewAuditState(updated), sequence, decision:d.decision},
+      entityId:decisionId, reason:d.reason, ...auditState,
       details:'Recorded an independent reversal decision against the inspected export.' });
     return { status:201,body:{ review:updated, replayed:false } };
   }, {sourceLock:true}));

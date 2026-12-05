@@ -6,6 +6,7 @@ import {recordLegacyNotification} from '../server/modules/notifications/legacy-c
 import {processLegacyNotificationChannels} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
 import {commercialFixture as f, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
   migrateCommercialDatabase, seedCommercialReferences, seedCommercialIdentities} from './support/commercial-drafting-test.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 
 // The API fixture starts in test mode. Give its worker the same release decisions.
 process.env.WORKOS_RELEASE_ENVIRONMENT = 'test';
@@ -16,7 +17,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
   await pool.query('update users set employee_record_id=$2 where id=$1',[reader.id,f.ownerId]);
   await pool.query("insert into notification_events(id,recipient_employee_id,event_type,title,body) values('historic',$1,'ApprovalDecided','Historical notice','Existing inbox receipt')",[f.ownerId]);
   const historical = (await pool.query("select * from notification_events where id='historic'")).rows;
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['192_wos07_legacy_notification_channel_delivery']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('192_wos07_legacy_notification_channel_delivery'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
   assert.deepEqual((await pool.query("select * from notification_events where id='historic'")).rows,historical);
   assert.equal((await pool.query('select * from legacy_notification_channel_deliveries')).rowCount,0);

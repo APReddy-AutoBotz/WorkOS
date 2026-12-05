@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {commercialFixture as scope} from './commercial-drafting-test.mjs';
 
-export async function assertInvoiceCorrectionDecisionAudit(pool, {before, after, actor, reason, headers}) {
+export async function assertInvoiceCorrectionDecisionAudit(pool, {before, after, actor, reason, headers, legacy = false}) {
   const decision = after.decisions.at(-1);
   const {rows} = await pool.query(`
     select d.review_id,d.sequence,d.decision,d.actor_id,d.active_role,d.reason,d.confirmation_id,d.operation_id,d.created_at,
@@ -24,6 +24,13 @@ export async function assertInvoiceCorrectionDecisionAudit(pool, {before, after,
   assert.equal(row.created_at.toISOString(),decision.createdAt);
   assert.ok(row.audited_at instanceof Date);
 
+  if (legacy) {
+    assert.equal(row.old_value, null);
+    assert.deepEqual(row.new_value, {
+      reviewId:after.id, sequence:row.sequence, decision:row.decision, confirmationId:after.confirmationId,
+    });
+    return;
+  }
   assert.deepEqual(row.old_value,{
     reviewId:before.id, policyId:before.policyId, confirmationId:before.confirmationId, stageCount:before.stageCount,
     status:before.status, decisionsRecorded:before.decisions.length,

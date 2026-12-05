@@ -948,7 +948,7 @@ In Notification Center, **Mark read** records the first read timestamp and a `Ma
 
 ## Invoice correction decision audit
 
-Use the decision operation ID to locate the full-line reversal or charge-adjustment audit entry. Compare the review, policy, confirmation, stage count and the review status before and after the decision with the retained review and decision. An intermediate approval leaves the review pending. A duplicate request keeps the original decision and audit entry. If the audit write fails, the decision and its notices roll back together. Application rollback preserves existing decisions and audits. Reapply the fix to restore complete review snapshots for future decisions.
+Apply migration 193 before enabling review snapshots for invoice correction decisions. Use the decision operation ID to locate the full-line reversal or charge-adjustment audit entry. Compare the review, policy, confirmation, stage count and the review status before and after the decision with the retained review and decision. An intermediate approval leaves the review pending. A duplicate request keeps the original decision and audit entry. If the audit write fails, the decision and its notices roll back together. Keep migration 193 during application rollback. The previous application revision can still save its original reference receipt. Existing decisions and audits are retained. Restore the fixed build to resume complete snapshots.
 
 ## Approval policy effective dates in audit history
 

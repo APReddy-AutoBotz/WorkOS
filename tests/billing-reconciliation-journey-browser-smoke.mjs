@@ -1227,7 +1227,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(riskRegister.orders.map(row=>[row.number,row.warning,row.exhausted,row.expiresInWindow,Number(row.remaining)]),
             [[orderNumber,true,!historicalOrder,false,orderRemaining]]);
           if (historicalOrder) {
-            await migrateCommercialDatabase(pool);
+            await withCommercialMigrationsThrough(192,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
             lifecycleSchemaCurrent=true;
           }
           const history=ok(await request('/purchase-orders/'+riskRegister.orders[0].id+'/risk-history',{identity:ids.requester}));
@@ -1677,6 +1677,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(await financeReviews(),[0,1]);
           assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decision_notices')).rows[0].n,0);
           await pool.query('drop trigger synthetic_refuse_stage on audit_logs');
+          if (!historicalOrder) {
+            await pool.query(`create function synthetic_downgrade_reversal_audit() returns trigger language plpgsql as $$
+              begin
+                new.old_value := null;
+                new.new_value := new.new_value - array['policyId','stageCount','status','decisionsRecorded'];
+                return new;
+              end $$;
+              create trigger synthetic_downgrade_reversal_audit before insert on audit_logs for each row
+              when (new.action='Decide Full Line Reversal') execute function synthetic_downgrade_reversal_audit()`);
+            try {
+              assert.equal((await decideReversal(ids.manager,firstCommand)).status,422);
+              assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decisions where review_id=$1',
+                [evidence.id])).rows[0].n,0);
+              assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decision_notices')).rows[0].n,0);
+            } finally {
+              await pool.query('drop trigger synthetic_downgrade_reversal_audit on audit_logs; drop function synthetic_downgrade_reversal_audit()');
+            }
+          }
           await reversalCard.getByLabel('Reversal decision', {exact:true}).selectOption('Approved');
           await reversalCard.getByLabel('Reversal decision reason').fill(firstCommand.reason);
           const firstWrite = wait(ownerUi.p, reviewPath + '/decisions', 'POST');
@@ -1687,7 +1705,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(await financeReviews(),[0,1]);
           assert.equal(ok(await decideReversal(ids.manager,firstCommand)).replayed,true);
           await assertInvoiceCorrectionDecisionAudit(pool,{before:evidence,after:afterFirst,actor:ids.manager,
-            reason:firstCommand.reason,headers:new Headers(await written.allHeaders())});
+            reason:firstCommand.reason,headers:new Headers(await written.allHeaders()),legacy:historicalOrder});
+          if (historicalOrder) {
+            const retainedAudit = () => pool.query(`select a.* from audit_logs a
+              join invoice_reversal_decisions d on a.entity_id=d.id::text
+              where d.review_id=$1 and a.action='Decide Full Line Reversal'`,[evidence.id]);
+            const before = (await retainedAudit()).rows;
+            assert.equal(before.length,1);
+            assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['193_wos06_invoice_reversal_decision_audit']);
+            assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+            assert.deepEqual((await retainedAudit()).rows,before);
+          }
           assert.equal((await decideReversal(ids.manager,{...firstCommand,decision:'Rejected'})).status,409);
           const secondInbox = ok(await request(work+'/inbox',{identity:ids.second})).notifications;
           const assigned = secondInbox.find(n=>n.kind==='invoice-reversal-decision' && n.instanceId===submittedReview.id);
