@@ -81,13 +81,17 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   const incidentCount = async () => (await pool.query('select count(*)::int n from integration_alert_incidents')).rows[0].n;
   const operationsScope = active => pool.query('update user_organization_scopes set active=$2 where user_id=$1', [operations.id, active]);
   const endpoint = 'https://operations.example.invalid/alerts';
-  const sends = [];
+  const sends = [], appliedByReceiver = new Map();
   let accept = false;
   const route = createOperationalAlertRoute({endpoint, token:randomUUID(), async fetchImpl(_target, input) {
     const payload = JSON.parse(input.body);
     assert.equal(input.headers['idempotency-key'], payload.operationId);
     sends.push(payload);
-    return Response.json({status:'accepted', operationId:accept ? payload.operationId : randomUUID()});
+    if (!accept) return Response.json({status:'accepted', operationId:randomUUID()});
+    const applied = appliedByReceiver.get(payload.operationId);
+    if (applied) assert.deepEqual(payload, applied);
+    else appliedByReceiver.set(payload.operationId, payload);
+    return Response.json({status:'accepted', operationId:payload.operationId});
   }});
   const options = {route, sources:{graph_email:true, graph_teams:true}, audit:recordAuditEvent,
     logError:(code) => { throw new Error(code); }};
@@ -189,14 +193,43 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal((await status('graph_email')).alertLastResult, 'route_unavailable');
       accept = true;
       await makeDue();
+      await pool.query(`create function refuse_test_provider_alert_audit() returns trigger language plpgsql as $$
+        begin raise exception 'Synthetic provider alert dispatch audit refusal'; end $$;
+        create trigger refuse_test_provider_alert_audit before insert on audit_logs for each row
+        when (new.action='Dispatch Provider Degradation Alert')
+        execute function refuse_test_provider_alert_audit()`);
+      try {
+        await assert.rejects(run(), {code:'P0001', message:'Synthetic provider alert dispatch audit refusal'});
+        assert.deepEqual(sends, [sends[0], sends[0]]);
+        assert.deepEqual([...appliedByReceiver.values()], [sends[0]]);
+        const afterRefusal = await status('graph_email');
+        assert.equal(afterRefusal.alertLastResult, 'route_unavailable');
+        assert.equal(afterRefusal.alertAttempts, 2);
+        assert.equal(afterRefusal.alertAcceptedAt, null);
+        const {rowCount} = await pool.query('select from integration_alert_attempts where incident_id=$1 and attempt=3', [incidentId]);
+        assert.equal(rowCount, 0);
+      } finally {
+        await pool.query(`drop trigger refuse_test_provider_alert_audit on audit_logs;
+          drop function refuse_test_provider_alert_audit()`);
+      }
       await Promise.all([run(),run()]);
-      assert.equal(sends.length, 2);
-      assert.deepEqual(sends[0], sends[1]);
-      assert.equal((await status('graph_email')).alertLastResult, 'accepted');
-      assert.equal((await status('graph_email')).alertAttempts, 3);
-      const dispatchEvidence = await pool.query(`select new_value->>'status' as status from audit_logs
-        where operation_id=$1 and action='Dispatch Provider Degradation Alert' order by created_at`, [sends[0].operationId]);
-      assert.deepEqual(dispatchEvidence.rows.map(row => row.status), ['unconfirmed','route_unavailable','accepted']);
+      assert.deepEqual(sends, [sends[0], sends[0], sends[0]]);
+      assert.deepEqual([...appliedByReceiver.values()], [sends[0]]);
+      const accepted = await status('graph_email');
+      assert.equal(accepted.alertLastResult, 'accepted');
+      assert.equal(accepted.alertAttempts, 3);
+      assert.ok(accepted.alertAcceptedAt);
+      const dispatchEvidence = await pool.query(`select a.attempt, a.result,
+          l.user_id, l.active_role, l.source, l.organization_id, l.legal_entity_id, l.correlation_id, l.old_value, l.new_value
+        from integration_alert_attempts a left join audit_logs l
+          on l.operation_id=$2 and l.action='Dispatch Provider Degradation Alert' and (l.new_value->>'attempt')::int=a.attempt
+        where a.incident_id=$1 order by a.attempt`, [incidentId,sends[0].operationId]);
+      assert.deepEqual(dispatchEvidence.rows, ['unconfirmed','route_unavailable','accepted'].map((result,index)=>({
+        attempt:index+1, result, user_id:'system', active_role:'system', source:'System',
+        organization_id:f.organizationId, legal_entity_id:f.legalEntityId, correlation_id:sends[0].correlationId,
+        old_value:{status:'pending', attempt:index},
+        new_value:{status:result, attempt:index+1, provider:'graph_email'},
+      })));
 
       const updated = must(await adopt('graph_email', {...definition, requestId:randomUUID(), expectedPolicyId:emailPolicy.id,
         operationsOwner:assignment(admin)})).policy;
