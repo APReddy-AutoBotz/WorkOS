@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Reconcile a notification channel policy change
+
+Use the operation ID to find the Notifications audit receipt for the selected organization and legal entity. The receipt identifies the acting account, active role, channel, reason and saved policy ID. For an event-specific policy, compare the event key and the previous and saved revision IDs with the scoped policy ledger. Initial adoption has an empty prior snapshot. A concurrent save against an older revision returns a conflict. Reload the current policy before submitting a further change.
+
+After an audit write refusal, the previously committed policy remains in force. If a historical prior snapshot omits its event key, look up its retained policy ID in the same family and scope. This correction needs no migration. On application rollback, preserve the policy and audit ledgers and use that lookup for changes recorded by the older writer.
+
 ## Reconcile an allocation change
 
 Find the allocation ID in the scoped assignment version history. Compare the effective start and end dates of consecutive versions with the audit event for the operation. An allocation approval receipt records the previous and saved allocation. A configured final-stage decision links the change to the deciding user and operation. For a CSV change, use the import batch ID and source row identifier to locate its audit event.
