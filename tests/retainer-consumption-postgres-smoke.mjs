@@ -216,8 +216,39 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const named={userId:owner.id,role:owner.role};
     await post(`/retainer-versions/${pin}/risk-policy`,{expectedVersion:0,effectiveFrom:today,manager:named,finance:named,
       locale:'en-GB',title:'Retainer capacity exceeded',body:'Review the retained approved work.',reason:'Configure required retainer recipients'});
-    await pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[eventId]);
+    const makeDeliveryDue=()=>pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[eventId]);
+    const readAttempts=async()=>(await pool.query(`select attempt,failure,delivered_at,policy_id,next_attempt
+      from retainer_risk_delivery_attempts where event_id=$1 order by attempt`,[eventId])).rows;
+    await pool.query(`create function refuse_test_retainer_channel() returns trigger language plpgsql as $$
+      begin
+        raise exception 'Synthetic retainer channel queue refusal';
+      end $$;
+      create trigger refuse_test_retainer_channel before insert on commercial_risk_channel_deliveries
+      for each row when (new.source_kind='RetainerRisk') execute function refuse_test_retainer_channel()`);
+    try {
+      await makeDeliveryDue();
+      await processRetainerRisks(pool);
+      const {rows:[pending]}=await pool.query(`select attempts,failure,delivered_at,policy_id,next_attempt>now() as backing_off
+        from retainer_risk_dispatch where event_id=$1`,[eventId]);
+      assert.deepEqual(pending,{attempts:2,failure:'DELIVERY_UNAVAILABLE',delivered_at:null,policy_id:null,backing_off:true});
+      assert.equal((await pool.query('select from retainer_risk_inbox where event_id=$1',[eventId])).rowCount,0);
+      assert.equal((await pool.query('select from commercial_risk_channel_deliveries where event_id=$1',[eventId])).rowCount,0);
+      assert.equal((await pool.query('select from retainer_risk_events where version_id=$1',[pin])).rowCount,1);
+    } finally {
+      await pool.query(`drop trigger refuse_test_retainer_channel on commercial_risk_channel_deliveries;
+        drop function refuse_test_retainer_channel()`);
+    }
+    await processRetainerRisks(pool);
+    assert.equal((await readAttempts()).length,2,'the failed delivery waits for its retry window');
+    await makeDeliveryDue();
     await Promise.all([processRetainerRisks(pool),processRetainerRisks(pool)]);
+    const attempts=await readAttempts();
+    assert.deepEqual(attempts.map(({attempt,failure})=>[attempt,failure]),
+      [[1,'POLICY_UNAVAILABLE'],[2,'DELIVERY_UNAVAILABLE'],[3,null]]);
+    assert(attempts.slice(0,2).every(a=>a.delivered_at===null && a.policy_id===null && a.next_attempt instanceof Date));
+    const {rows:[delivered]}=await pool.query('select delivered_at,policy_id from retainer_risk_dispatch where event_id=$1',[eventId]);
+    assert(delivered.delivered_at instanceof Date && delivered.policy_id);
+    assert.deepEqual(attempts[2],{...delivered,attempt:3,failure:null,next_attempt:null});
     const receipts=await pool.query('select id,user_id,reasons from retainer_risk_inbox where event_id=$1',[eventId]);
     assert.equal(receipts.rowCount,1);
     const [receipt]=receipts.rows;
