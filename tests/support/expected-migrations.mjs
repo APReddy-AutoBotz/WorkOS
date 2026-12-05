@@ -225,6 +225,7 @@ const expected = [
   '196_wos06_invoice_csv_state_audit',
   '197_wos07_project_contribution_evidence',
   '198_wos06_invoice_reversal_lifecycle_audit',
+  '199_wos06_correction_draft_audit',
 ];
 
 export function expectedMigrationsFrom(first) {
