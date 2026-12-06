@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-RPT-004, WOS-RPT-005, WOS-RPT-006 and WOS-IAM-005. Data Quality and its audited CSV flag work dates outside the recorded assignment or commercial term within the authorized worker and project scope. The work-date checks preserve valid retained submission pins, distinguish incomplete evidence, and exclude cross-entity rows from report counts. [Data Quality browser export](../../tests/data-quality-export-browser-smoke.mjs) · [Governed T&M upgrade](../../tests/governed-tm-postgres-smoke.mjs) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-work-date-exceptions)
+
 WOS-CORE-005 and WOS-INT-002/005. A notification policy amendment records the prior and saved revision for the selected organization, legal entity, channel and event. A refused audit write preserves the committed version. The PostgreSQL case covers both channels, each supported event, separate administrators, unauthorized scope and concurrent revision attempts. [Policy history regression](../../tests/notification-channel-policy-history-postgres.mjs) Â· [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-a-notification-channel-policy-change)
 
 WOS-CORE-005. The [production mutation review](../04-quality/PRODUCTION_MUTATION_REVIEW.md) ties each reviewed operation to its source-revision test evidence and identifies outstanding HTTP, worker and database review. Use the register alongside each moduleâ€™s requirement and acceptance criteria.

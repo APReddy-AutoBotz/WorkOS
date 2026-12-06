@@ -119,6 +119,7 @@ import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
+import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
@@ -5264,14 +5265,17 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       from employees e
       where ${employeeScopeWhere}
     ),
+    scoped_projects as (
+      select p.id,p.name,p.organization_id,p.legal_entity_id,p.start_date,p.end_date
+      from projects p where ${projectScopeWhere}
+    ),
     scoped_allocations as (
       select pa.*, p.name as project_name, p.start_date as project_start_date, p.end_date as project_end_date
       from project_allocations pa
       join scoped_employees e on e.id = pa.employee_id
         and e.organization_id=pa.organization_id and e.legal_entity_id=pa.legal_entity_id
-      join projects p on p.id = pa.project_id
+      join scoped_projects p on p.id = pa.project_id
         and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
-      where ${projectScopeWhere}
     ),
     issues as (
       select
@@ -5339,6 +5343,10 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
         'Adjust allocation dates to fit within the project start and end dates.'
       from scoped_allocations sa
       where sa.start_date < sa.project_start_date or sa.end_date > sa.project_end_date
+
+      union all
+
+      ${dataQualityWorkDateIssues}
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
     ), page as (

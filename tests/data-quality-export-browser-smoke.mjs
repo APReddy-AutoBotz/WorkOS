@@ -1,15 +1,48 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {withImportAuditJourney,journeyFixture} from './support/import-audit-journey.mjs';
 
-await withImportAuditJourney(async ({pool,browserUrl,producerId,producer}) => {
+await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewer}) => {
   await pool.query(`insert into employees
     (id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
     select 'quality-'||n,'SYNTHETIC-'||n,'Synthetic shared name','quality-'||n||'@example.test',
       'Consultant','Delivery','US','director-journey','Active',$1,$2 from generate_series(1,70) n`,
     [journeyFixture.organizationId,journeyFixture.legalEntityId]);
+
+  const {organizationId,legalEntityId,clientId,clientName,managerId}=journeyFixture;
+  const scope=[organizationId,legalEntityId];
+  const projectId='quality-work-date-project';
+  await pool.query(`insert into projects
+    (id,project_code,name,client_id,client,manager_id,manager_name,start_date,end_date,status,organization_id,legal_entity_id)
+    values($1,'SYN-QUALITY-WORK-DATE','Synthetic work-date project',$2,$3,$4,'Synthetic journey manager',
+      '2023-01-03','2023-01-20','Completed',$5,$6)`,[projectId,clientId,clientName,managerId,...scope]);
+  await pool.query(`insert into project_allocations
+    (id,employee_id,project_id,percentage,start_date,end_date,status,organization_id,legal_entity_id)
+    values('quality-work-date-assignment','quality-1',$1,20,'2023-01-03','2023-01-05','Completed',$2,$3)`,[projectId,...scope]);
+  const {rows:[legacy]}=await pool.query(`insert into timesheets
+    (employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+    values('quality-1','2023-01-08','Approved',6,6,$1,$2) returning id`,scope);
+  const validId=randomUUID(), missingAssignmentId=randomUUID(), outsideProjectId=randomUUID(), confirmedHistoricalId=randomUUID();
+  await pool.query(`insert into timesheet_entries(id,timesheet_id,project_id,work_type,work_date,hours)
+    values($1,$5,$6,'Project Work','2023-01-03',2),($2,$5,$6,'Project Work','2023-01-06',2),
+      ($3,$5,$6,'Project Work','2023-01-02',2),($4,$5,$6,'Project Work','2023-01-07',0)`,
+    [validId,missingAssignmentId,outsideProjectId,randomUUID(),legacy.id,projectId]);
+  const {rows:[retained]}=await pool.query(`insert into timesheets
+    (employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+    values('quality-2','2023-01-08','Submitted',2,2,$1,$2) returning id`,scope);
+  await pool.query(`insert into timesheet_entries(id,timesheet_id,project_id,work_type,work_date,hours)
+    values($1,$2,$3,'Project Work','2023-01-02',2)`,[confirmedHistoricalId,retained.id,projectId]);
+  await pool.query(`insert into work_submission_evidence
+    (id,organization_id,legal_entity_id,timesheet_id,sequence,policy_version,entries,period_references,actor_id,
+      active_role,source,correlation_id,operation_id)
+    values('quality-retained-work',$1,$2,$3,1,'assignment-work-date/1',$4,'[]',$5,'Admin','Web','quality-work-test','quality-work-test')`,
+    [...scope,retained.id,JSON.stringify([{
+      entryId:confirmedHistoricalId,projectId,workDate:'2023-01-02',kind:'legacy-neutral',
+      assignmentSnapshots:[{workerId:'quality-2',projectId,status:'Active',startsOn:'2023-01-02',endsOn:'2023-01-02'}],
+    }]),producerId]);
+
   const browser = await chromium.launch({headless:true});
   try {
     const page = await browser.newPage({acceptDownloads:true});
@@ -56,10 +89,27 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer}) => {
     assert.deepEqual(overview.topRisks.filter(risk => risk.severity === 'Warning').map(risk => risk.riskType),
       first.issues.slice(0,4).map(issue => issue.issue_type));
     assert.equal((await fetch(reportUrl+'2',{headers:{...headers,'X-Legal-Entity-Id':journeyFixture.otherLegalEntityId}})).status,403);
+    const otherReport=await fetch(reportUrl+'1',{headers:{...headers,Authorization:'Bearer '+reviewer.token,
+      'X-Legal-Entity-Id':journeyFixture.otherLegalEntityId}});
+    assert.equal(otherReport.status,200);
+    const otherQuality=await otherReport.json();
+    assert.deepEqual(otherQuality.issues,[]);
+    assert.deepEqual(otherQuality.byType,{});
     const keys = [...first.issues,...second.issues].map(row => JSON.stringify([row.entity_type,row.entity_id,row.issue_type]));
     assert.equal(keys.length,first.issueCount);
     assert.equal(new Set(keys).size,keys.length);
+    const dateRows=[...first.issues,...second.issues].filter(row=>row.entity_type==='Work entry');
+    const assignmentIssue='Work date outside assignment coverage';
+    const termsIssue='Work date outside project or commercial terms';
+    assert.deepEqual(dateRows.map(row=>[row.entity_id,row.issue_type]),[
+      [outsideProjectId,assignmentIssue],[missingAssignmentId,assignmentIssue],[outsideProjectId,termsIssue],
+    ]);
+    assert.ok(dateRows.every(row=>row.owner==='quality-1'));
+    assert.equal(first.byType[assignmentIssue],2);
+    assert.equal(first.byType[termsIssue],1);
     await page.getByText('Page 2',{exact:true}).waitFor();
+    await page.getByRole('row').filter({hasText:'Synthetic work-date project (2023-01-06)'})
+      .getByText(assignmentIssue,{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Next page'}).isDisabled(),true);
     const [previous] = await Promise.all([reportPage(1),page.getByRole('button',{name:'Previous page'}).click()]);
     assert.deepEqual((await previous.json()).issues,first.issues);
@@ -69,6 +119,9 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer}) => {
     const [download] = await Promise.all([page.waitForEvent('download'),button.click()]);
     const bytes = await readFile(await download.path());
     assert.match(bytes.toString('utf8'),/Synthetic refreshed export name/);
+    assert.match(bytes.toString('utf8'),new RegExp(outsideProjectId));
+    assert.match(bytes.toString('utf8'),new RegExp(missingAssignmentId));
+    assert.doesNotMatch(bytes.toString('utf8'),new RegExp(confirmedHistoricalId+'|'+validId));
     const receipts = await pool.query("select new_value from audit_logs where action='Export Data Quality' and user_id=$1",[producerId]);
     assert.equal(receipts.rowCount,1);
     assert.equal(receipts.rows[0].new_value.issueCount,first.issueCount);
