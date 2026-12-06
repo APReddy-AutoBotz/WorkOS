@@ -167,19 +167,53 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
   assert.deepEqual(await statuses(relinked),[['Email','Suppressed',1]]);
   assert.equal(calls.length,9);
 
-  // The provider accepted but the result transaction could not commit.
+  const readWorkerAudit = async source => (await pool.query(`
+    select a.action,a.user_id,a.active_role,a.source,a.organization_id,a.legal_entity_id,a.operation_id,a.correlation_id,
+      a.old_value,a.new_value,a.reason,t.id as attempt_id,d.operation_id as source_operation
+    from legacy_notification_channel_deliveries d join notification_events n on n.id=d.notification_id
+    join legacy_notification_channel_attempts t on t.delivery_id=d.id
+    join audit_logs a on a.operation_id='notification-channel/' || t.id and a.entity_id=d.id::text
+    where n.entity_id=$1 order by a.action`,[source])).rows;
+  const claimRefused = await reserve(key);
+  await pool.query(`create function refuse_test_channel_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic channel audit refusal'; end $$;
+    create trigger refuse_test_channel_claim before insert on audit_logs for each row
+    when (new.action='Claim Notification Channel Attempt') execute function refuse_test_channel_audit()`);
+  await assert.rejects(drain(),/Synthetic channel audit refusal/);
+  assert.deepEqual(await statuses(claimRefused),[['Email','Pending',0]]);
+  assert.deepEqual(await readWorkerAudit(claimRefused),[]);
+  assert.equal(calls.filter(call=>call.source===claimRefused).length,0);
+  await pool.query('drop trigger refuse_test_channel_claim on audit_logs');
+  await drain();
+  assert.deepEqual(await statuses(claimRefused),[['Email','Accepted',1]]);
+  assert.equal(calls.filter(call=>call.source===claimRefused).length,1);
+
+  // The provider accepted but the audit and result transaction could not commit.
   const interrupted = await reserve(key);
   await pool.query("alter table legacy_notification_channel_attempts alter started_at set default clock_timestamp()-interval '3 minutes'");
-  await pool.query(`create function synthetic_refuse_worker_settlement() returns trigger language plpgsql as $$
-    begin raise exception 'Synthetic receipt failure'; end $$;
-    create trigger synthetic_refuse_settlement before update on legacy_notification_channel_attempts
-    for each row execute function synthetic_refuse_worker_settlement()`);
-  await assert.rejects(drain(),/Synthetic receipt failure/);
-  await pool.query('drop trigger synthetic_refuse_settlement on legacy_notification_channel_attempts');
+  await pool.query(`create trigger refuse_test_channel_settlement before insert on audit_logs for each row
+    when (new.action='Settle Notification Channel Attempt') execute function refuse_test_channel_audit()`);
+  await assert.rejects(drain(),/Synthetic channel audit refusal/);
+  await pool.query('drop trigger refuse_test_channel_settlement on audit_logs; drop function refuse_test_channel_audit()');
   assert.deepEqual(await statuses(interrupted),[['Email','Sending',1]]);
+  assert.deepEqual((await readWorkerAudit(interrupted)).map(row=>row.action),['Claim Notification Channel Attempt']);
   await Promise.all([drain(),drain()]);
   assert.deepEqual(await statuses(interrupted),[['Email','Unconfirmed',1]]);
   assert.equal(calls.filter(call=>call.source===interrupted).length,1);
+  const transitions=await readWorkerAudit(interrupted);
+  assert.deepEqual(transitions.map(row=>[row.action,row.old_value.status,row.old_value.attempt,row.new_value.status,row.new_value.attempt,row.reason]),[
+    ['Claim Notification Channel Attempt','Pending',0,'Sending',1,null],
+    ['Settle Notification Channel Attempt','Sending',1,'Unconfirmed',1,'ATTEMPT_EXPIRED'],
+  ]);
+  for (const row of transitions) {
+    assert.deepEqual([row.user_id,row.active_role,row.source,row.organization_id,row.legal_entity_id,row.correlation_id],
+      ['system','system','System',f.organizationId,f.legalEntityId,row.source_operation]);
+    assert.equal(row.new_value.attemptId,row.attempt_id);
+    assert.equal(row.new_value.ledger,'LegacyNotification');
+    assert.equal(row.new_value.provider,'graph');
+    assert.equal(row.new_value.sourceOperationId,row.source_operation);
+    assert.equal(Object.hasOwn(row.new_value,'recipient'),false);
+  }
   await assert.rejects(pool.query("delete from legacy_notification_channel_attempts where outcome='Accepted'"),{code:'55000'});
 });
 console.log('Legacy approval and allocation notices passed atomicity, scope, preferences, releases, link changes, concurrent dispatch, backoff, ambiguous receipt recovery and populated upgrade.');

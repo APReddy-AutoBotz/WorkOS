@@ -176,6 +176,18 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
   assert.equal(await transact(pool,assembleInformationalDigest),false,'Restart cannot re-bundle assigned items');
   assert.equal((await pool.query('select 1 from informational_digest_members')).rowCount,4);
   assert.equal((await pool.query('select 1 from informational_digest_attempt_items')).rowCount,6);
+  const {rows:workerEvidence}=await pool.query(`
+    select d.id,a.attempt,l.action,l.correlation_id,l.user_id,l.organization_id,l.legal_entity_id,l.new_value
+    from informational_digest_deliveries d join informational_digest_attempts a on a.delivery_id=d.id
+    join audit_logs l on l.entity_id=d.id::text and l.operation_id='notification-channel/' || a.id
+    order by d.channel,a.attempt,l.action`);
+  assert.equal(workerEvidence.length,6);
+  assert(workerEvidence.every(row=>row.correlation_id===row.id && row.user_id==='system' &&
+    row.organization_id===f.organizationId && row.legal_entity_id===f.legalEntityId &&
+    row.new_value.ledger==='InformationalDigest' && row.new_value.sourceOperationId===null));
+  assert.deepEqual(workerEvidence.filter(row=>row.action==='Settle Notification Channel Attempt')
+    .map(row=>[row.attempt,row.new_value.outcome]),[[1,'NotDelivered'],[2,'Accepted'],[1,'Unconfirmed']]);
+
   const {rows:payloads} = await pool.query(`
     select d.channel,p.item_count,a.attempt,p.payload_sha256
     from informational_digest_attempt_payloads p join informational_digest_attempts a on a.id=p.attempt_id
