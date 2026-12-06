@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './contracts.mjs';
@@ -28,6 +29,6 @@ export async function servicePeriodValue(client,req,command,audit) {
     (organization_id,legal_entity_id,engagement_id,review_id,policy_id,id,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning ${fields}`,[...keys,policy.id,id,req.user.sub,req.user.activeRole,req.operationId]);
   const {id:entityId,...material}=receipt;
-  await audit(client,req,{module:'Commercial Drafting',action:'Recorded',entityType:'Service Period Valuation',entityId,oldValue:null,newValue:material,source:'Web',details:'Operational management value of a reviewed service period.'});
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Recorded',entityType:'Service Period Valuation',entityId,oldValue:null,newValue:material,source:'Web',details:'Operational management value of a reviewed service period.'});
   return receipt;
 }
