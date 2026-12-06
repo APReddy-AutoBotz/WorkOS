@@ -105,6 +105,27 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         subject:'{{provider}} requires attention', message:'{{failureCount}} failures in {{windowMinutes}} minutes.', reason:'Synthetic provider alert policy'};
       const adopt = (provider, body = definition, otherOptions = {}) => request(`${base}/policies/${provider}`, {method:'PUT', body, ...otherOptions});
       const status = async provider => must(await request(base + '/policies')).policies.find(p => p.provider === provider);
+      const publicState = policy => {
+        const {subject, message, integrationAdministrator, operationsOwner, ...snapshot} = policy;
+        return snapshot;
+      };
+      const verifyPolicyAudit = async (reply, before, reason, changes={}) => {
+        const {policy} = must(reply);
+        const {rows} = await pool.query(`select organization_id,legal_entity_id,user_id,active_role,
+          source,entity_type,operation_id,correlation_id,reason,old_value,new_value
+          from audit_logs where (module,action,entity_id)=('Integrations','Configure Provider Degradation Alert',$1)`,
+        [policy.id]);
+        assert.deepEqual(rows,[{
+          organization_id:f.organizationId, legal_entity_id:f.legalEntityId, user_id:admin.id,
+          active_role:admin.role, source:'Web', entity_type:'IntegrationAlertPolicy', reason,
+          operation_id:reply.response.headers.get('x-operation-id'),
+          correlation_id:reply.response.headers.get('x-correlation-id'),
+          old_value:before ? publicState(before) : null,
+          new_value:{...publicState(policy), integrationAdministratorChanged:false,
+            operationsOwnerChanged:false, subjectChanged:false, messageChanged:false, deliveryRouteChanged:false, ...changes},
+        }]);
+        return policy;
+      };
       assert.equal(must(await request(base + '/policies')).policies.length, 0);
       assert.equal((await adopt('graph_email', definition, {identity:operations})).status, 403);
       assert.equal((await adopt('graph_email', definition, {scope:other})).status, 403);
@@ -112,15 +133,13 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal((await adopt('graph_email', {...definition, subject:'{{responsePayload}}'})).status, 400);
       assert.equal((await adopt('finance_https', definition)).status, 409);
 
-      const emailPolicy = must(await adopt('graph_email')).policy;
+      const adoption = await Promise.all([adopt('graph_email'), adopt('graph_email')]);
+      assert.deepEqual(adoption.map(reply=>must(reply).replayed).sort(),[false,true]);
+      const emailPolicy = await verifyPolicyAudit(adoption.find(reply=>!reply.body.replayed), null, definition.reason);
+      assert.deepEqual(adoption.find(reply=>reply.body.replayed).body.policy,emailPolicy);
       assert.equal(must(await adopt('graph_email')).replayed, true);
       assert.equal((await adopt('graph_email', {...definition, windowMinutes:6})).status, 409);
       assert.equal((await adopt('graph_email', {...definition, requestId:randomUUID()})).status, 409);
-      const evidence = (await pool.query(`select new_value, user_id from audit_logs
-        where action='Configure Provider Degradation Alert' and entity_id=$1`, [emailPolicy.id])).rows[0];
-      assert.equal(evidence.user_id, admin.id);
-      assert.equal(evidence.new_value.locale, 'en-GB');
-      assert.equal(JSON.stringify(evidence).includes(endpoint), false);
 
       for (const module of ['notifications', 'teams']) {
         const released = await request(`/api/organization-setup/module-releases/${module}`, {method:'PUT',
@@ -231,8 +250,30 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         new_value:{status:result, attempt:index+1, provider:'graph_email'},
       })));
 
-      const updated = must(await adopt('graph_email', {...definition, requestId:randomUUID(), expectedPolicyId:emailPolicy.id,
-        operationsOwner:assignment(admin)})).policy;
+      const revision = {...definition, requestId:randomUUID(), expectedPolicyId:emailPolicy.id,
+        operationsOwner:assignment(admin), subject:'Synthetic revised {{provider}} alert'};
+      const beforeRevision = await status('graph_email');
+      await pool.query(`create function refuse_incomplete_provider_policy_audit() returns trigger language plpgsql as $$
+        begin
+          if new.action='Configure Provider Degradation Alert' then new.new_value:=new.new_value-'locale'; end if;
+          return new;
+        end $$;
+        create trigger refuse_incomplete_provider_policy_audit before insert on audit_logs
+        for each row execute function refuse_incomplete_provider_policy_audit()`);
+      try {
+        const rejected = await adopt('graph_email', revision);
+        assert.equal(rejected.status,503,JSON.stringify(rejected.body));
+        assert.deepEqual(await status('graph_email'),beforeRevision);
+        assert.equal((await pool.query('select id from integration_alert_policies where request_id=$1',[revision.requestId])).rowCount,0);
+        assert.equal((await pool.query('select id from audit_logs where operation_id=$1',
+          [rejected.response.headers.get('x-operation-id')])).rowCount,0);
+      } finally {
+        await pool.query(`drop trigger refuse_incomplete_provider_policy_audit on audit_logs;
+          drop function refuse_incomplete_provider_policy_audit()`);
+      }
+      const updated = await verifyPolicyAudit(await adopt('graph_email',revision),emailPolicy,revision.reason,
+        {operationsOwnerChanged:true,subjectChanged:true});
+      assert.equal(must(await adopt('graph_email',revision)).replayed,true);
       await run();
       assert.equal(await incidentCount(), 1, 'policy updates cannot reopen a continuing breach');
       await pool.query(`update integration_event_logs set created_at=now()-interval '6 minutes'
@@ -255,8 +296,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await run();
       assert.equal((await status('graph_teams')).failures, 1);
       assert.equal(await incidentCount(), 3);
-      const disabled = must(await adopt('graph_teams', {requestId:randomUUID(), expectedPolicyId:teamsPolicy.id,
-        enabled:false, reason:'Synthetic pause'})).policy;
+      const disable = {requestId:randomUUID(), expectedPolicyId:teamsPolicy.id, enabled:false, reason:'Synthetic pause'};
+      const disabled = await verifyPolicyAudit(await adopt('graph_teams',disable),teamsPolicy,disable.reason);
       assert.equal(disabled.enabled, false);
       assert.equal((await status('graph_teams')).enabled, false);
     });

@@ -103,8 +103,19 @@ export function createIntegrationAlertRouter({pool, requireDatabase, requireAuth
       (organization_id, legal_entity_id, provider, id, version, enabled, failure_limit, window_minutes, integration_user_id,
         integration_role, operations_user_id, operations_role, route_hash, locale, subject, message, actor_id, active_role,
         request_id, fingerprint, operation_id, reason) values (${values.map((_, index) => `$${index+1}`).join(',')}) returning *`, values);
+    const {rows:[{ready}]} = await c.query(
+      "select to_regprocedure('public.integration_alert_policy_audit(public.integration_alert_policies,boolean)') is not null as ready",
+    );
+    let evidence = {before_state:policySummary(previous), after_state:policySummary(saved)};
+    if (ready) {
+      await c.query("select set_config('workos.integration_alert_policy_correlation',$1,true)", [r.correlationId]);
+      const {rows:[retained]} = await c.query(`select evidence.*
+        from integration_alert_policies p cross join lateral integration_alert_policy_audit(p,true) evidence
+        where p.id=$1`, [saved.id]);
+      evidence = retained;
+    }
     await audit(c, r, {module:'Integrations', action:'Configure Provider Degradation Alert', entityType:'IntegrationAlertPolicy',
-      entityId:saved.id, oldValue:policySummary(previous), newValue:policySummary(saved), reason:input.reason,
+      entityId:saved.id, oldValue:evidence.before_state, newValue:evidence.after_state, reason:input.reason,
       details:'Recorded an immutable provider alert policy version.'});
     return {policy:policySummary(saved), replayed:false};
   }));
