@@ -3,6 +3,7 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processInvoiceStageNotices } from '../server/modules/invoice-approval/stage-notices.mjs';
@@ -1158,6 +1159,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
             const overdueAttempts = await attempts('Overdue');
             assert.deepEqual(overdueAttempts.map(x=>[x.attempt,x.failure,x.receipts]), [[1,'RECIPIENT_UNAVAILABLE',0]]);
+            await assertTimedApprovalAudits(pool,f,timedReviewId,'InvoiceBatch',[
+              ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],
+            ]);
             failedDelivery = overdueAttempts[0].created_at;
           } finally {
             await setEscalationScope(true);

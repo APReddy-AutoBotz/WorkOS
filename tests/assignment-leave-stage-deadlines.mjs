@@ -3,6 +3,7 @@ import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './sup
 import {collectAssignmentLeaveReminders} from '../server/modules/approvals/overdue-work.mjs';
 import {adoptActualInputs} from './support/actual-work-test.mjs';
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
@@ -226,6 +227,16 @@ await Promise.all([verifyEligibleAssignmentDelegateTiming(),withCommercialDataba
       const retained=await readDelegationInstance(request,kind,instance.id);
       assert.equal(retained.overdueDeliveries[0].status,'Delivered');
       assert.equal(retained.overdueDeliveries[0].attempts,kind==='Leave'?1:2);
+      const audits=await assertTimedApprovalAudits(pool,commercialFixture,instance.id,'AssignmentLeave',
+        kind==='Leave' ? [
+          ['Reminder',1,1,'REMINDER_WINDOW'],['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,2,'STAGE_OVERDUE'],
+        ] : [
+          ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],['Overdue',2,2,'STAGE_OVERDUE'],
+        ]);
+      for(const audit of audits){
+        assert.equal(audit.new_value.sourceType,kind);
+        assert.equal(Date.parse(audit.new_value.dueAt),Date.parse(instance.stageDeadline.dueAt));
+      }
     }
     const named=await visible(ids.manager),target=await visible(ids.delegate);
     const eligibleDelegate=await visible(ids.requester);
