@@ -69,7 +69,9 @@ const chargeSources = {
       and r.id=ev.service_period_review_id and r.decision='Approved')`,
 };
 
-export async function readChargeControls(client, scope, engagementId, source, range=null) {
+export async function readChargeControls(client, scope, engagementId, source, range=null, includeLineage=false) {
+  // Bind an export to its scoped register and invoice evidence, even when sums and counts match.
+  const currentLineage = includeLineage ? ', compared.lineage' : '';
   const {rows} = await client.query(`
     with population as (
       select ev.* from billing_eligibility_events ev ${chargePopulation}
@@ -96,6 +98,9 @@ export async function readChargeControls(client, scope, engagementId, source, ra
           and art.currency=ev.currency and art.sha256=encode(digest(art.payload,'sha256'),'hex') as artifact_matches,
         cf.id as confirmation_id,cf.artifact_id=art.id and cf.artifact_sha256=art.sha256
           and cf.total=art.total and cf.currency=art.currency as confirmation_matches
+      ${includeLineage ? `, jsonb_build_array(ev.engagement_id,ev.id,ev.version,ev.source_type,
+        ev.eligible_on,ev.currency,ev.amount,ev.reverses_event_id,ev.billing_evidence,
+        item.id,item.version,occ.batch_id,occ.line_id,l.operation_id,art.id,art.sha256,cf.id) as lineage` : ''}
       from population ev
       left join lateral ${chargeSources[source]} charge on ev.source_type=$4
       left join lateral invoice_credit_source(case when ev.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT')
@@ -114,7 +119,7 @@ export async function readChargeControls(client, scope, engagementId, source, ra
       left join invoice_csv_artifacts art on art.batch_id=occ.batch_id and art.organization_id=$1 and art.legal_entity_id=$2
       left join invoice_batch_confirmations cf on cf.batch_id=occ.batch_id and cf.organization_id=$1 and cf.legal_entity_id=$2
     ), checks as (
-    select currency,boundary,observed,matches
+    select currency,boundary,observed,matches${currentLineage}
     from compared cross join lateral (values
       ('Source',true,case when source_currency=currency then source_amount end,source_currency=currency and source_amount=amount),
       ('Eligibility event',true,amount,true),
@@ -131,6 +136,8 @@ export async function readChargeControls(client, scope, engagementId, source, ra
     select ev.currency,'Released historical line',case when l.currency=ev.currency then l.amount end,
       cancelled.id is not null and l.amount=ev.amount and l.currency=ev.currency
         and l.event_id=ev.id and l.eligibility_source_type=ev.source_type and l.billing_evidence=ev.billing_evidence
+      ${includeLineage ? `, jsonb_build_array(ev.engagement_id,ev.id,ev.version,item.id,item.version,
+        l.id,l.batch_id,l.operation_id,l.currency,l.amount,cancelled.id)` : ''}
     from population ev join approved_unbilled_items item on item.event_id=ev.id
       and item.organization_id=$1 and item.legal_entity_id=$2
     join invoice_draft_lines l on l.item_id=item.id and l.item_version=item.version
@@ -142,6 +149,9 @@ export async function readChargeControls(client, scope, engagementId, source, ra
     select currency,boundary,count(*)::int as expected,
       count(observed)::int as observed,trim_scale(coalesce(sum(observed),0))::text as amount,
       count(*) filter(where matches is not true)::int as exceptions
+      ${includeLineage ? `, encode(digest(
+        string_agg(encode(digest(lineage::text,'sha256'),'hex'),'' order by lineage::text),'sha256'),
+        'hex') as lineage_hash` : ''}
     from checks group by currency,boundary order by currency,min(array_position(
       array['Source','Eligibility event','Register item','Current occupancy','Current line','Batch membership','Exported line','Confirmed line','Released historical line'],boundary))`, [...scope,engagementId,source,range?.start ?? null,range?.end ?? null]);
   return rows;

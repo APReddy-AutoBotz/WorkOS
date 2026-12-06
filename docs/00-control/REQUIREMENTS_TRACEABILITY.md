@@ -1170,6 +1170,8 @@ WOS-RPT-007 and WOS-INV-008. Fixed-fee engagement reconciliation compares pinned
 
 WOS-INV-008 and WOS-RPT-007. A portfolio export retains its report token and audit scope when the engagement selection changes. The PostgreSQL and Chromium journey verifies the file, audit record and report removal on a scope switch. [Reconciliation verification](../../tests/billing-reconciliation-journey-browser-smoke.mjs)
 
+WOS-RPT-006 and WOS-RPT-007. Contract-charge portfolio export tokens bind the scoped register and invoice evidence for fixed-fee installments, retainers, managed-service periods and accepted units. Matching control totals do not clear a changed item or retained membership. [Commercial drafting journey](../../tests/commercial-drafting-journey-browser-smoke.mjs)
+
 ### Retainer and managed-service billing reconciliation
 
 WOS-RPT-007 and WOS-INV-008. The commercial drafting journey follows registered retainer periods, managed-service periods and managed-service units alongside their full-line credits. The engagement report compares pinned source amounts, current and released lines, exports and confirmations using the source's existing billing permission.

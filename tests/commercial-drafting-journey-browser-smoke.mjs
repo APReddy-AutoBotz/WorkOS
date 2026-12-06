@@ -11,6 +11,7 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {readUnregisteredApprovedServicePeriods} from '../server/modules/commercial-drafting/closure-service-periods.mjs';
 import {readClosureBillingRegisterDependencies} from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
+import {readChargeControls} from '../server/modules/invoice-drafts/charge-reconciliation.mjs';
 import {readClosureContractRegistrationDependencies} from '../server/modules/commercial-drafting/closure-contract-registration.mjs';
 import {readClosureServiceDecisions} from '../server/modules/commercial-drafting/closure-service-decisions.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
@@ -349,6 +350,30 @@ const verifyCommercialDrafting = async reversalScenario => {
       (select count(*) from audit_logs where entity_id=$1::text and action='Approve Installment')::int audits,
       (select count(*) from invoice_draft_lines where event_id=$1::uuid)::int invoice_lines`,[registered.eventId])).rows[0];
     assert.deepEqual(totals,{items:1,audits:1,invoice_lines:0});
+    if (currentSchema) {
+      const reportClient = await pool.connect();
+      try {
+        await reportClient.query('begin');
+        const readControls = () => readChargeControls(reportClient, [scope.organizationId, scope.legalEntityId],
+          command.engagementId, 'FIXED_FEE_INSTALLMENT', {start: today, end: today}, true);
+        const original = await readControls();
+        assert.ok(original.length > 0);
+        assert.ok(original.every(row => /^[a-f0-9]{64}$/.test(row.lineage_hash)));
+        assert.deepEqual(await readControls(), original, 'The evidence stays stable for unchanged inputs');
+        // Shadow the register only on this disposable test connection to simulate equal-total snapshots.
+        await reportClient.query('create temporary table approved_unbilled_items on commit drop as select * from public.approved_unbilled_items');
+        assert.equal((await reportClient.query('update pg_temp.approved_unbilled_items set id=$1 where id=$2',
+          [crypto.randomUUID(), registered.itemId])).rowCount, 1);
+        const replaced = await readControls();
+        const controls = rows => rows.map(({lineage_hash, ...row}) => row);
+        assert.deepEqual(controls(replaced), controls(original));
+        assert.notDeepEqual(replaced.map(row => row.lineage_hash), original.map(row => row.lineage_hash),
+          'A same-value register replacement must change the scoped export evidence');
+      } finally {
+        await reportClient.query('rollback');
+        reportClient.release();
+      }
+    }
     await checkBillingIssuanceAudit(identities.reader,registered,'Approve Installment',currentSchema?{
       sourceType:'FIXED_FEE_INSTALLMENT',contractId,engagementId:command.engagementId,
       contractVersionId:versionId,installment:1,dueOn:today,

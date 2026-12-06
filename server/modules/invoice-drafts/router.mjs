@@ -469,7 +469,7 @@ export const createInvoiceDraftRouter = (o) => {
     if (!charge) return readPortfolioReconciliation(c,r,o,filters,includeToken);
     const [path,source,model]=charge;
     const balances=await readChargeBalances(c,scope(r),null,source,model,filters);
-    const checks=await readChargeControls(c,scope(r),null,source,filters);
+    const checks=await readChargeControls(c,scope(r),null,source,filters,includeToken);
     const totals=balances.flatMap(row=>[
       ...(row.charges?[{currency:row.currency,status:row.status+' charges',lineCount:row.charges,amount:row.gross}]:[]),
       ...(row.credits?[{currency:row.currency,status:row.status+' credits',lineCount:row.credits,amount:row.adjustments}]:[]),
@@ -480,7 +480,9 @@ export const createInvoiceDraftRouter = (o) => {
     const report={version:'workos.portfolio-reconciliation/1',start:filters.start,end:filters.end,source:path,totals,controls,
       exceptionCount:checks.reduce((sum,row)=>sum+row.exceptions,0)};
     const asOf=(await c.query('select transaction_timestamp() as stamp')).rows[0].stamp;
-    return {...report,asOf,...(includeToken?{reportToken:capacityHash(capacityCanonical({scope:reportScope(r),...report}))}:{})};
+    const lineage=checks.map(({currency,boundary,lineage_hash})=>[currency,boundary,lineage_hash]);
+    const reportToken=includeToken ? capacityHash(capacityCanonical({scope:reportScope(r),...report,lineage})) : undefined;
+    return {...report,asOf,...(reportToken ? {reportToken} : {})};
   };
   router.get(
     '/reconciliation/portfolio',
