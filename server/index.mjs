@@ -120,6 +120,7 @@ import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decisi
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
+import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
@@ -5259,6 +5260,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
   const params = [];
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');
   const projectScopeWhere = buildProjectScopeWhere(req, params, 'p');
+  const projectOnly = '$' + params.push(req.user.activeRole === 'ProjectManager');
   const result = await db.query(`
     with scoped_employees as (
       select e.*
@@ -5347,6 +5349,10 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       union all
 
       ${dataQualityWorkDateIssues}
+
+      union all
+
+      ${dataQualityLateSubmissionIssues(projectOnly)}
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
     ), page as (
