@@ -307,6 +307,23 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await issue(identities.reader)).status,403);
     await linkReviewer('syn-installment-reviewer');
     assert.equal((await issue(identities.reader,{...command,amount:'0.01'})).status,400);
+    if (currentSchema) {
+      const registerCounts=async()=>(await pool.query(`select
+        (select count(*)::int from approved_unbilled_items) as items,
+        (select count(*)::int from audit_logs where action='Approve Installment') as audits`)).rows[0];
+      const before=await registerCounts();
+      await pool.query(`create function reject_test_installment_audit() returns trigger language plpgsql as $$begin
+        new.new_value:=new.new_value-'itemId';return new;end $$;
+        create trigger reject_test_installment before insert on audit_logs for each row when(new.action='Approve Installment')
+        execute function reject_test_installment_audit()`);
+      try {
+        const denied=await issue(identities.reader);
+        assert.equal(denied.status,503,JSON.stringify(denied.body));
+        assert.deepEqual(await registerCounts(),before);
+      } finally {
+        await pool.query('drop trigger reject_test_installment on audit_logs;drop function reject_test_installment_audit()');
+      }
+    }
     const billing=await createContext(identities.reader,['commercial.contracts.view','commercial.contracts.manage',grant]);
     await billing.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
     await billing.page.getByRole('button',{name:'Inspect SYN-JOURNEY-CONTRACT',exact:true}).click();

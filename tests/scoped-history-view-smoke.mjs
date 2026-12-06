@@ -20,6 +20,25 @@ assert.deepEqual(beforeAfter, {
   new_value: {body: 'Please review. Action link: [redacted action URL].', nested: [{status: 'Linked'}]},
 }, 'general audit history must redact identity fields and bearer action URLs recursively, including embedded text');
 
+const legacyCost = {id:'cost',binding_id:'binding',incurred_on:'2026-01-01',currency:'USD',amount:'99.4321',
+  reference:'Private expense reference',preparer_worker:'private-worker',decision:null};
+const privateFinanceAudits = [
+  {entity_type:'Project Cost',old_value:legacyCost,new_value:{...legacyCost,decision:'Approved',decision_reason:'Private approval reason'}},
+  {entity_type:'Fixed Fee Transition',old_value:null,new_value:{approvalId:'approval',policyId:'policy',
+    snapshotId:'progress',engagementId:'engagement',residual:'99.4321',reason:'Private transition reason'}},
+  {entity_type:'Fixed Fee Period Statement',old_value:{id:'first',version:1,revision:1},new_value:{periodId:'period',
+    revision:2,version:2,token:'metadata',report:{movement:'99.4321'},reason:'Private statement reason',
+    reductionExplanation:'Private explanation'}},
+].map(row=>({...row,module:'Commercial Drafting',reason:'Private reason',details:'Private details'}));
+const [cost,transition,statement] = redactAuditHistoryRows(privateFinanceAudits);
+assert.deepEqual(cost.old_value,{id:'cost',bindingId:'binding',incurredOn:'2026-01-01',currency:'USD',status:'Pending'});
+assert.deepEqual(cost.new_value,{...cost.old_value,status:'Approved'});
+assert.deepEqual(transition.new_value,{approvalId:'approval',policyId:'policy',snapshotId:'progress',engagementId:'engagement'});
+assert.deepEqual(statement.old_value,{id:'first',version:1,revision:1});
+assert.deepEqual(statement.new_value,{periodId:'period',revision:2,version:2,token:'metadata',reductionExplained:true});
+assert.doesNotMatch(JSON.stringify([cost,transition,statement]),/99\.4321|Private|private-worker/);
+assert.equal(privateFinanceAudits[0].new_value.amount,'99.4321');
+
 const identityAudit = redactAuditHistoryRows([{
   entity_id: 'identity-link-old-provider-subject',
   source_identifier: 'history-ref-old@example.test',
