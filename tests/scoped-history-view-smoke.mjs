@@ -27,7 +27,7 @@ const privateFinanceAudits = [
   {entity_type:'Fixed Fee Transition',old_value:null,new_value:{approvalId:'approval',policyId:'policy',
     snapshotId:'progress',engagementId:'engagement',residual:'99.4321',reason:'Private transition reason'}},
   {entity_type:'Fixed Fee Period Statement',old_value:{id:'first',version:1,revision:1},new_value:{periodId:'period',
-    revision:2,version:2,token:'metadata',report:{movement:'99.4321'},reason:'Private statement reason',
+    revision:2,version:2,token:'example-statement-version',report:{movement:'99.4321'},reason:'Private statement reason',
     reductionExplanation:'Private explanation'}},
 ].map(row=>({...row,module:'Commercial Drafting',reason:'Private reason',details:'Private details'}));
 const [cost,transition,statement] = redactAuditHistoryRows(privateFinanceAudits);
@@ -35,7 +35,7 @@ assert.deepEqual(cost.old_value,{id:'cost',bindingId:'binding',incurredOn:'2026-
 assert.deepEqual(cost.new_value,{...cost.old_value,status:'Approved'});
 assert.deepEqual(transition.new_value,{approvalId:'approval',policyId:'policy',snapshotId:'progress',engagementId:'engagement'});
 assert.deepEqual(statement.old_value,{id:'first',version:1,revision:1});
-assert.deepEqual(statement.new_value,{periodId:'period',revision:2,version:2,token:'metadata',reductionExplained:true});
+assert.deepEqual(statement.new_value,{periodId:'period',revision:2,version:2,token:'example-statement-version',reductionExplained:true});
 assert.doesNotMatch(JSON.stringify([cost,transition,statement]),/99\.4321|Private|private-worker/);
 assert.equal(privateFinanceAudits[0].new_value.amount,'99.4321');
 
