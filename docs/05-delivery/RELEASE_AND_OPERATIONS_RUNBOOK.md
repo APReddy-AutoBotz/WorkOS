@@ -660,6 +660,8 @@ Migration041 adds immutable lifecycle/bindings/guards and retains040 untouched. 
 
 Open Data Quality in the selected legal entity. Find the project and work date in each work-entry issue. Verify the original submission's assignment or commercial term evidence before correcting any source. A historical entry without a pin uses available dated records and may require finding the original supporting evidence. The audited CSV uses the same scope as the report. The report reads existing work and invoice states. Application rollback restores the earlier report query and leaves completed export receipts intact.
 
+Data Quality also lists late timesheets by worker and week end. Review the latest retained submission timing to see which configured deadline and grace period elapsed. Drafts, rejected submissions, and historical sheets without saved timing do not produce this signal. Project access must cover the whole sheet because any project entry may have affected the saved timing. The scoped dashboard continues to list missing submissions. The same late rows appear in the audited CSV.
+
 ## Assignment and work-date authority (PR-008A)
 
 Allocation and work writers validate the worker timeline, selected scope, assignment policy and each governed hierarchy member's active state and independently adopted terms on the relevant dates. Parent amendments do not authorize a child implicitly. Non-billable policy cannot be overridden by an incoming billability value. Legacy unpinned work remains visibly unpinned; do not manufacture historical commercial evidence.

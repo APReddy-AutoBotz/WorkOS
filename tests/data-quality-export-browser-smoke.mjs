@@ -36,8 +36,9 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     values($1,$2,$3,'Project Work','2023-01-02',2)`,[confirmedHistoricalId,retained.id,projectId]);
   await pool.query(`insert into work_submission_evidence
     (id,organization_id,legal_entity_id,timesheet_id,sequence,policy_version,entries,period_references,actor_id,
-      active_role,source,correlation_id,operation_id)
-    values('quality-retained-work',$1,$2,$3,1,'assignment-work-date/1',$4,'[]',$5,'Admin','Web','quality-work-test','quality-work-test')`,
+      active_role,source,correlation_id,operation_id,submission_timing)
+    values('quality-retained-work',$1,$2,$3,1,'assignment-work-date/1',$4,'[]',$5,'Admin','Web','quality-work-test','quality-work-test',
+      '[{"version":"submission-deadline/1","state":"overdue","lateTreatment":"warn"},{"version":"submission-deadline/1","state":"overdue","lateTreatment":"warn"}]')`,
     [...scope,retained.id,JSON.stringify([{
       entryId:confirmedHistoricalId,projectId,workDate:'2023-01-02',kind:'legacy-neutral',
       assignmentSnapshots:[{workerId:'quality-2',projectId,status:'Active',startsOn:'2023-01-02',endsOn:'2023-01-02'}],
@@ -60,6 +61,12 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await page.goto(browserUrl+'/reports/data-quality');
     const first = await (await firstResponse).json();
     assert.equal(first.issues.length,200);
+    const lateIssue='Late timesheet submission';
+    assert.equal(first.byType[lateIssue],1);
+    const lateRows=first.issues.filter(row=>row.issue_type===lateIssue);
+    assert.deepEqual(lateRows.map(row=>[row.entity_type,row.entity_id,row.owner]),[['Timesheet',retained.id,'quality-2']]);
+    await page.getByRole('row').filter({hasText:'Synthetic shared name (week ending 2023-01-08)'})
+      .getByText(lateIssue,{exact:true}).waitFor();
     assert.ok(first.issueCount > 200 && first.issueCount <= 400);
     const [next] = await Promise.all([reportPage(2),page.getByRole('button',{name:'Next page'}).click()]);
     const second = await next.json();
@@ -121,6 +128,7 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.match(bytes.toString('utf8'),/Synthetic refreshed export name/);
     assert.match(bytes.toString('utf8'),new RegExp(outsideProjectId));
     assert.match(bytes.toString('utf8'),new RegExp(missingAssignmentId));
+    assert.match(bytes.toString('utf8'),new RegExp(lateIssue + '.*' + retained.id));
     assert.doesNotMatch(bytes.toString('utf8'),new RegExp(confirmedHistoricalId+'|'+validId));
     const receipts = await pool.query("select new_value from audit_logs where action='Export Data Quality' and user_id=$1",[producerId]);
     assert.equal(receipts.rowCount,1);
