@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {seedReviewerGenerationAccount,verifyReviewerGenerationAudit} from './support/authority-projection-audit-test.mjs';
 import {runMigrations} from '../server/migrate.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -29,7 +30,7 @@ await withCommercialDatabase(async ({pool}) => {
     from audit_logs where action='Record Reviewer Identity Generation' and entity_id=$1
     order by (new_value->>'generation')::int`,[account])).rows;
 
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['216_wos06_authority_projection_audits']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('216_wos06_authority_projection_audits'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
   assert.deepEqual(await ledger(),[{generation:1,prior_linked:null,link_state:null}]);
   assert.deepEqual(await audits(),[]);
