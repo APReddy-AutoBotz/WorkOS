@@ -2,6 +2,7 @@ import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {verifyDataQualityExport} from './support/data-quality-export.mjs';
 import {verifyClientDeactivation} from './support/client-deactivation.mjs';
+import {rejectLegacyAudit,verifyLegacyAudit} from './support/legacy-audit-test.mjs';
 import {verifyClientDirectorAudit} from './support/client-director-audit.mjs';
 import {createHmac, randomBytes, randomUUID, scryptSync} from 'node:crypto';
 const legacyScopeToken = randomBytes(32).toString('hex');
@@ -1125,7 +1126,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(rollbackRows.rows, [{employee_rows: 0, audit_rows: 0, batch_rows: 0}],
       'an import-log failure must roll back employee writes and row audits with no orphan batch reference');
 
-    await verifyClientDeactivation({pool,baseUrl,token,applyClients,applyClientsV1});
+    await verifyClientDeactivation({pool,baseUrl,token,actorId,applyClients,applyClientsV1});
     await verifyClientDirectorAudit({pool,baseUrl,token,applyClients,applyClientsV1});
     const clientPartialResponse = await applyClients({
       fileName: 'synthetic-client-partial.csv',
@@ -1822,6 +1823,22 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const crossRouteManagerId = (await pool.query(
       "select id from employees where employee_id='EMP-IMPORT-SUCCESS' and organization_id='org-default' and legal_entity_id='legal-default'",
     )).rows[0].id;
+    const refusedProject={
+      id:'syn-audit-refused-project',project_code:'SYN-AUDIT-REFUSED-PROJECT',name:'Synthetic audit rollback',
+      client_id:'client-import-source-1',manager_id:crossRouteManagerId,start_date:'2026-01-01',end_date:'2026-12-31',
+      status:'Proposed',billable:true,
+    };
+    await rejectLegacyAudit(pool,refusedProject.id,()=>saveProject(refusedProject));
+    assert.equal((await pool.query('select from projects where id=$1',[refusedProject.id])).rowCount,0);
+    const createdProject=await saveProject(refusedProject);
+    assert.equal(createdProject.status,200);
+    const projectSnapshot=await createdProject.json();
+    await verifyLegacyAudit(pool,createdProject,{action:'Create Project',entity_id:projectSnapshot.id,user_id:actorId,active_role:'Admin',
+      organization_id:'org-default',legal_entity_id:'legal-default',source:'Web',old_value:null,new_value:projectSnapshot});
+    const projectUpdate=await saveProject({...refusedProject,name:'Synthetic audited project revision'});
+    assert.equal(projectUpdate.status,200);
+    await verifyLegacyAudit(pool,projectUpdate,{action:'Update Project',entity_id:projectSnapshot.id,user_id:actorId,active_role:'Admin',
+      organization_id:'org-default',legal_entity_id:'legal-default',source:'Web',old_value:projectSnapshot,new_value:await projectUpdate.json()});
     const crossRouteBarrierClient = new Client({connectionString: databaseUrl});
     await crossRouteBarrierClient.connect();
     let directProjectSave;
@@ -3935,11 +3952,20 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(blockedCatalogDelete.status, 409, 'a catalog item used by an employee must remain undeletable');
-    const globalCatalogDelete = await fetch(`${baseUrl}/api/catalogs/industries/synthetic-global-audit-industry`, {
-      method: 'DELETE', headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
+    const deleteGlobal = path=>fetch(baseUrl+path,{
+      method:'DELETE',headers:scopedHeaders(multiScopeToken,'org-scope-beta','legal-scope-beta'),signal:AbortSignal.timeout(5000),
     });
+    const verifyGlobal = (response,action,id,oldValue,newValue)=>verifyLegacyAudit(pool,response,{
+      action,entity_id:id,user_id:multiScopeActorId,active_role:'Admin',organization_id:null,legal_entity_id:null,
+      source:'Web',old_value:oldValue,new_value:newValue,
+    });
+    const catalogId='synthetic-global-audit-industry',deleteCatalog=()=>deleteGlobal('/api/catalogs/industries/'+catalogId);
+    const catalogBefore=await globalCatalogUpdate.json();
+    await rejectLegacyAudit(pool,catalogId,deleteCatalog);
+    assert.equal((await pool.query('select active from catalog_items where id=$1',[catalogId])).rows[0].active,true);
+    const globalCatalogDelete=await deleteCatalog();
     assert.equal(globalCatalogDelete.status, 200, 'an unused deployment catalog item can retain its existing delete behavior');
+    await verifyGlobal(globalCatalogDelete,'Deactivate Catalog Item',catalogId,catalogBefore,await globalCatalogDelete.json());
 
     const globalCountryDirectorCreate = await postScopedJson('/api/country-directors', multiScopeToken,
       'org-scope-beta', 'legal-scope-beta', {id: 'synthetic-global-audit-director', name: 'Synthetic Global Audit Director', region: 'Synthetic'});
@@ -3953,11 +3979,13 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     });
     assert.equal(blockedCountryDirectorDelete.status, 409,
       'a country director referenced by an employee must remain undeletable');
-    const globalCountryDirectorDelete = await fetch(`${baseUrl}/api/country-directors/synthetic-global-audit-director`, {
-      method: 'DELETE', headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
-    });
+    const directorId='synthetic-global-audit-director',deleteDirector=()=>deleteGlobal('/api/country-directors/'+directorId);
+    const directorBefore=await globalCountryDirectorUpdate.json();
+    await rejectLegacyAudit(pool,directorId,deleteDirector);
+    assert.equal((await pool.query('select from country_directors where id=$1',[directorId])).rowCount,1);
+    const globalCountryDirectorDelete=await deleteDirector();
     assert.equal(globalCountryDirectorDelete.status, 200, 'an unmapped deployment country director can retain its existing delete behavior');
+    await verifyGlobal(globalCountryDirectorDelete,'Delete Country Director',directorId,directorBefore,null);
     const globalProducerAuditRows = await pool.query(`select entity_type,entity_id,action,organization_id,legal_entity_id
       from audit_logs where entity_id=any($1::text[]) and user_id=$2 order by entity_id,action`, [[
       'synthetic-global-audit-industry', blockedDepartment.rows[0].id, 'synthetic-global-audit-director', 'cd-import-provenance-test',
@@ -4123,17 +4151,21 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     await pool.query(`delete from role_definitions where id=$1`, [blockedRoleDefinitionId]);
 
     const successfulRoleDefinitionId = 'synthetic-global-audit-role-definition-success';
-    const successfulRoleDefinitionCreate = await postScopedJson('/api/role-definitions', multiScopeToken,
-      'org-scope-beta', 'legal-scope-beta', {
+    const saveGlobalRole = body=>postScopedJson('/api/role-definitions',multiScopeToken,'org-scope-beta','legal-scope-beta',body);
+    const roleInput={
         id: successfulRoleDefinitionId,
         name: 'Synthetic Unused Global Audit Role',
         department: 'Engineering',
         description: 'Synthetic successful global audit fixture',
         active: true,
-      });
+    };
+    await rejectLegacyAudit(pool,successfulRoleDefinitionId,()=>saveGlobalRole(roleInput));
+    assert.equal((await pool.query('select from role_definitions where id=$1',[successfulRoleDefinitionId])).rowCount,0);
+    const successfulRoleDefinitionCreate=await saveGlobalRole(roleInput);
     assert.equal(successfulRoleDefinitionCreate.status, 200,
       'deployment-wide role-definition creation must retain its existing API behavior');
     const [createdRole] = await successfulRoleDefinitionCreate.json();
+    await verifyGlobal(successfulRoleDefinitionCreate,'Create Role Definition',successfulRoleDefinitionId,null,createdRole);
     const roleEdit = await postScopedJson('/api/role-definitions', multiScopeToken,
       'org-scope-beta', 'legal-scope-beta', {...createdRole, department: 'Delivery'});
     assert.equal(roleEdit.status, 200);
@@ -4142,12 +4174,13 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       where user_id=$1 and entity_type='RoleDefinition' and entity_id=$2 and action='Update Role Definition'`,
     [multiScopeActorId, successfulRoleDefinitionId]);
     assert.deepEqual(roleEditAudit.rows, [{old_value: createdRole, new_value: updatedRole}]);
-    const roleDefinitionDelete = await fetch(`${baseUrl}/api/role-definitions/${encodeURIComponent(successfulRoleDefinitionId)}`, {
-      method: 'DELETE', headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
-    });
+    const deleteRole=()=>deleteGlobal('/api/role-definitions/'+successfulRoleDefinitionId);
+    await rejectLegacyAudit(pool,successfulRoleDefinitionId,deleteRole);
+    assert.equal((await pool.query('select active from role_definitions where id=$1',[successfulRoleDefinitionId])).rows[0].active,true);
+    const roleDefinitionDelete=await deleteRole();
     assert.equal(roleDefinitionDelete.status, 200,
       'an unused deployment-wide role definition must retain its existing deactivation behavior');
+    await verifyGlobal(roleDefinitionDelete,'Deactivate Role Definition',successfulRoleDefinitionId,updatedRole,await roleDefinitionDelete.json());
     const roleDefinitionAuditRows = await pool.query(`select action,organization_id,legal_entity_id
       from audit_logs where user_id=$1 and entity_type='RoleDefinition' and entity_id=$2 order by created_at`,
     [multiScopeActorId, successfulRoleDefinitionId]);
@@ -4481,15 +4514,22 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'ordinary scoped history must not attribute deployment-wide configuration or auditor grants to the caller’s selected entity');
     }
 
-    const auditAResponse = await postScopedJson('/api/audit-events', token, 'org-default', 'legal-default', {
+    const appendScopeAAudit=()=>postScopedJson('/api/audit-events',token,'org-default','legal-default',{
       action: 'Import',
       module: 'Scoped History Test',
       details: 'Synthetic scope A audit marker',
       entityType: 'ScopedHistoryTest',
       entityId: 'scope-a-audit',
       newValue: {status: 'Linked', nested: {provider_subject: 'audit-subject-a', upn: 'audit-a@example.test'}},
+      organizationScope:{organizationId:'org-scope-beta',legalEntityId:'legal-scope-beta'},
+      userId:multiScopeActorId,activeRole:'Employee',
     });
+    await rejectLegacyAudit(pool,'scope-a-audit',appendScopeAAudit);
+    const auditAResponse=await appendScopeAAudit();
     assert.equal(auditAResponse.status, 201, 'scoped audit writes must retain the authenticated selected scope');
+    await verifyLegacyAudit(pool,auditAResponse,{action:'Import',entity_id:'scope-a-audit',user_id:actorId,active_role:'Admin',
+      source:'Import',organization_id:'org-default',legal_entity_id:'legal-default',old_value:null,
+      new_value:{status:'Linked',nested:{provider_subject:'audit-subject-a',upn:'audit-a@example.test'}}});
     const auditBResponse = await postScopedJson('/api/audit-events', multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {
       action: 'Import',
       module: 'Scoped History Test',
