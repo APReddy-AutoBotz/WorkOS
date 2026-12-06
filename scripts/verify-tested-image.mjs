@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -48,8 +48,9 @@ async function checkPayloads(directory) {
 }
 
 async function readSavedImage(archive, revision) {
-  const options = { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 };
-  const { stdout: listing } = await exec("tar", ["-tzf", archive], options);
+  const options = { cwd: dirname(archive), encoding: "buffer", maxBuffer: 4 * 1024 * 1024 };
+  const file = basename(archive);
+  const { stdout: listing } = await exec("tar", ["-tzf", file], options);
   const members = new Map();
   for (const name of listing.toString().trimEnd().split(/\r?\n/)) {
     const key = name.replace(/^\.\//, "");
@@ -59,7 +60,7 @@ async function readSavedImage(archive, revision) {
 
   async function member(name) {
     assert(members.has(name), "Missing image archive member: " + name);
-    const { stdout } = await exec("tar", ["-xOzf", archive, members.get(name)], options);
+    const { stdout } = await exec("tar", ["-xOzf", file, members.get(name)], options);
     return stdout;
   }
 
@@ -81,17 +82,38 @@ async function readSavedImage(archive, revision) {
   assert(Array.isArray(layers) && layers.length > 0 && layers.every(layer => digestPattern.test(layer)),
     "Invalid saved image layer digests");
 
+  async function readDescriptor(descriptor) {
+    assert(digestPattern.test(descriptor.digest), "Invalid OCI manifest digest");
+    const bytes = await member("blobs/" + descriptor.digest.replace(":", "/"));
+    assert.equal("sha256:" + sha256(bytes), descriptor.digest, "OCI manifest digest mismatch");
+    assert.equal(bytes.length, descriptor.size, "OCI manifest size mismatch");
+    return JSON.parse(bytes);
+  }
+
   const archiveIds = new Set([configDigest]);
   if (members.has("index.json")) {
     const indexBytes = await member("index.json");
     const index = JSON.parse(indexBytes);
     assert.equal(index.manifests?.length, 1, "Expected one OCI image manifest");
     const [descriptor] = index.manifests;
-    assert(digestPattern.test(descriptor.digest), "Invalid OCI manifest digest");
-    const manifestBytes = await member("blobs/" + descriptor.digest.replace(":", "/"));
-    assert.equal("sha256:" + sha256(manifestBytes), descriptor.digest, "OCI manifest digest mismatch");
-    assert.equal(manifestBytes.length, descriptor.size, "OCI manifest size mismatch");
-    const manifest = JSON.parse(manifestBytes);
+    let manifest = await readDescriptor(descriptor);
+    if (Array.isArray(manifest.manifests)) {
+      assert.equal(manifest.schemaVersion, 2, "Invalid nested OCI index version");
+      const runnable = manifest.manifests.filter(entry =>
+        entry.platform?.os === config.os && entry.platform?.architecture === config.architecture);
+      assert.equal(runnable.length, 1, "Expected one runnable manifest for the saved platform");
+      const [runtime] = runnable;
+      for (const entry of manifest.manifests) {
+        if (entry === runtime) continue;
+        assert(entry.platform?.os === "unknown" && entry.platform?.architecture === "unknown" &&
+          entry.annotations?.["vnd.docker.reference.type"] === "attestation-manifest" &&
+          entry.annotations?.["vnd.docker.reference.digest"] === runtime.digest,
+        "Unexpected non-runtime OCI manifest");
+        await readDescriptor(entry);
+      }
+      manifest = await readDescriptor(runtime);
+      archiveIds.add(runtime.digest);
+    }
     assert.equal(manifest.config?.digest, configDigest, "OCI image configuration mismatch");
     assert.equal(manifest.config?.size, configBytes.length, "OCI configuration size mismatch");
     archiveIds.add(descriptor.digest);
