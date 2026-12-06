@@ -547,8 +547,8 @@ export const invoiceDrafts = {
         eligibleOn: date,
         currency: z.string().regex(/^[A-Z]{3}$/),
         amount: balanceAmount,
-        sourceAmount: balanceAmount,
-        sourceCurrency: z.string().regex(/^[A-Z]{3}$/),
+        sourceAmount: balanceAmount.nullable(),
+        sourceCurrency: z.string().regex(/^[A-Z]{3}$/).nullable(),
         sourceMatches: z.boolean(),
         sourceCurrent: z.boolean(),
         batchId: uuid.nullable(),
@@ -629,8 +629,8 @@ export const invoiceDrafts = {
                 milestoneId: id.optional(),
                 currency: z.string().regex(/^[A-Z]{3}$/),
                 amount: balanceAmount,
-                sourceAmount: balanceAmount,
-                sourceCurrency: z.string().regex(/^[A-Z]{3}$/),
+                sourceAmount: balanceAmount.nullable(),
+                sourceCurrency: z.string().regex(/^[A-Z]{3}$/).nullable(),
               })
               .strict(),
           )
@@ -655,7 +655,7 @@ export const invoiceDrafts = {
           x.historicalLineCount !== x.history.length ||
           x.engagementId !== engagementId ||
           x.sourceMatches !==
-            (x.sourceCurrency === x.currency &&
+            (x.sourceAmount !== null && x.sourceCurrency === x.currency &&
               balanceUnits(x.sourceAmount) === balanceUnits(x.amount)) ||
           milestone !== ('milestoneId' in x && !!x.milestoneId) ||
           (x.sourceType === 'MILESTONE_ACCEPTANCE'
@@ -692,7 +692,8 @@ export const invoiceDrafts = {
     }
     if (value.items.some((x) => !keys.has(x.currency + ':' + x.status))) return bad();
     const grouped = new Map<string, string[]>(),
-      add = (currency: string, boundary: string, v: string) => {
+      add = (currency: string | null, boundary: string, v: string | null) => {
+        if (currency === null || v === null) return;
         const k = currency + ':' + boundary;
         grouped.set(k, [...(grouped.get(k) ?? []), v]);
       };

@@ -1476,6 +1476,8 @@ Open closure dependencies for a fixed-fee, retainer or managed-service engagemen
 
 ### Confirmed billing and register exceptions
 
+When **Billing reconciliation** shows **Retained billing source unavailable**, use the displayed eligibility event and approval to find the independently retained source. The report retains the scoped item and its recorded amount but excludes the unavailable amount from the source boundary total. Audited export stays blocked until the evidence reconciles. Refresh the report after recovery. This presentation change requires no migration.
+
 Open **Confirmed billing and register exceptions** in closure inspection to compare confirmed gross charges, signed credits and net by source and recorded currency. The retained confirmation must match the current occupancy, invoice line, artifact version, checksum, currency and total. A confirmation mismatch stays in the outstanding population until the underlying records reconcile.
 
 When a visible eligibility event lacks its exact source-scoped register item, the inspection shows the retained event amount under **Missing register item**. Use the source register and invoice evidence to investigate before relying on the balance. The same billing source permissions and retained T&M worker, invoice and project scope govern all populations. Application rollback restores the previous view without a database migration.

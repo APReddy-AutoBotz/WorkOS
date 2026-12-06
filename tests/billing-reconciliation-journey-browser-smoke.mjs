@@ -2034,6 +2034,46 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.equal(receipt.originalEventId,inspectedCredit.source.originalEventId);
             assert.equal(ok(await issueCredit()).replayed,true);
             assert.equal((await issueCredit({reason:'Changed reason'})).status,409);
+            // Simulate an unavailable upstream credit lookup without rewriting any retained evidence.
+            const {rows:[{definition: creditLookup}]} = await pool.query(
+              "select pg_get_functiondef('public.invoice_credit_source(uuid)'::regprocedure) as definition",
+            );
+            const unavailableLookup = creditLookup.replace('where s.id=review', 'where false and s.id=review');
+            assert.notEqual(unavailableLookup, creditLookup);
+            await pool.query(unavailableLookup);
+            try {
+              const unavailableResponse = wait(requester.p, route + '/reconciliation');
+              await reconUi.getByRole('button', {name: 'Load billing reconciliation'}).click();
+              const unavailableReport = await body(unavailableResponse);
+              const unavailableCredit = unavailableReport.items.find(item => item.itemId === receipt.itemId);
+              assert.equal(unavailableReport.exceptionCount, 1);
+              assert.equal(unavailableCredit.sourceAmount, null);
+              assert.equal(unavailableCredit.sourceCurrency, null);
+              assert.equal(unavailableCredit.controlOk, false);
+              assert.equal(unavailableReport.controls.find(row => row.boundary === 'EVENT_BACKED_SOURCE').lineCount, 1);
+              await reconUi.getByRole('list', {name: 'Failed billing controls'})
+                .getByText('Retained billing source unavailable.', {exact: true}).waitFor({timeout: 6000});
+              await reconUi.getByText('Control exceptions: 1.', {exact: false}).waitFor();
+              await reconUi.getByLabel('Report export reason').fill('Synthetic unavailable source');
+              const download = reconUi.getByRole('button', {name: 'Download audited reconciliation CSV'});
+              assert.equal(await download.isDisabled(), true);
+              const exportRequestId = randomUUID();
+              const refused = await request(route + '/reconciliation/exports', {
+                method: 'POST', identity: ids.requester, body: {
+                  requestId: exportRequestId, engagementId: roots.engagement.id,
+                  expectedOwnerKey: unavailableReport.ownerKey, expectedReportToken: unavailableReport.reportToken,
+                  reason: 'Synthetic unavailable source',
+                },
+              });
+              assert.equal(refused.status, 409);
+              assert.equal(refused.body.csv, undefined);
+              assert.equal((await pool.query('select 1 from audit_logs where entity_id=$1', [exportRequestId])).rowCount, 0);
+            } finally {
+              await pool.query(creditLookup);
+            }
+            await reconUi.getByRole('button', {name: 'Load billing reconciliation'}).click();
+            await reconUi.getByText('Control exceptions: 0.', {exact: false}).waitFor();
+            assert.equal(await reconUi.getByRole('button', {name: 'Download audited reconciliation CSV'}).isEnabled(), true);
           } else {
             assert.equal(inspectedCredit.source,null);
             assert.equal((await issueCredit()).status,409);

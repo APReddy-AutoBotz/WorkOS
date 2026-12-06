@@ -1,4 +1,6 @@
 type BillingControlEvidence = {
+  sourceAmount?: string | null;
+  sourceCurrency?: string | null;
   sourceMatches: boolean;
   acceptanceMatches?: boolean;
   lineMatches: boolean;
@@ -14,12 +16,14 @@ const occupyingStates = new Set(['Draft', 'Under Review', 'Approved', 'Exported'
 
 export function billingControlFailures(item: BillingControlEvidence, milestone: boolean) {
   const exportRequired = item.batchState === 'Exported' || item.batchState === 'Billed/Confirmed';
+  const sourceAvailable = item.sourceAmount != null && item.sourceCurrency != null;
   return [
     {
       code: 'source',
       passed: item.sourceMatches,
-      reason: 'Source amount or currency mismatch',
-      action: 'Compare the retained source with the eligibility event.',
+      reason: sourceAvailable ? 'Source amount or currency mismatch' : 'Retained billing source unavailable',
+      action: sourceAvailable ? 'Compare the retained source with the eligibility event.'
+        : 'Use the eligibility event and approval to locate the retained source before exporting.',
     },
     {
       code: 'milestone',
