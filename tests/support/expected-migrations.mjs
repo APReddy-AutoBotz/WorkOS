@@ -236,6 +236,7 @@ const expected = [
   '207_wos04_workforce_evidence_audit',
   '208_wos06_candidate_revision_audit',
   '209_wos07_commercial_approval_prompt_audit',
+  '210_wos04_workforce_policy_audits',
 ];
 
 export function expectedMigrationsFrom(first) {
