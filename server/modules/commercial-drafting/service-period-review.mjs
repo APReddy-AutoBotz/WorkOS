@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './contracts.mjs';
@@ -27,7 +28,7 @@ export async function servicePeriodReview(client,req,input,audit) {
     (organization_id,legal_entity_id,contract_id,version_id,starts_on,id,actor_id,active_role,operation_id,decision,reason)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning ${fields}`,[...keys,id,req.user.sub,req.user.activeRole,req.operationId,input.decision,input.reason]);
   const {id:reviewId,...details}=review;
-  await audit(client,req,{module:'Commercial Drafting',action:review.decision,entityType:'Managed Service Period Review',entityId:reviewId,
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:review.decision,entityType:'Managed Service Period Review',entityId:reviewId,
     oldValue:{status:'Pending'},newValue:details,source:'Web',details:'Decision on a closed fixed-period service charge.'});
   return {review};
 }

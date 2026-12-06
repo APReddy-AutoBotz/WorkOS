@@ -1,4 +1,5 @@
 import {stageDeliveryHistory} from './assignment-leave-escalation.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import {sourceReminderInboxRows} from './source-reminder-inbox.mjs';
 import {currentStageDeadline} from '../../../shared/approval-stage-deadline.mjs';
 import {assignmentPlannedPercentage} from '../planning/assignment-planned-load.mjs';
@@ -93,6 +94,11 @@ const emit = async (c, req, v, key, sequence, stage, reason, o) => {
         await c.query('insert into assignment_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [rid, id, r.userId, r.reasons, inApp, decision]);
         if (inApp)
             await c.query("insert into assignment_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)", [randomUUID(), rid]);
+        await enqueueApprovalNoticeChannels(c, req, {
+          eventKey:key,
+            sourceKind:'Assignment', eventId:id, recipientId:rid, accountId:r.userId, operationId:req.operationId,
+            templateId:t.id, locale:t.locale, reasons:r.reasons,
+        });
     }
 };
 export const scopedAssignmentApproval = async (c, req, id, o) => {
@@ -211,8 +217,8 @@ export const decideAssignmentApproval = async (c, req, id, input, o) => {
         await setAssignmentVersionContext(c, req, { employeeId: v.i.employee_id, projectId: v.i.project_id, reason: v.i.reason });
         const values = [d.role, percentage, d.startsOn, d.endsOn, d.billable, d.status, d.comment, v.i.assignment_id, ...scope(req),d.quantityUnit==='hours'?d.quantityExact:null];
         const applied = v.i.operation_kind === 'Creation'
-            ? (await c.query('insert into project_allocations(role_on_project,percentage,start_date,end_date,billable,status,comments,id,organization_id,legal_entity_id,fixed_hours,employee_id,project_id)values($1,$2::numeric,$3::date,$4::date,$5,$6,$7,$8,$9,$10,$11,$12,$13)returning *', [...values, v.i.employee_id, v.i.project_id])).rows[0]
-            : (await c.query('update project_allocations set role_on_project=$1,percentage=$2::numeric,start_date=$3::date,end_date=$4::date,billable=$5,status=$6,comments=$7,fixed_hours=$11::numeric,updated_at=clock_timestamp()where id=$8 and organization_id=$9 and legal_entity_id=$10 returning *', values)).rows[0];
+            ? (await c.query('insert into project_allocations(role_on_project,percentage,start_date,end_date,billable,status,comments,id,organization_id,legal_entity_id,fixed_hours,employee_id,project_id)values($1,$2::numeric,$3::date,$4::date,$5,$6,$7,$8,$9,$10,$11,$12,$13)returning *,start_date::text,end_date::text', [...values, v.i.employee_id, v.i.project_id])).rows[0]
+            : (await c.query('update project_allocations set role_on_project=$1,percentage=$2::numeric,start_date=$3::date,end_date=$4::date,billable=$5,status=$6,comments=$7,fixed_hours=$11::numeric,updated_at=clock_timestamp()where id=$8 and organization_id=$9 and legal_entity_id=$10 returning *,start_date::text,end_date::text', values)).rows[0];
         await o.audit(c, req, { module: 'Allocations', action: v.i.operation_kind === 'Creation' ? 'Apply Approved Assignment Creation' : 'Apply Approved Material Assignment Change', entityType: 'Allocation', entityId: v.i.assignment_id, oldValue: v.i.before_snapshot, newValue: applied, reason: v.i.reason, details: 'Final named-stage decision applies exact approved source; existing dates/overlap/version guards retained; no historical work or financial rewrite.' });
     }
     if (next.status !== 'Pending')
@@ -235,9 +241,11 @@ export const decideAssignmentApproval = async (c, req, id, input, o) => {
     await o.audit(c, req, { module: 'Approvals', action: 'Record Material Assignment Stage Decision', entityType: 'AssignmentProposal', entityId: id, oldValue: v.state, newValue: { receipt: assignmentApprovalReceipt(t), sourceToken: v.i.source_token }, reason: input.reason, details: 'Current named stage and exact source CAS; complete mandatory in-app handoff; no external delivery or protected reopen.' });
     return { receipt: assignmentApprovalReceipt(t), sourceToken: v.i.source_token, replayed: false };
 };
-export const assignmentApprovalInboxRows = async (c, req, o, { after = null, id = null } = {}) => {
+export const assignmentApprovalInboxRows = async (c, req, o, { after = null, id = null, completionReceipt = false } = {}) => {
+  const completionOnly = completionReceipt && id;
     const p = [req.user.sub, ...scope(req), after, id], where = o.buildEmployeeScopeWhere(req, p, 'e');
-    const original=(await c.query(`select case when to_jsonb(i)->>'operation_kind'='Creation'then'assignment-creation-approval'else'assignment-approval'end kind,r.id,r.event_id "eventId",i.id "instanceId",i.assignment_id "assignmentId",i.source_token "sourceToken",ev.transition_sequence "transitionSequence",ev.event_key "eventKey",ev.policy_class "policyClass",ev.template_id "templateId",ev.operation_id "operationId",ev.locale,ev.title,ev.body,r.reasons,r.channel_decision "channelDecision",d.id "deliveryId",d.status "deliveryStatus",ev.created_at "createdAt",rd.read_at "readAt" from assignment_approval_recipients r join assignment_approval_events ev on ev.id=r.event_id join assignment_approval_instances i on i.id=ev.instance_id join employees e on e.id=i.employee_id and e.organization_id=i.organization_id and e.legal_entity_id=i.legal_entity_id join assignment_approval_deliveries d on d.recipient_id=r.id left join assignment_approval_reads rd on rd.recipient_id=r.id and rd.user_id=r.user_id where r.user_id=$1 and i.organization_id=$2 and i.legal_entity_id=$3 and r.in_app and($4::uuid is null or r.id>$4)and($5::uuid is null or r.id=$5)and ${where} order by r.id limit 21`, p)).rows;
+    const original=(await c.query(`select case when to_jsonb(i)->>'operation_kind'='Creation'then'assignment-creation-approval'else'assignment-approval'end kind,r.id,r.event_id "eventId",i.id "instanceId",i.assignment_id "assignmentId",i.source_token "sourceToken",ev.transition_sequence "transitionSequence",ev.event_key "eventKey",ev.policy_class "policyClass",ev.template_id "templateId",ev.operation_id "operationId",ev.locale,ev.title,ev.body,r.reasons,r.channel_decision "channelDecision",d.id "deliveryId",d.status "deliveryStatus",ev.created_at "createdAt",rd.read_at "readAt" from assignment_approval_recipients r join assignment_approval_events ev on ev.id=r.event_id join assignment_approval_instances i on i.id=ev.instance_id join employees e on e.id=i.employee_id and e.organization_id=i.organization_id and e.legal_entity_id=i.legal_entity_id ${completionOnly ? 'left join' : 'join'} assignment_approval_deliveries d on d.recipient_id=r.id left join assignment_approval_reads rd on rd.recipient_id=r.id and rd.user_id=r.user_id where r.user_id=$1 and i.organization_id=$2 and i.legal_entity_id=$3 and ${completionOnly ? "ev.event_key='approval.completed'" : 'r.in_app'} and($4::uuid is null or r.id>$4)and($5::uuid is null or r.id=$5)and ${where} order by r.id limit 21`, p)).rows;
+  if (completionOnly) return original;
     const reminderParams=[req.user.sub,...scope(req),after,id];
     const workerScope=o.buildEmployeeScopeWhere(req,reminderParams,'e');
     return [...original,...await sourceReminderInboxRows(c,reminderParams,workerScope,false)];

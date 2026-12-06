@@ -33,17 +33,9 @@ export const isDemoFallbackAllowed = () =>
 
 // ─── Backend availability detection ──────────────────────────────────────────
 
-let _backendStatus: 'unknown' | 'connected' | 'offline' = 'unknown';
 let _checkPromise: Promise<boolean> | null = null;
 
 export const checkBackend = (): Promise<boolean> => {
-  if (_backendStatus === 'connected') return Promise.resolve(true);
-  if (_backendStatus === 'offline') {
-    if (!isDemoFallbackAllowed()) {
-      return Promise.reject(new Error('Backend API is required because demo fallback is disabled.'));
-    }
-    return Promise.resolve(false);
-  }
   if (_checkPromise) return _checkPromise;
 
   _checkPromise = (async () => {
@@ -52,24 +44,21 @@ export const checkBackend = (): Promise<boolean> => {
         signal: AbortSignal.timeout(3000),
         credentials: 'include',
       });
-      if (!res.ok) { _backendStatus = 'offline'; }
-      const data = await res.json();
-      _backendStatus = data.database === 'connected' ? 'connected' : 'offline';
+      if (res.ok && (await res.json()).database === 'connected') return true;
     } catch {
-      _backendStatus = 'offline';
+      // A failed probe follows the same fallback policy as an unavailable database.
     }
-    if (_backendStatus !== 'connected' && !isDemoFallbackAllowed()) {
+    if (!isDemoFallbackAllowed()) {
       throw new Error('Backend API is required because demo fallback is disabled.');
     }
-    return _backendStatus === 'connected';
+    return false;
   })();
 
   return _checkPromise;
 };
 
-/** Force re-check (called on login/logout) */
+/** Start a fresh probe on the next read after a session change or explicit retry. */
 export const resetBackendCheck = () => {
-  _backendStatus = 'unknown';
   _checkPromise = null;
 };
 
@@ -207,7 +196,7 @@ async function apiFetch<T>(
 export const api = {
   // Owned commercial requests retain the scope and token captured before any
   // await. A late 401 must not clear a replacement session or redirect it.
-  requestWithContext: async <T>(method: string, path: string, body: unknown, context: ApiRequestContext): Promise<T> => {
+  requestWithContext: async <T>(method: string, path: string, body: unknown, context: ApiRequestContext, signal?: AbortSignal): Promise<T> => {
     const res = await fetch(path, {
       method,
       headers: {
@@ -217,6 +206,7 @@ export const api = {
         'X-Legal-Entity-Id': context.scope.legalEntityId,
       },
       credentials: 'include',
+      ...(signal === undefined ? {} : {signal}),
       ...(body !== undefined ? {body: JSON.stringify(body)} : {}),
     });
     const json = await res.json().catch(() => ({}));
@@ -303,6 +293,7 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
   const thresholds = r.thresholds as Record<string, unknown> | undefined;
   const summary = r.summary as Record<string, unknown> | undefined;
   const rows = Array.isArray(r.rows) ? (r.rows as Record<string, unknown>[]) : [];
+  const incomplete = (row: Record<string, unknown>) => row.planned_utilization === null || row.active_project_count === null || row.utilization_band === 'Unavailable';
   return {
     mode: r.mode as UtilizationReport['mode'],
     asOfDate: String(r.asOfDate),
@@ -316,7 +307,7 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
     },
     summary: {
       rows: Number(summary?.rows ?? rows.length),
-      averagePlanned: Number(summary?.averagePlanned ?? 0),
+      averagePlanned: summary?.averagePlanned === null ? null : Number(summary?.averagePlanned ?? 0),
       averageActual: summary?.averageActual == null ? null : Number(summary.averageActual),
       actualWorkerCount: Number(summary?.actualWorkerCount ?? 0),
       actualBelowThreshold: Number(summary?.actualBelowThreshold ?? 0),
@@ -324,7 +315,12 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
       underutilized: Number(summary?.underutilized ?? 0),
       bench: Number(summary?.bench ?? 0),
     },
-    rows: rows.map(normalizeUtilizationReportEmployee),
+    rows: rows.filter(row => !incomplete(row)).map(normalizeUtilizationReportEmployee),
+    unavailablePlans: rows.filter(incomplete).map(row => ({
+      id: String(row.id), employeeId: String(row.employee_id), name: String(row.name), department: String(row.department),
+      actualUtilization: roundMetric(Number(row.actual_utilization ?? 0)),
+      latestApprovedWeek: row.latest_approved_week ? String(row.latest_approved_week).slice(0,10) : null,
+    })),
   };
 };
 
@@ -683,6 +679,8 @@ export const normalizeNotificationPreference = (r: Record<string, unknown>): Not
   inApp: r.in_app === undefined ? Boolean(r.inApp ?? true) : Boolean(r.in_app),
   email: r.email === undefined ? false : Boolean(r.email),
   teams: r.teams === undefined ? false : Boolean(r.teams),
+  emailFrequency: (r.email_frequency ?? r.emailFrequency) === 'Daily' ? 'Daily' : 'Immediate',
+  teamsFrequency: (r.teams_frequency ?? r.teamsFrequency) === 'Daily' ? 'Daily' : 'Immediate',
   updatedAt: r.updated_at ? String(r.updated_at) : r.updatedAt ? String(r.updatedAt) : undefined,
 });
 
@@ -691,6 +689,8 @@ export const normalizeNotificationDeliveryAttempt = (r: Record<string, unknown>)
   notificationId: String(r.notification_id ?? r.notificationId),
   channel: String(r.channel ?? 'InApp') as NotificationDeliveryAttempt['channel'],
   provider: String(r.provider ?? 'mock'),
+  reconciliationAttemptId: typeof r.reconciliationAttemptId === 'string' ? r.reconciliationAttemptId : undefined,
+  nextAttemptAt: typeof r.nextAttemptAt === 'string' ? r.nextAttemptAt : undefined,
   status: String(r.status ?? 'Delivered') as NotificationDeliveryAttempt['status'],
   responseMetadata: r.response_metadata && typeof r.response_metadata === 'object'
     ? r.response_metadata as Record<string, unknown>
@@ -746,6 +746,8 @@ export const normalizeTeamsActionToken = (r: Record<string, unknown>): TeamsActi
   deliveryStatus: r.delivery_status === 'Delivered' || r.delivery_status === 'Failed' ||
     r.delivery_status === 'Simulated' || r.delivery_status === 'Unconfirmed'
     ? r.delivery_status : undefined,
+  deliveryAttemptId: typeof r.delivery_attempt_id === 'string' ? r.delivery_attempt_id : undefined,
+  deliveryRetryAt: typeof r.delivery_retry_at === 'string' ? r.delivery_retry_at : undefined,
   expiresAt: String(r.expires_at ?? r.expiresAt),
   usedAt: r.used_at ? String(r.used_at) : r.usedAt ? String(r.usedAt) : undefined,
   createdBy: r.created_by ? String(r.created_by) : r.createdBy ? String(r.createdBy) : undefined,
@@ -935,14 +937,16 @@ export const normalizeCountryDirector = (r: Record<string, unknown>): CountryDir
 });
 
 /**
- * Decode the JWT payload from the stored token.
+ * Read display hints from the stored session token. The server verifies the signature.
  * Returns null if no token or invalid.
  */
 export const decodeToken = (): Record<string, unknown> | null => {
   const token = getToken();
   if (!token || !token.includes('.')) return null;
   try {
-    return JSON.parse(atob(token.split('.')[0]));
+    const encoded = token.split('.')[0].replaceAll('-', '+').replaceAll('_', '/');
+    const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }

@@ -1,16 +1,21 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {runMigrations} from '../server/migrate.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createContract,createEngagement} from '../server/modules/commercial-drafting/service.mjs';
 import {COMMERCIAL_MODELS,ENGAGEMENT_MODELS} from '../server/modules/commercial-drafting/contracts.mjs';
+import {readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
+import {readClosureOwnershipDependencies} from '../server/modules/commercial-drafting/closure-ownership.mjs';
+import {readClosureDescendantLifecycle} from '../server/modules/commercial-drafting/closure-hierarchy.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {localDatabaseUrl} from './support/import-audit-journey.mjs';
 import {
   commercialFixture as f,commercialPermissions,commercialServerDir,withCommercialDatabase,withPreCommercialMigrations,
-  migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi,
+  migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi,withCommercialMigrationsThrough,
 } from './support/commercial-drafting-test.mjs';
 
 // Required executable real PostgreSQL + real HTTP acceptance. Never launch a
@@ -120,7 +125,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await client.query('commit');
     }catch(error){await client.query('rollback');throw error;}finally{client.release();}
     const immutable040=await snapshot(pool,draftTables);
-    for (const row of immutable040.commercial_contract_versions) Object.assign(row.snapshot, {installments: [], retainer_periods: [], service_dimensions: [], service_period_charges: [], retainer_capacity_policy: null, retainer_overage_policy: null, retainer_rounding: null});
+    for (const row of immutable040.commercial_contract_versions) Object.assign(row.snapshot, {installments: [], retainer_periods: [], service_dimensions: [], service_period_charges: [], retainer_capacity_policy: null, retainer_overage_policy: null, retainer_rounding: null, term_review_id: null});
     const upgraded=await migrateCommercialDatabase(pool);assert.deepEqual(upgraded.applied,expectedMigrationsFrom(migration041));assert.equal(upgraded.status.isCurrent,true);
     assert.deepEqual(await snapshot(pool,legacyTables),oldLegacy,'041 upgrade must not change old project/work/client/employee identities or fields');
     assert.deepEqual(await snapshot(pool,draftTables),immutable040,'041 upgrade never converts or edits 040 drafts, terms, events or neutral mappings');
@@ -233,7 +238,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assertError(await request(`/lifecycle/${type}/${id}/transitions`,{method:'POST',body:{...transitionInput(1,pin,'On Hold'),[key]:value}}),400,'COMMERCIAL_INVALID_REQUEST');
       }
       assertError(await request(`/lifecycle/${type}/${id}/transitions`,{method:'POST',body:transitionInput(1,pin,'Completed')}),400,'COMMERCIAL_INVALID_REQUEST');
-      const noClose=await request(`/lifecycle/${type}/${id}/close`,{method:'POST',body:{reason:'Synthetic closure'}});assert.equal(noClose.status,404);
+      const incompleteClose=await request(`/lifecycle/${type}/${id}/close`,{method:'POST',body:{reason:'Synthetic closure'}});
+      assertError(incompleteClose,400,'COMMERCIAL_INVALID_REQUEST');
     }
     const beforeDenials=await counts(pool);
     for(const [key,value] of Object.entries({actorId:identities.denied.id,organizationId:f.otherOrganizationId,legalEntityId:f.otherLegalEntityId,
@@ -556,7 +562,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const n of [1,2])await created(request,'/milestones',{engagementId:engagement.id,code:`SYN-READINESS-M${n}`,name:'Synthetic unaccepted milestone',dueOn:today,amount:'0.0000',currency:'USD',reason:'Synthetic readiness checkpoint'});
     await created(request,'/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-READINESS-PO',value:'0.0000',currency:'USD',
       startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic draft PO evidence'});
-    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true};
+    const noFinanceReviews={pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null,
+      billingEligibilityReviews:{milestone:{pending:0,needsRevalidation:0},tm:null},commercialSourceReviews:{}};
+    const billingLedger={MILESTONE_ACCEPTANCE:null};
+    const expectedEvidence={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:2,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:null},billingLedger:{...billingLedger,TM_SNAPSHOT:null},billingByContractVersion:{...billingLedger,TM_SNAPSHOT:null},tmBilling:{visibleUnconfirmedItems:null,beforeRegistration:null},draftPurchaseOrders:1,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews};
     for(const key of ['timesheets.submit','approvals.view']) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,false) on conflict(role_name,permission_key) do update set enabled=false',[identities.reader.role,key]);
     }
@@ -577,9 +586,181 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     for(const [type,id] of [['Project',readinessProject.id],['Engagement',engagement.id],['Contract',contract.id]]){
       const readiness=await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader});assert.equal(readiness.status,200,JSON.stringify(readiness.body));
       assert.equal(readiness.body.entityType,type);assert.equal(readiness.body.entityId,id);assert.equal(readiness.body.available,false);assert.equal(readiness.body.checkedOn,today);
-      assert.deepEqual(readiness.body.evidence,{...expectedEvidence,...(type==='Contract'?{outstandingInstallments:null}:{}),ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
+      assert.deepEqual(readiness.body.evidence,{...expectedEvidence,...(type==='Contract'?{outstandingInstallments:null,unregisteredApprovedRetainerPeriods:null,overlappingApprovedRetainerPeriods:false,unregisteredApprovedServicePeriods:null,unregisteredServiceUnitCharges:null}:{}),ownerActive:type==='Contract'?null:true},'readiness counts real dependency rows and deduplicates approvals across work lines');
       assert.ok(readiness.body.unavailableEvidence.length>=3,'missing commercial closure domains are never treated as zero');
       assertError(await request(`/lifecycle/${type}/${id}/readiness?asOf=${today}`),400,'COMMERCIAL_INVALID_REQUEST');
+    }
+    const workforceScope=['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view'];
+    await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[identities.manager.id,workforceScope]);
+    const preflightPath=(type,id)=>`/lifecycle/${type}/${id}/preflight`;
+    const projectPreflight=preflightPath('Project',readinessProject.id);
+    assertError(await request(projectPreflight,{authenticated:false}),401,'AUTHENTICATION_REQUIRED');
+    assertError(await request(projectPreflight,{identity:identities.reader}),403,'COMMERCIAL_PERMISSION_DENIED');
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.reader.id,lifecyclePermission]);
+    assertError(await request(projectPreflight,{identity:identities.reader}),403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED');
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.reader.id,lifecyclePermission]);
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.manager.id,'allocations.view']);
+    await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','allocations.view',false) on conflict(role_name,permission_key) do update set enabled=false");
+    assertError(await request(projectPreflight),403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED');
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'allocations.view']);
+    const otherEntity={organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId};
+    assertError(await request(projectPreflight,{identity:identities.reader,scope:otherEntity}),403,'ORG_SCOPE_DENIED');
+    assertError(await request(projectPreflight,{scope:otherEntity}),404,'COMMERCIAL_NOT_FOUND');
+    assertError(await request(projectPreflight+'?projectIds=forged'),400,'COMMERCIAL_INVALID_REQUEST');
+    assertError(await request(preflightPath('Project','missing')),404,'COMMERCIAL_NOT_FOUND');
+    assertError(await request(preflightPath('constructor',readinessProject.id)),404,'COMMERCIAL_NOT_FOUND');
+    const beforePreflight=await counts(pool);
+    for(const [type,id] of [['Project',readinessProject.id],['Engagement',engagement.id],['Contract',contract.id]]){
+      const preflight=await request(preflightPath(type,id));
+      assert.equal(preflight.status,200,JSON.stringify(preflight.body));
+      assert.equal(preflight.response.headers.get('cache-control'),'no-store');
+      const {state,sequence,terminalBlockers,...evidence}=preflight.body;
+      assert.ok(['Active','On Hold'].includes(state));
+      assert.ok(Number.isInteger(sequence)&&sequence>0);
+      assert.ok(terminalBlockers.includes('openAssignments'));
+      assert.deepEqual(evidence,{entityType:type,entityId:id,checkedOn:today,available:false,
+        descendantLifecycleBlockers:type==='Contract'?['engagementsAwaitingClosure','projectsAwaitingClosure']:
+          type==='Engagement'?['projectsAwaitingClosure']:[],
+        workforceBlockers:['openAssignments','draftSubmittedWork','pendingTimesheetApprovals'],
+        billingRegisterBlockers:null,approvedTmWorkBlockers:null,contractRegistrationBlockers:[],milestoneBlockers:null,approvedCreditBlockers:null,
+        purchaseOrderDependencies:null,ownershipBlockers:[],
+        financeApprovalBlockers:null,billingEligibilityApprovalBlockers:{milestone:null,tm:null},
+        commercialChangeApprovalBlockers:{ContractTerms:[],PurchaseOrder:null,Engagement:null,Project:null,TmValuationPolicy:null},
+        rateApprovalBlockers:null,
+        retainerCapacityFindings:[],
+        serviceDecisionBlockers:{retainer:[],servicePeriods:[],serviceUnits:[]},
+        fixedFeeExpenses:{approvalBlockers:[],budgetFindings:[]},
+        unresolvedChecks:['registeredBilling','approvedTmWorkBeforeRegistration','milestoneSettlement','approvedCreditRegistration','purchaseOrders',
+          'invoiceAndCreditApprovals','milestoneBillingApprovals','tmBillingApprovals','commercialChangeApprovals','rateApprovals']});
+    }
+    assert.deepEqual(await counts(pool),beforePreflight,'preflight must not write lifecycle or audit records');
+    const tree=await created(request,'/contracts',contractInput(dates,'SYN-CLOSURE-TREE'));
+    const treePath=preflightPath('Contract',tree.id);
+    const descendantBlockers=async path=>{
+      const response=await request(path);
+      assert.equal(response.status,200,JSON.stringify(response.body));
+      return response.body.descendantLifecycleBlockers;
+    };
+    assert.deepEqual(await descendantBlockers(treePath),[],'other contract children are not included');
+    const child=await created(request,'/engagements',engagementInput(dates,'SYN-CLOSURE-TREE-CHILD',tree));
+    assert.deepEqual(await descendantBlockers(treePath),['engagementDraftsAwaitingDisposition']);
+    const treePin=tree.versions[0].id;
+    await changed(request,'Contract',tree.id,0,treePin);
+    await changed(request,'Engagement',child.id,0,treePin);
+    assert.deepEqual(await descendantBlockers(treePath),['engagementsAwaitingClosure']);
+    const leaf=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-CLOSURE-TREE-LEAF',child));
+    assert.deepEqual(await descendantBlockers(preflightPath('Project',leaf.id)),[]);
+    assert.deepEqual(await descendantBlockers(preflightPath('Engagement',child.id)),['projectsAwaitingClosure']);
+    const incomplete=await pool.connect();
+    try {
+      await incomplete.query('begin');
+      await incomplete.query(`create temporary table commercial_lifecycle_events on commit drop as
+        select * from public.commercial_lifecycle_events where (entity_type,entity_id)<>('Project',$1)`,[leaf.id]);
+      assert.deepEqual(await readClosureDescendantLifecycle(incomplete,fixtureScope,{
+        type:'Contract',engagementIds:[child.id],projectIds:[leaf.id],
+      }),['engagementsAwaitingClosure','descendantLifecycleNeedsReconciliation']);
+    } finally {
+      await incomplete.query('rollback');
+      incomplete.release();
+    }
+    await changed(request,'Project',leaf.id,1,treePin,'On Hold');
+    await changed(request,'Engagement',child.id,1,treePin,'On Hold');
+    assert.deepEqual(await descendantBlockers(treePath),['engagementsAwaitingClosure','projectsAwaitingClosure']);
+    await pool.query('insert into user_permission_grants(user_id,permission_key) values($1,$2)',[identities.manager.id,'commercial.purchase_orders.release']);
+    try {
+      const result=await request(projectPreflight);
+      assert.equal(result.status,200,JSON.stringify(result.body));
+      assert.deepEqual(result.body.purchaseOrderDependencies,{blockers:['purchaseOrdersAwaitingRelease'],hasUnusedAuthority:false});
+      assert.deepEqual(result.body.commercialChangeApprovalBlockers.PurchaseOrder,[]);
+      assert.ok(!result.body.unresolvedChecks.includes('purchaseOrders'));
+    } finally {
+      await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[identities.manager.id,'commercial.purchase_orders.release']);
+    }
+    const ownership=await pool.connect();
+    try {
+      await ownership.query('begin');
+      const req={organizationScope:fixtureScope};
+      const commercialTarget={contractId:contract.id,engagementIds:[engagement.id],projectIds:[readinessProject.id],checkedOn:today};
+      const internal=models.find(({model})=>model==='internal');
+      const internalTarget={contractId:null,engagementIds:[internal.engagement.id],projectIds:[internal.project.id],checkedOn:today};
+      const check=target=>readClosureOwnershipDependencies(ownership,req,target);
+      assert.deepEqual(await check(internalTarget),[]);
+      await ownership.query(`create temporary table organization_catalog_items on commit drop as
+        select * from public.organization_catalog_items where id=$1`,[f.businessUnitId]);
+      await ownership.query('update organization_catalog_items set active=false');
+      assert.deepEqual(await check(internalTarget),['internalAttributionUnavailable']);
+      await ownership.query('create temporary table employees on commit drop as select * from public.employees');
+      await ownership.query('update employees set exit_date=$2 where id=$1',[f.ownerId,dates.expired]);
+      assert.deepEqual(await check(commercialTarget),['engagementOwnerUnavailable','projectManagerUnavailable']);
+      await ownership.query(`create temporary table projects on commit drop as
+        select * from public.projects where id=$1`,[readinessProject.id]);
+      await ownership.query('update projects set manager_id=$1',[f.otherOwnerId]);
+      await ownership.query('create temporary table clients on commit drop as select * from public.clients where id<>$1',[f.clientId]);
+      assert.deepEqual(await check(commercialTarget),[
+        'unverifiedContractCustomer','unverifiedCommercialHierarchy','engagementOwnerUnavailable','projectManagerUnavailable',
+      ]);
+    } finally {await ownership.query('rollback');ownership.release();}
+    const managedModel=models.find(({model})=>model==='managed_service');
+    const managedPreflight=preflightPath('Engagement',managedModel.engagement.id);
+    const addFinanceGrants=async keys=>(await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing returning permission_key`,[identities.manager.id,keys])).rows.map(row=>row.permission_key);
+    const invoiceGrants=await addFinanceGrants(['commercial.tm_billing.view','commercial.invoice_drafts.view',
+      'commercial.invoice_export.view','notifications.view','commercial.service_units.issue']);
+    const partialFinance=await request(managedPreflight);
+    assert.equal(partialFinance.status,200);
+    assert.equal(partialFinance.body.billingRegisterBlockers,null,'both managed-service billing source grants apply even before any register rows exist');
+    assert.deepEqual(partialFinance.body.contractRegistrationBlockers,[]);
+    assert.ok(partialFinance.body.unresolvedChecks.includes('approvedServicePeriodRegistration'));
+    assert.ok(!partialFinance.body.unresolvedChecks.includes('acceptedServiceUnitRegistration'));
+    const periodGrant=await addFinanceGrants(['commercial.service_periods.issue']);
+    const completeFinance=await request(managedPreflight);
+    assert.equal(completeFinance.status,200);
+    assert.deepEqual(completeFinance.body.billingRegisterBlockers,[]);
+    assert.deepEqual(completeFinance.body.approvedTmWorkBlockers,[],'an engagement without T&M has no T&M work checks');
+    assert.ok(!completeFinance.body.unresolvedChecks.includes('registeredBilling'));
+    assert.ok(!completeFinance.body.unresolvedChecks.includes('approvedServicePeriodRegistration'));
+    assert.equal(completeFinance.body.available,false);
+    await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
+      [identities.manager.id,[...invoiceGrants,...periodGrant]]);
+    const raceProject=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-PREFLIGHT-RACE',engagement,{budgetAllocation:'0.0000'}));
+    const racePath=preflightPath('Project',raceProject.id);
+    const addAssignment=client=>client.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
+      values($1,$2,$3,10,$4,$5,true,'Paused',$6,$7)`,[`allocation-${randomUUID()}`,f.ownerId,raceProject.id,dates.startsOn,dates.endsOn,f.organizationId,f.legalEntityId]);
+    const writer=await pool.connect();
+    const reader=await pool.connect();
+    let competing;
+    try {
+      for (const end of ['rollback','commit']) {
+        await writer.query('begin');
+        await addAssignment(writer);
+        competing=request(racePath);
+        await waitForAdvisoryWaiter(pool,writer.processID);
+        await writer.query(end);
+        const response=await competing;
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        assert.deepEqual(response.body.workforceBlockers,end==='commit'?['openAssignments']:[]);
+        assert.equal(response.body.available,false);
+      }
+      await pool.query("update project_allocations set status='Completed' where project_id=$1",[raceProject.id]);
+      await reader.query('begin');
+      await lockCommercialLifecycle(reader,fixtureScope);
+      await writer.query('begin');
+      await writer.query("set local statement_timeout='8s'");
+      competing=addAssignment(writer);
+      await waitForAdvisoryWaiter(pool,reader.processID,writer.processID);
+      const evidence=await readClosureWorkforceDependencies(reader,fixtureScope,[raceProject.id]);
+      assert.equal(evidence.openAssignments,false,'a later writer must wait through the preflight evidence read');
+      await reader.query('commit');
+      await competing;
+      await writer.query('commit');
+      assert.deepEqual((await request(racePath)).body.workforceBlockers,['openAssignments']);
+    } finally {
+      await reader.query('rollback');
+      await writer.query('rollback');
+      await competing?.catch(()=>{});
+      reader.release();
+      writer.release();
     }
     for(const [permission,expected] of [['projects.view',null],['allocations.view',0]]) {
       await pool.query('insert into role_permissions(role_name,permission_key,enabled) values($1,$2,true) on conflict(role_name,permission_key) do update set enabled=true',[identities.reader.role,permission]);
@@ -588,19 +769,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(visible.body.evidence.pendingAssignmentApprovals,expected);
     }
     const zeroReadiness=await request(`/lifecycle/Engagement/${draftOnly.id}/readiness`,{identity:identities.reader});assert.equal(zeroReadiness.status,200);
-    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},tmBilling:null,draftPurchaseOrders:0,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true});
+    assert.deepEqual(zeroReadiness.body.evidence,{openAssignments:0,draftSubmittedWorkLines:0,pendingAssignmentApprovals:0,pendingTimesheetApprovals:0,unacceptedMilestones:0,unconfirmedMilestoneItems:null,unconfirmedContractItems:{},unconfirmedBillingBalances:billingLedger,billingLedger,billingByContractVersion:billingLedger,tmBilling:null,draftPurchaseOrders:0,purchaseOrderBalances:null,ordersWithCommittedBalance:null,ownerActive:true,unregisteredApprovedCredits:null,...noFinanceReviews});
     assert.equal(zeroReadiness.body.available,false,'zero existing dependencies cannot manufacture unavailable closure authority');
     const managed=models.find(row=>row.model==='managed_service');
-    const managedCounts=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence.unconfirmedContractItems;
+    const managedClosure=async(type,id)=>(await request(`/lifecycle/${type}/${id}/readiness`,{identity:identities.reader})).body.evidence;
     const noManagedAccess={MANAGED_SERVICE_UNIT:null,MANAGED_SERVICE_PERIOD:null};
-    assert.deepEqual(await managedCounts('Project',managed.project.id),noManagedAccess);
+    assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedContractItems,noManagedAccess);
     const reportGrants=['employees.view','notifications.view','commercial.invoice_drafts.view','commercial.tm_billing.view','commercial.invoice_export.view','commercial.service_units.issue'];
     await pool.query('insert into user_permission_grants(user_id, permission_key) select $1,unnest($2::text[]) on conflict do nothing',[identities.reader.id,reportGrants]);
     for(const [type,id] of [['Project',managed.project.id],['Engagement',managed.engagement.id],['Contract',managed.contract.id]]) {
-      assert.deepEqual(await managedCounts(type,id),{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
+      const evidence=await managedClosure(type,id);
+      assert.deepEqual(evidence.unconfirmedContractItems,{MANAGED_SERVICE_UNIT:0,MANAGED_SERVICE_PERIOD:null});
+      assert.deepEqual(evidence.unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:[],MANAGED_SERVICE_UNIT:[],MANAGED_SERVICE_PERIOD:null});
+      assert.deepEqual(evidence.billingLedger,{MILESTONE_ACCEPTANCE:[],MANAGED_SERVICE_UNIT:[],MANAGED_SERVICE_PERIOD:null});
+      assert.deepEqual(evidence.unregisteredServiceUnitCharges,[]);
+      assert.equal(evidence.unregisteredApprovedServicePeriods,null);
+      assert.equal(evidence.parentRegistrationModel,type==='Contract'?undefined:'managed_service');
     }
     await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[identities.reader.id,reportGrants]);
-    assert.deepEqual(await managedCounts('Project',managed.project.id),noManagedAccess);
+    assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedContractItems,noManagedAccess);
+    assert.deepEqual((await managedClosure('Project',managed.project.id)).unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:null,...noManagedAccess});
+    assert.equal((await managedClosure('Project',managed.project.id)).unregisteredServiceUnitCharges,null);
+    assert.equal((await managedClosure('Engagement',managed.engagement.id)).unregisteredServiceUnitCharges,null);
     for (const permission of ['commercial.contracts.manage','commercial.purchase_orders.release']) {
       await pool.query('insert into user_permission_grants(user_id, permission_key) values($1,$2) on conflict do nothing',[identities.reader.id,permission]);
     }
@@ -681,4 +871,193 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.equal(immutableAfter.projects,immutableBefore.projects+1,'only the explicit unbound test proposal was created');
   const replayBefore=await counts(pool);const replay=await migrateCommercialDatabase(pool);assert.deepEqual(replay.applied,[]);assert.deepEqual(await counts(pool),replayBefore);
 });
-console.log('Commercial lifecycle real PostgreSQL fresh/040 upgrade/replay, seven models, scoped permissions/history, immutable pins, atomic project promotion, race/budget safety, legacy writer rollback, audit integrity and DB tamper protections passed.');
+await withCommercialDatabase(async({pool})=>{
+  await withCommercialMigrationsThrough(183,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+  const serviceUpgrade=await withCommercialMigrationsThrough(184,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+  assert.deepEqual(serviceUpgrade.applied,['184_wos06_service_decision_lifecycle_lock']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('185_wos06_project_cost_lifecycle_lock'));
+  const sources=[
+    ['commercial_retainer_statements','RST01'],['commercial_retainer_reviews','RSR02'],
+    ['commercial_service_period_reviews','P0002'],['commercial_service_unit_evidence','MSU01'],
+    ['commercial_service_unit_reviews','MSU04'],['commercial_project_cost_entries','PCE01'],
+  ];
+  const locked=await pool.connect();
+  try {
+    await locked.query('begin');
+    await lockCommercialLifecycle(locked,fixtureScope);
+    for (const [table,domainError] of sources) {
+      const insert=`insert into ${table}(organization_id,legal_entity_id) values($1,$2)`;
+      await rejectSql(pool,insert,[f.organizationId,f.legalEntityId],'40001');
+      await rejectSql(pool,insert,[f.organizationId,f.otherLegalEntityId],domainError);
+    }
+  } finally {
+    await locked.query('rollback');
+    locked.release();
+  }
+  for (const [table,domainError] of sources) {
+    await rejectSql(pool,`insert into ${table}(organization_id,legal_entity_id) values($1,$2)`,
+      [f.organizationId,f.legalEntityId],domainError);
+    assert.equal((await pool.query(`select 1 from ${table}`)).rowCount,0);
+  }
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+});
+console.log('Commercial lifecycle real PostgreSQL fresh/040 and 183 upgrade/replay, seven models, scoped permissions/history, immutable pins, atomic project promotion, race/budget safety, service writer contention, legacy writer rollback, audit integrity and DB tamper protections passed.');
+
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await withCommercialMigrationsThrough(188,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+  await seedCommercialReferences(pool);
+  const identities=await seedCommercialIdentities(pool);
+  const today=await todayFor(pool),dates=datesFor(today);
+  await pool.query(`insert into user_permission_grants(user_id,permission_key)
+    select $1,permission_key from permission_definitions on conflict do nothing`,[identities.manager.id]);
+  await withCommercialApi({databaseUrl,identities},async({request})=>{
+    const contract=await created(request,'/contracts',contractInput(dates,'SYN-TERMINAL-CONTRACT'));
+    const pin=contract.versions[0].id;
+    await changed(request,'Contract',contract.id,0,pin);
+    const beforeUpgrade=await snapshot(pool,['commercial_lifecycle_events','commercial_contract_versions','audit_logs']);
+    const applyTerminalMigration=()=>withCommercialMigrationsThrough(189,rootDir=>runMigrations({pool,rootDir,logger:quiet}));
+    assert.deepEqual((await applyTerminalMigration()).applied,['189_wos04_terminal_lifecycle']);
+    assert.deepEqual(await snapshot(pool,['commercial_lifecycle_events','commercial_contract_versions','audit_logs']),beforeUpgrade);
+    assert.deepEqual((await applyTerminalMigration()).applied,[]);
+    const engagement=await created(request,'/engagements',engagementInput(dates,'SYN-TERMINAL-ENGAGEMENT',contract));
+    await changed(request,'Engagement',engagement.id,0,pin);
+    const project=await created(request,'/lifecycle/projects',projectInput(dates,'SYN-TERMINAL-PROJECT',engagement));
+    const path=(type,id)=>`/lifecycle/${type}/${id}`;
+    const preflight=async(type,id)=>{
+      const response=await request(path(type,id)+'/preflight');
+      assert.equal(response.status,200,JSON.stringify(response.body));return response.body;
+    };
+    const closure={expectedSequence:1,requestId:randomUUID(),reason:'Synthetic controlled closure'};
+    const close=(type,id,body=closure,options={})=>request(path(type,id)+'/close',{method:'POST',body,...options});
+    assertError(await close('Contract',contract.id),409,'COMMERCIAL_CLOSURE_BLOCKED');
+    assertError(await close('Engagement',engagement.id),409,'COMMERCIAL_CLOSURE_BLOCKED');
+    assertError(await close('Project',project.id,closure,{identity:identities.reader}),403,'COMMERCIAL_PERMISSION_DENIED');
+    assertError(await close('Project',project.id,{...closure,expectedSequence:2}),409,'COMMERCIAL_LIFECYCLE_CONFLICT');
+    const ready=await preflight('Project',project.id);
+    assert.equal(ready.available,true,JSON.stringify(ready));
+    assert.deepEqual(ready.terminalBlockers,[]);
+    assert.equal(ready.sequence,1);
+
+    await pool.query(`create function deny_terminal_audit_for_test() returns trigger language plpgsql as $$
+      begin raise exception 'Synthetic terminal audit refusal'; end $$;
+      create trigger deny_terminal_audit_for_test before insert on audit_logs for each row
+      when (new.module='Commercial Lifecycle') execute function deny_terminal_audit_for_test()`);
+    try {
+      assert.equal((await close('Project',project.id)).status,503);
+      assert.equal((await preflight('Project',project.id)).sequence,1);
+      assert.equal((await pool.query('select status from projects where id=$1',[project.id])).rows[0].status,'Active');
+    } finally {
+      await pool.query('drop trigger deny_terminal_audit_for_test on audit_logs;drop function deny_terminal_audit_for_test()');
+    }
+
+    const allocation={id:'synthetic-terminal-allocation',employee_id:f.ownerId,project_id:project.id,
+      start_date:today,end_date:today,percentage:10,billable:true,status:'Active'};
+    const allocate=()=>request('/api/allocations',{method:'POST',body:allocation});
+    const insertAllocation=(client,id=allocation.id)=>client.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,
+      billable,status,organization_id,legal_entity_id) values($1,$2,$3,10,$4,$4,true,'Active',$5,$6)`,
+    [id,f.ownerId,project.id,today,f.organizationId,f.legalEntityId]);
+    const writer=await pool.connect();
+    let pendingClose;
+    try {
+      await writer.query('begin');
+      await insertAllocation(writer);
+      pendingClose=close('Project',project.id);
+      await waitForAdvisoryWaiter(pool,writer.processID);
+      await writer.query('commit');
+      assertError(await pendingClose,409,'COMMERCIAL_CLOSURE_BLOCKED');
+    } finally {
+      await writer.query('rollback');writer.release();
+      await Promise.allSettled([pendingClose]);
+    }
+    await pool.query("update project_allocations set status='Completed' where id=$1",[allocation.id]);
+    await pool.query(`create function hold_terminal_event_for_test() returns trigger language plpgsql as $$
+      begin perform pg_advisory_xact_lock(hashtextextended('synthetic-terminal-event-hold',0)); return new; end $$;
+      create trigger zz_hold_terminal_event_for_test after insert on commercial_lifecycle_events
+      for each row when(new.state='Closed') execute function hold_terminal_event_for_test()`);
+    const latch=await pool.connect();
+    let terminal,lateAllocation,closed;
+    try {
+      await latch.query('begin');
+      await latch.query("select pg_advisory_xact_lock(hashtextextended('synthetic-terminal-event-hold',0))");
+      terminal=close('Project',project.id);
+      const closingPid=await waitForAdvisoryWaiter(pool,latch.processID);
+      lateAllocation=allocate();
+      await waitForAdvisoryWaiter(pool,closingPid);
+      await latch.query('commit');
+      closed=await terminal;
+      assert.equal(closed.status,201,JSON.stringify(closed.body));
+      const blocked=await lateAllocation;
+      assert.equal(blocked.status,409,JSON.stringify(blocked.body));
+      assert.equal(blocked.body.code,'WORK_LIFECYCLE_CLOSED');
+    } finally {
+      await latch.query('rollback');latch.release();
+      await Promise.allSettled([terminal,lateAllocation]);
+      await pool.query('drop trigger zz_hold_terminal_event_for_test on commercial_lifecycle_events;drop function hold_terminal_event_for_test()');
+    }
+    assert.equal(closed.body.state,'Closed');
+    assert.equal((await close('Project',project.id)).body.id,closed.body.id);
+    assertError(await close('Project',project.id,{...closure,reason:'Synthetic changed receipt'}),409,'COMMERCIAL_CLOSURE_KEY_CONFLICT');
+    assert.equal((await pool.query('select status from projects where id=$1',[project.id])).rows[0].status,'Completed');
+    await assert.rejects(insertAllocation(pool,'synthetic-terminal-new-allocation'),{code:'CLT01'});
+    const historicalSheet=randomUUID();
+    const priorDay=(await pool.query('select ($1::date - 1)::text as date',[today])).rows[0].date;
+    await pool.query(`insert into timesheets(id,employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+      values($1,$2,$3,'Draft',0,0,$4,$5)`,[historicalSheet,f.ownerId,priorDay,f.organizationId,f.legalEntityId]);
+    await assert.rejects(pool.query(`insert into timesheet_entries(id,timesheet_id,project_id,work_type,work_date,hours,remark,billable)
+      values($1,$2,$3,'Project Work',$4,1,'Synthetic historical work refused after closure',true)`,
+    [randomUUID(),historicalSheet,project.id,priorDay]),{code:'CLT01'});
+    assertError(await request(path('Project',project.id)+'/transitions',{method:'POST',body:transitionInput(2,pin)}),409,'COMMERCIAL_LIFECYCLE_CLOSED');
+    const {rows:[audit]}=await pool.query("select * from audit_logs where new_value->>'commercialEventId'=$1",[closed.body.id]);
+    assert.equal(audit.actor_id??audit.user_id,identities.manager.id);
+    assert.deepEqual(audit.new_value,{commercialEventId:closed.body.id,snapshot:'after'});
+    assert.equal((await close('Engagement',engagement.id,{...closure,requestId:randomUUID()})).body.state,'Closed');
+    const policyId=randomUUID(),draftId=randomUUID(),actorId=identities.manager.id;
+    await pool.query(`insert into budget_approval_policies(id,organization_id,legal_entity_id,entity_type,entity_id,version,effective_from,
+      enabled,owner_role,owner_user_id,stages,actor_id,active_role,reason)
+      values($1,$2,$3,'ContractTerms',$4,1,$5,true,'Admin',$6,'[{}]',$6,'Admin','Synthetic unsubmitted review policy')`,
+    [policyId,f.organizationId,f.legalEntityId,contract.id,today,actorId]);
+    await pool.query(`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+      command,before_terms,after_terms,witness) values($1,$2,$3,'Admin',$3,$4,'{}','{}','{}',repeat('0',64))`,[draftId,policyId,actorId,f.ownerId]);
+    const olderWriter=await pool.connect();
+    try {
+      await olderWriter.query('begin isolation level repeatable read');
+      const active=await olderWriter.query("select state from commercial_lifecycle_events where entity_type='Contract' and entity_id=$1",[contract.id]);
+      assert.deepEqual(active.rows,[{state:'Active'}]);
+      assert.equal((await close('Contract',contract.id,{...closure,requestId:randomUUID()})).body.state,'Closed');
+      await assert.rejects(olderWriter.query(`insert into commercial_engagements(organization_id,legal_entity_id,code,name,model,client_id,
+        contract_id,contract_version_id,owner_id,starts_on,ends_on,currency,budget,billable,reason,created_by)
+        select organization_id,legal_entity_id,'SYN-STALE-TERMINAL-CHILD',name,model,client_id,
+          contract_id,contract_version_id,owner_id,starts_on,ends_on,currency,budget,billable,reason,created_by
+        from commercial_engagements where id=$1`,[engagement.id]),{code:'40001'});
+    } finally {
+      await olderWriter.query('rollback');olderWriter.release();
+    }
+    assertError(await request('/engagements',{method:'POST',body:engagementInput(dates,'SYN-LATE-CHILD',contract)}),409,'COMMERCIAL_LIFECYCLE_CLOSED');
+    const sources=['commercial_lifecycle_events','commercial_contract_versions','commercial_purchase_orders','commercial_milestones',
+      'commercial_rate_candidates','budget_approval_drafts','budget_approval_transitions','audit_logs'];
+    const beforeSourceUpgrade=await snapshot(pool,sources);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('190_wos04_closed_commercial_source_admission'));
+    assert.deepEqual(await snapshot(pool,sources),beforeSourceUpgrade);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const {id:_id,version:_version,...terms}=contract.versions[0];
+    const closedWrites=[
+      [`/contracts/${contract.id}/versions`,{...terms,expectedVersion:1,effectiveFrom:dates.future,value:'2',reason:'Synthetic late terms'}],
+      ['/purchase-orders',{contractId:contract.id,contractVersionId:pin,number:'SYN-LATE-PO',value:'1',currency:'USD',
+        startsOn:dates.startsOn,endsOn:dates.endsOn,warningThresholdPercent:'80',reason:'Synthetic late purchase order'}],
+      ['/milestones',{engagementId:engagement.id,code:'SYN-LATE-MILESTONE',name:'Synthetic late milestone',dueOn:today,
+        amount:'1',currency:'USD',reason:'Synthetic late milestone'}],
+    ];
+    for (const [endpoint,body] of closedWrites) {
+      assertError(await request(endpoint,{method:'POST',body}),409,'COMMERCIAL_LIFECYCLE_CLOSED');
+    }
+    const rate=await request('/api/v1/rate-candidates/candidates',{method:'POST',body:{requestId:randomUUID(),streamId:randomUUID(),
+      expectedLatestId:null,kind:'billing',bindingType:'engagement',bindingId:engagement.id,effectiveFrom:today,effectiveTo:today,
+      currency:'USD',unit:'HOUR',amount:'1',priority:10,reason:'Synthetic late billing rate'}});
+    assert.equal(rate.status,409,JSON.stringify(rate.body));assert.equal(rate.body.error.code,'RATE_CONFLICT');
+    await assert.rejects(pool.query(`insert into budget_approval_transitions(draft_id,sequence,outcome,request_id,operation_id,actor_id,active_role,reason)
+      values($1,0,'Submitted',$2,'synthetic-late-review',$3,'Admin','Synthetic late review submission')`,
+    [draftId,randomUUID(),actorId]),{code:'CLT01'});
+    assert.deepEqual(await snapshot(pool,sources),beforeSourceUpgrade);
+  });
+});
+console.log('Terminal lifecycle PostgreSQL and API passed populated upgrades and replay, both race orders, audit rollback, ordered closure and late work and commercial source admission guards.');

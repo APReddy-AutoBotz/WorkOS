@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {withImportAuditJourney, journeyFixture as f} from './support/import-audit-journey.mjs';
 
 // This is deliberately not one of the mocked component fixtures. The actual
@@ -37,7 +39,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     // response. Keep interaction assertions short while allowing cold startup.
     page.setDefaultNavigationTimeout(60_000);
     page.on('pageerror', error => errors.push(error.message));
-    page.on('download', () => downloads.push('unexpected download'));
+    page.on('download', download => downloads.push(download.suggestedFilename()));
     page.on('request', request => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith('/api/')) requests.push({path, method: request.method()});
@@ -78,7 +80,13 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.notEqual(producer.session.userName, reviewer.session.userName);
     const producerPage = await makeContext(producer);
     await producerPage.goto(`${browserUrl}/import-export`);
-    await producerPage.getByRole('heading', {name: 'Import / Export', exact: true}).waitFor();
+    const importHeading = producerPage.getByRole('heading', {name: 'Import / Export', exact: true});
+    const connectionFailure = producerPage.getByText('Backend API is required because demo fallback is disabled.', {exact:true});
+    await importHeading.or(connectionFailure).waitFor();
+    if (await connectionFailure.isVisible()) {
+      await producerPage.getByRole('button', {name:'Try again', exact:true}).click();
+    }
+    await importHeading.waitFor();
     await producerPage.getByTestId('organization-scope-selected').waitFor();
     await history(producerPage).getByText('No bulk data operations have been run yet in this workspace.', {exact: true}).waitFor();
     await producerPage.waitForLoadState('networkidle');
@@ -196,12 +204,12 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.notEqual(readReferences.correlationId, dryRunReferences.correlationId);
     assert.equal(auditRows.find(row => row.id === projectAudit.id).user_id, producerId);
     assert.equal(await reviewerPage.evaluate(() => JSON.parse(sessionStorage.getItem('workos_session')).userName), f.reviewerUsername);
-    const inspectAudit = async (row, savedReferences, batchId, sourceIdentifier, result) => {
+    const inspectAudit = async (row, savedReferences, batchId, sourceIdentifier, result, source='Project Master CSV') => {
       await reviewerPage.getByRole('button', {name: `View audit entry ${row.id}`, exact: true}).click();
       const provenance = reviewerPage.getByRole('region', {name: 'Recorded audit provenance'});
       await provenance.waitFor();
       const expected = {
-        'Recorded source': 'Project Master CSV', 'Recorded active role': 'Admin',
+        'Recorded source': source, 'Recorded active role': 'Admin',
         'Saved correlation reference': savedReferences.correlationId,
         'Saved operation reference': savedReferences.operationId, 'Import batch reference': batchId,
         'Source identifier': sourceIdentifier || 'Not recorded or unavailable', 'Recorded processing result': result,
@@ -320,9 +328,227 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(appliedOwner.rows[0].old_value,null);
     assert.deepEqual(appliedOwner.rows[0].new_value.country_director_ids,['director-journey']);
     assert.deepEqual(await readMatchedClients(),clients);
+    assert.deepEqual(downloads, [], 'inspection and imports did not download a file');
+
+    await producerPage.goto(`${browserUrl}/audit-trail`);
+    const sheet = producerPage.getByRole('button',{name:'Export Logs',exact:true});
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
+    await producerPage.getByPlaceholder('Filter by user or target action...').fill(projectAudit.entity_id);
+    const endpoint = '/api/v1/audit-logs/export';
+    const legacyEndpoint = '/api/audit-logs/export';
+    const exportResponse = () => producerPage.waitForResponse(response =>
+      new URL(response.url()).pathname === endpoint && response.request().method() === 'POST');
+    const assertExport = async button => {
+      const [response,file] = await Promise.all([exportResponse(),producerPage.waitForEvent('download'),button.click()]);
+      assert.equal(response.status(),200);
+      assert.equal(response.headers()['cache-control'],'no-store');
+      assert.deepEqual(response.request().postDataJSON(),{rowIds:[projectAudit.id]});
+      const body = await response.json();
+      const chunks = [];
+      for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+      const csv = Buffer.concat(chunks).toString('utf8');
+      assert.equal(csv,body.csv);
+      assert.equal(body.recordCount,1);
+      assert.equal(body.sha256,createHash('sha256').update(csv).digest('hex'));
+      assert.equal(file.suggestedFilename(),body.fileName);
+      assert.match(csv,/^"timestamp","user","role","module","action","target","oldValue","newValue","details"/);
+      assert(csv.includes(projectAudit.entity_id));
+      const {operationId} = references(response);
+      const receipt = (await pool.query("select * from audit_logs where action='Export Audit History' and entity_id=$1",[operationId])).rows[0];
+      assert.equal(receipt.user_id,producerId);
+      assert.equal(receipt.active_role,'Admin');
+      assert.equal(receipt.source,'Web');
+      assert.equal(receipt.organization_id,f.organizationId);
+      assert.equal(receipt.legal_entity_id,f.legalEntityId);
+      assert.deepEqual(receipt.new_value,{rowIds:[projectAudit.id],generatedAt:body.generatedAt,
+        recordCount:1,fileName:body.fileName,sha256:body.sha256,bytes:Buffer.byteLength(csv)});
+    };
+    await assertExport(sheet);
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).click();
+    await assertExport(producerPage.getByRole('button',{name:'Report',exact:true}));
+    await producerPage.locator('div.fixed.top-0.right-0').getByRole('button').first().click();
+
+    const postAudit = (data, legalEntityId=f.legalEntityId, identity=producer, path=endpoint) => fetch(browserUrl+path, {
+      method:'POST',headers:{Authorization:`Bearer ${identity.token}`, 'Content-Type':'application/json',
+        'X-Organization-Id':f.organizationId,'X-Legal-Entity-Id':legalEntityId},body:JSON.stringify(data),
+    });
+    for (const data of [{rowIds:[]},{rowIds:[projectAudit.id,projectAudit.id.toUpperCase()]},
+      {rowIds:[projectAudit.id],organizationId:'untrusted'}]) assert.equal((await postAudit(data)).status,400);
+    const stale = await postAudit({rowIds:[projectAudit.id,randomUUID()]});
+    assert.equal(stale.status,409);
+    assert.equal((await stale.text()).includes(projectAudit.entity_id),false);
+    assert.equal((await postAudit({rowIds:[projectAudit.id]},f.otherLegalEntityId,reviewer)).status,409);
+    assert.equal((await postAudit({rowIds:[projectAudit.id]},f.otherLegalEntityId)).status,403);
+
+    const safetyRowId = randomUUID();
+    const historicalAction = randomUUID();
+    await pool.query(`insert into audit_logs(id,user_id,user_name,user_role,active_role,source,module,action,details,reason,
+      new_value,organization_id,legal_entity_id)
+      values($1,$2,'=synthetic literal','Admin','Admin','Web','Fixture','Inspect',
+      $3,$4,$5,$6,$7)`,[safetyRowId,producerId,`/teams/actions/${historicalAction}`,`Inspect ${historicalAction}`,
+      {provider_upn:'not-exported@example.test',status:'Linked'},f.organizationId,f.legalEntityId]);
+    const safetyExport = await postAudit({rowIds:[safetyRowId]});
+    assert.equal(safetyExport.status,200);
+    const safetyCsv = (await safetyExport.json()).csv;
+    assert(safetyCsv.includes('"\'=synthetic literal"'));
+    assert(safetyCsv.includes('[redacted action URL]'));
+    assert(safetyCsv.includes('Inspect [redacted action token]'));
+    assert(!safetyCsv.includes(historicalAction));
+    assert(!safetyCsv.includes('not-exported@example.test'));
+
+    const assertTraceability = async button => {
+      const [response,file] = await Promise.all([exportResponse(),producerPage.waitForEvent('download'),button.click()]);
+      assert.equal(response.status(),200);
+      assert.deepEqual(response.request().postDataJSON(),{mode:'traceability'});
+      const body = await response.json();
+      const chunks = [];
+      for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+      assert.equal(Buffer.concat(chunks).toString('utf8'),body.csv);
+      assert.match(body.csv,/^"id","userId","userName","userRole","activeRole","source","correlationId"/);
+      assert(body.csv.includes(projectAudit.id));
+      assert(body.csv.includes('Inspect [redacted action token]'));
+      assert(!body.csv.includes(historicalAction));
+      assert(!body.csv.includes('not-exported@example.test'));
+      const receipt = (await pool.query("select new_value from audit_logs where action='Export Audit History' and entity_id=$1",
+        [references(response).operationId])).rows[0].new_value;
+      const history = (await pool.query('select * from import_export_logs where id=$1',[receipt.historyId])).rows[0];
+      assert.equal(history.channel,'Full Traceability Audit');
+      assert.equal(history.legal_entity_id,f.legalEntityId);
+      assert.equal(history.total_rows,body.recordCount);
+      assert.equal(history.file_name,file.suggestedFilename());
+      assert.equal(receipt.sha256,createHash('sha256').update(body.csv).digest('hex'));
+    };
+    await producerPage.goto(browserUrl+'/reports/center');
+    const report = producerPage.locator('.dashboard-card').filter({has:producerPage.getByRole('heading',{name:'Full Traceability Audit'})});
+    await assertTraceability(report.getByRole('button',{name:'CSV',exact:true}));
+    const activation=await fetch(browserUrl+'/api/organization-setup/module-releases/entra',{
+      method:'PUT',headers:{Authorization:`Bearer ${producer.token}`,'Content-Type':'application/json',
+        'X-Organization-Id':f.organizationId,'X-Legal-Entity-Id':f.legalEntityId},
+      body:JSON.stringify({enabled:true,expectedRevision:0,evidence:'Synthetic worker binding review'}),
+    });
+    assert.equal(activation.status,201);
+    await producerPage.goto(browserUrl+'/import-export');
+    await producerPage.getByRole('button',{name:'Data Exports',exact:true}).click();
+    await assertTraceability(producerPage.getByTitle('Download Full Traceability Audit'));
+
+    const postLegacyAudit=(command,legalEntityId=f.legalEntityId,identity=producer)=>
+      postAudit(command,legalEntityId,identity,legacyEndpoint);
+    for (const command of [{rowIds:[projectAudit.id]},{mode:'traceability'}]) {
+      const response=await postLegacyAudit(command);
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      const body=await response.json();
+      const op=response.headers.get('x-operation-id');
+      const correlation=response.headers.get('x-correlation-id');
+      assert.ok(op && correlation);
+      assert.equal(body.sha256,createHash('sha256').update(body.csv).digest('hex'));
+      assert.ok(body.csv.includes(command.rowIds?projectAudit.entity_id:projectAudit.id));
+      const {rows:[receipt]}=await pool.query(
+        "select * from audit_logs where action='Export Audit History' and entity_id=$1",[op]);
+      assert.deepEqual([receipt.user_id,receipt.active_role,receipt.source,receipt.organization_id,
+        receipt.legal_entity_id,receipt.operation_id,receipt.correlation_id],
+      [producerId,'Admin','Web',f.organizationId,f.legalEntityId,op,correlation]);
+      const {historyId,rowIds,...artifact}=receipt.new_value;
+      assert.deepEqual(artifact,{fileName:body.fileName,generatedAt:body.generatedAt,recordCount:body.recordCount,
+        sha256:body.sha256,bytes:Buffer.byteLength(body.csv)});
+      if (command.rowIds) {
+        assert.deepEqual(rowIds,command.rowIds);
+        assert.equal(historyId,undefined);
+      } else {
+        assert.equal(rowIds.length,body.recordCount);
+        assert.ok(rowIds.includes(projectAudit.id));
+        const {rows:[history]}=await pool.query('select * from import_export_logs where id=$1',[historyId]);
+        assert.deepEqual([history.organization_id,history.legal_entity_id,history.total_rows,history.file_name],
+          [f.organizationId,f.legalEntityId,body.recordCount,body.fileName]);
+      }
+    }
+    assert.equal((await postLegacyAudit({rowIds:[projectAudit.id]},f.otherLegalEntityId,reviewer)).status,409);
+    await producerPage.goto(browserUrl+'/audit-trail');
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
+
+    await pool.query("alter table audit_logs add constraint synthetic_refuse_audit_csv check(action<>'Export Audit History') not valid");
+    try {
+      const [failed] = await Promise.all([exportResponse(),sheet.click()]);
+      assert.equal(failed.status(),503);
+      assert.equal((await failed.text()).includes(projectAudit.entity_id),false);
+      await producerPage.getByRole('alert').filter({hasText:'The audit export could not be confirmed'}).waitFor();
+      assert.equal((await postAudit({mode:'traceability'})).status,503);
+      const legacyFailed=await postLegacyAudit({mode:'traceability'});
+      assert.equal(legacyFailed.status,503);
+      assert.equal(Object.hasOwn(await legacyFailed.json(),'csv'),false);
+      assert.equal((await pool.query("select count(*)::int as n from import_export_logs where channel='Full Traceability Audit'")).rows[0].n,3);
+    } finally {
+      await pool.query('alter table audit_logs drop constraint synthetic_refuse_audit_csv');
+    }
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='reports.export'");
+    const deniedExport = await postAudit({rowIds:[projectAudit.id]});
+    assert.equal(deniedExport.status,403);
+    assert.equal((await postLegacyAudit({rowIds:[projectAudit.id]})).status,403);
+    const currentIdentity = await fetch(browserUrl+'/api/auth/me',{headers:{Authorization:`Bearer ${producer.token}`}});
+    assert.equal(currentIdentity.status,200);
+    const {permissions} = await currentIdentity.json();
+    assert(permissions.includes('audit.view') && !permissions.includes('reports.export'));
+    await producerPage.evaluate(currentPermissions=>{
+      const session = JSON.parse(sessionStorage.getItem('workos_session'));
+      sessionStorage.setItem('workos_session',JSON.stringify({...session,permissions:currentPermissions}));
+    },permissions);
+    await producerPage.reload();
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
+    assert.equal(await sheet.isDisabled(),true);
+    await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).click();
+    await producerPage.getByRole('heading',{name:'Governance Review',exact:true}).waitFor();
+    assert.equal(await producerPage.getByRole('button',{name:'Report',exact:true}).isDisabled(),true);
+    assert.equal((await pool.query("select count(*)::int as n from audit_logs where action='Export Audit History'")).rows[0].n,7);
+    const [employeeWorkspace] = await Promise.all([
+      producerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/import-export-logs'
+        && r.request().headers()['x-legal-entity-id']===f.legalEntityId),
+      producerPage.goto(browserUrl+'/import-export'),
+    ]);
+    assert.equal(employeeWorkspace.status(),200);
+    await producerPage.getByTestId('organization-scope-selected').waitFor();
+    await producerPage.waitForLoadState('networkidle');
+    const employees=producerPage.locator('div.bg-white.border.rounded-2xl').filter({has:producerPage.getByText(/^Bulk onboard or update /)});
+    await employees.waitFor();
+    const header=(await readFile(new URL('../templates/import/employees-template.csv',import.meta.url),'utf8')).trim().split(/\r?\n/)[0];
+    const worker={employeeId:'SYN-PROVISION-UI',name:'Synthetic onboarding worker',email:'onboarding@example.test',
+      designation:'Analyst',department:'Delivery',country:'US',primaryCountryDirectorId:'director-journey',status:'Active',
+      initialPassword:randomBytes(24).toString('base64url')+'Aa!9',entraObjectId:'synthetic-journey-worker-binding'};
+    const employeeCsv=header+'\n'+header.split(',').map(field=>worker[field]??'').join(',')+'\n';
+    const employeeReply=()=>producerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/imports/employees/apply' && r.request().method()==='POST');
+    const [check]=await Promise.all([employeeReply(),employees.locator('input[type=file]').setInputFiles({
+      name:'synthetic-onboarding.csv',mimeType:'text/csv',buffer:Buffer.from(employeeCsv)})]);
+    assert.equal(check.status(),200);
+    assert.equal((await check.json()).validRows,1);
+    const [provision]=await Promise.all([employeeReply(),producerPage.getByRole('button',{name:'Apply Valid Rows',exact:true}).click()]);
+    assert.equal(provision.status(),200);
+    const batch=await provision.json();
+    assert.equal(batch.validRows,1);
+    const {rows:accessRows}=await pool.query(`select id,old_value,new_value from audit_logs where action='Synchronize Worker Account Access'
+      and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
+    assert.equal(accessRows.length,1);
+    assert.equal(accessRows[0].old_value,null);
+    assert.equal(accessRows[0].new_value.scope_active,true);
+    const {rows:bindingRows}=await pool.query(`select id from audit_logs where action='Set Worker Identity Binding'
+      and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
+    assert.equal(bindingRows.length,1);
+    const {rows:roleRows}=await pool.query(`select id,old_value,new_value from audit_logs where action='Assign User Roles'
+      and operation_id=$1 and import_batch_id=$2`,[references(provision).operationId,batch.log.id]);
+    assert.equal(roleRows.length,1);
+    assert.deepEqual([roleRows[0].old_value,roleRows[0].new_value],[{roles:[]},{roles:['Employee']}]);
+    const [otherHistory]=await Promise.all([reviewerPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/audit-logs'),
+      reviewerPage.goto(browserUrl+'/audit-trail')]);
+    assert.equal(otherHistory.status(),200);
+    assert.equal(otherHistory.request().headers()['x-legal-entity-id'],f.otherLegalEntityId);
+    assert.equal((await otherHistory.json()).some(row=>[accessRows[0].id,bindingRows[0].id,roleRows[0].id].includes(row.id)),false);
+    await Promise.all([reviewerPage.waitForNavigation({waitUntil:'networkidle'}),
+      reviewerPage.getByRole('combobox',{name:'Organization context'}).selectOption(f.organizationId+':'+f.legalEntityId)]);
+    await inspectAudit(accessRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
+    await inspectAudit(bindingRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
+    await inspectAudit(roleRows[0],references(provision),batch.log.id,worker.employeeId,'Success','Employee Master CSV');
     assert.deepEqual(externalRequests, [], 'no provider, credential or external-data request');
-    assert.deepEqual(downloads, [], 'export is not part of this journey');
+    assert.equal(downloads.length,4,'only the successful authorized UI exports may download');
     assert.deepEqual(errors, [], 'the real React journey must have no page errors');
+    console.log('PASS server-authorized Audit Trail and Full Traceability CSV controls, scope and permission denial, formula neutralization, redaction and rollback.');
     console.log('PASS distinct named reviewer real Audit Trail saved producer/role/source/batch/project/trace provenance; dry-run versus success; other-legal exclusion, denied unassigned scope and zero inspection mutations.');
   } finally {
     try { await Promise.all(contexts.map(context => context.close())); } finally { await browser.close(); }

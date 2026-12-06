@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {
   redactAuditHistoryRows,
   redactIdentityFields,
@@ -18,6 +19,25 @@ assert.deepEqual(beforeAfter, {
   old_value: {status: 'Linked'},
   new_value: {body: 'Please review. Action link: [redacted action URL].', nested: [{status: 'Linked'}]},
 }, 'general audit history must redact identity fields and bearer action URLs recursively, including embedded text');
+
+const legacyCost = {id:'cost',binding_id:'binding',incurred_on:'2026-01-01',currency:'USD',amount:'99.4321',
+  reference:'Private expense reference',preparer_worker:'private-worker',decision:null};
+const privateFinanceAudits = [
+  {entity_type:'Project Cost',old_value:legacyCost,new_value:{...legacyCost,decision:'Approved',decision_reason:'Private approval reason'}},
+  {entity_type:'Fixed Fee Transition',old_value:null,new_value:{approvalId:'approval',policyId:'policy',
+    snapshotId:'progress',engagementId:'engagement',residual:'99.4321',reason:'Private transition reason'}},
+  {entity_type:'Fixed Fee Period Statement',old_value:{id:'first',version:1,revision:1},new_value:{periodId:'period',
+    revision:2,version:2,token:'example-statement-version',report:{movement:'99.4321'},reason:'Private statement reason',
+    reductionExplanation:'Private explanation'}},
+].map(row=>({...row,module:'Commercial Drafting',reason:'Private reason',details:'Private details'}));
+const [cost,transition,statement] = redactAuditHistoryRows(privateFinanceAudits);
+assert.deepEqual(cost.old_value,{id:'cost',bindingId:'binding',incurredOn:'2026-01-01',currency:'USD',status:'Pending'});
+assert.deepEqual(cost.new_value,{...cost.old_value,status:'Approved'});
+assert.deepEqual(transition.new_value,{approvalId:'approval',policyId:'policy',snapshotId:'progress',engagementId:'engagement'});
+assert.deepEqual(statement.old_value,{id:'first',version:1,revision:1});
+assert.deepEqual(statement.new_value,{periodId:'period',revision:2,version:2,token:'example-statement-version',reductionExplained:true});
+assert.doesNotMatch(JSON.stringify([cost,transition,statement]),/99\.4321|Private|private-worker/);
+assert.equal(privateFinanceAudits[0].new_value.amount,'99.4321');
 
 const identityAudit = redactAuditHistoryRows([{
   entity_id: 'identity-link-old-provider-subject',
@@ -71,5 +91,18 @@ assert.equal(events[2].entity_id, 'portal-link-test');
 assert.equal(events[3].entity_id, null, 'integration history must hide a legacy row ID containing a provider subject');
 assert.deepEqual(events[3].response_payload, {nested: {}, status: 'Linked'},
   'integration history must also hide a nested ID whose matching subject appears elsewhere in the row');
+
+const firstAction = randomUUID();
+const secondAction = randomBytes(32).toString('hex');
+const safeReference = randomUUID();
+const [historicalDelivery] = redactIntegrationHistoryRows([{
+  event_type:'TeamsActionNotificationSent',
+  entity_id:safeReference,
+  request_payload:{details:`Actions ${firstAction} and ${secondAction}`},
+  response_payload:{message:`https://app.example.test/teams/actions/${firstAction},https://app.example.test/teams/actions/${secondAction}`},
+}]);
+assert.equal(historicalDelivery.entity_id, safeReference);
+assert.deepEqual(historicalDelivery.request_payload, {details:'Actions [redacted action token] and [redacted action token]'});
+assert.deepEqual(historicalDelivery.response_payload, {message:'[redacted action URL],[redacted action URL]'});
 
 console.log('Scoped history view smoke tests passed.');

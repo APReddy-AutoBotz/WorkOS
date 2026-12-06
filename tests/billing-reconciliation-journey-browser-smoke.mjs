@@ -1,5 +1,8 @@
 import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
+import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDependencies} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
+import {readPendingFinanceReviews,readClosureFinanceApprovalDependencies} from '../server/modules/commercial-drafting/closure-finance-reviews.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import { canonicalHours } from '../shared/work-hours.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
@@ -8,6 +11,10 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
+import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
+import {assertPoCommitmentAudit} from './support/invoice-po-commitment-audit-test.mjs';
+import {assertReversalLifecycleAudit,withIncompleteReversalAudit} from './support/invoice-reversal-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -40,6 +47,9 @@ const base = '/api/v1/governed-tm-valuations',
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   const historicalOrder=process.argv.includes('--reject-reversal');
+  const orderLimit=historicalOrder?100:80;
+  const orderNumber=`SYN-PO-${orderLimit}`;
+  const orderRemaining=orderLimit-80;
   if (historicalOrder) await withCommercialMigrationsThrough(109,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   else await migrateCommercialDatabase(pool);
   assert.equal(
@@ -108,7 +118,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           project: { startsOn: fx.today, endsOn: end },
         });
       const amendment=await adoptTmHierarchyAmendment(pool, request, ids.manager, roots, fx.today, end);
-      for (const [number,value] of [['SYN-PO-100','100'],['SYN-PO-79','79']]) {
+      for (const [number,value] of [[orderNumber,String(orderLimit)],['SYN-PO-79','79']]) {
         const po=ok(await request('/purchase-orders',{method:'POST',body:{number,value,contractId:roots.contract.id,
           contractVersionId:amendment.version.id,currency:'USD',startsOn:fx.today,endsOn:end,warningThresholdPercent:'80',
           reason:'Synthetic purchase order'}}),201);
@@ -882,7 +892,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         const fixture = await startFixtureServer({
           root: fileURLToPath(new URL('../', import.meta.url)),
-          fixtures: ['invoice-csv','commercial-drafting'],
+          fixtures: ['invoice-csv','commercial-drafting','commercial-lifecycle'],
           apiUrl,
         });
         let browser;
@@ -1036,6 +1046,55 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             1,
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
+          const financeScope={organizationId:f.organizationId,legalEntityId:f.legalEntityId};
+          const financeActor={sub:ids.requester.id,activeRole:ids.requester.role};
+          let lifecycleSchemaCurrent=!historicalOrder;
+          const financePreflight=(projectId=roots.project.id)=>readClosureFinanceApprovalDependencies(pool,
+            {organizationScope:financeScope,user:financeActor},[roots.engagement.id],projectId);
+          const financeReviews=async(type='Project')=>{
+            const key=roots[type.toLowerCase()].id;
+            const evidence=lifecycleSchemaCurrent
+              ? ok(await request(`/lifecycle/${type}/${key}/readiness`,{identity:ids.requester})).evidence
+              : await readPendingFinanceReviews(pool,{organizationScope:financeScope,user:financeActor},
+                [roots.engagement.id],type==='Project'?key:null);
+            return [evidence.pendingInvoiceBatchApprovals,evidence.pendingInvoiceCreditReviews];
+          };
+          for(const type of ['Contract','Engagement','Project']) assert.deepEqual(await financeReviews(type),[1,0]);
+          if (lifecycleSchemaCurrent) {
+            assert.deepEqual(await financePreflight(),['invoiceApprovalsAwaitingDecision']);
+            assert.deepEqual(await financePreflight('synthetic-unrelated-project'),[]);
+            const ambiguous=await pool.connect();
+            try {
+              await ambiguous.query('begin');
+              await ambiguous.query(`create temporary table commercial_tm_valuations on commit drop as
+                select * from public.commercial_tm_valuations where engagement_id=$1`,[roots.engagement.id]);
+              await ambiguous.query("update commercial_tm_valuations set source_evidence=source_evidence-'bindingId'");
+              assert.deepEqual(await readClosureFinanceApprovalDependencies(ambiguous,
+                {organizationScope:financeScope,user:financeActor},[roots.engagement.id],'synthetic-unrelated-project'),
+              ['unverifiedFinanceApprovalSource']);
+            } finally {await ambiguous.query('rollback');ambiguous.release();}
+          }
+          assert.deepEqual(await readPendingFinanceReviews(pool,{organizationScope:financeScope,user:financeActor},
+            [roots.engagement.id],'synthetic-unrelated-project'),{pendingInvoiceBatchApprovals:0,pendingInvoiceCreditReviews:0});
+          assert.deepEqual(await readPendingFinanceReviews(pool,{
+            organizationScope:{...financeScope,legalEntityId:'synthetic-unassigned-entity'},user:financeActor,
+          },[roots.engagement.id],roots.project.id),{pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null});
+          const closureDesk=await open(ids.requester);
+          await closureDesk.p.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
+          const inspectFinanceClosure=()=>closureDesk.p.getByRole('button',{
+            name:'Inspect closure dependencies for '+roots.engagement.code,exact:true,
+          }).click();
+          const financeReviewCount=(label,count)=>closureDesk.p.getByText(label,{exact:true}).locator('..').getByText(String(count),{exact:true});
+          const tmBalanceRow=closureDesk.p.getByRole('table',{name:'Registered charges and credits awaiting billing confirmation'})
+            .getByRole('row').filter({has:closureDesk.p.getByRole('rowheader',{name:'Time and materials',exact:true})});
+          if (lifecycleSchemaCurrent) {
+            await inspectFinanceClosure();
+            await financeReviewCount('Visible invoice batches under review',1).waitFor();
+            await tmBalanceRow.getByRole('cell',{name:'USD',exact:true}).waitFor();
+            assert.deepEqual(await tmBalanceRow.getByRole('cell').allTextContents(),['USD','1',source.batch.total,'0',source.batch.total]);
+            await closureDesk.p.getByRole('region',{name:'Visible unregistered T&M valuations'})
+              .getByText('2 valuations · USD 160',{exact:true}).waitFor();
+          }
           for (const [identity, sequence] of [
             [ids.manager, 0],
             [ids.second, 1],
@@ -1072,6 +1131,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
             const decided = await body(w, 201);
             assert.equal(decided.approval.state.sequence, sequence + 1);
+            assert.deepEqual(await financeReviews(),[sequence===0?1:0,0]);
+            if(lifecycleSchemaCurrent) assert.deepEqual(await financePreflight(),sequence===0?['invoiceApprovalsAwaitingDecision']:[]);
             assert.equal(
               (
                 await pool.query('select count(*)::int n from invoice_draft_occupancies where batch_id=$1', [
@@ -1092,7 +1153,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi.getByRole('button', { name: 'Record invoice alert route' }).click();
           const uiRoute = (await body(configWait, 201)).route;
           await configUi
-            .getByText('Internal alert route configuration recorded. No external delivery is enabled.')
+            .getByText('Internal alert route configuration recorded.')
             .waitFor();
           await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
           configWait = wait(requester.p, config + '/policies');
@@ -1153,27 +1214,50 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const assignPo=(number,fields={})=>request(poPath,{method:'POST',identity:ids.requester,
             body:{expectedOwnerKey:requesterKey,number,reason:'Allocate approved line',...fields}});
           assert.equal((await assignPo('SYN-PO-79')).status,409);
-          assert.equal((await assignPo('SYN-PO-100',{amount:'1'})).status,400);
+          assert.equal((await assignPo(orderNumber,{amount:'1'})).status,400);
           assert.equal((await assignPo('SYN-ABSENT')).status,404);
           await pool.query("create function synthetic_po_audit_refusal() returns trigger language plpgsql as $$begin raise exception 'Synthetic refusal';end$$");
           await pool.query("create trigger synthetic_po_audit_refusal before insert on audit_logs for each row when (new.action='Commit purchase order') execute function synthetic_po_audit_refusal()");
-          assert.equal((await assignPo('SYN-PO-100')).status,503);
+          assert.equal((await assignPo(orderNumber)).status,503);
           assert.equal(ok(await request(poPath,{identity:ids.requester})).commitment,null);
           await pool.query("drop trigger synthetic_po_audit_refusal on audit_logs");
+          if (!historicalOrder) {
+            await pool.query(`create function synthetic_drop_po_lineage() returns trigger language plpgsql as $$
+              begin new.old_value:=jsonb_build_object('artifactId',null); new.new_value:='{}'::jsonb; return new; end $$;
+              create trigger synthetic_drop_po_lineage before insert on audit_logs for each row
+              when(new.action='Commit purchase order') execute function synthetic_drop_po_lineage()`);
+            try {
+              const refused=await assignPo(orderNumber);
+              assert.equal(refused.status,409,JSON.stringify(refused.body));
+              assert.equal(refused.body.error.code,'INVOICE_CSV_CONFLICT');
+              assert.equal(ok(await request(poPath,{identity:ids.requester})).commitment,null);
+            } finally {
+              await pool.query('drop trigger synthetic_drop_po_lineage on audit_logs; drop function synthetic_drop_po_lineage()');
+            }
+          }
           await exportUi.getByRole('button',{name:'Inspect order allocation'}).first().click();
-          await exportUi.getByLabel('Released order number').fill('SYN-PO-100');
+          await exportUi.getByLabel('Released order number').fill(orderNumber);
           await exportUi.getByLabel('Allocation reason').fill('Allocate approved line');
+          const committedResponse=wait(requester.p,poPath,'POST');
           await exportUi.getByRole('button',{name:'Commit invoice line'}).click();
-          await exportUi.getByText(/Order committed 80.*Gross consumed 0.*Available 20.*Warning threshold reached/).waitFor();
+          await body(committedResponse,201);
+          await exportUi.getByText(new RegExp(`Order committed 80.*Gross consumed 0.*Available ${orderRemaining}.*Warning threshold reached`)).waitFor();
           const riskRegister=ok(await request('/purchase-order-risks?expiresBy='+fx.today,{identity:ids.requester}));
           assert.deepEqual(riskRegister.orders.map(row=>[row.number,row.warning,row.exhausted,row.expiresInWindow,Number(row.remaining)]),
-            [['SYN-PO-100',true,false,false,20]]);
-          if (historicalOrder) await migrateCommercialDatabase(pool);
+            [[orderNumber,true,!historicalOrder,false,orderRemaining]]);
+          if (historicalOrder) {
+            await withCommercialMigrationsThrough(192,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+            lifecycleSchemaCurrent=true;
+          }
           const history=ok(await request('/purchase-orders/'+riskRegister.orders[0].id+'/risk-history',{identity:ids.requester}));
-          assert.deepEqual(history.movements.map(m=>[Number(m.availableBefore),Number(m.availableAfter),m.warning,m.exhausted]),historicalOrder?[]:[[100,20,true,false]]);
+          assert.deepEqual(history.movements.map(m=>[Number(m.availableBefore),Number(m.availableAfter),m.warning,m.exhausted]),historicalOrder?[]:[[orderLimit,orderRemaining,true,true]]);
           assert.equal(history.priorCommitments,historicalOrder?1:0);
-          const initial=ok(await assignPo('SYN-PO-100'));
+          const initial=ok(await assignPo(orderNumber));
           assert.equal(initial.replayed,true);
+          await assertPoCommitmentAudit(pool,{scope:f,actor:ids.requester,lineId:line.lineId,batchId:draft.batch.id,
+            orderId:riskRegister.orders[0].id,sourceType:'TM_SNAPSHOT',reason:'Allocate approved line',
+            headers:new Headers(await (await committedResponse).allHeaders()),legacy:historicalOrder,
+            balances:historicalOrder?[null,null]:[String(orderLimit),String(orderRemaining)]});
           assert.equal((await assignPo('SYN-PO-79')).status,409);
           assert.equal((await request(poPath,{identity:ids.denied})).status,403);
           const pricingWait=wait(requester.p,pricingPath);
@@ -1273,7 +1357,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(recoveryWait)).recovery.id, recovered.recovery.id);
           await recoveryUi
             .getByText(
-              'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
+              'Recovery attempt recorded. Reload targets to check remaining work.',
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);
@@ -1305,9 +1389,29 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const lineSelect = exportUi.getByLabel('Exported line to review');
           await lineSelect.selectOption({ index: 1 });
           await exportUi.getByRole('button', { name: 'Check reversal request' }).click();
-          await exportUi.getByLabel('Full reversal reason').fill('Synthetic exported line needs full reversal');
+          const reversalLineId=await lineSelect.inputValue();
+          const reversalBase = '/api/v1/invoice-csv/batches/' + draft.batch.id + '/lines/' + reversalLineId + '/reversal-request';
+          const reversalReason='Synthetic exported line needs full reversal';
+          const reversalCommand={expectedOwnerKey:requesterKey,artifactId:artifact.id,sha256:artifact.sha256,inspectedState:'Exported',reason:reversalReason};
+          const requestFullReversal=()=>request(reversalBase,{method:'POST',identity:ids.requester,body:reversalCommand});
+          if (!historicalOrder) {
+            await withIncompleteReversalAudit(pool,requestFullReversal);
+            assert.equal(ok(await request(reversalBase,{identity:ids.requester})).request,null);
+          }
+          await exportUi.getByLabel('Full reversal reason').fill(reversalReason);
+          const sentReversal=wait(requester.p,reversalBase,'POST');
           await exportUi.getByRole('button', { name: 'Request full line reversal' }).click();
+          const requestedReversal=(await body(sentReversal,201)).request;
+          assert.equal(ok(await requestFullReversal()).replayed,true);
+          const reversalAudit={scope:f,actor:ids.requester,reason:reversalReason};
+          const reversalReceipt={requestId:requestedReversal.id,lineId:reversalLineId,artifactId:artifact.id,
+            confirmationId:null,batchId:draft.batch.id,sha256:artifact.sha256};
+          await assertReversalLifecycleAudit(pool,{...reversalAudit,entityType:'Invoice Line Reversal Request',
+            id:requestedReversal.id,action:'Request Full Line Reversal',headers:new Headers(await (await sentReversal).allHeaders()),
+            before:historicalOrder?null:{requestId:null},
+            after:historicalOrder?reversalReceipt:{...reversalReceipt,inspectedState:'Exported'}});
           await exportUi.getByText(/Reversal requested.*Synthetic exported line needs full reversal/).waitFor();
+          assert.deepEqual(await financePreflight(),['creditReviewsAwaitingDecision']);
           await exportUi.getByRole('button', { name: 'Check reversal request' }).click();
           await exportUi.getByText(/Reversal requested.*Synthetic exported line needs full reversal/).waitFor();
           const checkRoute = exportUi.getByRole('button', { name: 'Check reversal reviewers' });
@@ -1318,7 +1422,6 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByText('The named reviewers do not meet current access or independence requirements.').waitFor();
           assert.equal(await exportUi.getByText('Review policy ' + policy.id, { exact: false }).count(), 0);
           await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_approval.decide'");
-          const reversalBase = '/api/v1/invoice-csv/batches/' + draft.batch.id + '/lines/' + await lineSelect.inputValue() + '/reversal-request';
           const submittedPath = reversalBase + '/review';
           const originalRequest = ok(await request(reversalBase, { identity: ids.requester })).request;
           const submission = { requestId: originalRequest.id, expectedOwnerKey: requesterKey, policyId: policy.id, inspectedState: 'Exported' };
@@ -1332,15 +1435,44 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await submitReview()).status, 503);
           assert.equal(ok(await request(submittedPath, { identity: ids.requester })).review, null);
           await pool.query("drop trigger synthetic_refuse_review_submit on audit_logs");
+          if (!historicalOrder) await withIncompleteReversalAudit(pool,submitReview);
+          assert.equal(ok(await request(submittedPath,{identity:ids.requester})).review,null);
           await checkRoute.click();
           await exportUi.getByRole('button', { name: 'Submit reversal for independent review' }).waitFor();
           const sentReview = wait(requester.p, submittedPath, 'POST');
           await exportUi.getByRole('button', { name: 'Submit reversal for independent review' }).click();
           const submittedReview = (await body(sentReview, 201)).review;
           assert.equal(submittedReview.reviewerId, ids.manager.id);
+          if (!historicalOrder) {
+            const preflight=await pool.connect();
+            try {
+              await preflight.query('begin');
+              await lockCommercialLifecycle(preflight,f);
+              await assert.rejects(pool.query('insert into invoice_reversal_decisions(review_id) values($1)',[submittedReview.id]),{code:'40001'});
+            } finally {await preflight.query('rollback');preflight.release();}
+          }
+          assert.deepEqual(await financeReviews(),[0,1]);
+          assert.deepEqual(await financePreflight(),['creditReviewsAwaitingDecision']);
+          await inspectFinanceClosure();
+          await financeReviewCount('Visible invoice batches under review',0).waitFor();
+          await financeReviewCount('Visible credit requests under review',1).waitFor();
+          await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
+          try {
+            assert.deepEqual(await financeReviews(),[0,null]);
+            assert.equal(await financePreflight(),null);
+          } finally {
+            await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
+          }
           await exportUi.getByText('Submitted reversal review ' + submittedReview.id, { exact: false }).waitFor();
           assert.equal(ok(await submitReview()).review.id, submittedReview.id);
-          assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_id=$1 and action='Submit Full Line Reversal'", [submittedReview.id])).rows[0].n, 1);
+          const {rows:[{delivery_id:deliveryId}]}=await pool.query('select delivery_id from invoice_reversal_reviews where id=$1',[submittedReview.id]);
+          const reviewReceipt={requestId:originalRequest.id,policyId:policy.id,confirmationId:null,reviewerId:ids.manager.id,
+            reviewerRole:ids.manager.role,deliveryId};
+          await assertReversalLifecycleAudit(pool,{...reversalAudit,entityType:'Invoice Reversal Review',
+            id:submittedReview.id,action:'Submit Full Line Reversal',headers:new Headers(await (await sentReview).allHeaders()),
+            before:historicalOrder?null:{requestId:originalRequest.id,reviewId:null},
+            after:historicalOrder?reviewReceipt:{...reviewReceipt,reviewId:submittedReview.id,lineId:reversalLineId,
+              batchId:draft.batch.id,state:'Pending'}});
           await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_approval.decide'");
           assert.equal((await request(work + '/inbox/' + submittedReview.id + '/read', {
             method: 'POST', identity: ids.manager, body: { expectedOwnerKey: await readApprovalOwner(request, ids.manager) },
@@ -1585,14 +1717,55 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const decideReversal = (identity, data) => request(reviewPath + '/decisions', {method:'POST',identity,body:data});
           assert.equal((await decideReversal(ids.manager, {...firstCommand, confirmationId: null})).status,409);
           await pool.query("create function synthetic_refuse_stage() returns trigger language plpgsql as $$begin if new.action='Decide Full Line Reversal' then raise exception 'audit refused'; end if;return new;end$$;create trigger synthetic_refuse_stage before insert on audit_logs for each row execute function synthetic_refuse_stage()");
-          assert.equal((await decideReversal(ids.manager,firstCommand)).status,503);
+          const refusedDecision = await decideReversal(ids.manager,firstCommand);
+          assert.equal(refusedDecision.status,503);
+          const refusedOperation = refusedDecision.response.headers.get('x-operation-id');
+          assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decisions where review_id=$1',
+            [evidence.id])).rows[0].n,0);
+          assert.equal((await pool.query('select count(*)::int n from audit_logs where operation_id=$1',
+            [refusedOperation])).rows[0].n,0);
+          assert.deepEqual(await financeReviews(),[0,1]);
           assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decision_notices')).rows[0].n,0);
           await pool.query('drop trigger synthetic_refuse_stage on audit_logs');
+          if (!historicalOrder) {
+            await pool.query(`create function synthetic_downgrade_reversal_audit() returns trigger language plpgsql as $$
+              begin
+                new.old_value := null;
+                new.new_value := new.new_value - array['policyId','stageCount','status','decisionsRecorded'];
+                return new;
+              end $$;
+              create trigger synthetic_downgrade_reversal_audit before insert on audit_logs for each row
+              when (new.action='Decide Full Line Reversal') execute function synthetic_downgrade_reversal_audit()`);
+            try {
+              assert.equal((await decideReversal(ids.manager,firstCommand)).status,422);
+              assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decisions where review_id=$1',
+                [evidence.id])).rows[0].n,0);
+              assert.equal((await pool.query('select count(*)::int n from invoice_reversal_decision_notices')).rows[0].n,0);
+            } finally {
+              await pool.query('drop trigger synthetic_downgrade_reversal_audit on audit_logs; drop function synthetic_downgrade_reversal_audit()');
+            }
+          }
           await reversalCard.getByLabel('Reversal decision', {exact:true}).selectOption('Approved');
           await reversalCard.getByLabel('Reversal decision reason').fill(firstCommand.reason);
+          const firstWrite = wait(ownerUi.p, reviewPath + '/decisions', 'POST');
           await reversalCard.getByRole('button', {name:'Record reversal decision'}).click();
           await reversalCard.getByText(/1 of 2 decisions recorded/).waitFor();
+          const written = await firstWrite;
+          const afterFirst = (await body(written, 201)).review;
+          assert.deepEqual(await financeReviews(),[0,1]);
           assert.equal(ok(await decideReversal(ids.manager,firstCommand)).replayed,true);
+          await assertInvoiceCorrectionDecisionAudit(pool,{before:evidence,after:afterFirst,actor:ids.manager,
+            reason:firstCommand.reason,headers:new Headers(await written.allHeaders()),legacy:historicalOrder});
+          if (historicalOrder) {
+            const retainedAudit = () => pool.query(`select a.* from audit_logs a
+              join invoice_reversal_decisions d on a.entity_id=d.id::text
+              where d.review_id=$1 and a.action='Decide Full Line Reversal'`,[evidence.id]);
+            const before = (await retainedAudit()).rows;
+            assert.equal(before.length,1);
+            assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('193_wos06_invoice_reversal_decision_audit'));
+            assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+            assert.deepEqual((await retainedAudit()).rows,before);
+          }
           assert.equal((await decideReversal(ids.manager,{...firstCommand,decision:'Rejected'})).status,409);
           const secondInbox = ok(await request(work+'/inbox',{identity:ids.second})).notifications;
           const assigned = secondInbox.find(n=>n.kind==='invoice-reversal-decision' && n.instanceId===submittedReview.id);
@@ -1601,9 +1774,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             body:{expectedOwnerKey:await readApprovalOwner(request,ids.second)}})).notification.id,assigned.id);
           const lastDecision = process.argv.includes('--reject-reversal') ? 'Rejected' : 'Approved';
           const lastCommand = {...firstCommand, decision:lastDecision, expectedSequence:1, expectedOwnerKey:await readApprovalOwner(request,ids.second), reason:'Synthetic final review'};
-          assert.equal(ok(await decideReversal(ids.second,lastCommand),201).review.status,lastDecision);
+          const beforeFinal = ok(await request(reviewPath,{identity:ids.second})).review;
+          const finalWrite = await decideReversal(ids.second,lastCommand);
+          const afterFinal = ok(finalWrite,201).review;
+          assert.equal(afterFinal.status,lastDecision);
           assert.equal(ok(await decideReversal(ids.second,lastCommand)).replayed,true);
+          await assertInvoiceCorrectionDecisionAudit(pool,{before:beforeFinal,after:afterFinal,actor:ids.second,
+            reason:lastCommand.reason,headers:finalWrite.response.headers});
           assert.equal(ok(await request(submittedPath, {identity:ids.requester})).review.state,lastDecision);
+          assert.deepEqual(await financeReviews(),[0,0]);
+          assert.deepEqual(await financePreflight(),[]);
+          await inspectFinanceClosure();
+          await financeReviewCount('Visible credit requests under review',0).waitFor();
+          await tmBalanceRow.getByRole('cell',{name:'No visible items awaiting confirmation',exact:true}).waitFor();
+          await closureDesk.p.getByRole('region',{name:'Visible unregistered T&M valuations'})
+            .getByText('2 valuations · USD 160',{exact:true}).waitFor();
+          assert.deepEqual(closureDesk.errors,[]);
+          assert.deepEqual(closureDesk.external,[]);
           const eventKey = lastDecision === 'Approved' ? 'approval.completed' : 'approval.rejected_or_correction_required';
           const recipients = (await pool.query(
             "select recipient_id,reasons,channel from invoice_reversal_decision_notices where event_key=$1", [eventKey],
@@ -1624,6 +1811,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const creditPath = reversalBase + '/eligibility';
           const creditView = () => request(creditPath,{identity:ids.requester});
           const inspectedCredit = ok(await creditView());
+          const pendingProjectCredits=async()=>ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`,
+            {identity:ids.requester})).evidence.unregisteredApprovedCredits;
+          const creditActor={organizationScope:f,user:{sub:ids.requester.id,activeRole:ids.requester.role}};
+          const preflightCredits=(projectId=roots.project.id)=>readClosureApprovedCreditDependencies(pool,creditActor,[roots.engagement.id],projectId);
+          assert.deepEqual(await preflightCredits(),lastDecision==='Approved'?['approvedCreditsAwaitingRegistration']:[]);
+          assert.deepEqual(await preflightCredits('synthetic-unrelated-project'),[]);
+          assert.deepEqual(await pendingProjectCredits(),lastDecision==='Approved'
+            ? [{currency:inspectedCredit.source.currency,count:1,amount:inspectedCredit.source.amount}] : []);
+          if (lastDecision==='Approved') {
+            const actor={sub:ids.requester.id,activeRole:ids.requester.role};
+            assert.deepEqual(await readApprovedCreditsAwaitingRegistration(pool,{
+              organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},user:actor,
+            },[roots.engagement.id],'synthetic-unrelated-project'),[]);
+            assert.equal(await readApprovedCreditsAwaitingRegistration(pool,{
+              organizationScope:{organizationId:f.organizationId,legalEntityId:'synthetic-unassigned-entity'},user:actor,
+            },[roots.engagement.id],roots.project.id),null);
+          }
           const creditCommand = {
             expectedOwnerKey:requesterKey, reviewId:submittedReview.id,
             decisionId:inspectedCredit.source?.decisionId ?? submittedReview.id,
@@ -1650,17 +1854,32 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               when(new.action='Issue Full Line Reversal') execute function synthetic_refuse_credit_audit()`);
             assert.equal((await issueCredit()).status,503);
             assert.equal(ok(await creditView()).receipt,null);
+            assert.deepEqual(await pendingProjectCredits(),
+              [{currency:inspectedCredit.source.currency,count:1,amount:inspectedCredit.source.amount}]);
             assert.equal((await pool.query('select count(*)::int n from billing_eligibility_events where reversal_decision_id=$1',[creditCommand.decisionId])).rows[0].n,0);
             await pool.query('drop trigger synthetic_refuse_credit on audit_logs');
+            await withIncompleteReversalAudit(pool,issueCredit);
+            assert.equal(ok(await creditView()).receipt,null);
             await lineSelect.selectOption(evidence.lineId);
             await exportUi.getByRole('button',{name:'Check reversal request'}).click();
             await checkRoute.click();
             await exportUi.getByRole('button',{name:'Inspect corrective billing eligibility'}).click();
             await exportUi.getByLabel('Credit issuance reason').fill(creditCommand.reason);
+            const sentCredit=wait(requester.p,creditPath,'POST');
             await exportUi.getByRole('button',{name:'Issue approved-unbilled credit'}).click();
             await exportUi.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
             const receipt = ok(await creditView()).receipt;
+            assert.equal(ok(await issueCredit()).replayed,true);
+            await assertReversalLifecycleAudit(pool,{...reversalAudit,reason:creditCommand.reason,entityType:'Billing Eligibility Event',
+              id:receipt.eventId,action:'Issue Full Line Reversal',headers:new Headers(await (await sentCredit).allHeaders()),
+              before:{decisionId:creditCommand.decisionId,eventId:null},
+              after:{eventId:receipt.eventId,itemId:receipt.itemId,reviewId:submittedReview.id,requestId:originalRequest.id,
+                decisionId:creditCommand.decisionId,originalEventId:inspectedCredit.source.originalEventId,
+                confirmationId:creditCommand.confirmationId,currency:inspectedCredit.source.currency,
+                amount:inspectedCredit.source.amount,eligibleOn:creditCommand.eligibleOn}});
             assert.equal(receipt.amount,inspectedCredit.source.amount);
+            assert.deepEqual(await pendingProjectCredits(),[]);
+            assert.deepEqual(await preflightCredits(),[]);
             const register = '/api/v1/invoice-csv/issued-credits?engagementId=' + encodeURIComponent(roots.engagement.id);
             const list = ok(await request(register,{identity:ids.requester}));
             assert.deepEqual(list.credits.map(c=>[c.itemId,c.eventId,c.originalEventId,c.amount]),[[receipt.itemId,receipt.eventId,receipt.originalEventId,receipt.amount]]);
@@ -1702,6 +1921,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const reviewResponse=wait(p,approvalRoute+'/requests','POST');
             await ui.getByRole('button',{name:'Submit invoice Draft for review'}).click();
             const creditReview=(await body(reviewResponse,201)).approval;
+            assert.deepEqual(await financeReviews(),[1,0],'a correction batch follows its retained T&M project');
+            assert.deepEqual(await financePreflight(),['invoiceApprovalsAwaitingDecision']);
             const correctionDecision=approvalRoute+'/instances/'+creditReview.id+'/decisions';
             const firstCredit={expectedOwnerKey:await readApprovalOwner(request,ids.manager),requestId:randomUUID(),
               expectedSequence:0,decision:'Approved',reason:'Synthetic first correction decision'};
@@ -1710,6 +1931,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               expectedSequence:1,decision:'Rejected',reason:'Synthetic correction draft review'};
             assert.equal(ok(await request(correctionDecision,{method:'POST',identity:ids.second,body:rejectCredit}),201).approval.state.status,'Rejected');
             assert.equal(ok(await request(correctionDecision,{method:'POST',identity:ids.second,body:rejectCredit})).replayed,true);
+            assert.deepEqual(await financeReviews(),[0,0]);
             const creditInbox=ok(await request('/api/v1/work-approvals/inbox',{identity:ids.reader})).notifications;
             assert.ok(creditInbox.some(n=>n.instanceId===creditReview.id && n.reasons.includes('affected_worker')));
             await exportUi.getByLabel('Correction batch reason').fill('Synthetic release credit');
@@ -1783,7 +2005,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               {currency: creditRow.currency, boundary: 'MANUALLY_CONFIRMED_LINE', lineCount: 2, amount: '0'});
             assert.deepEqual(ok(await request(pricingPath,{identity:ids.requester})).pricing,pricing);
             const consumed=ok(await request(poPath,{identity:ids.requester})).commitment;
-            assert.deepEqual([consumed.committed,consumed.consumed,consumed.remaining,consumed.warning],['0','80.0000','20.0000',true]);
+            assert.deepEqual([consumed.committed,consumed.consumed,consumed.remaining,consumed.warning],['0','80.0000',`${orderRemaining.toFixed(4)}`,true]);
             assert.equal((await request('/api/v1/invoice-csv/batches/'+draft.batch.id+'/exported-credits',{identity:ids.denied})).status,404);
             assert.equal(receipt.originalEventId,inspectedCredit.source.originalEventId);
             assert.equal(ok(await issueCredit()).replayed,true);
@@ -1841,7 +2063,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await exportUi.getByRole('region', { name: 'Verified invoice CSV' }).count(), 0);
           assert.deepEqual(requester.errors, []);
           assert.deepEqual(requester.external, []);
-          await verifyPurchaseOrderNotices({pool,request,ids,roots,orderId:riskRegister.orders[0].id,scope:f,today:fx.today,work,open,historicalOrder,origin});
+          await verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,roots,orderId:riskRegister.orders[0].id,orderNumber,
+            commitmentLineId:line.lineId,scope:f,today:fx.today,work,open,historicalOrder,origin});
           console.log('real React/API/PostgreSQL approved invoice CSV download passed.');
         } finally {
           for (const ctx of contexts) await ctx.close();

@@ -89,6 +89,8 @@ The control rejects:
 
 An identical retry with the same idempotency key and canonical request returns the existing line/membership result. Reusing that key with changed input, using a different key while occupancy exists or racing a concurrent request returns a stable conflict.
 
+A correction draft selected from multiple whole credit items acquires their occupancies in one transaction. If one item is occupied, refuse the request without persisting a new batch, line, occupancy or successful reservation audit for any selected item.
+
 Historical line/membership records are immutable and remain available for audit and reconciliation. They do not replace the current-occupancy control.
 
 ### Canonical batch states and occupancy
@@ -207,6 +209,8 @@ A version with a capacity policy may waive overage or select a contract hourly r
 Retainer monetary terms may select half-up, half-even or round-down with zero to four decimal places in contract currency. Round the base fee and excess-hour extension separately and sum the rounded components. A missing rounding policy or unresolved rate leaves the monetary period total unavailable. Only full service periods starting on or after the contract version’s effective date can contribute capacity, carry-forward or a period price. Partial periods require explicit revised coverage. Approved work hours remain visible.
 
 An authorized preparer may inspect current period evidence and retain a statement after its inclusive UTC end date. The statement freezes the applicable terms, capacity and pricing policy, approved entry/submission/decision references, source quantities and rate approval, plus rounded monetary components. Carry-forward statements include contributing prior service periods on that version. Each revision pins its predecessor and reviewed evidence hash. Append-only statement preparation grants no billing eligibility. Independent approval remains required.
+
+Closure preflight includes a zero-base period after its inclusive end date when reconciled approved work exceeds the allowance under an adopted hourly overage policy. Prepare and review the statement after resolving any unavailable rate or rounding policy. If an earlier approval recorded a different excess quantity, reconcile the retained evidence before proceeding. Billing registration still requires an independently approved statement and a positive approved amount.
 
 A separately authorized, entity-wide reviewer can approve or reject the latest prepared statement once, with a reason, while its current source hash matches. The reviewer and preparer must be distinct accounts with different active worker identities in the selected entity. A changed preparer link invalidates its identity witness even if restored. A reviewer who changed worker links after preparation must review a later preparation or leave the decision to another authorized reviewer. Rejected statements and statements with an obsolete preparer identity can be prepared again with a predecessor reference. A pending statement can also be renewed with a different reason to establish a fresh review window. Concurrent preparation and review serialize before the reviewer reads its version. Review decisions are immutable and audited.
 

@@ -3,7 +3,12 @@ import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { processInvoiceStageNotices } from '../server/modules/invoice-approval/stage-notices.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
+import { assertCommercialPolicyPublication } from './support/commercial-policy-publication-audit-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -52,6 +57,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
   await grantAmendmentPermissions(pool);
+  const escalation = {id:randomUUID(), username:'synthetic-invoice-escalation', role:'Admin'};
+  await pool.query("insert into users(id,username,email,status) values($1,$2,$3,'Active')",
+    [escalation.id,escalation.username,escalation.username+'@example.test']);
+  await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[escalation.id]);
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
+    [escalation.id,f.organizationId,f.legalEntityId]);
+  const delegate = {
+    id:randomUUID(), username:'synthetic-invoice-delegate', role:'Admin',
+    employeeRecordId:'synthetic-invoice-delegate-worker', employeeId:'synthetic-invoice-delegate-worker',
+  };
+  await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
+    values($1,$1,'Synthetic invoice delegate','delegate@example.test','Reviewer','Finance','US','director-commercial','Active',$2,$3)`,
+    [delegate.employeeRecordId,f.organizationId,f.legalEntityId]);
+  await pool.query("insert into users(id,username,email,status,employee_record_id,employee_id) values($1,$2,$3,'Active',$4,$4)",
+    [delegate.id,delegate.username,delegate.username+'@example.test',delegate.employeeRecordId]);
+  await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[delegate.id]);
+  await pool.query("insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)",
+    [delegate.id,f.organizationId,f.legalEntityId]);
   for (const k of [
     'commercial.rate_candidates.view',
     'commercial.rate_candidates.manage',
@@ -829,8 +852,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               },
               {
                 user: {
-                  id: identity.id,
-                  employeeId: identity.id,
+                  id: identity.employeeRecordId || identity.employeeId || identity.id,
+                  employeeId: identity.employeeId || identity.id,
                   userName: identity.username,
                   name: 'Synthetic invoice actor',
                   role: 'Admin',
@@ -888,7 +911,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await load(requester)).effectivePolicy, null);
           let { p, ui } = requester;
           await ui.getByLabel('Invoice approval policy effective from').fill(fx.today);
-          await ui.getByLabel('Invoice approval policy locale').fill('en-US');
+          await ui.getByLabel('Invoice approval policy locale').fill('fr');
+          await ui.getByLabel('Invoice review stage duration in minutes').fill('2');
+          await ui.getByLabel('Remind invoice approvers before the deadline').fill('1');
+          await ui.getByLabel('Invoice escalation account ID').fill(escalation.id);
+          await ui.getByLabel('Overdue notification title').fill('Facture en retard');
+          await ui.getByLabel('Overdue notification body').fill('Étape {{stageNumber}} pour {{sourceRef}}.');
           await ui.getByLabel('Invoice approval completion in-app').selectOption('yes');
           await ui.getByLabel('Invoice approval stage 1 user ID').fill(ids.manager.id);
           await ui.getByLabel('Invoice approval stage 1 role').fill('Admin');
@@ -904,10 +932,29 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByRole('button', { name: 'Record invoice approval policy' }).click();
           const savedPolicy = await body(policyWait, 201),
             policy = savedPolicy.policy;
+          assert.equal(policy.definition.stageDueMinutes, 2);
+          assert.equal(policy.definition.reminderLeadMinutes, 1);
+          assert.equal(policy.definition.escalationUserId, escalation.id);
+          const settingsAudit = await pool.query(`select old_value,new_value from audit_logs
+            where module='Invoice Batch Approval' and action='Configure Stage Notifications' and entity_id=$1`,[policy.id]);
+          assert.deepEqual(settingsAudit.rows,[{old_value:null,new_value:{
+            reminderLeadMinutes:1,escalationUserId:escalation.id,overdueTemplateConfigured:true,
+          }}]);
+          const invalidEscalation = await request(approvalRoute + '/policies', {
+            method:'POST', identity:ids.requester,
+            body:{expectedOwnerKey:await readApprovalOwner(request,ids.requester),requestId:randomUUID(),
+              engagementId:roots.engagement.id,expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),
+              reason:'Synthetic unavailable escalation account',definition:{...policy.definition,escalationUserId:ids.reader.id}},
+          });
+          assert.equal(invalidEscalation.status,403,JSON.stringify(invalidEscalation.body));
+          await assertCommercialPolicyPublication(pool, {
+            entityType: 'InvoiceBatchPolicy', policy, date: fx.today, actor: ids.requester,
+            legacyAfter: { policyId: policy.id, engagementId: roots.engagement.id, stageDueMinutes: 2 },
+          });
           await ui
             .getByText('Operation recorded. Reload the current batch and reviews before another action.')
             .waitFor();
-          let latest = policy.id;
+          let latest = policy;
           for (let day = 1; day <= 21; day++) {
             latest = ok(
               await request(approvalRoute + '/policies', {
@@ -916,7 +963,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 body: {
                   expectedOwnerKey: savedPolicy.ownerKey,
                   requestId: randomUUID(),
-                  expectedLatestId: latest,
+                  expectedLatestId: latest.id,
                   engagementId: roots.engagement.id,
                   effectiveFrom: shift(fx.today, day),
                   definition: policy.definition,
@@ -924,16 +971,44 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 },
               }),
               201,
-            ).policy.id;
+            ).policy;
           }
           const scheduled = await load(requester);
           assert.equal(scheduled.effectivePolicy.id, policy.id);
           assert.ok(scheduled.truncated && !scheduled.policies.some((row) => row.id === policy.id));
           await ui.getByLabel('Invoice approval policy effective from').fill(shift(fx.today, 22));
+          await ui.getByLabel('Invoice review stage duration in minutes').fill('');
           policyWait = wait(p, approvalRoute + '/policies', 'POST');
           await ui.getByRole('button', { name: 'Record invoice approval policy' }).click();
           const nextPolicy = (await body(policyWait, 201)).policy;
-          assert.equal(nextPolicy.previousId, latest);
+          assert.equal(nextPolicy.definition.stageDueMinutes, undefined);
+          await assertCommercialPolicyPublication(pool, {
+            entityType: 'InvoiceBatchPolicy', policy: nextPolicy, date: shift(fx.today, 22), actor: ids.requester,
+            prior: latest, priorDate: shift(fx.today, 21),
+            changedRules: ['stageDueMinutes', 'reminderLeadMinutes', 'escalationUserId', 'overdueTemplate'],
+            legacyBefore: { policyId: latest.id, stageDueMinutes: 2 },
+            legacyAfter: { policyId: nextPolicy.id, engagementId: roots.engagement.id, stageDueMinutes: null },
+          });
+          const unauditedDeadlineRequest = randomUUID();
+          await pool.query(`create function omit_invoice_deadline_audit() returns trigger language plpgsql as $$
+            begin new.new_value := new.new_value - 'stageDueMinutes'; return new; end $$;
+            create trigger omit_invoice_deadline_audit before insert on audit_logs for each row
+              when (new.action='Configure Policy' and new.module='Invoice Batch Approval')
+              execute function omit_invoice_deadline_audit()`);
+          try {
+            const unaudited = await request(approvalRoute + '/policies', {
+              method:'POST', identity:ids.requester,
+              body:{expectedOwnerKey:await readApprovalOwner(request,ids.requester), requestId:unauditedDeadlineRequest,
+                engagementId:roots.engagement.id, expectedLatestId:nextPolicy.id, effectiveFrom:shift(fx.today,23),
+                definition:{...policy.definition,stageDueMinutes:2}, reason:'Synthetic missing deadline audit'},
+            });
+            assert.equal(unaudited.status, 409, JSON.stringify(unaudited.body));
+            const persisted = await pool.query('select 1 from invoice_batch_approval_policies where request_id=$1', [unauditedDeadlineRequest]);
+            assert.equal(persisted.rowCount, 0);
+          } finally {
+            await pool.query('drop trigger omit_invoice_deadline_audit on audit_logs; drop function omit_invoice_deadline_audit()');
+          }
+          assert.equal(nextPolicy.previousId, latest.id);
           await ui
             .getByText('Operation recorded. Reload the current batch and reviews before another action.')
             .waitFor();
@@ -1016,9 +1091,126 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             1,
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
+          const timedReviewId = review.id;
+          await seedRequiredApprovalStageChannels(pool,ids.manager.id);
+          const grantPath = '/api/v1/work-approvals/delegations';
+          const namedSecond = await open(ids.second);
+          const grantsUi = namedSecond.p.getByRole('region',{name:'Prospective canonical delegation'});
+          const grantChoices = wait(namedSecond.p,grantPath+'/choices');
+          await grantsUi.getByRole('button',{name:'Load canonical delegation configuration'}).click();
+          assert.equal((await body(grantChoices)).invoiceDelegation,true);
+          const since = new Date(Date.now()+45_000).toISOString();
+          const until = new Date(Date.now()+20*60_000).toISOString();
+          const grantDefinition = {
+            delegateUserId:delegate.id,role:'Admin',invoiceBatchIds:[draft.batch.id],sourceKinds:['Invoice'],
+            clockBasis:'UTC',cohort:'NewInstances',startsAt:since,endsAt:until,
+          };
+          const outOfScopeGrant = await request(grantPath,{method:'POST',identity:ids.second,body:{
+            expectedOwnerKey:await readApprovalOwner(request,ids.second),requestId:randomUUID(),
+            definition:{...grantDefinition,invoiceBatchIds:[randomUUID()]},reason:'Synthetic unscoped invoice delegation',
+          }});
+          assert.equal(outOfScopeGrant.status,422,JSON.stringify(outOfScopeGrant.body));
+          await grantsUi.getByLabel('Existing delegate account').selectOption(delegate.id);
+          await grantsUi.getByLabel('Delegated held role').selectOption('Admin');
+          await grantsUi.getByLabel('Delegation source kinds').selectOption('Invoice');
+          await grantsUi.getByLabel('Invoice batch IDs').fill(draft.batch.id);
+          await grantsUi.getByLabel('Delegation clock').selectOption('UTC');
+          await grantsUi.getByLabel('Delegation cohort').selectOption('NewInstances');
+          await grantsUi.getByLabel('Delegation starts UTC').fill(since);
+          await grantsUi.getByLabel('Delegation ends UTC').fill(until);
+          await grantsUi.getByLabel('Delegation adoption reason').fill('Synthetic prospective invoice delegation');
+          const grantWait = wait(namedSecond.p,grantPath,'POST');
+          await grantsUi.getByRole('button',{name:'Record prospective canonical delegation'}).click();
+          const grant = (await body(grantWait,201)).delegation;
+          assert.deepEqual(grant.definition,grantDefinition);
+          const duplicateGrant = await request(grantPath,{method:'POST',identity:ids.second,body:{
+            expectedOwnerKey:await readApprovalOwner(request,ids.second),requestId:randomUUID(),
+            definition:grantDefinition,reason:'Synthetic overlapping invoice delegation',
+          }});
+          assert.equal(duplicateGrant.status,409,JSON.stringify(duplicateGrant.body));
+          assert.equal(ok(await request(approvalRoute+'/instances/'+timedReviewId,{identity:delegate})).approval.delegations,undefined);
+          const firstDeadline = new Date(Date.parse(review.createdAt) + 120_000).toISOString();
+          assert.deepEqual(review.stageDeadline, {
+            stage:0, dueAt:firstDeadline, observedAt:review.stageDeadline?.observedAt, overdue:false,
+          });
+          const overduePath = approvalRoute + '/instances?' + new URLSearchParams({engagementId:roots.engagement.id, timing:'overdue'});
+          assert.deepEqual(ok(await request(overduePath)).approvals, []);
+          const attempts = async (kind, instanceId = timedReviewId, stage = 0) => (await pool.query(`select a.attempt,a.failure,a.created_at,count(r.id)::int as receipts
+            from invoice_stage_notice_clocks c join invoice_stage_notice_events e on e.action_id=c.action_id
+            join invoice_stage_notice_attempts a on a.event_id=e.id
+            left join invoice_stage_notice_receipts r on (r.event_id,r.attempt)=(a.event_id,a.attempt)
+            where c.instance_id=$1 and c.stage=$2 and e.kind=$3 group by a.event_id,a.attempt order by a.attempt`,
+          [instanceId,stage,kind])).rows;
+          const waitUntil = async (time) => {
+            const remaining = time-Date.now()+80;
+            if (remaining>0) await delay(remaining);
+          };
+          await processInvoiceStageNotices(pool);
+          assert.deepEqual(await attempts('Reminder'), []);
+          await waitUntil(Date.parse(firstDeadline)-60_000);
+          await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
+          assert.deepEqual((await attempts('Reminder')).map(x=>[x.attempt,x.failure,x.receipts]), [[1,null,1]]);
+          const setEscalationScope = active => pool.query(`update user_organization_scopes set active=$1
+            where user_id=$2 and organization_id=$3 and legal_entity_id=$4`,[active,escalation.id,f.organizationId,f.legalEntityId]);
+          await setEscalationScope(false);
+          let failedDelivery;
+          try {
+            await waitUntil(Date.parse(firstDeadline));
+            await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
+            const overdueAttempts = await attempts('Overdue');
+            assert.deepEqual(overdueAttempts.map(x=>[x.attempt,x.failure,x.receipts]), [[1,'RECIPIENT_UNAVAILABLE',0]]);
+            await assertTimedApprovalAudits(pool,f,timedReviewId,'InvoiceBatch',[
+              ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],
+            ]);
+            failedDelivery = overdueAttempts[0].created_at;
+          } finally {
+            await setEscalationScope(true);
+          }
+          await processInvoiceStageNotices(pool);
+          assert.equal((await attempts('Overdue')).length,1);
+          const escalationView = ok(await request(approvalRoute+'/instances/'+timedReviewId,{identity:escalation}));
+          const forbiddenDecision = await request(approvalRoute+'/instances/'+timedReviewId+'/decisions',{
+            method:'POST', identity:escalation,
+            body:{expectedOwnerKey:escalationView.ownerKey,requestId:randomUUID(),expectedSequence:0,
+              decision:'Approved',reason:'Synthetic escalation target cannot decide'},
+          });
+          assert.equal(forbiddenDecision.status,409,JSON.stringify(forbiddenDecision.body));
+          assert.equal(forbiddenDecision.body.error.code,'INVOICE_APPROVAL_CONFLICT');
+          assert.deepEqual(ok(await request(approvalRoute+'/instances/'+timedReviewId)).approval.state,
+            {status:'Pending',sequence:0,currentStage:0});
+          await load(requester);
+          const overdueResponse = p.waitForResponse(response => {
+            const url = new URL(response.url());
+            return url.pathname === approvalRoute + '/instances' && url.searchParams.get('timing') === 'overdue';
+          });
+          await ui.getByRole('button', {name:'Show overdue invoice reviews'}).click();
+          const overdue = await body(overdueResponse);
+          assert.deepEqual(overdue.approvals.map(row => row.id), [review.id]);
+          assert.equal(overdue.approvals[0].stageDeadline.overdue, true);
+          assert.equal((await request(overduePath, {identity:ids.reader})).status, 403);
+          const outside = await request(overduePath, {scope:{organizationId:f.organizationId, legalEntityId:f.otherLegalEntityId}});
+          assert.equal(outside.status, 403);
+          assert.equal(outside.body.approvals, undefined);
+          await ui.getByText('Showing overdue invoice review stages.').waitFor();
+          await ui.getByLabel('Invoice batch review', {exact:true}).selectOption(review.id);
+          await ui.getByRole('button', {name:'Inspect invoice review'}).click();
+          await ui.getByRole('region', {name:'Inspected invoice review'}).getByText(/Stage 1 due.*Overdue/).waitFor();
+          assert.deepEqual(ok(await request(overduePath + '&after=' + review.id)).approvals, []);
+          const loadInbox = async identity => {
+            const notifications=[];
+            let after, ownerKey;
+            do {
+              const page=ok(await request(`${work}/inbox${after?`?after=${encodeURIComponent(after)}`:''}`,{identity}));
+              notifications.push(...page.notifications);
+              ownerKey=page.ownerKey;
+              after=page.nextAfter;
+            } while (after);
+            return {notifications,ownerKey};
+          };
+          let delegatedOverdue;
           for (const [identity, sequence] of [
             [ids.manager, 0],
-            [ids.second, 1],
+            [delegate, 1],
           ]) {
             const actor = await open(identity);
             await load(actor);
@@ -1030,7 +1222,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await inbox.getByRole('button', { name: 'Load my governed notifications' }).click();
               const inboxData = await body(inboxWait),
                 notice = inboxData.notifications.find(
-                  (x) => x.kind === 'invoice-batch-approval' && x.instanceId === review.id,
+                  (x) => x.kind === 'invoice-batch-approval' && x.instanceId === review.id && !x.reminder,
                 );
               assert(notice, 'Named approver receives canonical in-app event');
               const card = inbox.getByRole('article', { name: 'Governed notification ' + notice.id });
@@ -1040,6 +1232,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 .getByRole('button', { name: 'Mark governed notification read ' + notice.id })
                 .click();
               assert((await body(readWait)).notification.readAt);
+              const reminder = inboxData.notifications.find(x=>x.kind==='invoice-batch-approval'&&x.instanceId===timedReviewId&&x.reminder);
+              assert.equal(reminder?.readAt,null);
+              const reminderCard = inbox.getByRole('article',{name:'Governed notification '+reminder.id});
+              await reminderCard.getByRole('heading',{name:/Reminder - /}).waitFor();
+              const reminderRead = wait(page,work+'/inbox/'+reminder.id+'/read','POST');
+              await reminderCard.getByRole('button',{name:'Mark governed notification read '+reminder.id}).click();
+              assert((await body(reminderRead)).notification.readAt);
             }
             if (sequence === 0) {
               const bulk = page.getByRole('region', { name: 'Reviewed invoice bulk decisions' });
@@ -1049,6 +1248,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await bulk.getByRole('button', { name: 'Inspect invoice bulk source' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
+              assert.equal(inspected.approval.delegations,undefined);
               await bulk.getByLabel('Invoice bulk decision').selectOption('Approved');
               await bulk.getByLabel('Invoice bulk reason').fill('Synthetic reviewed decision');
               await bulk.getByLabel('I inspected this retained source and stage').check();
@@ -1282,12 +1482,57 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await a.getByRole('button', { name: 'Inspect invoice review' }).click();
               const inspected = await body(w);
               assert.equal(inspected.batch.lineCount, 1);
+              const delegated = inspected.approval.delegations[0];
+              assert.equal(delegated.delegationId,grant.id);
+              assert.equal(delegated.delegateUserId,delegate.id);
+              assert.equal(delegated.eligible,true);
+              const delegatedInbox = ok(await request(work+'/inbox',{identity:delegate}));
+              assert(delegatedInbox.notifications.some(n=>n.instanceId===review.id &&
+                n.eventKey==='approval.action_required' && n.transitionSequence===1));
+              await a.getByRole('region',{name:'Retained canonical delegation evidence'}).getByText(/Stage 2: named account/).waitFor();
+              const secondDeadline = new Date(Date.parse(inspected.approval.transitions[0].createdAt) + 120_000).toISOString();
+              assert.deepEqual(inspected.approval.stageDeadline, {
+                stage:1, dueAt:secondDeadline, observedAt:inspected.approval.stageDeadline?.observedAt, overdue:false,
+              });
+              assert.deepEqual(ok(await request(overduePath)).approvals, []);
+              await waitUntil(Date.parse(secondDeadline)-60_000);
+              await processInvoiceStageNotices(pool);
+              for (const receiptOwner of [ids.second,delegate]) {
+                const inbox = ok(await request(work+'/inbox',{identity:receiptOwner}));
+                assert(inbox.notifications.some(n=>n.instanceId===review.id && n.transitionSequence===1 && n.reminder===true));
+              }
+              assert.deepEqual(await attempts('Overdue',review.id,1),[]);
+              await waitUntil(Date.parse(secondDeadline));
+              await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
+              assert.deepEqual((await attempts('Overdue',review.id,1)).map(row=>[row.attempt,row.failure,row.receipts]),[[1,null,3]]);
+              const overdueReceipts=await Promise.all([
+                [ids.second,'current_stage_approver'],[delegate,'current_stage_approver'],[escalation,'escalation_target'],
+              ].map(async ([recipient,reason])=>{
+                const currentInbox=await loadInbox(recipient);
+                const matches=currentInbox.notifications.filter(n=>n.instanceId===review.id&&
+                  n.transitionSequence===1&&n.eventKey==='approval.overdue_or_escalated');
+                assert.equal(matches.length,1);
+                const [receipt]=matches;
+                assert.deepEqual(receipt.reasons,[reason]);
+                assert.equal(receipt.policyClass,'CONTROL_MANDATORY');
+                assert.equal(receipt.locale,'fr');
+                await assertApprovalStageIntent(pool,receipt,recipient.id,'InvoiceBatch');
+                return receipt;
+              }));
+              assert.equal(new Set(overdueReceipts.map(row=>row.eventId)).size,1);
+              assert.equal(new Set(overdueReceipts.map(row=>row.operationId)).size,1);
+              assert.equal(new Set(overdueReceipts.map(row=>row.deliveryId)).size,3);
+              [,delegatedOverdue]=overdueReceipts;
+              assert.deepEqual(ok(await request(overduePath,{identity:delegate})).approvals.map(row=>row.id),[review.id]);
               await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
               await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
               w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
               await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
               const decided = await body(w, 201);
               assert.equal(decided.approval.state.sequence, sequence + 1);
+              assert.equal(decided.approval.transitions[1].actorId,delegate.id);
+              assert.equal(decided.approval.transitions[1].delegationBindingId,delegated.id);
+              assert.equal(decided.approval.stageDeadline, undefined);
             }
             assert.equal(
               (
@@ -1301,6 +1546,62 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.deepEqual(actor.external, []);
           }
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Approved');
+          ok(await request(grantPath+'/'+grant.id+'/revoke',{method:'POST',identity:ids.second,body:{
+            expectedOwnerKey:await readApprovalOwner(request,ids.second),requestId:randomUUID(),reason:'Synthetic invoice delegation revoked',
+          }}),201);
+          const retainedReview = ok(await request(approvalRoute+'/instances/'+review.id,{identity:delegate})).approval;
+          assert.equal(retainedReview.delegations[0].eligible,false);
+          assert.equal(retainedReview.transitions[1].delegationBindingId,retainedReview.delegations[0].id);
+          const revokedInbox=await loadInbox(delegate);
+          assert(revokedInbox.notifications.some(row=>row.id===delegatedOverdue.id));
+          const readDelegate=expectedOwnerKey=>request(`${work}/inbox/${delegatedOverdue.id}/read`,{method:'POST',identity:delegate,
+            body:{expectedOwnerKey}});
+          const setDelegateScope=active=>pool.query(`update user_organization_scopes set active=$1
+            where user_id=$2 and (organization_id,legal_entity_id)=($3,$4)`,[active,delegate.id,f.organizationId,f.legalEntityId]);
+          await setDelegateScope(false);
+          try {
+            assert.equal((await readDelegate(revokedInbox.ownerKey)).status,403);
+          } finally { await setDelegateScope(true); }
+          assert(ok(await readDelegate(await readApprovalOwner(request,delegate))).notification.readAt);
+          const namedAfterRevocation=await loadInbox(ids.second);
+          const retainedOverdue=namedAfterRevocation.notifications.find(row=>row.eventId===delegatedOverdue.eventId);
+          assert(retainedOverdue);
+          const readNamed=ok(await request(`${work}/inbox/${retainedOverdue.id}/read`,{method:'POST',identity:ids.second,
+            body:{expectedOwnerKey:namedAfterRevocation.ownerKey}}));
+          assert(readNamed.notification.readAt);
+          console.log('Delegated invoice stage overdue produced one event, three scoped Email intents and scope-checked historical receipts.');
+          await waitUntil(failedDelivery.getTime()+60_000);
+          await Promise.all([processInvoiceStageNotices(pool),processInvoiceStageNotices(pool)]);
+          assert.deepEqual((await attempts('Overdue')).map(x=>[x.attempt,x.failure,x.receipts]),
+            [[1,'RECIPIENT_UNAVAILABLE',0],[2,null,2]]);
+          const owner = ok(await request(work + '/inbox',{identity:escalation}));
+          const escalated = owner.notifications.find(x=>x.instanceId===timedReviewId&&x.eventKey==='approval.overdue_or_escalated');
+          assert.deepEqual(escalated?.reasons,['escalation_target']);
+          assert.equal(escalated.policyClass,'CONTROL_MANDATORY');
+          assert.equal(escalated.locale,'fr');
+          assert.equal(escalated.title,'Facture en retard');
+          assert.equal(escalated.body,'Étape 1 pour invoice-batch/'+draft.batch.id+'.');
+          const named = ok(await request(work + '/inbox',{identity:ids.manager}));
+          const namedNotice = named.notifications.find(x=>x.eventId===escalated.eventId);
+          assert.deepEqual(namedNotice?.reasons,['current_stage_approver']);
+          await assertApprovalStageIntent(pool,namedNotice,ids.manager.id,'InvoiceBatch');
+          await assertApprovalStageIntent(pool,escalated,escalation.id,'InvoiceBatch');
+          const readEscalation = (identity, expectedOwnerKey) => request(work+'/inbox/'+escalated.id+'/read',{
+            method:'POST', identity, body:{expectedOwnerKey},
+          });
+          assert.equal((await readEscalation(ids.manager,named.ownerKey)).status,404);
+          const escalationBrowser = await open(escalation);
+          const escalationInbox = escalationBrowser.p.getByRole('region',{name:'Canonical work approval notifications'});
+          await escalationInbox.getByRole('button',{name:'Load my governed notifications'}).click();
+          const overdueCard = escalationInbox.getByRole('article',{name:'Governed notification '+escalated.id});
+          await overdueCard.getByRole('heading',{name:'Facture en retard'}).waitFor();
+          const escalatedRead = wait(escalationBrowser.p,work+'/inbox/'+escalated.id+'/read','POST');
+          await overdueCard.getByRole('button',{name:'Mark governed notification read '+escalated.id}).click();
+          assert((await body(escalatedRead)).notification.readAt);
+          assert.equal(ok(await request(work+'/inbox',{identity:ids.manager})).notifications.find(x=>x.id===namedNotice.id).readAt,null);
+          const retainedTiming = ok(await request(approvalRoute+'/instances/'+timedReviewId)).approval.stageNoticeDeliveries;
+          assert.deepEqual(retainedTiming.map(x=>[x.stage,x.kind,x.attempts,x.status]),
+            [[0,'Reminder',1,'Delivered'],[0,'Overdue',2,'Delivered']]);
           await requester.p.evaluate(() =>
             window.dispatchEvent(new Event('workos:organization-scope-switch-requested')),
           );

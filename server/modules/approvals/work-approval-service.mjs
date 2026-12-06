@@ -4,6 +4,8 @@ import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalState, approvalEven
 import { canonicalHours } from '../../../shared/work-hours.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { WorkPolicyError, lockWorkPolicy } from '../work-capture/assignment-work-policy.mjs';
+import {applyTimesheetDecision} from '../work-capture/timesheet-decision.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 export const workApprovalFail = (code, message, status = 409) => { throw new WorkPolicyError(code, message, status); };
 export const workApprovalScope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 export const setWorkApprovalContext = async (c, req, instanceId = null) => c.query("select set_config('workos.work_approval_context',$1,true)", [JSON.stringify({ actorId: req.user.sub, activeRole: req.user.activeRole, operationId: req.operationId, organizationId: req.organizationScope.organizationId, legalEntityId: req.organizationScope.legalEntityId, instanceId })]);
@@ -115,7 +117,13 @@ const emit = async (c, req, v, key, sequence, stage, operationId, reason, o) => 
     await c.query('insert into work_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,template_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [id, v.i.id, sequence, stage, key, mandatory ? 'ACTION_REQUIRED' : 'INFORMATIONAL', template.id, operationId, template.locale, rendered.title, rendered.body]);
     for (const r of recipients) {
         const preference = (await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2', [r.userId, key])).rows[0], decision = mandatory ? 'Required' : !v.policy.definition.completionInApp ? 'SuppressedPolicy' : preference?.in_app === false ? 'SuppressedPreference' : 'Enabled';
-        await c.query('insert into work_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [randomUUID(), id, r.userId, r.reasons, ['Required', 'Enabled'].includes(decision), decision]);
+        const recipientId = randomUUID();
+        await c.query('insert into work_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [recipientId, id, r.userId, r.reasons, ['Required', 'Enabled'].includes(decision), decision]);
+        await enqueueApprovalNoticeChannels(c, req, {
+          eventKey:key,
+            sourceKind:'Work', eventId:id, recipientId, accountId:r.userId, operationId,
+            templateId:template.id, locale:template.locale, reasons:r.reasons,
+        });
     }
     return id;
 };
@@ -182,8 +190,7 @@ export const decideWorkApproval = async (c, req, id, input, o) => {
     const saved = (await c.query('insert into work_approval_transitions(id,instance_id,sequence,stage,decision,actor_id,active_role,request_id,request_fingerprint,reason,operation_id,outcome)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)returning *', [randomUUID(), id, sequence, v.state.currentStage, input.decision, req.user.sub, req.user.activeRole, input.requestId, fingerprint, input.reason, req.operationId, JSON.stringify(next)])).rows[0];
     await delegationReceiptProof(c,'Work',[saved]);
     if (next.status !== 'Pending') {
-        await c.query("update timesheets set status=$2,rejection_reason=case when $2='Rejected'then $3 else null end,approved_at=case when $2='Approved'then now()else approved_at end,approved_by=case when $2='Approved'then $4 else approved_by end,rejected_at=case when $2='Rejected'then now()else rejected_at end,rejected_by=case when $2='Rejected'then $4 else rejected_by end,updated_at=now()where id=$1", [t.id, next.status, input.reason, req.user.username]);
-        await o.retainWorkDecision(c, req, t, next.status, input.reason, 'Governed approval workspace');
+        await applyTimesheetDecision(c, req, t, next.status, input.reason, 'Governed approval workspace');
         await o.decideApprovalRecord(c, req, { entityType: 'Timesheet', entityId: t.id, status: next.status, comments: input.reason, suppressNotification: true });
     }
     if (next.status === 'Pending') {

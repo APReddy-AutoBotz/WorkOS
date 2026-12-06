@@ -1,5 +1,11 @@
 # Enterprise delivery and integration roadmap
 
+Contract closure inspection shows authorized finance reviewers the count and amount of approved managed-service fixed-period reviews awaiting billing registration, grouped by their retained currency. An issued review leaves this list and follows the existing billing-confirmation evidence. Rejected reviews are excluded. [Charge review and eligibility](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#fixed-period-charge-eligibility)
+
+The contract and engagement closure views also show eligible accepted managed-service receipts awaiting registration. They reconcile to the registration preview and use a separate total for each currency. Registration moves the receipt into the existing billing-confirmation evidence. [Commercial calculation and billing specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md)
+
+The retainer contract closure view shows retained amounts for the latest approved statements awaiting billing registration. Reviewers need contract-wide worker visibility and retainer billing access. An overlapping registered retainer period removes the statement from these totals. [Retainer charging and registration](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md)
+
 For WOS-RPT-005 and WOS-INT-004, Data Quality and Integration Health use the current Teams link status. The correction is read-only. Reverting the application restores the previous report calculation without changing employee profiles, links or earlier export receipts.
 
 The merged worklog adapter handles CSV intake. Operators can suspend new imports, retrieve prior receipts and inspect batch health within their authorized scope. Rollback uses the previous application revision and enables its original intake behavior. The package introduces no migration. [Scope and acceptance criteria](../tasks/WOS-07-WORKLOG-IMPORT-PROVIDER.md) · [Merged PR #428](https://github.com/APReddy-AutoBotz/WorkOS/pull/428)
@@ -78,6 +84,8 @@ Reporting acceptance for WOS-RPT-005 includes a team lead whose worker has assig
 
 Planning acceptance uses that mixed-project worker to check authorized detail, unavailable load, suppression of staffing signals and workforce command-center coverage. An administrator with complete visibility can still reconcile the worker’s combined load.
 
+The utilization acceptance journey checks mixed project visibility in all three report modes. The forecast browser journey checks CSV bytes and ensures a missing project permission cannot turn a partial local schedule into a worker forecast.
+
 | Issue | Evidence to reuse | Next action and exit condition | Accountable role |
 | --- | --- | --- | --- |
 | [WOS-01 #3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3) | Bootstrap import verified against all 118 included file hashes and five hosted acceptance jobs | Retain the historical import and reference-source attestations. [Buyer-configurable branding merged](https://github.com/APReddy-AutoBotz/WorkOS/pull/361). | Engineering release lead |
@@ -93,7 +101,7 @@ The compatibility forecast counts projects below 100% allocated using eligible w
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.
 
-The client deployment dashboard uses dated assignments and leave-adjusted hours for WOS-RPT-001 and WOS-RES-004. The PostgreSQL forecast journey reconciles the dashboard’s change in total hours after a fixed assignment, approved leave and a future assignment. Buyer reporting acceptance remains open.
+The planning workspace uses the same client hours report at the resource plan’s as-of date. The client deployment dashboard uses dated assignments and leave-adjusted hours for WOS-RPT-001 and WOS-RES-004. The PostgreSQL forecast journey reconciles the dashboard’s change in total hours after a fixed assignment, approved leave and a future assignment. Buyer reporting acceptance remains open.
 
 Client Master import verification covers conflicting ID and name matches across preview, versioned apply and legacy apply. The import retains the rejected row number and continues processing independent valid rows. [Import specification](../03-specifications/IMPORT_MIGRATION_ONBOARDING_SPEC.md)
 

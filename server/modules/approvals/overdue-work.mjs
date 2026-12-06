@@ -1,9 +1,13 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
+import {processInvoiceStageNotices} from '../invoice-approval/stage-notices.mjs';
+import {processCommercialStageNotices} from '../commercial-rates/stage-notices.mjs';
+import {processCommercialReviewStageNotices} from '../commercial-drafting/review-stage-notices.mjs';
 import {collectAssignmentLeaveBreaches,dispatchAssignmentLeaveOverdue} from './assignment-leave-escalation.mjs';
 import {randomUUID} from 'node:crypto';
 import {OVERDUE_KEY, renderApprovalTemplate} from '../../../shared/work-approval.mjs';
 import {workApprovalActor,workApprovalRecipientScope,workApprovalScope} from './work-approval-service.mjs';
 import {processRiskTransaction} from '../commercial-drafting/fixed-fee-risk-worker.mjs';
+import {enqueueOverdueApprovalNotices} from '../notifications/protected-approval-channel-queue.mjs';
 
 // Version one of the built-in English in-app message for policies without a localized override.
 const builtIn={id:'0525e4f1-2f48-48b7-bdc6-3774721b5c0c',locale:'en',
@@ -55,6 +59,7 @@ async function dispatchNext(c,o) {
     await c.query(`insert into work_approval_overdue_attempts(instance_id,stage,attempt,approver_receipt,escalation_receipt,template_id,locale,title,body)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[v.instance_id,v.stage,v.attempt,randomUUID(),
       escalation && escalation!==stage.userId ? randomUUID() : null,custom?v.policy_id:builtIn.id,custom?v.definition.locale:builtIn.locale,title,body]);
+    await enqueueOverdueApprovalNotices(c,'Work',v.instance_id,v.stage);
   } catch(error) {
     if (!['WGA05','WORK_APPROVAL_ACTOR_UNAVAILABLE','WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE','WORK_APPROVAL_SELF_DECISION'].includes(error.code)) throw error;
     await c.query('rollback to savepoint deliver_overdue');
@@ -113,6 +118,9 @@ export async function processOverdueWork(pool,o) {
     await collectAssignmentLeaveBreaches(pool);
     await dispatchAssignmentLeaveOverdue(pool);
   }
+  await processInvoiceStageNotices(pool);
+  await processCommercialStageNotices(pool);
+  await processCommercialReviewStageNotices(pool);
 }
 
 export async function timedWorkInboxRows(c,req,o,{after=null,id=null}={}) {

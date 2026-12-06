@@ -1,9 +1,10 @@
+import {assignmentEffectiveNoticeKey, assignmentEffectiveTemplateId} from '../../shared/assignment-effective-notice.mjs';
 import {createCanonicalDelegationClient,validInstanceDelegations,validStageReceipt,type DelegationBinding} from './canonicalDelegations';
 import {createLeaveApprovalClient,decodeLeaveNotice,type LeaveApprovalNotice} from './leaveApprovals';
 import { reversalDecisionClient } from './reversalReviewDecisions';
 import {createAssignmentApprovalClient,decodeAssignmentApprovalNotice,type AssignmentApprovalNotice} from './assignmentApprovals';
 import {createPeriodNoticeClient,decodePeriodNotice,type PeriodNotice} from './workPeriodNotices';
-import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
+import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, tmValuationPolicyReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
 import { canonicalHours, sumHours } from '../../shared/work-hours.mjs';
 import { evidenceUrlIsValid } from '../../shared/work-evidence.mjs';
 import { validCapabilityDate, compareCapabilityIds } from '../../shared/workforce-capabilities.mjs';
@@ -137,12 +138,58 @@ export type WorkApprovalNotification = {
     createdAt: string;
     readAt: string | null;
 };
-export type CommercialCandidateNotice={kind:'commercial-candidate-approval';id:string;eventId:string;instanceId:string;candidateId:string;transitionSequence:number;eventKey:string;policyClass:'ACTION_REQUIRED'|'INFORMATIONAL';templateId:string;operationId:string;locale:string;title:string;body:string;reasons:string[];channelDecision:'Required'|'Enabled';deliveryId:string;deliveryStatus:'Delivered';createdAt:string;readAt:string|null};
+export type CommercialCandidateNotice={kind:'commercial-candidate-approval';id:string;eventId:string;instanceId:string;candidateId:string;transitionSequence:number;eventKey:string;policyClass:'ACTION_REQUIRED'|'INFORMATIONAL'|'CONTROL_MANDATORY';reminder?:true;templateId:string;operationId:string;locale:string;title:string;body:string;reasons:string[];channelDecision:'Required'|'Enabled';deliveryId:string;deliveryStatus:'Delivered';createdAt:string;readAt:string|null};
 export type TmBillingNotice=Omit<CommercialCandidateNotice,'kind'|'candidateId'>&{kind:'tm-billing-eligibility';snapshotId:string};
-const commercialNotice=(v:unknown):CommercialCandidateNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','candidateId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='commercial-candidate-approval'||!uuid(v.id)||!uuid(v.instanceId)||!uuid(v.candidateId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,'commercial-candidate-approval/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','commercial_change_owner','affected_worker','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as CommercialCandidateNotice;};
+const commercialNotice = (v: unknown): CommercialCandidateNotice => {
+    if (!object(v) || v.kind !== 'commercial-candidate-approval') return invalid();
+    const reminder = v.reminder === true && v.eventKey === 'approval.action_required';
+    const overdue = v.eventKey === 'approval.overdue_or_escalated';
+    const fields = ['kind','id','eventId','instanceId','candidateId','transitionSequence','eventKey','policyClass',
+        'templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'];
+    if (!keys(v, reminder ? [...fields,'reminder'] : fields) || !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.candidateId) ||
+        !integer(v.transitionSequence,0,10) || (!overdue && !APPROVAL_EVENT_KEYS.includes(v.eventKey as string)) ||
+        !uuid(v.templateId) || !text(v.operationId) || (reminder && v.operationId !== 'reminder') ||
+        (overdue && v.operationId !== 'deadline') ||
+        v.eventId !== approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId)
+            .replace(/^work-approval\//,'commercial-candidate-approval/') ||
+        !text(v.locale,100) || !text(v.title,1200) || !text(v.body,12000) || !uuid(v.deliveryId) ||
+        v.deliveryStatus !== 'Delivered' || !instant(v.createdAt) || (v.readAt !== null && !instant(v.readAt))) return invalid();
+    const allowed = overdue ? ['current_stage_approver','escalation_target'] : reminder ? ['current_stage_approver'] :
+        ['requester','commercial_change_owner','affected_worker','current_stage_approver'];
+    if (!Array.isArray(v.reasons) || v.reasons.length < 1 || v.reasons.some(r => !allowed.includes(r)) ||
+        v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',')) return invalid();
+    const complete = v.eventKey === 'approval.completed';
+    if (v.policyClass !== (complete ? 'INFORMATIONAL' : overdue ? 'CONTROL_MANDATORY' : 'ACTION_REQUIRED') ||
+        v.channelDecision !== (complete ? 'Enabled' : 'Required')) return invalid();
+    return v as CommercialCandidateNotice;
+};
 const tmBillingNotice=(v:unknown):TmBillingNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','snapshotId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='tm-billing-eligibility'||!uuid(v.id)||!uuid(v.instanceId)||!uuid(v.snapshotId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,'tm-billing-eligibility/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','commercial_change_owner','affected_worker','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as TmBillingNotice;};
-export type InvoiceBatchNotice=Omit<CommercialCandidateNotice,'kind'|'candidateId'>&{kind:'invoice-batch-approval'|'invoice-reversal-review'|'invoice-reversal-decision';batchId:string};
-const invoiceBatchNotice=(v:unknown):InvoiceBatchNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','batchId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||(v.kind!=='invoice-batch-approval'&&v.kind!=='invoice-reversal-review'&&v.kind!=='invoice-reversal-decision')||(v.kind==='invoice-reversal-review'&&(v.eventKey!=='approval.action_required'||v.id!==v.instanceId||v.transitionSequence!==0||!Array.isArray(v.reasons)||v.reasons.join(',')!=='current_stage_approver'))||!uuid(v.id)||!uuid(v.instanceId)||!uuid(v.batchId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,String(v.kind)+'/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','invoice_batch_owner','finance_preparer','affected_worker','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as InvoiceBatchNotice;};
+export type InvoiceBatchNotice = Omit<CommercialCandidateNotice,'kind'|'candidateId'|'policyClass'> & {
+    kind:'invoice-batch-approval'|'invoice-reversal-review'|'invoice-reversal-decision';
+    batchId:string; policyClass:'ACTION_REQUIRED'|'INFORMATIONAL'|'CONTROL_MANDATORY'; reminder?:true;
+};
+const invoiceBatchNotice = (v:unknown):InvoiceBatchNotice => {
+    if (!object(v) || !['invoice-batch-approval','invoice-reversal-review','invoice-reversal-decision'].includes(String(v.kind))) return invalid();
+    const reminder=v.kind==='invoice-batch-approval' && v.reminder===true && v.eventKey==='approval.action_required';
+    const overdue=v.kind==='invoice-batch-approval' && v.eventKey==='approval.overdue_or_escalated';
+    if (!keys(v,['kind','id','eventId','instanceId','batchId','transitionSequence','eventKey','policyClass','templateId','operationId',
+        'locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt',...(reminder?['reminder']:[])]) ||
+        !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.batchId) || !integer(v.transitionSequence,0,10) ||
+        (!APPROVAL_EVENT_KEYS.includes(v.eventKey as string) && !overdue) || !uuid(v.templateId) || !text(v.operationId) ||
+        (reminder && v.operationId!=='reminder') || (overdue && v.operationId!=='deadline') ||
+        v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,String(v.kind)+'/') ||
+        !text(v.locale,100) || !text(v.title,1200) || !text(v.body,12000) || !Array.isArray(v.reasons) || v.reasons.length<1 ||
+        v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',') || !uuid(v.deliveryId) || v.deliveryStatus!=='Delivered' ||
+        !instant(v.createdAt) || (v.readAt!==null && !instant(v.readAt))) return invalid();
+    const allowed = overdue ? ['current_stage_approver','escalation_target'] : reminder ? ['current_stage_approver'] :
+        ['requester','invoice_batch_owner','finance_preparer','affected_worker','current_stage_approver'];
+    if (v.reasons.some(r=>!allowed.includes(r)) || (v.kind==='invoice-reversal-review' &&
+        (v.eventKey!=='approval.action_required' || v.id!==v.instanceId || v.transitionSequence!==0 || v.reasons.join(',')!=='current_stage_approver'))) return invalid();
+    const completion = v.eventKey==='approval.completed';
+    if (v.policyClass!==(overdue?'CONTROL_MANDATORY':completion?'INFORMATIONAL':'ACTION_REQUIRED') ||
+        v.channelDecision!==(completion?'Enabled':'Required')) return invalid();
+    return v as InvoiceBatchNotice;
+};
 export type InvoiceExportNotice=Omit<CommercialCandidateNotice,'kind'|'candidateId'|'instanceId'|'transitionSequence'|'policyClass'>&{kind:'invoice-export';batchId:string;policyClass:'INFORMATIONAL'|'OPERATIONAL_CRITICAL'};
 const invoiceExportNotice=(v:unknown):InvoiceExportNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','batchId','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='invoice-export'||!uuid(v.id)||!uuid(v.eventId)||!uuid(v.batchId)||!uuid(v.templateId)||!text(v.operationId)||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['invoice_batch_owner','finance_billing_owner','integration_administrator'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='invoice_batch.export_failed'?(v.policyClass!=='OPERATIONAL_CRITICAL'||v.channelDecision!=='Required'):v.eventKey==='invoice_batch.exported_or_billed_confirmed'?(v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled'):true))return invalid();return v as InvoiceExportNotice;};
 export type RetainerRiskNotice=Omit<InvoiceExportNotice,'kind'|'batchId'|'policyClass'>&{kind:'retainer-risk';versionId:string;startsOn:string;endsOn:string;metric:'expiry'|'overconsumption';policyClass:'CONTROL_MANDATORY'};
@@ -184,7 +231,95 @@ export type InvoiceActionNotice=Omit<InvoiceExportNotice,'kind'|'policyClass'>&{
 const milestoneBillingNotice=(v:unknown):MilestoneBillingNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','instanceId','milestoneId','transitionSequence','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='milestone-billing-eligibility'||!uuid(v.id)||!uuid(v.instanceId)||!text(v.milestoneId)||!integer(v.transitionSequence,0,10)||!APPROVAL_EVENT_KEYS.includes(v.eventKey as string)||!uuid(v.templateId)||!text(v.operationId)||v.eventId!==approvalEventIdentity(v.instanceId,v.transitionSequence,v.eventKey,v.operationId).replace(/^work-approval\//,'milestone-billing/')||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['requester','commercial_change_owner','current_stage_approver'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||(v.eventKey==='approval.completed'?v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled':v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required'))return invalid();return v as MilestoneBillingNotice;};
 const invoiceActionNotice=(v:unknown):InvoiceActionNotice=>{if(!object(v)||!keys(v,['kind','id','eventId','batchId','eventKey','policyClass','templateId','operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt'])||v.kind!=='invoice-action'||!uuid(v.id)||!uuid(v.eventId)||!uuid(v.batchId)||!uuid(v.templateId)||!text(v.operationId)||!text(v.locale,100)||!text(v.title,1200)||!text(v.body,12000)||!Array.isArray(v.reasons)||v.reasons.length<1||v.reasons.some(r=>!['invoice_batch_owner','finance_preparer'].includes(r))||v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',')||!uuid(v.deliveryId)||v.deliveryStatus!=='Delivered'||!instant(v.createdAt)||v.readAt!==null&&!instant(v.readAt)||v.eventKey!=='invoice_batch.action_required'||v.policyClass!=='ACTION_REQUIRED'||v.channelDecision!=='Required')return invalid();return v as InvoiceActionNotice;};
 export type MilestoneBillingNotice=Omit<CommercialCandidateNotice,'kind'|'candidateId'>&{kind:'milestone-billing-eligibility';milestoneId:string};
-export type CanonicalWorkNotice=LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
+type IntegrationAlertNotice = Omit<InvoiceExportNotice, 'kind' | 'batchId' | 'eventKey' | 'policyClass' | 'channelDecision'> & {
+    kind: 'integration-alert';
+    provider: 'graph_email' | 'graph_teams' | 'finance_https';
+    eventKey: 'integration.delivery_failed_or_degraded';
+    policyClass: 'OPERATIONAL_CRITICAL';
+    channelDecision: 'Required';
+};
+const integrationAlertNotice = (v: unknown): IntegrationAlertNotice => {
+    if (!object(v) || !keys(v, ['kind', 'id', 'eventId', 'provider', 'eventKey', 'policyClass', 'templateId', 'operationId',
+        'locale', 'title', 'body', 'reasons', 'channelDecision', 'deliveryId', 'deliveryStatus', 'createdAt', 'readAt']) ||
+        v.kind !== 'integration-alert' || !uuid(v.id) || !uuid(v.eventId) || !uuid(v.templateId) ||
+        !['graph_email', 'graph_teams', 'finance_https'].includes(v.provider as string) ||
+        v.eventKey !== 'integration.delivery_failed_or_degraded' || v.policyClass !== 'OPERATIONAL_CRITICAL' ||
+        v.operationId !== 'integration-alert/' + v.eventId || !text(v.locale, 100) || !text(v.title, 1200) ||
+        !text(v.body, 12000) || !Array.isArray(v.reasons) || !v.reasons.length ||
+        v.reasons.some(r => !['integration_administrator', 'operations_owner'].includes(r)) ||
+        v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || v.channelDecision !== 'Required' ||
+        v.deliveryId !== v.id || v.deliveryStatus !== 'Delivered' || !instant(v.createdAt) ||
+        (v.readAt !== null && !instant(v.readAt))) return invalid();
+    return v as IntegrationAlertNotice;
+};
+type CommercialApprovalPromptNotice = Omit<InvoiceExportNotice, 'kind' | 'batchId' | 'eventKey' | 'policyClass' | 'channelDecision' | 'templateId'> & {
+    kind: 'commercial-approval-prompt';
+    candidateId: string;
+    templateVersion: 1;
+    eventKey: 'commercial.approval_required';
+    policyClass: 'ACTION_REQUIRED';
+    channelDecision: 'Required';
+};
+const commercialApprovalPromptNotice = (v: unknown): CommercialApprovalPromptNotice => {
+    if (!object(v) || !keys(v, ['kind', 'id', 'eventId', 'candidateId', 'eventKey', 'policyClass', 'templateVersion', 'operationId',
+        'locale', 'title', 'body', 'reasons', 'channelDecision', 'deliveryId', 'deliveryStatus', 'createdAt', 'readAt']) ||
+        v.kind !== 'commercial-approval-prompt' || !uuid(v.id) || !uuid(v.eventId) || !uuid(v.candidateId) ||
+        v.eventKey !== 'commercial.approval_required' || v.policyClass !== 'ACTION_REQUIRED' || v.templateVersion !== 1 ||
+        !text(v.operationId) || !['en', 'es', 'fr'].includes(v.locale as string) || !text(v.title, 200) || !text(v.body, 2000) ||
+        !Array.isArray(v.reasons) || !v.reasons.length || v.reasons.some(r => !['commercial_change_owner', 'requester'].includes(r)) ||
+        v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || v.channelDecision !== 'Required' ||
+        v.deliveryId !== v.id || v.deliveryStatus !== 'Delivered' || !instant(v.createdAt) ||
+        (v.readAt !== null && !instant(v.readAt))) return invalid();
+    return v as CommercialApprovalPromptNotice;
+};
+type StagedCommercialNotice = Omit<CommercialApprovalPromptNotice,'kind'|'eventKey'|'candidateId'|'policyClass'|'channelDecision'> & {
+    draftId:string; sourceId:string; transitionSequence:number|null;
+    eventKey:string; policyClass:'ACTION_REQUIRED'|'INFORMATIONAL'|'CONTROL_MANDATORY'; channelDecision:'Required'|'Enabled'; reminder?:true;
+} & ({kind:'budget-approval';sourceType:'Engagement'|'Project'}|{kind:'purchase-order-review';sourceType:'PurchaseOrder'}|{kind:'contract-term-review';sourceType:'ContractTerms'}|{kind:'tm-valuation-policy-review';sourceType:'TmValuationPolicy'});
+const stagedCommercialNotice = (v: unknown): StagedCommercialNotice => {
+    if (!object(v)) return invalid();
+    const reminder=v.reminder===true;
+    const overdue=v.eventKey==='approval.overdue_or_escalated';
+    const timed=reminder||overdue;
+    const reasons=overdue?['current_stage_approver','escalation_target']:reminder?['current_stage_approver']:
+        ['commercial_change_owner','requester','current_stage_approver'];
+    if (!keys(v,['kind','id','eventId','draftId','sourceType','sourceId','eventKey','policyClass','templateVersion','operationId','transitionSequence',
+        'locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt',...(reminder?['reminder']:[])]) ||
+        (v.kind!=='budget-approval' && v.kind!=='purchase-order-review' && v.kind!=='contract-term-review' && v.kind!=='tm-valuation-policy-review') || !uuid(v.id) || !uuid(v.draftId) ||
+        (v.kind==='purchase-order-review' ? v.sourceType!=='PurchaseOrder' : v.kind==='contract-term-review' ? v.sourceType!=='ContractTerms' : v.kind==='tm-valuation-policy-review' ? v.sourceType!=='TmValuationPolicy' : v.sourceType!=='Engagement' && v.sourceType!=='Project') || !text(v.sourceId,200) ||
+        (reminder && v.eventKey!=='approval.action_required') ||
+        (!overdue && v.eventKey!=='commercial.approval_required' && !APPROVAL_EVENT_KEYS.includes(v.eventKey as string)) ||
+        (v.eventKey==='commercial.approval_required' ? v.transitionSequence!==null : !integer(v.transitionSequence,0,timed?9:10)) ||
+        v.templateVersion!==1 || (timed ? typeof v.locale!=='string' || !/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,4}$/.test(v.locale) || !uuid(v.operationId)
+            : v.locale!=='en' || !text(v.operationId)) || !text(v.title,timed?1200:200) || !text(v.body,timed?12000:2000) ||
+        v.eventId!==(v.kind==='purchase-order-review'?purchaseOrderReviewEventIdentity:v.kind==='contract-term-review'?contractTermReviewEventIdentity:v.kind==='tm-valuation-policy-review'?tmValuationPolicyReviewEventIdentity:budgetApprovalEventIdentity)(v.draftId,v.transitionSequence,v.eventKey,v.operationId) ||
+        !Array.isArray(v.reasons) || !v.reasons.length || v.reasons.some(r=>!reasons.includes(r)) ||
+        v.reasons.join(',')!==[...new Set(v.reasons)].sort().join(',') ||
+        (v.eventKey==='approval.completed' ? v.policyClass!=='INFORMATIONAL'||v.channelDecision!=='Enabled' :
+            v.policyClass!==(overdue?'CONTROL_MANDATORY':'ACTION_REQUIRED')||v.channelDecision!=='Required') ||
+        v.deliveryId!==v.id || v.deliveryStatus!=='Delivered' || !instant(v.createdAt) || (v.readAt!==null && !instant(v.readAt))) return invalid();
+    return v as StagedCommercialNotice;
+};
+type AssignmentEffectiveNotice = Omit<InvoiceExportNotice,'kind'|'batchId'|'eventKey'|'policyClass'|'channelDecision'> & {
+    kind:'assignment-effective';
+    assignmentId:string;
+    sourceVersion:string;
+    eventKey:'assignment.created_or_materially_changed';
+    policyClass:'ACTION_REQUIRED';
+    channelDecision:'Required';
+};
+const assignmentEffectiveNotice = (v:unknown):AssignmentEffectiveNotice => {
+    if (!object(v) || !keys(v,['kind','id','eventId','assignmentId','sourceVersion','eventKey','policyClass','templateId',
+        'operationId','locale','title','body','reasons','channelDecision','deliveryId','deliveryStatus','createdAt','readAt']) ||
+        v.kind!=='assignment-effective' || !uuid(v.id) || !uuid(v.sourceVersion) || v.eventId!==v.sourceVersion ||
+        !text(v.assignmentId) || v.eventKey!==assignmentEffectiveNoticeKey || v.templateId!==assignmentEffectiveTemplateId ||
+        !text(v.operationId) || !text(v.locale,100) || !text(v.title,200) || !text(v.body,2000) ||
+        !Array.isArray(v.reasons) || !['affected_worker','assignment_manager','affected_worker,assignment_manager'].includes(v.reasons.join(',')) ||
+        v.policyClass!=='ACTION_REQUIRED' || v.channelDecision!=='Required' || v.deliveryId!==v.id ||
+        v.deliveryStatus!=='Delivered' || !instant(v.createdAt) || (v.readAt!==null && !instant(v.readAt))) return invalid();
+    return v as AssignmentEffectiveNotice;
+};
+export type CanonicalWorkNotice=AssignmentEffectiveNotice|StagedCommercialNotice|CommercialApprovalPromptNotice|IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
 export type WorkApprovalContext = ApiRequestContext & {
     mode: 'read' | 'configure' | 'decide' | 'inbox' | 'assignment' | 'assignment-decide' | 'leave' | 'leave-decide' | 'delegation';
     identityKey: string;
@@ -196,7 +331,7 @@ export type WorkApprovalContext = ApiRequestContext & {
 };
 const roles = ['settings.manage', 'permissions.manage', 'notifications.manage', 'approvals.view', 'employees.view'];
 const identity = () => { const u = authService.getCurrentUser(); return u && JSON.stringify([u.id, u.employeeId, u.userName, u.role, u.permissionRole, u.cdId, [...getEffectivePermissions(u)].sort()]); };
-export const captureWorkApprovalContext = (mode: WorkApprovalContext['mode'] = 'read', isCurrent = () => true): WorkApprovalContext | null => { const u = authService.getCurrentUser(), scope = getOrganizationScope(), p = getEffectivePermissions(u); if (!u?.id || !u.userName || !scope?.organizationId || !scope.legalEntityId || !p.includes('employees.view') || mode === 'configure' && !roles.every(k => p.includes(k)) || mode === 'decide' && !['timesheets.approve', 'timesheets.submit', 'projects.view', 'approvals.view', 'notifications.view'].every(k => p.includes(k)) || mode === 'assignment' && !['allocations.manage','allocations.view','projects.view'].every(k=>p.includes(k)) || mode === 'assignment-decide' && !['allocations.manage','allocations.view','projects.view','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'leave' && !p.includes('leave.self_service') || mode === 'leave-decide' && !['leave.self_service','leave.approve','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'read' && !p.includes('timesheets.submit') || mode === 'delegation' && !['approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'inbox' && !p.includes('notifications.view'))
+export const captureWorkApprovalContext = (mode: WorkApprovalContext['mode'] = 'read', isCurrent = () => true): WorkApprovalContext | null => { const u = authService.getCurrentUser(), scope = getOrganizationScope(), p = getEffectivePermissions(u); if (!u?.id || !u.userName || !scope?.organizationId || !scope.legalEntityId || (mode !== 'inbox' && mode !== 'delegation' && !p.includes('employees.view')) || mode === 'configure' && !roles.every(k => p.includes(k)) || mode === 'decide' && !['timesheets.approve', 'timesheets.submit', 'projects.view', 'approvals.view', 'notifications.view'].every(k => p.includes(k)) || mode === 'assignment' && !['allocations.manage','allocations.view','projects.view'].every(k=>p.includes(k)) || mode === 'assignment-decide' && !['allocations.manage','allocations.view','projects.view','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'leave' && !p.includes('leave.self_service') || mode === 'leave-decide' && !['leave.self_service','leave.approve','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'read' && !p.includes('timesheets.submit') || mode === 'delegation' && !['approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'inbox' && !p.includes('notifications.view'))
     return null; return { mode, scope: { ...scope }, token: getToken(), identityKey: identity()!, username: u.userName, accountIdentity: u.id, activeRole: u.role, isCurrent }; };
 export const isWorkApprovalContextCurrent = (c: WorkApprovalContext) => { const n = captureWorkApprovalContext(c.mode); return Boolean(c.isCurrent() && n && n.identityKey === c.identityKey && n.token === c.token && n.scope.organizationId === c.scope.organizationId && n.scope.legalEntityId === c.scope.legalEntityId); };
 const owner = (c: WorkApprovalContext | null) => { if (!c || !isWorkApprovalContextCurrent(c))
@@ -265,6 +400,11 @@ export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprova
 const policy = (v: unknown): WorkPolicy => { if (!object(v) || !keys(v, ['id', 'sequence', 'effectiveFrom', 'definition', 'actorId', 'activeRole', 'reason', 'createdAt']) || !uuid(v.id) || !integer(v.sequence, 1) || !validCapabilityDate(v.effectiveFrom) || !validWorkApprovalPolicy(v.definition) || !uuid(v.actorId) || !text(v.activeRole) || !text(v.reason, 1000) || !instant(v.createdAt))
     return invalid(); return v as WorkPolicy; };
 const notification = (v: unknown): CanonicalWorkNotice => {
+    if(object(v)&&(v.kind==='invoice-batch-approval'||v.kind==='invoice-reversal-review'||v.kind==='invoice-reversal-decision'))return invoiceBatchNotice(v);
+    if(object(v)&&v.kind==='commercial-candidate-approval')return commercialNotice(v);
+    if (object(v) && (v.kind==='budget-approval' || v.kind==='purchase-order-review' || v.kind==='contract-term-review' || v.kind==='tm-valuation-policy-review')) return stagedCommercialNotice(v);
+    if (object(v) && v.kind==='leave-approval') return decodeLeaveNotice(v);
+    if (object(v) && (v.kind==='assignment-approval' || v.kind==='assignment-creation-approval')) return decodeAssignmentApprovalNotice(v);
     if (object(v) && 'reminder' in v) {
         const {reminder, ...original} = v;
         if (reminder !== true || 'kind' in original || original.eventKey !== 'approval.action_required') return invalid();
@@ -272,13 +412,13 @@ const notification = (v: unknown): CanonicalWorkNotice => {
         if ('kind' in decoded) return invalid();
         return {...decoded, reminder: true};
     }
+    if (object(v) && v.kind === 'integration-alert') return integrationAlertNotice(v);
+    if (object(v) && v.kind === 'commercial-approval-prompt') return commercialApprovalPromptNotice(v);
     if(object(v)&&v.kind==='retainer-risk')return retainerRiskNotice(v);
     if(object(v)&&v.kind==='purchase-order-risk')return purchaseOrderRiskNotice(v);
     if(object(v)&&(v.kind==='fixed-fee-risk'||v.kind==='monthly-margin-risk'))return engagementRiskNotice(v);
-    if(object(v)&&v.kind==='milestone-billing-eligibility')return milestoneBillingNotice(v); if(object(v)&&v.kind==='invoice-action')return invoiceActionNotice(v); if(object(v)&&v.kind==='invoice-export')return invoiceExportNotice(v); if(object(v)&&(v.kind==='invoice-batch-approval'||v.kind==='invoice-reversal-review'||v.kind==='invoice-reversal-decision'))return invoiceBatchNotice(v); if(object(v)&&v.kind==='tm-billing-eligibility')return tmBillingNotice(v);
-    if(object(v)&&v.kind==='commercial-candidate-approval')return commercialNotice(v);
-    if(object(v)&&v.kind==='leave-approval')return decodeLeaveNotice(v);
-    if(object(v)&&(v.kind==='assignment-approval'||v.kind==='assignment-creation-approval'))return decodeAssignmentApprovalNotice(v); if(object(v)&&v.kind==='work-period')return decodePeriodNotice(v); if (!object(v) || !keys(v, ['id', 'eventId', 'instanceId', 'timesheetId', 'submissionId', 'transitionSequence', 'eventKey', 'policyClass', 'templateId', 'operationId', 'locale', 'title', 'body', 'reasons', 'channelDecision', 'createdAt', 'readAt']) || !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.transitionSequence, 0, 10) || (!APPROVAL_EVENT_KEYS.includes(v.eventKey as string) && v.eventKey!=='approval.overdue_or_escalated') || !uuid(v.templateId) || !text(v.operationId) || v.eventId !== approvalEventIdentity(v.instanceId, v.transitionSequence, v.eventKey, v.operationId) || !text(v.locale, 100) || !text(v.title, 1200) || !text(v.body, 12000) || !Array.isArray(v.reasons) || v.reasons.length < 1 || v.reasons.some(r => !(v.eventKey==='approval.overdue_or_escalated'?['current_stage_approver','escalation_target']:['requester','affected_worker','current_stage_approver']).includes(r)) || v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || !instant(v.createdAt) || v.readAt !== null && !instant(v.readAt) || (v.eventKey === 'approval.completed' ? v.policyClass !== 'INFORMATIONAL' || v.channelDecision !== 'Enabled' : v.policyClass !== (v.eventKey==='approval.overdue_or_escalated'?'CONTROL_MANDATORY':'ACTION_REQUIRED') || v.channelDecision !== 'Required'))
+    if(object(v)&&v.kind==='milestone-billing-eligibility')return milestoneBillingNotice(v); if(object(v)&&v.kind==='assignment-effective')return assignmentEffectiveNotice(v); if(object(v)&&v.kind==='invoice-action')return invoiceActionNotice(v); if(object(v)&&v.kind==='invoice-export')return invoiceExportNotice(v);if(object(v)&&v.kind==='tm-billing-eligibility')return tmBillingNotice(v);
+    if(object(v)&&v.kind==='work-period')return decodePeriodNotice(v); if (!object(v) || !keys(v, ['id', 'eventId', 'instanceId', 'timesheetId', 'submissionId', 'transitionSequence', 'eventKey', 'policyClass', 'templateId', 'operationId', 'locale', 'title', 'body', 'reasons', 'channelDecision', 'createdAt', 'readAt']) || !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.transitionSequence, 0, 10) || (!APPROVAL_EVENT_KEYS.includes(v.eventKey as string) && v.eventKey!=='approval.overdue_or_escalated') || !uuid(v.templateId) || !text(v.operationId) || v.eventId !== approvalEventIdentity(v.instanceId, v.transitionSequence, v.eventKey, v.operationId) || !text(v.locale, 100) || !text(v.title, 1200) || !text(v.body, 12000) || !Array.isArray(v.reasons) || v.reasons.length < 1 || v.reasons.some(r => !(v.eventKey==='approval.overdue_or_escalated'?['current_stage_approver','escalation_target']:['requester','affected_worker','current_stage_approver']).includes(r)) || v.reasons.join(',') !== [...new Set(v.reasons)].sort().join(',') || !instant(v.createdAt) || v.readAt !== null && !instant(v.readAt) || (v.eventKey === 'approval.completed' ? v.policyClass !== 'INFORMATIONAL' || v.channelDecision !== 'Enabled' : v.policyClass !== (v.eventKey==='approval.overdue_or_escalated'?'CONTROL_MANDATORY':'ACTION_REQUIRED') || v.channelDecision !== 'Required'))
     return invalid(); return v as WorkApprovalNotification; };
 const request = async (method: 'GET' | 'POST', tail: string, c: WorkApprovalContext | null, body?: Record<string, unknown>) => { const captured = owner(c), expected = await ownerKey(captured); owner(captured); const raw = await api.requestWithContext<unknown>(method, '/api/v1/work-approvals' + tail, body ? { ...body, expectedOwnerKey: expected } : undefined, captured); owner(captured); if (!object(raw) || raw.contractVersion !== WORK_APPROVAL_VERSION || raw.organizationId !== captured.scope.organizationId || raw.legalEntityId !== captured.scope.legalEntityId || raw.ownerKey !== expected || !uuid(raw.actorUserId) || captured.actorId !== undefined && raw.actorUserId !== captured.actorId)
     return invalid(); captured.actorId = raw.actorUserId; return raw; };

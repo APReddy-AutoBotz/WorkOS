@@ -151,7 +151,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           { p, ui } = owner;
         await ui.getByLabel('Invoice action engagement').selectOption(roots.engagement.id);
         let t = wait(p, route + '/templates'),
-          d = wait(p, drafts + '/batches');
+          d = wait(p, route + '/sources');
         await ui.getByRole('button', { name: 'Load invoice notice configuration' }).click();
         await Promise.all([body(t), body(d)]);
         await ui.getByLabel('Invoice action template effective from').fill(fx.today);
@@ -183,7 +183,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(policy.id, configured.template.id);
         await ui.getByText('Original request confirmed by receipt.').waitFor();
         t = wait(p, route + '/templates');
-        d = wait(p, drafts + '/batches');
+        d = wait(p, route + '/sources');
         await ui.getByRole('button', { name: 'Load invoice notice configuration' }).click();
         await Promise.all([body(t), body(d)]);
         await ui.getByLabel('Invoice action Draft').selectOption(draft.id);

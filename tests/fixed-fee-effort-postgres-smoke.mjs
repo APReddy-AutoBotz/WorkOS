@@ -2,7 +2,10 @@ import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {verifyProjectCostJourney} from './support/project-cost-journey.mjs';
 import {verifyRiskDelivery} from './support/fixed-fee-risk-delivery-journey.mjs';
 import {verifyRiskNoticePolicy} from './support/fixed-fee-risk-policy-journey.mjs';
+import {assertRiskNoticePolicyAudit} from './support/risk-notice-policy-audit-test.mjs';
 import {budgetWarningStatus} from '../server/modules/commercial-drafting/fixed-fee-risk.mjs';
+import {readClosureFixedFeeExpenses} from '../server/modules/commercial-drafting/closure-fixed-fee-expenses.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import {verifyFeeStatement} from './support/fixed-fee-statement-journey.mjs';
 import {withLockedFeeDate,assertFeePeriodConflict} from './support/fixed-fee-period-authority.mjs';
 import {verifyFixedFeeProgress} from './support/fixed-fee-progress-journey.mjs';
@@ -169,10 +172,15 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
       const policyDesk=exposure.getByRole('region',{name:'Budget warning recipients'});
       await policyDesk.getByRole('button',{name:'Review budget warning recipients'}).click();
       await policyDesk.getByText('Notice policy version 1 · Effective '+today).waitFor();
+      const policyPath='/engagements/'+engagement.id+'/fixed-fee-risk-notice-policy';
+      const priorRiskPolicy=(await request(policyPath)).body.latest;
       await policyDesk.getByLabel('Reason for change').fill('Synthetic template revision');
       await policyDesk.getByLabel('Notification title').fill('Check budget usage');
       await policyDesk.getByRole('button',{name:'Save notice policy'}).click();
       await policyDesk.getByText('Notice policy version 2 · Effective '+today).waitFor();
+      await assertRiskNoticePolicyAudit({pool,scope:commercialFixture,actor:identities.manager,sourceId:engagement.id,
+        action:'Configure Fixed Fee Risk Notices',entityType:'Fixed Fee Risk Policy',prior:priorRiskPolicy,
+        policy:(await request(policyPath)).body.latest,changes:{managerChanged:false,financeChanged:false,templateChanged:true}});
       await exposure.getByLabel('Include work through').fill(today);
       await exposure.getByRole('button',{name:'Check allocation risk'}).click();
       await exposure.getByText('Engagement allocation GBP 50 · Retained labor cost 30.864 · Allocation less retained cost 19.136').waitFor();
@@ -272,6 +280,16 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
       assertFeePeriodConflict(await request(elapsedPath,{method:'POST',body:retainDay}));
       assert.equal((await request(elapsedPath+'?serviceDay='+today)).body.latestVersion,0);
     }});
+    await pool.query(`create function reject_test_elapsed_audit() returns trigger language plpgsql as $$begin
+      raise exception 'Synthetic elapsed audit failure';end $$;
+      create trigger reject_test_elapsed before insert on audit_logs for each row when(new.entity_type='Fixed Fee Elapsed Value')
+      execute function reject_test_elapsed_audit()`);
+    try {
+      assert.equal((await request(elapsedPath,{method:'POST',body:retainDay})).status,503);
+      assert.equal((await request(elapsedPath+'?serviceDay='+today)).body.latestVersion,0);
+    } finally {
+      await pool.query('drop trigger reject_test_elapsed on audit_logs;drop function reject_test_elapsed_audit()');
+    }
     const [firstDay,retryDay]=await Promise.all([post(elapsedPath,retainDay),post(elapsedPath,retainDay)]);
     assert.deepEqual(firstDay.saved,retryDay.saved);
     assert.equal(firstDay.saved.version,1);
@@ -289,7 +307,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.deepEqual((await warnings()).body.budgetWarning,{percent:'80',effectiveOn:today,amendmentId:event.id,effort:'reached',laborCost:'reached'});
     assert.equal((await request(riskPath+today+'&view=budget_warnings',{identity:identities.reader})).status,403);
     assert.equal((await request(riskPath+today+'&view=budget_warning_sources',{identity:identities.reader})).status,403);
-    await verifyRiskDelivery({pool,request,identities,engagement,today,baseUrl,tokenFor});
+    await verifyRiskDelivery({pool,request,identities,engagement,today,baseUrl,tokenFor,databaseUrl});
     const exhausted=await risk();
     assert.deepEqual(exhausted.effortBudget,{budgetHours:'5.25',verifiedHours:'4.5',remainingHours:'0.75',unresolvedEntries:0,status:'remaining'});
     assert.deepEqual([exhausted.laborCostBudget,exhausted.remainingLaborBudget,exhausted.laborBudgetStatus],['60.5','-10.364','exceeded']);
@@ -352,6 +370,9 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const expense={id:randomUUID(),projectId:project.id,day:today,amount:'12.3456',reference:'SYN-FIXED-TRAVEL'};
     const decision={id:expense.id,decision:'Approved',reason:'Synthetic finance verification'};
     const writeCost=(suffix,body,identity)=>request(expensePath+suffix,{method:'POST',body,identity});
+    const expenseClosure=(identity,projectId=null,client=pool)=>readClosureFixedFeeExpenses(client,
+      {organizationScope:commercialFixture,user:{sub:identity.id,activeRole:identity.role}},
+      {engagementIds:[engagement.id],projectId,checkedOn:today});
     assert.equal((await writeCost('',expense,identities.requester)).status,403);
     for(const account of [identities.requester,identities.second]){
       const worker='cost-worker-'+account.id;
@@ -360,14 +381,103 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     }
     await pool.query("insert into role_permissions(role_name,permission_key,enabled) select 'Admin',p,true from unnest($1::text[])p on conflict(role_name,permission_key)do update set enabled=true",[['commercial.project_costs.prepare','commercial.project_costs.decide']]);
     assert.equal((await writeCost('',{...expense,id:randomUUID(),projectId:commercialFixture.foreignProjectId??'other-scoped-project'},identities.requester)).status,404);
+    const costAudit=async(reply,actor,action,oldStatus,status)=>{
+      const {rows:[state]}=await pool.query('select binding_id,currency from commercial_project_cost_entries where id=$1',[expense.id]);
+      const snapshot={id:expense.id,bindingId:state.binding_id,incurredOn:expense.day,currency:state.currency,status};
+      const {rows} = await pool.query(`select organization_id,legal_entity_id,user_id,active_role,source,operation_id,
+        correlation_id,reason,details,old_value,new_value from audit_logs where entity_id=$1 and entity_type='Project Cost' and action=$2`,[expense.id,action]);
+      assert.deepEqual(rows,[{organization_id:commercialFixture.organizationId,legal_entity_id:commercialFixture.legalEntityId,
+        user_id:actor.id,active_role:actor.role,source:'Web',operation_id:reply.response.headers.get('x-operation-id'),
+        correlation_id:reply.response.headers.get('x-correlation-id'),reason:null,
+        details:'Project cost evidence retained in the scoped ledger.',
+        old_value:oldStatus?{...snapshot,status:oldStatus}:null,new_value:snapshot}]);
+    };
+    await pool.query(`create function reject_test_project_cost_audit() returns trigger language plpgsql as $$begin
+      new.new_value:=new.new_value-'status';return new;end $$`);
+    const refuseCostAudit=async(suffix,body,actor)=>{
+      await pool.query(`create trigger reject_test_project_cost before insert on audit_logs for each row
+        when(new.entity_type='Project Cost') execute function reject_test_project_cost_audit()`);
+      try {
+        const denied=await writeCost(suffix,body,actor);
+        assert.equal(denied.status,409,JSON.stringify(denied.body));
+        assert.equal(denied.body.error.code,'PROJECT_COST_INVALID');
+        assert.equal((await pool.query('select id from audit_logs where operation_id=$1',
+          [denied.response.headers.get('x-operation-id')])).rowCount,0);
+      } finally {await pool.query('drop trigger reject_test_project_cost on audit_logs');}
+    };
+    await refuseCostAudit('',expense,identities.requester);
+    assert.equal((await pool.query('select id from commercial_project_cost_entries where id=$1',[expense.id])).rowCount,0);
     const prepared=await writeCost('',expense,identities.requester);
     assert.equal(prepared.status,201,JSON.stringify(prepared.body));
+    await costAudit(prepared,identities.requester,'Prepared',null,'Pending');
+    assert.deepEqual(await expenseClosure(identities.second),{approvalBlockers:['projectCostsAwaitingDecision'],budgetFindings:['unusedExpenseBudget']});
+    assert.deepEqual(await expenseClosure(identities.second,project.id),{approvalBlockers:['projectCostsAwaitingDecision'],budgetFindings:[]});
+    assert.deepEqual(await expenseClosure(identities.second,'other-scoped-project'),{approvalBlockers:[],budgetFindings:[]});
+    assert.deepEqual(await expenseClosure(identities.reader),{approvalBlockers:null,budgetFindings:null});
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.project_costs.decide'");
+    assert.deepEqual(await expenseClosure(identities.second),{approvalBlockers:null,budgetFindings:['unusedExpenseBudget']});
+    await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.project_costs.decide'");
+    const closureLock=await pool.connect();
+    try {
+      await closureLock.query('begin');
+      await lockCommercialLifecycle(closureLock,commercialFixture);
+      await assert.rejects(pool.query(`insert into commercial_project_cost_entries(organization_id,legal_entity_id) values($1,$2)`,
+        [commercialFixture.organizationId,commercialFixture.legalEntityId]),{code:'40001'});
+      await assert.rejects(pool.query('update commercial_project_cost_entries set decision=$2 where id=$1',[expense.id,'Approved']),{code:'40001'});
+    } finally {await closureLock.query('rollback');closureLock.release();}
     assert.equal((await writeCost('',{...expense,id:randomUUID()},identities.requester)).status,409);
     assert.equal((await writeCost('',expense,identities.requester)).status,201);
     assert.equal((await writeCost('/decisions',decision,identities.requester)).status,403);
     assert.equal((await request(comparisonPath)).body.projectCosts.amount,'0');
+    await refuseCostAudit('/decisions',decision,identities.second);
+    assert.equal((await pool.query('select decision from commercial_project_cost_entries where id=$1',[expense.id])).rows[0].decision,null);
     const approved=await writeCost('/decisions',decision,identities.second);
     assert.equal(approved.status,201,JSON.stringify(approved.body));
+    await costAudit(approved,identities.second,'Approved','Pending','Approved');
+    assert.deepEqual((await pool.query(`select reference,amount::text,decision_reason
+      from commercial_project_cost_entries where id=$1`,[expense.id])).rows[0],
+      {reference:expense.reference,amount:expense.amount,decision_reason:decision.reason});
+    await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[identities.reader.id,['audit.view','reports.export']]);
+    const legacyReceipt=await pool.query(`insert into audit_logs
+      (user_id,user_name,user_role,active_role,source,module,action,entity_type,entity_id,new_value,details,organization_id,legal_entity_id)
+      select $2,'synthetic-finance-reviewer','Admin','Admin','Web','Commercial Drafting','Approved','Project Cost',
+        e.id::text,to_jsonb(e),e.decision_reason,e.organization_id,e.legal_entity_id
+      from commercial_project_cost_entries e where e.id=$1 returning id`,[expense.id,identities.second.id]);
+    const readerAudit=await request('/api/v1/audit-logs',{identity:identities.reader});
+    assert.equal(readerAudit.status,200,JSON.stringify(readerAudit.body));
+    const costRows=readerAudit.body.filter(row=>row.entity_type==='Project Cost' && row.entity_id===expense.id);
+    assert.equal(costRows.length,3);
+    assert.ok(costRows.some(row=>row.id===legacyReceipt.rows[0].id && row.new_value.status==='Approved'));
+    const assertAuditConfidentiality=content=>{
+      assert(!content.includes(expense.amount));
+      assert(!content.includes(expense.reference));
+      assert(!content.includes(decision.reason));
+    };
+    assertAuditConfidentiality(JSON.stringify(costRows));
+    const csv=await request('/api/v1/audit-logs/export',{identity:identities.reader,method:'POST',
+      body:{rowIds:costRows.map(row=>row.id)}});
+    assert.equal(csv.status,200,JSON.stringify(csv.body));
+    assert.equal(csv.body.recordCount,3);
+    assert.ok(csv.body.csv.includes(expense.id));
+    assertAuditConfidentiality(csv.body.csv);
+
+    assert.deepEqual(await expenseClosure(identities.second),{approvalBlockers:[],budgetFindings:['approvedExpenseWithoutBudget','expenseBudgetExceeded']});
+    assert.deepEqual(await expenseClosure(identities.second,project.id),{approvalBlockers:[],budgetFindings:['approvedExpenseWithoutBudget']});
+    await pool.query(`insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing`,
+      [identities.second.id,['projects.view','allocations.view','timesheets.submit','approvals.view','employees.view']]);
+    const closure=await request(`/lifecycle/Contract/${contract.id}/preflight`,{identity:identities.second});
+    assert.equal(closure.status,200,JSON.stringify(closure.body));
+    assert.deepEqual(closure.body.fixedFeeExpenses,{approvalBlockers:[],budgetFindings:['approvedExpenseWithoutBudget','expenseBudgetExceeded']});
+    const mismatchedCost=await pool.connect();
+    try {
+      await mismatchedCost.query('begin');
+      await mismatchedCost.query(`create temporary table commercial_project_cost_entries on commit drop as
+        select * from public.commercial_project_cost_entries`);
+      await mismatchedCost.query("update commercial_project_cost_entries set currency='USD' where id=$1",[expense.id]);
+      assert.deepEqual(await expenseClosure(identities.second,null,mismatchedCost),
+        {approvalBlockers:[],budgetFindings:['expenseBalancesNeedReconciliation']});
+    } finally {await mismatchedCost.query('rollback');mismatchedCost.release();}
     assert.equal((await writeCost('/decisions',decision,identities.second)).status,201);
     const total=(await request(comparisonPath)).body.projectCosts;
     assert.equal(total.entries,1);
@@ -412,6 +522,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.equal((await warnings()).body.budgetWarning.percent,'80');
     assert.equal(futureBudget.expenseBudget,'0');
     assert.deepEqual((await expenseRisk()).body.expenseBudget,{amount:'9.1234',amendmentId:event.id,effectiveOn:today});
+    assert.deepEqual((await expenseClosure(identities.second)).budgetFindings,['approvedExpenseWithoutBudget','expenseBudgetExceeded']);
     assert.equal((await request(riskPath+today+'&view=expense_budget',{identity:identities.reader})).status,403);
     assert.equal(futureBudget.laborCostBudget,'0');
     assert.equal(futureBudget.budgetHours,'0');
@@ -450,7 +561,17 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const resumed=(await request(elapsedPath+'?serviceDay='+today)).body;
     const changed=(await request(range)).body;
     assert.deepEqual([changed.stale,changed.amount,changed.days[1].applicableAmount],[1,null,'2.29']);
-    const replacement=await post(elapsedPath,{...retainDay,expectedVersion:1,lifecycleId:resumed.report.lifecycleId});
+    const elapsedResponse=await request(elapsedPath,{method:'POST',body:{...retainDay,expectedVersion:1,lifecycleId:resumed.report.lifecycleId}});
+    assert.equal(elapsedResponse.status,201,JSON.stringify(elapsedResponse.body));
+    const replacement=elapsedResponse.body;
+    const {rows:elapsedAudits}=await pool.query(`select user_id,active_role,organization_id,legal_entity_id,source,operation_id,
+      correlation_id,old_value,new_value from audit_logs where entity_id=$1 and entity_type='Fixed Fee Elapsed Value' and action='Recorded'`,[replacement.saved.id]);
+    assert.deepEqual(elapsedAudits,[{user_id:identities.manager.id,active_role:identities.manager.role,
+      organization_id:commercialFixture.organizationId,legal_entity_id:commercialFixture.legalEntityId,source:'Web',
+      operation_id:elapsedResponse.response.headers.get('x-operation-id'),
+      correlation_id:elapsedResponse.response.headers.get('x-correlation-id'),
+      old_value:{id:firstDay.saved.id,version:firstDay.saved.version},
+      new_value:{engagementId:engagement.id,serviceDay:today,policyVersion:replacement.saved.report.policyVersion}}]);
     assert.equal((await revenue(3)).remainingRevenue,'127.8334');
     assert.equal((await revenue(incompleteForecast.body.saved.version)).remainingRevenue,null);
     const restored=(await request(range)).body;

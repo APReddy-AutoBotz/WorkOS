@@ -13,8 +13,14 @@ import {startFixedFeeWarningWorker} from './modules/commercial-drafting/fixed-fe
 import {createMilestoneBillingRouter} from './modules/milestone-billing/router.mjs';
 import {createInvoiceActionRouter} from './modules/invoice-action/router.mjs';
 import {createInvoiceNoticeConfigRouter} from './modules/invoice-export/notice-config-router.mjs';
+import {startInvoiceOperationalAlertWorker} from './modules/invoice-export/operational-alert-worker.mjs';
 import {createInvoiceCsvRouter} from './modules/invoice-export/router.mjs';
 import {createFinanceExportProvider} from './modules/invoice-export/finance-provider.mjs';
+import {createOperationalAlertRoute} from './modules/integrations/operational-alert-route.mjs';
+import {createIntegrationAlertRouter} from './modules/integrations/integration-alert-router.mjs';
+import {startIntegrationAlertWorker} from './modules/integrations/integration-alert-service.mjs';
+import {teamsActionAuditReason, teamsActionAuditState} from './modules/integrations/teams-action-audit.mjs';
+import {createManualTeamsActionSendHandler} from './modules/integrations/manual-teams-action-send.mjs';
 import {createInvoiceBatchApprovalRouter} from './modules/invoice-approval/router.mjs';
 import {createInvoiceDraftRouter} from './modules/invoice-drafts/router.mjs';
 import {createGovernedTmRouter} from './modules/commercial-tm/router.mjs';
@@ -24,10 +30,15 @@ import {createTmBillingRouter} from './modules/tm-billing/router.mjs';
 import {createRateCandidateRouter} from './modules/commercial-rates/router.mjs';
 import {createWorkforceDirectoryRouter} from './modules/workforce/directory-router.mjs';
 import {legacyApprovalScope} from './modules/approvals/legacy-approval-scope.mjs';
+import {currentApprovalRecord, saveApprovalRequest} from './modules/approvals/approval-request.mjs';
 import {registerLegacyDelegationRoutes} from './modules/approvals/legacy-delegation-router.mjs';
 
-import {safeNotificationMetadata, safeNotificationProvider, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
+import {safeNotificationMetadata, notificationFailureCode} from './modules/notifications/delivery-diagnostics.mjs';
 import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-delivery.mjs';
+import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
+import {recordLegacyNotification, renderNotificationText} from './modules/notifications/legacy-channel-delivery.mjs';
+import {startNotificationChannelWorkers} from './modules/notifications/protected-approval-channel-worker.mjs';
+import {startAssignmentEffectiveNoticeWorker} from './modules/notifications/assignment-effective-service.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './modules/leave/decision-independence.mjs';
@@ -39,6 +50,7 @@ import {startWorkApproval,assertLegacyWorkApproval} from './modules/approvals/wo
 import {assertCalendarLeaveDecision,calendarLeaveError} from './modules/leave/calendar-leave-service.mjs';
 import {createNativeForecastRouter} from './modules/planning/native-forecast-router.mjs';
 import {createActualWorkRouter} from './modules/planning/actual-work-router.mjs';
+import {createProjectContributionRouter} from './modules/planning/project-contribution-router.mjs';
 import {createWorkCategoryRouter} from './modules/work-capture/work-category-router.mjs';
 import {categoryCodeInput,applyWorkCategories,categoryEntryProjection} from './modules/work-capture/work-category.mjs';
 import {createAssignmentOverlapRouter} from './modules/planning/assignment-overlap-router.mjs';
@@ -51,17 +63,19 @@ import {createResourceDemandRouter} from './modules/planning/resource-demand-rou
 import {createWorkforceCapabilitiesRouter} from './modules/workforce/capabilities-router.mjs';
 import {workSourceIdentityInput,validateWorkSourceReplacement} from './modules/work-capture/work-source-identity.mjs';
 import {createSubmissionDeadlineRouter} from './modules/work-capture/submission-deadline.mjs';
-import {timesheetReadScope,authorizeDirectReportReview} from './modules/work-capture/timesheet-read-scope.mjs';
+import {authorizeDirectReportReview} from './modules/work-capture/timesheet-read-scope.mjs';
+import {createTimesheetApprovalDeskHandler,createTimesheetListHandler} from './modules/work-capture/timesheet-approval-desk.mjs';
+import {createTimesheetOverviewHandler} from './modules/work-capture/timesheet-overview.mjs';
 import {createWorkHistoryRouter} from './modules/work-capture/work-history-router.mjs';
-import {checkDuplicateEntries,projectTimesheetDuplicateCheck,readDuplicateEntryCheck} from './modules/work-capture/duplicate-entry-check.mjs';
 import {workReferenceInput} from './modules/work-capture/work-reference.mjs';
-import {evidenceUrlInput,resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from './modules/work-capture/work-evidence.mjs';
+import {evidenceUrlInput, resolveWorkEntryMetadataReplacement, readWorkEntryAudit, workEntryAudit} from './modules/work-capture/work-evidence.mjs';
 import {createCaptureModesRouter} from './modules/work-capture/capture-modes-router.mjs';
 import {captureModeWriteFields,refineCaptureModeWrite,assertCaptureModeWrite,assertReviewedWorkVersion} from './modules/work-capture/capture-modes.mjs';
 import {createCapturePolicyRouter} from './modules/work-capture/capture-policy-router.mjs';
 import {validateCapturePolicy,captureHoursInput,assertCaptureReplacementPeriods} from './modules/work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from './modules/work-capture/work-hours.mjs';
-import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,retainWorkSubmission,retainWorkDecision,assertWorkDecisionAllowed,workPolicyError} from './modules/work-capture/assignment-work-policy.mjs';
+import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,retainWorkSubmission,assertWorkDecisionAllowed,workPolicyError} from './modules/work-capture/assignment-work-policy.mjs';
+import {applyTimesheetDecision} from './modules/work-capture/timesheet-decision.mjs';
 import {assertLegacyProjectMutationAllowed,lockCommercialLifecycle,sendGovernedProjectConflict} from './modules/commercial-drafting/project-mutation.mjs';
 import 'dotenv/config';
 import crypto from 'node:crypto';
@@ -81,8 +95,10 @@ import {createApiTrafficMetrics} from './api/traffic-metrics.mjs';
 import {createRequestContextMiddleware} from './api/request-context.mjs';
 import {versionedApiErrorHandler, versionedApiResponseContract} from './api/v1/error-contract.mjs';
 import {createIdentityAccessMiddleware, readCookie, sessionEntraGroups} from './modules/identity-access/middleware.mjs';
-import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator, synchronizeEntraBinding} from './modules/identity-access/administration.mjs';
+import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator, replaceEmployeeDirectorScope, synchronizeEntraBinding} from './modules/identity-access/administration.mjs';
 import {createIdentityReadRouter} from './modules/identity-access/read-router.mjs';
+import {createWorkspaceSearchRouter} from './modules/workspace-search/router.mjs';
+import {synchronizeEntraLoginLink} from './modules/identity-access/entra-login-link.mjs';
 import {effectiveReleases, moduleReleased} from './modules/module-releases.mjs';
 import {recordAuditEvent} from './modules/audit/audit-record.mjs';
 import {synchronizeProjectClients} from './modules/clients/synchronize-project-clients.mjs';
@@ -100,13 +116,15 @@ import {createProjectCodeLockKey, createScopedIdempotencyLockKey, hashEmployeeIm
 import {createIntegrationHistoryRouter} from './modules/integrations/integration-history-router.mjs';
 import {createNotificationRouter} from './modules/notifications/notification-router.mjs';
 import {createLeaveRouter} from './modules/leave/leave-router.mjs';
+import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
+import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
-import { assertWorkerMayReactivate, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, synchronizeWorkerReactivation } from './worker-lifecycle.mjs';
+import { assertWorkerMayReactivate, auditLinkedWorkerAccess, disableLinkedWorkerIdentity, initializeNewWorkerLifecycle, lockLinkedWorkerAccess, synchronizeWorkerReactivation, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
 import { assertReportingPeriodAllows, REPORTING_PERIOD_OPERATIONS, ReportingPeriodError, sendReportingPeriodError } from './reporting-periods.mjs';
 
 const { Pool } = pg;
@@ -119,13 +137,16 @@ const sessionSecret = process.env.API_SESSION_SECRET || 'dev-only-change-me';
 
 const app = express();
 const port = runtimeEnvironment.port;
-const pool = new Pool(databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
-  sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert}));
+const databaseOptions = databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
+  sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert});
+const pool = new Pool(databaseOptions);
+const reportExportPool = new Pool({...databaseOptions, max: 2});
+reportExportPool.on('error', () => console.error('Report export storage connection failed.'));
 const checkSessionLifetime = async (database = pool) => {
   if (isProduction) await assertSessionLifetime(database, runtimeEnvironment.sessionTtlMs);
 };
 await checkSessionLifetime();
-const shutdown = createRuntimeShutdown(() => Promise.all([pool.end(), authenticationThrottlePool.end()]));
+const shutdown = createRuntimeShutdown(() => Promise.all([pool.end(), authenticationThrottlePool.end(), reportExportPool.end()]));
 app.use(shutdown.admit);
 
 const round1 = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 10) / 10;
@@ -176,8 +197,7 @@ const {requireIdentity, requireAuth} = createIdentityAccessMiddleware({
   allowTestFallback: () => process.env.APP_MODE === 'test' && process.env.ALLOW_TEST_FALLBACK === 'true',
 });
 
-const authenticationThrottlePool = new Pool({...databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
-  sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert}),
+const authenticationThrottlePool = new Pool({...databaseOptions,
   max: 4, connectionTimeoutMillis: 1500, query_timeout: 3000, idleTimeoutMillis: 10000});
 authenticationThrottlePool.on('error', () => console.error('Authentication protection storage connection failed.'));
 const loginRateLimit = createPersistentLoginRateLimit({pool: authenticationThrottlePool, maxAttempts: runtimeEnvironment.loginRateLimit,
@@ -572,6 +592,7 @@ const getSetting = async (key, fallback) => {
 };
 
 const audit = recordAuditEvent;
+const employeeAuditSnapshot = ({entra_object_id, ...profile}) => ({...profile, hasEntraSubject: Boolean(entra_object_id)});
 
 const workerExitDependencies = async (client, employeeId, { organizationId, legalEntityId }, simulatedDirectReportIds) => {
   const directReportQuery = Array.isArray(simulatedDirectReportIds)
@@ -594,7 +615,7 @@ const isoDateOnly = value => typeof value === 'string' ? value.slice(0, 10) : va
 const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simulatedDirectReportIds} = {}) => {
   if (!employee) return effectiveFrom;
   if (employee.status === 'Exited') {
-    const terminal = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Exited' order by effective_from desc limit 1 for update`,
+    const terminal = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and status='Exited' order by worker_history.effective_from desc limit 1 for update`,
       [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
     if (!terminal) {
       const error = new Error('Worker exit conflicts with existing history');
@@ -617,7 +638,7 @@ const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simu
     error.truncated = dependencies.rows.length > 100;
     throw error;
   }
-  const latest = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by effective_from desc limit 1`,
+  const latest = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1`,
     [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
   if (latest && effectiveFrom <= isoDateOnly(latest.effective_from)) {
     const error = new Error('Worker exit conflicts with existing history');
@@ -627,21 +648,27 @@ const assertWorkerMayExit = async (client, employee, scope, effectiveFrom, {simu
   return effectiveFrom;
 };
 
-const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reason) => {
+const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reason, importBatchId) => {
   const scope = req.organizationScope;
   const profile = (await client.query(`select * from worker_profiles where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 for update`,
     [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
   if (!profile) throw new Error('Worker profile synchronization failed');
   if (profile.lifecycle_status !== 'Exited') {
-    const latest = (await client.query(`select effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by effective_from desc limit 1 for update`,
+    const latest = (await client.query(`select effective_from::text effective_from from worker_history where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 order by worker_history.effective_from desc limit 1 for update`,
       [employee.id, scope.organizationId, scope.legalEntityId])).rows[0];
     if (latest && effectiveFrom <= isoDateOnly(latest.effective_from)) {
       const error = new Error('Worker exit conflicts with existing history');
       error.code = 'WORKER_VERSION_CONFLICT';
       throw error;
     }
-    await client.query(`update worker_history set effective_to=$4::date-1 where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null`,
-      [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom]);
+    const {rows:[closed]} = await client.query(`update worker_history set effective_to=$4::date-1
+      where employee_id=$1 and organization_id=$2 and legal_entity_id=$3 and effective_to is null
+      returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to`,
+    [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom]);
+    if (closed) await audit(client, req, {
+      ...workerHistoryClosureAudit(employee.id, closed, importBatchId ? 'Exited through Employee Master import' : reason),
+      ...(importBatchId ? {source:'Employee Master CSV', importBatchId, sourceIdentifier:employee.employee_id, importProcessingResult:'Success'} : {}),
+    });
     const snapshot = { status: 'Exited', reason, source: 'canonical-employee-exit' };
     await client.query(`insert into worker_history(employee_id,organization_id,legal_entity_id,effective_from,status,snapshot,actor_id) values($1,$2,$3,$4,'Exited',$5,$6)`,
       [employee.id, scope.organizationId, scope.legalEntityId, effectiveFrom, JSON.stringify(snapshot), req.user.sub]);
@@ -655,53 +682,12 @@ const synchronizeWorkerExit = async (client, req, employee, effectiveFrom, reaso
   return updated;
 };
 
-const upsertApprovalRecord = async (client, req, {
-  entityType,
-  entityId,
-  subjectEmployeeId,
-  requesterId,
-  requesterName,
-  approverRole = null,
-  status = 'Pending',
-  comments = null,
-  source = 'Web',
-  dueAt = null,
-  suppressNotification = false,
-}) => {
-  const result = await client.query(`
-    insert into approval_records (
-      entity_type, entity_id, subject_employee_id, requester_id, requester_name,
-      approver_role, active_role, status, comments, source, due_at
-    )
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-    on conflict (entity_type, entity_id) do update set
-      subject_employee_id = excluded.subject_employee_id,
-      requester_id = excluded.requester_id,
-      requester_name = excluded.requester_name,
-      approver_role = coalesce(excluded.approver_role, approval_records.approver_role),
-      active_role = excluded.active_role,
-      status = excluded.status,
-      comments = excluded.comments,
-      source = excluded.source,
-      due_at = excluded.due_at,
-      updated_at = now()
-    returning *
-  `, [
-    entityType,
-    entityId,
-    subjectEmployeeId,
-    requesterId,
-    requesterName,
-    approverRole,
-    req.user?.activeRole || null,
-    status,
-    comments,
-    source,
-    dueAt,
-  ]);
-  if(status==='Pending'&&entityType==='Timesheet'&&await startWorkApproval(client,req,entityId,workApprovalOptions))return result.rows[0];
+const upsertApprovalRecord = async (client, req, input) => {
+  const approval = await saveApprovalRequest(client, req, input);
+  const {entityType, entityId, subjectEmployeeId, requesterName, status = 'Pending', suppressNotification} = input;
+  if (status === 'Pending' && entityType === 'Timesheet' && await startWorkApproval(client, req, entityId, workApprovalOptions)) return approval;
   if (status === 'Pending' && !suppressNotification) {
-    await sendNotification(client, req, {
+    await recordLegacyNotification(client, req, {
       recipientEmployeeId: subjectEmployeeId,
       eventType: 'ApprovalRequested',
       title: `${entityType} approval requested`,
@@ -709,9 +695,9 @@ const upsertApprovalRecord = async (client, req, {
       entityType,
       entityId,
       severity: 'Info',
-    });
+    }, audit);
   }
-  return result.rows[0];
+  return approval;
 };
 
 const decideApprovalRecord = async (client, req, { entityType, entityId, status, comments = null, suppressNotification = false }) => {
@@ -738,7 +724,7 @@ const decideApprovalRecord = async (client, req, { entityType, entityId, status,
   ]);
   const next = result.rows[0] || null;
   if (next && !suppressNotification) {
-    await sendNotification(client, req, {
+    await recordLegacyNotification(client, req, {
       recipientEmployeeId: next.subject_employee_id,
       eventType: 'ApprovalDecided',
       title: `${entityType} approval ${status.toLowerCase()}`,
@@ -746,7 +732,7 @@ const decideApprovalRecord = async (client, req, { entityType, entityId, status,
       entityType,
       entityId,
       severity: status === 'Rejected' ? 'Warning' : 'Info',
-    });
+    }, audit);
   }
   return next;
 };
@@ -776,7 +762,7 @@ const recordAllocationChangeApproval = async (client, req, { action, allocation,
       allocation,
     }),
   ]);
-  await sendNotification(client, req, {
+  await recordLegacyNotification(client, req, {
     recipientEmployeeId: allocation.employee_id,
     eventType: 'AllocationChangeApproved',
     title: `Allocation ${action.toLowerCase()} recorded`,
@@ -784,58 +770,11 @@ const recordAllocationChangeApproval = async (client, req, { action, allocation,
     entityType: 'AllocationChange',
     entityId,
     severity: 'Info',
-  });
+  }, audit);
   return result.rows[0];
 };
 
-const graphConfig = (purpose = 'graph') => ({
-  tenantId: process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID || process.env.TEAMS_TENANT_ID,
-  clientId: process.env.GRAPH_CLIENT_ID || process.env.ENTRA_CLIENT_ID,
-  clientSecret: process.env.GRAPH_CLIENT_SECRET || process.env.ENTRA_CLIENT_SECRET,
-  purpose,
-});
-
-const graphTokenCache = new Map();
-const getGraphAccessToken = async (purpose = 'graph') => {
-  const { tenantId, clientId, clientSecret } = graphConfig(purpose);
-  if (!tenantId || !clientId || !clientSecret) {
-    throw new Error(`${purpose} Graph credentials are not configured`);
-  }
-  const cacheKey = `${tenantId}:${clientId}:${purpose}`;
-  const cached = graphTokenCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) {
-    return cached.accessToken;
-  }
-  const body = new URLSearchParams({
-    client_id: clientId,
-    scope: 'https://graph.microsoft.com/.default',
-    client_secret: clientSecret,
-    grant_type: 'client_credentials',
-  });
-  const response = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload.access_token) {
-    throw new Error(payload.error_description || payload.error || `Graph token request failed with ${response.status}`);
-  }
-  const expiresInSeconds = Number(payload.expires_in || 3600);
-  graphTokenCache.set(cacheKey, {
-    accessToken: payload.access_token,
-    expiresAt: Date.now() + Math.max(expiresInSeconds - 60, 60) * 1000,
-  });
-  return payload.access_token;
-};
-
-const renderNotificationText = (template, fallback, context) => {
-  const raw = template || fallback || '';
-  return raw.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_match, key) => {
-    const value = context[key];
-    return value === undefined || value === null ? '' : String(value);
-  });
-};
+const notificationProviders = createNotificationProviders();
 
 const buildAppUrl = (path = '/') => {
   const base = process.env.APP_URL || 'http://localhost:3000';
@@ -849,9 +788,7 @@ const buildAppUrl = (path = '/') => {
 const buildTeamsActionUrl = (token) => buildAppUrl(`/teams/actions/${encodeURIComponent(token)}`);
 
 const credentialChecks = () => {
-  const graphTenant = Boolean(process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID || process.env.TEAMS_TENANT_ID);
-  const graphClient = Boolean(process.env.GRAPH_CLIENT_ID || process.env.ENTRA_CLIENT_ID);
-  const graphSecret = Boolean(process.env.GRAPH_CLIENT_SECRET || process.env.ENTRA_CLIENT_SECRET);
+  const {configured, health} = notificationProviders;
   return [
     { area: 'Core', key: 'APP_URL', label: 'Application URL', configured: Boolean(process.env.APP_URL) },
     { area: 'Core', key: 'API_SESSION_SECRET', label: 'API session secret', configured: Boolean(process.env.API_SESSION_SECRET && process.env.API_SESSION_SECRET !== 'dev-only-change-me'), secret: true },
@@ -860,15 +797,15 @@ const credentialChecks = () => {
     { area: 'Identity', key: 'ENTRA_CLIENT_ID', label: 'Entra client ID', configured: Boolean(getEntraClientId()) },
     { area: 'Identity', key: 'ENTRA_CLIENT_SECRET', label: 'Entra client secret', configured: Boolean(getEntraClientSecret()), secret: true },
     { area: 'Identity', key: 'ENTRA_REDIRECT_URI', label: 'Registered Entra redirect URI or APP_URL fallback', configured: Boolean(process.env.ENTRA_REDIRECT_URI || process.env.APP_URL) },
-    { area: 'Email', key: 'EMAIL_PROVIDER', label: 'Email provider set to Graph', configured: (process.env.EMAIL_PROVIDER || 'mock') === 'graph' },
-    { area: 'Email', key: 'GRAPH_TENANT_ID', label: 'Graph tenant ID', configured: graphTenant },
-    { area: 'Email', key: 'GRAPH_CLIENT_ID', label: 'Graph client ID', configured: graphClient },
-    { area: 'Email', key: 'GRAPH_CLIENT_SECRET', label: 'Graph client secret', configured: graphSecret, secret: true },
-    { area: 'Email', key: 'GRAPH_SENDER_UPN', label: 'Graph sender mailbox UPN', configured: Boolean(process.env.GRAPH_SENDER_UPN || process.env.SMTP_FROM) },
-    { area: 'Teams', key: 'TEAMS_PROVIDER', label: 'Teams provider set to Graph', configured: (process.env.TEAMS_PROVIDER || 'mock') === 'graph' },
-    { area: 'Teams', key: 'TEAMS_TENANT_ID', label: 'Teams tenant ID', configured: Boolean(process.env.TEAMS_TENANT_ID || process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID) },
-    { area: 'Teams', key: 'TEAMS_APP_ID', label: 'Teams app ID', configured: Boolean(process.env.TEAMS_APP_ID) },
-    { area: 'Teams', key: 'TEAMS_ACTIVITY_TYPE', label: 'Teams activity type', configured: Boolean(process.env.TEAMS_ACTIVITY_TYPE) },
+    { area: 'Email', key: 'EMAIL_PROVIDER', label: 'Email provider set to Graph', configured: health.emailProvider === 'graph' },
+    { area: 'Email', key: 'GRAPH_TENANT_ID', label: 'Graph tenant ID', configured: configured.tenant },
+    { area: 'Email', key: 'GRAPH_CLIENT_ID', label: 'Graph client ID', configured: configured.client },
+    { area: 'Email', key: 'GRAPH_CLIENT_SECRET', label: 'Graph client secret', configured: configured.secret, secret: true },
+    { area: 'Email', key: 'GRAPH_SENDER_UPN', label: 'Graph sender mailbox UPN', configured: configured.sender },
+    { area: 'Teams', key: 'TEAMS_PROVIDER', label: 'Teams provider set to Graph', configured: health.teamsProvider === 'graph' },
+    { area: 'Teams', key: 'TEAMS_TENANT_ID', label: 'Teams tenant ID', configured: configured.tenant },
+    { area: 'Teams', key: 'TEAMS_APP_ID', label: 'Teams app ID', configured: configured.teamsApp },
+    { area: 'Teams', key: 'TEAMS_ACTIVITY_TYPE', label: 'Teams activity type', configured: configured.teamsActivity },
   ];
 };
 
@@ -1039,76 +976,6 @@ const recordNotificationAttempt = async (client, {
   return result.rows[0];
 };
 
-const deliverGraphEmail = async ({ recipient, subject, body }) => {
-  const sender = process.env.GRAPH_SENDER_UPN || process.env.SMTP_FROM;
-  if (!sender) throw new Error('GRAPH_SENDER_UPN is not configured');
-  if (!recipient?.email) throw new Error('Recipient email is not available');
-  const token = await getGraphAccessToken('email');
-  const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(sender)}/sendMail`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      message: {
-        subject,
-        body: { contentType: 'Text', content: body },
-        toRecipients: [{ emailAddress: { address: recipient.email } }],
-      },
-      saveToSentItems: false,
-    }),
-  });
-  const responseText = await response.text();
-  if (!response.ok) {
-    throw new Error(responseText || `Graph sendMail failed with ${response.status}`);
-  }
-  return { statusCode: response.status, sender, recipient: recipient.email };
-};
-
-const deliverGraphTeamsActivity = async ({ teamsUser, subject, body, actionUrl }) => {
-  const appId = process.env.TEAMS_APP_ID;
-  if (!appId) throw new Error('TEAMS_APP_ID is not configured');
-  const token = await getGraphAccessToken('teams');
-  const topic = {
-    source: 'text',
-    value: subject,
-  };
-  const webUrl = actionUrl || process.env.APP_URL || '';
-  topic.webUrl = String(webUrl).startsWith('https://teams.microsoft.com/l/')
-    ? webUrl
-    : `https://teams.microsoft.com/l/app/${appId}`;
-  const requestBody = {
-    topic,
-    activityType: process.env.TEAMS_ACTIVITY_TYPE || 'systemDefault',
-    previewText: { content: body },
-    templateParameters: [
-      { name: 'actor', value: 'Configured product' },
-      { name: 'reason', value: subject },
-    ],
-    teamsAppId: appId,
-  };
-  const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(teamsUser)}/teamwork/sendActivityNotification`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestBody),
-  });
-  const responseText = await response.text();
-  if (!response.ok) {
-    throw new Error(responseText || `Graph Teams activity failed with ${response.status}`);
-  }
-  return { statusCode: response.status, teamsUser, activityType: requestBody.activityType };
-};
-
-const notificationProviderForChannel = (channel) => {
-  if (channel === 'Email') return process.env.EMAIL_PROVIDER || 'mock';
-  if (channel === 'Teams') return process.env.TEAMS_PROVIDER || 'mock';
-  return 'internal';
-};
-
 const fetchNotificationRecipient = async (client, recipientEmployeeId) => {
   if (!recipientEmployeeId) return null;
   const result = await client.query(`
@@ -1130,6 +997,14 @@ const fetchNotificationTemplate = async (client, eventType, channel) => {
   return result.rows[0] || null;
 };
 
+const createNotificationEvent = async (client, {
+  recipientEmployeeId = null, eventType, title, body, entityType = null, entityId = null, severity = 'Info',
+}) => (await client.query(`
+  insert into notification_events (recipient_employee_id, event_type, title, body, entity_type, entity_id, severity)
+  values ($1,$2,$3,$4,$5,$6,$7)
+  returning *
+`, [recipientEmployeeId, eventType, title, body, entityType, entityId, severity])).rows[0];
+
 const sendNotification = async (client, req, {
   recipientEmployeeId = null,
   eventType,
@@ -1142,13 +1017,14 @@ const sendNotification = async (client, req, {
   channels = null,
   provider = null,
   actionUrl = null,
+  teamsActionReference = null,
+  retainedEvent = null,
+  deliveryRequestId = null,
+  teamsOnly = false,
 }) => {
-  const eventResult = await client.query(`
-    insert into notification_events (recipient_employee_id, event_type, title, body, entity_type, entity_id, severity)
-    values ($1,$2,$3,$4,$5,$6,$7)
-    returning *
-  `, [recipientEmployeeId, eventType, title, body, entityType, entityId, severity]);
-  const event = eventResult.rows[0];
+  const event = retainedEvent ?? await createNotificationEvent(client, {
+    recipientEmployeeId, eventType, title, body, entityType, entityId, severity,
+  });
 
   const recipient = await fetchNotificationRecipient(client, recipientEmployeeId);
   // On pre-129 schemas the core notice is still delivered with workflow defaults.
@@ -1158,9 +1034,11 @@ const sendNotification = async (client, req, {
     ? (await client.query('select * from notification_preferences where employee_id = $1 and event_type = $2', [recipient.id, eventType])).rows[0]
     : null;
   const channelSet = new Set(Array.isArray(channels) && channels.length > 0 ? channels : [channel || 'InApp']);
-  if (preference?.in_app) channelSet.add('InApp');
-  if (preference?.email) channelSet.add('Email');
-  if (preference?.teams) channelSet.add('Teams');
+  if (!teamsOnly) {
+    if (preference?.in_app) channelSet.add('InApp');
+    if (preference?.email) channelSet.add('Email');
+    if (preference?.teams) channelSet.add('Teams');
+  }
   if (!releases.teams) {
     channelSet.delete('Teams');
   }
@@ -1179,24 +1057,31 @@ const sendNotification = async (client, req, {
     };
     const subject = renderNotificationText(template?.subject, title, context);
     const messageBody = renderNotificationText(template?.body, body, context);
-    const selectedProvider = safeNotificationProvider(provider || notificationProviderForChannel(deliveryChannel));
+    const selectedProvider = notificationProviders.modeFor(deliveryChannel, provider);
+    let providerInvoked = false;
     try {
       let metadata = { mode: selectedProvider, deterministic: true };
-      if (deliveryChannel === 'Email' && selectedProvider === 'graph') {
-        const brand = recipient?.organization_id && (await client.query(
+      if (deliveryChannel === 'Email') {
+        const brand = selectedProvider === 'graph' && recipient?.organization_id && (await client.query(
           `select branding->>'emailBrand' as label from organization_profile_versions
            where organization_id=$1 and current_date between effective_from and coalesce(effective_to,'infinity'::date)
            order by effective_from desc limit 1`, [recipient.organization_id],
         )).rows[0]?.label;
-        metadata = { ...metadata, ...(await deliverGraphEmail({ recipient, subject:brand ? brand + ' · ' + subject : subject, body: messageBody })) };
-      } else if (deliveryChannel === 'Email' && selectedProvider !== 'mock') {
-        throw new Error(`Email provider ${selectedProvider} is not supported by this build`);
-      } else if (deliveryChannel === 'Teams' && selectedProvider === 'graph') {
-        const receipt = await deliverToLinkedTeamsUser(client, recipientEmployeeId, graphConfig('teams').tenantId,
-          teamsUser => deliverGraphTeamsActivity({teamsUser, subject, body:messageBody, actionUrl}));
-        metadata = {...metadata, ...receipt};
-      } else if (deliveryChannel === 'Teams' && selectedProvider !== 'mock') {
-        throw new Error(`Teams provider ${selectedProvider} is not supported by this build`);
+        providerInvoked = true;
+        const receipt = await notificationProviders.sendEmail(selectedProvider, {
+          recipient, subject: brand ? `${brand} · ${subject}` : subject, body: messageBody, requestId:deliveryRequestId,
+        });
+        metadata = { ...metadata, ...receipt };
+      } else if (deliveryChannel === 'Teams') {
+        const message = {subject, body: messageBody, actionUrl, requestId:deliveryRequestId};
+        const deliver = teamsUser => {
+          providerInvoked = true;
+          return notificationProviders.sendTeams(selectedProvider, {...message, teamsUser});
+        };
+        const receipt = selectedProvider === 'graph'
+          ? await deliverToLinkedTeamsUser(client, recipientEmployeeId, notificationProviders.teamsTenantId, deliver)
+          : await deliver();
+        metadata = { ...metadata, ...receipt };
       }
       await recordNotificationAttempt(client, {
         notificationId: event.id,
@@ -1218,33 +1103,44 @@ const sendNotification = async (client, req, {
         });
       }
     } catch (error) {
+      const uncertain = deliveryRequestId && providerInvoked && error?.deliveryOutcome !== 'NotDelivered';
+      const status = uncertain ? 'Unconfirmed' : 'Failed';
       await recordNotificationAttempt(client, {
         notificationId: event.id,
         channel: deliveryChannel,
         provider: selectedProvider,
-        status: 'Failed',
-        responseMetadata: { errorCode: notificationFailureCode, deterministic: true },
+        status: uncertain ? 'Pending' : 'Failed',
+        responseMetadata: { errorCode: notificationFailureCode, deterministic: true,
+          ...(uncertain ? {deliveryOutcome:'Unconfirmed'} : {}) },
       });
-      deliveryResults.push({ channel: deliveryChannel, provider: selectedProvider, status: 'Failed', errorCode: notificationFailureCode });
+      deliveryResults.push({ channel: deliveryChannel, provider: selectedProvider, status, errorCode: notificationFailureCode,
+        ...(deliveryRequestId && !uncertain && Number.isInteger(error?.retryAfterSeconds) ? {retryAfterSeconds:error.retryAfterSeconds} : {}) });
       await logIntegrationEvent(client, {
         provider: deliveryChannel === 'Teams' ? 'teams' : deliveryChannel === 'Email' ? 'email' : selectedProvider,
-        eventType: `${deliveryChannel}NotificationFailed`,
+        eventType: `${deliveryChannel}Notification${status}`,
         entityType: entityType || 'NotificationEvent',
         entityId: entityId || event.id,
-        status: 'Failed',
-        responsePayload: { errorCode: notificationFailureCode },
+        status: uncertain ? 'Pending' : 'Failed',
+        responsePayload: { errorCode: notificationFailureCode,
+          ...(error?.code === graphTransportFailureCode && selectedProvider === 'graph' ? {mode:'graph'} : {}) },
         organizationScope: req?.organizationScope,
       });
     }
   }
 
+  const auditEvent = teamsActionReference ? {
+    id: event.id,
+    recipient_employee_id: event.recipient_employee_id,
+    event_type: event.event_type,
+    actionReference: teamsActionReference,
+  } : event;
   await audit(client, req, {
     module: 'Notifications',
     action: 'Send Notification',
     entityType: entityType || 'NotificationEvent',
     entityId: entityId || event.id,
-    newValue: { ...event, deliveryResults },
-    details: `Sent notification ${event.title} to ${deliveryResults.map(item => `${item.channel}:${item.status}`).join(', ')}`,
+    newValue: { ...auditEvent, deliveryResults },
+    details: `Sent notification ${teamsActionReference ? event.event_type : event.title} to ${deliveryResults.map(item => `${item.channel}:${item.status}`).join(', ')}`,
     source: channelSet.has('Teams') ? 'Teams' : channelSet.has('Email') ? 'Email' : 'System',
   });
   return {event, deliveryResults};
@@ -1344,14 +1240,18 @@ app.get('/api/auth/entra/callback', requireDatabase, loginRateLimit.callback, as
       where (ipl.status = 'Linked' and ipl.provider_subject = $1)
         or (ipl.id is null and (u.entra_object_id = $1 or e.entra_object_id = $1))
     `, [providerSubject]);
+    let previousLink = null;
+    let previousEmployeeIdentifier = null;
     if (user?.employee_record_id) {
       await client.query('select id from employees where id=$1 for update', [user.employee_record_id]);
-      const binding = (await client.query("select status,provider_subject from identity_provider_links where employee_id=$1 and provider='entra'", [user.employee_record_id])).rows[0];
+      previousLink = (await client.query(`select provenance_reference, status, provider_subject, provider_upn
+        from identity_provider_links where employee_id=$1 and provider='entra'`, [user.employee_record_id])).rows[0];
       const current = (await client.query(`select u.status,u.entra_object_id as user_subject,e.entra_object_id as employee_subject
         from users u join employees e on e.id=u.employee_record_id where u.id=$1 and e.id=$2 for share of u`, [user.id, user.employee_record_id])).rows[0];
-      if (!current || current.status !== 'Active' || (binding
-        ? binding.status !== 'Linked' || binding.provider_subject !== providerSubject
+      if (!current || current.status !== 'Active' || (previousLink
+        ? previousLink.status !== 'Linked' || previousLink.provider_subject !== providerSubject
         : current.user_subject !== providerSubject && current.employee_subject !== providerSubject)) user = null;
+      previousEmployeeIdentifier = current?.employee_subject ?? null;
     }
     if (!user || user.status !== 'Active') {
       await logIntegrationEvent(client, {
@@ -1370,21 +1270,11 @@ app.get('/api/auth/entra/callback', requireDatabase, loginRateLimit.callback, as
       ? { organizationId: user.employee_organization_id, legalEntityId: user.employee_legal_entity_id }
       : null;
     req.organizationScope = loginScope;
-    let identityLinkProvenanceReference = null;
-    if (providerSubject && user.employee_record_id) {
-      const identityLink = await client.query(`
-        insert into identity_provider_links (id, employee_id, provider, provider_subject, provider_upn, status)
-        values ('identity-link-' || gen_random_uuid()::text, $1, 'entra', $2, $3, 'Linked')
-        on conflict (employee_id, provider) do update set
-          provider_subject = excluded.provider_subject,
-          provider_upn = excluded.provider_upn,
-          status = 'Linked',
-          updated_at = now()
-        returning provenance_reference
-      `, [user.employee_record_id, providerSubject, upn || null]);
-      identityLinkProvenanceReference = identityLink.rows[0]?.provenance_reference || null;
-      await client.query('update employees set entra_object_id = coalesce(entra_object_id, $2), updated_at = now() where id = $1', [user.employee_record_id, providerSubject]);
-    }
+    const identityLink = user.employee_record_id ? await synchronizeEntraLoginLink(client, {
+      employeeId: user.employee_record_id, providerSubject, providerUpn: upn || null,
+      previousLink, previousEmployeeIdentifier,
+    }) : null;
+    const identityLinkProvenanceReference = identityLink?.provenanceReference ?? null;
     const mappedRoles = await mappedRolesFromEntraGroups(client, claims.groups || []);
     const session = await prepareEntraSession(client, user, state.requestedRole, mappedRoles, claims.groups || []);
     await logIntegrationEvent(client, {
@@ -1405,6 +1295,7 @@ app.get('/api/auth/entra/callback', requireDatabase, loginRateLimit.callback, as
       organizationScope: loginScope,
     });
     req.user = { sub: user.id, username: user.username, activeRole: session.activeRole };
+    if (identityLink?.audit) await audit(client, req, identityLink.audit);
     await audit(client, req, {
       module: 'Auth',
       action: 'Entra Login',
@@ -1710,21 +1601,23 @@ app.post('/api/auth/change-password', requireDatabase, requireIdentity, async (r
       return;
     }
     const passwordHash = await scryptHash(parsed.data.newPassword);
-    await client.query(
-      'update users set password_hash = $1, must_change_password = false, updated_at = now() where id = $2',
+    const changed = (await client.query(
+      'update users set password_hash = $1, must_change_password = false, updated_at = now() where id = $2 returning must_change_password',
       [passwordHash, user.id]
-    );
+    )).rows[0];
     await audit(client, req, {
       module: 'Auth',
       action: 'Change Password',
       entityType: 'User',
       entityId: user.id,
+      oldValue: { mustChangePassword: user.must_change_password },
+      newValue: { mustChangePassword: changed.must_change_password },
       details: `Changed password for ${user.username}`,
       // Password changes affect the account across organization scopes.
       organizationScope: null,
     });
     await client.query('commit');
-    res.json({ status: 'ok', mustChangePassword: false });
+    res.json({ status: 'ok', mustChangePassword: changed.must_change_password });
   } catch (error) {
     await client.query('rollback');
     console.error(error);
@@ -1771,20 +1664,22 @@ app.post('/api/users/:id/password-reset', requireDatabase, requireAuth, requireP
       return;
     }
     const passwordHash = await scryptHash(temporaryPassword);
-    const mustChangePassword = parsed.data.mustChangePassword ?? true;
-    await client.query(
+    const reset = (await client.query(
       `update users u set password_hash = $1, must_change_password = $2, updated_at = now()
        from employees e
        where u.id = $3 and e.id = u.employee_record_id
-         and e.organization_id = $4 and e.legal_entity_id = $5`,
-      [passwordHash, mustChangePassword, user.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
-    );
+         and e.organization_id = $4 and e.legal_entity_id = $5
+       returning u.must_change_password`,
+      [passwordHash, parsed.data.mustChangePassword ?? true, user.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]
+    )).rows[0];
+    const mustChangePassword = reset.must_change_password;
     await audit(client, req, {
       module: 'Admin',
       action: 'Reset Password',
       entityType: 'User',
       entityId: user.id,
       details: `Reset password for ${user.username}`,
+      oldValue: { mustChangePassword: user.must_change_password },
       newValue: { mustChangePassword },
     });
     await client.query('commit');
@@ -2042,15 +1937,9 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       isNew: !previous,
     });
     const mappedIds = Array.from(new Set([parsed.data.primary_country_director_id, ...parsed.data.mapped_country_director_ids].filter(Boolean)));
-    await client.query('delete from employee_country_director_map where employee_id = $1', [employee.id]);
-    for (const directorId of mappedIds) {
-      await client.query(`
-        insert into employee_country_director_map (employee_id, country_director_id)
-        values ($1,$2)
-        on conflict do nothing
-      `, [employee.id, directorId]);
-    }
+    const directorScope = await replaceEmployeeDirectorScope(client, employee.id, mappedIds);
 
+    const previousAccess = await lockLinkedWorkerAccess(client, req, employee.id);
     const existingUser = (await client.query('select id, username from users where employee_record_id = $1', [employee.id])).rows[0];
     if (!existingUser && !parsed.data.initial_password) {
       throw new Error('initial_password is required when creating a new user.');
@@ -2091,7 +1980,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     if (!userResult.rowCount) throw Object.assign(new Error('The generated login name is already bound to another account.'), {statusCode: 409, code: 'LOGIN_BINDING_CONFLICT'});
     await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,$4) on conflict(user_id,organization_id,legal_entity_id) do update set active=excluded.active`,[userResult.rows[0].id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,employee.status !== 'Exited']);
     if (previous?.status === 'Exited' && employee.status !== 'Exited') {
-      await synchronizeWorkerReactivation(client, {
+      const closed = await synchronizeWorkerReactivation(client, {
         employeeId: employee.id,
         organizationId: req.organizationScope.organizationId,
         legalEntityId: req.organizationScope.legalEntityId,
@@ -2101,6 +1990,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
         reason: 'Reactivated through employee save',
         source: 'Employee save',
       });
+      await audit(client, req, workerHistoryClosureAudit(employee.id, closed, 'Reactivated through employee save'));
     }
     await assignEmployeeRoles(client, req, {
       userId: userResult.rows[0].id, requestedRoles: parsed.data.roles, newAccount: !existingUser,
@@ -2116,13 +2006,14 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
       await synchronizeWorkerExit(client, req, employee, parsed.data.exit_date || new Date().toISOString().slice(0, 10), 'Employee save');
     }
+    await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {via: 'employee save'});
     await audit(client, req, {
       module: 'Employee',
       action: previous ? 'Update Employee' : 'Create Employee',
       entityType: 'Employee',
       entityId: employee.id,
-      oldValue: previous,
-      newValue: employee,
+      oldValue: previous ? {...employeeAuditSnapshot(previous), mapped_country_director_ids: directorScope.before} : null,
+      newValue: {...employeeAuditSnapshot(employee), mapped_country_director_ids: directorScope.after},
       details: `${previous ? 'Updated' : 'Created'} employee ${employee.employee_id} and synchronized login`,
     });
     await client.query('commit');
@@ -2172,14 +2063,16 @@ app.delete('/api/employees/:id', requireDatabase, requireAuth, requirePermission
     }
     const effectiveFrom = new Date().toISOString().slice(0, 10);
     await assertWorkerMayExit(client, previous, req.organizationScope, effectiveFrom);
+    const previousAccess = await lockLinkedWorkerAccess(client, req, previous.id);
     const result = { rows: [await synchronizeWorkerExit(client, req, previous, effectiveFrom, parsed.data.reason || 'Employee deactivation')] };
+    await auditLinkedWorkerAccess(client, req, previous.id, previousAccess, {reason: parsed.data.reason || 'Employee deactivation'});
     await audit(client, req, {
       module: 'Employee',
       action: 'Deactivate Employee',
       entityType: 'Employee',
       entityId: req.params.id,
-      oldValue: previous,
-      newValue: result.rows[0],
+      oldValue: employeeAuditSnapshot(previous),
+      newValue: employeeAuditSnapshot(result.rows[0]),
       details: `Deactivated employee ${previous.employee_id} and disabled login`,
       reason: parsed.data.reason,
     });
@@ -2750,7 +2643,7 @@ app.post('/api/allocations', requireDatabase, requireAuth, requirePermission('al
     }
 
     const previousResult = parsed.data.id
-      ? await client.query('select * from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [parsed.data.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])
+      ? await client.query('select *,start_date::text,end_date::text from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [parsed.data.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])
       : null;
     const previous = previousResult?.rows[0] ?? null;
     // A percentage-only insert also works before migration 133. An upsert on the
@@ -2837,7 +2730,7 @@ app.delete('/api/allocations/:id', requireDatabase, requireAuth, requirePermissi
   try {
     await client.query('begin');
     await lockWorkPolicy(client,req);
-    const previous = (await client.query('select * from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
+    const previous = (await client.query('select *,start_date::text,end_date::text from project_allocations where id = $1 and organization_id = $2 and legal_entity_id = $3 for update', [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId])).rows[0];
     if (!previous) {
       await client.query('rollback');
       res.status(404).json({ error: 'Allocation not found' });
@@ -2906,42 +2799,13 @@ app.delete('/api/allocations/:id', requireDatabase, requireAuth, requirePermissi
     client.release();
   }
 });
-app.get('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'), authorizeDirectReportReview, async (req, res) => {
-  const {params,where}=timesheetReadScope(req);
-  await run(res, `
-    with visible as (select
-      t header,t.id,t.updated_at,t.week_ending::text,work_capture_write_token(t.id) write_token,
-      (select json_build_object('id',w.id,'sequence',w.sequence,'policyVersion',w.policy_version,'entryCount',jsonb_array_length(w.entries),'governedEntryCount',(select count(*) from jsonb_array_elements(w.entries) x where x->>'kind'='governed'),'submissionTiming',w.submission_timing,'duplicateCheck',case when w.duplicate_entry_check is not null then json_build_object('version',w.duplicate_entry_check->>'version','groupCount',jsonb_array_length(w.duplicate_entry_check->'groups')) else null end) from work_submission_evidence w where w.timesheet_id=t.id and w.organization_id=t.organization_id and w.legal_entity_id=t.legal_entity_id order by w.sequence desc limit 1) work_assurance,
-      coalesce(json_agg((jsonb_build_object(
-        'id', te.id,
-        'employee_id', t.employee_id,
-        'project_id', te.project_id,
-        'project_name', p.name,
-        'work_type', te.work_type,
-        'client_name', te.client_name,
-        'category', te.category,
-        'work_date', te.work_date,
-        'hours', te.hours,
-        'hours_exact', te.hours::text,
-        'remark', te.remark,
-        'evidence_url', te.evidence_url,
-        'work_reference', te.work_reference,'source_identity',te.source_identity,
-        'status', t.status,
-        'billable', te.billable,
-        'week_ending', t.week_ending
-      )||case when te.category_reference is not null then jsonb_build_object('category_code',te.category_code,'category_reference',te.category_reference)else '{}'::jsonb end) order by te.work_date, te.id) filter (where te.id is not null), '[]') as entries
-    from timesheets t
-    join employees e on e.id = t.employee_id
-    left join timesheet_entries te on te.timesheet_id = t.id
-    left join projects p on p.id = te.project_id
-    ${where}
-    group by t.id
-    order by t.week_ending desc, t.updated_at desc)
-    select (v.header).*,v.week_ending,v.write_token,v.work_assurance,v.entries,coalesce(w.value->v.id::text,'[]'::jsonb) capture_warnings from visible v
-    cross join (select work_capture_overtime_warnings(array_agg(id)) value from visible) w
-    order by v.week_ending desc,v.updated_at desc
-  `, params, rows => rows.map(projectTimesheetDuplicateCheck));
-});
+app.get('/api/v1/timesheets/overview', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
+  authorizeDirectReportReview, createTimesheetOverviewHandler(run));
+
+app.get('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
+  authorizeDirectReportReview, createTimesheetListHandler(run));
+app.get('/api/v1/timesheets/approval-desk', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
+  createTimesheetApprovalDeskHandler(run, isStrictIsoDate));
 app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'), async (req, res) => {
   const entrySchema = z.object({
     id: z.string().optional(),
@@ -3023,8 +2887,7 @@ app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('tim
     const previous = (await client.query('select * from timesheets where organization_id = $1 and legal_entity_id = $2 and employee_id = $3 and week_ending = $4 for update', [req.organizationScope.organizationId, req.organizationScope.legalEntityId, parsed.data.employee_id, parsed.data.week_ending])).rows[0];
     await assertCaptureModeWrite(client,req,parsed.data,previous);
     assertTimesheetEditable(previous);
-    const previousEvidence=await readWorkEvidenceAudit(client,previous?.id);
-    const previousDuplicateCheck=await readDuplicateEntryCheck(client,previous?.id);
+    const previousEntries = await readWorkEntryAudit(client, previous?.id);
     const evidenceEntries=await applyWorkCategories(client,req,employee.id,await resolveWorkEntryMetadataReplacement(client,previous?.id,policyEntries));
     await assertCaptureReplacementPeriods(client,req,previous?.id);
     parsed.data.entries=await validateCapturePolicy(client,req,employee.id,evidenceEntries,{replacementTimesheetId:previous?.id});
@@ -3073,7 +2936,7 @@ app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('tim
       ]);
       savedEntries.push({...inserted.rows[0],policy:entry.policy,capturePolicyReference:entry.capturePolicyReference});
     }
-    const duplicateEntryCheck=checkDuplicateEntries(savedEntries);
+    const savedEntryAudit = workEntryAudit(savedEntries);
     let workAssurance=null;
     if(parsed.data.status==='Submitted'){
       timesheet=(await client.query("update timesheets set status='Submitted',submitted_at=now(),updated_at=now() where id=$1 returning *,week_ending::text",[timesheet.id])).rows[0];
@@ -3096,15 +2959,15 @@ app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('tim
       action: previous ? 'Update Timesheet' : 'Create Timesheet',
       entityType: 'Timesheet',
       entityId: String(timesheet.id),
-      oldValue: previous?{...previous,entryEvidence:previousEvidence,duplicateEntryCheck:previousDuplicateCheck}:null,
-      newValue: {...timesheet,entryEvidence:savedEntries.map(entry=>({id:entry.id,evidence_url:entry.evidence_url,work_reference:entry.work_reference,source_identity:entry.source_identity,...(entry.category_reference?{category_code:entry.category_code,category_reference:entry.category_reference}:{})})),duplicateEntryCheck},
+      oldValue: previous ? {...previous, ...previousEntries} : null,
+      newValue: {...timesheet, ...savedEntryAudit},
       details: `${previous ? 'Updated' : 'Created'} ${parsed.data.status} timesheet for ${employee.employee_id}, week ending ${parsed.data.week_ending}`,
       reason: parsed.data.rejection_reason || null,
     });
     const writeToken=(await client.query('select work_capture_write_token($1) token',[timesheet.id])).rows[0].token;
     const captureWarnings=(await client.query("select coalesce(work_capture_overtime_warnings(array[$1::uuid])->$1::text,'[]'::jsonb) warnings",[timesheet.id])).rows[0].warnings;
     await client.query('commit');
-    res.json({ ...timesheet, capture_warnings:captureWarnings, write_token:writeToken, work_assurance:workAssurance, duplicate_entry_check:duplicateEntryCheck, entries:parsed.data.entries.map(({policy,capturePolicyReference,...entry})=>categoryEntryProjection(entry)) });
+    res.json({ ...timesheet, capture_warnings:captureWarnings, write_token:writeToken, work_assurance:workAssurance, duplicate_entry_check:savedEntryAudit.duplicateEntryCheck, entries:parsed.data.entries.map(({policy,capturePolicyReference,...entry})=>categoryEntryProjection(entry)) });
   } catch (error) {
     await client.query('rollback');
     if (sendReportingPeriodError(res, error)) return;
@@ -3202,30 +3065,7 @@ app.patch('/api/timesheets/:id/status', requireDatabase, requireAuth, requirePer
     await assertLegacyWorkApproval(client,req,previous.id);
     await assertWorkDecisionAllowed(client,req,previous);
     await assertReviewedWorkVersion(client,previous.id,parsed.data.expected_write_token);
-    const approved = parsed.data.status === 'Approved';
-    const result = await client.query(`
-      update timesheets
-      set status = $2,
-        rejection_reason = case when $2 = 'Rejected' then $3 else null end,
-        approved_at = case when $2 = 'Approved' then now() else approved_at end,
-        approved_by = case when $2 = 'Approved' then $4 else approved_by end,
-        rejected_at = case when $2 = 'Rejected' then now() else rejected_at end,
-        rejected_by = case when $2 = 'Rejected' then $4 else rejected_by end,
-        updated_at = now()
-      where id = $1
-      returning *,week_ending::text
-    `, [req.params.id, parsed.data.status, parsed.data.reason || null, req.user.username]);
-    await retainWorkDecision(client,req,previous,parsed.data.status,parsed.data.reason,'Web');
-    await audit(client, req, {
-      module: 'Timesheets',
-      action: approved ? 'Approve Timesheet' : 'Reject Timesheet',
-      entityType: 'Timesheet',
-      entityId: req.params.id,
-      oldValue: previous,
-      newValue: result.rows[0],
-      details: `${approved ? 'Approved' : 'Rejected'} timesheet ${req.params.id}`,
-      reason: parsed.data.reason,
-    });
+    const saved = await applyTimesheetDecision(client, req, previous, parsed.data.status, parsed.data.reason, 'Web');
     await decideApprovalRecord(client, req, {
       entityType: 'Timesheet',
       entityId: req.params.id,
@@ -3233,7 +3073,7 @@ app.patch('/api/timesheets/:id/status', requireDatabase, requireAuth, requirePer
       comments: parsed.data.reason || null,
     });
     await client.query('commit');
-    res.json(result.rows[0]);
+    res.json(saved);
   } catch (error) {
     await client.query('rollback');
     if (sendReportingPeriodError(res, error)) return;
@@ -3292,30 +3132,6 @@ const refreshLeaveBalancesForEmployee = async (client, employeeId, year) => {
 
 const leaveValidationError = (message, status = 422) => Object.assign(new Error(message), { status });
 
-const getBusinessLeaveDays = async (client, startDate, endDate, employee = {}) => {
-  const start = new Date(`${startDate}T00:00:00`);
-  const end = new Date(`${endDate}T00:00:00`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
-  const holidayResult = await client.query(`
-    select h.holiday_date
-    from holidays h
-    join holiday_calendars c on c.id = h.calendar_id
-    where c.status = 'Active'
-      and (lower(c.country) = lower($1) or lower(c.country) = 'global')
-      and h.holiday_date between $2::date and $3::date
-  `, [employee.country || 'Global', startDate, endDate]);
-  const holidays = new Set(holidayResult.rows.map(row => toIsoDate(row.holiday_date)));
-  let days = 0;
-  const cursor = new Date(start);
-  while (cursor <= end) {
-    const day = cursor.getDay();
-    const dateValue = cursor.toISOString().slice(0, 10);
-    if (day !== 0 && day !== 6 && !holidays.has(dateValue)) days += 1;
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return days;
-};
-
 const getLeaveYear = (dateValue) => Number(toIsoDate(dateValue).slice(0, 4));
 
 const calculateAccruedLeaveDays = (policy, asOfDate) => {
@@ -3357,7 +3173,7 @@ const findLeavePolicyForEmployee = async (client, employee) => {
   `)).rows[0] || null;
 };
 
-const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year, asOfDate) => {
+const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year, asOfDate, requestedDays = 0, reservedDays = 0) => {
   const leaveType = (await client.query('select * from leave_types where id = $1 and active = true', [leaveTypeId])).rows[0];
   if (!leaveType) throw leaveValidationError('Leave request must reference an active leave type');
 
@@ -3397,11 +3213,16 @@ const ensureLeaveBalanceForRequest = async (client, employee, leaveTypeId, year,
   }
 
   await refreshLeaveBalancesForEmployee(client, employee.id, year);
-  const balance = (await client.query(`
-    select *
-    from leave_balances
-    where employee_id = $1 and leave_type_id = $2 and balance_year = $3
-  `, [employee.id, leaveTypeId, year])).rows[0];
+  const {available_for_request: available, sufficient, ...balance} = (await client.query(`
+    select target_balance.*, available_for_request >= $5::numeric as sufficient
+    from (
+      select leave_balances.*,
+        greatest(0, opening_days + accrued_days + adjusted_days - used_days - pending_days + $4::numeric) as available_for_request
+      from leave_balances
+      where employee_id = $1 and leave_type_id = $2 and balance_year = $3
+    ) as target_balance
+  `, [employee.id, leaveTypeId, year, reservedDays, requestedDays])).rows[0];
+  if (!sufficient) throw leaveValidationError(`Insufficient leave balance. Available: ${available} day(s), requested: ${requestedDays} day(s)`);
   return { leaveType, policy, balance };
 };
 
@@ -3423,7 +3244,6 @@ app.use('/api', createLeaveRouter({
   requirePermission,
   buildEmployeeScopeWhere,
   audit,
-  getBusinessLeaveDays,
   getLeaveYear,
   ensureLeaveBalanceForRequest,
   refreshLeaveBalancesForEmployee,
@@ -3443,7 +3263,7 @@ app.use('/api', createAvailabilityReportRouter({
 
 const buildApprovalScopeWhere = (req, params) => legacyApprovalScope(req, params, {isGlobalRole, buildEmployeeScopeWhere});
 
-const workApprovalOptions={getSetting,buildProjectScopeWhere,fetchUserAuthRowByWhere,getEffectivePermissionsForUser,buildEmployeeScopeWhere,audit,assertWorkDecisionAllowed,retainWorkDecision,decideApprovalRecord,upsertApprovalRecord,getBusinessLeaveDays,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee};
+const workApprovalOptions={getSetting,buildProjectScopeWhere,fetchUserAuthRowByWhere,getEffectivePermissionsForUser,buildEmployeeScopeWhere,audit,assertWorkDecisionAllowed,decideApprovalRecord,upsertApprovalRecord,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee};
 
 const approvalSelect = `
   select ar.*, e.name as subject_employee_name
@@ -3458,7 +3278,7 @@ app.get('/api/approvals', requireDatabase, requireAuth, requirePermission('appro
     ${approvalSelect}
     where (${where}) and ar.entity_type not in ('CommercialCandidateApproval','TmBillingEligibilityApproval','InvoiceBatchApproval','MilestoneBillingEligibilityApproval')
     order by case when ar.status = 'Pending' then 0 else 1 end, ar.created_at desc
-  `, params);
+  `, params, rows => rows.map(currentApprovalRecord));
 });
 
 app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePermission('approvals.view'), async (req, res) => {
@@ -3536,19 +3356,7 @@ app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePerm
         operation: REPORTING_PERIOD_OPERATIONS.DECISION,
       });
       await assertWorkDecisionAllowed(client,req,previous);
-      const nextStatus = parsed.data.status === 'Approved' ? 'Approved' : 'Rejected';
-      await client.query(`
-        update timesheets
-        set status = $2,
-          rejection_reason = case when $2 = 'Rejected' then $3 else null end,
-          approved_at = case when $2 = 'Approved' then now() else approved_at end,
-          approved_by = case when $2 = 'Approved' then $4 else approved_by end,
-          rejected_at = case when $2 = 'Rejected' then now() else rejected_at end,
-          rejected_by = case when $2 = 'Rejected' then $4 else rejected_by end,
-          updated_at = now()
-        where id = $1
-      `, [approval.entity_id, nextStatus, parsed.data.comments || null, req.user.username]);
-      await retainWorkDecision(client,req,previous,parsed.data.status,parsed.data.comments,'Approval workspace');
+      await applyTimesheetDecision(client, req, previous, parsed.data.status, parsed.data.comments, 'Approval workspace');
     }
 
     if (approval.entity_type === 'LeaveRequest') {
@@ -3568,17 +3376,8 @@ app.patch('/api/approvals/:id/status', requireDatabase, requireAuth, requirePerm
       await assertIndependentLeaveDecision(client, req, previous, buildEmployeeScopeWhere, {
         getEffectivePermissions:getEffectivePermissionsForUser, cancellation:parsed.data.status === 'Cancelled',
       });
-      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere,getBusinessLeaveDays);
-      await client.query(`
-        update leave_requests
-        set status = $2,
-          comments = $3,
-          approver_id = $4,
-          approver_name = $5,
-          decided_at = now(),
-          updated_at = now()
-        where id = $1
-      `, [approval.entity_id, parsed.data.status, parsed.data.comments || null, req.user.employeeRecordId || req.user.sub, req.user.username]);
+      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere);
+      await applyLeaveApprovalDecision(client, req, previous, parsed.data.status, parsed.data.comments || null, audit);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
     }
 
@@ -3623,7 +3422,7 @@ app.get('/api/reports/approval-sla', requireDatabase, requireAuth, requirePermis
       ${approvalSelect}
       where ${where}
       order by ar.created_at desc
-    `, params)).rows;
+    `, params)).rows.map(currentApprovalRecord);
     const pending = rows.filter(row => row.status === 'Pending');
     const now = Date.now();
     const ages = pending.map(row => Math.max(0, (now - new Date(row.created_at).getTime()) / 36e5));
@@ -3650,6 +3449,8 @@ const notificationRouter = createNotificationRouter({
   buildEmployeeScopeWhere,
   audit,
   sendNotification,
+  providers:notificationProviders,
+  getEffectivePermissionsForUser,
 });
 app.use('/api', notificationRouter);
 
@@ -3907,7 +3708,8 @@ app.post('/api/integrations/entra-role-mappings', requireDatabase, requireAuth, 
 
 app.get('/api/integrations/teams-user-links', requireDatabase, requireAuth, requirePermission('integrations.teams'), requireModuleRelease('teams'), (req, res) => {
   run(res, `
-    select tul.*, e.name as employee_name
+    select tul.id, tul.employee_id, tul.teams_user_id, tul.teams_upn, tul.teams_tenant_id,
+           tul.status, tul.linked_at, tul.updated_at, e.name as employee_name
     from teams_user_links tul
     join employees e on e.id = tul.employee_id
     where e.organization_id=$1 and e.legal_entity_id=$2
@@ -3963,29 +3765,40 @@ app.post('/api/integrations/teams-user-links', requireDatabase, requireAuth, req
       update employees set teams_user_id=$2, updated_at=now()
       where id=$1 and organization_id=$3 and legal_entity_id=$4
     `, [employee.id, parsed.data.teams_user_id, req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+    const {provenance_reference: provenanceReference, ...link} = result.rows[0];
+    const linkEvidence = {
+      provenanceReference,
+      status: link.status,
+      mutation: previous ? 'Updated' : 'Created',
+      providerIdentifierChanged: (previous?.teams_user_id ?? null) !== link.teams_user_id,
+      providerAccountChanged: (previous?.teams_upn ?? null) !== link.teams_upn,
+      providerTenantChanged: (previous?.teams_tenant_id ?? null) !== link.teams_tenant_id,
+    };
     await logIntegrationEvent(client, {
       provider: 'teams',
       eventType: 'TeamsUserLinkUpserted',
       entityType: 'TeamsUserLink',
-      entityId: result.rows[0].id,
-      responsePayload: result.rows[0],
+      entityId: provenanceReference,
+      responsePayload: linkEvidence,
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
       module: 'Integrations',
       action: previous ? 'Update Teams User Link' : 'Create Teams User Link',
       entityType: 'TeamsUserLink',
-      entityId: result.rows[0].id,
-      oldValue: previous,
-      newValue: result.rows[0],
+      entityId: provenanceReference,
+      oldValue: previous ? {provenanceReference, status: previous.status} : null,
+      newValue: linkEvidence,
       details: `${previous ? 'Updated' : 'Created'} Teams user link`,
-      source: 'System',
+      source: 'Teams',
+      sourceIdentifier: provenanceReference,
+      importProcessingResult: 'Success',
     });
     await client.query('commit');
-    res.json(result.rows[0]);
+    res.json(link);
   } catch (error) {
     await client.query('rollback');
-    console.error(error);
+    console.error('Teams user link save failed', {correlationId: req.correlationId, code: error.code});
     res.status(500).json({ error: 'Teams user link save failed' });
   } finally {
     client.release();
@@ -4022,13 +3835,15 @@ app.post('/api/integrations/teams-action-tokens', requireDatabase, requireAuth, 
     `, [token, parsed.data.entity_type, parsed.data.entity_id, parsed.data.action,
       parsed.data.target_url || null, parsed.data.expires_at, req.user.sub,
       req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
-    const responseToken = { ...result.rows[0], action_url: buildTeamsActionUrl(token) };
+    const savedAction = result.rows[0];
+    const responseToken = { ...savedAction, action_url: buildTeamsActionUrl(token) };
     await logIntegrationEvent(client, {
       provider: 'teams',
       eventType: 'TeamsActionTokenCreated',
       entityType: parsed.data.entity_type,
       entityId: parsed.data.entity_id,
-      responsePayload: { action: parsed.data.action, actionUrl: responseToken.action_url, deterministic: true },
+      responsePayload: { action: savedAction.action, actionReference: savedAction.id, deterministic: true,
+        operationId: req.operationId, correlationId: req.correlationId },
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
@@ -4036,7 +3851,7 @@ app.post('/api/integrations/teams-action-tokens', requireDatabase, requireAuth, 
       action: 'Create Teams Action Token',
       entityType: parsed.data.entity_type,
       entityId: parsed.data.entity_id,
-      newValue: { action: parsed.data.action, expires_at: parsed.data.expires_at },
+      newValue: teamsActionAuditState(savedAction),
       details: `Created deterministic Teams ${parsed.data.action} action token`,
       source: 'Teams',
     });
@@ -4091,6 +3906,9 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
       res.status(403).json({ error: 'Teams action target is outside active-role data scope' });
       return;
     }
+    let beforeApproval;
+    let afterApproval;
+    let decisionReason;
     if (actionToken.entity_type === 'ApprovalRecord' && ['approve', 'reject'].includes(actionToken.action)) {
       const approval = await client.query('select * from approval_records where id = $1 for update', [actionToken.entity_id]);
       if (!approval.rows[0] || ['CommercialCandidateApproval','TmBillingEligibilityApproval','InvoiceBatchApproval','MilestoneBillingEligibilityApproval'].includes(approval.rows[0].entity_type)) {
@@ -4121,12 +3939,15 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
         await client.query('rollback');
         return res.status(422).json({error: 'Enter a rejection reason'});
       }
-      await decideApprovalRecord(client, req, {
+      beforeApproval = record;
+      decisionReason = teamsActionAuditReason(comments, actionToken.token);
+      afterApproval = await decideApprovalRecord(client, req, {
         entityType: record.entity_type,
-        entityId: approval.rows[0].entity_id,
+        entityId: record.entity_id,
         status: actionToken.action === 'approve' ? 'Approved' : 'Rejected',
-        comments: comments || null,
+        comments: decisionReason,
       });
+      if (afterApproval?.id !== beforeApproval.id) throw new Error('Teams approval decision could not be confirmed.');
     }
     const result = await client.query('update teams_action_tokens set used_at = now() where id = $1 returning *', [actionToken.id]);
     await logIntegrationEvent(client, {
@@ -4135,7 +3956,8 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
       requestPayload: { action: actionToken.action },
-      responsePayload: { deterministic: true },
+      responsePayload: { deterministic: true, actionReference: actionToken.id,
+        operationId: req.operationId, correlationId: req.correlationId },
       organizationScope: req.organizationScope,
     });
     await audit(client, req, {
@@ -4143,7 +3965,9 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
       action: 'Execute Teams Action Token',
       entityType: actionToken.entity_type,
       entityId: actionToken.entity_id,
-      newValue: { action: actionToken.action, used_at: result.rows[0].used_at },
+      oldValue: teamsActionAuditState(actionToken, beforeApproval),
+      newValue: teamsActionAuditState(result.rows[0], afterApproval),
+      reason: decisionReason,
       details: `Executed deterministic Teams ${actionToken.action} action`,
       source: 'Teams',
     });
@@ -4158,108 +3982,14 @@ app.post('/api/integrations/teams-action-tokens/:token/execute', requireDatabase
   }
 });
 
-app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, requireAuth, requirePermission('integrations.teams_actions'), requireModuleRelease('teams'), async (req, res) => {
-  const schema = z.object({
-    recipient_employee_id: z.string().min(1),
-    title: z.string().min(1).default('Configured product action required'),
-    body: z.string().min(1).default('Open Configured product to complete this Teams action.'),
-  });
-  const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
-    return;
-  }
-  const client = await pool.connect();
-  try {
-    await client.query('begin');
-    const actionToken = (await client.query('select * from teams_action_tokens where token = $1', [req.params.token])).rows[0];
-    if (!actionToken) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Teams action token not found' });
-      return;
-    }
-    if (!actionToken.organization_id || !actionToken.legal_entity_id
-      || actionToken.organization_id !== req.organizationScope?.organizationId
-      || actionToken.legal_entity_id !== req.organizationScope?.legalEntityId) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Teams action token not found' });
-      return;
-    }
-    if (actionToken.used_at) {
-      await client.query('rollback');
-      res.status(409).json({ error: 'Teams action token was already used' });
-      return;
-    }
-    if (new Date(actionToken.expires_at).getTime() < Date.now()) {
-      await client.query('rollback');
-      res.status(410).json({ error: 'Teams action token expired' });
-      return;
-    }
-    const actionInScope = await isTeamsActionEntityInScope(client, req, actionToken.entity_type, actionToken.entity_id);
-    if (!actionInScope) {
-      await client.query('rollback');
-      res.status(403).json({ error: 'Teams action target is outside active-role data scope' });
-      return;
-    }
-    const scopeParams = [parsed.data.recipient_employee_id];
-    const scopeWhere = buildEmployeeScopeWhere(req, scopeParams, 'e');
-    const recipient = (await client.query(`
-      select e.*
-      from employees e
-      where (e.id = $1 or e.employee_id = $1) and ${scopeWhere}
-      limit 1
-    `, scopeParams)).rows[0];
-    if (!recipient) {
-      await client.query('rollback');
-      res.status(403).json({ error: 'Teams action recipient is outside active-role data scope' });
-      return;
-    }
-    const actionUrl = buildTeamsActionUrl(actionToken.token);
-    const {event, deliveryResults} = await sendNotification(client, req, {
-      recipientEmployeeId: recipient.id,
-      eventType: 'TeamsAction',
-      title: parsed.data.title,
-      body: `${parsed.data.body}\n\nAction link: ${actionUrl}`,
-      entityType: actionToken.entity_type,
-      entityId: actionToken.entity_id,
-      severity: 'Info',
-      channels: ['Teams'],
-      actionUrl,
-    });
-    const attempt = deliveryResults.find(result => result.channel === 'Teams');
-    let deliveryStatus = 'Unconfirmed';
-    if (attempt?.status === 'Failed') deliveryStatus = 'Failed';
-    if (attempt?.status === 'Delivered') deliveryStatus = attempt.provider === 'mock' ? 'Simulated' : 'Delivered';
-    const accepted = deliveryStatus === 'Delivered' || deliveryStatus === 'Simulated';
-    await logIntegrationEvent(client, {
-      provider: 'teams',
-      eventType: accepted ? 'TeamsActionNotificationSent' : 'TeamsActionNotificationIncomplete',
-      status: accepted ? 'Success' : deliveryStatus === 'Failed' ? 'Failed' : 'Pending',
-      entityType: actionToken.entity_type,
-      entityId: actionToken.entity_id,
-      requestPayload: { recipientEmployeeId: recipient.id, action: actionToken.action },
-      responsePayload: { notificationId: event.id, deliveryStatus },
-      organizationScope: req.organizationScope,
-    });
-    await audit(client, req, {
-      module: 'Integrations',
-      action: 'Send Teams Action Notification',
-      entityType: actionToken.entity_type,
-      entityId: actionToken.entity_id,
-      newValue: { recipientEmployeeId: recipient.id, action: actionToken.action, notificationId:event.id, deliveryStatus },
-      details: `Teams action notification delivery status: ${deliveryStatus}`,
-      source: 'Teams',
-    });
-    await client.query('commit');
-    res.json({ ...actionToken, action_url: actionUrl, notification_id: event.id, delivery_status: deliveryStatus });
-  } catch (error) {
-    await client.query('rollback');
-    console.error(error);
-    res.status(500).json({ error: 'Teams action notification send failed' });
-  } finally {
-    client.release();
-  }
-});
+app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, requireAuth, requirePermission('integrations.teams_actions'), requireModuleRelease('teams'),
+  createManualTeamsActionSendHandler({
+    pool, audit, buildEmployeeScopeWhere, buildTeamsActionUrl, isTeamsActionEntityInScope,
+    createNotificationEvent, sendNotification, logIntegrationEvent,
+    canSend: async (client, req) => await moduleReleased(client, req.organizationScope.organizationId, 'teams') &&
+      (await getEffectivePermissionsForUser(client, req.user.sub, req.user.activeRole)).includes('integrations.teams_actions'),
+    logError: (req, error) => console.error('Teams action notification send failed', {correlationId:req.correlationId, code:error.code}),
+  }));
 
 const integrationHistoryRouter = createIntegrationHistoryRouter({pool, requireDatabase, requireAuth, requireIdentity, requirePermission});
 app.use('/api', integrationHistoryRouter);
@@ -4267,13 +3997,8 @@ app.use('/api/v1', integrationHistoryRouter);
 
 app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermission('integrations.identity'), async (req, res) => {
   try {
-    const graphReady = Boolean((process.env.GRAPH_TENANT_ID || process.env.ENTRA_TENANT_ID || process.env.TEAMS_TENANT_ID)
-      && (process.env.GRAPH_CLIENT_ID || process.env.ENTRA_CLIENT_ID)
-      && (process.env.GRAPH_CLIENT_SECRET || process.env.ENTRA_CLIENT_SECRET));
-    const emailReady = (process.env.EMAIL_PROVIDER || 'mock') === 'mock'
-      || (graphReady && Boolean(process.env.GRAPH_SENDER_UPN || process.env.SMTP_FROM));
-    const teamsReady = (process.env.TEAMS_PROVIDER || 'mock') === 'mock'
-      || (graphReady && Boolean(process.env.TEAMS_APP_ID));
+    const {emailProvider, teamsProvider, graphCredentialReady, emailCredentialReady,
+      teamsCredentialReady, teamsActivityType} = notificationProviders.health;
     const result = await pool.query(`
       with active_employees as (
         select id from employees
@@ -4309,8 +4034,8 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
         (select count(*)::int from active_employees ae where not exists (
           select 1 from teams_user_links tul where tul.employee_id = ae.id and tul.status = 'Linked'
         )) as missing_teams_links
-    `, [process.env.IDENTITY_PROVIDER || 'local', process.env.TEAMS_PROVIDER || 'mock',
-      process.env.EMAIL_PROVIDER || 'mock', req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+    `, [process.env.IDENTITY_PROVIDER || 'local', teamsProvider, emailProvider,
+      req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
     const events = await pool.query(`
       select * from integration_event_logs
       where organization_id=$1 and legal_entity_id=$2
@@ -4341,10 +4066,10 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       recentFailures: row.recent_failures,
       missingIdentityLinks: row.missing_identity_links,
       missingTeamsLinks: row.missing_teams_links,
-      graphCredentialReady: graphReady,
-      emailCredentialReady: emailReady,
-      teamsCredentialReady: teamsReady,
-      teamsActivityType: process.env.TEAMS_ACTIVITY_TYPE || 'systemDefault',
+      graphCredentialReady,
+      emailCredentialReady,
+      teamsCredentialReady,
+      teamsActivityType,
       credentialChecks: credentialChecks(),
       events: redactIntegrationHistoryRows(events.rows),
     });
@@ -5038,10 +4763,12 @@ app.delete('/api/role-definitions/:id', requireDatabase, requireAuth, requirePer
 });
 const auditHistoryRouter = createAuditHistoryRouter({
   pool,
+  exportPool: reportExportPool,
   requireDatabase,
   requireAuth,
   requireIdentity,
   requirePermission,
+  audit,
 });
 app.use('/api', auditHistoryRouter);
 app.use('/api/v1', auditHistoryRouter);
@@ -5111,6 +4838,7 @@ const getUtilizationReport = async (req, res, mode) => {
 
   const params = [targetDate, expectedWeeklyHours, highThreshold, lowThreshold, benchThreshold, includeProposed, mode, reportDate];
   const scopeWhere = buildEmployeeScopeWhere(req, params, 'e');
+  const projectScope = buildProjectScopeWhere(req, params, 'p');
 
   try {
     const result = await pool.query(`
@@ -5144,6 +4872,11 @@ const getUtilizationReport = async (req, res, mode) => {
           e.leave_policy_id,
           e.entra_object_id,
           e.teams_user_id,
+          not coalesce(bool_or(
+            pa.status = 'Active' and (p.status = 'Active' or ($6::boolean and p.status='Proposed'))
+            and greatest(pa.start_date,p.start_date,$8::date) <= least(pa.end_date,p.end_date,$1::date)
+            and (${projectScope}) is not true
+          ) filter (where p.id is not null),false) as complete,
           coalesce(sum(pa.percentage) filter (
             where pa.status = 'Active'
               and p.id is not null
@@ -5163,8 +4896,8 @@ const getUtilizationReport = async (req, res, mode) => {
               and pa.end_date >= $1::date
           )::int as active_project_count
         from scoped_employees e
-        left join project_allocations pa on pa.employee_id = e.id
-        left join projects p on p.id = pa.project_id
+        left join project_allocations pa on pa.employee_id = e.id and pa.organization_id=e.organization_id and pa.legal_entity_id=e.legal_entity_id
+        left join projects p on p.id = pa.project_id and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
         where e.status = 'Active' and e.utilization_eligible = true
         group by e.id, e.employee_id, e.name, e.email, e.designation, e.department, e.country,
           e.reporting_manager_id, e.primary_country_director_id, e.mapped_country_director_ids, e.status,
@@ -5203,11 +4936,12 @@ const getUtilizationReport = async (req, res, mode) => {
         el.leave_policy_id,
         el.entra_object_id,
         el.teams_user_id,
-        el.planned_utilization,
+        case when el.complete then el.planned_utilization end as planned_utilization,
         coalesce(la.actual_utilization, 0) as actual_utilization,
         la.week_ending::timestamp at time zone 'UTC' as latest_approved_week,
-        el.active_project_count,
+        case when el.complete then el.active_project_count end as active_project_count,
         case
+          when not el.complete then 'Unavailable'
           when el.planned_utilization > $3::numeric then 'Overloaded'
           when el.planned_utilization <= $5::numeric then 'Bench'
           when el.planned_utilization < $4::numeric then 'Underutilized'
@@ -5217,14 +4951,16 @@ const getUtilizationReport = async (req, res, mode) => {
       left join latest_approved la on la.employee_id = el.id
       where (
         not (upper(el.employee_id) like 'PM-%' or el.designation = 'Project Manager')
+        or not el.complete
         or el.active_project_count > 0
         or el.planned_utilization > 0
       )
       order by
-        case when $7 = 'actual' then coalesce(la.actual_utilization, 0) else el.planned_utilization end desc,
+        case when $7 = 'actual' then coalesce(la.actual_utilization, 0) when el.complete then el.planned_utilization end desc nulls last,
         el.name
     `, params);
     const measured = result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0);
+    const complete = result.rows.filter(row => row.planned_utilization !== null);
     res.json({
       mode,
       asOfDate: targetDate,
@@ -5238,7 +4974,7 @@ const getUtilizationReport = async (req, res, mode) => {
       },
       summary: {
         rows: result.rows.length,
-        averagePlanned: result.rows.length
+        averagePlanned: complete.length !== result.rows.length ? null : result.rows.length
           ? Number((result.rows.reduce((sum, row) => sum + Number(row.planned_utilization), 0) / result.rows.length).toFixed(1))
           : 0,
         actualWorkerCount: measured.length,
@@ -5246,12 +4982,12 @@ const getUtilizationReport = async (req, res, mode) => {
         averageActual: measured.length
           ? Number((measured.reduce((sum, row) => sum + Number(row.actual_utilization), 0) / measured.length).toFixed(1))
           : null,
-        overloaded: result.rows.filter(row => Number(row.planned_utilization) > highThreshold).length,
-        underutilized: result.rows.filter(row => {
+        overloaded: complete.filter(row => Number(row.planned_utilization) > highThreshold).length,
+        underutilized: complete.filter(row => {
           const planned = Number(row.planned_utilization);
           return planned < lowThreshold && planned > benchThreshold;
         }).length,
-        bench: result.rows.filter(row => Number(row.planned_utilization) <= benchThreshold).length,
+        bench: complete.filter(row => Number(row.planned_utilization) <= benchThreshold).length,
       },
       rows: result.rows,
     });
@@ -5529,14 +5265,17 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       from employees e
       where ${employeeScopeWhere}
     ),
+    scoped_projects as (
+      select p.id,p.name,p.organization_id,p.legal_entity_id,p.start_date,p.end_date
+      from projects p where ${projectScopeWhere}
+    ),
     scoped_allocations as (
       select pa.*, p.name as project_name, p.start_date as project_start_date, p.end_date as project_end_date
       from project_allocations pa
       join scoped_employees e on e.id = pa.employee_id
         and e.organization_id=pa.organization_id and e.legal_entity_id=pa.legal_entity_id
-      join projects p on p.id = pa.project_id
+      join scoped_projects p on p.id = pa.project_id
         and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
-      where ${projectScopeWhere}
     ),
     issues as (
       select
@@ -5604,6 +5343,10 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
         'Adjust allocation dates to fit within the project start and end dates.'
       from scoped_allocations sa
       where sa.start_date < sa.project_start_date or sa.end_date > sa.project_end_date
+
+      union all
+
+      ${dataQualityWorkDateIssues}
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
     ), page as (
@@ -5641,7 +5384,7 @@ app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermis
   }
 });
 app.post('/api/reports/data-quality/export', requireDatabase, requireAuth, requirePermission('reports.data_quality'),
-  requirePermission('reports.export'), dataQualityExport({pool, getDataQualityPayload, audit}));
+  requirePermission('reports.export'), dataQualityExport({pool: reportExportPool, getDataQualityPayload, audit}));
 
 app.get('/api/reports/dashboard/client-deployment',requireDatabase,requireAuth,
   ...['reports.view_utilization','employees.view','projects.view','allocations.view'].map(p=>requirePermission(p)),async(req,res)=>{
@@ -6122,6 +5865,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         req.organizationScope.organizationId, req.organizationScope.legalEntityId,
       ]);
       const employee = employeeResult.rows[0];
+      const importEvidence = {source: 'Employee Master CSV', importBatchId, sourceIdentifier: employee.employee_id, importProcessingResult: 'Success'};
       await initializeNewWorkerLifecycle(client, {
         employeeId: employee.id,
         organizationId: req.organizationScope.organizationId,
@@ -6130,15 +5874,9 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
         isNew: !previous,
       });
       const allMappedIds = Array.from(new Set([primaryDirectorId, ...mappedIds].filter(Boolean)));
-      await client.query('delete from employee_country_director_map where employee_id = $1', [employee.id]);
-      for (const directorId of allMappedIds) {
-        await client.query(`
-          insert into employee_country_director_map (employee_id, country_director_id)
-          values ($1,$2)
-          on conflict do nothing
-        `, [employee.id, directorId]);
-      }
+      const directorScope = await replaceEmployeeDirectorScope(client, employee.id, allMappedIds);
 
+      const previousAccess = await lockLinkedWorkerAccess(client, req, employee.id);
       const existingUser = (await client.query('select id, username from users where employee_record_id = $1', [employee.id])).rows[0];
       if (!existingUser && !row.initialPassword) {
         throw new Error(`initialPassword is required for new user ${row.employeeId}`);
@@ -6177,7 +5915,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       await client.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,$4) on conflict(user_id,organization_id,legal_entity_id) do update set active=excluded.active`,[userResult.rows[0].id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,employee.status !== 'Exited']);
       if (previous?.status === 'Exited' && employee.status !== 'Exited') {
         try {
-          await synchronizeWorkerReactivation(client, {
+          const closed = await synchronizeWorkerReactivation(client, {
             employeeId: employee.id,
             organizationId: req.organizationScope.organizationId,
             legalEntityId: req.organizationScope.legalEntityId,
@@ -6186,6 +5924,10 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
             status: employee.status,
             reason: `Reactivated through employee import ${fileName}`,
             source: 'Employee import',
+          });
+          await audit(client, req, {
+            ...workerHistoryClosureAudit(employee.id, closed, 'Reactivated through Employee Master import'),
+            ...importEvidence,
           });
           await client.query(`release savepoint ${reactivationSavepoint}`);
         } catch (error) {
@@ -6200,29 +5942,29 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       await assignEmployeeRoles(client, req, {
         userId: userResult.rows[0].id, requestedRoles: roleNames.length ? roleNames : undefined,
         newAccount: !existingUser, supportedRoles: ['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'],
-        getPermissions: getEffectivePermissionsForUser, audit,
+        getPermissions: getEffectivePermissionsForUser, audit, importEvidence,
       });
       await synchronizeEntraBinding(client, req, {
         employeeId: employee.id, userId: userResult.rows[0].id,
         previousSubject: previous?.entra_object_id, nextSubject: employee.entra_object_id,
         subjectSpecified: row.entraObjectId !== undefined && row.entraObjectId !== '',
-        getPermissions: getEffectivePermissionsForUser, audit,
+        getPermissions: getEffectivePermissionsForUser, audit, importEvidence,
       });
       if (previous && previous.status !== 'Exited' && employee.status === 'Exited') {
-        await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`);
+        await synchronizeWorkerExit(client, req, employee, row.exitDate || new Date().toISOString().slice(0, 10), `Employee import ${fileName}`, importBatchId);
       }
+      await auditLinkedWorkerAccess(client, req, employee.id, previousAccess, {
+        via: 'Employee Master import', ...importEvidence,
+      });
       await audit(client, req, {
         module: 'Import',
         action: previous ? 'Import Update Employee' : 'Import Create Employee',
         entityType: 'Employee',
         entityId: employee.id,
-        oldValue: previous,
-        newValue: employee,
+        oldValue: previous ? {...employeeAuditSnapshot(previous), mapped_country_director_ids: directorScope.before} : null,
+        newValue: {...employeeAuditSnapshot(employee), mapped_country_director_ids: directorScope.after},
         details: `${previous ? 'Updated' : 'Created'} employee master record from CSV import`,
-        source: 'Employee Master CSV',
-        importBatchId,
-        sourceIdentifier: employee.employee_id,
-        importProcessingResult: 'Success',
+        ...importEvidence,
       });
       saved += 1;
     }
@@ -6613,7 +6355,6 @@ const operationalImportRouter = createOperationalImportRouter({
   attachImportErrorSourceIdentifiers,
   isAfterToday,
   isWorkDateInsideWeek,
-  toIsoDate,
   round1,
   getSetting,
   assertReportingPeriodAllows,
@@ -6644,15 +6385,31 @@ app.use('/api/v1/worker-capacity',createWorkerCapacityRouter({pool,requireDataba
 app.use('/api/v1/assignment-versions',createAssignmentVersionRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,getSetting,audit,recordAllocationChangeApproval}));
 app.use('/api/v1/native-forecast',createNativeForecastRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,audit}));
 app.use('/api/v1/actual-work',createActualWorkRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
+app.use('/api/v1/project-contribution',createProjectContributionRouter({pool,exportPool:reportExportPool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,audit}));
 app.use('/api/v1/my-actual-work',createActualWorkRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit,own:true}));
 app.use('/api/v1/assignment-overlap',createAssignmentOverlapRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
 app.use('/api/v1/commercial-candidate-approvals',createCommercialCandidateApprovalRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Commercial candidate approval failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-batch-approvals',createInvoiceBatchApprovalRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Invoice batch approval failed',e?.code||'UNKNOWN')}));
-app.use('/api/v1/invoice-export-notice-config',createInvoiceNoticeConfigRouter({pool,requireDatabase,requireAuth,audit,logError:e=>console.error('Invoice notification configuration failed',e?.code||'UNKNOWN')}));
+const operationalAlertRoute = createOperationalAlertRoute({endpoint:process.env.OPS_ALERT_ENDPOINT, token:process.env.OPS_ALERT_TOKEN});
+app.use('/api/v1/invoice-export-notice-config',createInvoiceNoticeConfigRouter({pool,requireDatabase,requireAuth,audit,
+  operationalRoute:operationalAlertRoute,logError:e=>console.error('Invoice notification configuration failed',e?.code||'UNKNOWN')}));
 const financeProvider = process.env.FINANCE_EXPORT_ENDPOINT || process.env.FINANCE_EXPORT_TOKEN
   ? createFinanceExportProvider({endpoint:process.env.FINANCE_EXPORT_ENDPOINT,token:process.env.FINANCE_EXPORT_TOKEN})
   : null;
 app.use('/api/v1/invoice-csv',createInvoiceCsvRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,financeProvider,logError:e=>console.error('Invoice CSV failed',e?.code||'UNKNOWN')}));
+const integrationAlertOptions = {
+  pool, requireDatabase, requireAuth, requirePermission, audit,
+  sources: {
+    graph_email: notificationProviders.health.emailProvider === 'graph' && notificationProviders.health.emailCredentialReady,
+    graph_teams: notificationProviders.health.teamsProvider === 'graph' && notificationProviders.health.teamsCredentialReady,
+    finance_https: financeProvider?.destinationHash,
+  },
+  route:operationalAlertRoute,
+  logError:(code, scope) => console.error(JSON.stringify({level:'error', operation:'integration.alert', code,
+    timestamp:new Date().toISOString(), correlationId:crypto.randomUUID(), ...(scope ? {organizationId:scope.organization_id, legalEntityId:scope.legal_entity_id,
+      provider:scope.provider} : {})})),
+};
+app.use('/api/v1/integration-alerts', createIntegrationAlertRouter(integrationAlertOptions));
 app.use('/api/v1/milestone-billing',createMilestoneBillingRouter({pool,requireDatabase,requireAuth,audit,logError:e=>console.error('Milestone billing eligibility failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-action-notices',createInvoiceActionRouter({pool,requireDatabase,requireAuth,audit,buildEmployeeScopeWhere,logError:e=>console.error('Invoice action notification failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-drafts',createInvoiceDraftRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Invoice draft failed',e?.code||'UNKNOWN')}));
@@ -6661,6 +6418,7 @@ app.use('/api/v1/approved-rate-sources',createRateAdoptionRouter({pool,requireDa
 app.use('/api/v1/governed-tm-valuations',createGovernedTmRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Governed T&M valuation failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/rate-candidates',createRateCandidateRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Rate candidate failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/workforce-directory',createWorkforceDirectoryRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,hasActiveAssignedRole,getEffectivePermissionsForUser,audit}));
+app.use('/api/v1/workspace-search',createWorkspaceSearchRouter({pool,requireDatabase,requireAuth,getEffectivePermissionsForUser}));
 app.use('/api/v1/my-work-planning',createOwnWorkPlanningRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere}));
 app.use('/api/v1/resource-demand',createResourceDemandRouter({pool,requireDatabase,requireAuth,requirePermission,buildProjectScopeWhere,buildEmployeeScopeWhere,audit}));
 app.use('/api/v1/workforce-capabilities',createWorkforceCapabilitiesRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
@@ -6668,7 +6426,7 @@ app.use('/api/v1/work-categories',createWorkCategoryRouter({pool,requireDatabase
 app.use('/api/v1/work-capture-modes',createCaptureModesRouter({pool,requireDatabase,requireAuth,requirePermission,audit}));
 app.use('/api/v1/work-submission-deadline',createSubmissionDeadlineRouter({pool,requireDatabase,requireAuth,requirePermission}));
 app.use('/api/v1/work-capture-policy',createCapturePolicyRouter({pool,requireDatabase,requireAuth,requirePermission,audit}));
-app.use('/api/v1/commercial-drafting', createCommercialDraftingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,audit}));
+app.use('/api/v1/commercial-drafting', createCommercialDraftingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,isGlobalRole,audit}));
 app.use('/api/v1/client-profiles', createClientProfilesRouter({pool,requireDatabase,requireAuth,audit}));
 
 app.use('/api/v1', versionedApiErrorHandler);
@@ -6713,6 +6471,10 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startPurchaseOrderRiskWorker(pool,server),
   startOverdueWorkWorker(pool,server,workApprovalOptions),
   startRetainerRiskWorker(pool,server),
+  startIntegrationAlertWorker(pool,server,integrationAlertOptions),
+  startInvoiceOperationalAlertWorker(pool,server,{route:operationalAlertRoute,audit}),
+  startNotificationChannelWorkers(pool,server,notificationProviders,workApprovalOptions),
+  startAssignmentEffectiveNoticeWorker(pool,server,notificationProviders,workApprovalOptions),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {

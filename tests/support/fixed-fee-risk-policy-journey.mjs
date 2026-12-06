@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {commercialFixture} from './commercial-drafting-test.mjs';
+import {assertRiskNoticePolicyAudit,verifyRiskNoticePolicyRevisions} from './risk-notice-policy-audit-test.mjs';
 
 export async function verifyRiskNoticePolicy({pool,request,identities,engagement,today,model='fixed_fee'}) {
   const path='/engagements/'+engagement.id+(model==='fixed_fee'?'/fixed-fee-risk-notice-policy':'/service-margin-risk-notice-policy');
@@ -32,4 +33,12 @@ export async function verifyRiskNoticePolicy({pool,request,identities,engagement
   await pool.query('update user_organization_scopes set active=true where user_id=$1 and legal_entity_id=$2',[named.userId,commercialFixture.legalEntityId]);
   await assert.rejects(pool.query('update fixed_fee_risk_notice_policies set title=$1 where id=$2',['Replaced',policy.id]));
   assert.equal((await request(path)).body.latest.id,policy.id);
+  const target={pool,scope:commercialFixture,actor:identities.manager,sourceId:engagement.id};
+  if(model==='managed_service') {
+    await verifyRiskNoticePolicyRevisions({...target,action:'Configure Managed Margin Notices',entityType:'Managed Margin Risk Policy',
+      prior:policy,publish:post,read:()=>request(path)});
+  } else {
+    await assertRiskNoticePolicyAudit({...target,action:'Configure Fixed Fee Risk Notices',entityType:'Fixed Fee Risk Policy',policy,
+      changes:{managerChanged:true,financeChanged:true,templateChanged:true}});
+  }
 }

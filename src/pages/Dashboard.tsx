@@ -4,26 +4,9 @@ import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { ClientDeployment } from '../components/ClientDeployment';
 import { MissingSubmissionReview } from '../components/MissingSubmissionReview';
-import {
-  employeeService,
-  projectService,
-  allocationService,
-  timesheetService,
-  adminService,
-  dashboardService
-} from '../services/api';
+import { dashboardService } from '../services/api';
 import { authService } from '../services/authService';
-import {
-  KPIData,
-  Allocation,
-  Project,
-  Employee,
-  AuditLog,
-  TimesheetSummary,
-  CountryDirector,
-  SystemSettings,
-  DashboardReport
-} from '../types';
+import type { Allocation, Employee, Project } from '../types';
 import { Link } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import {
@@ -44,34 +27,16 @@ import { isProjectAvailableForPlanning, overlapsDateRange, getUtilizationEligibl
 
 import { productConfig } from '../config/productConfig';
 export const Dashboard = () => {
-  const [data, setData] = useState<{
-    employees: Employee[];
-    projects: Project[];
-    allocations: Allocation[];
-    logs: AuditLog[];
-    timesheets: TimesheetSummary[];
-    directors: CountryDirector[];
-    settings: SystemSettings;
-    dashboardReport: DashboardReport | null;
-  } | null>(null);
+  const [data, setData] = useState<Awaited<ReturnType<typeof dashboardService.getWorkspace>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedCDId, setSelectedCDId] = useState<string>('all');
   const [currentUser, setCurrentUser] = useState<any>(null);
 
   const fetchData = async () => {
     setLoading(true);
-    const [employees, projects, allocations, logs, timesheets, directors, settings, dashboardReport] = await Promise.all([
-      employeeService.getAll(),
-      projectService.getAll(),
-      allocationService.getAll(),
-      adminService.getAuditLogs(),
-      timesheetService.getAll(),
-      adminService.getCountryDirectors(),
-      adminService.getSettings(),
-      dashboardService.getReport().catch(() => null),
-    ]);
+    const workspace = await dashboardService.getWorkspace();
     const session = authService.getCurrentUser();
-    setData({ employees, projects, allocations, logs, timesheets, directors, settings, dashboardReport });
+    setData(workspace);
     setCurrentUser(session);
     if (session?.role === 'CountryDirector' && session.cdId) {
       setSelectedCDId(session.cdId);
@@ -120,7 +85,7 @@ export const Dashboard = () => {
       avgPlanned: globalAvgPlanned,
       overloadedCount: globalOverloaded.length,
       underutilizedCount: globalUnderutilized.length + globalBench.length,
-      pendingTimesheets: data.dashboardReport?.pendingTimesheets ?? data.timesheets.filter(t => t.status === 'Submitted').length,
+      pendingTimesheets: data.pendingTimesheets,
       projectsAtRisk: data.dashboardReport?.projectStaffingRisks ?? globalProjectsAtRisk.length,
       dataQualityScore: data.dashboardReport?.dataQuality.score,
       dataQualityIssues: data.dashboardReport?.dataQuality.issueCount,

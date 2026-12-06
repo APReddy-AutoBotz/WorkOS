@@ -15,13 +15,12 @@ const pool = {
   async query(sql, params = []) {
     queries.push({sql, params});
     if (sql.includes('from notification_events ne') && sql.includes('order by ne.created_at')) return {rows: [{id: 'visible', recipient_name: 'Synthetic Employee'}]};
-    if (sql.includes('update notification_events ne')) {
-      if (failReadUpdate) throw new Error('synthetic notification database detail');
-      return {rows: params[0] === 'visible' ? [{id: 'visible', read_at: '2026-10-01T00:00:00.000Z'}] : []};
-    }
     if (sql.includes('select * from notification_templates order by')) return {rows: [{id: 'template-a'}]};
     if (sql.includes('select np.*, e.name as employee_name')) return {rows: [{id: 'preference-a'}]};
-    if (sql.includes('from notification_delivery_attempts nda')) return {rows: [{id: 'delivery-a'}]};
+    if (sql.includes('from notification_delivery_attempts nda')) return {rows: [
+      {id:'delivery-a',status:'Pending'}, {id:'delivery-b',status:'Failed'},
+    ]};
+    if (sql.includes("to_regclass('public.legacy_notification_channel_attempts')")) return {rows: [{available:null}]};
     throw new Error(`Unexpected notification query: ${sql}`);
   },
   async connect() {
@@ -31,10 +30,17 @@ const pool = {
       async query(sql, params = []) {
         clientQueries.push({sql, params});
         if (['begin', 'commit', 'rollback'].includes(sql)) return {rows: []};
+        if (sql.includes('update notification_events ne')) {
+          if (failReadUpdate) throw new Error('synthetic notification database detail');
+          return {rows: params[0] === 'visible' ? [{id: 'visible', read_at: '2026-10-01T00:00:00.000Z'}] : []};
+        }
+        if (sql.includes('select ne.* from notification_events ne')) return {rows: []};
+        if (sql.includes('pg_advisory_xact_lock')) return {rows: []};
         if (sql.includes('from employees e') && sql.includes('e.id = $1 or e.employee_id = $1')) {
           return {rows: params[0] === 'E-1' ? [{id: 'employee-row-1', employee_id: 'E-1'}] : []};
         }
         if (sql.includes('select * from notification_preferences')) return {rows: []};
+        if (sql.includes('select * from notification_templates')) return {rows: []};
         if (sql.includes('insert into notification_preferences')) {
           return {rows: [{id: 'preference-created', employee_id: params[1], event_type: params[2], in_app: params[3], email: params[4], teams: params[5]}]};
         }
@@ -73,7 +79,8 @@ const audit = async (_client, _req, event) => auditEvents.push(event);
 const sendNotification = async (_client, _req, event) => {
   if (failDelivery) throw new Error('synthetic delivery failure');
   deliveries.push(event);
-  return {event:{id: 'test-delivery-event', event_type: event.eventType}, deliveryResults:[]};
+  return {event:{id: 'test-delivery-event', event_type: event.eventType},
+    deliveryResults:[{channel:'InApp',provider:'internal',status:'Delivered',raw:'synthetic-private-adapter-detail'}]};
 };
 
 const app = express();
@@ -101,7 +108,11 @@ try {
 
   const read = await request('/notifications/visible/read', {method: 'PATCH', role: 'Employee'});
   assert.equal(read.status, 200);
-  assert.deepEqual(queries.at(-1).params, ['visible', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
+  assert.deepEqual(clientQueries.find(({sql}) => sql.includes('update notification_events ne')).params,
+    ['visible', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
+  assert.equal(auditEvents.at(-1).action, 'Mark Notification Read');
+  assert.deepEqual(auditEvents.at(-1).oldValue, {read_at: null});
+  assert.deepEqual(auditEvents.at(-1).newValue, {read_at: '2026-10-01T00:00:00.000Z'});
   assert.equal((await request('/notifications/hidden/read', {method: 'PATCH', role: 'Employee'})).status, 404);
   failReadUpdate = true;
   const readFailure = await request('/notifications/visible/read', {method: 'PATCH', role: 'Employee'});
@@ -135,16 +146,21 @@ try {
   assert.equal((await ownPreference.json()).employee_id, 'employee-row-1');
   assert.deepEqual(clientQueries.find(({sql}) => sql.includes('select e.*') && sql.includes('from employees e')).params,
     ['E-1', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
-  assert.equal(auditEvents.at(-1).action, 'Update Notification Preference');
+  assert.equal(auditEvents.at(-1).action, 'Create Notification Preference');
   assert.equal(auditEvents.at(-1).newValue.id, 'preference-created');
 
-  assert.equal((await request('/notification-delivery-attempts')).status, 200);
+  const historicalAttempts=await request('/notification-delivery-attempts');
+  assert.equal(historicalAttempts.status,200);
+  const historical=await historicalAttempts.json();
+  assert.deepEqual(historical.map(row=>row.status),['Pending','Failed']);
+  assert.ok(historical.every(row=>row.reconciliationAttemptId===undefined && row.nextAttemptAt===undefined));
   assert.equal(deliveries.length, 0);
   assert.equal((await request('/notifications/test-delivery', {method: 'POST', body: {employee_id: 'OUTSIDE'}})).status, 403);
   assert.equal(deliveries.length, 0, 'out-of-scope recipient must never reach the delivery adapter');
   const delivery = await request('/notifications/test-delivery', {method: 'POST', body: {employee_id: 'E-1', channels: ['InApp']}});
   assert.equal(delivery.status, 200);
-  assert.deepEqual(await delivery.json(), {id: 'test-delivery-event', event_type: 'TestDelivery'});
+  assert.deepEqual(await delivery.json(), {id: 'test-delivery-event', event_type: 'TestDelivery',
+    deliveryResults:[{channel:'InApp',provider:'internal',status:'Delivered'}]});
   assert.equal(deliveries.at(-1).recipientEmployeeId, 'employee-row-1');
   failDelivery = true;
   const deliveryFailure = await request('/notifications/test-delivery', {method: 'POST', body: {employee_id: 'E-1', channels: ['InApp']}});

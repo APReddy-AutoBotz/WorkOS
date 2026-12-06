@@ -1,9 +1,13 @@
 import { emitInvoiceExportNotice } from '../server/modules/invoice-export/notice-producer.mjs';
+import { processInvoiceOperationalAlerts } from '../server/modules/invoice-export/operational-alert-worker.mjs';
+import { createOperationalAlertRoute } from '../server/modules/integrations/operational-alert-route.mjs';
+import { recordAuditEvent } from '../server/modules/audit/audit-record.mjs';
 import { capacityCanonical, capacityHash } from '../server/modules/planning/worker-capacity-service.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
 import {readDeliveryHealth} from '../server/delivery-health.mjs';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -80,7 +84,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, opsAlertReceiver: true, onServerError: (s) => process.stderr.write(s) },
     async ({ request }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
@@ -944,7 +948,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             })),
             completionInApp: true,
           };
-        ok(
+        const internalPolicy = ok(
           await request(config + '/policies', {
             identity: ids.manager,
             method: 'POST',
@@ -958,7 +962,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             },
           }),
           201,
-        );
+        ).policy;
         const csv = '/api/v1/invoice-csv';
         for (const k of [
           'commercial.invoice_drafts.view',
@@ -1013,70 +1017,77 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           expectedTotal: sourceCsv.control.total,
           reason: 'Synthetic invoice export',
         };
-        const failureId = randomUUID(),
-          failureCmd = { ...cmd, requestId: randomUUID(), reason: 'Synthetic confirmed generation failure' },
-          operationId = 'synthetic-failure-operation',
-          failureFp = capacityHash(capacityCanonical(failureCmd)),
-          fc = await pool.connect();
-        try {
-          await fc.query('begin');
-          await fc.query("select set_config('workos.invoice_csv_context',$1,true)", [
-            JSON.stringify({
-              batchId: draft.batch.id,
-              failureId,
-              organizationId: f.organizationId,
-              legalEntityId: f.legalEntityId,
-              actorId: ids.manager.id,
-              activeRole: 'Admin',
-              operationId,
-            }),
-          ]);
-          await fc.query(
-            "insert into invoice_csv_failures(id,batch_id,organization_id,legal_entity_id,actor_id,active_role,request_id,request_fingerprint,reason,code,operation_id)values($1,$2,$3,$4,$5,'Admin',$6,$7,$8,'ARTIFACT_GENERATION_FAILED',$9)",
-            [
-              failureId,
-              draft.batch.id,
-              f.organizationId,
-              f.legalEntityId,
-              ids.manager.id,
-              failureCmd.requestId,
-              failureFp,
-              failureCmd.reason,
-              operationId,
-            ],
+        async function recordSyntheticFailure() {
+          const failureId = randomUUID(),
+            failureCmd = { ...cmd, requestId: randomUUID(), reason: 'Synthetic confirmed generation failure' },
+            operationId = randomUUID(),
+            failureFp = capacityHash(capacityCanonical(failureCmd)),
+            fc = await pool.connect();
+          try {
+            await fc.query('begin');
+            await fc.query("select set_config('workos.invoice_csv_context',$1,true)", [
+              JSON.stringify({
+                batchId: draft.batch.id,
+                failureId,
+                organizationId: f.organizationId,
+                legalEntityId: f.legalEntityId,
+                actorId: ids.manager.id,
+                activeRole: 'Admin',
+                operationId,
+              }),
+            ]);
+            await fc.query(
+              "insert into invoice_csv_failures(id,batch_id,organization_id,legal_entity_id,actor_id,active_role,request_id,request_fingerprint,reason,code,operation_id)values($1,$2,$3,$4,$5,'Admin',$6,$7,$8,'ARTIFACT_GENERATION_FAILED',$9)",
+              [
+                failureId,
+                draft.batch.id,
+                f.organizationId,
+                f.legalEntityId,
+                ids.manager.id,
+                failureCmd.requestId,
+                failureFp,
+                failureCmd.reason,
+                operationId,
+              ],
+            );
+            await fc.query(
+              "insert into audit_logs(user_id,user_name,user_role,active_role,module,action,entity_type,entity_id,new_value,details,organization_id,legal_entity_id,operation_id)values($1,'Synthetic actor','Admin','Admin','Invoice CSV','Record CSV Failure','InvoiceCsvOperation',$2,$3::jsonb,'Synthetic failure audit',$4,$5,$6)",
+              [
+                ids.manager.id,
+                failureId,
+                JSON.stringify({ batchId: draft.batch.id, failureId, code: 'ARTIFACT_GENERATION_FAILED' }),
+                f.organizationId,
+                f.legalEntityId,
+                operationId,
+              ],
+            );
+            const batchRow = (
+                await fc.query('select * from invoice_draft_batches where id=$1', [draft.batch.id])
+              ).rows[0],
+              policyRow = (
+                await fc.query(
+                  'select * from invoice_export_notice_policies where engagement_id=$1 order by sequence desc limit 1',
+                  [roots.engagement.id],
+                )
+              ).rows[0];
+            await emitInvoiceExportNotice(
+              fc,
+              { user: { sub: ids.manager.id, activeRole: 'Admin' }, operationId },
+              { batch: batchRow, policy: policyRow, resultId: failureId, kind: 'failure' },
+            );
+            await fc.query('commit');
+          } catch (error) {
+            await fc.query('rollback');
+            throw error;
+          } finally {
+            fc.release();
+          }
+          const { rows: [event] } = await pool.query(
+            'select * from invoice_export_notice_events where failure_id=$1', [failureId],
           );
-          await fc.query(
-            "insert into audit_logs(user_id,user_name,user_role,active_role,module,action,entity_type,entity_id,new_value,details,organization_id,legal_entity_id,operation_id)values($1,'Synthetic actor','Admin','Admin','Invoice CSV','Record CSV Failure','InvoiceCsvOperation',$2,$3::jsonb,'Synthetic failure audit',$4,$5,$6)",
-            [
-              ids.manager.id,
-              failureId,
-              JSON.stringify({ batchId: draft.batch.id, failureId, code: 'ARTIFACT_GENERATION_FAILED' }),
-              f.organizationId,
-              f.legalEntityId,
-              operationId,
-            ],
-          );
-          const batchRow = (
-              await fc.query('select * from invoice_draft_batches where id=$1', [draft.batch.id])
-            ).rows[0],
-            policyRow = (
-              await fc.query(
-                'select * from invoice_export_notice_policies where engagement_id=$1 order by sequence desc limit 1',
-                [roots.engagement.id],
-              )
-            ).rows[0];
-          await emitInvoiceExportNotice(
-            fc,
-            { user: { sub: ids.manager.id, activeRole: 'Admin' }, operationId },
-            { batch: batchRow, policy: policyRow, resultId: failureId, kind: 'failure' },
-          );
-          await fc.query('commit');
-        } finally {
-          fc.release();
+          return { failureId, failureCmd, event };
         }
-        const failureEvent = (
-          await pool.query('select * from invoice_export_notice_events where failure_id=$1', [failureId])
-        ).rows[0];
+        const { failureId, failureCmd, event: failureEvent } = await recordSyntheticFailure();
         assert.equal(failureEvent.event_key, 'invoice_batch.export_failed');
         assert.equal(failureEvent.policy_class, 'OPERATIONAL_CRITICAL');
         const failedRecipients = (
@@ -1115,6 +1126,127 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).rows[0].n,
           1,
         );
+        const routeInput = {
+          expectedOwnerKey: configOwner,
+          requestId: randomUUID(),
+          routeKey: randomUUID(),
+          expectedLatestId: null,
+          label: 'Synthetic HTTPS alert',
+          active: true,
+          routeKind: 'OPS_HTTPS',
+          reason: 'Synthetic HTTPS receiver configuration',
+        };
+        const saveRoute = (body, options = {}) =>
+          request(config + '/routes', { method: 'POST', body, ...options });
+        assert.equal((await saveRoute({ ...routeInput, destinationHash: 'a'.repeat(64) })).status, 400);
+        assert.equal((await saveRoute(routeInput, {
+          scope: { organizationId: randomUUID(), legalEntityId: randomUUID() },
+        })).status, 403);
+        const httpsRoute = ok(await saveRoute(routeInput), 201).route;
+        assert.equal(httpsRoute.routeKind, 'OPS_HTTPS');
+        const httpsPolicy = ok(await request(config + '/policies', {
+          method: 'POST',
+          body: {
+            expectedOwnerKey: configOwner,
+            requestId: randomUUID(),
+            expectedLatestId: internalPolicy.id,
+            effectiveFrom: fx.today,
+            definition: { ...noticeDefinition, alertRouteId: httpsRoute.id },
+            reason: 'Synthetic HTTPS notice policy',
+          },
+        }), 201).policy;
+        const external = await recordSyntheticFailure();
+        assert.equal(external.event.policy_id, httpsPolicy.id);
+        const readAlertStatus = async (entry) =>
+          ok(await request(csv + '/notification-status/' + entry.failureCmd.requestId)).status.alertOutbox;
+        assert.equal(await readAlertStatus(external), 'Pending');
+        assert.equal((await request(csv + '/notification-status/' + external.failureCmd.requestId, {
+          identity: ids.second,
+        })).status, 404);
+        const { rows: externalRecipients } = await pool.query(
+          'select user_id, in_app, channel_decision from invoice_export_notice_recipients where event_id=$1',
+          [external.event.id],
+        );
+        assert.deepEqual(new Set(externalRecipients.map((row) => row.user_id)),
+          new Set([ids.manager.id, ids.second.id]));
+        assert(externalRecipients.every((row) => row.in_app && row.channel_decision === 'Required'));
+        const sent = [];
+        const fetchImpl = async (url, options) => {
+          const message = JSON.parse(options.body);
+          sent.push({ url: url.href, key: options.headers['idempotency-key'], message });
+          return Response.json({ status: 'accepted', operationId: sent.length === 1 ? randomUUID() : message.operationId });
+        };
+        const endpoint = 'https://operations.example.invalid/alerts',
+          token = randomUUID(),
+          receiver = createOperationalAlertRoute({ endpoint, token, fetchImpl }),
+          movedReceiver = createOperationalAlertRoute({ endpoint: endpoint + '/moved', token, fetchImpl });
+        const runDispatch = (route) => processInvoiceOperationalAlerts(pool, { route, audit: recordAuditEvent });
+        assert.equal(await runDispatch(receiver), true);
+        assert.equal(await readAlertStatus(external), 'Unconfirmed');
+        assert.equal(await runDispatch(receiver), false);
+        const attempts = async (entry) => (await pool.query(
+          `select a.attempt, a.result, a.next_attempt_at, a.attempted_at,
+              greatest(0, ceil(extract(epoch from (a.next_attempt_at - clock_timestamp())) * 1000))::int as remaining
+            from invoice_export_operational_alert_attempts a
+            join invoice_export_alert_outbox q on q.id=a.outbox_id
+            where q.event_id=$1 order by a.attempt`,
+          [entry.event.id],
+        )).rows;
+        const [firstAttempt] = await attempts(external);
+        assert.equal(firstAttempt.next_attempt_at - firstAttempt.attempted_at, 60_000);
+        const pendingAlerts = (await readDeliveryHealth(pool)).pendingInvoiceAlerts;
+        await wait(firstAttempt.remaining + 100);
+        const workers = await Promise.all([runDispatch(receiver), runDispatch(receiver)]);
+        assert.equal(workers.filter(Boolean).length, 1);
+        assert.equal(await readAlertStatus(external), 'Accepted');
+        assert.equal((await readDeliveryHealth(pool)).pendingInvoiceAlerts, pendingAlerts - 1);
+        assert.equal(await runDispatch(movedReceiver), false);
+        const displaced = await recordSyntheticFailure();
+        assert.equal(await runDispatch(movedReceiver), true);
+        assert.equal(await readAlertStatus(displaced), 'RouteUnavailable');
+        assert.deepEqual((await attempts(displaced)).map(({ attempt, result }) => [attempt, result]),
+          [[1, 'route_unavailable']]);
+        assert.deepEqual((await attempts(external)).map(({ attempt, result }) => [attempt, result]),
+          [[1, 'unconfirmed'], [2, 'accepted']]);
+        const dispatchOperationId = `invoice-export-alert/${external.event.id}`;
+        const { rows: dispatchAudit } = await pool.query(
+          `select user_id, active_role, source, organization_id, legal_entity_id, correlation_id, old_value, new_value
+            from audit_logs where operation_id=$1 and action='Dispatch Invoice Export Alert'
+            order by (new_value->>'attempt')::int`, [dispatchOperationId],
+        );
+        assert.deepEqual(dispatchAudit, ['unconfirmed', 'accepted'].map((result, index) => ({
+          user_id: 'system',
+          active_role: 'system',
+          source: 'System',
+          organization_id: f.organizationId,
+          legal_entity_id: f.legalEntityId,
+          correlation_id: external.event.id,
+          old_value: { attempt: index },
+          new_value: { attempt: index + 1, result, routeId: httpsRoute.id },
+        })));
+        await assert.rejects(pool.query(
+          `update invoice_export_operational_alert_attempts set result='route_unavailable'
+            where outbox_id=(select id from invoice_export_alert_outbox where event_id=$1)`,
+          [external.event.id],
+        ), { code: '55000' });
+        assert.deepEqual(sent, Array(2).fill({
+          url: endpoint,
+          key: dispatchOperationId,
+          message: {
+            schemaVersion: 'workos-invoice-export-alert/1',
+            operationId: dispatchOperationId,
+            correlationId: external.event.id,
+            eventKey: 'invoice_batch.export_failed',
+            policyClass: 'OPERATIONAL_CRITICAL',
+            organizationId: f.organizationId,
+            legalEntityId: f.legalEntityId,
+            observedAt: external.event.created_at.toISOString(),
+          },
+        }));
+        assert.equal(ok(await request(csv + '/exports', { method: 'POST', body: external.failureCmd })).replayed, true);
+        assert.equal(await readAlertStatus({ failureCmd }), 'Pending');
+        assert.equal(ok(await request(csv + '/batches/' + draft.batch.id)).batch.state, 'Approved');
+        console.log('Invoice operational alert dispatch, scoped HTTPS receipts, retry and concurrency passed.');
         await assert.rejects(
           pool.query(
             "insert into invoice_csv_request_keys(organization_id,legal_entity_id,actor_id,request_id,result_kind,result_id)values($1,$2,$3,$4,'artifact',$5)",
@@ -1126,7 +1258,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           "create function synthetic_csv_audit_refusal()returns trigger language plpgsql as $$begin if new.module='Invoice CSV' then raise exception 'synthetic audit refusal' using errcode='ICV03';end if;return new;end$$;create trigger synthetic_csv_audit_refusal before insert on audit_logs for each row execute function synthetic_csv_audit_refusal()",
         );
         assert.equal((await request(csv + '/exports', { method: 'POST', body: cmd })).status, 409);
-        assert.equal((await pool.query('select count(*)::int n from invoice_csv_request_keys')).rows[0].n, 1);
+        assert.equal((await pool.query('select count(*)::int n from invoice_csv_request_keys')).rows[0].n, 3);
         assert.equal(ok(await request(csv + '/batches/' + draft.batch.id)).batch.state, 'Approved');
         await pool.query(
           'drop trigger synthetic_csv_audit_refusal on audit_logs;drop function synthetic_csv_audit_refusal()',
@@ -1275,7 +1407,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).rows[0].n,
           1,
         );
-        assert.equal((await pool.query('select count(*)::int n from invoice_csv_request_keys')).rows[0].n, 2);
+        assert.equal((await pool.query('select count(*)::int n from invoice_csv_request_keys')).rows[0].n, 4);
         console.log('Invoice CSV diagnostic real API/PostgreSQL passed.');
       }
     },

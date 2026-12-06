@@ -1,8 +1,12 @@
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
 import assert from 'node:assert/strict';
+import {verifyGovernedAcknowledgement} from './support/governed-inbox-acknowledgement.mjs';
+import {assertTimesheetDecisionAudit,readTimesheetHeader,refuseApprovedTimesheetAudit} from './support/timesheet-decision-audit.mjs';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../server/migrate.mjs';
-import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
+import { commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
 import { WORK_APPROVAL_BASE as base, workApprovalWorkers as workers, seedWorkApproval, withPreWorkApprovalMigrations, stagedDefinition, readApprovalOwner, adoptStagedPolicy, prepareStagedWork, submitStagedWork, stagedWorkEntries } from './support/work-approval-test.mjs';
 import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 const table = async (p, t) => (await p.query(`select to_jsonb(t)v from ${t} t order by to_jsonb(t)::text`)).rows, newTables = ['work_approval_policy_versions', 'work_approval_templates', 'work_approval_instances', 'work_approval_transitions', 'work_approval_events', 'work_approval_recipients', 'work_approval_notification_failures', 'work_approval_reads'];
@@ -11,7 +15,10 @@ await withCommercialDatabase(async ({ pool }) => withPreWorkApprovalMigrations(a
     await seedWorkApproval(pool);
     const keep = ['timesheets', 'timesheet_entries', 'work_submission_evidence', 'work_submission_decisions', 'approval_records', 'approval_delegations', 'notification_events', 'notification_templates', 'notification_preferences', 'notification_delivery_attempts', 'role_permissions', 'users', 'project_allocations', 'assignment_versions', 'worker_capacity_versions', 'native_forecast_evidence'], before = Object.fromEntries(await Promise.all(keep.map(async (t) => [t, await table(pool, t)])));
     for(const row of before.project_allocations)row.v.fixed_hours=null;
- assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('063_wos05_staged_work_approvals'));
+    const through186=await withCommercialMigrationsThrough(186,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+    const remainingMigrations=expectedMigrationsFrom('187_wos05_work_approval_lifecycle_lock');
+    assert.deepEqual(through186.applied,expectedMigrationsFrom('063_wos05_staged_work_approvals').slice(0,-remainingMigrations.length));
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,remainingMigrations);
     await includeReleaseGrant(pool, before.role_permissions);
     for (const t of newTables)
         assert.deepEqual(await table(pool, t), []);
@@ -31,7 +38,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(legacy.status, 200, JSON.stringify(legacy.body));
         assert.deepEqual(await table(pool, 'work_approval_instances'), []);
         const policy = await adoptStagedPolicy(request, identities, today);
-        assert.equal((await request('/api/timesheets/' + legacy.body.id + '/status', { method: 'PATCH', body: { status: 'Approved' } })).status, 200, 'already submitted work stays unadopted legacy');
+        const directBefore = await readTimesheetHeader(pool, legacy.body.id);
+        const direct = await request('/api/timesheets/' + legacy.body.id + '/status', { method: 'PATCH', body: { status: 'Approved' } });
+        assert.equal(direct.status, 200, 'already submitted work stays unadopted legacy');
+        assert.deepEqual(direct.body, await readTimesheetHeader(pool, legacy.body.id));
+        await assertTimesheetDecisionAudit(pool, {id:legacy.body.id, before:directBefore, actor:identities.manager,
+            response:direct.response, status:'Approved', reason:null});
         const own = await readApprovalOwner(request, identities.manager), get = async (id, identity = identities.manager) => request(base + '/instances/' + id, { identity }), decide = async (v, identity, decision = 'Approved', key = randomUUID(), reason = 'Synthetic staged decision', extra = {}) => request(base + '/instances/' + v.id + '/decisions', { method: 'POST', identity, body: { expectedOwnerKey: identity === identities.manager ? own : await readApprovalOwner(request, identity), expectedSourceToken: v.sourceToken, expectedSequence: v.state.sequence, requestId: key, decision, reason, ...extra } }), header = async (id) => (await pool.query('select * from timesheets where id=$1', [id])).rows[0], counts = async () => (await pool.query('select(select count(*)from work_approval_instances)i,(select count(*)from work_approval_transitions)t,(select count(*)from work_approval_events)e,(select count(*)from work_approval_recipients)r,(select count(*)from work_submission_decisions)d')).rows[0];
         const wrongRecipient=await request(base+'/policies',{method:'POST',body:{
             expectedOwnerKey:own,expectedLatestId:policy.id,effectiveFrom:next,reason:'Check recipient worker scope',
@@ -63,9 +75,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await request(base + '/policies', { method: 'POST', body: { expectedOwnerKey: own, expectedLatestId: policy.id, effectiveFrom: shiftCapacityDate(next, 1), definition: stagedDefinition(identities), reason: 'Synthetic stale policy' } })).status, 409);
         // A change of worker binding between stages must roll back the decision and its notice.
         const beforeRebinding = await counts();
-        await pool.query('update users set employee_record_id=null where id=$1', [identities.first.id]);
-        await pool.query('update users set employee_record_id=$1 where id=$2', [workers.first, identities.second.id]);
-        const invalidHandoff = await decide(v, identities.manager);
+        const workSource=await pool.connect();
+        let queuedDecision;
+        try {
+            await workSource.query('begin');
+            await lockCommercialLifecycle(workSource,f);
+            await workSource.query('update users set employee_record_id=null where id=$1',[identities.first.id]);
+            await workSource.query('update users set employee_record_id=$1 where id=$2',[workers.first,identities.second.id]);
+            queuedDecision=decide(v,identities.manager);
+            await waitForAdvisoryWaiter(pool,workSource.processID);
+            await assert.rejects(pool.query('insert into work_approval_transitions(instance_id) values($1)',[v.id]),{code:'40001'});
+            await assert.rejects(pool.query('insert into work_submission_decisions(submission_id) values($1)',[v.submissionId]),{code:'40001'});
+            await assert.rejects(pool.query('update approval_records set status=status where id=$1',[legacyApproval.id]),{code:'40001'});
+            await workSource.query('commit');
+        } finally {await workSource.query('rollback');workSource.release();}
+        const invalidHandoff=await queuedDecision;
         assert.equal(invalidHandoff.status, 403);
         assert.equal(invalidHandoff.body.error.code, 'WORK_APPROVAL_SELF_DECISION');
         assert.deepEqual(await counts(), beforeRebinding);
@@ -80,9 +104,33 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await decide(v, identities.manager)).status, 409);
         v = (await get(v.id, identities.second)).body.instance;
         assert.equal(v.state.currentStage, 1);
-        let done = await decide(v, identities.second);
+        const terminalBefore = await readTimesheetHeader(pool, v.timesheetId);
+        const sourceAudits = () => pool.query(`select operation_id from audit_logs where entity_type='Timesheet'
+            and entity_id=$1 and action in ('Approve Timesheet','Reject Timesheet')`, [v.timesheetId]);
+        assert.equal((await sourceAudits()).rowCount, 0, 'the intermediate stage leaves the source submitted');
+        const decisionTables = ['timesheets','approval_records','work_submission_decisions','work_approval_transitions',
+            'work_approval_events','work_approval_recipients','work_approval_notification_failures','audit_logs','notification_events'];
+        const snapshot = () => Promise.all(decisionTables.map(t => table(pool,t)));
+        const pending = await snapshot(), terminalKey = randomUUID();
+        await refuseApprovedTimesheetAudit(pool, async () => {
+            const failed = await decide(v, identities.second, 'Approved', terminalKey);
+            assert.equal(failed.status, 422);
+            assert.equal(failed.body.error.code, 'WORK_APPROVAL_AUTHORITY');
+            assert.deepEqual(await snapshot(), pending);
+        });
+        const terminalRace = await Promise.all([
+            decide(v, identities.second, 'Approved', terminalKey),
+            decide(v, identities.second, 'Approved', terminalKey),
+        ]);
+        assert.deepEqual(terminalRace.map(result => result.status).sort(), [200, 201]);
+        const done = terminalRace.find(result => result.status === 201);
+        assert.deepEqual(terminalRace[0].body.receipt, terminalRace[1].body.receipt);
         assert.equal(done.status, 201, JSON.stringify(done.body));
         assert.equal(done.body.receipt.outcome.status, 'Approved');
+        assert.deepEqual((await decide(v, identities.second, 'Approved', terminalKey)).body.receipt, done.body.receipt);
+        await assertTimesheetDecisionAudit(pool, {id:v.timesheetId, before:terminalBefore, actor:identities.second,
+            response:done.response, status:'Approved', reason:done.body.receipt.reason});
+        assert.deepEqual((await sourceAudits()).rows, [{operation_id:done.body.receipt.operationId}]);
         assert.equal((await header(v.timesheetId)).status, 'Approved');
         assert.equal((await pool.query('select status from work_submission_decisions where submission_id=$1', [v.submissionId])).rows[0].status, 'Approved');
         const actual = await request('/api/v1/actual-work/workers/' + workers.first + '/period?startsOn=' + today + '&endsOn=' + today);
@@ -96,11 +144,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(inbox.status, 200);
         const notice = inbox.body.notifications.find(n => n.eventKey === 'approval.completed');
         assert(notice);
-        const read = await request(base + '/inbox/' + notice.id + '/read', { method: 'POST', identity: identities.first, body: { expectedOwnerKey: inbox.body.ownerKey } });
-        assert.equal(read.status, 200, JSON.stringify(read.body));
-        assert(read.body.notification.readAt);
-        assert.equal((await request(base + '/inbox/' + notice.id + '/read', { method: 'POST', body: { expectedOwnerKey: own } })).status, 404);
-        assert.equal((await request(base + '/inbox/' + notice.id + '/read', { method: 'POST', identity: identities.first, body: { expectedOwnerKey: inbox.body.ownerKey } })).body.notification.readAt, read.body.notification.readAt);
+        const readPath = base + '/inbox/' + notice.id + '/read';
+        await verifyGovernedAcknowledgement({pool, table:'work_approval_reads', notice, actor:identities.first,
+          acknowledge:() => request(readPath, {method:'POST', identity:identities.first, body:{expectedOwnerKey:inbox.body.ownerKey}}),
+          deny:() => request(readPath, {method:'POST', body:{expectedOwnerKey:own}}),
+        });
         // Protected recipient failure must not leave any source, stage, or delivery fragment.
         const corrective = await submitStagedWork(request, identities.requester, today, { employee_id: workers.correction }), cv = (await get(corrective.instance.id)).body.instance;
         assert.equal(cv.source.entries[0].hoursExact, '1.25');
@@ -129,9 +177,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await pool.query('drop trigger synthetic_reject_second_recipient on work_approval_recipients');
             await pool.query('drop function synthetic_reject_second_recipient()');
         }
+        const beforeRejection = await readTimesheetHeader(pool, cv.timesheetId);
         const rejection = await decide(cv, identities.manager, 'Rejected', rejectKey);
         assert.equal(rejection.status, 201, JSON.stringify(rejection.body));
         assert.equal((await decide(cv, identities.manager, 'Rejected', rejectKey)).status, 200);
+        await assertTimesheetDecisionAudit(pool,{id:cv.timesheetId,before:beforeRejection,actor:identities.manager,
+            response:rejection.response,status:'Rejected',reason:rejection.body.receipt.reason});
         assert.equal((await header(cv.timesheetId)).status, 'Rejected');
         const recipients = (await pool.query("select r.* from work_approval_recipients r join work_approval_events e on e.id=r.event_id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'order by r.user_id", [cv.id])).rows;
         assert.equal(recipients.length, 2);
@@ -143,6 +194,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(corrected.instance.submissionSequence, 2);
         assert.notEqual(corrected.instance.id, cv.id);
         assert.equal(corrected.instance.state.sequence, 0);
+        const {rows: [correctedReview]} = await pool.query(`select status, decided_at, approver_id, approver_name, approver_role
+          from approval_records where entity_type='Timesheet' and entity_id=$1`, [cv.timesheetId]);
+        assert.deepEqual(correctedReview, {status:'Pending', decided_at:null, approver_id:null, approver_name:null, approver_role:null});
         const old = (await get(cv.id)).body.instance;
         assert.equal(old.state.status, 'Rejected');
         assert.equal(old.source.isCurrentSubmission, false);

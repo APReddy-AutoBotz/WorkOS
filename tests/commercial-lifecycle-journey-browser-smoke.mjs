@@ -20,6 +20,7 @@ const approvalReference = 'SYNTHETIC-PROTECTED-APPROVAL';
 const proposed = {id: 'project-lifecycle-proposed', code: 'SYN-LIFECYCLE-PROPOSED', name: 'Synthetic Proposed promotion', startsOn: '2020-01-01', endsOn: '2099-12-31'};
 const transitionFields = ['expectedSequence','state','contractVersionId','reason','approvalReference'];
 const projectFields = ['engagementId','projectId','code','name','managerId','startsOn','endsOn','billable','budgetAllocation','reason'];
+const closureFields = ['expectedSequence','requestId','reason'];
 const snapshot = async (pool, table, where = '', values = []) => (await pool.query(`select to_jsonb(t) value from ${table} t ${where} order by to_jsonb(t)::text`, values)).rows;
 const durableEvidence = async pool => {
   const output = {};
@@ -109,7 +110,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       const post = async (path, action, expectedStatus = 201) => {
         const responsePromise = page.waitForResponse(response => new URL(response.url()).pathname === `${lifecyclePrefix}${path}` && response.request().method() === 'POST');
         await action();const response = await responsePromise;assert.equal(response.status(), expectedStatus, `real browser lifecycle ${path}`);
-        const body = response.request().postDataJSON();assert.deepEqual(Object.keys(body).sort(), (path === '/projects' ? projectFields : transitionFields).toSorted(), 'exact production command allowlist');
+        const body = response.request().postDataJSON();
+        const fields = path === '/projects' ? projectFields : path.endsWith('/close') ? closureFields : transitionFields;
+        assert.deepEqual(Object.keys(body).sort(), fields.toSorted(), 'exact production command allowlist');
         assert.equal(response.request().headers()['x-organization-id'], scope.organizationId);assert.equal(response.request().headers()['x-legal-entity-id'], scope.legalEntityId);
         const result = await response.json();await reload();return {body, result};
       };
@@ -202,11 +205,17 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         await page.getByText(label,{exact:true}).waitFor();
       }
       assert.equal(readiness.evidence.unacceptedMilestones,null);
+      assert.equal(readiness.evidence.parentRegistrationModel,'fixed_fee');
+      const parentSchedule=page.getByRole('region',{name:'Fixed-fee installments awaiting registration on the parent contract'});
+      await parentSchedule.getByText('1 installment · GBP 10000',{exact:true}).waitFor();
+      await parentSchedule.getByText('1 installment · GBP 15000.0001',{exact:true}).waitFor();
       assert.equal(readiness.evidence.unconfirmedMilestoneItems,null);
       assert.deepEqual(readiness.evidence.unconfirmedContractItems,{FIXED_FEE_INSTALLMENT:null});
-      await page.getByRole('heading',{name:'Charges and credits awaiting billing confirmation in the parent engagement'}).waitFor();
-      await page.getByText('Billing review access required',{exact:true}).waitFor();
-      await page.getByText('Billing confirmation count unavailable',{exact:true}).waitFor();
+      assert.deepEqual(readiness.evidence.unconfirmedBillingBalances,{MILESTONE_ACCEPTANCE:null,FIXED_FEE_INSTALLMENT:null});
+      const billingTable=page.getByRole('table',{name:'Registered charges and credits awaiting billing confirmation'});
+      await billingTable.getByRole('row',{name:'Fixed-fee installments Billing review access required'}).waitFor();
+      await billingTable.getByRole('row',{name:'Milestones Billing review access required'}).waitFor();
+      await page.getByText('Time and materials follows this project. Other sources cover its engagement.',{exact:true}).waitFor();
       await page.getByText('Milestone review access required',{exact:true}).waitFor();
       await page.getByText('Contract purchase orders with a nonzero committed balance',{exact:true}).waitFor();
       await page.getByRole('region',{name:'Released purchase order balances for the contract'})
@@ -214,12 +223,11 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert(readiness.unavailableEvidence.length > 0);assert.equal(await page.getByRole('button', {name: /^(Close|Delete|Complete) /}).count(), 0);
       assert.equal(writes.length, beforeInspectionWrites, 'history and closure dependency inspection never mutate');
       await button(`Inspect closure dependencies for ${tmEngagement.code}`).click();
-      const tmCount=page.getByText('Visible time-and-materials charges and credits awaiting billing confirmation',{exact:true});
-      await tmCount.waitFor();
-      await page.getByText('Visible approved T&M work entries without a valuation',{exact:true}).waitFor();
+      await billingTable.getByRole('row',{name:'Time and materials Billing review access required'}).waitFor();
+      const tmBeforeRegistration=page.getByText('Visible approved T&M work entries without a valuation',{exact:true});
+      await tmBeforeRegistration.waitFor();
       await page.getByText('Visible valued T&M work entries without billing registration',{exact:true}).waitFor();
-      assert.equal(await tmCount.locator('..').getByText('Valuation and billing review access required',{exact:true}).count(),2);
-      await tmCount.locator('..').getByText('Billing review access required',{exact:true}).waitFor();
+      assert.equal(await tmBeforeRegistration.locator('..').getByText('Valuation and billing review access required',{exact:true}).count(),2);
       assert.equal(writes.length,beforeInspectionWrites);
       await reload();await button(`Put ${created.code} on hold`).waitFor();await button(`Put ${promoted.code} on hold`).waitFor();assert.equal(await page.evaluate(() => window.syntheticLifecycleExecuted), undefined);
 
@@ -261,9 +269,37 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       const omitProjection = value => Object.fromEntries(Object.entries(value).filter(([key]) => !['status','updated_at'].includes(key)));
       assert.equal(finalProposed.id, proposedBefore.id);assert.equal(finalProposed.status, 'Active');assert.deepEqual(omitProjection(finalProposed), omitProjection(proposedBefore));
       const projected = (await pool.query('select id,status from projects where id=any($1::text[]) order by id', [[created.id,promoted.id]])).rows;assert(projected.every(project => project.status === 'Active'));
+
+      await pool.query(`insert into user_permission_grants(user_id,permission_key)
+        select $1,permission_key from permission_definitions on conflict do nothing`,[identities.manager.id]);
+      const tmPin=tmContract.versions[0].id;
+      for (const [type,id] of [['Contract',tmContract.id],['Engagement',tmEngagement.id]]) {
+        await command(`/lifecycle/${type}/${id}/transitions`,{expectedSequence:0,state:'Active',contractVersionId:tmPin,
+          reason:'Synthetic terminal closure browser setup',approvalReference:null});
+      }
+      const terminal=await command('/lifecycle/projects',{engagementId:tmEngagement.id,projectId:null,code:'SYN-TERMINAL-BROWSER',
+        name:'Synthetic terminal closure journey',managerId:ownerId,startsOn:'2020-01-01',endsOn:'2099-12-31',
+        billable:true,budgetAllocation:'1',reason:'Synthetic terminal closure browser setup'});
+      await reload();
+      await button(`Check closure for ${engagement.code}`).click();
+      const closureCheck=page.getByRole('region',{name:'Closure check',exact:true});
+      await closureCheck.getByText('This record cannot close yet.',{exact:true}).waitFor();
+      assert.equal(await closureCheck.getByRole('button',{name:/^Close /}).count(),0);
+      await button(`Check closure for ${terminal.code}`).click();
+      await closureCheck.getByText('This record passed the closure check.',{exact:true}).waitFor();
+      await closureCheck.getByRole('button',{name:`Close ${terminal.code}…`,exact:true}).click();
+      await page.getByLabel('Reason',{exact:true}).fill('Synthetic terminal closure browser decision');
+      const closed=await post(`/Project/${terminal.id}/close`,()=>button('Confirm permanent closure').click());
+      assert.equal(closed.result.state,'Closed');assert.equal(closed.result.sequence,2);
+      await button(`View history for ${terminal.code}`).click();
+      await page.getByRole('region',{name:'Confidential lifecycle history'}).getByText(/Sequence 2 · Closed/).waitFor();
+      assert.equal(await button(`Check closure for ${terminal.code}`).count(),0);
+      assert.equal(await button(`Resume ${terminal.code}`).count(),0);
+      assert.equal((await pool.query('select status from projects where id=$1',[terminal.id])).rows[0].status,'Completed');
+      assert.equal(await reader.page.getByRole('button',{name:/^Check closure for /}).count(),0);
       assert(writes.every(write => write.method === 'POST' && write.path.startsWith(lifecyclePrefix)));assert(reads.every(read => read.path.startsWith(lifecyclePrefix)), 'fixture uses lifecycle production API only');
       await reader.context.close();await denied.context.close();await manager.context.close();assert.deepEqual(errors, []);assert.deepEqual(external, []);
-      console.log('Commercial lifecycle real React -> API -> disposable PostgreSQL journey passed: exact current/future version pins, real parent/date/stale denials and rollback, two governed projects including same-ID explicit no-history promotion, unchanged neutral history/work, dependency-ordered hold/resume, persisted history/readiness/reload, protected audit and read-only/denied/context-invalidated privacy without hidden mutations.');
+      console.log('Commercial lifecycle real React -> API -> disposable PostgreSQL journey passed: activation pins, guarded promotion, hold/resume, closure blockers and confirmation, terminal history, scoped access and preserved prior work.');
     } finally {try {if (browser) await browser.close();} finally {await fixtureServer.close();}}
   });
 });

@@ -19,6 +19,8 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import { readApprovedTmWorkDependencies, readTmPreRegistration } from '../server/modules/commercial-tm/approved-work.mjs';
+import { readClosureBillingRegisterDependencies } from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -65,6 +67,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     'commercial.invoice_drafts.own',
     'commercial.invoice_drafts.cancel',
     'commercial.invoice_export.view',
+    'employees.view',
+    'projects.view',
+    'allocations.view',
+    'timesheets.submit',
+    'approvals.view',
+    'notifications.view',
     'reports.export',
   ])
     await pool.query(
@@ -371,10 +379,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const view=ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity}));
         return view.evidence.tmBilling.beforeRegistration;
       };
+      const preRegistration=(withoutValuation,valuedWithoutRegistration,amount)=>({
+        withoutValuation,valuedWithoutRegistration,
+        valuedTotals:amount===undefined?[]:[{currency:'USD',count:valuedWithoutRegistration,amount}],
+      });
+      const registerPreflight=async (type='Project',id=roots.project.id)=>ok(await request(`/lifecycle/${type}/${id}/preflight`));
+      const preflightTmWork=async (...args)=>(await registerPreflight(...args)).approvedTmWorkBlockers;
       await decideWork(ids.manager);
-      assert.deepEqual(await beforeRegistration(),{withoutValuation:0,valuedWithoutRegistration:0});
+      assert.deepEqual(await beforeRegistration(),preRegistration(0,0));
+      assert.deepEqual(await preflightTmWork(),[],'submitted work belongs to the separate workforce check');
       await decideWork(ids.second);
-      assert.deepEqual(await beforeRegistration(),{withoutValuation:3,valuedWithoutRegistration:0});
+      assert.deepEqual(await beforeRegistration(),preRegistration(3,0));
+      assert.deepEqual(await preflightTmWork(),['approvedTmWorkAwaitingValuation']);
       const calc = ok(
         await request(base + '/valuations', {
           method: 'POST',
@@ -392,7 +408,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).valuation;
-      assert.deepEqual(await beforeRegistration(),{withoutValuation:2,valuedWithoutRegistration:1});
+      assert.deepEqual(await beforeRegistration(),preRegistration(2,1,'125.15'));
+      assert.deepEqual(await preflightTmWork(),['approvedTmWorkAwaitingValuation','valuedTmWorkAwaitingRegistration']);
       const calc2 = ok(
         await request(base + '/valuations', {
           method: 'POST',
@@ -427,6 +444,56 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).valuation;
+      const valuedBeforeRegistration=preRegistration(0,3,'750.92');
+      for(const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
+        assert.deepEqual(await beforeRegistration(type,id),valuedBeforeRegistration);
+        assert.deepEqual(await preflightTmWork(type,id),['valuedTmWorkAwaitingRegistration']);
+      }
+      await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.tm_valuation.view'");
+      try {
+        const limited=await registerPreflight();
+        assert.equal(limited.approvedTmWorkBlockers,null);
+        assert.ok(limited.unresolvedChecks.includes('approvedTmWorkBeforeRegistration'));
+      } finally {
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.tm_valuation.view'");
+      }
+
+      const shadow = await pool.connect();
+      try {
+        await shadow.query('begin');
+        await shadow.query(`create temporary table work_submission_evidence on commit drop as
+          select * from public.work_submission_evidence where id=$1`,[evidence.id]);
+        await shadow.query(`create temporary table work_submission_decisions on commit drop as
+          select * from public.work_submission_decisions where submission_id=$1`,[evidence.id]);
+        const {rows:[historicalDecision]}=await shadow.query('select id from work_submission_decisions');
+        const replacementId='synthetic-new-approval';
+        await shadow.query(`insert into work_submission_evidence
+          select (jsonb_populate_record(null::public.work_submission_evidence,
+            to_jsonb(s)||jsonb_build_object('id',$2::text,'sequence',s.sequence+1))).*
+          from work_submission_evidence s where s.id=$1`,[evidence.id,replacementId]);
+        const approvalActor={
+          organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},
+          user:{sub:ids.manager.id,activeRole:ids.manager.role},
+        };
+        const readShadow=()=>readTmPreRegistration(shadow,approvalActor,[roots.engagement.id],roots.project.id,()=>'true');
+        const checkShadow=()=>readApprovedTmWorkDependencies(shadow,approvalActor,[roots.engagement.id],roots.project.id);
+        assert.deepEqual(await readShadow(),preRegistration(0,0),'a newer submission suppresses the historical approval');
+        assert.deepEqual(await checkShadow(),['unverifiedApprovedTmWork'],'an older approval cannot verify a newer submission');
+        await shadow.query(`insert into work_submission_decisions
+          select (jsonb_populate_record(null::public.work_submission_decisions,
+            to_jsonb(d)||jsonb_build_object('id','synthetic-replacement-decision','submission_id',$2::text))).*
+          from work_submission_decisions d where d.id=$1`,[historicalDecision.id,replacementId]);
+        assert.deepEqual(await readShadow(),preRegistration(3,0),'newly approved work remains visible without borrowing earlier valuations');
+        assert.deepEqual(await checkShadow(),['approvedTmWorkAwaitingValuation']);
+        await shadow.query(`update work_submission_evidence set entries=jsonb_set(entries,array[
+          (select (position-1)::text from jsonb_array_elements(entries) with ordinality line(value,position)
+            where value->>'entryId'=$2),'hours'],to_jsonb('malformed'::text)) where id=$1`,[replacementId,entry.entryId]);
+        assert.deepEqual(await checkShadow(),['approvedTmWorkAwaitingValuation','unverifiedApprovedTmWork']);
+        await shadow.query('delete from work_submission_evidence');
+        assert.deepEqual(await checkShadow(),['unverifiedApprovedTmWork'],'legacy approved rows without retained evidence stay blocked');
+      } finally {
+        try {await shadow.query('rollback');} finally {shadow.release();}
+      }
       const b = '/api/v1/tm-billing-eligibility',
         initial = ok(await request(b + '/policies?engagementId=' + roots.engagement.id)),
         approvalDefinition = {
@@ -692,6 +759,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         body: stage1Body,
       });
       assert.equal(auditFailure.status, 409);
+      assert.deepEqual(await beforeRegistration(),valuedBeforeRegistration);
       assert.equal(
         (
           await pool.query('select count(*)::int n from billing_eligibility_events where instance_id=$1', [
@@ -725,6 +793,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         403,
         'Decider loss in the same transaction must refuse final approval',
       );
+      assert.deepEqual(await beforeRegistration(),valuedBeforeRegistration);
       assert.equal(
         (
           await pool.query('select count(*)::int n from billing_eligibility_events where instance_id=$1', [
@@ -761,7 +830,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const route = '/api/v1/invoice-drafts',
         empty = ok(await request(b + '/register'));
       assert.equal(empty.items.length, 1);
-      assert.deepEqual(await beforeRegistration(),{withoutValuation:0,valuedWithoutRegistration:2});
+      assert.deepEqual(await beforeRegistration(),preRegistration(0,2,'625.77'));
+      assert.deepEqual(await preflightTmWork(),['valuedTmWorkAwaitingRegistration']);
+      const singleRegisteredLine=await pool.connect();
+      try {
+        await singleRegisteredLine.query('begin');
+        const actor={organizationScope:f,user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+        const readSingleLine=()=>readApprovedTmWorkDependencies(singleRegisteredLine,actor,[roots.engagement.id],roots.project.id);
+        await singleRegisteredLine.query(`create temporary table timesheet_entries on commit drop as
+          select * from public.timesheet_entries where id=$1`,[entry.entryId]);
+        assert.deepEqual(await readSingleLine(),[],'an exact registration clears the approved source line');
+        await singleRegisteredLine.query(`create temporary table approved_unbilled_items on commit drop as
+          select * from public.approved_unbilled_items where id=$1`,[final.itemId]);
+        await singleRegisteredLine.query('update approved_unbilled_items set version=version+1');
+        assert.deepEqual(await readSingleLine(),['valuedTmWorkAwaitingRegistration']);
+      } finally {await singleRegisteredLine.query('rollback');singleRegisteredLine.release();}
       const itemId = empty.items[0].id,
         batchDefinition = {
           clientId: roots.contract.clientId,
@@ -782,20 +865,56 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         };
       const reportPath = route + '/reconciliation?engagementId=' + encodeURIComponent(roots.engagement.id);
       const availableReport = ok(await request(reportPath));
-      const closureCount=async(type,id,identity=ids.manager)=>{
+      const tmClosure=async(type,id,identity=ids.manager)=>{
         const readiness=ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity}));
         assert.equal(readiness.available,false);
-        return readiness.evidence.tmBilling.visibleUnconfirmedItems;
+        return readiness.evidence;
       };
+      const closureCount=async(...args)=>(await tmClosure(...args)).tmBilling.visibleUnconfirmedItems;
+      const closureBalances=async(...args)=>(await tmClosure(...args)).unconfirmedBillingBalances.TM_SNAPSHOT;
       const sibling=ok(await request('/lifecycle/projects',{method:'POST',body:{
         engagementId:roots.engagement.id,projectId:null,code:'SYN-TM-CLOSURE',name:'Synthetic sibling project',
         managerId:f.ownerId,startsOn:fx.today,endsOn:end,billable:true,budgetAllocation:'0.0000',reason:'Verify project attribution',
       }}),201);
-      assert.equal(await closureCount('Contract',roots.contract.id),1);
-      assert.equal(await closureCount('Engagement',roots.engagement.id),1);
-      assert.equal(await closureCount('Project',roots.project.id),1);
+      const availableBalance=[{currency:'USD',count:1,gross:availableReport.totals[0].amount,credits:'0',net:availableReport.totals[0].amount}];
+      for(const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
+        const result=await registerPreflight(type,id);
+        assert.deepEqual(result.billingRegisterBlockers,['awaitingBillingConfirmation']);
+        assert.ok(!result.unresolvedChecks.includes('registeredBilling'));
+        const evidence=await tmClosure(type,id);
+        assert.equal(evidence.tmBilling.visibleUnconfirmedItems,1);
+        assert.deepEqual(evidence.unconfirmedBillingBalances.TM_SNAPSHOT,availableBalance);
+        assert.deepEqual(evidence.billingLedger.TM_SNAPSHOT,availableBalance.map(row=>({...row,state:'awaitingConfirmation',confirmationExceptions:0})));
+        assert.deepEqual(evidence.billingByContractVersion.TM_SNAPSHOT,evidence.billingLedger.TM_SNAPSHOT.map(row=>({
+          ...row,contractVersionId:roots.pin,contractVersion:1,
+        })));
+      }
       assert.equal(await closureCount('Project',sibling.id),0);
-      assert.deepEqual(await beforeRegistration('Project',sibling.id),{withoutValuation:0,valuedWithoutRegistration:0});
+      assert.deepEqual((await registerPreflight('Project',sibling.id)).billingRegisterBlockers,[]);
+      assert.deepEqual(await preflightTmWork('Project',sibling.id),[]);
+      await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_export.view'");
+      try {
+        const limited=await registerPreflight('Project',roots.project.id);
+        assert.equal(limited.billingRegisterBlockers,null);
+        assert.ok(limited.unresolvedChecks.includes('registeredBilling'));
+      } finally {
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_export.view'");
+      }
+      const ambiguous=await pool.connect();
+      try {
+        await ambiguous.query('begin');
+        await ambiguous.query(`create temporary table commercial_tm_valuations on commit drop as
+          select * from public.commercial_tm_valuations where id=(select snapshot_id from billing_eligibility_events where id=$1)`,[final.eventId]);
+        await ambiguous.query("update commercial_tm_valuations set source_evidence=source_evidence-'projectId'");
+        const actor={organizationScope:f,user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+        assert.deepEqual(await readClosureBillingRegisterDependencies(ambiguous,actor,[roots.engagement.id],sibling.id),
+          ['awaitingBillingConfirmation','unverifiedBillingSource'],'missing retained attribution cannot establish a clear sibling project');
+      } finally {
+        await ambiguous.query('rollback');
+        ambiguous.release();
+      }
+      assert.deepEqual(await closureBalances('Project',sibling.id),[]);
+      assert.deepEqual(await beforeRegistration('Project',sibling.id),preRegistration(0,0));
       assert.equal(availableReport.items.length, 1);
       assert.equal(availableReport.items[0].status, 'AVAILABLE');
       assert.equal(availableReport.items[0].itemId, itemId);
@@ -1045,7 +1164,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(await beforeRegistration('Project',roots.project.id,ids.denied),null);
       const valuationRead=['commercial.rate_candidates.view','commercial.cost_candidates.view','commercial.tm_valuation.view'];
       await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',[ids.denied.id,valuationRead]);
-      assert.deepEqual(await beforeRegistration('Project',roots.project.id,ids.denied),{withoutValuation:0,valuedWithoutRegistration:0});
+      assert.deepEqual(await beforeRegistration('Project',roots.project.id,ids.denied),preRegistration(0,0));
       assert.equal(limitedReport.items.length, 0);
       assert.equal(limitedReport.totals.length, 0);
       const eligibleOn = availableReport.items[0].eligibleOn;
@@ -1242,7 +1361,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(scopedBefore.items.length, 1);
       assert.equal(scopedBefore.items[0].itemId, itemId);
       assert.equal(await closureCount('Project',roots.project.id,ids.denied),1);
-      assert.deepEqual(await beforeRegistration('Project',roots.project.id,ids.denied),{withoutValuation:0,valuedWithoutRegistration:2});
+      assert.deepEqual(await beforeRegistration('Project',roots.project.id,ids.denied),preRegistration(0,2,'625.77'));
       await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',[ids.denied.id,valuationRead]);
       assert.equal(await beforeRegistration('Project',roots.project.id,ids.denied),null);
       ok(
@@ -1363,6 +1482,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(mixedLimited.items.length, 0);
       assert.equal(await closureCount('Engagement',roots.engagement.id),2);
       assert.equal(await closureCount('Engagement',roots.engagement.id,ids.denied),0,'mixed-worker batches suppress indirect counts');
+      assert.deepEqual(await closureBalances('Engagement',roots.engagement.id,ids.denied),[],'mixed-worker batches also suppress monetary amounts');
+      assert.deepEqual((await tmClosure('Engagement',roots.engagement.id,ids.denied)).billingLedger.TM_SNAPSHOT,[]);
+      assert.deepEqual((await tmClosure('Engagement',roots.engagement.id,ids.denied)).billingByContractVersion.TM_SNAPSHOT,[]);
       assert.equal(await closureCount('Project',sibling.id),0);
       assert.equal(mixedLimited.controls.length, 0);
       assert(!JSON.stringify(mixedLimited).includes(second.batch.id));

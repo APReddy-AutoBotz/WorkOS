@@ -12,9 +12,36 @@ import {setTimeout as delay} from 'node:timers/promises';
 import pg from 'pg';
 import {createDisposablePool,closeDisposablePool} from './disposable-postgres.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
+import {readClosureCommercialApprovalDependencies} from '../../server/modules/commercial-drafting/closure-commercial-reviews.mjs';
 import {localDatabaseUrl, signJourneySession} from './import-audit-journey.mjs';
 
 export const commercialServerDir = fileURLToPath(new URL('../../server/', import.meta.url));
+
+export async function seedElapsedCommercialReviewStage(pool,draftId,actor,minutes) {
+  const id=randomUUID(), operationId=randomUUID(), client=await pool.connect();
+  try {
+    await client.query('begin');
+    const result=await client.query(`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+      command,before_terms,after_terms,witness,created_at)
+      select $2,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+        command,before_terms,after_terms,witness,clock_timestamp()-make_interval(mins=>$3+1)
+      from budget_approval_drafts where id=$1`,[draftId,id,minutes]);
+    assert.equal(result.rowCount,1);
+    await client.query("select set_config('workos.budget_approval_transition_context',$1,true)",
+      [JSON.stringify({draftId:id,operationId,actorId:actor.id,role:actor.role})]);
+    await client.query(`insert into budget_approval_transitions(draft_id,sequence,outcome,request_id,operation_id,actor_id,active_role,reason,created_at)
+      values($1,0,'Submitted',$2,$3,$4,$5,'Synthetic elapsed stage',clock_timestamp()-make_interval(mins=>$6))`,
+    [id,randomUUID(),operationId,actor.id,actor.role,minutes]);
+    await client.query('commit');
+    return id;
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const quoteIdentifier = value => `"${String(value).replaceAll('"', '""')}"`;
 export const commercialPermissions = Object.freeze(['commercial.contracts.view', 'commercial.contracts.manage']);
@@ -188,22 +215,26 @@ const stopApi = async child => {
 };
 
 export const withCommercialApi = async ({databaseUrl, identities, enableLeave = false, timeZone = 'UTC', worklogProvider,
-  sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false, teamsProviderFixture = false, runBackgroundWorkers = false, apiRoot = root}, test) => {
+  sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false,
+  teamsProviderFixture = false, opsAlertReceiver = false, runBackgroundWorkers = false, serveStatic = false, apiRoot = root}, test) => {
   const port = await availablePort();
   const secret = sessionSecret || randomBytes(48).toString('base64url');
   const baseUrl = `http://127.0.0.1:${port}`;
   const preload = [];
   if (financeProviderFixture) preload.push('--import','./tests/support/lost-finance-receipt.mjs');
-  if (teamsProviderFixture) preload.push('--import','./tests/support/graph-teams-fixture.mjs');
+  if (teamsProviderFixture) preload.push('--import',new URL('./graph-teams-fixture.mjs', import.meta.url).href);
   const child = spawn(process.execPath, [...preload,'server/index.mjs'], {cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'], env: {
     ...(financeProviderFixture ? {FINANCE_EXPORT_ENDPOINT:'https://finance.example.invalid/fixture', FINANCE_EXPORT_TOKEN:secret,WORKOS_FIXTURE_REJECT_INVOICE:String(financeProviderFixture==='reject')} : {}),
+    ...(opsAlertReceiver ? {OPS_ALERT_ENDPOINT:'https://operations.example.invalid/alerts', OPS_ALERT_TOKEN:secret} : {}),
     PATH: process.env.PATH, TZ: timeZone, NODE_ENV: runBackgroundWorkers ? 'development' : 'test', APP_MODE: 'test', PORT: String(port),
     DATABASE_URL: databaseUrl, PGSSLMODE: 'disable', API_SESSION_SECRET: secret, APP_URL: baseUrl,
     IDENTITY_PROVIDER: 'local', API_SESSION_TTL_HOURS: sessionTtlHours, AUTO_SEED_DEMO: 'false', RESET_DEMO_DATA: 'false',
     ALLOW_TEST_FALLBACK: 'false', VITE_ALLOW_TEST_FALLBACK: 'false', ENTRA_ENABLED: 'false', TEAMS_ENABLED: 'false',
+    ...(serveStatic ? {SERVE_STATIC: 'true'} : {}),
     NOTIFICATION_PROVIDER: 'mock', TEAMS_PROVIDER: 'mock', EMAIL_PROVIDER: emailProvider,
     ...(teamsProviderFixture ? {TEAMS_PROVIDER:'graph',TEAMS_APP_ID:'fixture-app',GRAPH_TENANT_ID:'tenant-fixture',
-      GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret} : {}),
+      GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret, GRAPH_SENDER_UPN:'sender@example.invalid'} : {}),
+    ...(teamsProviderFixture==='manual-action' ? {WORKOS_FIXTURE_MANUAL_TEAMS:'true'} : {}),
     ...(worklogProvider === undefined ? {} : {WORKLOG_IMPORT_PROVIDER: worklogProvider}),
   }});
   child.stdout.resume();
@@ -252,6 +283,20 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
   } finally { await stopApi(child); }
 };
 
+export const closureReviewBlockers=(pool,kind,{contractId=null,engagementIds=[],projectIds=[]}={})=>async identity=>{
+  const {organizationId,legalEntityId}=commercialFixture;
+  const req={organizationScope:{organizationId,legalEntityId},user:{sub:identity.id,activeRole:identity.role}};
+  return (await readClosureCommercialApprovalDependencies(pool,req,{contractId,engagementIds,projectIds}))[kind];
+};
+
+export const closureReviewCounts=(request,type,id,kind)=>async identity=>{
+  const result=await request(`/lifecycle/${type}/${id}/readiness`,{identity});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  const counts=result.body.evidence.commercialSourceReviews;
+  assert(counts,'closure commercial review evidence is available');
+  return counts[kind]??{pending:0,awaitingApplication:0};
+};
+
 // Shared real-backend fixture for a separate hosted React/browser journey. The
 // caller owns its Vite/browser lifecycle; this wrapper owns PostgreSQL and API.
 export const withCommercialDraftingApi = async (test, {upgrade = false, through = undefined, timeZone = 'UTC', financeProviderFixture = false, afterApi = undefined} = {}) =>
@@ -269,7 +314,7 @@ export const withCommercialDraftingApi = async (test, {upgrade = false, through 
       await seedCommercialReferences(pool);
     }
     const identities = await seedCommercialIdentities(pool);
-    await withCommercialApi({databaseUrl, identities, timeZone, financeProviderFixture}, async api => test({...api, pool, identities,
+    await withCommercialApi({databaseUrl, identities, timeZone, financeProviderFixture}, async api => test({...api, pool, databaseUrl, identities,
       actorId: identities.manager.id, scope: {organizationId: commercialFixture.organizationId, legalEntityId: commercialFixture.legalEntityId},
       ownerId: commercialFixture.ownerId, clientId: commercialFixture.clientId, attributionId: commercialFixture.businessUnitId,
       businessUnitId: commercialFixture.businessUnitId, costCentreId: commercialFixture.costCentreId}));

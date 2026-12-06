@@ -11,6 +11,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import { timesheetService, employeeService, projectService, adminService, allocationService } from '../services/api';
+import type {ApprovalDeskStatus} from '../services/api';
 import { authService } from '../services/authService';
 import { TimesheetSummary, Employee, Project, Allocation } from '../types';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
@@ -63,6 +64,8 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedFilter, setLoadedFilter] = useState<{status: ApprovalDeskStatus; week?: string} | null>(null);
+  const [weekOptions, setWeekOptions] = useState<string[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rejectionTarget, setRejectionTarget] = useState<TimesheetSummary | null>(null);
@@ -115,34 +118,40 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [projectQuery, setProjectQuery] = useState('');
   const [weekFilter, setWeekFilter] = useState('All Weeks');
-  const [statusFilter, setStatusFilter] = useState('Submitted');
+  const [statusFilter, setStatusFilter] = useState<ApprovalDeskStatus>('Submitted');
+  const selectedWeek = weekFilter === 'All Weeks' ? undefined : weekFilter;
+  const changingFilter = loadedFilter?.status !== statusFilter || loadedFilter?.week !== selectedWeek;
 
   useEffect(() => {
-    let disposed = false;
+    const controller = new AbortController();
     const fetchData = async () => {
       try {
         const [tsData, empData, projData, allocData] = await Promise.all([
-          timesheetService.getAll('approval'),
-          employeeService.getAll(),
+          timesheetService.getApprovalDesk(statusFilter, selectedWeek, controller.signal),
+          employeeService.getDirectory(),
           projectService.getAll(),
           allocationService.getAll(),
         ]);
-        if (disposed || !isCurrent()) return;
-        setTimesheets(tsData);
+        if (controller.signal.aborted || !isCurrent()) return;
+        setTimesheets(tsData.rows);
+        setWeekOptions(tsData.weeks);
+        setLoadedFilter({status: statusFilter, week: selectedWeek});
         setEmployees(empData);
         setProjects(projData);
         setAllocations(allocData);
       } catch {
-        if (!disposed && isCurrent()) setLoadFailed(true);
+        if (!controller.signal.aborted && isCurrent()) setLoadFailed(true);
       } finally {
-        if (!disposed && isCurrent()) setLoading(false);
+        if (!controller.signal.aborted && isCurrent()) setLoading(false);
       }
     };
     fetchData();
-    return () => { disposed = true; };
-  }, [isCurrent]);
+    return () => controller.abort();
+  }, [isCurrent, statusFilter, selectedWeek]);
 
   const filteredTimesheets = useMemo(() => {
+    if (changingFilter) return [];
+    const employeesById = new Map<string, Employee>(employees.map(employee => [employee.id, employee]));
     const scopedEmployeeIds = new Set(filterEmployeesByOrgVisibility({
       user,
       employees,
@@ -150,7 +159,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       projects,
     }).map(employee => employee.id));
 
-    return timesheets.filter(ts => {
+    return timesheets.map(ts => ({...ts, employeeName: employeesById.get(ts.employeeId)?.name ?? ts.employeeName})).filter(ts => {
       // Role-based visibility
       if (user?.role === 'CountryDirector' || user?.role === 'TeamLead') {
         if (!scopedEmployeeIds.has(ts.employeeId)) return false;
@@ -177,18 +186,18 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       const matchesStatus = statusFilter === 'All' || ts.status === statusFilter;
       return matchesSearch && matchesProject && matchesWeek && matchesStatus;
     });
-  }, [timesheets, employees, allocations, projects, searchQuery, projectQuery, weekFilter, statusFilter, user]);
+  }, [timesheets, employees, allocations, projects, searchQuery, projectQuery, weekFilter, statusFilter, user, changingFilter]);
 
   const selectedTimesheet = filteredTimesheets.find(t => `${t.employeeId}:${t.weekEnding}` === selectedId);
-  const weekOptions = Array.from(new Set(timesheets.map(t => t.weekEnding))).sort().reverse();
   const submittedFilteredTimesheets = filteredTimesheets.filter(ts => ts.status === 'Submitted');
 
   const refreshTimesheets = async () => {
     if (!isCurrent()) return false;
-    const tsData = await timesheetService.getAll('approval');
+    const tsData = await timesheetService.getApprovalDesk(statusFilter, selectedWeek);
     if (!isCurrent()) return false;
-    setTimesheets(tsData);
-    return tsData;
+    setTimesheets(tsData.rows);
+    setWeekOptions(tsData.weeks);
+    return true;
   };
 
   const runDecision = async (operation: () => Promise<void>) => {
@@ -274,13 +283,14 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         decisionOutcomes.set(sheetKey(batch[index]), message);
       });
     }
-    const latest = await refreshTimesheets();
-    if (!latest || !isCurrent()) return;
+    if (!await refreshTimesheets() || !isCurrent()) return;
+    const latest = await timesheetService.getReviewedApprovalRows(selection.map(sheetKey), isCurrent);
+    if (!isCurrent()) return;
     const byKey = new Map(latest.map(ts => [sheetKey(ts), ts]));
     const rows = selection.map(ts => {
       const key = sheetKey(ts);
       const current = byKey.get(key);
-      return {key, label: current ? `${current.employeeName} · ${current.weekEnding}` : 'Timesheet outside current view',
+      return {key, label: current ? `${ts.employeeName} · ${current.weekEnding}` : 'Timesheet outside current view',
         status: current?.status ?? 'Unavailable', outcome: decisionOutcomes.get(key) ?? 'No acknowledgement'};
     });
     setSelectedId(null);
@@ -290,7 +300,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   };
 
   const handleExport = async () => {
-    if (activeExport.current || !isCurrent()) return;
+    if (activeExport.current || changingFilter || !isCurrent()) return;
     const controller = new AbortController();
     activeExport.current = controller;
     setExporting(true);
@@ -350,7 +360,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
           <div className="flex items-center gap-3">
              <button
                 onClick={handleExport}
-                disabled={exporting} aria-busy={exporting}
+                disabled={exporting || changingFilter} aria-busy={exporting}
                 className="btn-secondary py-2.5 px-5 flex items-center gap-2"
              >
                 <Download size={14} /> {exporting ? 'Preparing export…' : 'Ops Export'}
@@ -416,7 +426,11 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
               />
               <select
                 value={weekFilter}
-                onChange={(e) => setWeekFilter(e.target.value)}
+                disabled={busy || !!preview || !!rejectionTarget || exporting}
+                onChange={(e) => {
+                  setSelectedId(null);
+                  setWeekFilter(e.target.value);
+                }}
                 className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-heading outline-none focus:ring-2 focus:ring-primary/20"
               >
                 <option value="All Weeks">All Weeks</option>
@@ -424,7 +438,11 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
               </select>
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                disabled={busy || !!preview || !!rejectionTarget || exporting}
+                onChange={(e) => {
+                  setSelectedId(null);
+                  setStatusFilter(e.target.value as ApprovalDeskStatus);
+                }}
                 className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-heading outline-none focus:ring-2 focus:ring-primary/20"
               >
                 <option value="All">All Statuses</option>
@@ -436,7 +454,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
           </div>
 
           <div className="bg-white border border-border-light rounded-3xl overflow-hidden shadow-sm">
-            <table className="w-full text-left">
+            <table className="w-full text-left" aria-busy={changingFilter}>
               <thead className="bg-slate-50 border-b border-border-light">
                 <tr>
                   <th className="py-5 px-8 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Consultant</th>
