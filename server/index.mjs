@@ -3987,7 +3987,8 @@ app.post('/api/integrations/teams-action-tokens/:token/send', requireDatabase, r
   createManualTeamsActionSendHandler({
     pool, audit, buildEmployeeScopeWhere, buildTeamsActionUrl, isTeamsActionEntityInScope,
     createNotificationEvent, sendNotification, logIntegrationEvent,
-    canSend: async (client, req) => await moduleReleased(client, req.organizationScope.organizationId, 'teams') &&
+    canSend: async (client, req) => await hasActiveAssignedRole(client, req.user.sub, req.user.activeRole) &&
+      await moduleReleased(client, req.organizationScope.organizationId, 'teams') &&
       (await getEffectivePermissionsForUser(client, req.user.sub, req.user.activeRole)).includes('integrations.teams_actions'),
     logError: (req, error) => console.error('Teams action notification send failed', {correlationId:req.correlationId, code:error.code}),
   }));

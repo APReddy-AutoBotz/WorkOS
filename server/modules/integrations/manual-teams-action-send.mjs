@@ -1,5 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {z} from 'zod';
+import {lockOrganizationScopeAuthority, resolveOrganizationScope} from '../../organization-setup.mjs';
 
 const sendInput = z.object({
   recipient_employee_id: z.string().min(1),
@@ -77,10 +78,9 @@ export function createManualTeamsActionSendHandler(options) {
       if (intent.actor_id !== req.user.sub || intent.active_role !== req.user.activeRole || intent.request_fingerprint !== fingerprint) {
         return deliveryConflict;
       }
-      ({rows:[previous]} = await client.query(`select * from teams_action_send_attempts
-        where request_id=$1 order by sequence desc limit 1`, [intent.id]));
-      if (terminalStatus(previous) !== 'Failed' || input.retry_after_attempt_id !== previous.id ||
-          (previous.retry_at && previous.retry_at > new Date())) {
+      ({rows:[previous]} = await client.query(`select *, retry_at>clock_timestamp() as retry_deferred
+        from teams_action_send_attempts where request_id=$1 order by sequence desc limit 1`, [intent.id]));
+      if (terminalStatus(previous) !== 'Failed' || input.retry_after_attempt_id !== previous.id || previous.retry_deferred) {
         return {replay:response(token, actionUrl, intent, previous)};
       }
     } else {
@@ -117,12 +117,25 @@ export function createManualTeamsActionSendHandler(options) {
     return {...target, intent, attempt, event, evidence, actionUrl, retry:Boolean(previous)};
   }
 
+  async function operatorCanDispatch(client, req) {
+    const {organizationId, legalEntityId} = req.organizationScope;
+    await client.query('select lock_commercial_candidate_identity($1,$2,$3,$4)',
+      [organizationId, legalEntityId, req.user.sub, req.user.activeRole]);
+    const scope = await resolveOrganizationScope(client, req).catch(error => {
+      if (error.code !== 'ORG_SCOPE_DENIED') throw error;
+      return null;
+    });
+    return scope?.organizationId === organizationId && scope.legalEntityId === legalEntityId && await canSend(client, req);
+  }
+
   async function dispatch(client, req, claim) {
     const {token, recipient, organizationId, legalEntityId, intent, attempt, event, evidence, actionUrl, retry} = claim;
     let deliveryStatus = 'Failed';
     let retryAfter = null;
+    // Hold the selected scope across the final authorization check and provider contact.
+    await lockOrganizationScopeAuthority(client, [organizationId, legalEntityId]);
     const current = await readTarget(client, req, recipient.id);
-    if (!current.status && !tokenUnavailable(current.token) && await canSend(client, req)) {
+    if (!current.status && !tokenUnavailable(current.token) && await operatorCanDispatch(client, req)) {
       const {deliveryResults} = await sendNotification(client, req, {
         recipientEmployeeId:recipient.id, eventType:event.event_type, title:event.title, body:event.body,
         entityType:token.entity_type, entityId:token.entity_id, channels:['Teams'], actionUrl,

@@ -2,7 +2,6 @@ import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification
 import assert from 'node:assert/strict';
 import {assertCsvOperationAudit, readCsvOperationAudit} from './support/invoice-csv-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {runMigrations} from '../server/migrate.mjs';
@@ -32,7 +31,7 @@ import {
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
-import { waitForAdvisoryWaiter } from './support/lifecycle-lock-test.mjs';
+import { waitForAdvisoryWaiter, waitForOrganizationScopeLock } from './support/lifecycle-lock-test.mjs';
 const permanentRejection = process.argv.includes('--provider-rejected');
 const digestJourney = process.argv.includes('--digest');
 const providerJourney = permanentRejection || digestJourney || process.argv.includes('--provider');
@@ -104,20 +103,7 @@ const assertDeliveryWaitsForScope = async (pool, deliver) => {
     assert.equal(updated.rowCount,1);
     profile = updated.rows[0];
     delivery = deliver();
-    const deadline = Date.now() + 5000;
-    let waiting = false;
-    do {
-      const result = await pool.query(`
-        select exists (
-          select from pg_stat_activity
-          where datname=current_database() and $1::integer=any(pg_blocking_pids(pid))
-            and query like '%for share of o, l%'
-        ) waiting
-      `, [publisher.processID]);
-      waiting = result.rows[0].waiting;
-      if (!waiting) await delay(25);
-    } while (!waiting && Date.now() < deadline);
-    assert(waiting, 'Invoice delivery must wait for the legal-entity authority change.');
+    await waitForOrganizationScopeLock(pool, publisher.processID);
     await publisher.query('commit');
     const denied = await delivery;
     assert.equal(denied.status,403,JSON.stringify(denied.body));

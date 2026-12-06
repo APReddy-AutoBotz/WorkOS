@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {randomBytes} from 'node:crypto';
+import {waitForOrganizationScopeLock} from './support/lifecycle-lock-test.mjs';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {commercialFixture as f, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
@@ -135,6 +136,46 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(dispatches.length,2);
     assert(dispatches.every(item=>item.reservation_visible));
     assert.deepEqual(new Set(dispatches.map(item=>item.result)),new Set(['Accepted','Refused']));
+
+    const scoped = await issue(), scopedTitle = 'Synthetic Teams action awaiting scope';
+    const publisher = await pool.connect();
+    let sendPending;
+    let blocked;
+    let profile;
+    try {
+      await publisher.query('begin');
+      await publisher.query(
+        'select id from legal_entities where organization_id=$1 and id=$2 for no key update',
+        [f.organizationId,f.legalEntityId],
+      );
+      ({rows:[profile]} = await publisher.query(`
+        update legal_entity_profile_versions set status='Inactive'
+        where organization_id=$1 and legal_entity_id=$2 and status='Active'
+          and current_date between effective_from and coalesce(effective_to,'infinity'::date)
+        returning id
+      `, [f.organizationId,f.legalEntityId]));
+      assert(profile);
+      sendPending = send(scoped.token, scopedTitle);
+      await waitForOrganizationScopeLock(pool, publisher.processID);
+      await publisher.query('commit');
+
+      blocked = check(await sendPending,200);
+      assert.equal(blocked.delivery_status,'Failed');
+      assert.ok(blocked.delivery_attempt_id);
+      assert.deepEqual(await witness(scopedTitle),[]);
+      assert.equal((await pool.query('select 1 from notification_events where id=$1',[blocked.notification_id])).rowCount,1);
+    } finally {
+      await publisher.query('rollback');
+      publisher.release();
+      await Promise.allSettled([sendPending]);
+      if (profile) await pool.query("update legal_entity_profile_versions set status='Active' where id=$1", [profile.id]);
+    }
+    assert.deepEqual(check(await send(scoped.token,scopedTitle),200),blocked);
+    const resumed = check(await send(scoped.token,scopedTitle,{retry_after_attempt_id:blocked.delivery_attempt_id}),200);
+    assert.equal(resumed.delivery_status,'Delivered');
+    assert.equal(resumed.notification_id,blocked.notification_id);
+    assert.notEqual(resumed.delivery_attempt_id,blocked.delivery_attempt_id);
+    assert.deepEqual(await witness(scopedTitle),[{attempt_id:resumed.delivery_attempt_id,reservation_visible:true,result:'Accepted'}]);
 
     const deferred = await issue(), deferredTitle = 'Synthetic deferred Teams action';
     const backoff = check(await send(deferred.token,deferredTitle),200);
