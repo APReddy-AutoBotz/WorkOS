@@ -136,20 +136,17 @@ For a transient failure, rerun failed jobs on the same workflow run. Successful 
 
 ## Verifying the tested container
 
-Download the `tested-image-<commit>-<attempt>` artifact from a successful WorkOS CI run and unpack it in an empty directory. For buyer handover select the accepted main or release commit. A pull request build identifies the tested merge revision, which can differ from the branch head. Compare `source-commit.txt` with the selected revision.
+Download the `tested-image-<commit>-<attempt>` artifact from a successful WorkOS CI run, compare the ZIP SHA-256 with the digest published by GitHub Actions, and unpack it in an empty directory. For buyer handover select the accepted main or release commit. For a pull request select the tested merge revision recorded by Actions, which can differ from the branch head.
 
-On a host with Docker and GNU coreutils, run the following commands in the extracted directory. Stop if any verification fails.
+From a trusted WorkOS source checkout containing the verifier, run this command on a host with Node.js, Docker and tar. Supply the full tested revision from Actions. The command works in Bash and PowerShell.
 
 ```bash
-set -e
-sha256sum --check SHA256SUMS
-docker load --input image.tar.gz
-image_id=$(cat image-id.txt)
-test "$(docker image inspect --format '{{.Id}}' "$image_id")" = "$image_id"
-test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")" = "$(cat source-commit.txt)"
+node scripts/verify-tested-image.mjs "<extracted-directory>" "<expected-tested-commit>"
 ```
 
-The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the previously accepted image ID for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
+The verifier checks the seven payload checksums, the saved image configuration and the revision label before loading the archive. It then checks the imported revision, platform and ordered layer digests. Stop if it exits unsuccessfully. Record the JSON receipt with the artifact digest. New bundles record the configuration digest in `image-id.txt`. Docker may use a different local image ID, depending on the image store. Use the reported `dockerImageId` for commands against the loaded image.
+
+The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the image ID reported after verifying the previously accepted bundle for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
 
 For an integration PR, record the base SHA, head SHA and GitHub test merge from the successful run. Match the archive’s `source-commit.txt` to that merge. When reporting that the PR head itself was tested, compare the Git trees of the merge and head. If they differ, identify the tested tree explicitly. Retain the ZIP with its SHA-256 and image ID so that the same package can be checked after Actions retention expires.
 

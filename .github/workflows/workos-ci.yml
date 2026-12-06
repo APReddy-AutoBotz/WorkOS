@@ -758,6 +758,9 @@ jobs:
       - name: Package tested container and runtime inventories
         run: bash scripts/package-tested-image.sh "workos-ci:$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/workos-image"
 
+      - name: Verify tested bundle rejects changed release evidence
+        run: node tests/tested-image-bundle-smoke.mjs "$RUNNER_TEMP/workos-image" "$GITHUB_SHA"
+
       - name: Stage container for the final CI gate
         id: handoff
         uses: &upload_artifact actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

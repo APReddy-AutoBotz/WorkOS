@@ -279,7 +279,7 @@ WOS-OPS-001. The Dockerfile and Compose deployment use digest-pinned upstream in
 
 WOS-RPT-004 and WOS-INT-002. The commercial amendment PostgreSQL/browser journey adopts a signed managed-service margin threshold and verifies its approved history. Mandatory notice delivery remains open.
 
-WOS-OPS-008 and WOS-NFR-RELSE-002. CI exports the tested image by immutable image ID, compares the OCI source label with the checkout, inventories installed runtime npm and OS packages, verifies SHA-256 checksums and retains the bundle for download.
+WOS-OPS-008 and WOS-NFR-RELSE-002. CI exports the tested image by immutable image ID, inventories installed runtime npm and OS packages, and retains the checksummed bundle for download. The [release verifier](../../scripts/verify-tested-image.mjs) matches the archived configuration and the locally imported image to the selected revision and compares the imported layer digests and platform. Follow the [tested container runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) for buyer handover (WOS-OPS-010).
 
 WOS-RPT-004 / WOS-COM-015. The managed-service margin portfolio compares the latest visible retained engagement-month version with an entered threshold. PostgreSQL and browser journeys cover retention, missing evidence, pagination boundaries and current financial authority.
 
@@ -1080,7 +1080,7 @@ WOS-INV-003, WOS-INV-006, WOS-INV-007 and WOS-INV-008 use migration 090 and the 
 
 WOS-INV-003, WOS-INV-004 and WOS-INV-006 through WOS-INV-008 use migration 091 for fixed-period corrections. The commercial drafting journey covers independent staged review, stale workforce identity, source-specific permissions, exact negative credit, unique reservation, correction approval, export and downstream confirmation.
 
-WOS-COM-010 uses migration 092 for optional supporting time on managed-service unit receipts. The commercial drafting browser journey checks capture and review history, absent effort, exact decimals, out-of-range values, conflicting retries, concurrent replay and protected audit evidence.
+WOS-COM-010 uses migration 092 for optional supporting time on managed-service unit receipts. The commercial drafting browser journey checks capture and review history, absent effort, exact decimals, out-of-range values, conflicting retries, concurrent replay and protected audit evidence. The [PostgreSQL reconciliation](../../tests/service-effort-reconciliation-postgres-smoke.mjs) also verifies retained timestamps and protected source, effort and decision values in the shared audit API and CSV.
 
 WOS-COM-002, WOS-COM-003 and WOS-COM-010 use migration 093 for confidential worker-cost evidence on accepted managed-service receipts. The commercial drafting journey verifies scope and separate view/record grants, adopted source priority and ties, currency and date, period locking, exact multiplication, audit rollback, replay and historical readback after a newer rate adoption.
 

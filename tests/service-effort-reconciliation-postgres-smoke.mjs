@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {parseCsv} from './support/csv-output-test.mjs';
 import {commercialFixture, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
 import {actualCatalog} from './support/actual-work-test.mjs';
@@ -63,24 +64,37 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
       {reason:reviewBody('Accepted').reason,operation_id:reviewAudit.operation_id});
     if (marginScenario) {
       const historical=await pool.query(`insert into audit_logs
-        (user_id,user_name,user_role,active_role,source,module,action,entity_type,entity_id,new_value,details,organization_id,legal_entity_id)
+        (user_id,user_name,user_role,active_role,source,module,action,entity_type,entity_id,new_value,details,organization_id,legal_entity_id,created_at)
         select actor_id::text,'synthetic-service-recorder',active_role,active_role,'Web','Commercial Drafting','Recorded','Managed Service Evidence',
           id::text,jsonb_build_object('versionId',version_id,'sourceReference',source_reference,'effortHours',effort_hours::text),
-          source_reference,organization_id,legal_entity_id
-        from commercial_service_unit_evidence where id=$1 returning id`,[receipt.id]);
+          source_reference,organization_id,legal_entity_id,date_trunc('minute',clock_timestamp()) - interval '1 minute' + interval '23.750 seconds'
+        from commercial_service_unit_evidence where id=$1 returning id,created_at`,[receipt.id]);
       await pool.query(`insert into user_permission_grants(user_id,permission_key)
         select $1,unnest($2::text[]) on conflict do nothing`,[identities.second.id,['audit.view','reports.export']]);
       const activity=await request('/api/v1/audit-logs',{identity:identities.second});
       assert.equal(activity.status,200,JSON.stringify(activity.body));
       const rows=activity.body.filter(row=>row.entity_id===receipt.id || row.entity_id===accepted.id);
-      assert.ok(rows.some(row=>row.id===historical.rows[0].id && row.new_value.versionId===pin));
+      assert.equal(rows.length,3);
+      const historicalRow=rows.find(row=>row.id===historical.rows[0].id);
+      assert.equal(historicalRow?.new_value.versionId,pin);
+      assert.equal(historicalRow.created_at,historical.rows[0].created_at.toISOString());
+      assert.match(historicalRow.created_at,/:23\.750Z$/);
       assert.ok(rows.some(row=>row.entity_id===accepted.id && row.new_value.decision==='Accepted'));
       const csv=await request('/api/v1/audit-logs/export',{method:'POST',identity:identities.second,body:{rowIds:rows.map(row=>row.id)}});
       assert.equal(csv.status,200,JSON.stringify(csv.body));
       assert.equal(csv.body.recordCount,3);
       assert.ok(csv.body.csv.includes(receipt.id));
-      for (const content of [JSON.stringify(rows),csv.body.csv]) {
-        assert.doesNotMatch(content,/OPS-42|3\.75|Synthetic delivery verification/);
+      const [header,...exported]=parseCsv(csv.body.csv);
+      assert.equal(header[0],'timestamp');
+      assert.ok(exported.every(row=>row.length===header.length));
+      assert.deepEqual(exported.map(([timestamp])=>timestamp).sort(),rows.map(row=>row.created_at).sort());
+      const protectedValues=/OPS-42|3\.75|Synthetic delivery verification/;
+      for (const {created_at,...fields} of rows) {
+        assert.equal(new Date(created_at).toISOString(),created_at);
+        assert.doesNotMatch(JSON.stringify(fields),protectedValues);
+      }
+      for (const [,...fields] of exported) {
+        assert.doesNotMatch(JSON.stringify(fields),protectedValues);
       }
     }
     assert.equal((await read()).status,'no_approved_work');
