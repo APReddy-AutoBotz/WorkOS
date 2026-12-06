@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {effectiveReleases} from '../module-releases.mjs';
+import {lockCurrentNotificationScope} from '../integrations/integration-alert-service.mjs';
 import {qualifiedDirectorSql} from '../identity-access/workforce-authority.mjs';
 
 export const legacyChannelLedger = Object.freeze({
@@ -104,13 +105,14 @@ export async function recordLegacyNotification(client, req, notice, audit) {
 
 export function legacyChannelAuthorizer(providers) {
   return async (client, intent) => {
+    const scope = {organizationId:intent.organization_id, legalEntityId:intent.legal_entity_id};
+    if (!await lockCurrentNotificationScope(client, scope)) return {code:'RECIPIENT_NOT_AUTHORIZED'};
     const {rows:[event]} = await client.query(`
       select n.event_type from notification_events n
       join approval_records a on (a.entity_type,a.entity_id,a.subject_employee_id)=(n.entity_type,n.entity_id,n.recipient_employee_id)
       join employees e on e.id=a.subject_employee_id
-      join organizations o on o.id=e.organization_id
       where n.id=$1 and (e.id,e.organization_id,e.legal_entity_id)=($2,$3,$4) and e.status in ('Active','On Leave')
-      for share of n,a,e,o
+      for share of n,a,e
     `, [intent.notification_id,intent.employee_id,intent.organization_id,intent.legal_entity_id]);
     if (!event) return {code:'RECIPIENT_NOT_AUTHORIZED'};
     const releases = await effectiveReleases(client, intent.organization_id);

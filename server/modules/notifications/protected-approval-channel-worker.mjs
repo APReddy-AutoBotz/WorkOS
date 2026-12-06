@@ -127,9 +127,11 @@ async function dispatch(pool, receipt, {providers, authorize}, ledger) {
 }
 
 async function processChannels(pool, options, ledger, limit) {
-  const {rows:[schema]} = await pool.query('select to_regclass($1) as ready', [`public.${ledger.deliveries}`]);
-  if (!schema.ready)
-    return;
+  const {rows:[schema]} = await pool.query(`
+    select to_regclass($1) is not null
+      and to_regprocedure('public.integration_alert_scope_current(text,text)') is not null as ready
+  `, [`public.${ledger.deliveries}`]);
+  if (!schema.ready) return;
   for (let count = 0; count < limit; count++) {
     if (await recoverExpiredAttempt(pool, ledger)) continue;
     let receipt = await claim(pool, options.providers, ledger);

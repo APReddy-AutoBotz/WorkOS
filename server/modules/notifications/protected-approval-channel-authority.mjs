@@ -12,6 +12,7 @@ import {INVOICE_ACTION_REQUIRED} from '../../../shared/invoice-action-required.m
 import {milestoneBillingInboxRows} from '../milestone-billing/inbox.mjs';
 import {tmBillingInboxRows} from '../tm-billing/inbox.mjs';
 import {effectiveReleases} from '../module-releases.mjs';
+import {lockCurrentNotificationScope} from '../integrations/integration-alert-service.mjs';
 import {periodNoticeInboxRows} from './work-period-notice-service.mjs';
 import {assignmentEffectiveInboxRows} from './assignment-effective-inbox.mjs';
 import {commercialApprovalPromptInboxRows} from '../commercial-rates/pre-submission-prompts.mjs';
@@ -220,6 +221,8 @@ async function currentRouting(client, intent, providers, ledger) {
 
 export function protectedApprovalChannelAuthorizer(providers, options, ledger = protectedApprovalChannelLedger) {
   return async (client, intent) => {
+    const scope = {organizationId:intent.organization_id, legalEntityId:intent.legal_entity_id};
+    if (!await lockCurrentNotificationScope(client, scope)) return {code:'RECIPIENT_NOT_AUTHORIZED'};
     if (intent.event_key === commercialPromptKey && !await commercialPromptActionStillRequired(client, intent)) {
       return {code:'RECIPIENT_NOT_AUTHORIZED'};
     }

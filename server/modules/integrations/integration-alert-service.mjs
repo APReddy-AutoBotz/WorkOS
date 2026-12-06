@@ -36,7 +36,7 @@ const lockIntegrationAuthorityScope = (client, scopeIds) => client.query(`
   select o.id from organizations o join legal_entities l on l.organization_id = o.id
   where (o.id, l.id) = ($1, $2) for share of o, l`, scopeIds);
 
-export async function lockCurrentOperationalAlertScope(client, {organizationId, legalEntityId}) {
+export async function lockCurrentNotificationScope(client, {organizationId, legalEntityId}) {
   const scopeIds = [organizationId, legalEntityId];
   await lockIntegrationAuthorityScope(client, scopeIds);
   // Read the effective profile after any concurrent profile publication commits.
@@ -204,7 +204,7 @@ async function dispatchIntegrationAlert(client, {route, audit}) {
 
   const scope = scopeOf(event);
   let result = 'route_unavailable';
-  if (route?.destinationHash === event.route_hash && await lockCurrentOperationalAlertScope(client, scope)) {
+  if (route?.destinationHash === event.route_hash && await lockCurrentNotificationScope(client, scope)) {
     const accepted = await route.deliver({schemaVersion:'workos-integration-alert/1', operationId:event.operation_id,
       correlationId:event.correlation_id, eventKey:event.event_key, policyClass:event.policy_class, provider:event.provider,
       ...scope,

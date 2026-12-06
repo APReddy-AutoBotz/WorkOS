@@ -1,5 +1,5 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
-import {integrationAlertTransaction, lockCurrentOperationalAlertScope} from '../integrations/integration-alert-service.mjs';
+import {integrationAlertTransaction, lockCurrentNotificationScope} from '../integrations/integration-alert-service.mjs';
 
 async function dispatchInvoiceAlert(client, {route, audit}) {
   const {rows:[pending]} = await client.query(`
@@ -38,7 +38,7 @@ async function dispatchInvoiceAlert(client, {route, audit}) {
     [pending.route_id, scope.organizationId, scope.legalEntityId]);
   const operationId = `invoice-export-alert/${pending.event_id}`;
   let result = 'route_unavailable';
-  if (version.current && route?.destinationHash === pending.destination_hash && await lockCurrentOperationalAlertScope(client, scope)) {
+  if (version.current && route?.destinationHash === pending.destination_hash && await lockCurrentNotificationScope(client, scope)) {
     const accepted = await route.deliver({
       schemaVersion:'workos-invoice-export-alert/1', operationId, correlationId:pending.event_id,
       eventKey:pending.event_key, policyClass:pending.policy_class, ...scope, observedAt:pending.observed_at,

@@ -92,10 +92,40 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
     await preference(eventType,true,true);
     const source = await reserve(eventType,{repeat:true});
     assert.deepEqual(await statuses(source),[['Email','Pending',0],['Teams','Pending',0]]);
-    await Promise.all([drain(),drain()]);
+    // The compatibility projection can lag an effective, active profile.
+    await pool.query("update legal_entities set status='Inactive' where id=$1",[f.legalEntityId]);
+    try {
+      await Promise.all([drain(),drain()]);
+    } finally {
+      await pool.query("update legal_entities set status='Active' where id=$1",[f.legalEntityId]);
+    }
     assert.deepEqual(await statuses(source),[['Email','Accepted',1],['Teams','Accepted',1]]);
     assert.equal(calls.filter(call=>call.source===source).length,2);
     assert.equal((await pool.query('select 1 from notification_events where entity_id=$1',[source])).rowCount,1);
+  }
+
+  const inactive = await reserve(key);
+  const {rows:[inactiveProfile]} = await pool.query(
+    "update legal_entity_profile_versions set status='Inactive' where organization_id=$1 and legal_entity_id=$2 returning id",
+    [f.organizationId,f.legalEntityId],
+  );
+  assert.ok(inactiveProfile);
+  try {
+    await drain();
+    assert.deepEqual(calls.filter(call=>call.source===inactive),[], 'inactive effective scope must stop provider delivery');
+    assert.deepEqual(await statuses(inactive),[['Email','Suppressed',1],['Teams','Suppressed',1]]);
+    const refused = await pool.query(
+      "select a.code from legacy_notification_channel_attempts a join legacy_notification_channel_deliveries d on d.id=a.delivery_id join notification_events n on n.id=d.notification_id where n.entity_id=$1",
+      [inactive],
+    );
+    assert.deepEqual(refused.rows,[{code:'RECIPIENT_NOT_AUTHORIZED'},{code:'RECIPIENT_NOT_AUTHORIZED'}]);
+    const inbox = await pool.query(
+      "select 1 from notification_delivery_attempts a join notification_events n on n.id=a.notification_id where n.entity_id=$1 and a.channel='InApp'",
+      [inactive],
+    );
+    assert.equal(inbox.rowCount,1);
+  } finally {
+    await pool.query("update legal_entity_profile_versions set status='Active' where id=$1",[inactiveProfile.id]);
   }
 
   const retry = await reserve(key);

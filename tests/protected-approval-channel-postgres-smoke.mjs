@@ -334,6 +334,46 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await assert.rejects(pool.query("update protected_approval_channel_attempts set code = 'ATTEMPT_EXPIRED' where id = $1",
       [teams[0].id]), {code:'23514'});
   });
+  const scopeCandidate = identities.versionedImport;
+  await pool.query(`insert into notification_preferences(employee_id,event_type,in_app,email,teams)
+    values($1,$2,false,true,false)`, [scopeCandidate.employeeRecordId,eventKey]);
+  let operationId;
+  await withCommercialApi({databaseUrl,identities}, async ({request}) => {
+    const {instance} = await submitStagedWork(request,scopeCandidate,today);
+    const ownerKey = await readApprovalOwner(request,identities.manager);
+    const {receipt} = delegationOk(await request(WORK_APPROVAL_BASE + '/instances/' + instance.id + '/decisions', {
+      method:'POST',body:{expectedOwnerKey:ownerKey,expectedSourceToken:instance.sourceToken,
+        expectedSequence:instance.state.sequence,requestId:randomUUID(),decision:'Rejected',reason:operationReason},
+    }),201);
+    operationId = receipt.operationId;
+  });
+  const {rows:[inactiveProfile]} = await pool.query(
+    "update legal_entity_profile_versions set status='Inactive' where organization_id=$1 and legal_entity_id=$2 returning id",
+    [f.organizationId,f.legalEntityId],
+  );
+  assert.ok(inactiveProfile);
+  try {
+    await withCommercialApi({databaseUrl,identities,runBackgroundWorkers:true,emailProvider:'graph',teamsProviderFixture:true}, async () => {
+      const deadline = Date.now()+45_000;
+      let delivery;
+      while (Date.now()<deadline) {
+        delivery = (await attempts()).find(row=>row.operation_id===operationId&&row.channel==='Email');
+        if (delivery?.outcome) break;
+        await delay(400);
+      }
+      assert.equal(delivery?.account_id,scopeCandidate.id);
+      assert.equal(delivery.outcome,'Suppressed');
+      assert.equal(delivery.code,'RECIPIENT_NOT_AUTHORIZED');
+      assert.equal(delivery.graph_failure_observed,false);
+      const {rows:[receipts]} = await pool.query(`select count(*)::int as total from work_approval_recipients r
+        join work_approval_events e on e.id=r.event_id
+        where e.operation_id=$1 and r.user_id=$2 and r.in_app and r.channel_decision='Required'`,
+        [operationId,scopeCandidate.id]);
+      assert.equal(receipts.total,1);
+    });
+  } finally {
+    await pool.query("update legal_entity_profile_versions set status='Active' where id=$1",[inactiveProfile.id]);
+  }
   await verifyProviderAlerts(pool, databaseUrl, identities);
 });
 console.log('Protected approval channels passed prospective policy, atomic rollback, replay, scoped dispatch, retry, unconfirmed hold, scoped diagnostics and provider degradation alerts.');
