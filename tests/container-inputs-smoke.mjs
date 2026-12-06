@@ -6,8 +6,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8');
-const [dockerfile,compose,ci,packager]=await Promise.all([
-  read('Dockerfile'),read('compose.yaml'),read('.github/workflows/workos-ci.yml'),read('scripts/package-tested-image.sh')
+const [dockerfile,compose,ci,packager,attributes]=await Promise.all([
+  read('Dockerfile'),read('compose.yaml'),read('.github/workflows/workos-ci.yml'),read('scripts/package-tested-image.sh'),
+  read('.gitattributes')
 ]);
 const stages=dockerfile.split(/\r?\n/).filter(line=>/^FROM\s/i.test(line));
 assert.equal(stages.length,4);
@@ -18,6 +19,10 @@ assert.match(sourceLayers,/npm sbom --offline --omit=dev --sbom-format=cyclonedx
 assert.match(runtime,/^COPY --from=runtime-files \/ \/$/m);
 assert.match(packager,/cat \/usr\/local\/share\/workos\/npm-runtime\.cdx\.json/);
 assert.doesNotMatch(packager,/npm sbom/);
+assert.match(attributes,/^server\/schema\.sql text eol=lf\r?$/m);
+assert.match(attributes,/^server\/migrations\/\*\.sql text eol=lf\r?$/m);
+assert.match(packager,/git ls-tree -r --full-tree "\$revision" -- server\/schema.sql server\/migrations/);
+assert.match(packager,/getMigrationManifest\(\)/);
 function databaseReference(config) {
   const matches=[...config.matchAll(/^\s*image:\s*(postgres:[^\s#]+)/gm)];
   assert.equal(matches.length,1,'Expected one PostgreSQL image');

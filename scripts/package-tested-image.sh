@@ -12,6 +12,26 @@ out=$3
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 label=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")
 [[ "$label" == "$revision" ]] || { echo "Container revision mismatch" >&2; exit 1; }
+# Compare the same migration inputs used by the production runner to the committed Git blobs.
+expected_migrations=$(git ls-tree -r --full-tree "$revision" -- server/schema.sql server/migrations |
+  awk '$4 ~ /^server\/(schema\.sql|migrations\/[^/]+\.sql)$/ { print $4 "\t" $3 }')
+actual_migrations=$(docker run --rm -i --network none "$image_id" node --input-type=module - <<'NODE'
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { getMigrationManifest } from './server/migration-runner.mjs';
+const paths = (await getMigrationManifest()).map(entry =>
+  entry.baseline ? 'server/schema.sql' : 'server/migrations/' + entry.file).sort();
+for (const path of paths) {
+  const data = readFileSync(path);
+  const blob = createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex');
+  process.stdout.write(path + '\t' + blob + '\n');
+}
+NODE
+)
+if [[ -z "$expected_migrations" || "$actual_migrations" != "$expected_migrations" ]]; then
+  echo "Image migration bytes differ from the committed source. Build from a Git archive of the exact revision." >&2
+  exit 1
+fi
 docker run --rm --network none "$image_id" sh -ec '
   for tool in npm npx corepack yarn yarnpkg; do
     if command -v "$tool" >/dev/null; then
