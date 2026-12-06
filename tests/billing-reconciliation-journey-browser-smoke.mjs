@@ -1584,6 +1584,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             ),
             canonicalHours(reconciliation.items[0].amount),
           );
+          // Exercise the presentation of a valid conflict response without editing retained finance evidence.
+          await requester.p.route(url => url.pathname === route + '/reconciliation', async intercept => {
+            const response = await intercept.fetch();
+            const value = await response.json();
+            value.items[0].lineMatches = false;
+            value.items[0].artifactMatches = false;
+            value.items[0].controlOk = false;
+            value.exceptionCount = 1;
+            await intercept.fulfill({response, json: value});
+          }, {times: 1});
+          await reconUi.getByRole('button', {name: 'Load billing reconciliation'}).click();
+          const failed = reconUi.getByRole('list', {name: 'Failed billing controls'});
+          await failed.getByText('Current invoice line mismatch.', {exact: true}).waitFor();
+          await failed.getByText('Export or confirmation evidence mismatch.', {exact: true}).waitFor();
+          assert.equal(await failed.getByRole('listitem').count(), 2);
+          await reconUi.getByLabel('Report export reason').fill('Synthetic control discrepancy');
+          const reconciliationDownload = reconUi.getByRole('button', {name: 'Download audited reconciliation CSV'});
+          assert.equal(await reconciliationDownload.isDisabled(), true);
+          await reconUi.getByRole('button', {name: 'Load billing reconciliation'}).click();
+          await reconUi.getByText('Control exceptions: 0.', {exact: false}).waitFor();
+          assert.equal(await failed.count(), 0);
+          assert.equal(await reconciliationDownload.isEnabled(), true);
           const eligible = reconciliation.items[0].eligibleOn;
           await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
           await reconUi.getByLabel('Eligible through', { exact: true }).fill(eligible);

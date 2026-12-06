@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { billingControlFailures } from '../services/billingControlFailures';
 import { captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
@@ -215,6 +216,9 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
               <p>
                 As of {portfolio.asOf}. Control exceptions: {portfolio.exceptionCount}.
               </p>
+              {portfolio.exceptionCount > 0 && (
+                <p>Ask the finance owner to inspect the affected engagements for this source and date range before exporting.</p>
+              )}
               {portfolio.controls.length === 0 ? (
                 <p>No visible eligibility events in this period.</p>
               ) : (
@@ -345,7 +349,10 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                 ))}
               </ul>
               {report.missingEvents.map((event) => (
-                <p key={event.eventId}>Eligibility event {event.eventId} has no register item.</p>
+                <p key={event.eventId}>
+                  Eligibility event {event.eventId} has no register item.
+                  Ask the finance owner to compare the source eligibility and approved-unbilled register.
+                </p>
               ))}
               {hasRatePermission('reports.export') && (
                 <>
@@ -398,7 +405,19 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                         · historical line {line.lineId} in batch {line.batchId} ({line.batchState})
                       </span>
                     ))}
-                    {!item.controlOk && <strong> · Control exception</strong>}
+                    {!item.controlOk && (
+                      <div>
+                        <strong>Control exception</strong>
+                        <p>Ask the finance owner to reconcile the retained evidence before exporting.</p>
+                        <ul aria-label="Failed billing controls">
+                          {billingControlFailures(item, report.version === 'workos.milestone-reconciliation/1').map(issue => (
+                            <li key={issue.code}>
+                              <strong>{issue.reason}.</strong> {issue.action}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

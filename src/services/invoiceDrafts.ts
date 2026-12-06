@@ -4,6 +4,7 @@ import { validInvoiceDraft, invoiceDraftTotal } from '../../shared/invoice-batch
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
+import { billingControlFailures } from './billingControlFailures';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
   id = z.string().trim().min(1).max(200),
@@ -654,18 +655,7 @@ export const invoiceDrafts = {
           Boolean(x.batchId) !== Boolean(x.lineId) ||
           Boolean(x.batchId) !== Boolean(x.acquisitionRequestId) ||
           Boolean(x.batchId) !== Boolean(x.acquisitionOperationId) ||
-          x.controlOk !==
-            (x.sourceMatches &&
-              (!milestone || ('acceptanceMatches' in x && x.acceptanceMatches === true)) &&
-              x.lineMatches &&
-              x.artifactMatches &&
-              x.history.every((h) => h.batchState === 'Cancelled' && h.matches) &&
-              (!x.batchId ||
-                ['Draft', 'Under Review', 'Approved', 'Exported', 'Billed/Confirmed'].includes(
-                  x.batchState ?? '',
-                )) &&
-              (!['Exported', 'Billed/Confirmed'].includes(x.batchState ?? '') || !!x.artifactId) &&
-              (x.batchState !== 'Billed/Confirmed' || !!x.confirmationId)),
+          x.controlOk !== (billingControlFailures(x, milestone).length === 0),
       )
     )
       return bad();

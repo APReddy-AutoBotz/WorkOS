@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-RPT-004/007. Billing Reconciliation explains each failed retained source, occupancy, history, export or confirmation check beside the affected item. The browser journey shows two simultaneous failures, keeps export disabled, and removes the failures after a verified refresh. [Billing reconciliation journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) Â· [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#confirmed-billing-and-register-exceptions)
+
 WOS-RPT-004/005/006. The late-timesheet signal in Data Quality uses the latest retained submission deadline check and stays visible after approval. Report counts and audited CSV rows exclude sheets outside the current worker or project scope. [Browser and export verification](../../tests/data-quality-export-browser-smoke.mjs) Â· [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-work-date-exceptions)
 
 WOS-RPT-004, WOS-RPT-005, WOS-RPT-006 and WOS-IAM-005. Data Quality and its audited CSV flag work dates outside the recorded assignment or commercial term within the authorized worker and project scope. The work-date checks preserve valid retained submission pins, distinguish incomplete evidence, and exclude cross-entity rows from report counts. [Data Quality browser export](../../tests/data-quality-export-browser-smoke.mjs) · [Governed T&M upgrade](../../tests/governed-tm-postgres-smoke.mjs) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-work-date-exceptions)
