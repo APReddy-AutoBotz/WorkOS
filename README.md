@@ -122,11 +122,13 @@ Buyers can require approval for changes to selected assignment fields. A pending
 
 Authorized operators can evaluate weekly submission deadlines and issue in-app notices to the affected worker and configured overdue contact. A submitted timesheet suppresses the missing-submission notice. [Weekly deadline notices](docs/tasks/WOS-04-DEADLINE-INAPP-NOTICES.md)
 
-On the dashboard, **Client Deployment** shows planned hours for the selected date, director and visible projects. Percentage assignments use eligible workers’ available hours after leave. Fixed-hour assignments distribute their total across the full assignment. The report shows each client’s billable planned hours and the share of hours assigned to the three largest clients.
+The planning workspace uses its report date for client planned hours. On the dashboard, **Client Deployment** shows planned hours for the selected date, director and visible projects. Percentage assignments use eligible workers’ available hours after leave. Fixed-hour assignments distribute their total across the full assignment. The report shows each client’s billable planned hours and the share of hours assigned to the three largest clients.
 
 The active project count in workforce and utilization reports counts each project once per worker. Two assignments to the same project contribute both loads and appear as two rows in the planning detail.
 
 The Planning Workspace lists only projects visible to the reviewer. When a worker’s full assignment load cannot be shown, the workspace retains available capacity information and marks their load and project count as unavailable. Bench and overload signals cover workers with complete assignment visibility.
+
+Utilization reports apply project visibility to the selected date and across the forecast horizon. Planned and forecast detail exports include workers with complete plan coverage. The Utilization Analysis CSV leaves unavailable plan fields blank. Approved actuals remain separately available under workforce scope.
 
 A finance preparer can assess an empty T&M invoice draft and send an in-app notice to its recorded owner and preparer. When one person holds both roles, they receive one notice with both reasons. [Invoice action notices](docs/tasks/WOS-06-INVOICE-ACTION-REQUIRED.md)
 

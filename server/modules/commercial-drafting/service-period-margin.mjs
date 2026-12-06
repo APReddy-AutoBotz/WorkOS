@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
@@ -57,8 +58,9 @@ export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhe
   await client.query(`insert into commercial_service_margin_versions
     (organization_id,legal_entity_id,engagement_id,month_start,id,version,report,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)`,[...args,id,version,JSON.stringify(report),req.user.sub,req.user.activeRole,req.operationId]);
-  await audit(client,req,{module:'Commercial Drafting',action:'Retain Margin',entityType:'Service Period Margin',entityId:id,
-    oldValue:null,newValue:{engagementId:req.params.id,monthStart:input.monthStart,version},source:'Web',details:'Retained managed-service financial period.'});
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Retain Margin',entityType:'Service Period Margin',entityId:id,
+    oldValue:null,newValue:{engagementId:req.params.id,monthStart:input.monthStart,version},source:'Web',details:'Retained managed-service financial period.'},
+    saved ? {id:saved.id,engagementId:req.params.id,monthStart:input.monthStart,version:saved.version} : null);
   return {...data,version,latestVersion:version};
 }
 

@@ -9,6 +9,7 @@ import {commercialFixture as f,commercialServerDir,withCommercialDatabase,withPr
  seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday} from './support/commercial-amendments-test.mjs';
 import {grantWorkPermissions,workSnapshot,seedWorkPeriods} from './support/work-assignment-test.mjs';
+import {verifyTimesheetEntryAudit} from './support/timesheet-entry-audit.mjs';
 const migration='047_wos04_work_entry_evidence',link='https://example.test/work/42?revision=1#note',nextLink='https://example.test/work/43';
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await withPreCommercialMigrations(async rootDir=>{
@@ -53,6 +54,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  const entry={work_type:'Client Misc Task',client_name:'Synthetic evidence context',category:'Synthetic evidence category',work_date:today,hours:'0.25',remark:'Synthetic evidence comment',billable:false,evidence_url:link};
  const input=(employeeId,entries=[entry])=>({employee_id:employeeId,week_ending:today,status:'Draft',entries});
  await withCommercialApi({databaseUrl,identities},async({request})=>{
+  await verifyTimesheetEntryAudit({pool,request,worker,today,identities,scope:f});
   const post=body=>request('/api/timesheets',{method:'POST',body});
   const id=await worker();let saved=await post(input(id));assert.equal(saved.status,200,JSON.stringify(saved.body));
   const read=async()=>(await request('/api/timesheets')).body.find(row=>row.id===saved.body.id);
@@ -85,7 +87,56 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await assert.rejects(pool.query('update timesheet_entries set evidence_url=$2 where timesheet_id=$1',[saved.body.id,nextLink]),error=>error.code==='WWP01');
   assert.equal((await post(input(id,[{...entry,evidence_url:nextLink}]))).body.code,'WORK_HISTORY_IMMUTABLE');
   let decision=await request(`/api/timesheets/${saved.body.id}/status`,{method:'PATCH',body:{status:'Rejected',reason:'Synthetic evidence correction'}});assert.equal(decision.status,200,JSON.stringify(decision.body));
+  const currentApproval = async () => {
+    const response = await request('/api/approvals');
+    assert.equal(response.status, 200);
+    return response.body.find(row => row.entity_type === 'Timesheet' && row.entity_id === saved.body.id);
+  };
+  const rejectedApproval = await currentApproval();
+  assert.equal(rejectedApproval.status, 'Rejected');
+  assert.ok(rejectedApproval.decided_at && rejectedApproval.approver_name);
+  const beforeCorrection = await workSnapshot(pool);
+  await pool.query(`create function refuse_correction_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic resubmission audit unavailable'; end $$;
+    create trigger refuse_correction_audit before insert on audit_logs for each row
+      when (new.action='Resubmit Timesheet Approval') execute function refuse_correction_audit()`);
+  try {
+    assert.equal((await post({...input(id,[{...entry,evidence_url:nextLink}]),status:'Submitted'})).status, 500);
+    assert.deepEqual(await workSnapshot(pool), beforeCorrection);
+    assert.deepEqual(await currentApproval(), rejectedApproval);
+  } finally {
+    await pool.query('drop trigger refuse_correction_audit on audit_logs; drop function refuse_correction_audit()');
+  }
   saved=await post({...input(id,[{...entry,evidence_url:nextLink}]),status:'Submitted'});assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const pendingApproval = await currentApproval();
+  assert.equal(pendingApproval.id, rejectedApproval.id);
+  assert.equal(pendingApproval.created_at, rejectedApproval.created_at, 'the original delegation boundary is retained');
+  assert.equal(pendingApproval.status, 'Pending');
+  for (const field of ['decided_at', 'approver_id', 'approver_name', 'approver_role', 'comments']) {
+    assert.equal(pendingApproval[field], null, 'a corrected submission has no prior decision in ' + field);
+  }
+  const {rows: [resubmission]} = await pool.query(`select * from audit_logs where action='Resubmit Timesheet Approval'
+    and entity_id=$1`, [pendingApproval.id]);
+  assert.equal(resubmission.user_id, identities.manager.id);
+  assert.equal(resubmission.legal_entity_id, f.legalEntityId);
+  assert.equal(resubmission.old_value.status, 'Rejected');
+  assert.equal(resubmission.old_value.decided_at, rejectedApproval.decided_at);
+  assert.equal(resubmission.old_value.comments, 'Synthetic evidence correction');
+  assert.equal(resubmission.new_value.status, 'Pending');
+  assert.equal(resubmission.new_value.approver_id, null);
+  const storedReview = async () => (await pool.query('select * from approval_records where id=$1', [pendingApproval.id])).rows[0];
+  assert.equal((await storedReview()).decided_at, null);
+  // An earlier application could already have written the prior decision into a pending row.
+  await pool.query(`update approval_records set decided_at=$2,approver_id=$3,approver_name=$4,approver_role=$5
+    where id=$1`, [pendingApproval.id,rejectedApproval.decided_at,rejectedApproval.approver_id,
+    rejectedApproval.approver_name,rejectedApproval.approver_role]);
+  const historicalRow = await storedReview();
+  assert.ok(historicalRow.decided_at);
+  assert.deepEqual(await currentApproval(), pendingApproval);
+  const sla = await request('/api/reports/approval-sla');
+  assert.equal(sla.status, 200);
+  assert.deepEqual(sla.body.rows.find(row => row.id === pendingApproval.id), pendingApproval);
+  assert.deepEqual(await storedReview(), historicalRow, 'reading historical state does not change it');
   const retained=await snapshots();assert.equal(retained.length,2);assert.deepEqual(retained[0],original);assert.equal(retained[1].entries[0].evidenceUrl,nextLink);
   decision=await request(`/api/timesheets/${saved.body.id}/status`,{method:'PATCH',body:{status:'Approved'}});assert.equal(decision.status,200,JSON.stringify(decision.body));
   assert.equal((await pool.query('select count(*)::int n from work_submission_decisions where submission_id=any($1::text[])',[retained.map(row=>row.id)])).rows[0].n,2);
@@ -107,6 +158,25 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal((await imported([{...row,evidenceUrl:'javascript:synthetic'}])).status,400);
    assert.equal((await imported([{...row,status:'Submitted'}])).body.status,'Success');
    assert.equal((await pool.query('select w.entries from work_submission_evidence w join timesheets t on t.id=w.timesheet_id where t.employee_id=$1',[employeeId])).rows[0].entries[0].evidenceUrl,link);
+   const importedHeader = (await pool.query('select id from timesheets where employee_id=$1', [employeeId])).rows[0].id;
+   assert.equal((await request('/api/timesheets/' + importedHeader + '/status', {method:'PATCH',
+     body:{status:'Rejected',reason:'Synthetic CSV correction'}})).status,200);
+   const correctionKey = randomUUID();
+   const correction = [{...row,status:'Submitted',hours:'0.75'}];
+   const accepted = await imported(correction,false,correctionKey);
+   assert.equal(accepted.body.status,'Success',JSON.stringify(accepted.body));
+   if (versioned) assert.equal((await imported(correction,false,correctionKey)).body.log.id,accepted.body.log.id);
+   const {rows: audit} = await pool.query(`select a.import_batch_id,a.source,a.old_value,a.new_value,
+       ar.status,ar.approver_id,ar.decided_at from approval_records ar join audit_logs a on a.entity_id=ar.id
+       where ar.entity_type='Timesheet' and ar.entity_id=$1 and a.action='Resubmit Timesheet Approval'`, [importedHeader]);
+   assert.equal(audit.length,1);
+   assert.equal(audit[0].import_batch_id,accepted.body.log.id);
+   assert.equal(audit[0].source,'Timesheet Import CSV');
+   assert.equal(audit[0].old_value.comments,'Synthetic CSV correction');
+   assert.equal(audit[0].new_value.status,'Pending');
+   assert.equal(audit[0].status,'Pending');
+   assert.equal(audit[0].approver_id,null);
+   assert.equal(audit[0].decided_at,null);
   }
 
  });

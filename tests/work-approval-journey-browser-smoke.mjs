@@ -1,5 +1,6 @@
 import {collectOverdueWorkStages,collectWorkStageReminders} from '../server/modules/approvals/overdue-work.mjs';
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import { fileURLToPath } from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
@@ -157,6 +158,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 const delivered=(await deliveries()).rows;
                 assert.equal(delivered.length,2);
                 assert.deepEqual((await attempts()).rows,[{failure:'RECIPIENT_UNAVAILABLE'},{failure:null}]);
+                await assertTimedApprovalAudits(pool,f,instance.id,'Work',[
+                    ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],['Overdue',2,2,'STAGE_OVERDUE'],
+                ]);
                 const noticePage=await ac.newPage();
                 await noticePage.goto(url);
                 await noticePage.getByRole('button',{name:'My notifications',exact:true}).click();
@@ -196,7 +200,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await panel(stale).getByText('Write not confirmed. Read current history before another attempt.', { exact: true }).waitFor();
             await b.goto(url);
             await load(b);
-            assert.equal((await decide(b, 'Synthetic final work approval')).status(), 201);
+            const finalDecision = await decide(b, 'Synthetic final work approval');
+            assert.equal(finalDecision.status(), 201);
+            const {receipt} = await finalDecision.json();
+            const {rows:sourceAudit} = await pool.query(`select operation_id, user_id,
+                old_value->>'status' as previous, new_value->>'status' as saved from audit_logs
+                where entity_type='Timesheet' and entity_id=$1 and action='Approve Timesheet'`, [timesheetId]);
+            assert.deepEqual(sourceAudit, [{operation_id:receipt.operationId, user_id:identities.second.id,
+                previous:'Submitted', saved:'Approved'}]);
             await panel(b).getByRole('article', { name: 'Recorded work stage receipt', exact: true }).waitFor();
             assert.equal((await pool.query('select status from timesheets where id=$1', [timesheetId])).rows[0].status, 'Approved');
             await load(a);

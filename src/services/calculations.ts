@@ -112,7 +112,7 @@ export const getApprovedHours = (timesheets: TimesheetSummary[], employeeId: str
 
 export const getLatestApprovedActualUtilization = (
   employeeId: string,
-  timesheets: TimesheetSummary[],
+  timesheets: ReadonlyArray<Pick<TimesheetSummary, 'employeeId' | 'weekEnding' | 'billableHours' | 'status'>>,
   settings: SystemSettings
 ) => {
   const latest = timesheets

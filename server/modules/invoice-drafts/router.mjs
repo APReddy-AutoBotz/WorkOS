@@ -1,3 +1,4 @@
+import {recordInvoiceOccupancyConflict} from './occupancy-conflict.mjs';
 import {cancelInvoiceReview} from './cancel-review.mjs';
 import {
   MILESTONE_RECONCILIATION_VERSION,
@@ -6,7 +7,8 @@ import {
   reconciliationCsv,
   portfolioReconciliationCsv,
 } from './reconciliation-csv.mjs';
-import { readChargeBalances, readChargeControls } from './charge-reconciliation.mjs';
+import { readChargeBalances, readChargeControls, readChargeUnbatchedAging } from './charge-reconciliation.mjs';
+import {unbatchedAgingPolicy} from './unbatched-aging.mjs';
 import { readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
 import { milestoneBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { Router } from 'express';
@@ -15,13 +17,13 @@ import { z } from 'zod';
 import { loadMilestoneInvoiceItem, milestoneInvoiceAcquisitionAllowed } from './milestone-source.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { validInvoiceDraft, invoiceItemMatches } from '../../../shared/invoice-batch-draft.mjs';
-import {contractChargeGrant, contractChargeSources} from './contract-charge-sources.mjs';
+import {chargeCurrentFunction, contractChargeGrant, contractChargeSources} from './contract-charge-sources.mjs';
 const serviceGrant=contractChargeGrant('MANAGED_SERVICE_UNIT');
 const periodIssueGrant=contractChargeGrant('MANAGED_SERVICE_PERIOD');
-const chargeCurrentFunction=source=>source==='MANAGED_SERVICE_PERIOD'?'service_period_invoice_item_current':source==='MANAGED_SERVICE_UNIT'?'service_unit_invoice_item_current':source==='RETAINER_PERIOD'?'retainer_invoice_item_current':'fixed_fee_invoice_item_current';
 const retainerGrant=contractChargeGrant('RETAINER_PERIOD');
 const isContractCharge=source=>contractChargeSources.some(row=>row.source===source);
 const uuid = z.string().uuid(),
@@ -32,6 +34,10 @@ const uuid = z.string().uuid(),
   fail = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code }),
   scope = (r) => [r.organizationScope.organizationId, r.organizationScope.legalEntityId],
   fingerprint = (x) => capacityHash(capacityCanonical(x));
+const OCCUPANCY_CONFLICT = {
+  code:'INVOICE_DRAFT_CONFLICT',
+  error:'Current draft, owner, item or scope changed. Reload.',
+};
 const parse = (schema, value) => {
   const x = schema.safeParse(value);
   if (!x.success) throw fail(400, 'INVOICE_DRAFT_INVALID', 'Provide explicit valid draft inputs.');
@@ -84,9 +90,11 @@ export const createInvoiceDraftRouter = (o) => {
       }
       await c.query(write === true ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write === true) await lockCommercialLifecycle(c,r.organizationScope);
       const result = await fn(c, r);
       await c.query('commit');
       begun = false;
+      if (result.occupancyConflict) return res.status(409).json(result.occupancyConflict);
       res.status(write && !result.replayed ? 201 : 200).json(result);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
@@ -97,7 +105,7 @@ export const createInvoiceDraftRouter = (o) => {
       else if (['IDR01', 'IDR02', 'IDR03', 'IBA02', '23505', '23514', '40001', '40P01'].includes(e.code))
         res.status(e.code === 'IDR01' ? 403 : 409).json({
           code: e.code === 'IDR01' ? 'INVOICE_DRAFT_AUTHORITY' : 'INVOICE_DRAFT_CONFLICT',
-          error: 'Current draft, owner, item or scope changed. Reload.',
+          error: OCCUPANCY_CONFLICT.error,
         });
       else {
         o.logError?.(e);
@@ -150,8 +158,11 @@ export const createInvoiceDraftRouter = (o) => {
     );
     for (const k of keys) await assertCommercialAuthority(c, r, k);
   };
-  const context = async (c, r, batchId, lineId = null, cancellationId = null, expectedLineCount = null) =>
-    c.query("select set_config('workos.invoice_draft_context',$1,true)", [
+  const context = async (c, r, batchId, lineId = null, cancellationId = null, expectedLineCount = null, priorState = null) => {
+    const { rows: [{ available }] } = await c.query(
+      "select exists(select 1 from schema_migrations where id='201_wos06_invoice_draft_lifecycle_audit') as available",
+    );
+    await c.query("select set_config('workos.invoice_draft_context',$1,true)", [
       JSON.stringify({
         organizationId: scope(r)[0],
         legalEntityId: scope(r)[1],
@@ -162,8 +173,11 @@ export const createInvoiceDraftRouter = (o) => {
         lineId,
         cancellationId,
         expectedLineCount,
+        ...(available ? { draftAuditVersion: 1, priorState } : {}),
       }),
     ]);
+    return available;
+  };
   const worker = async (c, r, snapshotId, lock = false) => {
     const row = (
       await c.query(
@@ -280,13 +294,14 @@ export const createInvoiceDraftRouter = (o) => {
     await worker(c, r, x.snapshotId, lock);
     return x;
   };
-  const audit = async (c, r, action, entityId, value) =>
+  const audit = async (c, r, action, entityId, legacyReceipt, stateAudit, before, after) =>
     o.audit(c, r, {
       module: 'Invoice Draft',
       action,
       entityType: 'InvoiceDraft',
       entityId,
-      newValue: value,
+      oldValue: stateAudit ? before : undefined,
+      newValue: stateAudit ? { ...legacyReceipt, ...after } : legacyReceipt,
       reason: 'Scoped invoice draft operation retained.',
       details: 'No cost, invoice issuance, provider delivery or ledger posting.',
     });
@@ -335,7 +350,7 @@ export const createInvoiceDraftRouter = (o) => {
         if (v.periodBasis !== 'ELIGIBLE_DATE')
           throw fail(409, 'INVOICE_DRAFT_SOURCE', 'Milestone batches use their explicit eligibility date.');
       }
-      await context(c, r, id);
+      const stateAudit = await context(c, r, id);
       const args = [
         id,
         ...scope(r),
@@ -365,8 +380,12 @@ export const createInvoiceDraftRouter = (o) => {
           `insert into invoice_draft_batches(id,organization_id,legal_entity_id,client_id,contract_id,engagement_id,currency,period_start,period_end,period_basis,owner_user_id,owner_role,preparer_user_id,preparer_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
           args,
         );
-      await audit(c, r, 'Create Draft', id, { batchId: id });
-      return { ...(await detail(c, r, await batch(c, r, id))), replayed: false };
+      const saved = await batch(c, r, id);
+      await audit(c, r, 'Create Draft', id, { batchId: id }, stateAudit,
+        { state: null, reservedLineCount: 0 },
+        { state: saved.state, reservedLineCount: 0, sourceType: saved.sourceType ?? 'TM_SNAPSHOT',
+          ownerUserId: saved.ownerUserId, ownerRole: saved.ownerRole });
+      return { ...(await detail(c, r, saved)), replayed: false };
     }),
   );
   router.get(
@@ -445,6 +464,10 @@ export const createInvoiceDraftRouter = (o) => {
     start: z.string().date(),
     end: z.string().date(),
     source: z.enum(['both', 'time_and_materials', 'milestone', ...chargeReports.map(([path])=>path)]),
+    agingAfter: z.string().length(47).refine(value => {
+      const [date, item] = value.split('/');
+      return z.string().date().safeParse(date).success && uuid.safeParse(item).success;
+    }).transform(value => value.toLowerCase()).optional(),
   };
   const portfolioPermissions = (source) => {
     const charge=chargeReports.find(([path])=>path===source);
@@ -452,11 +475,14 @@ export const createInvoiceDraftRouter = (o) => {
       : source==='time_and_materials' ? [] : ['commercial.milestone_billing.view'])];
   };
   const portfolioReport = async (c,r,filters,includeToken) => {
+    const policy=await unbatchedAgingPolicy(c,o.unbatchedMaxAgeDays,filters.agingAfter);
+    if (filters.agingAfter && !policy)
+      throw fail(409,'BILLING_AGING_POLICY_NOT_CONFIGURED','The buyer aging policy is unconfigured. Reload the report.');
     const charge=chargeReports.find(([path])=>path===filters.source);
-    if (!charge) return readPortfolioReconciliation(c,r,o,filters,includeToken);
+    if (!charge) return readPortfolioReconciliation(c,r,o,filters,includeToken,policy);
     const [path,source,model]=charge;
     const balances=await readChargeBalances(c,scope(r),null,source,model,filters);
-    const checks=await readChargeControls(c,scope(r),null,source,filters);
+    const checks=await readChargeControls(c,scope(r),null,source,filters,includeToken);
     const totals=balances.flatMap(row=>[
       ...(row.charges?[{currency:row.currency,status:row.status+' charges',lineCount:row.charges,amount:row.gross}]:[]),
       ...(row.credits?[{currency:row.currency,status:row.status+' credits',lineCount:row.credits,amount:row.adjustments}]:[]),
@@ -464,10 +490,13 @@ export const createInvoiceDraftRouter = (o) => {
     const controls=checks.map(({currency,boundary,observed,amount,expected,exceptions})=>({
       currency,boundary,lineCount:observed,amount,expected,exceptions,
     }));
+    const aging=policy ? await readChargeUnbatchedAging(c,r,source,filters,policy) : null;
     const report={version:'workos.portfolio-reconciliation/1',start:filters.start,end:filters.end,source:path,totals,controls,
-      exceptionCount:checks.reduce((sum,row)=>sum+row.exceptions,0)};
+      exceptionCount:checks.reduce((sum,row)=>sum+row.exceptions,0),...(aging ? {aging} : {})};
     const asOf=(await c.query('select transaction_timestamp() as stamp')).rows[0].stamp;
-    return {...report,asOf,...(includeToken?{reportToken:capacityHash(capacityCanonical({scope:reportScope(r),...report}))}:{})};
+    const lineage=checks.map(({currency,boundary,lineage_hash})=>[currency,boundary,lineage_hash]);
+    const reportToken=includeToken ? capacityHash(capacityCanonical({scope:reportScope(r),...report,lineage})) : undefined;
+    return {...report,asOf,...(reportToken ? {reportToken} : {})};
   };
   router.get(
     '/reconciliation/portfolio',
@@ -518,7 +547,7 @@ export const createInvoiceDraftRouter = (o) => {
         ? await portfolioReport(c, r, d, true)
         : await report(c, r, d.engagementId);
       const filters = portfolio
-        ? { start: d.start, end: d.end, source: d.source }
+        ? { start: d.start, end: d.end, source: d.source, ...(d.agingAfter ? {agingAfter: d.agingAfter} : {}) }
         : { engagementId: d.engagementId };
       const prior = (
         await c.query(
@@ -563,7 +592,9 @@ export const createInvoiceDraftRouter = (o) => {
           artifactSha256: sha256,
           artifactBytes: bytes,
           ...(portfolio
-            ? { controlCount: value.controls.length, registerStateCount: value.totals.length }
+            ? { controlCount: value.controls.length, registerStateCount: value.totals.length,
+                ...(value.aging ? {aging: {asOf: value.aging.asOf, maxAgeDays: value.aging.maxAgeDays,
+                  signalCount: value.aging.signals.length, next: value.aging.next}} : {}) }
             : { itemCount: value.items.length }),
         },
         reason: d.reason,
@@ -677,8 +708,14 @@ export const createInvoiceDraftRouter = (o) => {
       }
       if (b.state !== 'Draft' || !b.ownerCurrent || !matches)
         throw fail(409, 'INVOICE_DRAFT_SOURCE', 'The whole current item is unavailable for this draft.');
+      const occupied = await c.query(
+        'select 1 from invoice_draft_occupancies where item_id=$1 and item_version=$2',
+        [d.itemId,d.itemVersion],
+      );
+      if (occupied.rowCount)
+        return recordInvoiceOccupancyConflict(c,r,d.requestId,'standard',OCCUPANCY_CONFLICT);
       const lineId = randomUUID();
-      await context(c, r, batchId, lineId, null, d.expectedLineCount);
+      const stateAudit = await context(c, r, batchId, lineId, null, d.expectedLineCount);
       const lineArgs = [
         lineId,
         ...scope(r),
@@ -712,9 +749,12 @@ export const createInvoiceDraftRouter = (o) => {
         'insert into invoice_draft_occupancies(item_id,item_version,batch_id,line_id)values($1,$2,$3,$4)',
         [d.itemId, d.itemVersion, batchId, lineId],
       );
-      await audit(c, r, 'Acquire Item', lineId, { batchId, lineId, itemId: d.itemId });
       const saved = (await c.query(`select ${lineFields} from invoice_draft_lines l where l.id=$1`, [lineId]))
         .rows[0];
+      await audit(c, r, 'Acquire Item', lineId, { batchId, lineId, itemId: saved.itemId }, stateAudit,
+        { state: b.state, reservedLineCount: saved.sequence - 1 },
+        { state: b.state, reservedLineCount: saved.sequence, sourceType: saved.sourceType,
+          eventId: saved.eventId, itemVersion: saved.itemVersion });
       return { ...(await detail(c, r, b)), line: lineView(saved), replayed: false };
     }),
   );
@@ -764,7 +804,7 @@ export const createInvoiceDraftRouter = (o) => {
       if (observed.state === 'Under Review') {
         await cancelInvoiceReview(c,r,batchId,d,digest,o.audit,observed.review_id);
       }
-      await context(c, r, batchId, null, cancellationId, d.expectedLineCount);
+      const stateAudit = await context(c, r, batchId, null, cancellationId, d.expectedLineCount, observed.state);
       const cancelArgs = [
         cancellationId,
         ...scope(r),
@@ -789,8 +829,11 @@ export const createInvoiceDraftRouter = (o) => {
           cancelArgs,
         );
       await c.query('delete from invoice_draft_occupancies where batch_id=$1', [batchId]);
-      await audit(c, r, 'Cancel Draft', cancellationId, { batchId, cancellationId });
-      return { ...(await detail(c, r, await batch(c, r, batchId))), replayed: false };
+      const saved = await batch(c, r, batchId);
+      await audit(c, r, 'Cancel Draft', cancellationId, { batchId, cancellationId }, stateAudit,
+        { state: observed.state, reservedLineCount: d.expectedLineCount, reviewId: observed.review_id },
+        { state: saved.state, reservedLineCount: 0, releasedLineCount: d.expectedLineCount, sourceType: saved.sourceType ?? 'TM_SNAPSHOT' });
+      return { ...(await detail(c, r, saved)), replayed: false };
     }),
   );
   router.get(

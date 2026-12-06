@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 
@@ -35,6 +36,11 @@ const command = z
   );
 const failure = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code });
 const scope = (r) => [r.organizationScope.organizationId, r.organizationScope.legalEntityId];
+// Keep existing writers usable while the revision-audit migration is being applied.
+const candidateRevisionAuditAvailable = async (client) => (await client.query(
+  "select to_regprocedure('public.commercial_rate_candidate_audit(public.commercial_rate_candidates,boolean)') is not null as ready",
+)).rows[0].ready;
+
 const projection = `id,stream_id as "streamId",sequence,previous_id as "previousId",kind,binding_type as "bindingType",binding_id as "bindingId",effective_from::text as "effectiveFrom",effective_to::text as "effectiveTo",currency,unit,amount::text,priority,request_id as "requestId",actor_id as "actorId",active_role as "activeRole",reason,created_at as "createdAt"`;
 const permission = (k, write = false) =>
   k === 'billing'
@@ -127,6 +133,7 @@ export const createRateCandidateRouter = (o) => {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write) await lockCommercialLifecycle(c,r.organizationScope);
       const v = await fn(c, r);
       await c.query('commit');
       begun = false;
@@ -134,6 +141,7 @@ export const createRateCandidateRouter = (o) => {
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
       if (e.statusCode) res.status(e.statusCode).json({ code: e.code, error: e.message });
+      else if (e.code === 'CLT01') res.status(409).json({ code: 'RATE_CONFLICT', error: 'The commercial lifecycle is closed.' });
       else if (
         [
           '23505',
@@ -291,6 +299,7 @@ export const createRateCandidateRouter = (o) => {
       if (d.effectiveFrom < ctx.serverDate || (prior && d.effectiveFrom <= prior.effectiveTo))
         throw failure(409, 'RATE_DATE_CONFLICT', 'Use a current or future non-overlapping interval.');
       const eventId = randomUUID();
+      const revisionAudit = await candidateRevisionAuditAvailable(c);
       await c.query("select set_config('workos.rate_candidate_context',$1,true)", [
         JSON.stringify({
           eventId,
@@ -299,6 +308,7 @@ export const createRateCandidateRouter = (o) => {
           actorId: r.user.sub,
           activeRole: r.user.activeRole,
           operationId: r.operationId,
+          ...(revisionAudit ? { correlationId: r.correlationId } : {}),
         }),
       ]);
       const row = (
@@ -328,13 +338,22 @@ export const createRateCandidateRouter = (o) => {
           ],
         )
       ).rows[0];
+      const audit = revisionAudit
+        ? (await c.query(
+          'select evidence.* from commercial_rate_candidates saved cross join lateral commercial_rate_candidate_audit(saved, true) evidence where saved.id=$1',
+          [eventId],
+        )).rows[0]
+        : {
+          before_state: prior ? { candidateId: prior.id, kind: prior.kind } : null,
+          after_state: { candidateId: eventId, kind: d.kind },
+        };
       await o.audit(c, r, {
         module: 'Rate Candidate',
         action: 'Record Candidate',
         entityType: 'RateCandidate',
         entityId: eventId,
-        oldValue: prior ? { candidateId: prior.id, kind: prior.kind } : null,
-        newValue: { candidateId: eventId, kind: d.kind },
+        oldValue: audit.before_state,
+        newValue: audit.after_state,
         reason: 'Protected commercial candidate recorded.',
         details: 'Unapproved preview-only candidate; no effective rate, calculation or billing change.',
       });
@@ -463,6 +482,7 @@ export const createRateCandidateRouter = (o) => {
       if ((previous?.id ?? null) !== d.expectedOwnerEventId)
         throw failure(409, 'OWNER_STALE', 'Owner changed; reload before reviewing.');
       const eventId = randomUUID();
+      const revisionAudit = await candidateRevisionAuditAvailable(c);
       await c.query("select set_config('workos.candidate_owner_context',$1,true)", [
         JSON.stringify({
           eventId,
@@ -471,6 +491,7 @@ export const createRateCandidateRouter = (o) => {
           actorId: r.user.sub,
           activeRole: r.user.activeRole,
           operationId: r.operationId,
+          ...(revisionAudit ? { correlationId: r.correlationId } : {}),
         }),
       ]);
       const row = (
@@ -492,13 +513,22 @@ export const createRateCandidateRouter = (o) => {
           ],
         )
       ).rows[0];
+      const audit = revisionAudit
+        ? (await c.query(
+          'select evidence.* from commercial_candidate_owners saved cross join lateral commercial_candidate_owner_audit(saved, true) evidence where saved.id=$1',
+          [eventId],
+        )).rows[0]
+        : {
+          before_state: previous ? { ownerEventId: previous.id, candidateId: d.candidateId } : null,
+          after_state: { ownerEventId: eventId, candidateId: d.candidateId },
+        };
       await o.audit(c, r, {
         module: 'Commercial Owner',
         action: 'Assign Owner',
         entityType: 'CommercialCandidateOwner',
         entityId: eventId,
-        oldValue: previous ? { ownerEventId: previous.id, candidateId: d.candidateId } : null,
-        newValue: { ownerEventId: eventId, candidateId: d.candidateId },
+        oldValue: audit.before_state,
+        newValue: audit.after_state,
         reason: 'Protected commercial owner recorded.',
         details: 'Ownership does not grant approval or financial authority.',
       });
@@ -513,4 +543,5 @@ export {
   authorize as authorizeRateCandidate,
   ref as scopedRateCandidateSource,
   context as rateCandidateContext,
+  projection as rateCandidateProjection,
 };

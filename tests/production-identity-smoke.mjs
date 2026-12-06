@@ -78,6 +78,7 @@ const testKeys = [
   'NODE_EXTRA_CA_CERTS',
   'NODE_OPTIONS',
   'WOS_ENTRA_FIXTURE_ORIGIN',
+  'WORKOS_RELEASE_ENVIRONMENT',
   'IDENTITY_DISCOVERY_TIMEOUT_MS',
   'IDENTITY_DISCOVERY_RECHECK_MS',
   'LOCAL_LOGIN_ENABLED',
@@ -94,6 +95,7 @@ const cleanEnvironment = (overrides = {}) => {
   const values = {
     NODE_ENV: 'production',
     APP_MODE: 'production',
+    WORKOS_RELEASE_ENVIRONMENT: 'production',
     AUTO_SEED_DEMO: 'false',
     RESET_DEMO_DATA: 'false',
     DATABASE_URL: databaseUrl,
@@ -112,7 +114,7 @@ const cleanEnvironment = (overrides = {}) => {
     IDENTITY_DISCOVERY_TIMEOUT_MS: '750',
     IDENTITY_DISCOVERY_RECHECK_MS: '5000',
     // Allow the bounded set of positive and negative callbacks from the test provider.
-    LOGIN_RATE_LIMIT: '15',
+    LOGIN_RATE_LIMIT: '18',
     API_SESSION_TTL_HOURS: '8',
     EMAIL_PROVIDER: 'mock',
     TEAMS_PROVIDER: 'mock',
@@ -323,6 +325,7 @@ const assertCallbackRejected = async ({name, claimOverrides, expectedLocation = 
     location,
     sessionCookie: false,
   });
+  return callback;
 };
 
 const results = [];
@@ -555,7 +558,7 @@ try {
         entra_object_id,organization_id,legal_entity_id)
     values ('synthetic-login-employee','SYNTHETIC-LOGIN-EMP','Synthetic login employee',
       'synthetic.employee@example.test','Consultant','Synthetic','US','synthetic-login-director','Active',
-      'synthetic-provider-subject','org-default','legal-default') returning id`);
+      null,'org-default','legal-default') returning id`);
   const syntheticUser = await pool.query(`insert into users
       (username,employee_id,employee_record_id,email,entra_object_id,status)
     values ('synthetic-user','SYNTHETIC-LOGIN-EMP',$1,'synthetic.user@example.test','synthetic-provider-subject','Active')
@@ -582,8 +585,10 @@ try {
   try {
     await assertCallbackRejected({name:'login-commit-failure',claimOverrides:{groups:['mock-entra-group-employee']}});
     assert.equal((await pool.query("select 1 from audit_logs where action='Entra Login' and user_id=$1",[syntheticUser.rows[0].id])).rowCount,0);
+    assert.equal((await pool.query("select 1 from audit_logs where action='Synchronize Entra Login Binding' and user_id=$1",[syntheticUser.rows[0].id])).rowCount,0);
     assert.equal((await pool.query("select 1 from integration_event_logs where event_type='EntraLoginSucceeded' and entity_id=$1",[syntheticUser.rows[0].id])).rowCount,0);
     assert.equal((await pool.query("select 1 from identity_provider_links where provider='entra' and employee_id=$1",[syntheticEmployee.rows[0].id])).rowCount,0);
+    assert.equal((await pool.query('select entra_object_id from employees where id=$1',[syntheticEmployee.rows[0].id])).rows[0].entra_object_id,null);
   } finally {
     await pool.query('drop trigger reject_test_login_commit on audit_logs');
     await pool.query('drop function reject_test_login_commit()');
@@ -666,10 +671,64 @@ try {
     'the Entra login audit must persist the callback operation ID');
   assert.ok(loginAudit.rows[0]?.correlation_id,
     'the Entra login audit must retain the callback correlation ID');
+  const bindingEvidence = async response => (await pool.query(`select user_id, active_role, source, entity_type, entity_id,
+    organization_id, legal_entity_id, operation_id, correlation_id, old_value, new_value, created_at
+    from audit_logs where action='Synchronize Entra Login Binding' and operation_id=$1`,
+  [response.headers.get('x-operation-id')])).rows;
+  const linkState = {provenanceReference:syncedIdentityLink.rows[0].provenance_reference, status:'Linked', providerAccountPresent:true};
+  const createdBinding = await bindingEvidence(callback);
+  assert.equal(createdBinding.length,1,'Creating the link and filling the legacy employee identifier must have one binding audit');
+  assert.deepEqual(createdBinding[0].old_value,{link:null,employeeIdentifierPresent:false});
+  assert.deepEqual(createdBinding[0].new_value,{link:linkState,employeeIdentifierPresent:true,
+    providerIdentifierChanged:true,providerAccountChanged:true});
+  assert.equal(createdBinding[0].user_id,syntheticUser.rows[0].id);
+  assert.equal(createdBinding[0].active_role,'Admin');
+  assert.equal(createdBinding[0].source,'Entra');
+  assert.equal(createdBinding[0].entity_type,'IdentityProviderLink');
+  assert.equal(createdBinding[0].entity_id,linkState.provenanceReference);
+  assert.equal(createdBinding[0].operation_id,callbackOperationId);
+  assert.equal(createdBinding[0].correlation_id,loginAudit.rows[0].correlation_id);
+  assert.equal(createdBinding[0].organization_id,'org-default');
+  assert.equal(createdBinding[0].legal_entity_id,'legal-default');
+  assert.ok(createdBinding[0].created_at);
   const replay = await fetchWithTimeout(callbackUrl, {redirect: 'manual', headers: {cookie: stateCookie}}, 2000);
   assert.equal(replay.status, 302, 'consumed callback replay must reach the OAuth state handler');
   assert.equal(replay.headers.get('location'), '/login?error=entra_invalid_state', 'consumed callback state must not replay');
   await pool.query("update entra_group_role_mappings set active=true where group_id='mock-entra-group-employee'");
+  const repeatSignIn = async preferredUsername => {
+    const next = await beginAuthorization();
+    nextTokenClaimOverrides = {preferred_username:preferredUsername};
+    const result = await fetchWithTimeout(`${serviceOrigin}/api/auth/entra/callback?code=synthetic-code&state=${encodeURIComponent(next.state)}`,
+      {redirect:'manual',headers:{cookie:next.stateCookie}},2000);
+    assert.equal(result.headers.get('location'),`${rootOrigin}/auth/entra/complete`);
+    assert.equal(hasSetCookie(result.headers,'workos_session'),true);
+    return result;
+  };
+  assert.deepEqual(await bindingEvidence(await repeatSignIn('synthetic.user@example.test')),[],'Unchanged binding must not record a mutation');
+  const changedAccount = 'synchronized.synthetic.user@example.test';
+  const updatedBinding = await bindingEvidence(await repeatSignIn(changedAccount));
+  assert.equal(updatedBinding.length,1);
+  assert.deepEqual(updatedBinding[0].old_value,{link:linkState,employeeIdentifierPresent:true});
+  assert.deepEqual(updatedBinding[0].new_value,{link:linkState,employeeIdentifierPresent:true,
+    providerIdentifierChanged:false,providerAccountChanged:true});
+  assert.equal((await pool.query('select provider_upn from identity_provider_links where id=$1',
+    [syncedIdentityLink.rows[0].id])).rows[0].provider_upn,changedAccount);
+  await pool.query(`create function reject_test_binding_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic binding audit failure'; end $$`);
+  await pool.query(`create trigger reject_test_binding_audit before insert on audit_logs
+    for each row when (new.action='Synchronize Entra Login Binding') execute function reject_test_binding_audit()`);
+  try {
+    const failedBinding = await assertCallbackRejected({name:'binding-audit-failure',claimOverrides:{preferred_username:'rejected.synthetic.user@example.test'}});
+    const failedOperation = failedBinding.headers.get('x-operation-id');
+    assert.ok(failedOperation);
+    assert.equal((await pool.query('select provider_upn from identity_provider_links where id=$1',
+      [syncedIdentityLink.rows[0].id])).rows[0].provider_upn,changedAccount,'Failed audit must roll back the binding change');
+    assert.equal((await pool.query('select 1 from audit_logs where operation_id=$1',[failedOperation])).rowCount,0);
+    assert.equal((await pool.query("select 1 from integration_event_logs where response_payload->>'operationId'=$1",[failedOperation])).rowCount,0);
+  } finally {
+    await pool.query('drop trigger reject_test_binding_audit on audit_logs');
+    await pool.query('drop function reject_test_binding_audit()');
+  }
   for (const linkStatus of ['Disabled', 'Pending']) {
     await pool.query("update identity_provider_links set status=$1 where employee_id=$2 and provider='entra'", [linkStatus, syntheticEmployee.rows[0].id]);
     await assertCallbackRejected({name: `binding-${linkStatus.toLowerCase()}`, expectedLocation: '/login?error=entra_unlinked_user'});
@@ -724,6 +783,14 @@ try {
     where entity_type='Module release' and action='Change module release' and entity_id=any($1::text[])
     group by entity_id`,[releaseIds]);
   assert.deepEqual(new Map(releaseAudits.rows.map(row => [row.entity_id,row.events])),new Map(releaseIds.map(id => [id,1])));
+  if (process.env.WORKOS_TEST_PRODUCTION_IMAGE || process.argv.includes('--rehearse-module-releases')) {
+    const {verifyProductionModuleReleases} = await import('./support/production-module-release-journey.mjs');
+    const decisions = await verifyProductionModuleReleases({
+      serviceOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
+      issuedSession, ownerId:syntheticUser.rows[0].id, pool,
+    });
+    results.push({name:'production-module-release-browser', decisions});
+  }
   const clearProfile=(await pool.query(`select employee_id,name,email,designation,department,country,primary_country_director_id
     from employees where id=$1`,[syntheticEmployee.rows[0].id])).rows[0];
   const clearBinding=await fetchWithTimeout(`${serviceOrigin}/api/employees`,{method:'POST',headers:{cookie:issuedSession,'content-type':'application/json'},

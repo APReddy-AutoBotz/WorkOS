@@ -12,6 +12,8 @@ import {workPermissions} from './support/work-assignment-test.mjs';
 import {parseCsv} from './support/csv-output-test.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const hostile='\t=SUM(1,2)';
+const approvalDesk='/api/v1/timesheets/approval-desk';
+const approvalDeskRoute='**'+approvalDesk+'*';
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);
  const {identities,today}=await seedCapacity(pool);
@@ -23,6 +25,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const entries=[hostile,'Ordinary "quoted", note'].map(remark=>({work_type:'Project Work',project_id:roots.project.id,category:'Synthetic export test',work_date:today,hours:1,remark,billable:false}));
   const saved=await request('/api/timesheets',{method:'POST',identity:identities.reader,body:{employee_id:f.ownerId,week_ending:today,status:'Submitted',entries}});
   assert.equal(saved.status,200,JSON.stringify(saved.body));
+  const pending=await request(approvalDesk);
+  assert.equal(pending.status,200,JSON.stringify(pending.body));
+  assert.deepEqual(pending.body.rows.map(row=>[row.id,row.status,row.entries.length]),[[saved.body.id,'Submitted',2]]);
+  assert.ok(pending.body.weeks.includes(today)&&pending.body.weeks.includes('2020-03-15'));
+  const approved=await request(approvalDesk+'?status=Approved');
+  assert.equal(approved.status,200,JSON.stringify(approved.body));
+  assert.deepEqual(approved.body.rows.map(row=>row.id),[f.timesheetId]);
+  assert.deepEqual(approved.body.weeks,pending.body.weeks);
+  const otherWeek=await request(approvalDesk+'?status=Approved&week='+today);
+  assert.equal(otherWeek.status,200);
+  assert.deepEqual(otherWeek.body,{rows:[],weeks:pending.body.weeks,nextCursor:null});
+  assert.equal((await request(approvalDesk,{identity:identities.reader})).status,403);
+  assert.equal((await request(approvalDesk+'?status=Draft')).status,400);
+  assert.equal((await request(approvalDesk+'?week=2026-02-30')).status,400);
+  assert.equal((await request(approvalDesk+'?ids='+saved.body.id+','+saved.body.id)).status,400);
+  const otherScope={organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId};
+  assert.equal((await request(approvalDesk,{scope:otherScope})).status,403);
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
+    [identities.manager.id,otherScope.organizationId,otherScope.legalEntityId]);
+  const crossScope=await request(approvalDesk+'?ids='+saved.body.id,{scope:otherScope});
+  assert.equal(crossScope.status,200);
+  assert.deepEqual(crossScope.body,{rows:[],weeks:[],nextCursor:null});
   const sourceSnapshot=async()=>{
    const rows={};for(const table of ['timesheets','timesheet_entries','work_submission_evidence'])
     rows[table]=(await pool.query(`select to_jsonb(t) value from ${table} t order by to_jsonb(t)::text`)).rows;
@@ -41,6 +65,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    },{identity:identities.manager,token:tokenFor(identities.manager),scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},permissions:workPermissions});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.goto(`${fixtureServer.url}/tests/fixtures/timesheet-export.html`,{waitUntil:'domcontentloaded',timeout:60000});
+   await page.locator('tbody tr').filter({hasText:today}).waitFor();
+   await page.locator('select').nth(1).selectOption('Approved');
+   await page.locator('tbody tr').filter({hasText:'2020-03-15'}).waitFor();
+   assert.equal(await page.locator('tbody tr').filter({hasText:today}).count(),0);
+   await page.locator('select').nth(1).selectOption('Submitted');
    await page.locator('tbody tr').filter({hasText:today}).waitFor();
    await page.locator('select').first().selectOption(today);
    const download=page.waitForEvent('download');
@@ -73,13 +102,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(shared.suggestedFilename(),'synthetic-shared-export.csv');
    assert.deepEqual(parseCsv(await readFile(await shared.path(),'utf8')),[["'\t=1+1",'normal'],["'\ufeff＝1+1",'comma, "quote"\nnext']]);
    // Expand the authorized API response at the browser boundary to isolate CSV rendering cost.
-   await page.route('**/api/timesheets', async route => {
+   await page.route(approvalDeskRoute, async route => {
      const response = await route.fetch();
-     const sheets = await response.json();
-     const sheet = sheets.find(item => item.id === saved.body.id);
+     const desk = await response.json();
+     const sheet = desk.rows.find(item => item.id === saved.body.id);
      assert.ok(sheet);
      const entries = Array.from({length: 10000}, (_, i) => ({...sheet.entries[i % 2], remark: 'Synthetic entry ' + i}));
-     await route.fulfill({response, json: [{...sheet, entries}]});
+     await route.fulfill({response, json: {...desk,rows:[{...sheet, entries}]}});
    });
    await page.reload();
    await page.locator('tbody tr').filter({hasText:today}).waitFor();
@@ -113,7 +142,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await exportButton.count(),0);
    assert.equal(cancelledDownloads,0);
    assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Export' and module='Timesheet Governance' and user_id=$1",[identities.manager.id])).rows[0].n,3);
-   await page.unroute('**/api/timesheets');
+   await page.unroute(approvalDeskRoute);
    await reloadApprovals.click();
    const submittedRow = page.locator('tbody tr').filter({hasText:today});
    await submittedRow.click();
@@ -186,6 +215,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      const empty = await request('/api/timesheets?view=direct-report-review',{identity:lead});
      assert.equal(empty.status,200);
      assert.deepEqual(empty.body,[]);
+     const emptyDesk = await request(approvalDesk+'?status=All',{identity:lead});
+     assert.equal(emptyDesk.status,200);
+     assert.deepEqual(emptyDesk.body,{rows:[],weeks:[],nextCursor:null});
+     const hiddenId = await request(approvalDesk+'?ids='+saved.body.id,{identity:lead});
+     assert.equal(hiddenId.status,200);
+     assert.deepEqual(hiddenId.body,{rows:[],weeks:[],nextCursor:null});
      await pool.query('update employees set reporting_manager_id=$1 where id=$2',[leadWorker,f.ownerId]);
      // A reporting-line change after preview invalidates only the affected decision.
      const secondWorker = 'synthetic-second-direct-report';
@@ -211,6 +246,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await pool.query('update employees set reporting_manager_id=$1 where id=$2',[leadWorker,f.ownerId]);
      await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='timesheets.approve'");
      assert.equal((await request(historyPath,{identity:lead})).status,403);
+     assert.equal((await request(approvalDesk,{identity:lead})).status,403);
    } finally { await leadContext.close(); }
    const previousWeek = (await pool.query("select to_char(ends_on,'YYYY-MM-DD') as day from reporting_periods where id='period-work-previous'")).rows[0].day;
    const previous = await request('/api/timesheets',{identity:identities.reader,method:'POST',body:{
@@ -244,7 +280,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByText(new RegExp(today+' · Submitted · No acknowledgement')).waitFor();
    assert.equal(decisions,2);
 
-   await page.route('**/api/timesheets',route=>route.fulfill({status:503,json:{error:'Synthetic refresh failure'}}));
+   await page.route(approvalDeskRoute,route=>route.fulfill({status:503,json:{error:'Synthetic refresh failure'}}));
    await bulk.click();
    await preview.getByRole('button',{name:'Confirm bulk approval'}).click();
    await reloadApprovals.waitFor();
@@ -253,7 +289,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await reloadApprovals.click();
    await page.getByText('Approval records could not be loaded.').waitFor();
    assert.equal(await bulk.count(),0);
-   await page.unroute('**/api/timesheets');
+   await page.unroute(approvalDeskRoute);
    await page.unroute(decisionRoute);
    // A decision already accepted by the server keeps its original scope even if the UI closes.
    await reloadApprovals.click();

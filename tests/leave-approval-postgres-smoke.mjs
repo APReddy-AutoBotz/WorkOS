@@ -1,4 +1,8 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import assert from 'node:assert/strict';
+import {assertLeaveDecisionAudit, readLeaveDecision, refuseLeaveDecisionAudit} from './support/leave-decision-audit.mjs';
+import {createNotificationProviders} from '../server/modules/notifications/notification-providers.mjs';
+import {processLegacyNotificationChannels} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
 import {randomUUID} from 'node:crypto';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f,withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
@@ -18,6 +22,7 @@ await withCommercialDatabase(async({pool})=>{
 });
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);const fx=await seedWorkApproval(pool),{today,identities:ids}=fx;
+ await seedApprovalCompletionPolicy(pool,ids.manager.id);
  await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Employee','leave.self_service',true)on conflict(role_name,permission_key)do update set enabled=true");
  await withCommercialApi({enableLeave:true, databaseUrl,identities:ids,onServerError:s=>process.stderr.write(s),timeZone:'Pacific/Kiritimati'},async({request})=>{
   const release = await request('/api/organization-setup/module-releases/teams',{method:'PUT',body:{enabled:true,expectedRevision:0,evidence:'Synthetic staged leave notification delivery'}});
@@ -26,7 +31,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.equal(preferences.status,201,JSON.stringify(preferences.body));
   await adoptActualInputs(request,today);const permissions=await table(pool,'role_permissions'),owner=await readApprovalOwner(request,ids.manager);
   const old=await createLeave(request,fx);assert.equal(old.instance,undefined);const p=await adoptLeavePolicy(request,fx);assert.deepEqual(await table(pool,'role_permissions'),permissions);
-  const editBody={leave_type_id:'leave-type-annual',start_date:today,end_date:today,expected_calendar_token:old.quote.sourceToken,reason:'Synthetic old unconfigured edit after adoption'};ok(await request('/api/leave/requests/'+old.leave.id,{method:'PATCH',identity:ids.reader,body:editBody}));assert.deepEqual(await leaveReviews(request,old.leave.id),[]);await pool.query("insert into notification_preferences(employee_id,event_type,in_app,email,teams)values($1,'ApprovalDecided',true,true,true)on conflict(employee_id,event_type)do update set in_app=true,email=true,teams=true",[f.ownerId]);ok(await request('/api/leave/requests/'+old.leave.id+'/cancel',{method:'PATCH',identity:ids.reader}));const compatibilityDelivery=(await pool.query("select a.channel,a.provider from notification_delivery_attempts a join notification_events e on e.id=a.notification_id where e.entity_type='LeaveRequest'and e.event_type='ApprovalDecided'and e.entity_id=$1 order by a.channel",[old.leave.id])).rows;assert.deepEqual(compatibilityDelivery.map(r=>r.channel),['Email','InApp','Teams']);assert(compatibilityDelivery.filter(r=>r.channel!=='InApp').every(r=>r.provider==='mock'),'Only synthetic mock adapters are allowed in this compatibility test');
+  await pool.query("insert into teams_user_links(employee_id,teams_user_id,status) values($1,'synthetic-legacy-leave-recipient','Linked') on conflict(employee_id) do nothing",[f.ownerId]);
+  const editBody={leave_type_id:'leave-type-annual',start_date:today,end_date:today,expected_calendar_token:old.quote.sourceToken,reason:'Synthetic old unconfigured edit after adoption'};ok(await request('/api/leave/requests/'+old.leave.id,{method:'PATCH',identity:ids.reader,body:editBody}));assert.deepEqual(await leaveReviews(request,old.leave.id),[]);await pool.query("insert into notification_preferences(employee_id,event_type,in_app,email,teams)values($1,'ApprovalDecided',true,true,true)on conflict(employee_id,event_type)do update set in_app=true,email=true,teams=true",[f.ownerId]);ok(await request('/api/leave/requests/'+old.leave.id+'/cancel',{method:'PATCH',identity:ids.reader}));
+  const {rows:beforeDispatch}=await pool.query("select a.channel from notification_delivery_attempts a join notification_events e on e.id=a.notification_id where e.entity_id=$1 and e.event_type='ApprovalDecided'",[old.leave.id]);
+  assert.deepEqual(beforeDispatch,[{channel:'InApp'}]);
+  // The API fixture publishes module releases in its isolated test environment.
+  const priorEnvironment=process.env.WORKOS_RELEASE_ENVIRONMENT;
+  try {
+    process.env.WORKOS_RELEASE_ENVIRONMENT='test';
+    await processLegacyNotificationChannels(pool,createNotificationProviders({env:{}}));
+  } finally {
+    if(priorEnvironment===undefined) delete process.env.WORKOS_RELEASE_ENVIRONMENT;
+    else process.env.WORKOS_RELEASE_ENVIRONMENT=priorEnvironment;
+  }
+  const compatibilityDelivery=(await pool.query("select a.channel,a.provider,a.status from notification_delivery_attempts a join notification_events e on e.id=a.notification_id where e.entity_type='LeaveRequest'and e.event_type='ApprovalDecided'and e.entity_id=$1 order by a.channel",[old.leave.id])).rows;assert.deepEqual(compatibilityDelivery.map(r=>r.channel),['Email','InApp','Teams']);assert(compatibilityDelivery.filter(r=>r.channel!=='InApp').every(r=>r.provider==='mock' && r.status==='Delivered'),'Only synthetic mock adapters are allowed in this compatibility test');
   const disable=await request('/api/organization-setup/module-releases/notifications',{method:'PUT',body:{enabled:false,expectedRevision:1,evidence:'Verify mandatory leave notices after notification center rollback'}});
   assert.equal(disable.status,201,JSON.stringify(disable.body));
   const d=leaveDefinition(ids),yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10),tomorrow=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
@@ -46,6 +64,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   }finally{await sql.query('rollback');sql.release();}
   const original=await table(pool,'leave_approval_instances');
   ok(await decideLeave(request,ids.manager,i),201);const first=await readLeaveReview(request,i.id);assert.equal(first.state.status,'Pending');assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+  const interimAudit = await pool.query("select id from audit_logs where entity_type='LeaveRequest' and entity_id=$1 and action in ('Approved Leave','Rejected Leave')", [id]);
+  assert.equal(interimAudit.rowCount, 0, 'a pending stage does not decide the leave source');
   const oldTransitions=(await pool.query('select * from leave_approval_transitions where instance_id=$1 order by sequence',[i.id])).rows;
   ok(await request('/api/leave/requests/'+id,{method:'PATCH',identity:ids.reader,body:{...editBody,reason:'Synthetic revised private leave reason'}}));
   const revisions=await leaveReviews(request,id);assert.equal(revisions.length,2);assert.equal(revisions[0].current,false);assert.equal(revisions[1].revision,2);assert.equal(revisions[1].policy.id,p.id);assert.equal(revisions[1].state.sequence,0);assert.notEqual(revisions[1].sourceToken,i.sourceToken);assert.deepEqual((await table(pool,'leave_approval_instances')).filter(x=>original.some(y=>y.v.id===x.v.id)),original);assert.deepEqual((await pool.query('select * from leave_approval_transitions where instance_id=$1 order by sequence',[i.id])).rows,oldTransitions);
@@ -55,7 +75,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const race=await Promise.all([decideLeave(request,ids.manager,revised,'Approved',key),decideLeave(request,ids.manager,revised,'Approved',key)]);assert.deepEqual(race.map(r=>r.status).sort(),[200,201]);assert.deepEqual(race[0].body.receipt,race[1].body.receipt);assert.equal((await decideLeave(request,ids.manager,revised,'Approved',key,'Different content')).status,409);
   let current=await readLeaveReview(request,revised.id);assert.equal(current.state.sequence,1);assert.equal(await leaveCapacity(request,today,ids.reader),'8');
   const rejectedBefore=await before();await pool.query("update users set status='Inactive'where id=$1",[ids.reader.id]);try{assert.equal((await decideLeave(request,ids.second,current,'Rejected')).status,409);assert.deepEqual(await before(),rejectedBefore);}finally{await pool.query("update users set status='Active'where id=$1",[ids.reader.id]);}
-  const rejectKey=randomUUID();ok(await decideLeave(request,ids.second,current,'Rejected',rejectKey),201);assert.equal((await pool.query('select status from leave_requests where id=$1',[id])).rows[0].status,'Rejected');assert.equal(await leaveCapacity(request,today,ids.reader),'8');assert.equal((await pool.query("select count(*)::int n from leave_approval_recipients r join leave_approval_events e on e.id=r.event_id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'",[revised.id])).rows[0].n,1);
+  const rejectKey=randomUUID(), beforeRejection=await readLeaveDecision(pool,id);
+  const rejected=await decideLeave(request,ids.second,current,'Rejected',rejectKey);
+  ok(rejected,201);
+  await assertLeaveDecisionAudit(pool,{id,actor:ids.second,response:rejected.response,before:beforeRejection,
+    status:'Rejected',reason:rejected.body.receipt.reason});
+  assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+  assert.equal((await pool.query("select count(*)::int n from leave_approval_recipients r join leave_approval_events e on e.id=r.event_id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'",[revised.id])).rows[0].n,1);
   // A new request starts a new explicit source; rejection does not reopen it.
   const next=await createLeave(request,fx),firstNext=next.instance;ok(await decideLeave(request,ids.manager,firstNext),201);current=await readLeaveReview(request,firstNext.id);
   // Final calendar and paid-balance validation occurs before any final effect.
@@ -75,6 +101,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const protectedResult=ok(await decideLeave(request,ids.manager,onBehalf.instance,'Rejected',protectedKey),201);assert.deepEqual(ok(await decideLeave(request,ids.manager,onBehalf.instance,'Rejected',protectedKey)).receipt,protectedResult.receipt);const protectedRecipients=(await pool.query("select r.user_id,r.reasons,d.status from leave_approval_recipients r join leave_approval_events e on e.id=r.event_id join leave_approval_deliveries d on d.recipient_id=r.id where e.instance_id=$1 and e.event_key='approval.rejected_or_correction_required'order by r.user_id",[onBehalf.instance.id])).rows;assert.equal(protectedRecipients.length,2);assert.deepEqual(protectedRecipients.find(r=>r.user_id===ids.requester.id).reasons,['requester']);assert.deepEqual(protectedRecipients.find(r=>r.user_id===ids.reader.id).reasons,['affected_worker']);assert(protectedRecipients.every(r=>r.status==='Delivered'));
   for(const t of ['leave_approval_policies','leave_approval_templates','leave_approval_instances','leave_approval_transitions','leave_approval_events','leave_approval_recipients','leave_approval_deliveries','leave_approval_cancellations'])await assert.rejects(pool.query(`delete from ${t}`));
   const notices=await canonicalLeaveInbox(request,ids.reader);assert(notices.length);const n=notices[0];assert.equal((await request('/api/v1/work-approvals/inbox/'+n.id+'/read',{method:'POST',identity:ids.second,body:{expectedOwnerKey:await readApprovalOwner(request,ids.second)}})).status,404);const mark=ok(await request('/api/v1/work-approvals/inbox/'+n.id+'/read',{method:'POST',identity:ids.reader,body:{expectedOwnerKey:await readApprovalOwner(request,ids.reader)}}));assert(mark.notification.readAt);
+  await assertApprovalCompletionProjection(pool,'Leave');
   console.log('Configured leave PostgreSQL/API source revisions, pinned policy, no intermediate availability, current-stage/source guards, complete mandatory rollback, replay/concurrency, rejection, final balance, cancellation and owned inbox/read passed.');
  });
 });
@@ -90,7 +117,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const {leave,instance}=await createLeave(request,fx);
   const balance=async()=>(await pool.query("select used_days::numeric::float8 used from leave_balances where employee_id=$1 and leave_type_id='leave-type-annual'",[f.ownerId])).rows[0].used;
   const previous=await balance();
-  ok(await decideLeave(request,ids.manager,instance),201);
+  const beforeDecision=await readLeaveDecision(pool,leave.id), key=randomUUID();
+  const affected=['leave_requests','leave_balances','approval_records','leave_approval_transitions',
+    'leave_approval_events','leave_approval_recipients','leave_approval_deliveries','audit_logs'];
+  const snapshot=()=>Promise.all(affected.map(name=>table(pool,name)));
+  const pending=await snapshot();
+  await refuseLeaveDecisionAudit(pool,async()=>{
+    const refused=await decideLeave(request,ids.manager,instance,'Approved',key);
+    assert.equal(refused.status,422);
+    assert.equal(refused.body.error.code,'WORK_APPROVAL_AUTHORITY');
+    assert.deepEqual(await snapshot(),pending);
+  });
+  const accepted=await decideLeave(request,ids.manager,instance,'Approved',key);
+  ok(accepted,201);
+  assert.equal(ok(await decideLeave(request,ids.manager,instance,'Approved',key)).replayed,true);
+  await assertLeaveDecisionAudit(pool,{id:leave.id,actor:ids.manager,response:accepted.response,
+    before:beforeDecision,status:'Approved',reason:accepted.body.receipt.reason});
   const final=await readLeaveReview(request,instance.id);
   assert.equal(final.state.status,'Approved');
   assert.equal(final.transitions.length,1);

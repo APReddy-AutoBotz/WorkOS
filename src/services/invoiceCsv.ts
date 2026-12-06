@@ -932,7 +932,7 @@ export const invoiceCsv = {
           .enum(['invoice_batch.export_failed', 'invoice_batch.exported_or_billed_confirmed'])
           .nullable(),
         state: z.enum(['EventUnavailable', 'DeliveryIncomplete', 'Recorded']),
-        alertOutbox: z.literal('Pending').nullable(),
+        alertOutbox: z.enum(['Pending', 'Accepted', 'Unconfirmed', 'RouteUnavailable']).nullable(),
       })
       .strict()
       .refine((v) => (v.state === 'EventUnavailable') === (v.eventId === null && v.eventKey === null));

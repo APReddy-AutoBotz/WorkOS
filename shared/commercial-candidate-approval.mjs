@@ -7,6 +7,8 @@ import {
 } from './work-approval.mjs';
 import { compareCapabilityIds } from './workforce-capabilities.mjs';
 
+export const commercialStageNoticeFields = ['reminderLeadMinutes', 'escalationUserId', 'overdueTemplate'];
+
 // This explicit exact-candidate policy does not adopt a rate or select recipients.
 export const validCommercialCandidatePolicy = (d) => {
   if (
@@ -18,6 +20,7 @@ export const validCommercialCandidatePolicy = (d) => {
       'locale',
       'templates',
       'completionInApp',
+      ...['stageDueMinutes', ...commercialStageNoticeFields].filter((key) => d && Object.hasOwn(d, key)),
     ]) ||
     d.entityType !== 'CommercialCandidate' ||
     !['billing', 'cost'].includes(d.kind) ||
@@ -27,7 +30,7 @@ export const validCommercialCandidatePolicy = (d) => {
   const { entityType: _entity, kind: _kind, candidateId: _candidate, ...shared } = d;
   if (!validWorkApprovalPolicy({ ...shared, entityType: 'Timesheet', workerIds: [] })) return false;
   // Sensitive reason and worker fields are never substituted into this inbox.
-  return d.templates.every((t) =>
+  return [...d.templates, ...(d.overdueTemplate ? [d.overdueTemplate] : [])].every((t) =>
     [t.subject, t.body].every((s) => !s.includes('{{decisionReason}}') && !s.includes('{{workerCode}}')),
   );
 };

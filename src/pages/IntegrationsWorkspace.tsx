@@ -26,13 +26,24 @@ const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: strin
   </Card>
 );
 
-const EventLogPanel = ({ events }: { events: IntegrationEventLog[] }) => (
+const EventLogPanel = ({events, invoiceOccupancyConflicts}: {
+  events: IntegrationEventLog[];
+  invoiceOccupancyConflicts?: number;
+}) => (
   <Card title="Integration Event Logs">
     <div className="space-y-3">
+      {invoiceOccupancyConflicts != null && (
+        <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
+          <span>Invoice reservation conflicts</span>
+          <Badge variant={invoiceOccupancyConflicts ? 'warning' : 'success'}>{invoiceOccupancyConflicts}</Badge>
+        </div>
+      )}
       {events.slice(0, 12).map(event => (
         <div key={event.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-black text-heading">{event.eventType}</p>
+            <p className="text-sm font-black text-heading">
+              {event.eventType === 'InvoiceDraftOccupancyConflict' ? 'Invoice reservation conflict' : event.eventType}
+            </p>
             <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
           </div>
           <p className="mt-1 text-xs font-bold text-body/60">{event.provider} | {event.entityType || 'Integration'} | {new Date(event.createdAt).toLocaleString()}</p>
@@ -228,11 +239,20 @@ export const IdentityIntegration = () => {
               </div>
             </Card>
           </div>
-          <EventLogPanel events={health?.events || []} />
+          <EventLogPanel events={health?.events || []} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts} />
         </>
       )}
     </div>
   );
+};
+
+type TeamsSendRequest = {
+  token: string;
+  recipientId: string;
+  recipientName: string;
+  title: string;
+  body: string;
+  receipt?: TeamsActionToken;
 };
 
 export const TeamsIntegration = () => {
@@ -248,6 +268,7 @@ export const TeamsIntegration = () => {
   const [teamsUpn, setTeamsUpn] = useState('');
   const [teamsTenantId, setTeamsTenantId] = useState('');
   const [sending, setSending] = useState(false);
+  const [lastSend, setLastSend] = useState<TeamsSendRequest | null>(null);
 
   const refresh = async () => {
     setLoading(true);
@@ -303,6 +324,36 @@ export const TeamsIntegration = () => {
     await refresh();
   };
 
+  const sendPortalLink = async (request: TeamsSendRequest, retryAfterAttemptId?: string) => {
+    const result = await integrationService.sendTeamsActionNotification(request.token, request.recipientId, request.title,
+      request.body, retryAfterAttemptId);
+    setLastToken(result);
+    setLastSend({...request, receipt:result});
+    const messages = {
+      Delivered: `Teams accepted the action link for ${request.recipientName}.`,
+      Simulated: `Simulated Teams delivery for ${request.recipientName}.`,
+      Failed: 'Teams delivery failed. Check the recipient link and delivery history.',
+      Unconfirmed: 'Teams delivery is unconfirmed. Check delivery history.',
+    };
+    setNotice(messages[result.deliveryStatus ?? 'Unconfirmed']);
+  };
+
+  const uncertainSend = Boolean(lastSend && (!lastSend.receipt?.deliveryStatus || lastSend.receipt.deliveryStatus === 'Unconfirmed'));
+  const retryAfterAttemptId = lastSend?.receipt?.deliveryStatus === 'Failed' ? lastSend.receipt.deliveryAttemptId : undefined;
+
+  const recoverPortalLink = async () => {
+    if (!lastSend || sending) return;
+    setSending(true);
+    try {
+      await sendPortalLink(lastSend, retryAfterAttemptId);
+      await refresh().catch(() => setLoading(false));
+    } catch {
+      setNotice('The original request could not be confirmed. Check delivery history.');
+    } finally {
+      setSending(false);
+    }
+  };
+
   const createAndSendPortalToken = async () => {
     if (!selectedEmployee || sending) return;
     setSending(true);
@@ -314,16 +365,12 @@ export const TeamsIntegration = () => {
         expiresAt:new Date(Date.now() + 60 * 60 * 1000).toISOString(),
       });
       setLastToken(token);
-      const result = await integrationService.sendTeamsActionNotification(token.token, selectedEmployee.id,
-        `${productConfig.productName} action link`, 'Open the portal to review pending workforce approvals and actions.');
-      setLastToken(result);
-      const messages = {
-        Delivered: `Teams accepted the action link for ${selectedEmployee.name}.`,
-        Simulated: `Simulated Teams delivery for ${selectedEmployee.name}.`,
-        Failed: 'Teams delivery failed. Check the recipient link and delivery history.',
-        Unconfirmed: 'Teams delivery is unconfirmed. Check delivery history.',
+      const request = {
+        token:token.token, recipientId:selectedEmployee.id, recipientName:selectedEmployee.name,
+        title:`${productConfig.productName} action link`, body:'Open the portal to review pending workforce approvals and actions.',
       };
-      setNotice(messages[result.deliveryStatus ?? 'Unconfirmed']);
+      setLastSend(request);
+      await sendPortalLink(request);
     } catch {
       setNotice('The request could not be confirmed. Check delivery history before sending again.');
       return;
@@ -403,9 +450,16 @@ export const TeamsIntegration = () => {
                     <button type="button" onClick={createPortalToken} className="btn-primary flex items-center gap-2 px-4 py-2 text-sm">
                       <KeyRound size={16} /> Create Portal Token
                     </button>
-                    <button type="button" onClick={createAndSendPortalToken} disabled={!selectedEmployee || sending} className="btn-secondary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
+                    <button type="button" onClick={createAndSendPortalToken}
+                      disabled={!selectedEmployee || sending || (uncertainSend && lastSend?.recipientId === selectedEmployee.id)}
+                      className="btn-secondary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
                       <Link2 size={16} /> Create & Send Link
                     </button>
+                    {(uncertainSend || retryAfterAttemptId) && (
+                      <button type="button" onClick={recoverPortalLink} disabled={sending} className="btn-secondary px-4 py-2 text-sm disabled:opacity-50">
+                        {retryAfterAttemptId ? 'Retry Teams delivery' : 'Recover original send'}
+                      </button>
+                    )}
                     <button type="button" onClick={executeToken} disabled={!lastToken || Boolean(lastToken.usedAt)} className="btn-secondary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50">
                       <CheckCircle2 size={16} /> Execute Token
                     </button>
@@ -448,7 +502,7 @@ export const TeamsIntegration = () => {
 
           <WorklogHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
-          <EventLogPanel events={events} />
+          <EventLogPanel events={events} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts} />
         </>
       )}
     </div>

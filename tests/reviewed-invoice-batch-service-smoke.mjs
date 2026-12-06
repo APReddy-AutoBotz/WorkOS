@@ -28,6 +28,10 @@ const actor = randomUUID(),
       'commercial.contracts.view',
       'commercial.tm_billing.view',
       'commercial.milestone_billing.view',
+      'commercial.fixed_fee_eligibility.issue',
+      'commercial.retainer_eligibility.issue',
+      'commercial.service_units.issue',
+      'commercial.service_periods.issue',
       'commercial.invoice_drafts.view',
       'commercial.invoice_approval.decide',
       'approvals.view',
@@ -78,6 +82,7 @@ const sample = () => {
       lineCount: 1,
       currency: 'USD',
       total: '100',
+      policy: {id:randomUUID(),engagementId:'synthetic-engagement'},
     },
   };
 };
@@ -109,13 +114,56 @@ assert.throws(() =>
     'Synthetic reason',
   ),
 );
+const modelPermissions = {
+  TM_SNAPSHOT:'commercial.tm_billing.view',
+  MILESTONE_ACCEPTANCE:'commercial.milestone_billing.view',
+  FIXED_FEE_INSTALLMENT:'commercial.fixed_fee_eligibility.issue',
+  RETAINER_PERIOD:'commercial.retainer_eligibility.issue',
+  MANAGED_SERVICE_UNIT:'commercial.service_units.issue',
+  MANAGED_SERVICE_PERIOD:'commercial.service_periods.issue',
+};
+const credit = (originalSourceType) => {
+  const page=sample();
+  page.batch.sourceType='FULL_LINE_REVERSAL';
+  page.batch.total='-125.1500';
+  page.batch.lines=[{sourceType:'FULL_LINE_REVERSAL',snapshotId:null,evidence:{originalSourceType}}];
+  page.approval.sourceType='FULL_LINE_REVERSAL';
+  page.approval.total='-125.15';
+  return page;
+};
+for (const [kind,permission] of Object.entries(modelPermissions)) {
+  const positive=sample();
+  if (kind!=='TM_SNAPSHOT') {
+    positive.batch.sourceType=kind;
+    positive.batch.lines=[{sourceType:kind,snapshotId:null}];
+  }
+  const negative=credit(kind);
+  assert.equal(reviewInvoiceDecision(positive,'Approved','Synthetic governed invoice').batch.sourceType,positive.batch.sourceType);
+  assert.equal(reviewInvoiceDecision(negative,'Approved','Synthetic reviewed credit').batch.total,'-125.1500');
+  store.set('workos_session',JSON.stringify({...user,permissions:user.permissions.filter(key=>key!==permission)}));
+  try {
+    assert.throws(()=>reviewInvoiceDecision(positive,'Approved','Synthetic unscoped invoice'));
+    assert.throws(()=>reviewInvoiceDecision(negative,'Approved','Synthetic unscoped credit'));
+  } finally {reset();}
+}
+const wrongSign=credit('RETAINER_PERIOD');
+wrongSign.approval.total='125.15';
+assert.throws(()=>reviewInvoiceDecision(wrongSign,'Approved','Synthetic wrong signed total'));
+const wrongKind=credit('MANAGED_SERVICE_UNIT');
+delete wrongKind.approval.sourceType;
+assert.throws(()=>reviewInvoiceDecision(wrongKind,'Approved','Synthetic missing source marker'));
+const signed=reviewInvoiceDecision(credit('FIXED_FEE_INSTALLMENT'),'Approved','Synthetic signed reviewed amount');
+const receipt = item => ({
+  ...item.approval,
+  transitions:[{requestId:item.operation.data.requestId,actorId:item.actorId,activeRole:item.activeRole,stage:item.approval.state.currentStage}],
+});
 const original = invoiceBatchApprovals.run;
 let calls = [],
   out = [];
 invoiceBatchApprovals.run = async (op) => {
   calls.push(op.data.requestId);
   if (op.id === second.approval.id) throw new ApiClientError('stale', { status: 409 });
-  return [first, third].find((x) => x.approval.id === op.id).approval;
+  return receipt([first, third].find((x) => x.approval.id === op.id));
 };
 await executeReviewedInvoices(
   [first, second, third],
@@ -136,7 +184,7 @@ calls = [];
 out = [];
 invoiceBatchApprovals.run = async (op) => {
   calls.push(op.data.requestId);
-  return [first, milestone].find((x) => x.approval.id === op.id).approval;
+  return receipt([first, milestone].find((x) => x.approval.id === op.id));
 };
 await executeReviewedInvoices(
   [first, milestone],
@@ -155,7 +203,7 @@ out = [];
 invoiceBatchApprovals.run = async (op) => {
   calls.push(op.data.requestId);
   if (op.id === milestone.approval.id) throw new ApiClientError('stale milestone', { status: 409 });
-  return first.approval;
+  return receipt(first);
 };
 await executeReviewedInvoices(
   [first, milestone],
@@ -172,7 +220,7 @@ calls = [];
 out = [];
 invoiceBatchApprovals.run = async (op) => {
   calls.push(op.data.requestId);
-  return { ...milestone.approval, batchId: randomUUID() };
+  return { ...receipt(milestone), batchId: randomUUID() };
 };
 await executeReviewedInvoices(
   [milestone, third],
@@ -208,7 +256,7 @@ out = [];
 invoiceBatchApprovals.run = async (op) => {
   calls.push(op.data.requestId);
   store.set('workos_organization_scope', JSON.stringify({ ...scope, legalEntityId: 'foreign' }));
-  return first.approval;
+  return receipt(first);
 };
 await executeReviewedInvoices(
   [first, second],
@@ -224,12 +272,18 @@ assert.equal(calls.length, 1);
 await assert.rejects(reconcileReviewedInvoice(first, captureRateContext()));
 reset();
 calls = [];
-invoiceBatchApprovals.run = async (op, engagement, ctx, receipt) => {
-  calls.push({ requestId: op.data.requestId, receipt });
-  return first.approval;
+invoiceBatchApprovals.run = async (op, engagement, ctx, readOnly) => {
+  calls.push({ requestId: op.data.requestId, receipt:readOnly });
+  return receipt(first);
 };
 await reconcileReviewedInvoice(first, captureRateContext());
 assert.deepEqual(calls, [{ requestId: first.operation.data.requestId, receipt: true }]);
+invoiceBatchApprovals.run = async () => receipt(signed);
+assert.equal((await reconcileReviewedInvoice(signed,captureRateContext())).total,'-125.15');
+const mismatchedActor=receipt(signed);
+mismatchedActor.transitions[0].actorId=randomUUID();
+invoiceBatchApprovals.run = async () => mismatchedActor;
+await assert.rejects(reconcileReviewedInvoice(signed,captureRateContext()));
 invoiceBatchApprovals.run = original;
 console.log(
   'Reviewed invoice queue preserves per-item outcomes, context fences, uncertain writes and read-only receipt recovery.',

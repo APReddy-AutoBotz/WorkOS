@@ -5,6 +5,19 @@ const denied = message => Object.assign(new Error(message), {statusCode: 403, co
 const invalid = message => Object.assign(new Error(message), {statusCode: 422, code: 'IDENTITY_ASSIGNMENT_INVALID'});
 const canonical = roles => [...new Set(roles)].sort();
 
+export async function replaceEmployeeDirectorScope(client, employeeId, directorIds) {
+  const removed = await client.query(`
+    delete from employee_country_director_map where employee_id=$1 returning country_director_id
+  `, [employeeId]);
+  const added = await client.query(`
+    insert into employee_country_director_map (employee_id, country_director_id)
+    select $1, id from unnest($2::text[]) as director(id)
+    on conflict do nothing returning country_director_id
+  `, [employeeId, directorIds]);
+  const sortedIds = ({rows}) => rows.map(row => row.country_director_id).sort();
+  return {before: sortedIds(removed), after: sortedIds(added)};
+}
+
 export const readAssignedRoles = async (client, userId) => (await client.query(`
   select r.name from user_roles ur join roles r on r.id=ur.role_id
   where ur.user_id=$1 order by r.name for share of ur`, [userId])).rows.map(row => row.name);
@@ -48,7 +61,7 @@ export const assertCredentialTarget = async (client, req, userId, getPermissions
 };
 
 export const assignEmployeeRoles = async (client, req, {
-  userId, requestedRoles, newAccount, supportedRoles, getPermissions, audit,
+  userId, requestedRoles, newAccount, supportedRoles, getPermissions, audit, importEvidence,
 }) => {
   await client.query("select pg_advisory_xact_lock(hashtext('workos:security-role-administration'))");
   const previous = await readAssignedRoles(client, userId);
@@ -76,11 +89,12 @@ export const assignEmployeeRoles = async (client, req, {
   await client.query('delete from user_roles where user_id=$1', [userId]);
   for (const role of rows.rows) await client.query('insert into user_roles(user_id,role_id)values($1,$2)', [userId, role.id]);
   await audit(client, req, {module: 'Identity', action: 'Assign User Roles', entityType: 'User', entityId: userId,
-    oldValue: {roles: previous}, newValue: {roles: next}, details: 'Explicit authorized role assignment; employee codes do not grant authority.'});
+    oldValue: {roles: previous}, newValue: {roles: next}, details: 'Explicit authorized role assignment; employee codes do not grant authority.',
+    ...importEvidence});
 };
 
 export const synchronizeEntraBinding = async (client, req, {
-  employeeId, userId, previousSubject, nextSubject, subjectSpecified, getPermissions, audit,
+  employeeId, userId, previousSubject, nextSubject, subjectSpecified, getPermissions, audit, importEvidence,
 }) => {
   if (!subjectSpecified) return;
   const before = previousSubject || null, after = nextSubject || null;
@@ -97,10 +111,18 @@ export const synchronizeEntraBinding = async (client, req, {
       {statusCode:403, code:'MODULE_DISABLED'});
   }
   if (after) {
-    await client.query(`insert into identity_provider_links(id,employee_id,provider,provider_subject,status)
+    const {rows: [saved]} = await client.query(`insert into identity_provider_links(id,employee_id,provider,provider_subject,status)
       values ('identity-link-'||gen_random_uuid()::text,$1,'entra',$2,'Linked')
-      on conflict(employee_id,provider) do update set provider_subject=excluded.provider_subject,status='Linked',updated_at=now()`,
+      on conflict(employee_id,provider) do update set provider_subject=excluded.provider_subject,status='Linked',updated_at=now()
+      returning provenance_reference, status`,
     [employeeId, after]);
+    await audit(client, req, {
+      module: 'Identity', action: 'Set Worker Identity Binding', entityType: 'IdentityProviderLink', entityId: saved.provenance_reference,
+      oldValue: {status: link?.status ?? null, hasEmployeeSubject: Boolean(before), hasUserSubject: Boolean(user?.entra_object_id)},
+      newValue: {status: saved.status, hasEmployeeSubject: true, hasUserSubject: true, providerIdentifierChanged: link?.provider_subject !== after},
+      details: link ? 'Updated the worker login binding.' : 'Created the worker login binding.',
+      sourceIdentifier: saved.provenance_reference, ...importEvidence,
+    });
   } else {
     // A durable revocation record must also cover pre-link legacy identities.
     // Otherwise callbacks can bootstrap the old user subject back into Linked.

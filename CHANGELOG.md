@@ -4,6 +4,26 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Revising an event-specific notification channel policy retains the event key in the prior audit snapshot as well as the saved snapshot.
+
+- Allocation CSV previews use the same assignment dates as apply when a batch moves work between days. Manual, imported and approved changes preserve the business dates in their history.
+
+- Organization setup preserves effective dates in catalog, calendar and holiday history. Closing a reporting period with its original boundaries now works on API instances east of UTC.
+
+- Leave approvals and cancellations preserve the requested calendar dates in their receipts and audit history. Workers can submit a holiday-aware leave quote to another application instance with a different time zone.
+
+- Leave balance saves return and audit the balance after approved and pending absences have been counted. This also covers the first balance created for a worker who has already requested unpaid leave.
+
+- Concurrent changes to a shared leave type, leave policy or holiday calendar retain the preceding saved version in audit history. Calendar history includes the holiday rows replaced by each save.
+
+- Legacy approval and allocation notices reach Email and Teams after the source transaction commits. Operators can inspect a refused delivery’s next scheduled retry. An uncertain delivery stays on hold for reconciliation.
+- Submitted paid-leave amendments use the entitlement for the requested year and leave type.
+- The source scan checks shared modules for prohibited branding, and the production build checks compiled frontend assets.
+- Production builds serialize resolved public settings in a stable order so host environment ordering cannot change asset hashes.
+- Utilization reports and CSV exports withhold whole-worker planned totals when project visibility is incomplete. The planning workspace uses the report date for client deployment hours.
+
+- Updated React Router DOM and React Router to 7.18.7 for the upstream security fixes.
+
 - Named-stage approvers can delegate work, assignment creation, assignment changes and leave within a selected UTC window. Decisions retain their actual actor. Work-stage reminders and overdue notices include eligible delegates. [PR #413](https://github.com/APReddy-AutoBotz/WorkOS/pull/413)
 - Concurrent first-time edits to a role permission retain the committed predecessor. Confirming an existing individual grant preserves its original grantor and records the confirming administrator. [PR #414](https://github.com/APReddy-AutoBotz/WorkOS/pull/414) and [PR #415](https://github.com/APReddy-AutoBotz/WorkOS/pull/415)
 

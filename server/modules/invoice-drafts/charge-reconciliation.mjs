@@ -1,3 +1,6 @@
+import {chargeCurrentFunction} from './contract-charge-sources.mjs';
+import {unbatchedAgingLimit, unbatchedAgingReport} from './unbatched-aging.mjs';
+
 const chargePopulation = `where ev.organization_id=$1 and ev.legal_entity_id=$2 and ($3::text is null or ev.engagement_id=$3)
         and ($5::date is null or ev.eligible_on between $5 and $6)
         and (ev.source_type=$4 or (ev.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT') and exists(
@@ -43,6 +46,40 @@ export async function readChargeBalances(client, scope, engagementId, source, mo
   return rows;
 }
 
+export async function readChargeUnbatchedAging(client, req, source, range, policy) {
+  const scope = req.organizationScope;
+  const {rows} = await client.query(`
+    select item.id as "itemId", item.version as "itemVersion", ev.id as "eventId", ev.version as "eventVersion",
+      ev.engagement_id as "engagementId", ev.eligible_on::text as "eligibleOn", ev.source_type as "sourceType",
+      ev.currency, ev.amount::text as amount
+    from billing_eligibility_events ev
+    join approved_unbilled_items item on item.event_id=ev.id and item.version=ev.version
+      and item.source_type=ev.source_type and item.organization_id=ev.organization_id
+      and item.legal_entity_id=ev.legal_entity_id
+    ${chargePopulation}
+      and ev.eligible_on < $7::date
+      and ($10::date is null or (ev.eligible_on,item.id) > ($10::date,$11::uuid))
+      and not exists (select 1 from invoice_draft_occupancies occ where occ.item_id=item.id and occ.item_version=item.version)
+      and case when ev.source_type=$4 then ${chargeCurrentFunction(source)}(
+        jsonb_populate_record(null::invoice_draft_batches, jsonb_build_object(
+          'organization_id',ev.organization_id,'legal_entity_id',ev.legal_entity_id,
+          'client_id',ev.client_id,'contract_id',ev.contract_id,'engagement_id',ev.engagement_id,
+          'source_type',ev.source_type,'currency',ev.currency,'period_basis','ELIGIBLE_DATE',
+          'period_start',ev.eligible_on,'period_end',ev.eligible_on)),item.id,$8,$9)
+      else exists (
+        select 1 from invoice_credit_source((ev.billing_evidence->>'reviewId')::uuid) credit
+        where credit.organization_id=ev.organization_id and credit.legal_entity_id=ev.legal_entity_id
+          and credit.engagement_id=ev.engagement_id and credit.original_event=ev.reverses_event_id
+          and credit.final_decision=ev.reversal_decision_id and credit.amount=ev.amount and credit.currency=ev.currency
+          and (credit.evidence=ev.billing_evidence or (credit.confirmation is not null
+            and jsonb_set(credit.evidence,'{confirmationId}','null'::jsonb,false)=ev.billing_evidence)))
+      end
+    order by ev.eligible_on,item.id limit ${unbatchedAgingLimit + 1}`,
+  [scope.organizationId,scope.legalEntityId,null,source,range.start,range.end,policy.cutoff,req.user.sub,req.user.activeRole,
+    policy.afterDate ?? null,policy.afterItemId ?? null]);
+  return unbatchedAgingReport(policy, rows);
+}
+
 // Use the pinned installment schedule or approved reversal as the independent source.
 // Compare before aggregating so an offsetting credit cannot conceal a bad charge.
 const chargeSources = {
@@ -69,7 +106,9 @@ const chargeSources = {
       and r.id=ev.service_period_review_id and r.decision='Approved')`,
 };
 
-export async function readChargeControls(client, scope, engagementId, source, range=null) {
+export async function readChargeControls(client, scope, engagementId, source, range=null, includeLineage=false) {
+  // Bind an export to its scoped register and invoice evidence, even when sums and counts match.
+  const currentLineage = includeLineage ? ', compared.lineage' : '';
   const {rows} = await client.query(`
     with population as (
       select ev.* from billing_eligibility_events ev ${chargePopulation}
@@ -96,6 +135,9 @@ export async function readChargeControls(client, scope, engagementId, source, ra
           and art.currency=ev.currency and art.sha256=encode(digest(art.payload,'sha256'),'hex') as artifact_matches,
         cf.id as confirmation_id,cf.artifact_id=art.id and cf.artifact_sha256=art.sha256
           and cf.total=art.total and cf.currency=art.currency as confirmation_matches
+      ${includeLineage ? `, jsonb_build_array(ev.engagement_id,ev.id,ev.version,ev.source_type,
+        ev.eligible_on,ev.currency,ev.amount,ev.reverses_event_id,ev.billing_evidence,
+        item.id,item.version,occ.batch_id,occ.line_id,l.operation_id,art.id,art.sha256,cf.id) as lineage` : ''}
       from population ev
       left join lateral ${chargeSources[source]} charge on ev.source_type=$4
       left join lateral invoice_credit_source(case when ev.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT')
@@ -114,7 +156,7 @@ export async function readChargeControls(client, scope, engagementId, source, ra
       left join invoice_csv_artifacts art on art.batch_id=occ.batch_id and art.organization_id=$1 and art.legal_entity_id=$2
       left join invoice_batch_confirmations cf on cf.batch_id=occ.batch_id and cf.organization_id=$1 and cf.legal_entity_id=$2
     ), checks as (
-    select currency,boundary,observed,matches
+    select currency,boundary,observed,matches${currentLineage}
     from compared cross join lateral (values
       ('Source',true,case when source_currency=currency then source_amount end,source_currency=currency and source_amount=amount),
       ('Eligibility event',true,amount,true),
@@ -131,6 +173,8 @@ export async function readChargeControls(client, scope, engagementId, source, ra
     select ev.currency,'Released historical line',case when l.currency=ev.currency then l.amount end,
       cancelled.id is not null and l.amount=ev.amount and l.currency=ev.currency
         and l.event_id=ev.id and l.eligibility_source_type=ev.source_type and l.billing_evidence=ev.billing_evidence
+      ${includeLineage ? `, jsonb_build_array(ev.engagement_id,ev.id,ev.version,item.id,item.version,
+        l.id,l.batch_id,l.operation_id,l.currency,l.amount,cancelled.id)` : ''}
     from population ev join approved_unbilled_items item on item.event_id=ev.id
       and item.organization_id=$1 and item.legal_entity_id=$2
     join invoice_draft_lines l on l.item_id=item.id and l.item_version=item.version
@@ -142,6 +186,9 @@ export async function readChargeControls(client, scope, engagementId, source, ra
     select currency,boundary,count(*)::int as expected,
       count(observed)::int as observed,trim_scale(coalesce(sum(observed),0))::text as amount,
       count(*) filter(where matches is not true)::int as exceptions
+      ${includeLineage ? `, encode(digest(
+        string_agg(encode(digest(lineage::text,'sha256'),'hex'),'' order by lineage::text),'sha256'),
+        'hex') as lineage_hash` : ''}
     from checks group by currency,boundary order by currency,min(array_position(
       array['Source','Eligibility event','Register item','Current occupancy','Current line','Batch membership','Exported line','Confirmed line','Released historical line'],boundary))`, [...scope,engagementId,source,range?.start ?? null,range?.end ?? null]);
   return rows;

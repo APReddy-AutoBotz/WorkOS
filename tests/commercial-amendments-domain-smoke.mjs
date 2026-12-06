@@ -29,11 +29,18 @@ const makeFixture=()=>{
   const lifecycle=new Map([...roots].map(([type,row])=>[type,life(type,row.id||row.project_id)]));
   const history=new Map([['Contract',[]],['Engagement',[]],['Project',[]]]);
   const state={contract,engagement,project,sibling,roots,lifecycle,history,versions:[term(2),term()],children:[engagement],projects:[project],siblings:[sibling],
-    ownerActive:true,clientActive:true,blocked:false,calls:[],inserts:[],audits:[]};
+    ownerActive:true,clientActive:true,blocked:false,budgetPolicies:null,calls:[],inserts:[],audits:[]};
   const result=rows=>({rows,rowCount:rows.length});
   state.client={async query(sql,values=[]){
     state.calls.push({sql,values});
     if(sql.includes('pg_advisory_xact_lock'))return result([]);
+    if(sql==="select to_regclass('public.budget_approval_policies') is not null as ready")return result([{ready:state.budgetPolicies!==null}]);
+    if(sql.startsWith("select to_regprocedure('budget_approval_value_routing"))return result([{ready:false}]);
+    if(sql.startsWith("select to_jsonb(p)->>'minimum_budget_value'"))return result([{amount:null}]);
+    if(sql==='select budget_approval_current_policy($1,$2,$3,$4) id'){
+      assert.deepEqual(values.slice(0,2),[req.organizationScope.organizationId,req.organizationScope.legalEntityId]);
+      return result([{id:state.budgetPolicies.get(`${values[2]}:${values[3]}`)??null}]);
+    }
     if(sql.includes("at time zone 'UTC'")&&sql.includes(' today'))return result([{today}]);
     if(sql.startsWith('select coalesce(sum(greatest'))return result([{allowed:state.capacityAllowed!==false}]);
     if(sql.includes('from commercial_lifecycle_events where'))return result(state.lifecycle.get(values[2])?[state.lifecycle.get(values[2])]:[]);
@@ -132,7 +139,12 @@ assert.deepEqual(state.audits[0].oldValue,{commercialEventId:applied.id,snapshot
 assert.doesNotMatch(JSON.stringify(state.audits),/SYNTHETIC-PROTECTED|30000\.0002|private-amendment|Synthetic immutable contract terms/);
 const workspace=await getAmendmentWorkspace(state.client,req,'Contract',ids.Contract);assert.equal(workspace.currentTerms.contractVersionId,'version-2');assert.equal(workspace.activationTerms.contractVersionId,'version-1');
 assert.equal(workspace.lifecycle.contractVersionId,'version-1');assert.equal(workspace.sequence,1);assert.equal(workspace.pending,false);
-assert.equal((await getAmendmentWorkspace(state.client,req,'Engagement',ids.Engagement)).currentTerms.contractVersionId,'version-1','contract adoption is not a child cascade');
+const engagementWorkspace=await getAmendmentWorkspace(state.client,req,'Engagement',ids.Engagement);
+assert.equal(engagementWorkspace.currentTerms.contractVersionId,'version-1','contract adoption is not a child cascade');
+assert.equal(engagementWorkspace.budgetPolicyId,undefined);
+state.budgetPolicies=new Map([[`Engagement:${ids.Engagement}`,'policy-synthetic']]);
+assert.equal((await getAmendmentWorkspace(state.client,req,'Engagement',ids.Engagement)).budgetPolicyId,'policy-synthetic');
+assert.equal((await getAmendmentWorkspace(state.client,req,'Project',ids.Project)).budgetPolicyId,undefined);
 
 const child=makeFixture();adoptedParent(child);child.lifecycle.get('Project').state='On Hold';
 const childPreview=await previewAmendment(child.client,req,'Project',ids.Project,input('Project'));

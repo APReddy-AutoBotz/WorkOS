@@ -10,7 +10,10 @@ import {
   type InvoiceApprovalOperation,
 } from '../services/invoiceBatchApprovals';
 import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
+import { OverdueMessageFields, StageDeadline } from './StageDeadline';
+import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
@@ -72,6 +75,7 @@ const InvoiceApprovalEngagement = ({
     [approvals, setApprovals] = useState<InvoiceBatchApproval[]>([]),
     [draftNext, setDraftNext] = useState<string | null>(null),
     [approvalNext, setApprovalNext] = useState<string | null>(null),
+    [overdueOnly, setOverdueOnly] = useState(false),
     [effectivePolicy, setEffectivePolicy] = useState<InvoiceBatchPolicy | null>(null),
     [loaded, setLoaded] = useState(false),
     [batchId, setBatchId] = useState(''),
@@ -89,6 +93,11 @@ const InvoiceApprovalEngagement = ({
     [withdrawReason, setWithdrawReason] = useState('');
   const [from, setFrom] = useState(''),
     [locale, setLocale] = useState(''),
+    [stageDuration, setStageDuration] = useState(''),
+    [reminderLead, setReminderLead] = useState(''),
+    [escalationUser, setEscalationUser] = useState(''),
+    [overdueTitle, setOverdueTitle] = useState(''),
+    [overdueBody, setOverdueBody] = useState(''),
     [completion, setCompletion] = useState(''),
     [fullLineReversals, setFullLineReversals] = useState(false),
     [namedChargeAdjustments, setNamedChargeAdjustments] = useState(false),
@@ -115,6 +124,7 @@ const InvoiceApprovalEngagement = ({
     setApprovals([]);
     setDraftNext(null);
     setApprovalNext(null);
+    setOverdueOnly(false);
     setEffectivePolicy(null);
     setLoaded(false);
     setBatchId('');
@@ -129,6 +139,11 @@ const InvoiceApprovalEngagement = ({
     setWithdrawReason('');
     setFrom('');
     setLocale('');
+    setStageDuration('');
+    setReminderLead('');
+    setEscalationUser('');
+    setOverdueTitle('');
+    setOverdueBody('');
     setCompletion('');
     setFullLineReversals(false);
     setNamedChargeAdjustments(false);
@@ -204,6 +219,7 @@ const InvoiceApprovalEngagement = ({
       setEffectivePolicy(a.effectivePolicy);
       setPolicyId('');
       setApprovalNext(a.approvalsNext);
+      setOverdueOnly(false);
       setCorrections([]);setCorrectionNext(null);
       setDrafts(b.batches);
       setDraftNext(b.nextAfter);
@@ -222,14 +238,17 @@ const InvoiceApprovalEngagement = ({
         setDraftNext(x.nextAfter);
       });
   };
-  const moreApprovals = () => {
-    if (approvalNext)
-      void run(async (c) => {
-        const x = await invoiceBatchApprovals.page(engagementId, approvalNext, c);
-        setApprovals((old) => [...old, ...x.approvals]);
-        setApprovalNext(x.nextAfter);
-      });
-  };
+  const loadApprovals = (after: string | null, overdue: boolean) =>
+    void run(async (c) => {
+      const x = await invoiceBatchApprovals.page(engagementId, after, c, overdue);
+      setApprovals((old) => after ? [...old, ...x.approvals] : x.approvals);
+      setApprovalNext(x.nextAfter);
+      setOverdueOnly(overdue);
+      if (!after) {
+        setSelected('');
+        setInspected(null);
+      }
+    });
   const inspectSource = () => {
     if (batchId)
       void run(async (c) => {
@@ -305,6 +324,12 @@ const InvoiceApprovalEngagement = ({
       locale,
       templates,
       completionInApp: completion === 'yes',
+      ...(stageDuration ? { stageDueMinutes: Number(stageDuration) } : {}),
+      ...(stageDuration && reminderLead ? { reminderLeadMinutes: Number(reminderLead) } : {}),
+      ...(stageDuration && escalationUser.trim() ? { escalationUserId: escalationUser.trim() } : {}),
+      ...(stageDuration && (overdueTitle || overdueBody) ? {
+        overdueTemplate: { key: 'approval.overdue_or_escalated', subject: overdueTitle, body: overdueBody },
+      } : {}),
       ...(namedChargeAdjustments ? { namedChargeAdjustments:true } : {}),
       ...(fullLineReversals ? { fullLineReversals: true } : {}),
     };
@@ -432,6 +457,22 @@ const InvoiceApprovalEngagement = ({
                   onChange={(e) => setLocale(e.target.value)}
                 />
               </label>
+              <label>
+                Invoice review stage duration in minutes (optional)
+                <input type="number" min="1" max="2147483647" step="1" value={stageDuration}
+                  onChange={(e) => setStageDuration(e.target.value)} />
+              </label>
+              {stageDuration && <>
+                <label>Remind invoice approvers before the deadline (minutes, optional)
+                  <input type="number" min="1" max={Number(stageDuration)-1} step="1" disabled={Number(stageDuration)<=1}
+                    value={reminderLead} onChange={(e) => setReminderLead(e.target.value)} />
+                </label>
+                <label>Invoice escalation account ID (optional)
+                  <input value={escalationUser} onChange={(e) => setEscalationUser(e.target.value)} />
+                </label>
+                <OverdueMessageFields enabled subject={overdueTitle} body={overdueBody}
+                  setSubject={setOverdueTitle} setBody={setOverdueBody} />
+              </>}
               <label>
                 Completion in-app
                 <select
@@ -577,9 +618,7 @@ const InvoiceApprovalEngagement = ({
                     {source.lines.map((x) => (
                       <li key={x.id}>
                         Item {x.itemId} version {x.itemVersion} · event {x.eventId} ·{' '}
-                        {'sourceType' in x && x.sourceType === 'FULL_LINE_REVERSAL' ? `${x.evidence.adjustmentKind ?? 'correction'} for line ${x.evidence.originalLineId} · reversal decision ${x.evidence.decisionId}` : 'sourceType' in x
-                          ? x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment} due ${x.evidence.dueOn} · contract version ${x.evidence.contractVersionId}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed period ${x.evidence.startsOn} through ${x.evidence.endsOn} · contract version ${x.evidence.contractVersionId} · review ${x.evidence.reviewId}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.quantity} at ${x.evidence.unitPrice} · acceptance ${x.evidence.reviewId}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn} · statement ${x.evidence.statementId} · review ${x.evidence.reviewId}` : `milestone ${x.evidence.milestoneId}`
-                          : `snapshot ${x.snapshotId}`}{' '}
+                        {invoiceReviewLineDescription(x)}{' '}
                         · {x.currency} {x.amount}
                       </li>
                     ))}
@@ -626,6 +665,10 @@ const InvoiceApprovalEngagement = ({
               </button>
             </fieldset>
           )}
+          <button type="button" disabled={busy || !!pending} onClick={() => loadApprovals(null, !overdueOnly)}>
+            {overdueOnly ? 'Show all invoice reviews' : 'Show overdue invoice reviews'}
+          </button>
+          {overdueOnly && <p role="status">{approvals.length ? 'Showing overdue invoice review stages.' : 'No overdue invoice reviews for this engagement.'}</p>}
           <label>
             Retained review
             <select
@@ -646,7 +689,7 @@ const InvoiceApprovalEngagement = ({
             </select>
           </label>
           {approvalNext && (
-            <button type="button" disabled={busy || !!pending} onClick={moreApprovals}>
+            <button type="button" disabled={busy || !!pending} onClick={() => loadApprovals(approvalNext, overdueOnly)}>
               More invoice reviews
             </button>
           )}
@@ -663,7 +706,7 @@ const InvoiceApprovalEngagement = ({
                 {inspected.batch.lines.map((x) => (
                   <li key={x.id}>
                     Item {x.itemId} · event {x.eventId} ·{' '}
-                    {'sourceType' in x && x.sourceType==='FULL_LINE_REVERSAL' ? `${x.evidence.adjustmentKind ?? 'correction'} for line ${x.evidence.originalLineId} · reversal decision ${x.evidence.decisionId}` : 'sourceType' in x ? x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment} due ${x.evidence.dueOn} · contract version ${x.evidence.contractVersionId}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed period ${x.evidence.startsOn} through ${x.evidence.endsOn} · contract version ${x.evidence.contractVersionId} · review ${x.evidence.reviewId}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.quantity} at ${x.evidence.unitPrice} · acceptance ${x.evidence.reviewId}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn} · statement ${x.evidence.statementId} · review ${x.evidence.reviewId}` : `milestone ${x.evidence.milestoneId}` : `snapshot ${x.snapshotId}`} ·{' '}
+                    {invoiceReviewLineDescription(x)} ·{' '}
                     {x.currency} {x.amount}
                   </li>
                 ))}
@@ -672,6 +715,14 @@ const InvoiceApprovalEngagement = ({
                 Review {chosen?.id} · {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
                 {chosen?.ownerUserId} · preparer {chosen?.preparerUserId}.
               </p>
+              <StageDeadline deadline={chosen?.stageDeadline} />
+              {chosen && <CanonicalDelegationEvidence bindings={chosen.delegations} transitions={chosen.transitions}/>}
+              {chosen?.stageNoticeDeliveries?.length ? <section aria-label="Invoice stage delivery history">
+                <h4>Invoice stage delivery history</h4>
+                {chosen.stageNoticeDeliveries.map(row => <p key={`${row.stage}/${row.kind}`}>
+                  Stage {row.stage+1} · {row.kind} · {row.status} · Attempts {row.attempts}
+                </p>)}
+              </section> : null}
               {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Decide the inspected stage</legend>

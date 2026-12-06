@@ -1,10 +1,11 @@
-import { adminService, allocationService, clientService, employeeService, projectService, timesheetService } from '../services/api';
-import { downloadCsv } from './csv';
+import { adminService, allocationService, clientService, employeeService, projectService, timesheetService, utilizationReportService } from '../services/api';
+import { downloadCsv, downloadCsvText } from './csv';
 
 import { productConfig } from '../config/productConfig';
 import { term, termPlural, termPluralTitle, termTitle } from '../config/terminology';
-import { getOrganizationScope } from '../services/apiClient';
+import { checkBackend, getOrganizationScope, isDemoFallbackAllowed } from '../services/apiClient';
 import type { OrganizationScope } from '../services/apiClient';
+import {captureRateContext, hasRatePermission, isRateContextCurrent} from '../services/rateCandidates';
 const matchesScope = (expected: OrganizationScope | null, current: OrganizationScope | null) => (
   expected?.organizationId === current?.organizationId
   && expected?.legalEntityId === current?.legalEntityId
@@ -25,7 +26,8 @@ export const getReportExportOptions = (): ReportExportOption[] => [
   { id: 'util_report', title: 'Utilization Analysis', description: `Planned and actual utilization summary by ${term('employee')}.`, fileName: 'utilization-report.csv', category: 'Planning' },
   { id: 'timesheet_logs', title: `${termTitle('worklog')} Audit Export`, description: `${termTitle('worklog')} status, entries, work type, and approval evidence.`, fileName: 'timesheets.csv', category: 'Time' },
   { id: 'alloc_matrix', title: 'Allocation Matrix', description: `${termTitle('employee')}-${term('project')} assignments, allocation percentages, and effective dates.`, fileName: 'allocations.csv', category: 'Planning' },
-  { id: 'system_audit', title: 'Full Traceability Audit', description: 'Audit events across master data, reports, imports, exports, and governance.', fileName: 'audit-logs.csv', category: 'Governance' },
+  ...(hasRatePermission('audit.view') && hasRatePermission('reports.export') ? [{ id: 'system_audit', title: 'Full Traceability Audit',
+    description: 'The latest 500 audit records in the selected legal entity.', fileName: 'audit-logs.csv', category: 'Governance' as const }] : []),
 ];
 export const reportExportOptions = getReportExportOptions();
 
@@ -79,16 +81,27 @@ export const downloadReportExport = async (id: string) => {
   } else if (id === 'alloc_matrix') {
     rows = await allocationService.getAll();
   } else if (id === 'system_audit') {
+    if (!isDemoFallbackAllowed() || await checkBackend()) {
+      if (!matchesScope(expectedScope,getOrganizationScope())) return 'cancelled';
+      const context = captureRateContext();
+      if (!context) throw new Error('Select an active scope before downloading audit history.');
+      const result = await adminService.exportScopedAuditHistory({mode:'traceability'},context);
+      if (!isRateContextCurrent(context)) return 'cancelled';
+      downloadCsvText(result.fileName,result.csv);
+      return 'completed';
+    }
     rows = await adminService.getAuditLogs();
   } else {
-    rows = (await employeeService.getAll()).map(e => ({
+    const [employees, report] = await Promise.all([employeeService.getAll(), utilizationReportService.getPlanned()]);
+    const verifiedPlans = new Map(report.rows.map(worker => [worker.id, worker]));
+    rows = employees.map(e => ({
       employeeId: e.employeeId,
       name: e.name,
       department: e.department,
       country: e.country,
-      plannedUtilization: e.plannedUtilization,
+      plannedUtilization: verifiedPlans.get(e.id)?.plannedUtilization ?? '',
       actualUtilization: e.actualUtilization,
-      activeProjectCount: e.activeProjectCount,
+      activeProjectCount: verifiedPlans.get(e.id)?.activeProjectCount ?? '',
       status: e.status,
     }));
   }

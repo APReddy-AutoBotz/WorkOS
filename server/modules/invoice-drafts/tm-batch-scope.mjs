@@ -9,6 +9,6 @@ export const visibleTmInvoiceBatches = batchVisible => `not exists (
   left join work_submission_evidence batch_sub on batch_sub.id=batch_v.submission_id
   left join timesheets batch_h on batch_h.id=batch_sub.timesheet_id
   left join employees batch_worker on batch_worker.id=batch_h.employee_id
-  where (related.item_id=item.id and related.item_version=item.version or related.event_id=ev.reverses_event_id)
+  where (related.item_id=item.id and related.item_version=item.version or related.event_id in (ev.id,ev.reverses_event_id))
     and not coalesce((${batchVisible}),false)
 )`;

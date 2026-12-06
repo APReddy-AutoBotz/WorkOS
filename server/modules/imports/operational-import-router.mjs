@@ -8,9 +8,8 @@ import {resolveWorkSourceIdentityAliases} from '../../../shared/work-source-iden
 import {validateWorkSourceReplacement} from '../work-capture/work-source-identity.mjs';
 import {readSubmissionTiming,assertSubmissionTiming} from '../work-capture/submission-deadline.mjs';
 import {prospectiveImportOvertimeWarnings} from '../work-capture/overtime-policy.mjs';
-import {checkDuplicateEntries,readDuplicateEntryCheck} from '../work-capture/duplicate-entry-check.mjs';
 import {createCsvWorklogProvider} from './worklog-provider.mjs';
-import {resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from '../work-capture/work-evidence.mjs';
+import {resolveWorkEntryMetadataReplacement, readWorkEntryAudit, workEntryAudit} from '../work-capture/work-evidence.mjs';
 import {validateCapturePolicy,assertCaptureReplacementPeriods} from '../work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from '../work-capture/work-hours.mjs';
 import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,validateImportWorkStatus,retainWorkSubmission,WorkPolicyError} from '../work-capture/assignment-work-policy.mjs';
@@ -194,7 +193,6 @@ export const createOperationalImportRouter = ({
   attachImportErrorSourceIdentifiers,
   isAfterToday,
   isWorkDateInsideWeek,
-  toIsoDate,
   round1,
   getSetting,
   assertReportingPeriodAllows,
@@ -207,7 +205,7 @@ export const createOperationalImportRouter = ({
 }) => {
   const requiredFunctions = [requireDatabase, requireAuth, requirePermission, audit, parseBoolean,
     collectDuplicateImportRows, resolveImportApplyRowNumbers, attachImportErrorSourceIdentifiers,
-    isAfterToday, isWorkDateInsideWeek, toIsoDate, round1, getSetting, assertReportingPeriodAllows, sendReportingPeriodError, logError];
+    isAfterToday, isWorkDateInsideWeek, round1, getSetting, assertReportingPeriodAllows, sendReportingPeriodError, logError];
   if (!pool || typeof pool.connect !== 'function'
       || !requiredFunctions.every(value => typeof value === 'function')
       || typeof importErrorRowSchema?.safeParse !== 'function'
@@ -300,7 +298,7 @@ export const createOperationalImportRouter = ({
         }
 
         const previous = row.id
-          ? (await client.query(`select pa.* from project_allocations pa
+          ? (await client.query(`select pa.*,pa.start_date::text,pa.end_date::text from project_allocations pa
             join projects p on p.id=pa.project_id and p.organization_id=pa.organization_id
             join employees e on e.id=pa.employee_id and e.organization_id=pa.organization_id
             where pa.id=$1 and pa.organization_id=$2 and pa.legal_entity_id=$3 and p.legal_entity_id=$3 and e.legal_entity_id=$3 limit 1`,
@@ -344,8 +342,8 @@ export const createOperationalImportRouter = ({
             for (const staged of stagedAllocationChanges) {
               if (staged.previous?.status === 'Active'
                   && staged.previous.employee_id === employee.id
-                  && toIsoDate(staged.previous.start_date) <= row.endDate
-                  && toIsoDate(staged.previous.end_date) >= row.startDate) {
+                  && staged.previous.start_date <= row.endDate
+                  && staged.previous.end_date >= row.startDate) {
                 total -= parseFloat(staged.previous.percentage || 0);
               }
               if (staged.employeeId === employee.id && staged.next.status === 'Active'
@@ -400,7 +398,7 @@ export const createOperationalImportRouter = ({
             comments = excluded.comments,
             updated_at = now()
           where project_allocations.organization_id=excluded.organization_id and project_allocations.legal_entity_id=excluded.legal_entity_id
-          returning *
+          returning *,start_date::text,end_date::text
         `, [
           previous?.id || row.id || null,
           employee.id,
@@ -621,14 +619,13 @@ export const createOperationalImportRouter = ({
           continue;
         }
         let policyEntries,submissionTiming,sourceKeys;
-        let previous,previousEvidence,previousDuplicateCheck;
+        let previous, previousEntries;
         try {
           if(group.entries.length>100)throw new WorkPolicyError('WORK_ENTRY_LIMIT','A work period may contain at most 100 entries.');
           await lockWorkPolicy(client,req,[group.employee.id]);
           previous=(await client.query('select * from timesheets where organization_id = $1 and legal_entity_id = $2 and employee_id = $3 and week_ending = $4 for update',[scope.organizationId,scope.legalEntityId,group.employee.id,group.weekEnding])).rows[0];
           assertTimesheetEditable(previous);
-          previousEvidence=await readWorkEvidenceAudit(client,previous?.id);
-          previousDuplicateCheck=await readDuplicateEntryCheck(client,previous?.id);
+          previousEntries = await readWorkEntryAudit(client, previous?.id);
           await assertCaptureReplacementPeriods(client,req,previous?.id);
           policyEntries=await validateWorkEntries(client,req,group.employee.id,group.entries.map(entry=>({project_id:entry.projectId,work_type:entry.workType,client_name:entry.clientName,category:entry.category,category_code:entry.categoryCode,remark:entry.remark,evidence_url:entry.evidenceUrl,work_reference:entry.workReference,source_identity:entry.sourceIdentity,work_date:entry.workDate,hours:entry.hours,billable:entry.billable})));
           policyEntries=await applyWorkCategories(client,req,group.employee.id,await resolveWorkEntryMetadataReplacement(client,previous?.id,policyEntries));
@@ -686,15 +683,15 @@ export const createOperationalImportRouter = ({
           timesheet=(await client.query("update timesheets set status='Submitted',submitted_at=now(),updated_at=now() where id=$1 returning *",[timesheet.id])).rows[0];
           await retainWorkSubmission(client,req,{...timesheet,week_ending:group.weekEnding},savedEntries,'Timesheet Import CSV');
           if(typeof upsertWorkApproval!=='function')throw new Error('Work import submission requires an approval writer.');
-          await upsertWorkApproval(client,req,{entityType:'Timesheet',entityId:String(timesheet.id),subjectEmployeeId:group.employee.id,requesterId:group.employee.id,requesterName:group.employee.name,status:'Pending',source:'Timesheet Import CSV'});
+          await upsertWorkApproval(client,req,{entityType:'Timesheet',entityId:String(timesheet.id),subjectEmployeeId:group.employee.id,requesterId:group.employee.id,requesterName:group.employee.name,status:'Pending',source:'Timesheet Import CSV',importBatchId});
         }
         await audit(client, req, {
           module: 'Import',
           action: previous ? 'Import Update Timesheet' : 'Import Create Timesheet',
           entityType: 'Timesheet',
           entityId: String(timesheet.id),
-          oldValue: previous?{...previous,entryEvidence:previousEvidence,duplicateEntryCheck:previousDuplicateCheck}:null,
-          newValue: {...timesheet,entryEvidence:savedEntries.map(entry=>({id:entry.id,evidence_url:entry.evidence_url,work_reference:entry.work_reference,source_identity:entry.source_identity,...(entry.category_reference?{category_code:entry.category_code,category_reference:entry.category_reference}:{})})),duplicateEntryCheck:checkDuplicateEntries(savedEntries)},
+          oldValue: previous ? {...previous, ...previousEntries} : null,
+          newValue: {...timesheet, ...workEntryAudit(savedEntries)},
           details: `${previous ? 'Updated' : 'Created'} ${group.status} timesheet for ${group.employee.employee_id}, week ending ${group.weekEnding} from ${parsed.data.fileName}`,
           reason: group.rejectionReason,
           source: 'Timesheet Import CSV',

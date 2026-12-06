@@ -1,8 +1,13 @@
 import { Router } from 'express';
+import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { commercialApprovalRecipients } from '../../../shared/commercial-candidate-approval.mjs';
@@ -158,7 +163,7 @@ export const createTmBillingRouter = (o) => {
     }
     return { row: v, evidence };
   };
-  const context = async (c, r, instanceId, eventId = null, itemId = null) =>
+  const context = async (c, r, instanceId, eventId = null, itemId = null, reviewAuditVersion) =>
     c.query("select set_config('workos.tm_billing_context',$1,true)", [
       JSON.stringify({
         organizationId: scope(r)[0],
@@ -169,6 +174,7 @@ export const createTmBillingRouter = (o) => {
         instanceId,
         eventId,
         itemId,
+        reviewAuditVersion,
       }),
     ]);
   const instance = async (c, r, instanceId, lock = false) => {
@@ -227,13 +233,14 @@ export const createTmBillingRouter = (o) => {
       cancellation: cancel,
     };
   };
-  const audit = async (c, r, action, entityId, instanceId, snapshotId) =>
+  const audit = async (c, r, action, entityId, { oldValue, newValue }) =>
     o.audit(c, r, {
       module: 'T&M Billing Eligibility',
       action,
       entityType: 'TmBillingEligibilityApproval',
       entityId,
-      newValue: { instanceId, snapshotId },
+      oldValue,
+      newValue,
       reason: 'Scoped billing review retained.',
       details: 'Billing review evidence; no cost or margin values in general audit.',
     });
@@ -310,6 +317,11 @@ export const createTmBillingRouter = (o) => {
           "insert into tm_billing_eligibility_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), rid],
         );
+      await enqueueApprovalNoticeChannels(c, r, {
+        eventKey:eventKey,
+        sourceKind:'TmBilling', eventId, recipientId:rid, accountId:item.userId, operationId:r.operationId,
+        templateId:p.id, locale:p.definition.locale, reasons:item.reasons,
+      });
     }
   };
   const outcome = async (c, instanceId) => {
@@ -425,7 +437,9 @@ export const createTmBillingRouter = (o) => {
         action: 'Configure Policy',
         entityType: 'TmBillingPolicy',
         entityId: pid,
-        newValue: { policyId: pid, engagementId: d.engagementId },
+        ...await commercialPolicyPublicationAudit(c, 'tm', pid, scope(r), {
+          newValue: { policyId: pid, engagementId: d.engagementId },
+        }),
         reason: 'Prospective billing review policy.',
         details: 'No role or account grant was created.',
       });
@@ -543,7 +557,9 @@ export const createTmBillingRouter = (o) => {
         ['tm-billing-' + instanceId, instanceId, source.row.workerId],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Review', instanceId, instanceId, i.snapshot_id);
+      await audit(c, r, 'Request Review', instanceId, await commercialReviewStateAudit(c, {
+        instanceId, snapshotId: i.snapshot_id,
+      }));
       return { ...(await envelope(c, r)), approval: await view(c, i), replayed: false };
     }),
   );
@@ -575,6 +591,7 @@ export const createTmBillingRouter = (o) => {
           r.body,
         );
       fence(r, d.expectedOwnerKey);
+      await lockCommercialLifecycle(c,r.organizationScope);
       await authorize(c, r, 'decider');
       const i = await instance(c, r, instanceId, true),
         digest = fingerprint(d);
@@ -665,7 +682,9 @@ export const createTmBillingRouter = (o) => {
           [itemId, eventId, ...scope(r)],
         );
       }
-      await audit(c, r, 'Decide Review', transitionId, i.id, i.snapshot_id);
+      await audit(c, r, 'Decide Review', transitionId, await commercialReviewStateAudit(c, {
+        instanceId: i.id, snapshotId: i.snapshot_id,
+      }, { before: state, decision: d.decision, status }));
       if (!final && d.decision === 'Approved')
         await emit(c, r, i, p, state.sequence + 1, state.currentStage + 1, 'approval.action_required');
       else if (d.decision === 'Rejected')
@@ -728,7 +747,8 @@ export const createTmBillingRouter = (o) => {
       if (state.status !== 'Pending' || state.sequence !== (d.expectedSequence ?? 0))
         throw fail(409, 'TM_BILLING_STAGE_CHANGED', 'Inspect the current billing review stage before cancelling.');
       const cid = randomUUID();
-      await context(c, r, i.id);
+      const evidence = await commercialCancellationAudit(c, i.id, cid);
+      await context(c, r, i.id, null, null, evidence.version);
       await c.query(
         'insert into tm_billing_eligibility_invalidations(id,instance_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)',
         [cid, i.id, r.user.sub, r.user.activeRole, d.requestId, digest, d.reason, r.operationId],
@@ -742,7 +762,7 @@ export const createTmBillingRouter = (o) => {
         action: 'Cancel Review',
         entityType: 'TmBillingEligibilityApproval',
         entityId: cid,
-        newValue: { cancellationId: cid, instanceId: i.id },
+        ...evidence.values,
         reason: 'Protected review cancelled.',
         details: 'No billing item was created.',
       });

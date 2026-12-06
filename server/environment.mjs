@@ -35,6 +35,9 @@ const environmentSchema = z.object({
   PGSSLMODE: z.preprocess((value) => value === '' || value === undefined ? 'disable' : value,
     z.enum(['disable', 'require', 'verify-full'])),
   PGSSLROOTCERT: optionalText,
+  WORKOS_UNBATCHED_MAX_AGE_DAYS: optionalText.transform(value =>
+    value === undefined ? undefined : (/^\d+$/.test(value) ? Number(value) : NaN),
+  ).pipe(z.number().int().min(0).max(36500).optional()),
   LOGIN_RATE_LIMIT: loginLimit(8),
   LOGIN_IP_RATE_LIMIT: loginLimit(64),
   TRUSTED_PROXY_CIDRS: optionalText.refine(value=>{try{parseTrustedProxies(value);return true;}catch{return false;}},'must contain explicit trusted proxy IP addresses or CIDRs'),
@@ -179,6 +182,7 @@ export const validateRuntimeEnvironment = (source = process.env, {purpose = 'ser
     databaseUrl: environment.DATABASE_URL,
     pgSslMode: environment.PGSSLMODE,
     pgSslRootCert: environment.PGSSLROOTCERT,
+    unbatchedMaxAgeDays: environment.WORKOS_UNBATCHED_MAX_AGE_DAYS,
     loginRateLimit: environment.LOGIN_RATE_LIMIT,
     loginIpRateLimit: environment.LOGIN_IP_RATE_LIMIT,
     sessionTtlMs: environment.API_SESSION_TTL_HOURS,

@@ -1,4 +1,5 @@
 import {registerPoCommitments} from './po-commitments.mjs';
+import {lockCommercialLifecycle} from '../commercial-drafting/project-mutation.mjs';
 import {readInvoiceLinePricing} from './line-pricing.mjs';
 import { CREDIT_CSV_SCHEMA } from '../../../shared/correction-invoice-csv.mjs';
 import { correctionArtifact,correctionExportBatch } from './correction-batch.mjs';
@@ -9,6 +10,7 @@ import { registerLineReversalRequests } from './line-reversal-requests.mjs';
 import { approvalBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { loadMilestoneExportBatch } from './milestone-batch.mjs';
 import { milestoneInvoiceCsvArtifact, MILESTONE_INVOICE_CSV_SCHEMA } from './milestone-csv.mjs';
+import { enqueueInvoiceSuccessChannels } from '../notifications/protected-approval-channel-queue.mjs';
 import {
   validInvoiceConfirmationCommand,
   invoiceConfirmationAllowed,
@@ -23,6 +25,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockOrganizationScopeAuthority } from '../../organization-setup.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { invoiceCsvArtifact, INVOICE_CSV_SCHEMA } from './csv.mjs';
@@ -54,16 +57,18 @@ export const createInvoiceCsvRouter = (o) => {
     o.requireDatabase,
     o.requireAuth,
   );
-  const handle = (write, fn) => async (r, res) => {
+  const handle = (write, fn, {sourceLock=false}={}) => async (r, res) => {
     let c,
       begun = false;
     try {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (write && sourceLock) await lockCommercialLifecycle(c,r.organizationScope);
       const out = await fn(c, r);
       await c.query('commit');
       begun = false;
+      if (out.occupancyConflict) return res.status(409).json(out.occupancyConflict);
       res.status(write && !out.replayed ? 201 : 200).json(out);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
@@ -126,7 +131,8 @@ export const createInvoiceCsvRouter = (o) => {
         'notifications.view',
         ...(kind === 'issue-reversal' ? ['commercial.reversal_eligibility.create'] : []),
         ...(['reversal','issue-reversal'].includes(kind) ? ['commercial.invoice_drafts.prepare'] : []),
-        ...(kind === 'create' ? ['commercial.invoice_export.create'] : []),
+        ...(['create', 'deliver'].includes(kind) ? ['commercial.invoice_export.create'] : []),
+        ...(kind === 'deliver' ? ['commercial.invoice_export.deliver'] : []),
       ].sort(),
       held = await c.query(
         'select 1 from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3 and active for share',
@@ -249,16 +255,25 @@ export const createInvoiceCsvRouter = (o) => {
     operationId: f.operation_id,
     createdAt: f.created_at,
   });
-  const audit = async (c, r, action, id, newValue) =>
-    o.audit(c, r, {
+  const audit = async (c, r, action, id, batchRow, legacyValue, outcome) => {
+    const {rows:[{available: stateAudit}]} = await c.query(
+      "select exists(select 1 from schema_migrations where id = '196_wos06_invoice_csv_state_audit') as available",
+    );
+    if (stateAudit) await c.query("select set_config('workos.invoice_csv_audit_version','state-v1',true)");
+    await o.audit(c, r, {
       module: 'Invoice CSV',
       action,
       entityType: 'InvoiceCsvOperation',
       entityId: id,
-      newValue,
+      oldValue: stateAudit ? {batchId: batchRow.id, batchState: batchRow.state, artifactId: null} : null,
+      newValue: stateAudit ? {...legacyValue, ...outcome} : legacyValue,
       reason: 'Scoped invoice-ready CSV operation.',
       details: 'Retained invoice export evidence.',
     });
+  };
+  const auditCsvFailure = (c, r, row, failureId, code) =>
+    audit(c, r, 'Record CSV Failure', failureId, row, {batchId: row.id, failureId, code},
+      {batchState: row.state, artifactId: null});
   registerCorrectionReviewEvidence(router,{handle,authorize,batch,envelope});
   registerCorrectionDrafts(router,{handle,authorize,batch,envelope,audit:o.audit});
   registerIssuedCredits(router, { handle, authorize, envelope });
@@ -272,7 +287,7 @@ export const createInvoiceCsvRouter = (o) => {
       and ($6::uuid is null or b.id>$6) order by b.id limit 51`,[...scope(r),q.engagementId,r.user.sub,r.user.activeRole,q.after??null,q.purpose==='confirmation'])).rows;
     return {...await envelope(c,r),engagementId:q.engagementId,batches:rows.slice(0,50),nextAfter:rows.length>50?rows[49].id:null};
   }));
-  registerPoCommitments(router,{handle,parse,batch,authorize,envelope,audit,fail});
+  registerPoCommitments(router,{handle,parse,batch,authorize,envelope,audit:o.audit,fail});
   router.get('/batches/:id/lines/:lineId/pricing',handle(false,async(c,r)=>{
     parse(z.object({}).strict(),r.query);
     const id=parse(uuid,r.params.id),lineId=parse(uuid,r.params.lineId);
@@ -382,10 +397,12 @@ export const createInvoiceCsvRouter = (o) => {
       };
     }),
   );
-  const providerAudit = (c, r, action, id, newValue) => o.audit(c, r, {
-    module:'Invoice Export', entityType:'InvoiceProviderExport', entityId:id, action, newValue,
+  const providerAudit = (c, r, action, id, {oldValue, newValue}) => o.audit(c, r, {
+    module:'Invoice Export', entityType:'InvoiceProviderExport', entityId:id, action, oldValue, newValue,
     reason:'Scoped delivery of an approved invoice batch.', details:action,
   });
+  const providerAuditLineage = ({batchId, approvalId, finalTransitionId, schemaVersion, sha256}) =>
+    ({batchId, approvalId, finalTransitionId, schemaVersion, sha256});
   const acceptArtifact = async (c, r, { d, row, notificationPolicy, rendered, fp, artifactId }) => {
       await context(c, r, { batchId: d.batchId, artifactId });
       const a = (
@@ -413,10 +430,11 @@ export const createInvoiceCsvRouter = (o) => {
           ],
         )
       ).rows[0];
-      await audit(c, r, 'Accept CSV', artifactId, {
-        batchId: d.batchId,
-        artifactId,
-        sha256: rendered.sha256,
+      await audit(c, r, 'Accept CSV', artifactId, row, {
+        batchId: a.batch_id, artifactId: a.id, sha256: a.sha256,
+      }, {
+        batchState: 'Exported', artifactVersion: a.version, approvalId: a.approval_id,
+        finalTransitionId: a.final_transition_id, schemaVersion: a.schema_version,
       });
       await emitInvoiceExportNotice(c, r, {
         batch: row,
@@ -478,7 +496,10 @@ export const createInvoiceCsvRouter = (o) => {
         o.financeProvider.destinationHash,d.approvalId,d.finalTransitionId,d.lineageHash,
         rendered.schemaVersion,rendered.bytes,rendered.lineCount,rendered.currency,rendered.total,d.reason],
     );
-    await providerAudit(c, r, 'Reserve provider delivery', exportId, {batchId: d.batchId, sha256: rendered.sha256});
+    await providerAudit(c, r, 'Reserve provider delivery', exportId, {
+      newValue: {...providerAuditLineage({...d, sha256: rendered.sha256}), batchState: row.state,
+        deliveryStatus: 'reserved', attemptId: null, artifactId: null},
+    });
     return { ...(await envelope(c, r)), exportId, replayed: false };
   }));
 
@@ -488,8 +509,10 @@ export const createInvoiceCsvRouter = (o) => {
     const { expectedOwnerKey } = parse(z.object({expectedOwnerKey: key}).strict(), r.body);
     if (workApprovalOwner(r) !== expectedOwnerKey)
       throw fail(409, 'INVOICE_CSV_CONTEXT', 'Account, role or scope changed. Reload.');
-    await authorize(c, r, 'create');
-    await assertCommercialAuthority(c, r, 'commercial.invoice_export.deliver');
+    // Serialize provider contact with changes to the selected scope. Authorization
+    // reads the effective profile after any concurrent publication commits.
+    await lockOrganizationScopeAuthority(c, scope(r));
+    await authorize(c, r, 'deliver');
     const reservation = (await c.query(
       'select * from invoice_provider_exports where id=$1 and organization_id=$2 and legal_entity_id=$3',
       [exportId,...scope(r)],
@@ -506,8 +529,13 @@ export const createInvoiceCsvRouter = (o) => {
       [exportId],
     )).rows[0];
     if (accepted) return { ...(await envelope(c,r)), artifact: artifactView(accepted), replayed: true };
-    const rejected = await c.query("select 1 from invoice_provider_attempts where export_id=$1 and result='permanently_rejected'", [exportId]);
-    if (rejected.rowCount) return { ...(await envelope(c,r)), exportId, deliveryStatus:'permanently_rejected', replayed:true };
+    const previous = (await c.query(
+      `select id,result from invoice_provider_attempts where export_id=$1
+       order by (result='permanently_rejected') desc, attempted_at desc, id desc limit 1`,
+      [exportId],
+    )).rows[0];
+    if (previous?.result === 'permanently_rejected')
+      return { ...(await envelope(c,r)), exportId, deliveryStatus:'permanently_rejected', replayed:true };
     const review=(await c.query(
       `select i.id,i.lineage_hash,t.id final_transition_id,
          (invoice_provider_approval_current(b,i) and invoice_provider_actor_valid(b,$2,$3)) current
@@ -540,8 +568,15 @@ export const createInvoiceCsvRouter = (o) => {
       'insert into invoice_provider_attempts(id,export_id,actor_id,active_role,result,artifact_id) values($1,$2,$3,$4,$5,$6)',
       [attemptId,exportId,r.user.sub,r.user.activeRole,deliveryStatus,artifactId],
     );
-    await providerAudit(c,r,'Record provider delivery result',exportId,
-      {batchId:row.id,attemptId,artifactId,deliveryStatus});
+    const lineage = providerAuditLineage({
+      batchId: row.id, approvalId: reservation.approval_id, finalTransitionId: reservation.final_transition_id,
+      schemaVersion: reservation.schema_version, sha256: reservation.sha256,
+    });
+    await providerAudit(c,r,'Record provider delivery result',exportId, {
+      oldValue: {...lineage, batchState: row.state, deliveryStatus: previous?.result ?? 'reserved',
+        attemptId: previous?.id ?? null, artifactId: null},
+      newValue: {...lineage, batchState: artifactId ? 'Exported' : row.state, deliveryStatus, attemptId, artifactId},
+    });
     if (!artifactId) {
       const code = deliveryStatus === 'permanently_rejected' ? 'PROVIDER_DELIVERY_REJECTED' : 'PROVIDER_DELIVERY_UNCONFIRMED';
       await context(c,r,{batchId:row.id,failureId:attemptId});
@@ -551,7 +586,7 @@ export const createInvoiceCsvRouter = (o) => {
         [attemptId,row.id,...scope(r),r.user.sub,r.user.activeRole,reservation.request_fingerprint,
           reservation.reason,code,r.operationId],
       );
-      await audit(c,r,'Record CSV Failure',attemptId,{batchId:row.id,failureId:attemptId,code});
+      await auditCsvFailure(c,r,row,attemptId,code);
       await emitInvoiceExportNotice(c,r,{batch:row,policy:notificationPolicy,resultId:attemptId,kind:'failure'});
       return {...await envelope(c,r), exportId, deliveryStatus, replayed:false};
     }
@@ -628,7 +663,7 @@ export const createInvoiceCsvRouter = (o) => {
             ],
           )
         ).rows[0];
-        await audit(c, r, 'Record CSV Failure', failureId, { batchId: d.batchId, failureId, code: f.code });
+        await auditCsvFailure(c,r,row,failureId,f.code);
         await emitInvoiceExportNotice(c, r, {
           batch: row,
           policy: notificationPolicy,
@@ -738,6 +773,9 @@ export const createInvoiceCsvRouter = (o) => {
       return { ...(await envelope(c, r)), confirmation: confirmationView(x) };
     }),
   );
+  const projectionPending = async (c) => (await c.query(
+    "select to_regprocedure('public.invoice_success_projection_pending(uuid)') as available",
+  )).rows[0]?.available ? 'invoice_success_projection_pending(e.id)' : 'false';
   router.get(
     '/confirmation-notification-status/:requestId',
     handle(false, async (c, r) => {
@@ -756,7 +794,11 @@ export const createInvoiceCsvRouter = (o) => {
       const event =
           (
             await c.query(
-              `select e.*,exists(select 1 from invoice_export_notice_failures f where f.event_id=e.id) and (select count(*) from invoice_export_notice_recipients rec where rec.event_id=e.id)<(select count(distinct y.recipient) from invoice_export_expected_recipients(e)y) delivery_incomplete from invoice_export_notice_events e where e.confirmation_id=$1`,
+              `select e.*,(${await projectionPending(c)} or
+                (exists(select from invoice_export_notice_failures f where f.event_id=e.id)
+                  and (select count(*) from invoice_export_notice_recipients rec where rec.event_id=e.id)<
+                    (select count(distinct y.recipient) from invoice_export_expected_recipients(e)y))) as delivery_incomplete
+              from invoice_export_notice_events e where e.confirmation_id=$1`,
               [x.id],
             )
           ).rows[0] ?? null,
@@ -804,6 +846,7 @@ export const createInvoiceCsvRouter = (o) => {
         { expectedOwnerKey, ...cmd } = input;
       if (expectedOwnerKey !== workApprovalOwner(r))
         throw fail(409, 'INVOICE_CONFIRMATION_CONTEXT', 'Account, role or scope changed.');
+      await lockCommercialLifecycle(c,r.organizationScope);
       await authorize(c, r);
       await assertCommercialAuthority(c, r, 'commercial.invoice_batch.confirm');
       const { row } = await exportBatch(c, r, cmd.batchId, true);
@@ -895,12 +938,19 @@ export const createInvoiceCsvRouter = (o) => {
             ['MILESTONE_ACCEPTANCE','FULL_LINE_REVERSAL','RETAINER_PERIOD','MANAGED_SERVICE_UNIT','MANAGED_SERVICE_PERIOD','FIXED_FEE_INSTALLMENT'].includes(row.source_type) ? [...confirmationArgs,row.source_type] : confirmationArgs,
           )
         ).rows[0];
+      const {rows:[{available: stateAudit}]} = await c.query(
+        "select exists(select 1 from schema_migrations where id = '194_wos06_invoice_confirmation_state_audit') as available",
+      );
+      const artifactEvidence = {batchId: row.id, artifactId: a.id, artifactVersion: a.version, sha256: a.sha256};
+      if (stateAudit) await c.query("select set_config('workos.invoice_confirmation_audit_version','state-v1',true)");
       await o.audit(c, r, {
         module: 'Invoice Billing Confirmation',
         action: 'Record Manual Attestation',
         entityType: 'InvoiceBatchConfirmation',
         entityId: confirmationId,
-        newValue: { confirmationId, batchId: row.id, artifactId: a.id, sha256: a.sha256 },
+        oldValue: stateAudit ? {...artifactEvidence, batchState: row.state, confirmationId: null} : null,
+        newValue: stateAudit ? {...artifactEvidence, batchState: 'Billed/Confirmed', confirmationId}
+          : {confirmationId, batchId: row.id, artifactId: a.id, sha256: a.sha256},
         reason: 'Scoped user attestation.',
         details: 'User-entered reference; no provider verification, payment or ledger posting.',
       });
@@ -952,7 +1002,20 @@ export const createInvoiceCsvRouter = (o) => {
       await exportBatch(c, r, id);
       const rows = (
         await c.query(
-          `select * from (select f.id,'producer'::text kind,f.policy_id,f.created_at from invoice_export_notice_producer_failures f where f.batch_id=$1 and not exists(select 1 from invoice_export_notice_events e where (f.artifact_id is not null and e.artifact_id=f.artifact_id) or (f.failure_id is not null and e.failure_id=f.failure_id) or (f.confirmation_id is not null and e.confirmation_id=f.confirmation_id)) union all select e.id,'event'::text kind,e.policy_id,e.created_at from invoice_export_notice_events e join invoice_export_notice_failures f on f.event_id=e.id where e.batch_id=$1 and not exists(select 1 from invoice_export_notice_recipients x where x.event_id=e.id)) x where ($2::uuid is null or x.id>$2) order by x.id limit 21`,
+          `select * from (
+            select f.id,'producer'::text kind,f.policy_id,f.created_at
+            from invoice_export_notice_producer_failures f where f.batch_id=$1 and not exists(
+              select from invoice_export_notice_events e where
+                (f.artifact_id is not null and e.artifact_id=f.artifact_id)
+                or (f.failure_id is not null and e.failure_id=f.failure_id)
+                or (f.confirmation_id is not null and e.confirmation_id=f.confirmation_id))
+            union all
+            select e.id,'event'::text kind,e.policy_id,e.created_at
+            from invoice_export_notice_events e where e.batch_id=$1 and (
+              ${await projectionPending(c)} or (
+                exists(select from invoice_export_notice_failures f where f.event_id=e.id)
+                and not exists(select from invoice_export_notice_recipients x where x.event_id=e.id)))
+          ) x where ($2::uuid is null or x.id>$2) order by x.id limit 21`,
           [id, q.after ?? null],
         )
       ).rows;
@@ -1023,10 +1086,13 @@ export const createInvoiceCsvRouter = (o) => {
           throw fail(409, 'INVOICE_NOTICE_KEY', 'Original recovery request differs.');
         return { ...(await envelope(c, r)), recovery: recoveryView(old), replayed: true };
       }
+      const pendingProjection = d.eventId ? await projectionPending(c) : 'false';
       const event = d.eventId
           ? (
               await c.query(
-                'select e.* from invoice_export_notice_events e join invoice_export_notice_failures f on f.event_id=e.id where e.id=$1 and e.batch_id=$2',
+                `select e.*,${pendingProjection} as projection_pending
+                from invoice_export_notice_events e where e.id=$1 and e.batch_id=$2 and
+                  (${pendingProjection} or exists(select from invoice_export_notice_failures f where f.event_id=e.id))`,
                 [d.eventId, row.id],
               )
             ).rows[0]
@@ -1043,6 +1109,7 @@ export const createInvoiceCsvRouter = (o) => {
         throw fail(409, 'INVOICE_NOTICE_RECOVERY', 'An incomplete retained notice is required.');
       if (
         event &&
+        !event.projection_pending &&
         (
           await c.query('select count(*)::int n from invoice_export_notice_recipients where event_id=$1', [
             event.id,
@@ -1071,9 +1138,13 @@ export const createInvoiceCsvRouter = (o) => {
       ).rows[0];
       if (!policy) throw fail(409, 'INVOICE_NOTICE_RECOVERY', 'Pinned notice policy is unavailable.');
       const recoveryId = randomUUID();
+      const {rows:[{available: stateAudit}]} = await c.query(
+        "select to_regprocedure('public.invoice_notice_recovery_audit_state(uuid,uuid,uuid)') is not null as available",
+      );
       await c.query("select set_config('workos.invoice_notice_recovery_context',$1,true)", [
         JSON.stringify({
           recoveryId,
+          auditVersion: stateAudit ? 'state-v1' : undefined,
           organizationId: scope(r)[0],
           legalEntityId: scope(r)[1],
           actorId: r.user.sub,
@@ -1100,21 +1171,8 @@ export const createInvoiceCsvRouter = (o) => {
           ],
         )
       ).rows[0];
-      await o.audit(c, r, {
-        module: 'Invoice Export Notifications',
-        action: 'Attempt Notice Recovery',
-        entityType: 'InvoiceExportNoticeRecovery',
-        entityId: recoveryId,
-        newValue: {
-          recoveryId,
-          batchId: row.id,
-          eventId: event?.id ?? null,
-          producerFailureId: producerFailure?.id ?? null,
-        },
-        reason: 'Scoped invoice notification recovery.',
-        details: 'No external delivery; original export is unchanged.',
-      });
-      if (event) await recoverInvoiceExportRecipients(c, r, { batch: row, policy, event, recoveryId });
+      if (event?.projection_pending) await enqueueInvoiceSuccessChannels(c, r, event.id, event.operation_id);
+      else if (event) await recoverInvoiceExportRecipients(c, r, { batch: row, policy, event, recoveryId });
       else {
         const resultId =
             producerFailure.artifact_id ?? producerFailure.failure_id ?? producerFailure.confirmation_id,
@@ -1132,6 +1190,22 @@ export const createInvoiceCsvRouter = (o) => {
           recoveryId,
         });
       }
+      const legacyAudit = {recoveryId, batchId: row.id, eventId: recovery.event_id,
+        producerFailureId: recovery.producer_failure_id};
+      const auditState = stateAudit ? (await c.query(`
+        select current_setting('workos.invoice_notice_recovery_audit_before')::jsonb->'snapshot' as before,
+          invoice_notice_recovery_audit_state($1,$2,$3) as after
+      `, [row.id, recovery.event_id, recovery.producer_failure_id])).rows[0] : null;
+      await o.audit(c, r, {
+        module: 'Invoice Export Notifications',
+        action: 'Attempt Notice Recovery',
+        entityType: 'InvoiceExportNoticeRecovery',
+        entityId: recoveryId,
+        oldValue: auditState?.before,
+        newValue: auditState ? {...legacyAudit, policyId: policy.id, outcome: auditState.after} : legacyAudit,
+        reason: 'Scoped invoice notification recovery.',
+        details: 'Recovery records the outcome for the original invoice operation.',
+      });
       return { ...(await envelope(c, r)), recovery: recoveryView(recovery), replayed: false };
     }),
   );
@@ -1161,7 +1235,15 @@ export const createInvoiceCsvRouter = (o) => {
       const event =
           (
             await c.query(
-              `select e.*,exists(select 1 from invoice_export_notice_failures x where x.event_id=e.id) and ((select count(*) from invoice_export_notice_recipients r where r.event_id=e.id)<(select count(distinct y.recipient) from invoice_export_expected_recipients(e)y) or (e.event_key='invoice_batch.export_failed' and not invoice_alert_route_current(p.route_id,b.organization_id,b.legal_entity_id))) delivery_incomplete from invoice_export_notice_events e join invoice_export_notice_policies p on p.id=e.policy_id join invoice_draft_batches b on b.id=e.batch_id where ($1::uuid is not null and e.artifact_id=$1) or ($2::uuid is not null and e.failure_id=$2)`,
+              `select e.*,(${await projectionPending(c)} or (
+                exists(select from invoice_export_notice_failures x where x.event_id=e.id) and (
+                  (select count(*) from invoice_export_notice_recipients r where r.event_id=e.id)<
+                    (select count(distinct y.recipient) from invoice_export_expected_recipients(e)y)
+                  or (e.event_key='invoice_batch.export_failed' and not invoice_alert_route_current(p.route_id,b.organization_id,b.legal_entity_id)))))
+                as delivery_incomplete
+              from invoice_export_notice_events e join invoice_export_notice_policies p on p.id=e.policy_id
+              join invoice_draft_batches b on b.id=e.batch_id
+              where ($1::uuid is not null and e.artifact_id=$1) or ($2::uuid is not null and e.failure_id=$2)`,
               [a?.id ?? null, f?.id ?? null],
             )
           ).rows[0] ?? null,
@@ -1175,8 +1257,19 @@ export const createInvoiceCsvRouter = (o) => {
       if (!event && !producerFailure)
         throw fail(503, 'INVOICE_NOTICE_UNCONFIRMED', 'Notification status is not yet confirmed.');
       const outbox = event
-        ? ((await c.query('select status from invoice_export_alert_outbox where event_id=$1', [event.id]))
-            .rows[0] ?? null)
+        ? ((await c.query(`select q.id, q.status, r.route_kind
+            from invoice_export_alert_outbox q
+            join invoice_alert_route_versions r on r.id = q.route_id
+            where q.event_id=$1`, [event.id])).rows[0] ?? null)
+        : null;
+      const operationalStatus = outbox?.route_kind === 'OPS_HTTPS'
+        ? ((await c.query(`select case result
+              when 'accepted' then 'Accepted'
+              when 'unconfirmed' then 'Unconfirmed'
+              when 'route_unavailable' then 'RouteUnavailable'
+              end as status
+            from invoice_export_operational_alert_attempts
+            where outbox_id=$1 order by attempt desc limit 1`, [outbox.id])).rows[0]?.status ?? null)
         : null;
       return {
         ...(await envelope(c, r)),
@@ -1186,7 +1279,7 @@ export const createInvoiceCsvRouter = (o) => {
           eventId: event?.id ?? null,
           eventKey: event?.event_key ?? null,
           state: !event ? 'EventUnavailable' : event.delivery_incomplete ? 'DeliveryIncomplete' : 'Recorded',
-          alertOutbox: outbox?.status ?? null,
+          alertOutbox: operationalStatus ?? outbox?.status ?? null,
         },
       };
     }),

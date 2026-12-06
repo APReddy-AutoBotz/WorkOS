@@ -41,7 +41,7 @@ app.use(createOperationalImportRouter({
   resolveImportApplyRowNumbers: () => ({rowNumbers:[2], mappingIsReliable:true}),
   collectDuplicateImportRows: () => ({errors:[], duplicateRowNumbers:new Set()}),
   audit:unused, parseBoolean:unused, attachImportErrorSourceIdentifiers:unused,
-  isAfterToday:unused, isWorkDateInsideWeek:unused, toIsoDate:unused, round1:unused,
+  isAfterToday:unused, isWorkDateInsideWeek:unused, round1:unused,
   getSetting:unused, assertReportingPeriodAllows:unused, REPORTING_PERIOD_OPERATIONS:{},
   ReportingPeriodError:Error, sendReportingPeriodError:() => false, logError:error => diagnostics.push(error.message),
 }));

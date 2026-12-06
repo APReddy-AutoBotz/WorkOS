@@ -401,6 +401,8 @@ export interface NotificationTemplate {
   updatedAt?: string;
 }
 
+export type NotificationFrequency = 'Immediate' | 'Daily';
+
 export interface NotificationPreference {
   id: string;
   employeeId: string;
@@ -409,6 +411,8 @@ export interface NotificationPreference {
   inApp: boolean;
   email: boolean;
   teams: boolean;
+  emailFrequency?: NotificationFrequency;
+  teamsFrequency?: NotificationFrequency;
   updatedAt?: string;
 }
 
@@ -419,6 +423,8 @@ export interface NotificationDeliveryAttempt {
   provider: string;
   status: 'Pending' | 'Delivered' | 'Failed' | string;
   responseMetadata?: Record<string, unknown>;
+  reconciliationAttemptId?: string;
+  nextAttemptAt?: string;
   attemptedAt: string;
 }
 
@@ -466,6 +472,8 @@ export interface TeamsActionToken {
   actionUrl?: string;
   notificationId?: string;
   deliveryStatus?: 'Delivered' | 'Failed' | 'Simulated' | 'Unconfirmed';
+  deliveryAttemptId?: string;
+  deliveryRetryAt?: string;
   expiresAt: string;
   usedAt?: string;
   createdBy?: string;
@@ -504,6 +512,7 @@ export interface IntegrationHealthReport {
   activeRoleMappings: number;
   openActionTokens: number;
   recentFailures: number;
+  invoiceOccupancyConflicts?: number;
   missingIdentityLinks: number;
   missingTeamsLinks: number;
   graphCredentialReady?: boolean;
@@ -789,7 +798,7 @@ export interface UtilizationReport {
   };
   summary: {
     rows: number;
-    averagePlanned: number;
+    averagePlanned: number | null;
     averageActual: number | null;
     actualWorkerCount: number;
     actualBelowThreshold: number;
@@ -798,4 +807,5 @@ export interface UtilizationReport {
     bench: number;
   };
   rows: (Employee & { latestApprovedWeek: string | null })[];
+  unavailablePlans?: Array<Pick<Employee, 'id' | 'employeeId' | 'name' | 'department' | 'actualUtilization'> & { latestApprovedWeek: string | null }>;
 }

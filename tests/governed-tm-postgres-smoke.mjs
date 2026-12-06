@@ -22,6 +22,7 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import { assertCommercialSourceLineageAudit, withMissingCommercialSourceLineage } from './support/commercial-source-lineage-audit-test.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -415,6 +416,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('073_wos06_tm_entry_value_cap'));
       assert.deepEqual((await pool.query('select to_jsonb(v) value from commercial_tm_valuations v where id=$1',[created.id])).rows[0].value,beforeCapUpgrade);
       assert.equal(ok(await request(base+'/valuations/'+created.id)).valuation.result.version,'governed-tm/1');
+      const outsideDay=shift(fx.today,-1);
+      const outsideEntry=randomUUID();
+      const {rows:[outsideSheet]}=await pool.query(`insert into timesheets(employee_id,week_ending,status,total_hours,
+        billable_hours,organization_id,legal_entity_id) values($1,$2,'Approved',2,2,$3,$4) returning id`,
+      [f.ownerId,outsideDay,f.organizationId,f.legalEntityId]);
+      await pool.query(`insert into timesheet_entries(id,timesheet_id,project_id,work_type,work_date,hours)
+        values($1,$2,$3,'Project Work',$4,2)`,[outsideEntry,outsideSheet.id,roots.project.id,outsideDay]);
+      const quality=ok(await request('/api/reports/data-quality'));
+      assert.deepEqual(quality.issues.filter(row=>row.entity_id===outsideEntry).map(row=>row.issue_type),[
+        'Work date outside assignment coverage','Work date outside project or commercial terms',
+      ]);
+      assert.equal(quality.issues.some(row=>row.entity_id===entry.entryId),false);
+      assert.doesNotMatch(JSON.stringify(quality.issues.filter(row=>row.entity_id===outsideEntry)),
+        new RegExp(roots.contract.id+'|'+roots.engagement.id));
+
       assert.deepEqual(
         {
           billableValue: created.result.billableValue,
@@ -427,6 +443,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(created.billingAdoptionId, billing.id);
       assert.equal(created.costAdoptionId, cost.id);
       assert.equal(ok(await request(base + '/valuations', { method: 'POST', body: cmd })).replayed, true);
+      await assertCommercialSourceLineageAudit(pool, {
+        entityType: 'TMValuation', entityId: created.id, actor: ids.manager,
+        expected: { valuationId: created.id, submissionId: cmd.submissionId, entryId: cmd.entryId },
+      });
       assert.equal(
         (await request(base + '/valuations', { method: 'POST', body: { ...cmd, requestId: randomUUID() } }))
           .status,
@@ -653,6 +673,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal((await request(base + '/valuations', { method: 'POST', body: tiedCmd })).status, 409);
       const higher = await makeRate('billing', '90.0000', 2),
         thirdCmd = { ...tiedCmd, requestId: randomUUID(), billingAdoptionId: higher.id };
+      await withMissingCommercialSourceLineage(pool, () => request(base + '/valuations', { method: 'POST', body: thirdCmd }));
+      assert.equal((await pool.query('select count(*)::int n from commercial_tm_valuations where entry_id=$1',
+        [third.entryId])).rows[0].n, 0);
       await pool.query(
         "create function synthetic_tm_audit_failure() returns trigger language plpgsql as $$begin if new.module='T&M Valuation' then raise exception 'Synthetic audit unavailable';end if;return new;end$$;create trigger synthetic_tm_audit_failure before insert on audit_logs for each row execute function synthetic_tm_audit_failure()",
       );
@@ -671,7 +694,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           'drop trigger synthetic_tm_audit_failure on audit_logs;drop function synthetic_tm_audit_failure()',
         );
       }
-      ok(await request(base + '/valuations', { method: 'POST', body: thirdCmd }), 201);
+      const recovered = ok(await request(base + '/valuations', { method: 'POST', body: thirdCmd }), 201).valuation;
+      assert.equal(ok(await request(base + '/valuations', { method: 'POST', body: thirdCmd })).replayed, true);
+      await assertCommercialSourceLineageAudit(pool, {
+        entityType: 'TMValuation', entityId: recovered.id, actor: ids.manager,
+        expected: {
+          valuationId: recovered.id, submissionId: thirdCmd.submissionId, entryId: thirdCmd.entryId,
+          decisionId: recovered.decisionId, engagementId: thirdCmd.engagementId,
+          policyId: policy.id, policyVersion: policy.sequence, policyEffectiveFrom: policy.effectiveFrom,
+          workDate: fx.today, billingAdoptionId: higher.id, hasCostSource: true,
+        },
+      });
       assert.equal(
         ok(await request(base + '/valuations/' + created.id)).valuation.result.billableValue,
         '125.15',
