@@ -193,10 +193,14 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await showSchedule();
       const schedule=page.getByRole('region',{name:'Fixed-fee installments awaiting registration'});
       await schedule.getByText('Verified schedule unavailable for this contract or access level.').waitFor();
+      assert.equal(await schedule.getByText('Warning · Finance / billing',{exact:true}).count(),0);
       await pool.query("insert into user_permission_grants(user_id,permission_key) values($1,'commercial.fixed_fee_eligibility.issue')",[identities.manager.id]);
       await showSchedule();
       await schedule.getByText('1 installment · GBP 10000',{exact:true}).waitFor();
       await schedule.getByText('1 installment · GBP 15000.0001',{exact:true}).waitFor();
+      await schedule.getByText('Warning · Finance / billing',{exact:true}).waitFor();
+      await schedule.getByText('Contract version '+pin,{exact:true}).waitFor();
+      await schedule.getByText('Open the fixed-fee billing schedule for this version and review the due installments for registration.',{exact:true}).waitFor();
       const readinessPromise = page.waitForResponse(response => new URL(response.url()).pathname === `${lifecyclePrefix}/Project/${promoted.id}/readiness`);
       await button(`Inspect closure dependencies for ${promoted.code}`).click();const readinessResponse = await readinessPromise;assert.equal(readinessResponse.status(), 200);const readiness = await readinessResponse.json();
       assert.equal(readiness.available, false);assert.equal(readiness.evidence.openAssignments, 0);assert.equal(readiness.evidence.draftSubmittedWorkLines, 0);assert.equal(readiness.evidence.ownerActive, true);

@@ -899,7 +899,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const contexts = [];
         try {
           const origin = fixture.url;
-          browser = await chromium.launch({ headless: true });
+          browser = await chromium.launch({headless: true, ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath: process.env.WORKOS_CHROMIUM_PATH} : {})});
           const open = async (identity,sessionId=identity.id) => {
             const ctx = await browser.newContext({
               viewport: { width: 1800, height: 1400 },
@@ -1092,8 +1092,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await financeReviewCount('Visible invoice batches under review',1).waitFor();
             await tmBalanceRow.getByRole('cell',{name:'USD',exact:true}).waitFor();
             assert.deepEqual(await tmBalanceRow.getByRole('cell').allTextContents(),['USD','1',source.batch.total,'0',source.batch.total]);
-            await closureDesk.p.getByRole('region',{name:'Visible unregistered T&M valuations'})
-              .getByText('2 valuations · USD 160',{exact:true}).waitFor();
+            const pendingValuations=closureDesk.p.getByRole('region',{name:'Visible unregistered T&M valuations'});
+            await pendingValuations.getByText('2 valuations · USD 160',{exact:true}).waitFor();
+            await pendingValuations.getByText('Warning · Finance / billing',{exact:true}).waitFor();
+            await pendingValuations.getByText('Open T&M billing eligibility and review the retained valuations for registration.',{exact:true}).waitFor();
           }
           for (const [identity, sequence] of [
             [ids.manager, 0],

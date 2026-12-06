@@ -783,7 +783,11 @@ const verifyCommercialDrafting = async reversalScenario => {
       await issuer.page.getByRole('button',{name:'Inspect closure dependencies for SYN-RETAINER-PERIOD',exact:true}).click();
       return issuer.page.getByRole('region',{name:'Approved retainer statements awaiting billing registration'});
     };
-    await (await showRetainerClosure()).getByText('1 statement · GBP 3500',{exact:true}).waitFor();
+    const retainerRegistration=await showRetainerClosure();
+    const billingFollowUp='Warning · Finance / billing';
+    await retainerRegistration.getByText('1 statement · GBP 3500',{exact:true}).waitFor();
+    await retainerRegistration.getByText(billingFollowUp,{exact:true}).waitFor();
+    await retainerRegistration.getByText('Open the retainer billing register and verify the approved statement and responsible billing engagement.',{exact:true}).waitFor();
     await issuer.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
     const issueButton=name=>issuer.page.getByRole('button',{name,exact:true});
     await issueButton('Inspect SYN-RETAINER-PERIOD').click();await issueButton('Inspect approved retainer hours').click();
@@ -844,6 +848,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.deepEqual(await registrationPreflight(finance,savedRetainer.result.id,[eng.body.id]),{blockers:[],unresolvedChecks:[]});
     assert.deepEqual(await retainerEngagementReadiness(),[]);
     await (await showRetainerClosure()).getByText('No approved retainer statements awaiting registration.',{exact:true}).waitFor();
+    assert.equal(await retainerRegistration.getByText(billingFollowUp,{exact:true}).count(),0);
     assert.equal((await issueRetainer({...retainerCommand,reason:'Changed registration'})).status,409);
     assert.equal((await pool.query("select count(*)::int n from billing_eligibility_events where source_type='RETAINER_PERIOD'")).rows[0].n,1);
     await checkBillingIssuanceAudit(finance,issued.body.receipt,'Issue Retainer Charge',{
@@ -1889,7 +1894,9 @@ const verifyCommercialDrafting = async reversalScenario => {
         await billBrowser.page.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE',exact:true}).click();
         return billBrowser.page.getByRole('region',{name:'Approved fixed-period reviews awaiting billing registration'});
       };
-      await (await showPeriodClosure()).getByText('1 review · GBP 100.025',{exact:true}).waitFor();
+      const periodRegistration=await showPeriodClosure();
+      await periodRegistration.getByText('1 review · GBP 100.025',{exact:true}).waitFor();
+      await periodRegistration.getByText('Open Fixed-period billing and verify the approved period and billing engagement before registration.',{exact:true}).waitFor();
       await billBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await billBrowser.page.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       const approvedDesk=billBrowser.page.getByRole('group',{name:'Fixed-period charge review'});
@@ -2287,7 +2294,9 @@ const verifyCommercialDrafting = async reversalScenario => {
         await billPage.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE',exact:true}).click();
         return billPage.getByRole('region',{name:'Accepted managed-service receipts awaiting billing registration'});
       };
-      await (await showUnitClosure()).getByText('1 receipt · GBP 150',{exact:true}).waitFor();
+      const receiptRegistration=await showUnitClosure();
+      await receiptRegistration.getByText('1 receipt · GBP 150',{exact:true}).waitFor();
+      await receiptRegistration.getByText('Open managed-service billing and verify the accepted receipt and its retained charge evidence before registration.',{exact:true}).waitFor();
       await billPage.getByRole('button',{name:'Inspect closure dependencies for SYN-SERVICE-REGISTRATION',exact:true}).click();
       await billPage.getByRole('region',{name:'Accepted managed-service receipts awaiting billing registration in the parent engagement'})
         .getByText('1 receipt · GBP 150',{exact:true}).waitFor();

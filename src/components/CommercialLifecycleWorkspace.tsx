@@ -67,9 +67,17 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => {
     {isValidElement<{id?: string}>(children) ? cloneElement(children, {id}) : children}</div>;
 };
 const recordLabel = (row: RecordRow) => 'number' in row ? row.number : row.code;
-function PendingRegistration({heading, noun, empty, totals, unavailable}: {
+const billingOwner = 'Finance / billing';
+const tmRegistrationAction = 'Open T&M billing eligibility and review the retained valuations for registration.';
+function BillingFollowUp({action, owner = billingOwner, severity = 'Warning'}: {
+  action: string; owner?: string; severity?: 'Warning' | 'Exception';
+}) {
+  return <p className="mt-1 text-sm"><strong>{severity} · {owner}</strong><span className="block">{action}</span></p>;
+}
+
+function PendingRegistration({heading, noun, empty, totals, action, unavailable}: {
   heading: string; noun: 'review' | 'receipt' | 'statement' | 'credit' | 'valuation'; empty: string;
-  totals: RegistrationTotals | null; unavailable?: string;
+  totals: RegistrationTotals | null; action: string; unavailable?: string;
 }) {
   if (totals === null && !unavailable) return null;
   return <section aria-label={heading}>
@@ -77,6 +85,7 @@ function PendingRegistration({heading, noun, empty, totals, unavailable}: {
     {totals === null ? <p>{unavailable}</p> : totals.length === 0 ? <p>{empty}</p> : <dl>{totals.map(row => <div key={row.currency}>
       <dt>{row.currency}</dt><dd>{row.count} {row.count === 1 ? noun : `${noun}s`} · {row.currency} {row.amount}</dd>
     </div>)}</dl>}
+    {totals?.some(row => row.count > 0) && <BillingFollowUp action={action} />}
   </section>;
 }
 function ApprovedPeriodExceptions({exceptions,contractContext}: {
@@ -95,6 +104,8 @@ function ApprovedPeriodExceptions({exceptions,contractContext}: {
           <td>{reasons[row.reason]}</td><td>{row.currency}</td><td>{row.count}</td><td>{row.amount}</td>
         </tr>))}</tbody>
     </table>
+    <BillingFollowUp severity="Exception"
+      action="Compare each approved period with the retained register entry and reconcile the source or overlapping dates." />
   </section>;
 }
 function OutstandingCommercialRegistration({readiness}: {readiness: LifecycleReadiness}) {
@@ -114,22 +125,32 @@ function OutstandingCommercialRegistration({readiness}: {readiness: LifecycleRea
         <dt>Due later</dt>
         <dd>{installments.futureCount} {installments.futureCount===1?'installment':'installments'} · {installments.currency} {installments.futureAmount}</dd>
       </dl> : <p>Verified schedule unavailable for this contract or access level.</p>}
+      {installments && installments.dueCount > 0 && <>
+        <p className="break-all">Contract version {installments.contractVersionId}</p>
+        <BillingFollowUp action="Open the fixed-fee billing schedule for this version and review the due installments for registration." />
+      </>}
     </section>}
     {showManagedService && <PendingRegistration heading={'Approved fixed-period reviews awaiting billing registration'+contractContext}
       noun="review" empty="No approved reviews awaiting registration." totals={evidence.unregisteredApprovedServicePeriods}
+      action="Open Fixed-period billing and verify the approved period and billing engagement before registration."
       unavailable={unavailable} />}
     {(contractView||parentRegistrationModel==='retainer') && <PendingRegistration heading={'Approved retainer statements awaiting billing registration'+contractContext}
       noun="statement" empty="No approved retainer statements awaiting registration."
       totals={evidence.unregisteredApprovedRetainerPeriods}
+      action="Open the retainer billing register and verify the approved statement and responsible billing engagement."
       unavailable={evidence.overlappingApprovedRetainerPeriods?undefined:unavailable} />}
-    {evidence.overlappingApprovedRetainerPeriods &&
-      <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>}
+    {evidence.overlappingApprovedRetainerPeriods && <div>
+      <p>Approved retainer statements cover overlapping service dates. Review them before using a total.</p>
+      <BillingFollowUp severity="Exception"
+        action="Compare the approved statements in the retainer billing register and reconcile their service dates." />
+    </div>}
     {evidence.approvedPeriodRegistrationExceptions &&
       <ApprovedPeriodExceptions exceptions={evidence.approvedPeriodRegistrationExceptions} contractContext={contractContext} />}
     {(showManagedService||entityType==='Engagement') && <PendingRegistration
       heading={'Accepted managed-service receipts awaiting billing registration'+(entityType==='Project'?' in the parent engagement':'')}
       noun="receipt" empty="No accepted receipts with current charge evidence awaiting registration."
-      totals={evidence.unregisteredServiceUnitCharges} unavailable={showManagedService?unavailable:undefined} />}
+      totals={evidence.unregisteredServiceUnitCharges} unavailable={showManagedService?unavailable:undefined}
+      action="Open managed-service billing and verify the accepted receipt and its retained charge evidence before registration." />}
   </>;
 }
 function PendingBillingConfirmation({balances, project}: {balances: UnconfirmedBillingBalances; project: boolean}) {
@@ -162,7 +183,10 @@ function BillingRegisterReconciliation({ledger}: {ledger: BillingLedger}) {
     const status = row.state==='confirmed' ? 'Confirmed'
       : receiptException ? 'Confirmation mismatch' : 'Missing register item';
     return <tr key={source+':'+row.currency+':'+row.state}>
-      <th scope="row">{label}</th><td>{row.currency}</td><td>{status}</td>
+      <th scope="row">{label}</th><td>{row.currency}</td><td>{status}
+        {row.state==='missingRegistration' && <BillingFollowUp severity="Exception"
+          action="Compare the retained eligibility event with the source register and reconcile the missing item." />}
+      </td>
       <td>{receiptException ? row.confirmationExceptions : row.count}</td>
       {receiptException ? <td colSpan={3}>Review the retained invoice</td> : <>
         <td>{row.gross}</td><td>{row.credits}</td><td>{row.net}</td>
@@ -559,7 +583,8 @@ export const CommercialLifecycleWorkspace = () => {
             ? 'Visible approved credits awaiting registration for the project and its engagement'
             : 'Visible approved credits awaiting registration'}
             noun="credit" empty="No visible approved credits awaiting registration."
-            totals={inspection.readiness.evidence.unregisteredApprovedCredits} />
+            totals={inspection.readiness.evidence.unregisteredApprovedCredits}
+            action="Open the approved credit in billing and verify the correction and original charge before registration." />
           <section className="overflow-x-auto" aria-label="Released purchase order balances for the contract">
             <h4 className="font-semibold">Released purchase order balances for the contract</h4>
             {inspection.readiness.evidence.purchaseOrderBalances === null ? <p>Balance review access required or unavailable.</p>
@@ -573,10 +598,17 @@ export const CommercialLifecycleWorkspace = () => {
           </section>
           {inspection.readiness.evidence.tmBilling && <dl className="rounded-lg bg-slate-50 p-3">
             <dt className="font-semibold">Visible approved T&amp;M work entries without a valuation</dt>
-            <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 'Valuation and billing review access required'}</dd>
+            <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 'Valuation and billing review access required'}
+              {(inspection.readiness.evidence.tmBilling.beforeRegistration?.withoutValuation ?? 0)>0 &&
+                <BillingFollowUp owner="Commercial valuation"
+                  action="Review the approved entries in T&M valuation and resolve missing rates or other valuation evidence." />}
+            </dd>
             {inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedTotals == null && <>
               <dt className="mt-2 font-semibold">Visible valued T&amp;M work entries without billing registration</dt>
-              <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 'Valuation and billing review access required'}</dd>
+              <dd>{inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 'Valuation and billing review access required'}
+                {(inspection.readiness.evidence.tmBilling.beforeRegistration?.valuedWithoutRegistration ?? 0)>0 &&
+                  <BillingFollowUp action={tmRegistrationAction} />}
+              </dd>
             </>}
             {inspection.readiness.evidence.unconfirmedBillingBalances === null && <>
               <dt className="font-semibold">Visible time-and-materials charges and credits awaiting billing confirmation</dt>
@@ -585,7 +617,8 @@ export const CommercialLifecycleWorkspace = () => {
           </dl>}
           <PendingRegistration heading="Visible unregistered T&M valuations"
             noun="valuation" empty="No visible unregistered valuations."
-            totals={inspection.readiness.evidence.tmBilling?.beforeRegistration?.valuedTotals ?? null} />
+            totals={inspection.readiness.evidence.tmBilling?.beforeRegistration?.valuedTotals ?? null}
+            action={tmRegistrationAction} />
           {inspection.readiness.evidence.milestoneSettlement &&
             <MilestoneBillingSettlement settlement={inspection.readiness.evidence.milestoneSettlement} scope={inspection.type} />}
           {inspection.readiness.evidence.billingLedger && <BillingRegisterReconciliation ledger={inspection.readiness.evidence.billingLedger} />}

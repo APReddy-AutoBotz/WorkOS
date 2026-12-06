@@ -1482,6 +1482,12 @@ When a visible eligibility event lacks its exact source-scoped register item, th
 
 In Billing Reconciliation, select the engagement and load the report. Read the failed checks beside each affected item. Compare the named source, invoice line, prior release, export or confirmation evidence with the finance owner. Refresh after reconciling the evidence. Export becomes available when the report checks pass and an authorized user supplies a reason. For fixed-fee installments, retainers and managed-service portfolio reports, refresh the report if its source evidence changed before export. This includes changes that leave the currency totals unchanged.
 
+### Follow-up before billing registration
+
+Open **Closure dependencies** for the contract, engagement or project. Use the record heading, UTC check date and billing source when following up. A warning identifies visible approved work awaiting valuation, due installments or approved evidence awaiting registration. Follow the action beside its count. Route missing T&M valuations to the commercial valuation team and registration checks to Finance / billing. Future installments remain visible in the schedule with their separate due-later total.
+
+Finance / billing should investigate exceptions against the retained source and register before relying on the total. Start with the named source for overlapping approved periods, unavailable matching registration evidence or an eligibility event missing its register item. Contract period counts and installments follow the parent contract, so review a shared contract only once when inspecting several engagements. Source permissions determine which checks are visible. Refresh closure dependencies after resolving evidence. This inspection is read-only. Application rollback requires no database migration.
+
 ### Aging of approved-unbilled items
 
 After Finance approves an allowed age, set WORKOS_UNBATCHED_MAX_AGE_DAYS to that whole number of UTC calendar days in the buyer environment. An empty setting leaves aging unconfigured. Load Portfolio reconciliation using the applicable sources and eligibility date range. A warning appears once the difference between the observation date and the item's retained eligibility date is greater than the allowed age. Current invoice occupancy excludes an item from the check. Released items are measured from their original eligibility date. The report identifies the retained register item and eligibility event and assigns follow-up to Finance / billing.
