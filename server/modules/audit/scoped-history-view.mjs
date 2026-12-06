@@ -1,3 +1,4 @@
+import {managedServiceAuditFields} from '../commercial-drafting/managed-service-audit.mjs';
 import {safeNotificationMetadata, safeNotificationDeliveryResults, isNotificationDeliveryEvent} from '../notifications/delivery-diagnostics.mjs';
 
 const sensitiveIdentityKeys = new Set([
@@ -67,13 +68,14 @@ const containsSensitiveIdentityValue = (reference, sensitiveValues) => {
 };
 
 // General audit access is independent of confidential commercial access.
-const fixedFeeAuditFields = {
+const protectedCommercialAuditFields = {
+  ...managedServiceAuditFields,
   'Project Cost': ['id','bindingId','incurredOn','currency','status'],
   'Fixed Fee Transition': ['approvalId','engagementId','policyId','snapshotId'],
   'Fixed Fee Period Statement': ['id','engagementId','periodId','revision','version','token','reductionExplained'],
 };
 
-const sharedFixedFeeAuditValue = (value, entityType, fields) => {
+const sharedCommercialAuditValue = (value, entityType, fields) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   let snapshot = value;
   if (entityType === 'Project Cost' && Object.hasOwn(value,'binding_id')) {
@@ -110,11 +112,11 @@ export const redactAuditHistoryRows = rows => rows.map(row => {
         ? null : redactHistoryText(row[key], sensitiveValues.actionTokens);
     }
   }
-  const financeFields = row.module === 'Commercial Drafting' && Object.hasOwn(fixedFeeAuditFields,row.entity_type)
-    ? fixedFeeAuditFields[row.entity_type] : null;
-  if (financeFields) {
-    redacted.old_value = sharedFixedFeeAuditValue(redacted.old_value,row.entity_type,financeFields);
-    redacted.new_value = sharedFixedFeeAuditValue(redacted.new_value,row.entity_type,financeFields);
+  const commercialFields = row.module === 'Commercial Drafting' && Object.hasOwn(protectedCommercialAuditFields,row.entity_type)
+    ? protectedCommercialAuditFields[row.entity_type] : null;
+  if (commercialFields) {
+    redacted.old_value = sharedCommercialAuditValue(redacted.old_value,row.entity_type,commercialFields);
+    redacted.new_value = sharedCommercialAuditValue(redacted.new_value,row.entity_type,commercialFields);
     redacted.reason = null;
     redacted.details = 'Commercial evidence retained in the scoped finance record.';
   }

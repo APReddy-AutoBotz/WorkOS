@@ -6,6 +6,7 @@ import {actualCatalog} from './support/actual-work-test.mjs';
 import {createAmendmentHierarchy, grantAmendmentPermissions, addUtcDays} from './support/commercial-amendments-test.mjs';
 import {verifyMonthEndDelivery} from './support/month-end-margin-delivery.mjs';
 import {verifyServiceMargin} from './support/service-margin-test.mjs';
+import {assertManagedServiceAudit,refuseManagedServiceAudit} from './support/managed-service-audit-test.mjs';
 for (const marginScenario of [false,true]) await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await migrateCommercialDatabase(pool);
   const {today,identities}=await seedWorkApproval(pool);
@@ -25,14 +26,63 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
         serviceDimensions:['CALL','TICKET'].map(code=>({code,label:code,precision:0,unitPrice:'50',billingPrecision:2}))},
       engagement:{startsOn:today,endsOn:end},project:{startsOn:today,endsOn:end}});
     const base='/engagements/'+engagement.id+'/service-unit-evidence';
-    const capture=(dimensionCode,sourceReference,effortHours)=>post(base,{dimensionCode,sourceReference,effortHours,
-      versionId:pin,serviceDate:today,quantity:'1'},201,identities.reader);
+    const captureBody=(dimensionCode,sourceReference,effortHours)=>({dimensionCode,sourceReference,effortHours,
+      versionId:pin,serviceDate:today,quantity:'1'});
+    const capture=(...input)=>post(base,captureBody(...input),201,identities.reader);
+    if (marginScenario) {
+      await refuseManagedServiceAudit(pool,'Managed Service Evidence','versionId',()=>request(base,{
+        method:'POST',body:captureBody('CALL','OPS-42','3.75'),identity:identities.reader,
+      }));
+      assert.equal((await pool.query('select from commercial_service_unit_evidence')).rowCount,0);
+      assert.equal((await pool.query("select from audit_logs where entity_type='Managed Service Evidence'")).rowCount,0);
+    }
     const receipt=await capture('CALL','OPS-42','3.75');
+    const retainedAudit=await assertManagedServiceAudit(pool,commercialFixture,identities.reader,'Managed Service Evidence',receipt.id,'Recorded',
+      null,{engagementId:engagement.id,versionId:pin,dimensionCode:'CALL',serviceDate:today});
+    const {rows:[evidence]}=await pool.query(`select source_reference,effort_hours::text,operation_id
+      from commercial_service_unit_evidence where id=$1`,[receipt.id]);
+    assert.deepEqual(evidence,{source_reference:'OPS-42',effort_hours:'3.75',operation_id:retainedAudit.operation_id});
     const path=base+'/'+receipt.id+'/reconciliation';
     const read=async()=>{const r=await request(path);assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
     assert.equal((await read()).status,'pending_review');
-    const review=(id,decision)=>post(base+'/'+id+'/review',{decision,reason:'Synthetic delivery verification'},201,identities.first);
+    const reviewPath=id=>base+'/'+id+'/review';
+    const reviewBody=decision=>({decision,reason:'Synthetic delivery verification'});
+    const review=(id,decision)=>post(reviewPath(id),reviewBody(decision),201,identities.first);
+    if (marginScenario) {
+      await refuseManagedServiceAudit(pool,'Managed Service Review','evidenceId',()=>request(reviewPath(receipt.id),{
+        method:'POST',body:reviewBody('Accepted'),identity:identities.first,
+      }));
+      assert.equal((await pool.query('select from commercial_service_unit_reviews where evidence_id=$1',[receipt.id])).rowCount,0);
+      assert.equal((await pool.query("select from audit_logs where entity_type='Managed Service Review'")).rowCount,0);
+    }
     const accepted=await review(receipt.id,'Accepted');
+    assert.deepEqual(await review(receipt.id,'Accepted'),accepted);
+    const reviewAudit=await assertManagedServiceAudit(pool,commercialFixture,identities.first,'Managed Service Review',accepted.id,'Accepted',
+      {status:'Pending'},{evidenceId:receipt.id,decision:'Accepted'});
+    assert.deepEqual((await pool.query('select reason,operation_id from commercial_service_unit_reviews where id=$1',[accepted.id])).rows[0],
+      {reason:reviewBody('Accepted').reason,operation_id:reviewAudit.operation_id});
+    if (marginScenario) {
+      const historical=await pool.query(`insert into audit_logs
+        (user_id,user_name,user_role,active_role,source,module,action,entity_type,entity_id,new_value,details,organization_id,legal_entity_id)
+        select actor_id::text,'synthetic-service-recorder',active_role,active_role,'Web','Commercial Drafting','Recorded','Managed Service Evidence',
+          id::text,jsonb_build_object('versionId',version_id,'sourceReference',source_reference,'effortHours',effort_hours::text),
+          source_reference,organization_id,legal_entity_id
+        from commercial_service_unit_evidence where id=$1 returning id`,[receipt.id]);
+      await pool.query(`insert into user_permission_grants(user_id,permission_key)
+        select $1,unnest($2::text[]) on conflict do nothing`,[identities.second.id,['audit.view','reports.export']]);
+      const activity=await request('/api/v1/audit-logs',{identity:identities.second});
+      assert.equal(activity.status,200,JSON.stringify(activity.body));
+      const rows=activity.body.filter(row=>row.entity_id===receipt.id || row.entity_id===accepted.id);
+      assert.ok(rows.some(row=>row.id===historical.rows[0].id && row.new_value.versionId===pin));
+      assert.ok(rows.some(row=>row.entity_id===accepted.id && row.new_value.decision==='Accepted'));
+      const csv=await request('/api/v1/audit-logs/export',{method:'POST',identity:identities.second,body:{rowIds:rows.map(row=>row.id)}});
+      assert.equal(csv.status,200,JSON.stringify(csv.body));
+      assert.equal(csv.body.recordCount,3);
+      assert.ok(csv.body.csv.includes(receipt.id));
+      for (const content of [JSON.stringify(rows),csv.body.csv]) {
+        assert.doesNotMatch(content,/OPS-42|3\.75|Synthetic delivery verification/);
+      }
+    }
     assert.equal((await read()).status,'no_approved_work');
     await post('/api/v1/work-categories/catalogs',{expectedLatestId:null,effectiveFrom:today,definition:actualCatalog,reason:'Synthetic categories'});
     await adoptStagedPolicy(request,identities,today);

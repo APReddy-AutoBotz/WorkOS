@@ -239,6 +239,7 @@ const expected = [
   '210_wos04_workforce_policy_audits',
   '211_wos07_integration_alert_policy_audit',
   '212_wos06_fixed_fee_finance_audit',
+  '213_wos06_managed_service_audit',
 ];
 
 export function expectedMigrationsFrom(first) {

@@ -61,6 +61,7 @@ async function assertBillingIssuanceAudit(pool, scope, actor, receipt, action, s
   assert.equal(audit.operation_id,audit.issuance_operation_id);
 }
 import {verifyFixedFeeBatchApproval} from './support/fixed-fee-approval-journey.mjs';
+import {assertManagedServiceAudit,refuseManagedServiceAudit} from './support/managed-service-audit-test.mjs';
 import {executeReviewedInvoiceSource,queueInvoiceSource} from './support/reviewed-invoice-source-journey.mjs';
 const verifyCommercialDrafting = async reversalScenario => {
   let recoveryEvidence;
@@ -1694,6 +1695,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       await page.getByText('Support shift · SHIFT · 2 decimal places · GBP 120.0123 per unit · billing rounds to 1 decimals',{exact:true}).waitFor();
       await page.getByRole('listitem').filter({hasText:'2024-01-01 to 2024-01-31 · GBP 100.0250'}).first().waitFor();
       const serviceVersion=saved.result.versions[0].id;
+      const verifyServiceAudit=(actor,type,id,action,oldValue,newValue)=>assertManagedServiceAudit(
+        pool,scope,actor,type,id,action,oldValue,newValue);
       const serviceEng=await apiRequest('/engagements',{method:'POST',body:{...engagement.body,model:'managed_service',code:'SYN-SERVICE-CAPTURE',
         name:'Synthetic unit capture',budget:'100',contractId:saved.result.id,contractVersionId:serviceVersion,startsOn:'2020-01-01',endsOn:'2099-12-31'}});
       assert.equal(serviceEng.status,201,JSON.stringify(serviceEng.body));
@@ -1717,10 +1720,9 @@ const verifyCommercialDrafting = async reversalScenario => {
       }
       assert.equal((await decidePeriod(identities.manager,periodCommand)).status,403);
       assert.equal((await decidePeriod(finance,{...periodCommand,amount:'1'})).status,400);
-      await pool.query("create trigger reject_period_review_audit before insert on audit_logs for each row when(new.entity_type='Managed Service Period Review') execute function reject_test_po_audit()");
-      assert.equal((await decidePeriod(finance,periodCommand)).status,503);
+      await refuseManagedServiceAudit(pool,'Managed Service Period Review','versionId',()=>decidePeriod(finance,periodCommand));
       assert.equal((await apiRequest(periodPath,{identity:finance})).body.review,null);
-      await pool.query('drop trigger reject_period_review_audit on audit_logs');
+      assert.equal((await pool.query("select from audit_logs where entity_type='Managed Service Period Review'")).rowCount,0);
       const valuePeriodGrant='commercial.service_periods.value';
       const periodBrowser=await createContext(finance,['commercial.contracts.view',periodGrant,valuePeriodGrant]);
       await periodBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
@@ -1736,6 +1738,10 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual([periodReview.currency,periodReview.amount,periodReview.versionId],['GBP','100.025',serviceVersion]);
       await periodDesk.getByText(new RegExp(periodReview.id)).waitFor();
       assert.equal((await decidePeriod(finance,periodCommand)).body.review.id,periodReview.id);
+      const periodAudit=await verifyServiceAudit(finance,'Managed Service Period Review',periodReview.id,'Approved',{status:'Pending'},
+        {contractId:saved.result.id,versionId:serviceVersion,startsOn:periods[0].startsOn,endsOn:periods[0].endsOn,currency:'GBP',decision:'Approved'});
+      assert.equal((await pool.query('select operation_id from commercial_service_period_reviews where id=$1',[periodReview.id])).rows[0].operation_id,
+        periodAudit.operation_id);
       assert.equal((await decidePeriod(finance,{...periodCommand,decision:'Rejected'})).status,409);
       assert.equal((await apiRequest(periodPath,{identity:finance})).body.review.id,periodReview.id);
       const periodIssueGrant='commercial.service_periods.issue';
@@ -1924,10 +1930,9 @@ const verifyCommercialDrafting = async reversalScenario => {
       await pool.query(`insert into reporting_periods(id,organization_id,legal_entity_id,code,name,starts_on,ends_on,status,frequency)
         values('syn-period-valuation',$1,$2,'SYN-PVAL','Synthetic service period end',$3,$3,'Open','Weekly')`,[scope.organizationId,scope.legalEntityId,periods[0].endsOn]);
       assert.equal((await periodValue({policyId:historicPolicy,amount:'1'})).status,400);
-      await pool.query("create trigger reject_period_value_audit before insert on audit_logs for each row when(new.entity_type='Service Period Valuation') execute function reject_test_po_audit()");
-      assert.equal((await periodValue({policyId:historicPolicy})).status,503);
+      await refuseManagedServiceAudit(pool,'Service Period Valuation','policyId',()=>periodValue({policyId:historicPolicy}));
       assert.equal((await periodValue()).body.valuation,null);
-      await pool.query('drop trigger reject_period_value_audit on audit_logs');
+      assert.equal((await pool.query("select from audit_logs where entity_type='Service Period Valuation'")).rowCount,0);
       const wrongScope=await apiRequest(pvPath,{identity:finance,method:'POST',scope:{...scope,legalEntityId:'synthetic-unassigned-entity'},body:{policyId:historicPolicy}});
       assert.equal(wrongScope.status,403);
       const registerCount=async()=>Number((await pool.query('select count(*) n from approved_unbilled_items')).rows[0].n);
@@ -1955,6 +1960,10 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual([retained.sourceAmount,retained.amount,retained.policyId,retained.reviewId],['100.025','100.03',historicPolicy,periodReview.id]);
       await pool.query("update reporting_periods set status='Financially Locked' where id='syn-period-valuation'");
       assert.equal((await periodValue({policyId:historicPolicy})).body.id,retained.id);
+      const valuationAudit=await verifyServiceAudit(finance,'Service Period Valuation',retained.id,'Recorded',null,
+        {engagementId:serviceEng.body.id,reviewId:periodReview.id,policyId:historicPolicy,versionId:serviceVersion,endsOn:periods[0].endsOn,currency:'GBP'});
+      assert.equal((await pool.query('select operation_id from commercial_service_period_valuations where id=$1',[retained.id])).rows[0].operation_id,
+        valuationAudit.operation_id);
       await assert.rejects(pool.query('delete from commercial_service_period_valuations where id=$1',[retained.id]));
       const decideOther=(term,who,decision)=>apiRequest(periodPath.replace(periods[0].startsOn,term.startsOn),{method:'POST',identity:who,body:{decision,reason:'Reconcile service delivery exception'}});
       assert.equal((await decideOther(periods[2],finance,'Approved')).status,409);
@@ -2023,8 +2032,8 @@ const verifyCommercialDrafting = async reversalScenario => {
         const {rows}=await linkCheck.query('select service_unit_effort_recorder_current(e) as current from commercial_service_unit_evidence e where e.id=$1',[replay.body.id]);
         assert.deepEqual(rows,[{current:false}]);
       } finally {await linkCheck.query('rollback');linkCheck.release();}
-      const effortAudit=await pool.query("select new_value->>'effortHours' as hours from audit_logs where entity_id=$1 and action='Recorded' and entity_type='Managed Service Evidence'",[replay.body.id]);
-      assert.deepEqual(effortAudit.rows,[{hours:'0.625'}]);
+      await verifyServiceAudit(identities.manager,'Managed Service Evidence',replay.body.id,'Recorded',null,
+        {engagementId:serviceEng.body.id,versionId:serviceVersion,dimensionCode:serviceInput.dimensionCode,serviceDate:serviceInput.serviceDate});
       assert.equal((await capture({...serviceInput,quantity:'2'})).status,409);
       const evidence=await pool.query('select quantity::text,actor_id,recorder_worker_id,recorder_link_generation::text from commercial_service_unit_evidence where engagement_id=$1',[serviceEng.body.id]);
       const generation=(await pool.query('select coalesce(max(generation),0)::text generation from invoice_reviewer_link_changes where account_id=$1',[actorId])).rows[0].generation;
@@ -2326,13 +2335,32 @@ const verifyCommercialDrafting = async reversalScenario => {
       const valuateBody={policyId:policy.id,reviewId:accepted.body.id};
       assert.equal((await valuePost(valuationPath,{...valuateBody,amount:'9000'})).status,400);
       assert.equal((await valuePost(valuationPath,valuateBody,{scope:{...scope,legalEntityId:'synthetic-unassigned-entity'}})).status,403);
-      const futurePolicy=await valuePost(policyPath,{previousId:policy.id,effectiveFrom:future,profile:'disabled',precision:null,reason:'End management valuation'});
+      const policyState=policy=>({engagementId:serviceEng.body.id,effectiveFrom:policy.effectiveFrom,profile:policy.profile,precision:policy.precision});
+      await verifyServiceAudit(finance,'Service Valuation Policy',policy.id,'Recorded',
+        {policyId:historicPolicy,engagementId:serviceEng.body.id,effectiveFrom:'2024-01-01',profile:'approved_period',precision:2},
+        policyState(policy));
+      const nextPolicy={previousId:policy.id,effectiveFrom:future,profile:'disabled',precision:null,reason:'End management valuation'};
+      await refuseManagedServiceAudit(pool,'Service Valuation Policy','policyId',()=>valuePost(policyPath,nextPolicy),{prior:true});
+      assert.equal((await valueRead(policyPath)).body.latest.id,policy.id);
+      assert.equal((await pool.query(`select from audit_logs where entity_type='Service Valuation Policy'
+        and new_value->>'effectiveFrom'=$1 and new_value->>'engagementId'=$2`,[future,serviceEng.body.id])).rowCount,0);
+      const futurePolicy=await valuePost(policyPath,nextPolicy);
       assert.equal(futurePolicy.status,201,JSON.stringify(futurePolicy.body));
+      assert.equal((await valuePost(policyPath,nextPolicy)).body.id,futurePolicy.body.id);
+      await verifyServiceAudit(finance,'Service Valuation Policy',futurePolicy.body.id,'Recorded',
+        {policyId:policy.id,...policyState(policy)},policyState(futurePolicy.body));
+      await refuseManagedServiceAudit(pool,'Service Unit Valuation','reviewId',()=>valuePost(valuationPath,valuateBody));
+      assert.equal((await valueRead(valuationPath)).body.valuation,null);
+      assert.equal((await pool.query("select from audit_logs where entity_type='Service Unit Valuation'")).rowCount,0);
       await op.getByRole('region',{name:'Recorded service evidence'}).getByRole('listitem').filter({hasText:'SYN-SHIFT-1'}).getByRole('button',{name:'Inspect operational valuation',exact:true}).click();
       await op.getByRole('button',{name:'Record operational value',exact:true}).click();
       await op.getByText('Operational management value · GBP 150.02 · 1.25 units at 120.0123',{exact:true}).waitFor();
       const snapshot=await valuePost(valuationPath,valuateBody);
       assert.equal(snapshot.status,201);assert.equal(snapshot.body.versionId,serviceVersion);assert.equal(snapshot.body.amount,'150.02');
+      const unitValueAudit=await verifyServiceAudit(finance,'Service Unit Valuation',snapshot.body.id,'Recorded',null,
+        {evidenceId:replay.body.id,reviewId:accepted.body.id,policyId:policy.id,versionId:serviceVersion,currency:'GBP'});
+      assert.equal((await pool.query('select operation_id from commercial_service_unit_valuations where id=$1',[snapshot.body.id])).rows[0].operation_id,
+        unitValueAudit.operation_id);
       await assert.rejects(pool.query('delete from commercial_service_unit_valuations where id=$1',[snapshot.body.id]));
       await operator.context.close();
       const unpriced=await capture({...serviceInput,sourceReference:'SYN-TICKET-VAL',quantity:'1',dimensionCode:'TICKET'});
