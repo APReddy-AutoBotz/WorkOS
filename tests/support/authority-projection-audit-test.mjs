@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {recordAuditEvent} from '../../server/modules/audit/audit-record.mjs';
-import {redactAuditHistoryRows} from '../../server/modules/audit/scoped-history-view.mjs';
 
 export async function verifyDirectOwnerLossAudit(pool, scope, entityType, entityId, cause) {
   const {rows}=await pool.query(`select user_id=session_user as direct_actor, active_role, source,
@@ -52,10 +51,11 @@ export async function verifyReviewerGenerationAudit(pool, scope, actor) {
     await client.query('savepoint reviewer_link_audit');
     await parent(client,linked);
     await client.query('release savepoint reviewer_link_audit');
-    const {rows:[root]}=await client.query('select * from audit_logs where operation_id=$1',[linked.operationId]);
+    const {rows:[root]}=await client.query(`select a.id,marker.transaction_key
+      from audit_logs a join authority_audit_origins marker on marker.audit_id=a.id
+      where a.operation_id=$1`,[linked.operationId]);
     parentId=root.id;
-    assert.ok(root.authority_origin_transaction);
-    assert.equal(Object.hasOwn(redactAuditHistoryRows([root])[0],'authority_origin_transaction'),false);
+    assert.ok(root.transaction_key);
     await client.query('commit');
 
     const [first]=await evidence();
@@ -63,6 +63,10 @@ export async function verifyReviewerGenerationAudit(pool, scope, actor) {
       [actor.id,actor.role,'Database',null,null,linked.correlationId]);
     assert.deepEqual(first.old_value,{generation:0,linkState:'Unlinked'});
     assert.deepEqual(first.new_value,{generation:1,linkState:'Linked',originOperationId:linked.operationId,originAuditId:parentId});
+    await assert.rejects(client.query(`insert into authority_audit_origins(audit_id,transaction_key)
+      values($1,authority_audit_transaction_key())`,[first.id]),{code:'23514'});
+    await assert.rejects(client.query('update authority_audit_origins set transaction_key=$1 where audit_id=$2',
+      [root.transaction_key,parentId]),/immutable/);
 
     await client.query('begin');
     await client.query(`create function refuse_test_reviewer_generation() returns trigger language plpgsql as $$

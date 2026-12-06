@@ -1,6 +1,10 @@
--- Retain an internal transaction witness on authenticated request audit rows.
--- The insert trigger assigns it even if the writer supplies a different value.
-alter table audit_logs add column authority_origin_transaction text;
+-- Keep request transaction evidence separate from the shared audit record.
+create table authority_audit_origins (
+  audit_id uuid primary key references audit_logs(id),
+  transaction_key text not null
+);
+create index authority_audit_origins_transaction_idx
+  on authority_audit_origins(transaction_key);
 
 -- Include the transaction start time so restored history from another
 -- PostgreSQL cluster cannot match solely on a reused transaction ID.
@@ -8,30 +12,41 @@ create function authority_audit_transaction_key() returns text
 language sql stable set search_path=pg_catalog,public,pg_temp as $$
   select pg_current_xact_id()::text || '/' || extract(epoch from transaction_timestamp())::text
 $$;
-create index audit_logs_authority_origin_transaction_idx on audit_logs(authority_origin_transaction)
-where authority_origin_transaction is not null;
-
 create function stamp_authority_audit_origin() returns trigger
 language plpgsql set search_path=pg_catalog,public,pg_temp as $$
 begin
-  new.authority_origin_transaction:=null;
   if new.user_id<>'system' and nullif(new.active_role,'') is not null
     and nullif(new.operation_id,'') is not null and nullif(new.correlation_id,'') is not null
     and new.source not in ('Database','System','Export','Import','Notify') then
-    new.authority_origin_transaction:=authority_audit_transaction_key();
+    insert into authority_audit_origins(audit_id,transaction_key)
+    values(new.id,authority_audit_transaction_key());
+  end if;
+  return null;
+end $$;
+
+create trigger stamp_authority_audit_origin after insert on audit_logs
+for each row execute function stamp_authority_audit_origin();
+
+create function guard_authority_audit_origin() returns trigger
+language plpgsql set search_path=pg_catalog,public,pg_temp as $$
+begin
+  if pg_trigger_depth()<2 then
+    raise exception 'Authority origins require an inserted request audit' using errcode='23514';
   end if;
   return new;
 end $$;
 
-create trigger stamp_authority_audit_origin before insert on audit_logs
-for each row execute function stamp_authority_audit_origin();
+create trigger guard_authority_audit_origin before insert on authority_audit_origins
+for each row execute function guard_authority_audit_origin();
+create trigger immutable_authority_audit_origin before update or delete on authority_audit_origins
+for each row execute function prevent_audit_log_mutation();
 
 create function record_authority_projection_audit(
   action_name text, entity_kind text, entity_key text, organization text, legal_entity text,
   projection_operation text, previous jsonb, saved jsonb, cause text
 ) returns void language plpgsql set search_path=pg_catalog,public,pg_temp as $$
 declare
-  transaction_key text:=authority_audit_transaction_key();
+  current_transaction text:=authority_audit_transaction_key();
   deployment_projection boolean:=organization is null and legal_entity is null;
   origin record;
   operator_role text:=coalesce(nullif(current_setting('role'),'none'),session_user);
@@ -46,15 +61,16 @@ begin
     count(*) over (partition by case when deployment_projection then null else a.organization_id end,
       case when deployment_projection then null else a.legal_entity_id end) as matching_rows
   into origin
-  from audit_logs a
-  where a.authority_origin_transaction=transaction_key
+  from authority_audit_origins marker join audit_logs a on a.id=marker.audit_id
+  where marker.transaction_key=current_transaction
     and (deployment_projection or (a.organization_id=organization and a.legal_entity_id=legal_entity)
       or (a.organization_id is null and a.legal_entity_id is null))
   order by (a.organization_id is not null) desc,a.id
   limit 1;
 
   if origin.id is not null and exists (
-    select 1 from audit_logs a where a.authority_origin_transaction=transaction_key
+    select 1 from authority_audit_origins marker join audit_logs a on a.id=marker.audit_id
+    where marker.transaction_key=current_transaction
       and (a.user_id,a.user_name,a.active_role,a.operation_id,a.correlation_id) is distinct from
         (origin.user_id,origin.user_name,origin.active_role,origin.operation_id,origin.correlation_id)
   ) then

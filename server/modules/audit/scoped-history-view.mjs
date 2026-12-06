@@ -88,7 +88,7 @@ const sharedCommercialAuditValue = (value, entityType, fields) => {
   return Object.fromEntries(fields.filter(field=>Object.hasOwn(snapshot,field)).map(field=>[field,snapshot[field]]));
 };
 
-export const redactAuditHistoryRows = rows => rows.map(({authority_origin_transaction: _transaction, ...row}) => {
+export const redactAuditHistoryRows = rows => rows.map(row => {
   const sensitiveValues = collectSensitiveHistoryValues([
     row.old_value, row.new_value, row.details, row.reason, row.entity_id, row.source_identifier,
   ]);
