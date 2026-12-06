@@ -240,6 +240,7 @@ const expected = [
   '211_wos07_integration_alert_policy_audit',
   '212_wos06_fixed_fee_finance_audit',
   '213_wos06_managed_service_audit',
+  '214_wos06_retainer_statement_audits',
 ];
 
 export function expectedMigrationsFrom(first) {

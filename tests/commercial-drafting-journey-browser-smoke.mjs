@@ -494,13 +494,11 @@ const verifyCommercialDrafting = async reversalScenario => {
       select $1,k,true from unnest($2::text[]) k on conflict(role_name,permission_key) do update set enabled=true`,[role,reviewGrants]);
     const scopedStatementPath=consumptionPath.replace('retainer-consumption','retainer-statements/2020-01-01');
     const candidate=(await apiRequest(scopedStatementPath)).body;
-    await pool.query(`create function reject_test_statement_audit() returns trigger language plpgsql as $$
-      begin if new.entity_type='Retainer Statement' then raise exception 'Synthetic audit unavailable'; end if; return new; end $$;
-      create trigger reject_test_statement_audit before insert on audit_logs for each row execute function reject_test_statement_audit()`);
-    try {
-      assert.equal((await apiRequest(scopedStatementPath,{method:'POST',body:{sourceHash:candidate.sourceHash,previousId:null,reason:'Synthetic audit rollback'}})).status,503);
-      assert.equal((await pool.query('select 1 from commercial_retainer_statements where version_id=$1',[savedRetainer.result.versions[0].id])).rowCount,0);
-    } finally {await pool.query('drop trigger reject_test_statement_audit on audit_logs');}
+    await refuseManagedServiceAudit(pool,'Retainer Statement','versionId',()=>apiRequest(scopedStatementPath,{
+      method:'POST',body:{sourceHash:candidate.sourceHash,previousId:null,reason:'Synthetic audit rollback'},
+    }));
+    assert.equal((await pool.query('select from commercial_retainer_statements where version_id=$1',[candidate.versionId])).rowCount,0);
+    assert.equal((await pool.query("select from audit_logs where entity_type='Retainer Statement'")).rowCount,0);
     await page.getByLabel('Statement reason').fill('Synthetic closed period reconciliation');
     await button('Prepare statement').click();
     await page.getByText('Statement prepared. Reload to inspect the saved evidence.').waitFor();
@@ -521,7 +519,14 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal((await apiRequest(statementPath+'?statementId='+statementRecord.id,{identity:identities.reader})).status,403);
     assert.equal((await apiRequest(statementPath.replace('2020-01-01','2099-01-01'))).status,409);
     await assert.rejects(pool.query('update commercial_retainer_statements set reason=$1 where id=$2',['Synthetic rewrite',statementRecord.id]));
-    assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_type='Retainer Statement' and entity_id=$1",[statementRecord.id])).rows[0].n,1);
+    const verifyPreparation=async (record,previous=null)=>{
+      const receipt=await assertManagedServiceAudit(pool,scope,identities.manager,'Retainer Statement',record.id,'Prepare',
+        previous && {id:previous.id,sourceHash:previous.sourceHash},
+        {id:record.id,versionId:candidate.versionId,startsOn:candidate.startsOn,sourceHash:record.sourceHash});
+      assert.equal((await pool.query('select operation_id from commercial_retainer_statements where id=$1',[record.id])).rows[0].operation_id,
+        receipt.operation_id);
+    };
+    await verifyPreparation(statementRecord);
     const reviewPath=statementPath+'/review', review=(record,decision,identity=finance)=>apiRequest(reviewPath,{method:'POST',identity,
       body:{statementId:record.id,sourceHash:record.sourceHash,decision,reason:'Synthetic independent review'}});
     assert.equal((await review(statementRecord,'Approved',identities.manager)).status,403);
@@ -537,7 +542,13 @@ const verifyCommercialDrafting = async reversalScenario => {
       const res=await apiRequest(statementPath,{method:'POST',body:{sourceHash:prior.sourceHash,previousId:prior.id,reason:'Synthetic renewed preparation'}});
       assert.equal(res.status,201,JSON.stringify(res.body));return res.body.record;
     };
+    await refuseManagedServiceAudit(pool,'Retainer Statement','sourceHash',()=>apiRequest(statementPath,{
+      method:'POST',body:{sourceHash:statementRecord.sourceHash,previousId:statementRecord.id,reason:'Synthetic renewed preparation'},
+    }),{prior:true});
+    assert.equal((await apiRequest(statementPath)).body.history[0].id,statementRecord.id);
+    assert.equal((await pool.query("select from audit_logs where entity_type='Retainer Statement'")).rowCount,1);
     const second=await reprepare(statementRecord);
+    await verifyPreparation(second,statementRecord);
     assert.equal((await review(statementRecord,'Approved')).status,409,'superseded statements cannot be approved');
     await pool.query("update users set employee_record_id=null where id=$1",[finance.id]);
     await pool.query("update users set employee_record_id='syn-retainer-reviewer' where id=$1",[finance.id]);
@@ -545,9 +556,19 @@ const verifyCommercialDrafting = async reversalScenario => {
     const renewal=await apiRequest(statementPath,{method:'POST',body:{sourceHash:second.sourceHash,previousId:second.id,
       renewReviewIdentity:true,reason:'Renew after reviewer identity was confirmed'}});
     assert.equal(renewal.status,201,JSON.stringify(renewal.body));const renewed=renewal.body.record;
+    await refuseManagedServiceAudit(pool,'Retainer Statement Review','status',()=>review(renewed,'Rejected'),{prior:true});
+    assert.equal((await pool.query('select from commercial_retainer_reviews where statement_id=$1',[renewed.id])).rowCount,0);
+    assert.equal((await pool.query("select from audit_logs where entity_type='Retainer Statement Review'")).rowCount,0);
+    const verifyIndependentDecision=async (record,decision)=>{
+      const receipt=await assertManagedServiceAudit(pool,scope,finance,'Retainer Statement Review',decision.id,decision.decision,
+        {status:'Prepared'},{statementId:record.id,sourceHash:record.sourceHash,decision:decision.decision});
+      assert.equal((await pool.query('select operation_id from commercial_retainer_reviews where id=$1',[decision.id])).rows[0].operation_id,
+        receipt.operation_id);
+    };
     const rejected=await review(renewed,'Rejected');
     assert.equal(rejected.status,201,JSON.stringify(rejected.body));assert.equal(rejected.body.record.review.decision,'Rejected');
     assert.equal((await review(renewed,'Rejected')).body.record.review.id,rejected.body.record.review.id);
+    await verifyIndependentDecision(renewed,rejected.body.record.review);
     assert.equal((await review(renewed,'Approved')).status,409);
     const pending=await reprepare(renewed);
     const hold=await pool.connect();
@@ -583,6 +604,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     const archived=await apiRequest(reviewPath+'?statementId='+third.id,{identity:finance});
     if (currentSchema) assert.deepEqual((await sourceDecisions(finance,savedRetainer.result.id)).retainer,[]);
     assert.equal(archived.status,200);assert.equal(archived.body.record.review.decision,'Approved');
+    await verifyPreparation(third,pending);
+    await verifyIndependentDecision(third,archived.body.record.review);
     assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_type='Retainer Statement Review'")).rows[0].n,2);
     await assert.rejects(pool.query("update commercial_retainer_reviews set reason='Synthetic rewrite' where statement_id=$1",[third.id]));
     const registerPath=scopedStatementPath+'/register',issueGrant='commercial.retainer_eligibility.issue';
