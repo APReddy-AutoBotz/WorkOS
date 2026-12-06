@@ -1,5 +1,5 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
-import {integrationAlertTransaction} from '../integrations/integration-alert-service.mjs';
+import {integrationAlertTransaction, lockCurrentOperationalAlertScope} from '../integrations/integration-alert-service.mjs';
 
 async function dispatchInvoiceAlert(client, {route, audit}) {
   const {rows:[pending]} = await client.query(`
@@ -34,17 +34,11 @@ async function dispatchInvoiceAlert(client, {route, audit}) {
   const scope = {organizationId:pending.organization_id, legalEntityId:pending.legal_entity_id};
   await client.query('select pg_advisory_xact_lock(hashtext($1))',
     [`invoice-alert-route:${scope.organizationId}:${scope.legalEntityId}:${pending.route_key}`]);
-  const {rows:[version]} = await client.query(`
-    select invoice_alert_route_current($1,$2,$3) and exists (
-      select from organizations o join legal_entities l on l.organization_id = o.id
-      where (o.id, l.id) = ($2, $3) and o.status = 'Active' and l.status = 'Active'
-        and (clock_timestamp() at time zone 'UTC')::date between o.effective_from and coalesce(o.effective_to, 'infinity'::date)
-        and (clock_timestamp() at time zone 'UTC')::date between l.effective_from and coalesce(l.effective_to, 'infinity'::date)
-    ) as current
-  `, [pending.route_id, scope.organizationId, scope.legalEntityId]);
+  const {rows:[version]} = await client.query('select invoice_alert_route_current($1,$2,$3) as current',
+    [pending.route_id, scope.organizationId, scope.legalEntityId]);
   const operationId = `invoice-export-alert/${pending.event_id}`;
   let result = 'route_unavailable';
-  if (version.current && route?.destinationHash === pending.destination_hash) {
+  if (version.current && route?.destinationHash === pending.destination_hash && await lockCurrentOperationalAlertScope(client, scope)) {
     const accepted = await route.deliver({
       schemaVersion:'workos-invoice-export-alert/1', operationId, correlationId:pending.event_id,
       eventKey:pending.event_key, policyClass:pending.policy_class, ...scope, observedAt:pending.observed_at,
@@ -70,7 +64,10 @@ async function dispatchInvoiceAlert(client, {route, audit}) {
 }
 
 export async function processInvoiceOperationalAlerts(pool, options) {
-  const {rows:[schema]} = await pool.query("select to_regclass('public.invoice_export_operational_alert_attempts') as ready");
+  const {rows:[schema]} = await pool.query(`
+    select to_regclass('public.invoice_export_operational_alert_attempts') is not null
+      and to_regprocedure('public.integration_alert_scope_current(text,text)') is not null as ready
+  `);
   if (!schema.ready) return false;
   return integrationAlertTransaction(pool, client => dispatchInvoiceAlert(client, options));
 }

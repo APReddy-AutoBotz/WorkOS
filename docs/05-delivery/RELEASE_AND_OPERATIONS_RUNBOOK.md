@@ -361,9 +361,9 @@ Each invocation returns one JSON sample. `sampledAt` uses database time. `pendin
 
 ### Invoice export operational alerts
 
-For invoice export failures, apply migration 161 and configure the deployment HTTPS receiver. An authorized invoice alert route manager chooses **Configured HTTPS receiver** and publishes the route version. The invoice notification policy must select that exact route. Previously queued entries retain their original route version and destination binding.
+For invoice export failures, deploy the release migrations through 218 and configure the deployment HTTPS receiver. An authorized invoice alert route manager chooses **Configured HTTPS receiver** and publishes the route version. The invoice notification policy must select that exact route. Previously queued entries retain their original route version and destination binding.
 
-The receiver accepts `workos-invoice-export-alert/1` with the event key, policy class, scope, observation time, operation ID and correlation ID. It must durably deduplicate by `Idempotency-Key` and acknowledge the same operation ID using the operational alert receipt format below. The worker retries uncertain responses with bounded backoff and reports acceptance through the original export's notification status. Replacing the receiver or deactivating the route prevents automatic rerouting of existing alerts. Retain migration 161, the original routes, outbox entries and attempt evidence during application rollback.
+The receiver accepts `workos-invoice-export-alert/1` with the event key, policy class, scope, observation time, operation ID and correlation ID. It must durably deduplicate by `Idempotency-Key` and acknowledge the same operation ID using the operational alert receipt format below. The worker retries uncertain responses with bounded backoff and reports acceptance through the original export's notification status. The worker checks the legal-entity profile effective today in UTC. An inactive profile holds the existing alert as `route_unavailable` until a scheduled retry has active scope and the original route is valid. Replacing the receiver or deactivating the route prevents automatic rerouting of existing alerts. Retain the original routes, outbox entries and attempt evidence during application rollback.
 
 ### External work-period notices
 

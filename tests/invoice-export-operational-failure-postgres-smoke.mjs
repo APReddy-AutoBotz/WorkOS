@@ -1194,12 +1194,42 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         )).rows;
         const [firstAttempt] = await attempts(external);
         assert.equal(firstAttempt.next_attempt_at - firstAttempt.attempted_at, 60_000);
+        const suspended = await recordSyntheticFailure();
+        const {rows:[profile]} = await pool.query(`update legal_entity_profile_versions set status='Inactive'
+          where (organization_id,legal_entity_id)=($1,$2) and status='Active'
+            and current_date between effective_from and coalesce(effective_to,'infinity'::date) returning id`,
+          [f.organizationId,f.legalEntityId]);
+        assert.ok(profile);
+        try {
+          assert.equal(await runDispatch(receiver), true);
+          assert.equal(sent.length, 1, 'an inactive effective profile must stop the invoice alert');
+        } finally {
+          await pool.query("update legal_entity_profile_versions set status='Active' where id=$1", [profile.id]);
+        }
+        assert.equal(await readAlertStatus(suspended), 'RouteUnavailable');
+        const [heldAttempt] = await attempts(suspended);
+        assert.equal(heldAttempt.result, 'route_unavailable');
         const pendingAlerts = (await readDeliveryHealth(pool)).pendingInvoiceAlerts;
-        await wait(firstAttempt.remaining + 100);
-        const workers = await Promise.all([runDispatch(receiver), runDispatch(receiver)]);
-        assert.equal(workers.filter(Boolean).length, 1);
+        const retryDeadline = performance.now() + 75_000;
+        for (;;) {
+          const [externalAttempts, suspendedAttempts] = await Promise.all([attempts(external), attempts(suspended)]);
+          const remaining = Math.max(externalAttempts[0].remaining, suspendedAttempts[0].remaining);
+          if (remaining === 0) break;
+          assert.ok(performance.now() < retryDeadline, 'PostgreSQL must advance both retry schedules');
+          await wait(remaining);
+        }
+        await pool.query("update legal_entities set status='Inactive' where id=$1", [f.legalEntityId]);
+        try {
+          const workers = await Promise.all(Array.from({length:3}, () => runDispatch(receiver)));
+          assert.equal(workers.filter(Boolean).length, 2);
+        } finally {
+          await pool.query("update legal_entities set status='Active' where id=$1", [f.legalEntityId]);
+        }
         assert.equal(await readAlertStatus(external), 'Accepted');
-        assert.equal((await readDeliveryHealth(pool)).pendingInvoiceAlerts, pendingAlerts - 1);
+        assert.equal(await readAlertStatus(suspended), 'Accepted');
+        assert.deepEqual((await attempts(suspended)).map(({attempt,result}) => [attempt,result]),
+          [[1,'route_unavailable'],[2,'accepted']]);
+        assert.equal((await readDeliveryHealth(pool)).pendingInvoiceAlerts, pendingAlerts - 2);
         assert.equal(await runDispatch(movedReceiver), false);
         const displaced = await recordSyntheticFailure();
         assert.equal(await runDispatch(movedReceiver), true);
@@ -1229,20 +1259,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             where outbox_id=(select id from invoice_export_alert_outbox where event_id=$1)`,
           [external.event.id],
         ), { code: '55000' });
-        assert.deepEqual(sent, Array(2).fill({
-          url: endpoint,
-          key: dispatchOperationId,
-          message: {
-            schemaVersion: 'workos-invoice-export-alert/1',
-            operationId: dispatchOperationId,
-            correlationId: external.event.id,
-            eventKey: 'invoice_batch.export_failed',
-            policyClass: 'OPERATIONAL_CRITICAL',
-            organizationId: f.organizationId,
-            legalEntityId: f.legalEntityId,
-            observedAt: external.event.created_at.toISOString(),
-          },
-        }));
+        const routedAlert = entry => {
+          const operationId = `invoice-export-alert/${entry.event.id}`;
+          return {
+            url:endpoint, key:operationId,
+            message:{
+              schemaVersion:'workos-invoice-export-alert/1', operationId, correlationId:entry.event.id,
+              eventKey:'invoice_batch.export_failed', policyClass:'OPERATIONAL_CRITICAL',
+              organizationId:f.organizationId, legalEntityId:f.legalEntityId,
+              observedAt:entry.event.created_at.toISOString(),
+            },
+          };
+        };
+        assert.equal(sent.length, 3);
+        assert.deepEqual(sent.filter(row => row.key === dispatchOperationId), Array(2).fill(routedAlert(external)));
+        const suspendedDelivery = routedAlert(suspended);
+        assert.deepEqual(sent.filter(row => row.key === suspendedDelivery.key), [suspendedDelivery]);
         assert.equal(ok(await request(csv + '/exports', { method: 'POST', body: external.failureCmd })).replayed, true);
         assert.equal(await readAlertStatus({ failureCmd }), 'Pending');
         assert.equal(ok(await request(csv + '/batches/' + draft.batch.id)).batch.state, 'Approved');
@@ -1254,11 +1286,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ),
           (e) => e.code === 'ICV03',
         );
+        const requestKeys = 'select request_id, result_kind, result_id from invoice_csv_request_keys order by request_id';
+        const requestKeysBeforeRefusal = (await pool.query(requestKeys)).rows;
         await pool.query(
           "create function synthetic_csv_audit_refusal()returns trigger language plpgsql as $$begin if new.module='Invoice CSV' then raise exception 'synthetic audit refusal' using errcode='ICV03';end if;return new;end$$;create trigger synthetic_csv_audit_refusal before insert on audit_logs for each row execute function synthetic_csv_audit_refusal()",
         );
         assert.equal((await request(csv + '/exports', { method: 'POST', body: cmd })).status, 409);
-        assert.equal((await pool.query('select count(*)::int n from invoice_csv_request_keys')).rows[0].n, 3);
+        assert.deepEqual((await pool.query(requestKeys)).rows, requestKeysBeforeRefusal);
         assert.equal(ok(await request(csv + '/batches/' + draft.batch.id)).batch.state, 'Approved');
         await pool.query(
           'drop trigger synthetic_csv_audit_refusal on audit_logs;drop function synthetic_csv_audit_refusal()',
@@ -1407,7 +1441,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).rows[0].n,
           1,
         );
-        assert.equal((await pool.query('select count(*)::int n from invoice_csv_request_keys')).rows[0].n, 4);
+        const requestKeysAfterExport = (await pool.query(requestKeys)).rows;
+        assert.deepEqual(requestKeysAfterExport.filter(row => row.request_id !== cmd.requestId), requestKeysBeforeRefusal);
+        assert.deepEqual(requestKeysAfterExport.find(row => row.request_id === cmd.requestId),
+          {request_id:cmd.requestId,result_kind:'artifact',result_id:result.artifact.id});
         console.log('Invoice CSV diagnostic real API/PostgreSQL passed.');
       }
     },

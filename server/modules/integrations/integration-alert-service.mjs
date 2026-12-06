@@ -36,6 +36,14 @@ const lockIntegrationAuthorityScope = (client, scopeIds) => client.query(`
   select o.id from organizations o join legal_entities l on l.organization_id = o.id
   where (o.id, l.id) = ($1, $2) for share of o, l`, scopeIds);
 
+export async function lockCurrentOperationalAlertScope(client, {organizationId, legalEntityId}) {
+  const scopeIds = [organizationId, legalEntityId];
+  await lockIntegrationAuthorityScope(client, scopeIds);
+  // Read the effective profile after any concurrent profile publication commits.
+  const {rows:[authority]} = await client.query('select integration_alert_scope_current($1,$2) as current', scopeIds);
+  return authority.current;
+}
+
 export async function integrationAlertActor(client, scope, actor, role, permission, lock = false) {
   const args = [scope.organization_id, scope.legal_entity_id, actor, role, permission];
   if (lock) {
@@ -196,18 +204,12 @@ async function dispatchIntegrationAlert(client, {route, audit}) {
 
   const scope = scopeOf(event);
   let result = 'route_unavailable';
-  if (route?.destinationHash === event.route_hash) {
-    const scopeIds = [scope.organizationId, scope.legalEntityId];
-    await lockIntegrationAuthorityScope(client, scopeIds);
-    // Read the effective profile after any concurrent profile publication commits.
-    const {rows:[authority]} = await client.query('select integration_alert_scope_current($1,$2) as current', scopeIds);
-    if (authority.current) {
-      const accepted = await route.deliver({schemaVersion:'workos-integration-alert/1', operationId:event.operation_id,
-        correlationId:event.correlation_id, eventKey:event.event_key, policyClass:event.policy_class, provider:event.provider,
-        ...scope,
-        sampledAt:event.sampled_at, windowStart:event.window_start, failures:event.failures});
-      result = accepted ? 'accepted' : 'unconfirmed';
-    }
+  if (route?.destinationHash === event.route_hash && await lockCurrentOperationalAlertScope(client, scope)) {
+    const accepted = await route.deliver({schemaVersion:'workos-integration-alert/1', operationId:event.operation_id,
+      correlationId:event.correlation_id, eventKey:event.event_key, policyClass:event.policy_class, provider:event.provider,
+      ...scope,
+      sampledAt:event.sampled_at, windowStart:event.window_start, failures:event.failures});
+    result = accepted ? 'accepted' : 'unconfirmed';
   }
   const attempt = event.attempt_count + 1;
   await client.query('insert into integration_alert_attempts (incident_id, attempt, result) values ($1,$2,$3)', [event.id, attempt, result]);
