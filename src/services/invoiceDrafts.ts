@@ -407,6 +407,10 @@ export const reconciliationGrants={
 export type ChargeReportSource=keyof typeof reconciliationGrants;
 const portfolioSource=z.enum(['both','time_and_materials','milestone','fixed-fee','retainer','service-units','service-periods']);
 type PortfolioSource=z.infer<typeof portfolioSource>;
+const agingCursor = z.string().length(47).refine(value => {
+  const [eligibleOn,itemId] = value.split('/');
+  return date.safeParse(eligibleOn).success && uuid.safeParse(itemId).success;
+});
 const canReadPortfolioSource=(source:PortfolioSource)=>{
   if (source==='both' || source==='milestone') return hasRatePermission('commercial.milestone_billing.view');
   return source==='time_and_materials' || hasRatePermission(reconciliationGrants[source]);
@@ -473,7 +477,9 @@ export const invoiceDrafts = {
     end: string,
     source: PortfolioSource,
     c: RateContext | null,
+    agingAfter?: string,
   ) => {
+    if (agingAfter !== undefined && !agingCursor.safeParse(agingAfter).success) return bad();
     const allowed = () =>
       hasRatePermission('commercial.invoice_export.view') &&
       canReadPortfolioSource(source);
@@ -481,7 +487,7 @@ export const invoiceDrafts = {
       return bad();
     const raw = await call(
       'GET',
-      '/reconciliation/portfolio?' + new URLSearchParams({ start, end, source, forExport: 'true' }),
+      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',...(agingAfter ? {agingAfter} : {})}),
       c,
       'view',
     );
@@ -495,6 +501,17 @@ export const invoiceDrafts = {
         source: portfolioSource,
         asOf: instant,
         ...(source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
+        aging: z.object({
+          asOf: date, maxAgeDays: z.number().int().nonnegative(), after: agingCursor.nullable(), next: agingCursor.nullable(),
+          signals: z.array(z.object({
+            itemId: uuid, itemVersion: z.number().int().positive(),
+            eventId: uuid, eventVersion: z.number().int().positive(),
+            engagementId: id, eligibleOn: date, sourceType: z.string().min(1),
+            currency: z.string(), amount, ageDays: z.number().int().positive(),
+            severity: z.literal('warning'), owner: z.string().min(1),
+            reason: z.string().min(1), action: z.string().min(1),
+          }).strict()).max(100),
+        }).strict().optional(),
         exceptionCount: z.number().int().nonnegative(),
       })
       .strict()
@@ -504,7 +521,8 @@ export const invoiceDrafts = {
       !allowed() ||
       parsed.data.start !== start ||
       parsed.data.end !== end ||
-      parsed.data.source !== source
+      parsed.data.source !== source ||
+      (parsed.data.aging?.after ?? null) !== (agingAfter ?? null)
     )
       return bad();
     return parsed.data;
@@ -719,6 +737,7 @@ export const invoiceDrafts = {
           start: string;
           end: string;
           source: PortfolioSource;
+          aging?: {after?: string | null};
           reportToken: string;
           version: 'workos.portfolio-reconciliation/1';
         },
@@ -735,7 +754,8 @@ export const invoiceDrafts = {
       return bad();
     const portfolio = 'source' in report;
     const filters = portfolio
-      ? { start: report.start, end: report.end, source: report.source }
+      ? { start: report.start, end: report.end, source: report.source,
+          ...(report.aging?.after ? {agingAfter:report.aging.after} : {}) }
       : { engagementId: report.engagementId };
     const allowedSource=()=>portfolio ? canReadPortfolioSource(report.source)
       : report.version!=='workos.milestone-reconciliation/1' || hasRatePermission('commercial.milestone_billing.view');
@@ -777,6 +797,7 @@ export const invoiceDrafts = {
             start: date,
             end: date,
             source: portfolioSource,
+            agingAfter: agingCursor.optional(),
             version: z.literal('workos.portfolio-reconciliation/1'),
           })
           .strict(),
@@ -794,7 +815,8 @@ export const invoiceDrafts = {
         !portfolio ||
         out.data.start !== report.start ||
         out.data.end !== report.end ||
-        out.data.source !== report.source
+        out.data.source !== report.source ||
+        (out.data.agingAfter ?? null) !== (report.aging?.after ?? null)
       )
         return bad();
     } else if (portfolio || out.data.engagementId !== report.engagementId) return bad();

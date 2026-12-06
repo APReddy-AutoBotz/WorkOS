@@ -1480,6 +1480,12 @@ When a visible eligibility event lacks its exact source-scoped register item, th
 
 In Billing Reconciliation, select the engagement and load the report. Read the failed checks beside each affected item. Compare the named source, invoice line, prior release, export or confirmation evidence with the finance owner. Refresh after reconciling the evidence. Export becomes available when the report checks pass and an authorized user supplies a reason. For fixed-fee installments, retainers and managed-service portfolio reports, refresh the report if its source evidence changed before export. This includes changes that leave the currency totals unchanged.
 
+### Aging of approved-unbilled items
+
+After Finance approves an allowed age, set WORKOS_UNBATCHED_MAX_AGE_DAYS to that whole number of UTC calendar days in the buyer environment. An empty setting leaves aging unconfigured. Load Portfolio reconciliation using the applicable sources and eligibility date range. A warning appears once the difference between the observation date and the item's retained eligibility date is greater than the allowed age. Current invoice occupancy excludes an item from the check. Released items are measured from their original eligibility date. The report identifies the retained register item and eligibility event and assigns follow-up to Finance / billing.
+
+The report and audited CSV include the current page of up to 100 warnings in eligibility-date and register-ID order. Select Next aging page to continue, including when more than 100 items share an eligibility date. Reopen the report if the policy, observation date or scoped evidence changes before export. The signal requires inspection and does not write to the billing register or invoice state.
+
 ### Billing eligibility reviews
 
 In closure inspection, the **Billing eligibility reviews** section distinguishes pending decisions from reviews whose retained source, policy, owner or named reviewer needs revalidation. Use the milestone acceptance or T&M billing workspace to inspect the review history and follow its cancellation or reissue controls. The latest review for each visible milestone or valuation contributes at most once. Final approvals, rejections and explicit cancellations clear the review count. Project inspection uses the project retained on T&M valuations and the parent engagement's milestones. Review counts require the corresponding source permissions. Application rollback restores the prior inspection view without a database migration.

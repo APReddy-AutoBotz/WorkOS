@@ -216,7 +216,8 @@ const stopApi = async child => {
 
 export const withCommercialApi = async ({databaseUrl, identities, enableLeave = false, timeZone = 'UTC', worklogProvider,
   sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false,
-  teamsProviderFixture = false, opsAlertReceiver = false, runBackgroundWorkers = false, serveStatic = false, apiRoot = root}, test) => {
+  teamsProviderFixture = false, opsAlertReceiver = false, runBackgroundWorkers = false, serveStatic = false, apiRoot = root,
+  unbatchedMaxAgeDays}, test) => {
   const port = await availablePort();
   const secret = sessionSecret || randomBytes(48).toString('base64url');
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -231,6 +232,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     IDENTITY_PROVIDER: 'local', API_SESSION_TTL_HOURS: sessionTtlHours, AUTO_SEED_DEMO: 'false', RESET_DEMO_DATA: 'false',
     ALLOW_TEST_FALLBACK: 'false', VITE_ALLOW_TEST_FALLBACK: 'false', ENTRA_ENABLED: 'false', TEAMS_ENABLED: 'false',
     ...(serveStatic ? {SERVE_STATIC: 'true'} : {}),
+    ...(unbatchedMaxAgeDays === undefined ? {} : {WORKOS_UNBATCHED_MAX_AGE_DAYS: String(unbatchedMaxAgeDays)}),
     NOTIFICATION_PROVIDER: 'mock', TEAMS_PROVIDER: 'mock', EMAIL_PROVIDER: emailProvider,
     ...(teamsProviderFixture ? {TEAMS_PROVIDER:'graph',TEAMS_APP_ID:'fixture-app',GRAPH_TENANT_ID:'tenant-fixture',
       GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret, GRAPH_SENDER_UPN:'sender@example.invalid'} : {}),
@@ -299,7 +301,7 @@ export const closureReviewCounts=(request,type,id,kind)=>async identity=>{
 
 // Shared real-backend fixture for a separate hosted React/browser journey. The
 // caller owns its Vite/browser lifecycle; this wrapper owns PostgreSQL and API.
-export const withCommercialDraftingApi = async (test, {upgrade = false, through = undefined, timeZone = 'UTC', financeProviderFixture = false, afterApi = undefined} = {}) =>
+export const withCommercialDraftingApi = async (test, {upgrade = false, through = undefined, timeZone = 'UTC', financeProviderFixture = false, afterApi = undefined, unbatchedMaxAgeDays} = {}) =>
   withCommercialDatabase(async ({pool, databaseUrl}) => {
     if (upgrade) {
       await withPreCommercialMigrations(async rootDir => {
@@ -314,7 +316,7 @@ export const withCommercialDraftingApi = async (test, {upgrade = false, through 
       await seedCommercialReferences(pool);
     }
     const identities = await seedCommercialIdentities(pool);
-    await withCommercialApi({databaseUrl, identities, timeZone, financeProviderFixture}, async api => test({...api, pool, databaseUrl, identities,
+    await withCommercialApi({databaseUrl, identities, timeZone, financeProviderFixture, unbatchedMaxAgeDays}, async api => test({...api, pool, databaseUrl, identities,
       actorId: identities.manager.id, scope: {organizationId: commercialFixture.organizationId, legalEntityId: commercialFixture.legalEntityId},
       ownerId: commercialFixture.ownerId, clientId: commercialFixture.clientId, attributionId: commercialFixture.businessUnitId,
       businessUnitId: commercialFixture.businessUnitId, costCentreId: commercialFixture.costCentreId}));

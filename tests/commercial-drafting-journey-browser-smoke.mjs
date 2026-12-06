@@ -11,7 +11,8 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {readUnregisteredApprovedServicePeriods} from '../server/modules/commercial-drafting/closure-service-periods.mjs';
 import {readClosureBillingRegisterDependencies} from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
-import {readChargeControls} from '../server/modules/invoice-drafts/charge-reconciliation.mjs';
+import {readChargeControls, readChargeUnbatchedAging} from '../server/modules/invoice-drafts/charge-reconciliation.mjs';
+import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {readClosureContractRegistrationDependencies} from '../server/modules/commercial-drafting/closure-contract-registration.mjs';
 import {readClosureServiceDecisions} from '../server/modules/commercial-drafting/closure-service-decisions.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
@@ -296,6 +297,20 @@ const verifyCommercialDrafting = async reversalScenario => {
     assert.equal(activation.status,201,JSON.stringify(activation.body));
     assert.equal((await issue(identities.reader,{...command,installment:2})).status,409);
     const today=new Date().toISOString().slice(0,10);
+    const verifyAging = async (registered, source, identity, occupied = false) => {
+      if (!currentSchema) return;
+      const q = await pool.query('select eligible_on::text from billing_eligibility_events where id=$1', [registered.eventId]);
+      const eligibleOn = q.rows[0].eligible_on;
+      const req = {organizationScope: scope, user: {sub: identity.id, activeRole: identity.role}};
+      const filters = {start: eligibleOn, end: eligibleOn};
+      const policy = {asOf: shiftCapacityDate(eligibleOn,2), maxAgeDays: 1, cutoff: shiftCapacityDate(eligibleOn,1)};
+      const report = await readChargeUnbatchedAging(pool, req, source, filters, policy);
+      const signal = report.signals.find(row => row.itemId === registered.itemId);
+      if (occupied) assert.equal(signal, undefined);
+      else assert.deepEqual([signal?.itemId,signal?.eventId,signal?.ageDays], [registered.itemId,registered.eventId,2]);
+      const boundary = await readChargeUnbatchedAging(pool, req, source, filters, {...policy,cutoff:eligibleOn,maxAgeDays:2});
+      assert.ok(boundary.signals.every(row => row.itemId !== registered.itemId));
+    };
     const unavailablePeriod=await issue(identities.reader);
     assert.equal(unavailablePeriod.body.error.code,'INSTALLMENT_PERIOD_CLOSED');
     await pool.query(`insert into reporting_periods(id,organization_id,legal_entity_id,code,name,starts_on,ends_on,status,frequency)
@@ -350,6 +365,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       (select count(*) from audit_logs where entity_id=$1::text and action='Approve Installment')::int audits,
       (select count(*) from invoice_draft_lines where event_id=$1::uuid)::int invoice_lines`,[registered.eventId])).rows[0];
     assert.deepEqual(totals,{items:1,audits:1,invoice_lines:0});
+    await verifyAging(registered, 'FIXED_FEE_INSTALLMENT', identities.reader);
     if (currentSchema) {
       const reportClient = await pool.connect();
       try {
@@ -1489,6 +1505,11 @@ const verifyCommercialDrafting = async reversalScenario => {
           const download=await exportedReport.json();
           assert.equal(download.source,reportPath);
           assert.match(download.csv,/expected_records/);
+          if (currentSchema) {
+            assert.match(download.csv,/aging_as_of_date/);
+            assert.match(download.csv,/AGING_POLICY/);
+            await summary.getByRole('region',{name:'Unbatched billing aging'}).getByText(/Allowed age 0 calendar days/).waitFor();
+          }
           assert.match(download.csv,/Confirmed credits/);
           assert.equal((await pool.query("select new_value->>'artifactSha256' hash from audit_logs where entity_id=$1 and action='Export Portfolio Billing Reconciliation'",[download.requestId])).rows[0].hash,download.sha256);
 
@@ -1516,6 +1537,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     };
     const verifyContractChargeDraft=async({engagementId,receipt,reviewId,permissions,prefix,availablePath,expectedLineAmount=receipt.amount})=>{
       const preparing=await createContext(finance,[...draftGrants,...permissions]);
+      const source = {retainer:'RETAINER_PERIOD',period:'MANAGED_SERVICE_PERIOD',unit:'MANAGED_SERVICE_UNIT'}[prefix];
+      await verifyAging(receipt, source, finance);
       const draftPage=preparing.page;
       await draftPage.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       const desk=draftPage.getByRole('region',{name:'Invoice-ready draft batches'});
@@ -1548,6 +1571,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       const line=(await reserved.json()).line;
       assert.deepEqual([line.eventId,line.itemId,line.amount,line.snapshotId],
         [receipt.eventId,receipt.itemId,expectedLineAmount,null]);
+      await verifyAging(receipt, source, finance, true);
       const linePath='/api/v1/invoice-drafts/batches/'+batchId+'/lines';
       const original=reserved.request().postDataJSON();
       const replay=await apiRequest(linePath,{method:'POST',identity:finance,body:original});
@@ -2491,7 +2515,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     console.log('Retainer reversal scenario passed:',reversalScenario);
     console.log('Commercial drafting real React -> API -> disposable PostgreSQL journey passed: exact commands, persisted contract/engagement/PO/milestone, immutable future revision and pinned old terms, approved retainer invoice export and downstream billing attestation, independent retainer reversal review, completion notices, rollback and replay, protected full audit/general redaction, reload persistence, unchanged legacy work, read-only and no-access behavior.');
   } finally {try {if (browser) await browser.close();} finally {await fixtureServer.close();}}
-}, {upgrade: true, financeProviderFixture:currentSchema, through:currentSchema?undefined:95, afterApi: reversalScenario === 'approved credit' && process.argv.includes('--restore-credit')
+}, {upgrade: true, financeProviderFixture:currentSchema, unbatchedMaxAgeDays:currentSchema?0:undefined, through:currentSchema?undefined:95, afterApi: reversalScenario === 'approved credit' && process.argv.includes('--restore-credit')
     ? source => verifyRecoveredCredit(source,recoveryEvidence) : undefined});
 };
 if (!process.argv.includes('--stale-reviewer-only')) await verifyCommercialDrafting('approved credit');

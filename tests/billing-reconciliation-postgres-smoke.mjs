@@ -80,7 +80,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, unbatchedMaxAgeDays: 0, onServerError: (s) => process.stderr.write(s) },
     async ({ request }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
@@ -932,6 +932,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             new URLSearchParams({ ...portfolioFilter, forExport: 'true' }),
         ),
       );
+      assert.equal(inspectedPortfolio.aging.maxAgeDays, 0);
+      assert.deepEqual(inspectedPortfolio.aging.signals.map(signal => signal.itemId),
+        portfolioFilter.start < inspectedPortfolio.aging.asOf ? [itemId] : []);
       const originalPortfolioCommand = {
         ...portfolioFilter,
         expectedOwnerKey: inspectedPortfolio.ownerKey,
@@ -1175,8 +1178,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const scopedPortfolio = ok(await request(portfolioPath, { identity: ids.denied }));
       assert.deepEqual(scopedPortfolio.controls, []);
       assert.deepEqual(scopedPortfolio.totals, []);
+      assert.deepEqual(scopedPortfolio.aging.signals, []);
+      const occupiedPortfolio = ok(await request(portfolioPath));
+      assert.ok(occupiedPortfolio.aging.signals.every(signal => signal.itemId !== itemId));
       assert.equal(
-        ok(await request(portfolioPath)).controls.find((x) => x.boundary === 'CURRENT_OCCUPANCY').lineCount,
+        occupiedPortfolio.controls.find((x) => x.boundary === 'CURRENT_OCCUPANCY').lineCount,
         1,
       );
 

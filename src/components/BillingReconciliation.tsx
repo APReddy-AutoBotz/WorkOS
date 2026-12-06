@@ -67,7 +67,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     'employees.view',
     'notifications.view',
   ].every(hasRatePermission);
-  const loadPortfolio = async () => {
+  const loadPortfolio = async (agingAfter?: string) => {
     const context = reportContext();
     const run = ++generation.current;
     setPortfolio(null);
@@ -78,7 +78,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     }
     setBusy(true);
     try {
-      const value = await invoiceDrafts.portfolio(start, end, source, context);
+      const value = await invoiceDrafts.portfolio(start, end, source, context, agingAfter);
       if (generation.current === run) setPortfolio(value);
     } catch {
       if (generation.current === run)
@@ -216,6 +216,35 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
               <p>
                 As of {portfolio.asOf}. Control exceptions: {portfolio.exceptionCount}.
               </p>
+              <section aria-label="Unbatched billing aging">
+                <h4>Unbatched billing aging</h4>
+                {portfolio.aging ? (
+                  <>
+                    <p>As of {portfolio.aging.asOf} UTC. Allowed age {portfolio.aging.maxAgeDays} calendar days.</p>
+                    {portfolio.aging.signals.length === 0 ? <p>No visible items exceeded the policy.</p> : (
+                      <table className="w-full text-left">
+                        <caption>Approved items past the allowed age</caption>
+                        <thead><tr><th>Engagement and evidence</th><th>Age</th><th>Amount</th><th>Owner and action</th></tr></thead>
+                        <tbody>
+                          {portfolio.aging.signals.map(signal => (
+                            <tr key={signal.itemId}>
+                              <td>{signal.engagementId} · {signal.sourceType}<br />Item {signal.itemId} v{signal.itemVersion}
+                                <br />Eligibility {signal.eventId} v{signal.eventVersion}</td>
+                              <td>{signal.ageDays} days since {signal.eligibleOn}<br />Warning</td>
+                              <td>{signal.currency} {signal.amount}</td>
+                              <td>{signal.owner}<br />{signal.reason} {signal.action}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {portfolio.aging.after && <button type="button" disabled={busy}
+                      onClick={() => void loadPortfolio()}>First aging page</button>}
+                    {portfolio.aging.next && <button type="button" disabled={busy}
+                      onClick={() => void loadPortfolio(portfolio.aging?.next ?? undefined)}>Next aging page</button>}
+                  </>
+                ) : <p>The buyer aging policy is unconfigured.</p>}
+              </section>
               {portfolio.exceptionCount > 0 && (
                 <p>Ask the finance owner to inspect the affected engagements for this source and date range before exporting.</p>
               )}

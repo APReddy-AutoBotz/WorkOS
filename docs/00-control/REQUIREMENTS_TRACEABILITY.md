@@ -1172,6 +1172,8 @@ WOS-INV-008 and WOS-RPT-007. A portfolio export retains its report token and aud
 
 WOS-RPT-006 and WOS-RPT-007. Contract-charge portfolio export tokens bind the scoped register and invoice evidence for fixed-fee installments, retainers, managed-service periods and accepted units. Matching control totals do not clear a changed item or retained membership. [Commercial drafting journey](../../tests/commercial-drafting-journey-browser-smoke.mjs)
 
+WOS-RPT-004, WOS-RPT-006 and WOS-RPT-007. Portfolio reconciliation identifies scoped registered items that exceed the buyer's UTC aging policy without valid current invoice occupancy. The audited export uses the same evidence and records its threshold and observation date. [Boundary verification](../../tests/billing-reconciliation-boundaries-smoke.mjs) and [contract-charge journey](../../tests/commercial-drafting-journey-browser-smoke.mjs).
+
 ### Retainer and managed-service billing reconciliation
 
 WOS-RPT-007 and WOS-INV-008. The commercial drafting journey follows registered retainer periods, managed-service periods and managed-service units alongside their full-line credits. The engagement report compares pinned source amounts, current and released lines, exports and confirmations using the source's existing billing permission.

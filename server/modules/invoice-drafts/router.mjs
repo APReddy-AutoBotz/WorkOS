@@ -6,7 +6,8 @@ import {
   reconciliationCsv,
   portfolioReconciliationCsv,
 } from './reconciliation-csv.mjs';
-import { readChargeBalances, readChargeControls } from './charge-reconciliation.mjs';
+import { readChargeBalances, readChargeControls, readChargeUnbatchedAging } from './charge-reconciliation.mjs';
+import {unbatchedAgingPolicy} from './unbatched-aging.mjs';
 import { readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
 import { milestoneBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { Router } from 'express';
@@ -19,10 +20,9 @@ import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { validInvoiceDraft, invoiceItemMatches } from '../../../shared/invoice-batch-draft.mjs';
-import {contractChargeGrant, contractChargeSources} from './contract-charge-sources.mjs';
+import {chargeCurrentFunction, contractChargeGrant, contractChargeSources} from './contract-charge-sources.mjs';
 const serviceGrant=contractChargeGrant('MANAGED_SERVICE_UNIT');
 const periodIssueGrant=contractChargeGrant('MANAGED_SERVICE_PERIOD');
-const chargeCurrentFunction=source=>source==='MANAGED_SERVICE_PERIOD'?'service_period_invoice_item_current':source==='MANAGED_SERVICE_UNIT'?'service_unit_invoice_item_current':source==='RETAINER_PERIOD'?'retainer_invoice_item_current':'fixed_fee_invoice_item_current';
 const retainerGrant=contractChargeGrant('RETAINER_PERIOD');
 const isContractCharge=source=>contractChargeSources.some(row=>row.source===source);
 const uuid = z.string().uuid(),
@@ -458,6 +458,10 @@ export const createInvoiceDraftRouter = (o) => {
     start: z.string().date(),
     end: z.string().date(),
     source: z.enum(['both', 'time_and_materials', 'milestone', ...chargeReports.map(([path])=>path)]),
+    agingAfter: z.string().length(47).refine(value => {
+      const [date, item] = value.split('/');
+      return z.string().date().safeParse(date).success && uuid.safeParse(item).success;
+    }).transform(value => value.toLowerCase()).optional(),
   };
   const portfolioPermissions = (source) => {
     const charge=chargeReports.find(([path])=>path===source);
@@ -465,8 +469,11 @@ export const createInvoiceDraftRouter = (o) => {
       : source==='time_and_materials' ? [] : ['commercial.milestone_billing.view'])];
   };
   const portfolioReport = async (c,r,filters,includeToken) => {
+    const policy=await unbatchedAgingPolicy(c,o.unbatchedMaxAgeDays,filters.agingAfter);
+    if (filters.agingAfter && !policy)
+      throw fail(409,'BILLING_AGING_POLICY_NOT_CONFIGURED','The buyer aging policy is unconfigured. Reload the report.');
     const charge=chargeReports.find(([path])=>path===filters.source);
-    if (!charge) return readPortfolioReconciliation(c,r,o,filters,includeToken);
+    if (!charge) return readPortfolioReconciliation(c,r,o,filters,includeToken,policy);
     const [path,source,model]=charge;
     const balances=await readChargeBalances(c,scope(r),null,source,model,filters);
     const checks=await readChargeControls(c,scope(r),null,source,filters,includeToken);
@@ -477,8 +484,9 @@ export const createInvoiceDraftRouter = (o) => {
     const controls=checks.map(({currency,boundary,observed,amount,expected,exceptions})=>({
       currency,boundary,lineCount:observed,amount,expected,exceptions,
     }));
+    const aging=policy ? await readChargeUnbatchedAging(c,r,source,filters,policy) : null;
     const report={version:'workos.portfolio-reconciliation/1',start:filters.start,end:filters.end,source:path,totals,controls,
-      exceptionCount:checks.reduce((sum,row)=>sum+row.exceptions,0)};
+      exceptionCount:checks.reduce((sum,row)=>sum+row.exceptions,0),...(aging ? {aging} : {})};
     const asOf=(await c.query('select transaction_timestamp() as stamp')).rows[0].stamp;
     const lineage=checks.map(({currency,boundary,lineage_hash})=>[currency,boundary,lineage_hash]);
     const reportToken=includeToken ? capacityHash(capacityCanonical({scope:reportScope(r),...report,lineage})) : undefined;
@@ -533,7 +541,7 @@ export const createInvoiceDraftRouter = (o) => {
         ? await portfolioReport(c, r, d, true)
         : await report(c, r, d.engagementId);
       const filters = portfolio
-        ? { start: d.start, end: d.end, source: d.source }
+        ? { start: d.start, end: d.end, source: d.source, ...(d.agingAfter ? {agingAfter: d.agingAfter} : {}) }
         : { engagementId: d.engagementId };
       const prior = (
         await c.query(
@@ -578,7 +586,9 @@ export const createInvoiceDraftRouter = (o) => {
           artifactSha256: sha256,
           artifactBytes: bytes,
           ...(portfolio
-            ? { controlCount: value.controls.length, registerStateCount: value.totals.length }
+            ? { controlCount: value.controls.length, registerStateCount: value.totals.length,
+                ...(value.aging ? {aging: {asOf: value.aging.asOf, maxAgeDays: value.aging.maxAgeDays,
+                  signalCount: value.aging.signals.length, next: value.aging.next}} : {}) }
             : { itemCount: value.items.length }),
         },
         reason: d.reason,

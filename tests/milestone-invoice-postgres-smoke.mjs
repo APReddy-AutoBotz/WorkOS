@@ -82,7 +82,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       [permission],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, unbatchedMaxAgeDays: 0, onServerError: (s) => process.stderr.write(s) },
     async ({ request, baseUrl: apiUrl, tokenFor }) => {
       const end = shiftCapacityDate(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-MILESTONE', {
@@ -445,7 +445,10 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       let browser, context;
       try {
         const origin = vite.url;
-        browser = await chromium.launch({ headless: true });
+        browser = await chromium.launch({
+          headless: true,
+          ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath: process.env.WORKOS_CHROMIUM_PATH} : {}),
+        });
         context = await browser.newContext({ viewport: { width: 1600, height: 1200 }, timezoneId: 'UTC' });
         await context.addInitScript(
           ({ user, scope, token }) => {
@@ -1676,6 +1679,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           }),
         );
         assert.equal(combined.exceptionCount, 0);
+        assert.equal(combined.aging.maxAgeDays, 0);
+        assert.deepEqual(combined.aging.signals, []);
         assert.deepEqual(
           combined.controls.find((x) => x.boundary === 'REGISTER_ITEM'),
           credit.serverDate === eligibleDate
@@ -1703,6 +1708,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         );
         assert.deepEqual(race.map((x) => x.status).sort(), [201, 409]);
         const combinedCsv = race.find((x) => x.status === 201).body.csv;
+        assert.match(combinedCsv, /AGING_POLICY/);
         for (const boundary of ['REGISTER_ITEM','MANUALLY_CONFIRMED_LINE']) {
           const control = combined.controls.find(x => x.boundary === boundary && x.currency === 'USD');
           assert.ok(combinedCsv.includes(`"USD","${boundary}","${control.lineCount}","${control.amount}"`));

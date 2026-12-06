@@ -183,3 +183,37 @@ assert.notEqual(
   replaced.reportToken,
   'Equal totals must preserve distinct source membership',
 );
+
+const agingPolicy = {asOf: '2026-01-31', maxAgeDays: 5, cutoff: '2026-01-26'};
+const agingRows = [
+  {...row(2), eligibleOn: '2026-01-26'},
+  {...row(3), eligibleOn: '2026-01-20', sourceCurrent: false},
+  {...row(1), eligibleOn: '2026-01-25'},
+  {...row(4), eligibleOn: '2026-01-19', sourceMatches: false},
+];
+const aged = await readPortfolioReconciliation(fake(agingRows), req, options, filters, true, agingPolicy);
+assert.deepEqual(aged.aging.signals.map(x => [x.itemId, x.ageDays]), [['item-1', 6]]);
+assert.equal(aged.aging.next, null);
+const signedAgeCsv = portfolioReconciliationCsv(scope, aged);
+assert.match(signedAgeCsv, /"AGING_POLICY".+"2026-01-31","5"/);
+assert.match(signedAgeCsv, /"UNBATCHED_AGING".+"item-1","1","event-1","1".+"2026-01-25","6"/);
+const changedPolicy = await readPortfolioReconciliation(fake(agingRows.map(x => ({...x}))), req, options, filters, true,
+  {...agingPolicy, maxAgeDays: 6, cutoff: '2026-01-25'});
+assert.equal(changedPolicy.aging.signals.length, 0);
+assert.notEqual(changedPolicy.reportToken, aged.reportToken);
+const boundedAge = await readPortfolioReconciliation(
+  fake(Array.from({length: 101}, (_, n) => ({...row(n), eligibleOn: '2026-01-02'}))),
+  req, options, filters, true, agingPolicy,
+);
+assert.equal(boundedAge.aging.signals.length, 100);
+assert.equal(boundedAge.aging.next, '2026-01-02/item-98');
+const agingNext = await readPortfolioReconciliation(
+  fake(Array.from({length: 101}, (_, n) => ({...row(n), eligibleOn: '2026-01-02'}))),
+  req, options, filters, true,
+  {...agingPolicy, after:boundedAge.aging.next, afterDate:'2026-01-02', afterItemId:'item-98'},
+);
+assert.deepEqual(agingNext.aging.signals.map(item => item.itemId), ['item-99']);
+assert.equal(agingNext.aging.next, null);
+assert.notEqual(agingNext.reportToken,boundedAge.reportToken);
+assert.match(portfolioReconciliationCsv(scope,agingNext),/2026-01-02\/item-98/);
+console.log('Unbatched portfolio aging policy, SQL-date boundary, evidence token, CSV and result limit passed.');

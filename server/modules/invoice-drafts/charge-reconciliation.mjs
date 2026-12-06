@@ -1,3 +1,6 @@
+import {chargeCurrentFunction} from './contract-charge-sources.mjs';
+import {unbatchedAgingLimit, unbatchedAgingReport} from './unbatched-aging.mjs';
+
 const chargePopulation = `where ev.organization_id=$1 and ev.legal_entity_id=$2 and ($3::text is null or ev.engagement_id=$3)
         and ($5::date is null or ev.eligible_on between $5 and $6)
         and (ev.source_type=$4 or (ev.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT') and exists(
@@ -41,6 +44,40 @@ export async function readChargeBalances(client, scope, engagementId, source, mo
     from register group by currency,status order by currency,case status
       when 'Available' then 1 when 'Reserved' then 2 when 'Exported' then 3 else 4 end`,args);
   return rows;
+}
+
+export async function readChargeUnbatchedAging(client, req, source, range, policy) {
+  const scope = req.organizationScope;
+  const {rows} = await client.query(`
+    select item.id as "itemId", item.version as "itemVersion", ev.id as "eventId", ev.version as "eventVersion",
+      ev.engagement_id as "engagementId", ev.eligible_on::text as "eligibleOn", ev.source_type as "sourceType",
+      ev.currency, ev.amount::text as amount
+    from billing_eligibility_events ev
+    join approved_unbilled_items item on item.event_id=ev.id and item.version=ev.version
+      and item.source_type=ev.source_type and item.organization_id=ev.organization_id
+      and item.legal_entity_id=ev.legal_entity_id
+    ${chargePopulation}
+      and ev.eligible_on < $7::date
+      and ($10::date is null or (ev.eligible_on,item.id) > ($10::date,$11::uuid))
+      and not exists (select 1 from invoice_draft_occupancies occ where occ.item_id=item.id and occ.item_version=item.version)
+      and case when ev.source_type=$4 then ${chargeCurrentFunction(source)}(
+        jsonb_populate_record(null::invoice_draft_batches, jsonb_build_object(
+          'organization_id',ev.organization_id,'legal_entity_id',ev.legal_entity_id,
+          'client_id',ev.client_id,'contract_id',ev.contract_id,'engagement_id',ev.engagement_id,
+          'source_type',ev.source_type,'currency',ev.currency,'period_basis','ELIGIBLE_DATE',
+          'period_start',ev.eligible_on,'period_end',ev.eligible_on)),item.id,$8,$9)
+      else exists (
+        select 1 from invoice_credit_source((ev.billing_evidence->>'reviewId')::uuid) credit
+        where credit.organization_id=ev.organization_id and credit.legal_entity_id=ev.legal_entity_id
+          and credit.engagement_id=ev.engagement_id and credit.original_event=ev.reverses_event_id
+          and credit.final_decision=ev.reversal_decision_id and credit.amount=ev.amount and credit.currency=ev.currency
+          and (credit.evidence=ev.billing_evidence or (credit.confirmation is not null
+            and jsonb_set(credit.evidence,'{confirmationId}','null'::jsonb,false)=ev.billing_evidence)))
+      end
+    order by ev.eligible_on,item.id limit ${unbatchedAgingLimit + 1}`,
+  [scope.organizationId,scope.legalEntityId,null,source,range.start,range.end,policy.cutoff,req.user.sub,req.user.activeRole,
+    policy.afterDate ?? null,policy.afterItemId ?? null]);
+  return unbatchedAgingReport(policy, rows);
 }
 
 // Use the pinned installment schedule or approved reversal as the independent source.

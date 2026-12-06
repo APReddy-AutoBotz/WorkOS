@@ -6418,7 +6418,8 @@ const integrationAlertOptions = {
 app.use('/api/v1/integration-alerts', createIntegrationAlertRouter(integrationAlertOptions));
 app.use('/api/v1/milestone-billing',createMilestoneBillingRouter({pool,requireDatabase,requireAuth,audit,logError:e=>console.error('Milestone billing eligibility failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/invoice-action-notices',createInvoiceActionRouter({pool,requireDatabase,requireAuth,audit,buildEmployeeScopeWhere,logError:e=>console.error('Invoice action notification failed',e?.code||'UNKNOWN')}));
-app.use('/api/v1/invoice-drafts',createInvoiceDraftRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Invoice draft failed',e?.code||'UNKNOWN')}));
+app.use('/api/v1/invoice-drafts',createInvoiceDraftRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,
+  unbatchedMaxAgeDays:runtimeEnvironment.unbatchedMaxAgeDays,logError:e=>console.error('Invoice draft failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/tm-billing-eligibility',createTmBillingRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('T&M billing eligibility failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/approved-rate-sources',createRateAdoptionRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Approved rate source failed',e?.code||'UNKNOWN')}));
 app.use('/api/v1/governed-tm-valuations',createGovernedTmRouter({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,audit,logError:e=>console.error('Governed T&M valuation failed',e?.code||'UNKNOWN')}));
