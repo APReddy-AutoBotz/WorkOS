@@ -107,6 +107,8 @@ Reviewed invoice decisions use the same source-specific scope as individual deci
 
 Decision authority combines active role, permission, organization/legal entity, source-entity relationship, policy stage and delegation. Decision, reassignment, escalation, delegation and reopen actions are audited.
 
+Each timed in-app reminder or overdue delivery attempt writes a shared audit entry in the same transaction as the delivery outcome. The entry records the system actor, organization and legal entity, approval source and stage, pinned policy and deadline, original operation, attempt number, reason and accepted receipt count. A failed attempt retains its reason and zero receipts. If the audit write fails, the delivery transaction rolls back. Audit payloads omit message text and recipient identities.
+
 Each emitted approval notification retains the approval-instance/source version, stage or decision version, triggering operation ID, recipient relationship/reason, policy class, template version, organization/legal-entity scope and notification idempotency identity.
 
 ## Acceptance cases

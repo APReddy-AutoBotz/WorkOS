@@ -243,6 +243,7 @@ const expected = [
   '214_wos06_retainer_statement_audits',
   '215_wos07_notification_worker_audits',
   '216_wos06_authority_projection_audits',
+  '217_wos05_timed_approval_delivery_audits',
 ];
 
 export function expectedMigrationsFrom(first) {

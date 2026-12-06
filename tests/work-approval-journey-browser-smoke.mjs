@@ -1,5 +1,6 @@
 import {collectOverdueWorkStages,collectWorkStageReminders} from '../server/modules/approvals/overdue-work.mjs';
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import { fileURLToPath } from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
@@ -157,6 +158,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 const delivered=(await deliveries()).rows;
                 assert.equal(delivered.length,2);
                 assert.deepEqual((await attempts()).rows,[{failure:'RECIPIENT_UNAVAILABLE'},{failure:null}]);
+                await assertTimedApprovalAudits(pool,f,instance.id,'Work',[
+                    ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],['Overdue',2,2,'STAGE_OVERDUE'],
+                ]);
                 const noticePage=await ac.newPage();
                 await noticePage.goto(url);
                 await noticePage.getByRole('button',{name:'My notifications',exact:true}).click();

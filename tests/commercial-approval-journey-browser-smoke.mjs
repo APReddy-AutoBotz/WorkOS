@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import { fileURLToPath } from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -511,6 +512,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await processCommercialStageNotices(pool);
         const unavailable = (await timingAttempts(submitted.approval.id)).find(a=>a.kind==='Overdue');
         assert.deepEqual([unavailable?.attempt,unavailable?.failure,unavailable?.receipts],[1,'RECIPIENT_UNAVAILABLE',0]);
+        await assertTimedApprovalAudits(pool,f,submitted.approval.id,'CommercialCandidate',[
+          ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],
+        ]);
         let waitRequest = reply(
           '/api/v1/commercial-candidate-approvals/receipts/request/' + sentRequest.requestId,
         );

@@ -8,6 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {processOverdueWork} from '../server/modules/approvals/overdue-work.mjs';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
 import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {assertCommercialPromptCurrent,assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 import {withCommercialDatabase,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi,
@@ -317,8 +318,27 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual(expect(await request(overduePath,{identity:first}),200).drafts.map(row=>row.id),[older]);
     expect(await request(overduePath,{identity:first,scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
 
+    await pool.query(`create function refuse_synthetic_stage_delivery_audit() returns trigger
+      language plpgsql as $$ begin raise exception 'Synthetic timed approval audit refusal'; end $$;
+      create trigger refuse_synthetic_stage_delivery_audit before insert on audit_logs
+      for each row when (new.action='Deliver Timed Approval Notice')
+      execute function refuse_synthetic_stage_delivery_audit()`);
+    try {
+      await assert.rejects(processOverdueWork(pool,{}),/Synthetic timed approval audit refusal/);
+      assert.equal((await pool.query('select 1 from commercial_review_stage_notice_events where draft_id=$1',[older])).rowCount,0);
+      await assertTimedApprovalAudits(pool,f,older,'CommercialReview',[]);
+    } finally {
+      await pool.query(`drop trigger refuse_synthetic_stage_delivery_audit on audit_logs;
+        drop function refuse_synthetic_stage_delivery_audit()`);
+    }
+
     await Promise.all([processOverdueWork(pool,{}),processOverdueWork(pool,{})]);
     await processOverdueWork(pool,{});
+    const [overdueAudit]=await assertTimedApprovalAudits(pool,f,older,'CommercialReview',[['Overdue',1,1,'STAGE_OVERDUE']]);
+    const {rows:[clock]}=await pool.query('select due_at,opened_operation_id from commercial_review_stage_notice_clocks where draft_id=$1 and stage=0',[older]);
+    assert.equal(Date.parse(overdueAudit.new_value.dueAt),clock.due_at.getTime());
+    assert.equal(overdueAudit.new_value.sourceOperationId,clock.opened_operation_id);
+    await assertTimedApprovalAudits(pool,f,reminder,'CommercialReview',[['Reminder',1,1,'REMINDER_WINDOW']]);
     const inbox=expect(await request(inboxPath,{identity:first}),200);
     const [lateNotice]=inbox.notifications.filter(n=>n.draftId===older&&n.eventKey==='approval.overdue_or_escalated');
     const reminders=inbox.notifications.filter(n=>n.draftId===reminder&&n.reminder);
@@ -351,6 +371,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       join commercial_review_stage_notice_attempts a on a.event_id=e.id
       left join commercial_review_stage_notice_receipts r on r.event_id=e.id where e.draft_id=$1`,[deniedDelivery])).rows;
     assert.deepEqual(failures,[{attempt:1,failure:'RECIPIENT_UNAVAILABLE',receipt:null}]);
+    await assertTimedApprovalAudits(pool,f,deniedDelivery,'CommercialReview',[['Overdue',1,0,'RECIPIENT_UNAVAILABLE']]);
     const deniedHistory=expect(await request(overduePath,{identity:applicant}),200).drafts.find(row=>row.id===deniedDelivery).stageNoticeHistory;
     assert.equal(deniedHistory[0].status,'Recipient unavailable');
     await pool.query('update user_organization_scopes set active=true where user_id=$1 and legal_entity_id=$2',[first.id,f.legalEntityId]);
