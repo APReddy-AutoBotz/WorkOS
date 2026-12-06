@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
+import {lockOrganizationScopeAuthority} from '../../organization-setup.mjs';
 
 export const integrationAlertProviders = ['graph_email', 'graph_teams', 'finance_https'];
 const providerNames = {graph_email: 'Graph Email', graph_teams: 'Graph Teams', finance_https: 'HTTPS finance'};
@@ -32,13 +33,9 @@ export const currentIntegrationAlert = async (client, scope) => (await client.qu
   where (organization_id, legal_entity_id, provider) = ($1, $2, $3) order by version desc limit 1`,
 integrationAlertScope(scope))).rows[0];
 
-const lockIntegrationAuthorityScope = (client, scopeIds) => client.query(`
-  select o.id from organizations o join legal_entities l on l.organization_id = o.id
-  where (o.id, l.id) = ($1, $2) for share of o, l`, scopeIds);
-
 export async function lockCurrentNotificationScope(client, {organizationId, legalEntityId}) {
   const scopeIds = [organizationId, legalEntityId];
-  await lockIntegrationAuthorityScope(client, scopeIds);
+  await lockOrganizationScopeAuthority(client, scopeIds);
   // Read the effective profile after any concurrent profile publication commits.
   const {rows:[authority]} = await client.query('select integration_alert_scope_current($1,$2) as current', scopeIds);
   return authority.current;
@@ -47,7 +44,7 @@ export async function lockCurrentNotificationScope(client, {organizationId, lega
 export async function integrationAlertActor(client, scope, actor, role, permission, lock = false) {
   const args = [scope.organization_id, scope.legal_entity_id, actor, role, permission];
   if (lock) {
-    await lockIntegrationAuthorityScope(client, args.slice(0, 2));
+    await lockOrganizationScopeAuthority(client, args.slice(0, 2));
     await client.query('select lock_commercial_candidate_identity($1, $2, $3, $4)', args.slice(0, 4));
   }
   return (await client.query('select integration_alert_identity_current($1,$2,$3,$4,$5) valid', args)).rows[0].valid;

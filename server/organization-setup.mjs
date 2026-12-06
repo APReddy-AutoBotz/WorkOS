@@ -59,6 +59,10 @@ export const listAuthorizedOrganizationScopes = async (database, userId) => {
   return result.rows;
 };
 
+export const lockOrganizationScopeAuthority = (client, scopeIds) => client.query(`
+  select o.id from organizations o join legal_entities l on l.organization_id = o.id
+  where (o.id, l.id) = ($1, $2) for share of o, l`, scopeIds);
+
 export const resolveOrganizationScope = async (database, request) => {
   const requested = scopeHeaders(request);
   const result = await database.query(`

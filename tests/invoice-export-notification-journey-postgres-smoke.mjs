@@ -2,6 +2,7 @@ import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification
 import assert from 'node:assert/strict';
 import {assertCsvOperationAudit, readCsvOperationAudit} from './support/invoice-csv-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {runMigrations} from '../server/migrate.mjs';
@@ -81,6 +82,51 @@ const withProviderAuditRefusal = async (pool, exercise) => {
   } finally {
     await pool.query('drop trigger synthetic_provider_audit_refusal on audit_logs');
     await pool.query('drop function synthetic_provider_audit_refusal()');
+  }
+};
+
+const assertDeliveryWaitsForScope = async (pool, deliver) => {
+  const publisher = await pool.connect();
+  let profile;
+  let delivery;
+  try {
+    await publisher.query('begin');
+    await publisher.query(
+      'select id from legal_entities where organization_id=$1 and id=$2 for no key update',
+      [f.organizationId,f.legalEntityId],
+    );
+    const updated = await publisher.query(`
+      update legal_entity_profile_versions set status='Inactive'
+      where organization_id=$1 and legal_entity_id=$2 and status='Active'
+        and current_date between effective_from and coalesce(effective_to,'infinity'::date)
+      returning id
+    `, [f.organizationId,f.legalEntityId]);
+    assert.equal(updated.rowCount,1);
+    profile = updated.rows[0];
+    delivery = deliver();
+    const deadline = Date.now() + 5000;
+    let waiting = false;
+    do {
+      const result = await pool.query(`
+        select exists (
+          select from pg_stat_activity
+          where datname=current_database() and $1::integer=any(pg_blocking_pids(pid))
+            and query like '%for share of o, l%'
+        ) waiting
+      `, [publisher.processID]);
+      waiting = result.rows[0].waiting;
+      if (!waiting) await delay(25);
+    } while (!waiting && Date.now() < deadline);
+    assert(waiting, 'Invoice delivery must wait for the legal-entity authority change.');
+    await publisher.query('commit');
+    const denied = await delivery;
+    assert.equal(denied.status,403,JSON.stringify(denied.body));
+    assert.equal(denied.body.code ?? denied.body.error?.code,'ORG_SCOPE_DENIED');
+  } finally {
+    await publisher.query('rollback');
+    publisher.release();
+    await Promise.allSettled([delivery]);
+    if (profile) await pool.query("update legal_entity_profile_versions set status='Active' where id=$1", [profile.id]);
   }
 };
 
@@ -1276,6 +1322,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await pool.query('drop trigger zz_hold_provider_attempt_for_closure_test on invoice_provider_attempts;drop function hold_provider_attempt_for_closure_test()');
             }
           };
+          if (!digestJourney) {
+            await assertDeliveryWaitsForScope(pool, deliver);
+            assert.deepEqual(await auditRows(), [reservedAudit]);
+            assert.equal((await pool.query('select 1 from invoice_provider_attempts where export_id=$1',
+              [reservation.exportId])).rowCount, 0);
+          }
           const unconfirmedResponse = await deliverWhileCheckingClosure();
           assert.equal(ok(unconfirmedResponse,201).deliveryStatus,'unconfirmed');
           const unconfirmedAuditState = await assertAttemptAudit(unconfirmedResponse, reservedAuditState, 'unconfirmed', 2);

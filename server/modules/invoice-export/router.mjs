@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { lockOrganizationScopeAuthority } from '../../organization-setup.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { invoiceCsvArtifact, INVOICE_CSV_SCHEMA } from './csv.mjs';
@@ -129,7 +130,8 @@ export const createInvoiceCsvRouter = (o) => {
         'notifications.view',
         ...(kind === 'issue-reversal' ? ['commercial.reversal_eligibility.create'] : []),
         ...(['reversal','issue-reversal'].includes(kind) ? ['commercial.invoice_drafts.prepare'] : []),
-        ...(kind === 'create' ? ['commercial.invoice_export.create'] : []),
+        ...(['create', 'deliver'].includes(kind) ? ['commercial.invoice_export.create'] : []),
+        ...(kind === 'deliver' ? ['commercial.invoice_export.deliver'] : []),
       ].sort(),
       held = await c.query(
         'select 1 from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3 and active for share',
@@ -506,8 +508,10 @@ export const createInvoiceCsvRouter = (o) => {
     const { expectedOwnerKey } = parse(z.object({expectedOwnerKey: key}).strict(), r.body);
     if (workApprovalOwner(r) !== expectedOwnerKey)
       throw fail(409, 'INVOICE_CSV_CONTEXT', 'Account, role or scope changed. Reload.');
-    await authorize(c, r, 'create');
-    await assertCommercialAuthority(c, r, 'commercial.invoice_export.deliver');
+    // Serialize provider contact with changes to the selected scope. Authorization
+    // reads the effective profile after any concurrent publication commits.
+    await lockOrganizationScopeAuthority(c, scope(r));
+    await authorize(c, r, 'deliver');
     const reservation = (await c.query(
       'select * from invoice_provider_exports where id=$1 and organization_id=$2 and legal_entity_id=$3',
       [exportId,...scope(r)],
