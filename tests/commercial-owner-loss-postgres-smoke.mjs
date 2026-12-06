@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {seedReviewerGenerationAccount,verifyReviewerGenerationAudit} from './support/authority-projection-audit-test.mjs';
+import {runMigrations} from '../server/migrate.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
   migrateCommercialDatabase,
+  seedCommercialReferences,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
 import { seedCapacity } from './support/worker-capacity-test.mjs';
@@ -13,6 +18,32 @@ const root = '/api/v1/commercial-candidate-approvals',
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
+await withCommercialDatabase(async ({pool}) => {
+  await withCommercialMigrationsThrough(215,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  await seedCommercialReferences(pool);
+  const {account,worker}=await seedReviewerGenerationAccount(pool,f);
+  await pool.query('update users set employee_record_id=$2 where id=$1',[account,worker]);
+  const ledger=async()=>(await pool.query(`select generation::int,prior_linked,link_state
+    from invoice_reviewer_link_changes where account_id=$1 order by generation`,[account])).rows;
+  const audits=async()=>(await pool.query(`select user_id=session_user as direct_actor,organization_id,legal_entity_id,old_value,new_value
+    from audit_logs where action='Record Reviewer Identity Generation' and entity_id=$1
+    order by (new_value->>'generation')::int`,[account])).rows;
+
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['216_wos06_authority_projection_audits']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+  assert.deepEqual(await ledger(),[{generation:1,prior_linked:null,link_state:null}]);
+  assert.deepEqual(await audits(),[]);
+  await pool.query('delete from users where id=$1',[account]);
+  assert.deepEqual(await ledger(),[
+    {generation:1,prior_linked:null,link_state:null},
+    {generation:2,prior_linked:true,link_state:'Removed'},
+  ]);
+  assert.deepEqual(await audits(),[{
+    direct_actor:true,organization_id:null,legal_entity_id:null,
+    old_value:{generation:1,linkState:'Linked'},new_value:{generation:2,linkState:'Removed'},
+  }]);
+});
+
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
   const fx = await seedCapacity(pool),
@@ -1179,6 +1210,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         try {
           await held.query('begin');
           await held.query("update users set status='Inactive' where id=$1", [admin.id]);
+          const origin={operationId:randomUUID(),correlationId:randomUUID(),organizationScope:f,user:{...reviewer,sub:reviewer.id,activeRole:reviewer.role}};
+          await recordAuditEvent(held,origin,{module:'Identity',action:'Deactivate Account',entityType:'User',entityId:admin.id,
+            oldValue:{status:'Active'},newValue:{status:'Inactive'},details:'Synthetic account authority change'});
+          const {rows:[parent]}=await held.query('select id from audit_logs where operation_id=$1',[origin.operationId]);
           const pending = request(root + '/instances/' + racedReq.id + '/decisions', {
             method: 'POST',
             identity: reviewer,
@@ -1209,6 +1244,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await held.query('commit');
           const result = await pending;
           assert.equal(result.status, 409, 'The committed owner loss must defeat the waiting decision');
+          const {rows:derived}=await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,
+            old_value,new_value,correlation_id from audit_logs
+            where action='Record Commercial Owner Loss' and entity_type='CommercialCandidateReview' and entity_id=$1`,[racedReq.id]);
+          assert.deepEqual(derived,[{user_id:reviewer.id,active_role:reviewer.role,source:'Database',
+            organization_id:f.organizationId,legal_entity_id:f.legalEntityId,old_value:{authorityLossRecorded:false},
+            new_value:{authorityLossRecorded:true,cause:'users',originOperationId:origin.operationId,originAuditId:parent.id},
+            correlation_id:origin.correlationId}]);
           assert.equal(
             (
               await pool.query(
@@ -1554,6 +1596,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           "update role_permissions set enabled=true where role_name='TeamLead' and permission_key='commercial.rate_approvals.decide'",
         );
       }
+      await verifyReviewerGenerationAudit(pool,f,admin);
       const redacted = (await pool.query("select * from audit_logs where module='Commercial Approval'")).rows;
       assert(!JSON.stringify(redacted).includes('42.0001'));
       assert(!JSON.stringify(redacted).includes('73.0007'));

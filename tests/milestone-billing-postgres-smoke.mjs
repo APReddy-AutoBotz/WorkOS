@@ -1,3 +1,4 @@
+import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
@@ -652,6 +653,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const continuation = route + path + query + '&after=' + encodeURIComponent(cursor);
           assert.equal((await request(continuation, { identity: ids.reader })).status, 403);
         }
+        const ownerLoss=await another('SYN-MILESTONE-OWNER-LOSS',current.id);
+        const scopeKey=[ids.requester.id,f.organizationId,f.legalEntityId];
+        const updateOwnerScope=(active)=>pool.query(
+          'update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+          [...scopeKey,active]);
+        await updateOwnerScope(false);
+        await verifyDirectOwnerLossAudit(pool,f,'MilestoneBillingReview',ownerLoss.id,'current_owner_authority_lost');
+        await updateOwnerScope(true);
         await pool.query(
           "update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.milestone_billing.view'",
         );

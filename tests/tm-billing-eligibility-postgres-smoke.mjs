@@ -2,6 +2,8 @@ import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from '.
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
 import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
+import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
@@ -972,7 +974,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval,
         scopedView = ok(await request(b + '/instances/' + scopedReq.id, { identity: ids.manager }));
-      await pool.query('update employees set reporting_manager_id=null where id=$1', [f.ownerId]);
+      const authorityClient=await pool.connect();
+      try {
+        await authorityClient.query('begin');
+        await authorityClient.query('update employees set reporting_manager_id=null where id=$1',[f.ownerId]);
+        await recordAuditEvent(authorityClient,{
+          user:{sub:ids.manager.id,username:ids.manager.username,activeRole:ids.manager.role},
+          organizationScope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId},
+          operationId:randomUUID(),correlationId:randomUUID(),
+        },{module:'Employees',action:'Save Employee',entityType:'Employee',entityId:f.otherOwnerId,
+          newValue:{status:'Active'},details:'Synthetic audit in a different legal entity'});
+        await authorityClient.query('commit');
+      } finally {
+        await authorityClient.query('rollback').catch(()=>{});
+        authorityClient.release();
+      }
+      await verifyDirectOwnerLossAudit(pool,f,'TmBillingReview',scopedReq.id,'employees');
       await pool.query("update employees set reporting_manager_id='synthetic-billing-lead' where id=$1", [
         f.ownerId,
       ]);
