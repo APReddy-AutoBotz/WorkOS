@@ -150,7 +150,7 @@ The bundle includes the installed application's production npm dependency graph 
 
 For an integration PR, record the base SHA, head SHA and GitHub test merge from the successful run. Match the archive’s `source-commit.txt` to that merge. When reporting that the PR head itself was tested, compare the Git trees of the merge and head. If they differ, identify the tested tree explicitly. Retain the ZIP with its SHA-256 and image ID so that the same package can be checked after Actions retention expires.
 
-Build locally labeled release images from the exact Git tree. In Bash, pipe `git archive "$revision"` into `docker build --build-arg "BUILD_SHA=$revision" -t "workos-release:$revision" -` from the repository. The packager checks the image's baseline SQL and every migration against the committed bytes before creating the bundle.
+Build locally labeled release images from the exact Git tree. In Bash, pipe `git -c core.autocrlf=false -c core.eol=lf archive "$revision"` into `docker build --build-arg "BUILD_SHA=$revision" -t "workos-release:$revision" -` from the repository. The packager compares the paths and exact bytes for `server`, `shared`, `package.json` and `package-lock.json` and checks the migration runner’s manifest before it creates the bundle. If verification reports a difference, rebuild from the committed tree with line-ending conversion disabled.
 
 To reproduce the packaged frontend independently, use the pinned source with its original Git line endings, install the pinned dependencies in that source tree and supply the same public build settings as the Docker build. Compare the paths and SHA-256 digests of all files in `dist` with the image’s `/app/dist`. A Windows checkout that converts static assets to CRLF changes their bytes.
 

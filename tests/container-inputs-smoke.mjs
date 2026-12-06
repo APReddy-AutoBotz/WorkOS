@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -21,8 +21,44 @@ assert.match(packager,/cat \/usr\/local\/share\/workos\/npm-runtime\.cdx\.json/)
 assert.doesNotMatch(packager,/npm sbom/);
 assert.match(attributes,/^server\/schema\.sql text eol=lf\r?$/m);
 assert.match(attributes,/^server\/migrations\/\*\.sql text eol=lf\r?$/m);
-assert.match(packager,/git ls-tree -r --full-tree "\$revision" -- server\/schema.sql server\/migrations/);
+assert.match(packager,/git ls-tree -rz --full-tree "\$revision" -- package\.json package-lock\.json server shared/);
+assert.match(packager,/paths.sort\(\), \[\.\.\.expected.keys\(\)\].sort\(\)/);
+assert.match(packager,/assert.equal\(blob, source.sha, 'Image application source bytes differ for ' \+ path\)/);
 assert.match(packager,/getMigrationManifest\(\)/);
+const sourceCheck = packager.match(/verify_source=\$\(cat <<'NODE'\r?\n([\s\S]*?)\r?\nNODE\r?\n\)/)?.[1];
+assert.ok(sourceCheck, 'Expected the image source verifier in the release packager');
+const sourceFixture = await mkdtemp(join(tmpdir(),'workos-packaged-source-'));
+try {
+  await mkdir(join(sourceFixture,'server','migrations'),{recursive:true});
+  await mkdir(join(sourceFixture,'shared'));
+  const syntheticServer = 'export const ready = true;\n';
+  const sources = [
+    ['package.json','{}\n'],
+    ['package-lock.json','{}\n'],
+    ['server/index.mjs',syntheticServer],
+    ['server/migration-runner.mjs',
+      "export const getMigrationManifest = async () => [{baseline:true},{file:'001_test.sql'}];\n"],
+    ['server/schema.sql','select 1;\n'],
+    ['server/migrations/001_test.sql','select 2;\n'],
+    ['shared/settings.mjs','export const available = true;\n'],
+  ];
+  const tree = sources.map(([path,body]) => {
+    const blob = createHash('sha1').update('blob ' + Buffer.byteLength(body) + '\0').update(body).digest('hex');
+    return '100644 blob ' + blob + '\t' + path + '\0';
+  }).join('');
+  await Promise.all(sources.map(([path,body]) => writeFile(join(sourceFixture,path),body)));
+  const verifySource = () => spawnSync(process.execPath,['--input-type=module','-e',sourceCheck], {
+    cwd:sourceFixture, input:tree, encoding:'utf8',
+  });
+  const accepted = verifySource();
+  assert.equal(accepted.status,0,accepted.stderr);
+  await writeFile(join(sourceFixture,'server','index.mjs'),syntheticServer.replace('\n','\r\n'));
+  const converted = verifySource();
+  assert.equal(converted.status,1,converted.stderr);
+  assert.match(converted.stderr,/Image application source bytes differ for server[/\\]index\.mjs/);
+} finally {
+  await rm(sourceFixture,{force:true,recursive:true});
+}
 function databaseReference(config) {
   const matches=[...config.matchAll(/^\s*image:\s*(postgres:[^\s#]+)/gm)];
   assert.equal(matches.length,1,'Expected one PostgreSQL image');
