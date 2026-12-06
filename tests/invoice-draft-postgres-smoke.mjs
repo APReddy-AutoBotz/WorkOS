@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
 import {assertInvoiceDraftAudit,withLegacyInvoiceDraftAudit} from './support/invoice-draft-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1253,6 +1254,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         false,
         'Restoration must not make the retained owner current',
       );
+      await verifyDirectOwnerLossAudit(pool,f,'InvoiceDraftBatch',ownerLossBatch.batch.id,'users');
       const stale = await request(route + '/batches/' + ownerLossBatch.batch.id + '/lines', {
         method: 'POST',
         body: {
