@@ -24,7 +24,7 @@ async function verifyInboxInChromium({apiUrl, identity, token, incident}) {
   const fixture = await startFixtureServer({root, fixtures:['work-approval'], apiUrl});
   let browser;
   try {
-    browser = await chromium.launch({headless:true});
+    browser = await chromium.launch({headless:true,...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath:process.env.WORKOS_CHROMIUM_PATH} : {})});
     const context = await browser.newContext();
     await context.addInitScript(({identity, token, scope}) => {
       sessionStorage.setItem('workos_session', JSON.stringify({id:identity.employeeRecordId ?? identity.id, userName:identity.username,
@@ -210,6 +210,19 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await makeDue();
       await run({route:{destinationHash:'a'.repeat(64), deliver() { throw new Error('Unexpected redirection'); }}});
       assert.equal((await status('graph_email')).alertLastResult, 'route_unavailable');
+
+      await pool.query("update legal_entities set status='Inactive' where id=$1", [f.legalEntityId]);
+      try {
+        await makeDue();
+        await run();
+        assert.equal(sends.length, 1, 'a retired legal entity must not retry its external alert');
+        const {rows:[held]} = await pool.query(
+          'select attempt, result from integration_alert_attempts where incident_id=$1 order by attempt desc limit 1', [incidentId]);
+        assert.deepEqual(held, {attempt:3,result:'route_unavailable'});
+      } finally {
+        await pool.query("update legal_entities set status='Active' where id=$1", [f.legalEntityId]);
+      }
+
       accept = true;
       await makeDue();
       await pool.query(`create function refuse_test_provider_alert_audit() returns trigger language plpgsql as $$
@@ -223,9 +236,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
         assert.deepEqual([...appliedByReceiver.values()], [sends[0]]);
         const afterRefusal = await status('graph_email');
         assert.equal(afterRefusal.alertLastResult, 'route_unavailable');
-        assert.equal(afterRefusal.alertAttempts, 2);
+        assert.equal(afterRefusal.alertAttempts, 3);
         assert.equal(afterRefusal.alertAcceptedAt, null);
-        const {rowCount} = await pool.query('select from integration_alert_attempts where incident_id=$1 and attempt=3', [incidentId]);
+        const {rowCount} = await pool.query('select from integration_alert_attempts where incident_id=$1 and attempt=4', [incidentId]);
         assert.equal(rowCount, 0);
       } finally {
         await pool.query(`drop trigger refuse_test_provider_alert_audit on audit_logs;
@@ -236,14 +249,14 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.deepEqual([...appliedByReceiver.values()], [sends[0]]);
       const accepted = await status('graph_email');
       assert.equal(accepted.alertLastResult, 'accepted');
-      assert.equal(accepted.alertAttempts, 3);
+      assert.equal(accepted.alertAttempts, 4);
       assert.ok(accepted.alertAcceptedAt);
       const dispatchEvidence = await pool.query(`select a.attempt, a.result,
           l.user_id, l.active_role, l.source, l.organization_id, l.legal_entity_id, l.correlation_id, l.old_value, l.new_value
         from integration_alert_attempts a left join audit_logs l
           on l.operation_id=$2 and l.action='Dispatch Provider Degradation Alert' and (l.new_value->>'attempt')::int=a.attempt
         where a.incident_id=$1 order by a.attempt`, [incidentId,sends[0].operationId]);
-      assert.deepEqual(dispatchEvidence.rows, ['unconfirmed','route_unavailable','accepted'].map((result,index)=>({
+      assert.deepEqual(dispatchEvidence.rows, ['unconfirmed','route_unavailable','route_unavailable','accepted'].map((result,index)=>({
         attempt:index+1, result, user_id:'system', active_role:'system', source:'System',
         organization_id:f.organizationId, legal_entity_id:f.legalEntityId, correlation_id:sends[0].correlationId,
         old_value:{status:'pending', attempt:index},

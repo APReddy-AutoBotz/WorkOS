@@ -191,11 +191,18 @@ async function dispatchIntegrationAlert(client, {route, audit}) {
     order by d.next_attempt_at, i.id limit 1 for update of d skip locked`);
   if (!event) return false;
 
+  const scope = scopeOf(event);
+  const scopeCurrent = route?.destinationHash === event.route_hash &&
+    (await client.query(`select l.id from organizations o join legal_entities l on l.organization_id = o.id
+      where (o.id, l.id) = ($1, $2) and o.status = 'Active' and l.status = 'Active'
+        and (statement_timestamp() at time zone 'UTC')::date between o.effective_from and coalesce(o.effective_to, 'infinity'::date)
+        and (statement_timestamp() at time zone 'UTC')::date between l.effective_from and coalesce(l.effective_to, 'infinity'::date)
+      for share of o, l`, [scope.organizationId, scope.legalEntityId])).rowCount === 1;
   let result = 'route_unavailable';
-  if (route?.destinationHash === event.route_hash) {
+  if (scopeCurrent) {
     const accepted = await route.deliver({schemaVersion:'workos-integration-alert/1', operationId:event.operation_id,
       correlationId:event.correlation_id, eventKey:event.event_key, policyClass:event.policy_class, provider:event.provider,
-      organizationId:event.organization_id, legalEntityId:event.legal_entity_id,
+      ...scope,
       sampledAt:event.sampled_at, windowStart:event.window_start, failures:event.failures});
     result = accepted ? 'accepted' : 'unconfirmed';
   }
@@ -205,7 +212,7 @@ async function dispatchIntegrationAlert(client, {route, audit}) {
     accepted_at = case when $3 = 'accepted' then clock_timestamp() end,
     next_attempt_at = clock_timestamp() + make_interval(secs => $4::int) where incident_id = $1`,
   [event.id, attempt, result, Math.min(900, 30 * 2 ** Math.min(attempt - 1, 5))]);
-  await audit(client, {operationId:event.operation_id, correlationId:event.correlation_id, organizationScope:scopeOf(event)}, {
+  await audit(client, {operationId:event.operation_id, correlationId:event.correlation_id, organizationScope:scope}, {
     module:'Integrations', action:'Dispatch Provider Degradation Alert', entityType:'IntegrationAlert', entityId:event.id,
     source:'System', oldValue:{status:'pending', attempt:attempt - 1}, newValue:{status:result, attempt, provider:event.provider},
     details:'Recorded the sanitized operational route result.',
