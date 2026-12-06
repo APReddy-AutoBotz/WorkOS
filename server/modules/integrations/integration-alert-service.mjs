@@ -32,11 +32,14 @@ export const currentIntegrationAlert = async (client, scope) => (await client.qu
   where (organization_id, legal_entity_id, provider) = ($1, $2, $3) order by version desc limit 1`,
 integrationAlertScope(scope))).rows[0];
 
+const lockIntegrationAuthorityScope = (client, scopeIds) => client.query(`
+  select o.id from organizations o join legal_entities l on l.organization_id = o.id
+  where (o.id, l.id) = ($1, $2) for share of o, l`, scopeIds);
+
 export async function integrationAlertActor(client, scope, actor, role, permission, lock = false) {
   const args = [scope.organization_id, scope.legal_entity_id, actor, role, permission];
   if (lock) {
-    await client.query(`select o.id from organizations o join legal_entities l on l.organization_id = o.id
-      where (o.id, l.id) = ($1, $2) for share of o, l`, args.slice(0, 2));
+    await lockIntegrationAuthorityScope(client, args.slice(0, 2));
     await client.query('select lock_commercial_candidate_identity($1, $2, $3, $4)', args.slice(0, 4));
   }
   return (await client.query('select integration_alert_identity_current($1,$2,$3,$4,$5) valid', args)).rows[0].valid;
@@ -192,19 +195,19 @@ async function dispatchIntegrationAlert(client, {route, audit}) {
   if (!event) return false;
 
   const scope = scopeOf(event);
-  const scopeCurrent = route?.destinationHash === event.route_hash &&
-    (await client.query(`select l.id from organizations o join legal_entities l on l.organization_id = o.id
-      where (o.id, l.id) = ($1, $2) and o.status = 'Active' and l.status = 'Active'
-        and (statement_timestamp() at time zone 'UTC')::date between o.effective_from and coalesce(o.effective_to, 'infinity'::date)
-        and (statement_timestamp() at time zone 'UTC')::date between l.effective_from and coalesce(l.effective_to, 'infinity'::date)
-      for share of o, l`, [scope.organizationId, scope.legalEntityId])).rowCount === 1;
   let result = 'route_unavailable';
-  if (scopeCurrent) {
-    const accepted = await route.deliver({schemaVersion:'workos-integration-alert/1', operationId:event.operation_id,
-      correlationId:event.correlation_id, eventKey:event.event_key, policyClass:event.policy_class, provider:event.provider,
-      ...scope,
-      sampledAt:event.sampled_at, windowStart:event.window_start, failures:event.failures});
-    result = accepted ? 'accepted' : 'unconfirmed';
+  if (route?.destinationHash === event.route_hash) {
+    const scopeIds = [scope.organizationId, scope.legalEntityId];
+    await lockIntegrationAuthorityScope(client, scopeIds);
+    // Read the effective profile after any concurrent profile publication commits.
+    const {rows:[authority]} = await client.query('select integration_alert_scope_current($1,$2) as current', scopeIds);
+    if (authority.current) {
+      const accepted = await route.deliver({schemaVersion:'workos-integration-alert/1', operationId:event.operation_id,
+        correlationId:event.correlation_id, eventKey:event.event_key, policyClass:event.policy_class, provider:event.provider,
+        ...scope,
+        sampledAt:event.sampled_at, windowStart:event.window_start, failures:event.failures});
+      result = accepted ? 'accepted' : 'unconfirmed';
+    }
   }
   const attempt = event.attempt_count + 1;
   await client.query('insert into integration_alert_attempts (incident_id, attempt, result) values ($1,$2,$3)', [event.id, attempt, result]);

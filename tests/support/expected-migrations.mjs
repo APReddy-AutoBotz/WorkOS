@@ -244,6 +244,7 @@ const expected = [
   '215_wos07_notification_worker_audits',
   '216_wos06_authority_projection_audits',
   '217_wos05_timed_approval_delivery_audits',
+  '218_wos07_integration_alert_effective_scope',
 ];
 
 export function expectedMigrationsFrom(first) {

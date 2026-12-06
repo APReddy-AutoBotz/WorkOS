@@ -211,18 +211,41 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await run({route:{destinationHash:'a'.repeat(64), deliver() { throw new Error('Unexpected redirection'); }}});
       assert.equal((await status('graph_email')).alertLastResult, 'route_unavailable');
 
-      await pool.query("update legal_entities set status='Inactive' where id=$1", [f.legalEntityId]);
+      // Model the effective-date boundary of a scheduled retirement. The
+      // compatibility projection stays active until a same-day setup write.
+      const {rows:[currentProfile]} = await pool.query(`update legal_entity_profile_versions set effective_to=current_date
+        where legal_entity_id=$1 and current_date between effective_from and coalesce(effective_to,'infinity'::date)
+        returning id`, [f.legalEntityId]);
+      assert.ok(currentProfile);
+      await pool.query(`insert into legal_entity_profile_versions
+        (legal_entity_id,organization_id,legal_name,country_code,status,reporting_currency,address,effective_from)
+        select legal_entity_id,organization_id,legal_name,country_code,'Inactive',reporting_currency,address,current_date + 1
+        from legal_entity_profile_versions where id=$1`, [currentProfile.id]);
+      await pool.query("update legal_entity_profile_versions set status='Inactive' where id=$1", [currentProfile.id]);
+      const {rows:[legacyEntity]} = await pool.query('select status from legal_entities where id=$1', [f.legalEntityId]);
+      assert.equal(legacyEntity.status, 'Active');
       try {
         await makeDue();
         await run();
-        assert.equal(sends.length, 1, 'a retired legal entity must not retry its external alert');
+        assert.equal(sends.length, 1, 'an inactive effective profile must stop external retry');
+        const {rows:[authority]} = await pool.query(
+          "select integration_alert_identity_current($1,$2,$3,$4,'notifications.view') as current",
+          [f.organizationId,f.legalEntityId,operations.id,operations.role]);
+        assert.equal(authority.current, false);
         const {rows:[held]} = await pool.query(
           'select attempt, result from integration_alert_attempts where incident_id=$1 order by attempt desc limit 1', [incidentId]);
         assert.deepEqual(held, {attempt:3,result:'route_unavailable'});
       } finally {
-        await pool.query("update legal_entities set status='Active' where id=$1", [f.legalEntityId]);
+        await pool.query("update legal_entity_profile_versions set status='Active' where id=$1", [currentProfile.id]);
       }
 
+      // Today’s active profile controls the reactivated entity even while
+      // the legacy row still reflects a prior inactive version.
+      await pool.query("update legal_entities set status='Inactive' where id=$1", [f.legalEntityId]);
+      const {rows:[resumedAuthority]} = await pool.query(
+        "select integration_alert_identity_current($1,$2,$3,$4,'notifications.view') as current",
+        [f.organizationId,f.legalEntityId,operations.id,operations.role]);
+      assert.equal(resumedAuthority.current, true);
       accept = true;
       await makeDue();
       await pool.query(`create function refuse_test_provider_alert_audit() returns trigger language plpgsql as $$
@@ -251,6 +274,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal(accepted.alertLastResult, 'accepted');
       assert.equal(accepted.alertAttempts, 4);
       assert.ok(accepted.alertAcceptedAt);
+      await pool.query("update legal_entities set status='Active' where id=$1", [f.legalEntityId]);
       const dispatchEvidence = await pool.query(`select a.attempt, a.result,
           l.user_id, l.active_role, l.source, l.organization_id, l.legal_entity_id, l.correlation_id, l.old_value, l.new_value
         from integration_alert_attempts a left join audit_logs l
