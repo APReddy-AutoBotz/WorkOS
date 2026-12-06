@@ -1478,6 +1478,8 @@ Open **Confirmed billing and register exceptions** in closure inspection to comp
 
 When a visible eligibility event lacks its exact source-scoped register item, the inspection shows the retained event amount under **Missing register item**. Use the source register and invoice evidence to investigate before relying on the balance. The same billing source permissions and retained T&M worker, invoice and project scope govern all populations. Application rollback restores the previous view without a database migration.
 
+In Billing Reconciliation, select the engagement and load the report. Read the failed checks beside each affected item. Compare the named source, invoice line, prior release, export or confirmation evidence with the finance owner. Refresh after reconciling the evidence. Export becomes available when the report checks pass and an authorized user supplies a reason.
+
 ### Billing eligibility reviews
 
 In closure inspection, the **Billing eligibility reviews** section distinguishes pending decisions from reviews whose retained source, policy, owner or named reviewer needs revalidation. Use the milestone acceptance or T&M billing workspace to inspect the review history and follow its cancellation or reissue controls. The latest review for each visible milestone or valuation contributes at most once. Final approvals, rejections and explicit cancellations clear the review count. Project inspection uses the project retained on T&M valuations and the parent engagement's milestones. Review counts require the corresponding source permissions. Application rollback restores the prior inspection view without a database migration.
