@@ -6,13 +6,18 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8');
-const [dockerfile,compose,ci]=await Promise.all([
-  read('Dockerfile'),read('compose.yaml'),read('.github/workflows/workos-ci.yml')
+const [dockerfile,compose,ci,packager]=await Promise.all([
+  read('Dockerfile'),read('compose.yaml'),read('.github/workflows/workos-ci.yml'),read('scripts/package-tested-image.sh')
 ]);
 const stages=dockerfile.split(/\r?\n/).filter(line=>/^FROM\s/i.test(line));
-assert.equal(stages.length,3);
+assert.equal(stages.length,4);
 assert.match(stages[0],/^FROM node:[^\s@]+@sha256:[a-f0-9]{64} AS base$/);
-assert.deepEqual(stages.slice(1),['FROM base AS build','FROM base AS runtime']);
+assert.deepEqual(stages.slice(1),['FROM base AS build','FROM base AS runtime-files','FROM scratch AS runtime']);
+const [sourceLayers,runtime]=dockerfile.replaceAll('\r\n','\n').split(/^FROM scratch AS runtime$/m);
+assert.match(sourceLayers,/npm sbom --offline --omit=dev --sbom-format=cyclonedx/);
+assert.match(runtime,/^COPY --from=runtime-files \/ \/$/m);
+assert.match(packager,/cat \/usr\/local\/share\/workos\/npm-runtime\.cdx\.json/);
+assert.doesNotMatch(packager,/npm sbom/);
 function databaseReference(config) {
   const matches=[...config.matchAll(/^\s*image:\s*(postgres:[^\s#]+)/gm)];
   assert.equal(matches.length,1,'Expected one PostgreSQL image');
@@ -21,7 +26,7 @@ function databaseReference(config) {
   return reference;
 }
 assert.equal(databaseReference(compose),databaseReference(ci),'CI and buyer PostgreSQL images must match');
-console.log('Verified shared build/runtime base and identical pinned PostgreSQL deployment and CI inputs.');
+console.log('Verified pinned runtime inputs, build-stage SBOM extraction and identical PostgreSQL deployment and CI inputs.');
 
 const workflow = ci.replaceAll('\r\n','\n');
 const database = workflow.split('\n  database:\n')[1].split('\n  commercial-policy:\n')[0];
