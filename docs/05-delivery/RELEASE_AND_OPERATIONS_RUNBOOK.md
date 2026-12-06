@@ -659,6 +659,10 @@ Inspect closure dependencies for actual existing assignment/work/pending-approva
 
 Migration041 adds immutable lifecycle/bindings/guards and retains040 untouched. Roll forward preferred; any rollback binary must be validated with040/041 manifest and all evidence/guards retained. Never drop bindings/ledger, erase migration history or re-enable unrestricted legacy writes as rollback. All prior unit/browser/PostgreSQL/identity/scan/container gates remain required, with new lifecycle strict-service, real PostgreSQL and real React/API/PostgreSQL tests additive. Local browser/DB absence is NOT RUN; require exact-head hosted evidence. No credentials, providers, production/customer data, denied repair/diagnostic, Ready/merge/deploy or formal release acceptance is involved.
 
+## Review work-date exceptions
+
+Open Data Quality in the selected legal entity. Find the project and work date in each work-entry issue. Verify the original submission's assignment or commercial term evidence before correcting any source. A historical entry without a pin uses available dated records and may require finding the original supporting evidence. The audited CSV uses the same scope as the report. The report reads existing work and invoice states. Application rollback restores the earlier report query and leaves completed export receipts intact.
+
 ## Assignment and work-date authority (PR-008A)
 
 Allocation and work writers validate the worker timeline, selected scope, assignment policy and each governed hierarchy member's active state and independently adopted terms on the relevant dates. Parent amendments do not authorize a child implicitly. Non-billable policy cannot be overridden by an incoming billability value. Legacy unpinned work remains visibly unpinned; do not manufacture historical commercial evidence.

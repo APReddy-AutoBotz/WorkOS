@@ -38,6 +38,8 @@ Deterministic signals include missing/late timesheets, unapproved work, source e
 
 Each signal has entity, severity, reason, owner, suggested action, as-of date and source evidence. Signals do not autonomously create eligibility events, register items, invoice-ready lines, occupancy records or finance/approval state.
 
+The Data Quality report and its audited CSV surface work-date exceptions for positive submitted or approved project entries within the viewer's worker and project scope. A retained submission uses its recorded assignment snapshots and pinned commercial terms. Historical work without a submission pin uses available dated assignment records and the terms effective for the work date. An incomplete pin remains an evidence exception. The output identifies the work entry and date, assigned owner and suggested action. Rates and contract values remain in their separately authorized views.
+
 ## Read models and reconciliation
 
 The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. Organization-wide and deployment-wide audit views have read-only controls.

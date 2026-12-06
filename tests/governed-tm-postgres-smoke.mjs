@@ -416,6 +416,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('073_wos06_tm_entry_value_cap'));
       assert.deepEqual((await pool.query('select to_jsonb(v) value from commercial_tm_valuations v where id=$1',[created.id])).rows[0].value,beforeCapUpgrade);
       assert.equal(ok(await request(base+'/valuations/'+created.id)).valuation.result.version,'governed-tm/1');
+      const outsideDay=shift(fx.today,-1);
+      const outsideEntry=randomUUID();
+      const {rows:[outsideSheet]}=await pool.query(`insert into timesheets(employee_id,week_ending,status,total_hours,
+        billable_hours,organization_id,legal_entity_id) values($1,$2,'Approved',2,2,$3,$4) returning id`,
+      [f.ownerId,outsideDay,f.organizationId,f.legalEntityId]);
+      await pool.query(`insert into timesheet_entries(id,timesheet_id,project_id,work_type,work_date,hours)
+        values($1,$2,$3,'Project Work',$4,2)`,[outsideEntry,outsideSheet.id,roots.project.id,outsideDay]);
+      const quality=ok(await request('/api/reports/data-quality'));
+      assert.deepEqual(quality.issues.filter(row=>row.entity_id===outsideEntry).map(row=>row.issue_type),[
+        'Work date outside assignment coverage','Work date outside project or commercial terms',
+      ]);
+      assert.equal(quality.issues.some(row=>row.entity_id===entry.entryId),false);
+      assert.doesNotMatch(JSON.stringify(quality.issues.filter(row=>row.entity_id===outsideEntry)),
+        new RegExp(roots.contract.id+'|'+roots.engagement.id));
+
       assert.deepEqual(
         {
           billableValue: created.result.billableValue,
