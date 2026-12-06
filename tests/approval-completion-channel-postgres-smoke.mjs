@@ -204,6 +204,17 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.deepEqual(await deliveries(failed),[]);
     assert.deepEqual(ok(await request(settings)).enqueueRecovery,{pending:1,recovered:0,exhausted:0});
     await makeRecoveryDue(failureId);
+    await pool.query(`create function refuse_test_recovery_audit() returns trigger language plpgsql as $$
+      begin raise exception 'Synthetic recovery audit refusal'; end $$;
+      create trigger refuse_test_recovery_audit before insert on audit_logs for each row
+      when (new.action='Retry Approval Completion Queue') execute function refuse_test_recovery_audit()`);
+    try {
+      await assert.rejects(processApprovalCompletionQueueRecovery(pool),/Synthetic recovery audit refusal/);
+      assert.equal((await recoveryState(failureId)).attempts,1);
+      assert.deepEqual(await deliveries(failed),[]);
+    } finally {
+      await pool.query('drop trigger refuse_test_recovery_audit on audit_logs; drop function refuse_test_recovery_audit()');
+    }
     console.log('Final-only completion, prospective configuration, required-mode denial, scoped source, independent preferences, exact replay and isolated enqueue refusal passed.');
   });
 
@@ -234,6 +245,17 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     ]);
     assert.deepEqual(await evidence(failed),retainedFailure);
     assert.deepEqual(await recoveryState(failureId),{attempts:2,status:'Recovered',next_attempt_at:null});
+    const {rows:recoveryAudit}=await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,correlation_id,
+      operation_id,old_value,new_value,reason from audit_logs where action='Retry Approval Completion Queue' and entity_id=$1
+      order by (new_value->>'attempt')::int`,[failureId]);
+    const lineage={failureId,sourceKind:'Work',sourceOperationId:retainedFailure[0].operation_id};
+    assert.deepEqual(recoveryAudit,['Unavailable','Recovered'].map((outcome,i)=>({
+      user_id:'system',active_role:'system',source:'System',organization_id:scope.organizationId,legal_entity_id:scope.legalEntityId,
+      correlation_id:lineage.sourceOperationId,operation_id:'approval-completion-recovery/'+failureId+'/'+(i+1),
+      old_value:{...lineage,attempt:i,status:'Pending'},
+      new_value:{...lineage,attempt:i+1,status:i===0?'Pending':'Recovered',outcome},
+      reason:i===0?'COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE':null,
+    })));
     assert.deepEqual(ok(await request(settings)).enqueueRecovery,{pending:0,recovered:1,exhausted:0});
     await processApprovalCompletionQueueRecovery(pool);
     assert.equal((await recoveryState(failureId)).attempts,2);
