@@ -1746,15 +1746,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           project: { startsOn: fx.today, endsOn: end },
         });
         const policyEngagement = policySource.engagement.id;
+        // Use tomorrow so a run that crosses midnight still tests a valid publication.
+        const publicationDate = shift(fx.today, 1);
         const newPolicyCommand = {
           expectedOwnerKey: invoiceRequesterKey, requestId: randomUUID(), engagementId: policyEngagement,
-          expectedLatestId: null, effectiveFrom: fx.today, reason: 'Synthetic initial publication evidence',
+          expectedLatestId: null, effectiveFrom: publicationDate, reason: 'Synthetic initial publication evidence',
           definition: { ...policyInput, engagementId: policyEngagement },
         };
         const submitPolicy = (body) => request(approvalRoute + '/policies', { method: 'POST', identity: ids.requester, body });
         const initialAuditPolicy = ok(await submitPolicy(newPolicyCommand), 201).policy;
         await assertCommercialPolicyPublication(pool, {
-          entityType: 'InvoiceBatchPolicy', policy: initialAuditPolicy, date: fx.today, actor: ids.requester,
+          entityType: 'InvoiceBatchPolicy', policy: initialAuditPolicy, date: publicationDate, actor: ids.requester,
           legacyAfter: { policyId: initialAuditPolicy.id, engagementId: policyEngagement },
         });
         const revisePolicy = {
@@ -1767,8 +1769,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await submitPolicy({ ...revisePolicy, requestId: randomUUID() })).status, 409);
         assert.equal(ok(await submitPolicy(revisePolicy)).replayed, true);
         await assertCommercialPolicyPublication(pool, {
-          entityType: 'InvoiceBatchPolicy', policy: revisedAuditPolicy, date: fx.today, actor: ids.requester,
-          prior: initialAuditPolicy, priorDate: fx.today, changedRules: ['stages', 'stageDueMinutes'],
+          entityType: 'InvoiceBatchPolicy', policy: revisedAuditPolicy, date: publicationDate, actor: ids.requester,
+          prior: initialAuditPolicy, priorDate: publicationDate, changedRules: ['stages', 'stageDueMinutes'],
           legacyBefore: { policyId: initialAuditPolicy.id, stageDueMinutes: null },
           legacyAfter: { policyId: revisedAuditPolicy.id, engagementId: policyEngagement, stageDueMinutes: 5 },
         });
