@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {currentFridayWorkWeek} from '../shared/own-work-actions.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
-import {seedCapacity,capacityDefinition,approveCapacityLeave,rejectCalendarHolidayAndRetainLegacyFixture} from './support/worker-capacity-test.mjs';
+import {seedCapacity,capacityDefinition,approveCapacityLeave,insertLegacyCapacityLeave,rejectCalendarHolidayAndRetainLegacyFixture} from './support/worker-capacity-test.mjs';
 import {seedWorkPeriods,workInput} from './support/work-assignment-test.mjs';
 import {createAmendmentHierarchy,grantAmendmentPermissions} from './support/commercial-amendments-test.mjs';
 const path='/api/v1/my-work-planning',table=async(p,t)=>(await p.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows;
@@ -78,3 +78,51 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  });
 });
 console.log('Own period real PostgreSQL/API canonical binding/permission/scope/override guards, exact single-count capacity, source assignment pages, saved/retained work distinctions, immutable history, read neutrality, governed projection, paging and timezone stability passed.');
+
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await migrateCommercialDatabase(pool);
+  const {identities,today,calendarId}=await seedCapacity(pool);
+  const tomorrow=shiftCapacityDate(today,1);
+  await pool.query("update working_calendars set working_days=array[0,1,2,3,4,5,6] where id=$1",[calendarId]);
+  await pool.query('update projects set start_date=$1 where id=$2',[today,f.projectId]);
+  await pool.query("insert into role_permissions(role_name,permission_key,enabled) select role,key,true from unnest(array['Employee','Admin']) role cross join unnest(array['employee_workspace.view','timesheets.submit','employees.view','projects.view']) key on conflict(role_name,permission_key)do update set enabled=true");
+
+  await withCommercialApi({enableLeave:true,databaseUrl,identities,timeZone:'Pacific/Kiritimati'},async({request})=>{
+    const read=(options={identity:identities.reader})=>request(path+'/current-load',options);
+    assert.equal((await read({authenticated:false})).status,401);
+    assert.equal((await read({})).status,409);
+    assert.equal((await request(path+'/current-load?employeeId='+f.otherOwnerId,{identity:identities.reader})).status,400);
+    assert.equal((await request(path+'/current-load?date='+tomorrow,{identity:identities.reader})).status,400);
+    assert.equal((await read({identity:identities.reader,scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}})).status,403);
+    const base={organizationId:f.organizationId,legalEntityId:f.legalEntityId,workerId:f.ownerId,date:today};
+    assert.deepEqual((await read()).body,{...base,status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null});
+
+    const profile=await request('/api/v1/worker-capacity/workers/'+f.ownerId+'/profiles',{
+      method:'POST',body:{expectedLatestId:null,effectiveFrom:today,
+        definition:{...capacityDefinition,partTimePercentExact:'70',hoursByWeekdayExact:['4','4','4','4','4','4','4']},
+        reason:'Synthetic daily planned load capacity'},
+    });
+    assert.equal(profile.status,201,JSON.stringify(profile.body));
+    assert.deepEqual((await read()).body,{...base,status:'available',plannedHours:'0',eligibleHours:'4',displayPercent:'0'});
+    const allocate=async(id,quantity,status='Active')=>{
+      const added=await request('/api/allocations',{method:'POST',body:{id,employee_id:f.ownerId,
+        project_id:f.projectId,start_date:today,end_date:tomorrow,status,billable:false,...quantity}});
+      assert.equal(added.status,200,JSON.stringify(added.body));
+    };
+    await allocate('synthetic-own-daily-percentage',{percentage:25});
+    await allocate('synthetic-own-daily-hours',{fixed_hours:'4'});
+    await allocate('synthetic-own-daily-paused',{percentage:30},'Paused');
+    assert.deepEqual((await read()).body,{...base,status:'available',plannedHours:'3',eligibleHours:'4',displayPercent:'75'});
+
+    await approveCapacityLeave(request,tomorrow,identities.reader);
+    const before=await table(pool,'project_allocations');
+    assert.deepEqual((await read()).body,{...base,status:'available',plannedHours:'5',eligibleHours:'4',displayPercent:'125'});
+    assert.deepEqual(await table(pool,'project_allocations'),before,'daily planning must preserve saved assignment quantities');
+    await insertLegacyCapacityLeave(pool,'synthetic-own-daily-no-capacity',today,today,1);
+    assert.deepEqual((await read()).body,{...base,status:'not_applicable',plannedHours:'0',eligibleHours:'0',displayPercent:null});
+
+    await pool.query("update role_permissions set enabled=false where role_name='Employee' and permission_key='projects.view'");
+    assert.equal((await read()).status,403);
+  });
+});
+console.log('Own planned load real PostgreSQL/API mixed-unit recalculation, UTC date, missing or zero capacity, permission and own binding passed.');

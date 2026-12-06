@@ -35,6 +35,8 @@ import {
 import { isEnterpriseFeatureEnabled } from '../config/featureFlags';
 import { isProjectAvailableForPlanning, overlapsDateRange } from '../services/calculations';
 import { describeEmployeeActual, useEmployeeActual } from '../services/employeeActual';
+import { useOwnPlannedLoad } from '../services/ownPlannedLoad';
+import { canonicalHours } from '../../shared/work-hours.mjs';
 import { savedWorkWeekPath, useOwnWorkActions, type CurrentWorkWeek } from '../services/ownWorkActions';
 import type {
   Allocation,
@@ -58,6 +60,7 @@ import { cn } from '../lib/utils';
 import { productConfig } from '../config/productConfig';
 type EssSection = 'overview' | 'work' | 'leave';
 type EssActionSeverity = 'warning' | 'danger' | 'info';
+type PlannedLoadSummary = { value: string; detail: string; percentage: number | null };
 type EssActionItem = {
   id: string;
   title: string;
@@ -191,6 +194,26 @@ const getUtilLabel = (planned: number, settings: SystemSettings) => {
   return { label: 'Balanced', variant: 'success' as const };
 };
 
+const assignmentQuantity = (allocation: Allocation) =>
+  allocation.fixedHours === undefined ? formatPercent(allocation.percentage) : `${canonicalHours(allocation.fixedHours)}h total`;
+
+function describePlannedLoad(
+  state: ReturnType<typeof useOwnPlannedLoad>['state'], employeeId: string | undefined, allocations: Allocation[],
+): PlannedLoadSummary {
+  if (state.status === 'loading') return { value: 'Loading…', detail: 'Current planned load', percentage: null };
+  if (state.status === 'demo' && allocations.every(row => row.fixedHours === undefined)) {
+    const percentage = allocations.reduce((sum, allocation) => sum + allocation.percentage, 0);
+    return { value: formatPercent(percentage), detail: 'Demo allocation load', percentage };
+  }
+  if (state.status !== 'ready' || state.load.workerId !== employeeId) {
+    return { value: 'Unavailable', detail: 'Current planned load could not be confirmed.', percentage: null };
+  }
+  const {date,plannedHours,eligibleHours,displayPercent}=state.load;
+  return {value:displayPercent===null?'Not applicable':displayPercent+'%',
+    detail:`${date} UTC · ${plannedHours}h planned · ${eligibleHours}h eligible capacity`,
+    percentage:displayPercent===null?null:Number(displayPercent)};
+}
+
 const daysUntil = (dateIso: string) => {
   const today = new Date(todayIso()).getTime();
   const target = new Date(dateIso).getTime();
@@ -245,6 +268,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
   const workActions = useOwnWorkActions();
   const employee = getCurrentEmployee(state.employees);
   const employeeActual = useEmployeeActual();
+  const employeePlannedLoad = useOwnPlannedLoad();
   const actualUtilization = describeEmployeeActual(employeeActual.state, employee?.id);
   const manager = state.employees.find(row => row.id === employee?.reportingManagerId || row.employeeId === employee?.reportingManagerId);
   const directorById = useMemo(() => new Map(state.directors.map(director => [director.id, director])), [state.directors]);
@@ -283,8 +307,10 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
     .sort((a, b) => new Date(a.endDate).getTime() - new Date(b.endDate).getTime())
     .slice(0, 4);
 
-  const plannedUtilization = currentAllocations.reduce((sum, allocation) => sum + allocation.percentage, 0);
-  const utilStatus = getUtilLabel(plannedUtilization, state.settings);
+  const plannedLoad = describePlannedLoad(employeePlannedLoad.state, employee?.id, currentAllocations);
+  const utilStatus = plannedLoad.percentage === null
+    ? {label:plannedLoad.value,variant:'neutral' as const}
+    : getUtilLabel(plannedLoad.percentage, state.settings);
   const availableLeaveDays = balances.reduce((sum, balance) => sum + balance.availableDays, 0);
   const startOrContinue = actionPage && (!currentTimesheet || currentTimesheet.status === 'Draft');
   const workActionCount = actionPage ? actionPage.correctionCount + Number(Boolean(startOrContinue)) : null;
@@ -352,7 +378,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
         <>
           {notice && <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm font-bold text-green-700">{notice}</div>}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6">
-            <SummaryTile label="Planned Load" value={formatPercent(plannedUtilization)} sub="Active allocations" icon={Target} />
+            <SummaryTile label="Planned Load" value={plannedLoad.value} sub={plannedLoad.detail} icon={Target} />
             <SummaryTile label="Actual Utilization" value={actualUtilization.value} sub={actualUtilization.detail} icon={TrendingUp} />
             <SummaryTile label="This Week" value={actionPage ? formatHours(Number(currentTimesheet?.totalHours ?? 0)) : '—'} sub={actionPage ? currentTimesheet?.status || 'Not started' : 'Week unavailable'} icon={Clock} />
             {leaveFeatureEnabled() && <SummaryTile label="Available Leave" value={availableLeaveDays.toFixed(1)} sub="Days across balances" icon={CalendarDays} />}
@@ -385,7 +411,8 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
               currentAllocations={currentAllocations}
               upcomingAllocations={upcomingAllocations}
               projectById={projectById}
-              plannedUtilization={plannedUtilization}
+              plannedLoad={plannedLoad}
+              reloadPlannedLoad={employeePlannedLoad.reload}
               actualUtilization={actualUtilization}
               reloadActual={employeeActual.reload}
               utilStatus={utilStatus}
@@ -400,7 +427,8 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
               employee={employee}
               employeeTimesheets={employeeTimesheets}
               upcomingAllocations={upcomingAllocations}
-              plannedUtilization={plannedUtilization}
+              plannedLoad={plannedLoad}
+              reloadPlannedLoad={employeePlannedLoad.reload}
               actualUtilization={actualUtilization}
               reloadActual={employeeActual.reload}
               utilStatus={utilStatus}
@@ -417,7 +445,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
               types={state.types}
               availability={availability}
               setNotice={setNotice}
-              refresh={refresh}
+              refresh={async()=>{await Promise.all([refresh(),employeePlannedLoad.reload()]);}}
             />
           )}
         </>
@@ -426,15 +454,17 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
   );
 };
 
-const AllocationLoad = ({value}: {value: number}) => (
-  <div>
-    <div className="mb-1.5 flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-400">
-      <span>Active allocation load</span><span>{formatPercent(value)}</span>
+const AllocationLoad = ({summary,reload}: {summary: PlannedLoadSummary; reload: () => Promise<void>}) => (
+  <section aria-label="Current planned load" className="space-y-1 text-sm">
+    <div className="flex justify-between gap-2">
+      <h4 className="font-semibold">Planned load</h4><strong>{summary.value}</strong>
     </div>
-    <div className="h-2 overflow-hidden rounded-full bg-gray-100">
-      <div className="h-full rounded-full bg-primary" style={{width:`${Math.min(value,100)}%`}} />
-    </div>
-  </div>
+    {summary.percentage !== null && <div className="h-2 overflow-hidden rounded-full bg-gray-100">
+      <div className="h-full rounded-full bg-primary" style={{width:`${Math.min(summary.percentage,100)}%`}} />
+    </div>}
+    <p>{summary.detail}</p>
+    <button type="button" className="text-primary underline" onClick={()=>void reload()}>Refresh planned load</button>
+  </section>
 );
 
 const EmployeeActualDetails = ({summary,reload}: {
@@ -462,7 +492,8 @@ const EssOverview = ({
   currentAllocations,
   upcomingAllocations,
   projectById,
-  plannedUtilization,
+  plannedLoad,
+  reloadPlannedLoad,
   actualUtilization,
   reloadActual,
   utilStatus,
@@ -477,7 +508,8 @@ const EssOverview = ({
   currentAllocations: Allocation[];
   upcomingAllocations: Allocation[];
   projectById: Map<string, Project>;
-  plannedUtilization: number;
+  plannedLoad: PlannedLoadSummary;
+  reloadPlannedLoad: () => Promise<void>;
   actualUtilization: ReturnType<typeof describeEmployeeActual>;
   reloadActual: () => Promise<void>;
   utilStatus: ReturnType<typeof getUtilLabel>;
@@ -495,7 +527,7 @@ const EssOverview = ({
               <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
             </div>
             <div className="mt-5 space-y-4">
-              <AllocationLoad value={plannedUtilization} />
+              <AllocationLoad summary={plannedLoad} reload={reloadPlannedLoad} />
               <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
             </div>
           </div>
@@ -533,7 +565,7 @@ const EssOverview = ({
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="text-lg font-black text-primary tabular-nums">{allocation.percentage}%</p>
+                  <p className="text-lg font-black text-primary tabular-nums">{assignmentQuantity(allocation)}</p>
                   <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{allocation.billable ? 'Billable' : 'Internal'}</p>
                 </div>
               </Link>
@@ -655,7 +687,8 @@ const EssWorkPanel = ({
   employee,
   employeeTimesheets,
   upcomingAllocations,
-  plannedUtilization,
+  plannedLoad,
+  reloadPlannedLoad,
   actualUtilization,
   reloadActual,
   utilStatus,
@@ -665,7 +698,8 @@ const EssWorkPanel = ({
   employee: Employee;
   employeeTimesheets: TimesheetSummary[];
   upcomingAllocations: Allocation[];
-  plannedUtilization: number;
+  plannedLoad: PlannedLoadSummary;
+  reloadPlannedLoad: () => Promise<void>;
   actualUtilization: ReturnType<typeof describeEmployeeActual>;
   reloadActual: () => Promise<void>;
   utilStatus: ReturnType<typeof getUtilLabel>;
@@ -683,7 +717,7 @@ const EssWorkPanel = ({
             </div>
             <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
           </div>
-          <AllocationLoad value={plannedUtilization} />
+          <AllocationLoad summary={plannedLoad} reload={reloadPlannedLoad} />
           <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
         </div>
       </Card>
@@ -715,7 +749,7 @@ const EssWorkPanel = ({
                   <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">{allocation.startDate} to {allocation.endDate}</p>
                   <p className="mt-2 text-xs font-bold text-body/60">{Math.max(daysUntil(allocation.endDate), 0)} days to roll-off</p>
                 </div>
-                <Badge variant={allocation.status === 'Active' ? 'success' : 'neutral'}>{allocation.percentage}%</Badge>
+                <Badge variant={allocation.status === 'Active' ? 'success' : 'neutral'}>{assignmentQuantity(allocation)}</Badge>
               </div>
             </div>
           ))}

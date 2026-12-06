@@ -255,6 +255,10 @@ maintenance/readiness gate
 - Commercial snapshots and invoice-ready control totals reconcile when affected.
 - No secret or sensitive-value leakage appears in logs/errors.
 
+## Verify employee current planned load
+
+Open the Employee Workspace as the named worker in the selected legal entity. Refresh Planned Load and compare the server UTC date, planned hours and eligible capacity with the planning calculation for the same date. Check that a fixed assignment shows total hours on its card. A capacity or project source that the role cannot confirm leaves the combined load unavailable. Refresh after approved leave or a capacity correction. Application rollback uses a compatible binary and keeps assignment, capacity and leave history.
+
 ## Rollback and roll-forward
 
 Prefer roll-forward for migrations that have accepted production data. Application rollback must declare compatible schema versions. If database restore is required, isolate writes, restore buyer-approved backup, verify ledger/control totals and record the incident/change evidence.
