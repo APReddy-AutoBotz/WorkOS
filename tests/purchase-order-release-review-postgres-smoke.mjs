@@ -41,7 +41,41 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const legacy=await create('OLD'), po=await create('GOV'), other=await create('OTHER');
     const external={contractVersionId:pin,approvalReference:'SYN-EXTERNAL-PO',reason:'Synthetic external review'};
     const post=(route,body,identity=author)=>request(route,{method:'POST',body,identity});
-    const legacyReceipt=ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201);
+    const legacyRelease=()=>post(`/purchase-orders/${legacy.id}/release`,external,first);
+    const releaseAudit=async()=>(await pool.query(`select organization_id,legal_entity_id,user_id,active_role,
+      source,action,entity_type,entity_id,correlation_id,operation_id,old_value,new_value
+      from audit_logs where module='Commercial Drafting' and action='Release' and entity_id=$1`,[legacy.id])).rows;
+    await pool.query(`create function refuse_legacy_po_release_audit() returns trigger language plpgsql as $$
+      begin
+        if new.module='Commercial Drafting' and new.action='Release' then new.new_value:=new.new_value-'status'; end if;
+        return new;
+      end $$;
+      create trigger refuse_legacy_po_release_audit before insert on audit_logs
+      for each row execute function refuse_legacy_po_release_audit()`);
+    try {
+      ok(await legacyRelease(),503);
+      assert.equal(ok(await request(`/purchase-orders/${legacy.id}/release`),200).release,null);
+      assert.deepEqual(await releaseAudit(),[]);
+    } finally {
+      await pool.query(`drop trigger refuse_legacy_po_release_audit on audit_logs;
+        drop function refuse_legacy_po_release_audit()`);
+    }
+    const legacyWrite=await legacyRelease();
+    const legacyReceipt=ok(legacyWrite,201);
+    const expectedReleaseAudit=[{
+      organization_id:f.organizationId,legal_entity_id:f.legalEntityId,user_id:first.id,active_role:first.role,
+      source:'Web',action:'Release',entity_type:'Purchase Order',entity_id:legacy.id,
+      correlation_id:legacyWrite.response.headers.get('x-correlation-id'),
+      operation_id:legacyWrite.response.headers.get('x-operation-id'),
+      old_value:{status:'Draft'},new_value:{status:'Released',purchaseOrderId:legacy.id},
+    }];
+    assert.deepEqual(await releaseAudit(),expectedReleaseAudit);
+    const {rows:[retainedLegacyRelease]}=await pool.query(`select p.contract_version_id,r.approval_reference,r.reason
+      from commercial_purchase_order_releases r join commercial_purchase_orders p on p.id=r.purchase_order_id
+      where r.purchase_order_id=$1`,[legacy.id]);
+    assert.deepEqual(retainedLegacyRelease,{
+      contract_version_id:external.contractVersionId,approval_reference:external.approvalReference,reason:external.reason,
+    });
     assert.deepEqual((await withCommercialMigrationsThrough(152,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
@@ -49,7 +83,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await seedRequiredCommercialCorrectionEmail(pool,author);
     await seedApprovalCompletionPolicy(pool,author.id);
     await seedCommercialPromptEmailPolicy(pool,author.id);
-    assert.deepEqual(ok(await post(`/purchase-orders/${legacy.id}/release`,external,first),201),legacyReceipt);
+    assert.deepEqual(ok(await legacyRelease(),201),legacyReceipt);
+    assert.deepEqual(await releaseAudit(),expectedReleaseAudit);
     assert.equal((await pool.query("select count(*)::int n from role_permissions where permission_key='commercial.purchase_order_reviews.configure'")).rows[0].n,0);
     await pool.query("insert into user_permission_grants(user_id,permission_key)values($1,'commercial.purchase_order_reviews.configure')",[author.id]);
     const base=`/purchase-orders/${po.id}`, path=`${base}/release-reviews`;
