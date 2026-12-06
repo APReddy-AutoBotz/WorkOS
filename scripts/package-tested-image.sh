@@ -42,11 +42,4 @@ docker run --rm --network none "$image_id" cat /app/dist/stylesheet-notices.txt 
 test -s "$out/stylesheet-notices.txt"
 test -s "$out/alpine-packages.txt"
 docker save "$image_id" | gzip -1 > "$out/image.tar.gz"
-(
-  cd -- "$out"
-  printf '%s\n' "$revision" > source-commit.txt
-  printf '%s\n' "$image_id" > image-id.txt
-  sha256sum image.tar.gz npm-runtime.cdx.json npm-third-party-notices.json stylesheet-notices.txt alpine-packages.txt source-commit.txt image-id.txt > SHA256SUMS
-  sha256sum --check SHA256SUMS
-  docker load --input image.tar.gz
-)
+node scripts/verify-tested-image.mjs "$out" "$revision" --prepare
