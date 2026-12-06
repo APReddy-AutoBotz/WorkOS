@@ -1,3 +1,4 @@
+import {recordInvoiceOccupancyConflict} from './occupancy-conflict.mjs';
 import {cancelInvoiceReview} from './cancel-review.mjs';
 import {
   MILESTONE_RECONCILIATION_VERSION,
@@ -33,6 +34,10 @@ const uuid = z.string().uuid(),
   fail = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code }),
   scope = (r) => [r.organizationScope.organizationId, r.organizationScope.legalEntityId],
   fingerprint = (x) => capacityHash(capacityCanonical(x));
+const OCCUPANCY_CONFLICT = {
+  code:'INVOICE_DRAFT_CONFLICT',
+  error:'Current draft, owner, item or scope changed. Reload.',
+};
 const parse = (schema, value) => {
   const x = schema.safeParse(value);
   if (!x.success) throw fail(400, 'INVOICE_DRAFT_INVALID', 'Provide explicit valid draft inputs.');
@@ -89,6 +94,7 @@ export const createInvoiceDraftRouter = (o) => {
       const result = await fn(c, r);
       await c.query('commit');
       begun = false;
+      if (result.occupancyConflict) return res.status(409).json(result.occupancyConflict);
       res.status(write && !result.replayed ? 201 : 200).json(result);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
@@ -99,7 +105,7 @@ export const createInvoiceDraftRouter = (o) => {
       else if (['IDR01', 'IDR02', 'IDR03', 'IBA02', '23505', '23514', '40001', '40P01'].includes(e.code))
         res.status(e.code === 'IDR01' ? 403 : 409).json({
           code: e.code === 'IDR01' ? 'INVOICE_DRAFT_AUTHORITY' : 'INVOICE_DRAFT_CONFLICT',
-          error: 'Current draft, owner, item or scope changed. Reload.',
+          error: OCCUPANCY_CONFLICT.error,
         });
       else {
         o.logError?.(e);
@@ -702,6 +708,12 @@ export const createInvoiceDraftRouter = (o) => {
       }
       if (b.state !== 'Draft' || !b.ownerCurrent || !matches)
         throw fail(409, 'INVOICE_DRAFT_SOURCE', 'The whole current item is unavailable for this draft.');
+      const occupied = await c.query(
+        'select 1 from invoice_draft_occupancies where item_id=$1 and item_version=$2',
+        [d.itemId,d.itemVersion],
+      );
+      if (occupied.rowCount)
+        return recordInvoiceOccupancyConflict(c,r,d.requestId,'standard',OCCUPANCY_CONFLICT);
       const lineId = randomUUID();
       const stateAudit = await context(c, r, batchId, lineId, null, d.expectedLineCount);
       const lineArgs = [

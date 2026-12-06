@@ -15,13 +15,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('TeamLead','approvals.view',true) on conflict(role_name,permission_key)do update set enabled=true");
  await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
  values('synthetic-comment-review','AllocationChange','synthetic-comment-source',$1,'Synthetic requester','Pending')`,[recipient]);
+ await pool.query(`insert into integration_event_logs(provider,event_type,entity_type,status,organization_id,legal_entity_id)
+   values('finance','InvoiceDraftOccupancyConflict','InvoiceDraft','Failed',$1,$2)`,[f.organizationId,f.legalEntityId]);
  await withCommercialApi({databaseUrl,identities:ids},async({request,tokenFor,baseUrl})=>{
   const identity=ids.manager,current=await request('/api/auth/me');assert.equal(current.status,200);
   const fixtureServer = await startFixtureServer({root, fixtures: ['legacy-approval'], application:true, apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try{
    const origin = fixtureServer.url;
-   browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1600,height:1200}});
+   browser=await chromium.launch({headless:true,
+    ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath:process.env.WORKOS_CHROMIUM_PATH} : {})});
+   const context=await browser.newContext({viewport:{width:1600,height:1200}});
    await context.addInitScript(({user,scope,token})=>{
     sessionStorage.setItem('workos_session',JSON.stringify(user));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);
    },{user:{id:identity.id,userName:identity.username,name:'Synthetic administrator',role:identity.role,permissionRole:identity.role,permissions:current.body.permissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identity)});
@@ -60,6 +64,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('status').filter({hasText:'Release decision saved.'}).waitFor();
    await page.getByRole('link',{name:'Open Teams mapping'}).click();
    await page.getByRole('heading',{name:'Teams Mapping',exact:true}).waitFor();
+   const checkConflict = async () => {
+    const count = page.getByText('Invoice reservation conflicts',{exact:true}).locator('..');
+    await count.getByText('1',{exact:true}).waitFor();
+    await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();
+   };
+   await checkConflict();
    await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
      values('synthetic-teams-review','AllocationChange','synthetic-teams-source',$1,'Synthetic requester','Pending')`,[recipient]);
    const issued = await request('/api/integrations/teams-action-tokens',{method:'POST',body:{
@@ -125,6 +135,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      if (module === 'entra') {
        await page.getByText('CSV ready', {exact:true}).waitFor();
        await page.getByText('No applied batch recorded', {exact:true}).waitFor();
+       await checkConflict();
      }
      await page.goto(origin+'/admin/module-releases');
      await page.getByLabel('Module',{exact:true}).selectOption(module);

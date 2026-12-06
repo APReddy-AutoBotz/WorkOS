@@ -1,4 +1,5 @@
 import {cancelInvoiceReview} from '../invoice-drafts/cancel-review.mjs';
+import {recordInvoiceOccupancyConflict} from '../invoice-drafts/occupancy-conflict.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
@@ -75,7 +76,11 @@ export function registerCorrectionDrafts(router,{handle,authorize,batch,envelope
         where i.organization_id=$1 and i.legal_entity_id=$2 and ev.billing_evidence->>'originalBatchId'=$3
         and i.id=any($4::uuid[]) and i.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT') order by i.id`,[ctx.organizationId,ctx.legalEntityId,orig.id,itemIds])).rows;
       if(rows.length!==itemIds.length) throw fail(409,'Selected credits unavailable for this export.');
-      if(rows.some(row=>row.occupied)) throw fail(409,'A selected credit already belongs to a correction batch. Reload the register.');
+      if(rows.some(row=>row.occupied))
+        return recordInvoiceOccupancyConflict(c,r,d.requestId,'correction',{
+          code:'CORRECTION_DRAFT',
+          error:'A selected credit already belongs to a correction batch. Reload the register.',
+        });
       const dates=rows.map(x=>x.eligible_on).sort();
       await c.query(`insert into invoice_draft_batches(id,organization_id,legal_entity_id,client_id,contract_id,engagement_id,currency,period_start,period_end,period_basis,
         owner_user_id,owner_role,preparer_user_id,preparer_role,request_id,request_fingerprint,reason,operation_id,source_type)

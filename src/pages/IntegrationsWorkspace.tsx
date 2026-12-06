@@ -26,13 +26,24 @@ const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: strin
   </Card>
 );
 
-const EventLogPanel = ({ events }: { events: IntegrationEventLog[] }) => (
+const EventLogPanel = ({events, invoiceOccupancyConflicts}: {
+  events: IntegrationEventLog[];
+  invoiceOccupancyConflicts?: number;
+}) => (
   <Card title="Integration Event Logs">
     <div className="space-y-3">
+      {invoiceOccupancyConflicts != null && (
+        <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
+          <span>Invoice reservation conflicts</span>
+          <Badge variant={invoiceOccupancyConflicts ? 'warning' : 'success'}>{invoiceOccupancyConflicts}</Badge>
+        </div>
+      )}
       {events.slice(0, 12).map(event => (
         <div key={event.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-black text-heading">{event.eventType}</p>
+            <p className="text-sm font-black text-heading">
+              {event.eventType === 'InvoiceDraftOccupancyConflict' ? 'Invoice reservation conflict' : event.eventType}
+            </p>
             <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
           </div>
           <p className="mt-1 text-xs font-bold text-body/60">{event.provider} | {event.entityType || 'Integration'} | {new Date(event.createdAt).toLocaleString()}</p>
@@ -228,7 +239,7 @@ export const IdentityIntegration = () => {
               </div>
             </Card>
           </div>
-          <EventLogPanel events={health?.events || []} />
+          <EventLogPanel events={health?.events || []} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts} />
         </>
       )}
     </div>
@@ -491,7 +502,7 @@ export const TeamsIntegration = () => {
 
           <WorklogHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
-          <EventLogPanel events={events} />
+          <EventLogPanel events={events} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts} />
         </>
       )}
     </div>

@@ -1090,6 +1090,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }));
       const acquire = (contender, body = contender.body) =>
         request(contender.path + '/lines', {method: 'POST', body});
+      await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+        values('Admin','integrations.identity',true)
+        on conflict(role_name,permission_key) do update set enabled=true`);
+      const healthPath = '/api/integrations/health';
+      const beforeConflicts = ok(await request(healthPath)).invoiceOccupancyConflicts;
       const race = await Promise.all(contenders.map(contender => acquire(contender)));
       assert.deepEqual(race.map(response => response.status).sort(), [201, 409]);
       const winnerIndex = race.findIndex(response => response.status === 201);
@@ -1102,6 +1107,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(changed.status, 409);
       assert.equal(changed.body.error.code, 'INVOICE_DRAFT_KEY');
       assert.equal((await acquire(loser)).status, 409);
+      const health = ok(await request(healthPath));
+      assert.equal(health.invoiceOccupancyConflicts, beforeConflicts + 1);
+      const rejected = race[1 - winnerIndex];
+      const conflictEvents = health.events.filter(event =>
+        event.event_type === 'InvoiceDraftOccupancyConflict' &&
+        event.response_payload.operationId === rejected.response.headers.get('x-operation-id'));
+      assert.equal(conflictEvents.length, 1);
+      const [conflict] = conflictEvents;
+      assert.equal(conflict.provider, 'finance');
+      assert.equal(conflict.status, 'Failed');
+      assert.equal(conflict.entity_id, null);
+      assert.equal(conflict.request_payload, null);
+      assert.deepEqual(conflict.response_payload, {
+        operationId:rejected.response.headers.get('x-operation-id'),
+        correlationId:rejected.response.headers.get('x-correlation-id'),
+      });
+      assert.equal((await request(healthPath,{identity:ids.reader})).status,403);
+      await pool.query(`insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active)
+        values($1,$2,$3,true) on conflict do nothing`, [ids.manager.id,f.organizationId,f.otherLegalEntityId]);
+      const otherHealth = ok(await request(healthPath,{
+        scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId},
+      }));
+      assert.equal(otherHealth.invoiceOccupancyConflicts,0);
+      assert(otherHealth.events.every(event => event.id !== conflict.id));
       const [won, lost] = await Promise.all([winner, loser].map(async contender => ok(await request(contender.path))));
       assert.deepEqual(won.lines.map(line => line.id), [originalLine.id]);
       assert.deepEqual(won.total, {lineCount: 1, amount: secondItem.evidence.amount});

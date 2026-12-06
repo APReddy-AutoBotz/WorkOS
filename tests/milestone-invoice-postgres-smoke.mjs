@@ -1287,6 +1287,23 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(reservations.map(v=>v.status).sort(),[200,201],JSON.stringify(reservations));
         const reserved=reservations[0].body.receipt;
         assert.equal(reserved.total,issued.amount);
+        const conflictEvents=async()=>(await pool.query(`select entity_id,request_payload,response_payload
+          from integration_event_logs where organization_id=$1 and legal_entity_id=$2
+            and event_type='InvoiceDraftOccupancyConflict'`,[f.organizationId,f.legalEntityId])).rows;
+        const beforeConflicts=await conflictEvents();
+        const conflictRequestId=randomUUID();
+        const duplicate=await reserve({requestId:conflictRequestId});
+        assert.equal(duplicate.status,409);
+        assert.equal(duplicate.body.error.code,'CORRECTION_DRAFT');
+        assert.equal((await reserve({requestId:conflictRequestId})).status,409);
+        const afterConflicts=await conflictEvents();
+        assert.equal(afterConflicts.length,beforeConflicts.length+1);
+        const correctionEvents=afterConflicts.filter(event=>event.response_payload.operationId===duplicate.response.headers.get('x-operation-id'));
+        assert.deepEqual(correctionEvents,[{entity_id:null,request_payload:null,response_payload:{
+          operationId:duplicate.response.headers.get('x-operation-id'),
+          correlationId:duplicate.response.headers.get('x-correlation-id'),
+        }}]);
+        assert.equal((await pool.query('select count(*)::int n from invoice_draft_occupancies where item_id=$1',[issued.itemId])).rows[0].n,1);
         const beforeEvidence=await pool.query('select to_jsonb(l) as line from invoice_draft_lines l where batch_id=$1',[reserved.batchId]);
         assert.deepEqual((await withCommercialMigrationsThrough(69,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,['068_wos06_correction_review_evidence', '069_wos06_correction_batch_approval']);
         assert.deepEqual((await pool.query('select to_jsonb(l) as line from invoice_draft_lines l where batch_id=$1',[reserved.batchId])).rows,beforeEvidence.rows);

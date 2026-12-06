@@ -78,7 +78,7 @@ Initial finance delivery originates only from an `Approved` invoice-ready batch 
 
 ## Integration contracts
 
-Versioned worklog-import and finance-export adapters use idempotency, mapping evidence and failure isolation. Health shows provider mode/readiness, mapping gaps, lineage/control-total failures, duplicate-occupancy conflicts and delivery failures without secrets.
+Versioned worklog-import and finance-export adapters use idempotency, mapping evidence and failure isolation. Health shows provider mode/readiness, mapping gaps, lineage/control-total failures, duplicate-occupancy conflicts and delivery failures without secrets. A refused standard or correction acquisition of an already occupied register item records one Integration Health conflict for the authorized request in the selected legal entity. Replaying the same request adds no conflict. The event contains the operation and correlation references for investigation, while the protected invoice workspace holds the line and financial evidence.
 
 ## Acceptance cases
 
