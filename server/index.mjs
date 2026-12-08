@@ -127,6 +127,7 @@ import {
 } from './modules/reports/utilization-export.mjs';
 import {actualUtilizationExport} from './modules/reports/actual-utilization-export.mjs';
 import {forecastUtilizationExport} from './modules/reports/forecast-utilization-export.mjs';
+import {createOperationalRegisterExport} from './modules/reports/operational-register-export.mjs';
 import {nativeCheckpoint} from '../shared/native-forecast.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
@@ -1762,7 +1763,7 @@ const employeeDirectoryScope = req => {
 app.get('/api/employees', requireDatabase, requireAuth, requirePermission('employees.view'), async (req, res) => {
   const {params, where} = employeeDirectoryScope(req);
   await run(res, `
-    select e.*, coalesce(json_agg(ecdm.country_director_id) filter (where ecdm.country_director_id is not null), '[]') as mapped_country_director_ids
+    select e.*, coalesce(json_agg(ecdm.country_director_id order by ecdm.country_director_id) filter (where ecdm.country_director_id is not null), '[]') as mapped_country_director_ids
     from employees e
     left join employee_country_director_map ecdm on ecdm.employee_id = e.id
     ${where}
@@ -2141,7 +2142,7 @@ const projectDirectoryScope = req => {
 
 app.get('/api/projects', requireDatabase, requireAuth, requirePermission('projects.view'), async (req, res) => {
   const {params, where} = projectDirectoryScope(req);
-  await run(res, `select * from projects ${where} order by name`, params);
+  await run(res, `select projects.*, start_date::text, end_date::text from projects ${where} order by name, id`, params);
 });
 app.post('/api/projects', requireDatabase, requireAuth, requirePermission('projects.manage'), async (req, res) => {
   const schema = z.object({
@@ -5114,6 +5115,22 @@ app.post('/api/reports/forecast-utilization/export', requireDatabase, requireAut
         return false;
       }
     })}));
+
+const operationalRegisterExportOptions = {
+  pool:reportExportPool, audit, employeeDirectoryScope, projectDirectoryScope, dateSchema:strictIsoDateSchema,
+  logError:error => console.error('Operational register export failed',error?.code ?? 'UNKNOWN'),
+};
+const operationalExportGuards = [
+  requireDatabase, requireAuth, requirePermission('reports.export'), requirePermission('employees.view'),
+  requirePermission('projects.view'), requirePermission('timesheets.submit'),
+];
+app.post('/api/reports/employee-master/export', ...operationalExportGuards,
+  (req,res,next) => req.user.activeRole === 'Employee' ? res.status(403).json({error:'Employee Master is unavailable for the active role.'}) : next(),
+  createOperationalRegisterExport('employee-master',operationalRegisterExportOptions));
+app.post('/api/reports/project-registry/export', ...operationalExportGuards,
+  createOperationalRegisterExport('project-registry',operationalRegisterExportOptions));
+app.post('/api/reports/allocation-control/export', ...operationalExportGuards, requirePermission('allocations.view'),
+  createOperationalRegisterExport('allocation-control',operationalRegisterExportOptions));
 
 app.get('/api/reports/planned-utilization', requireDatabase, requireAuth, requirePermission('reports.view_utilization'), (req, res) => {
   getUtilizationReport(req, res, 'planned');

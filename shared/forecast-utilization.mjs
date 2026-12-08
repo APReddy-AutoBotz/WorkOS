@@ -1,4 +1,5 @@
-import {countAssignedProjects, getActiveAllocationsForEmployee, getAllocationLoad, isUtilizationEligibleEmployee} from './compatibility-allocation.mjs';
+import {getAllocationLoad, indexAllocations, isUtilizationEligibleEmployee} from './compatibility-allocation.mjs';
+export {withCurrentAllocationPlans as forecastCurrentPlans} from './compatibility-allocation.mjs';
 import {toCsv} from './csv-records.mjs';
 import {roundMetric} from './metric-display.mjs';
 import {nativeCheckpoint} from './native-forecast.mjs';
@@ -11,31 +12,6 @@ export const forecastCheckpoints = (sourceDate, horizonMonths) =>
     const iso = nativeCheckpoint(sourceDate, index);
     return {index, iso, label:index === 0 ? 'Now' : '+' + index + 'M', period:iso};
   });
-
-/**
- * @template {{id:string}} T
- * @param {T[]} employees
- */
-export function forecastCurrentPlans(employees, allocations, projects, sourceDate) {
-  const byWorker = indexAllocations(allocations);
-  return employees.map(employee => {
-    const current = getActiveAllocationsForEmployee(employee.id, byWorker.get(employee.id) ?? [], projects, sourceDate, sourceDate);
-    return {...employee,
-      plannedUtilization:roundMetric(current.reduce((sum, allocation) => sum + allocation.percentage, 0)),
-      activeProjectCount:countAssignedProjects(current),
-    };
-  });
-}
-
-function indexAllocations(allocations) {
-  const byWorker = new Map();
-  for (const allocation of allocations) {
-    const workerAllocations = byWorker.get(allocation.employeeId) ?? [];
-    workerAllocations.push(allocation);
-    byWorker.set(allocation.employeeId, workerAllocations);
-  }
-  return byWorker;
-}
 
 /** @template {Parameters<typeof isUtilizationEligibleEmployee>[0] & {name:string;country:string}} T
  * @param {T[]} employees

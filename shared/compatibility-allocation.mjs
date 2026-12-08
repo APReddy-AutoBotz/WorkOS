@@ -83,3 +83,28 @@ export const isUtilizationEligibleEmployee = (employee, allocations = [], projec
   if (employee.activeProjectCount > 0 || employee.plannedUtilization > 0) return true;
   return getActiveAllocationsForEmployee(employee.id, allocations, projects, date, date, includeProposedProjects).length > 0;
 };
+
+export function indexAllocations(allocations) {
+  const byWorker = new Map();
+  for (const allocation of allocations) {
+    const workerAllocations = byWorker.get(allocation.employeeId) ?? [];
+    workerAllocations.push(allocation);
+    byWorker.set(allocation.employeeId, workerAllocations);
+  }
+  return byWorker;
+}
+
+/**
+ * @template {{id:string}} T
+ * @param {T[]} employees
+ */
+export function withCurrentAllocationPlans(employees, allocations, projects, sourceDate) {
+  const byWorker = indexAllocations(allocations);
+  return employees.map(employee => {
+    const current = getActiveAllocationsForEmployee(employee.id, byWorker.get(employee.id) ?? [], projects, sourceDate, sourceDate);
+    return {...employee,
+      plannedUtilization:roundMetric(current.reduce((sum, allocation) => sum + allocation.percentage, 0)),
+      activeProjectCount:countAssignedProjects(current),
+    };
+  });
+}
