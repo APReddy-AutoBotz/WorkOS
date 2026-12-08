@@ -1277,7 +1277,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               }
               const inspectStale = async viewer => {
                 await load(viewer);
-                await viewer.ui.getByLabel('Invoice batch review').selectOption(staleReview.id);
+                await viewer.ui.getByLabel('Invoice batch review',{exact:true}).selectOption(staleReview.id);
                 const selectedReview = wait(viewer.p,approvalRoute + '/instances/' + staleReview.id);
                 await viewer.ui.getByRole('button',{name:'Inspect invoice review'}).click();
                 assert.equal((await body(selectedReview)).approval.current,false,'restoring the old link still requires a new review');
