@@ -31,7 +31,7 @@ import { z } from 'zod';
 import { WORK_APPROVAL_VERSION, validWorkApprovalPolicy, approvalUuid, approvalHash } from '../../../shared/work-approval.mjs';
 import { validCapabilityDate } from '../../../shared/workforce-capabilities.mjs';
 import { lockWorkPolicy } from '../work-capture/assignment-work-policy.mjs';
-import { workApprovalEnvelope, workApprovalOwner, workApprovalFail, workApprovalScope, setWorkApprovalContext, workApprovalActor, scopedWorkApproval, workApprovalView, decideWorkApproval } from './work-approval-service.mjs';
+import { workApprovalEnvelope, workApprovalOwner, workApprovalFail, workApprovalScope, setWorkApprovalContext, workApprovalActor, scopedWorkApproval, workApprovalView, decideWorkApproval, withdrawWorkApproval } from './work-approval-service.mjs';
 const uuid = z.string().uuid().refine(approvalUuid), hash = z.string().refine(approvalHash), date = z.string().refine(validCapabilityDate), reason = z.string().trim().min(1).max(1000);
 const configPermissions = ['settings.manage', 'permissions.manage', 'notifications.manage', 'approvals.view'];
 export const createWorkApprovalRouter = options => {
@@ -143,15 +143,31 @@ export const createWorkApprovalRouter = options => {
         return { status: 201, body: { policy: policyView(saved) } };
     }, {sourceLock:true}));
     router.get('/instances', read, handle(false, async (c, req) => {
-        const q = parse(z.object({ after: uuid.optional(), timesheetId: uuid.optional() }).strict(), req.query), p = [], where = buildEmployeeScopeWhere(req, p, 'e');
-        p.push(q.after ?? null, q.timesheetId ?? null);
-        const n = p.length, rows = (await c.query(`select i.id from work_approval_instances i join employees e on e.id=i.employee_id and e.organization_id=i.organization_id and e.legal_entity_id=i.legal_entity_id where ${where} and ($${n - 1}::uuid is null or i.id>$${n - 1})and($${n}::uuid is null or i.timesheet_id=$${n})order by i.id limit 21`, p)).rows, instances = [];
+        const q = parse(z.object({ after: uuid.optional(), timesheetId: uuid.optional(), current:z.literal('true').optional() })
+          .strict().refine(q=>!q.current || (q.timesheetId && !q.after)), req.query);
+        const p = [], where = buildEmployeeScopeWhere(req, p, 'e');
+        p.push(q.after ?? null, q.timesheetId ?? null, Boolean(q.current));
+        const n = p.length, rows = (await c.query(`select i.id from work_approval_instances i
+          join employees e on e.id=i.employee_id and e.organization_id=i.organization_id and e.legal_entity_id=i.legal_entity_id
+          where ${where} and ($${n-2}::uuid is null or i.id>$${n-2})
+            and ($${n-1}::uuid is null or i.timesheet_id=$${n-1})
+            and (not $${n}::boolean or i.submission_id=(select s.id from work_submission_evidence s
+              where s.timesheet_id=i.timesheet_id order by s.sequence desc limit 1))
+          order by i.id limit 21`, p)).rows, instances = [];
         for (const row of rows.slice(0, 20))
             instances.push(workApprovalView(await scopedWorkApproval(c, req, row.id, options)));
         return { instances, nextAfter: rows.length > 20 ? rows[19].id : null };
     }));
     router.get('/instances/:id', read, handle(false, async (c, req) => { parse(z.object({}).strict(), req.query); const id = parse(uuid, req.params.id); return { instance: workApprovalView(await scopedWorkApproval(c, req, id, options, false, true)) }; }));
     router.post('/instances/:id/decisions', requirePermission('approvals.view'), requirePermission('timesheets.approve'), handle(true, async (c, req) => { const id = parse(uuid, req.params.id), input = parse(z.object({ expectedOwnerKey: hash, expectedSourceToken: hash, expectedSequence: z.number().int().min(0).max(9), requestId: uuid, decision: z.enum(['Approved', 'Rejected']), reason }).strict(), req.body); const { expectedOwnerKey, ...command } = input; const out = await decideWorkApproval(c, req, id, command, options); return { status: out.replayed ? 200 : 201, body: out }; }, {sourceLock:true}));
+    router.post('/instances/:id/withdrawals', read, handle(true, async (c, req) => {
+        const id = parse(uuid,req.params.id);
+        const {expectedOwnerKey,...command} = parse(z.object({
+            expectedOwnerKey:hash,expectedSourceToken:hash,expectedSequence:z.number().int().min(0).max(9),requestId:uuid,reason,
+        }).strict(),req.body);
+        const out = await withdrawWorkApproval(c,req,id,command,options);
+        return {status:out.replayed ? 200 : 201,body:out};
+    }, {sourceLock:true}));
     const inboxRows = (c, req, filter) => workApprovalInboxRows(c, req, options, filter);
     router.get('/inbox', requirePermission('notifications.view'), handle(false, async (c, req) => { const q = parse(z.object({ after: uuid.optional() }).strict(), req.query), legacy = await inboxRows(c, req, q), overdue=await timedWorkInboxRows(c,req,options,q), period = await periodNoticeInboxRows(c, req, options, q), assignment=await assignmentApprovalInboxRows(c,req,options,q), leave=await leaveApprovalInboxRows(c,req,options,q), commercial=await commercialApprovalInboxRows(c,req,q), billing=await tmBillingInboxRows(c,req,q), invoice=await invoiceBatchInboxRows(c,req,q), retainerNotice=await retainerRiskInboxRows(c,req,q), poNotice=await purchaseOrderRiskInboxRows(c,req,q), marginNotice=await fixedFeeRiskInboxRows(c,req,q,true), riskNotice=await fixedFeeRiskInboxRows(c,req,q), exportNotice=await invoiceExportInboxRows(c,req,q), milestone=await milestoneBillingInboxRows(c,req,q), actionNotice=await invoiceActionInboxRows(c,req,q), reversal=await reversalReviewInboxRows(c,req,q), reversalDecision=await reversalDecisionInboxRows(c,req,q), integrationAlert=await integrationAlertInboxRows(c,req,q), commercialPrompt=await commercialApprovalPromptInboxRows(c,req,q), budgetNotice=await budgetApprovalInboxRows(c,req,q), effectiveAssignment=await assignmentEffectiveInboxRows(c,req,options,q), rows = [...effectiveAssignment,...legacy,...leave,...overdue, ...period,...assignment,...commercial,...billing,...milestone,...invoice,...retainerNotice,...poNotice,...marginNotice,...riskNotice,...exportNotice,...actionNotice,...reversal,...reversalDecision,...integrationAlert,...commercialPrompt,...budgetNotice].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (new Set(rows.map(x => x.id)).size !== rows.length)
         workApprovalFail('WORK_APPROVAL_INBOX_CONFLICT', 'Canonical notice identity requires explicit resolution.'); return { notifications: rows.slice(0, 20), nextAfter: rows.length > 20 ? rows[19].id : null }; }));

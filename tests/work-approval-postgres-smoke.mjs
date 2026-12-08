@@ -1,3 +1,4 @@
+import {verifyWorkApprovalWithdrawal} from './support/work-approval-withdrawal-test.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
@@ -276,3 +277,6 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     }).catch(e => { console.error('Staged synthetic API failure diagnostic:', diagnostics.join('').slice(-2500)); throw e; });
 });
 console.log('Staged work real PostgreSQL/API fresh/062 upgrade/replay, unchanged legacy work, explicit adoption, source/current-stage/direct/SQL guards, concurrent exact decision replay, terminal work/actual consumption, immutable rejection/correction, both import aliases/dry run/replay, mandatory recipient/second-write/handoff rollback and corrected retry, optional failure isolation, no legacy/external delivery and forward-only period closure passed.');
+
+await withCommercialDatabase(verifyWorkApprovalWithdrawal);
+console.log('Real PostgreSQL retained requester withdrawal, populated upgrade, replay, concurrency and replacement workflow passed.');

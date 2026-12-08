@@ -1041,6 +1041,14 @@ Apply migration 061 before serving calendar-backed full-day leave. Retain the im
 
 Run migration 062 before enabling the updated Forecast page. The migration creates an empty forecast evidence table. To recover from an application regression, keep the migration and retained exports and roll forward with a corrected application. Older applications can reject the newer migration ledger.
 
+## Withdraw a pending timesheet approval
+
+Apply migration 221 through the standard database upgrade. In **My Timesheet**, use **Check timesheet approval** on the submitted period. Enter a reason and choose **Withdraw timesheet approval**. Select **Reload timesheet to edit** after the receipt appears. A requester with access to the governed approvals workspace can also inspect the pending review and withdraw it there. The same account, active role and legal entity used for submission must still have access, and all applicable reporting periods must permit content changes.
+
+After an uncertain response, use **Check timesheet approval** again before retrying. Review the cancellation in **Submission and correction history**. Resubmission loads the effective policy and keeps the earlier events and receipt. Record the previous review reference, cancellation receipt and replacement submission reference when supporting a reviewer change.
+
+Keep migration 221, its immutable receipt table and all retained evidence. A frontend rollback can remove the withdrawal control. Keep the backend release that understands withdrawn reviews so the overdue worker can continue processing other stages. Verify the old review refuses further decisions before restoring traffic. Use the standard reporting-period controls for closed periods.
+
 ## Staged timesheet approvals
 
 Apply migration 063 before deploying the application. Existing submissions keep their original decision path. To retire a staged policy prospectively, publish an empty worker selection. Finish pending instances against their retained policy and preserve the migration, event records and read acknowledgements during recovery.
