@@ -172,9 +172,11 @@ The original requester can withdraw an inspected creation or material-change pro
 
 Withdrawal preserves the existing allocation, source versions, decisions and delivered notices. The retired proposal cannot receive another decision, enter project closure counts or create new stage reminders. Load the current policy before filing a new proposal after a reviewer changes.
 
-## Replace a pending invoice correction review
+## Withdraw a pending commercial review
 
 For WOS-APR-006 and WOS-CORE-005, the original proposer in the original active role can withdraw an inspected pending engagement or project budget amendment, purchase order release, contract term revision or T&M valuation policy proposal. The account must retain scoped proposal authority. The command checks the retained policy and stage and can retire a review whose source or policy now needs revalidation. The protected reason, earlier stage history and scoped audit remain available. The exact replay returns the same receipt. Review actions, timed notices and closure counts use the retained withdrawal. A fresh proposal uses the current source, effective policy and independent reviewers. Approved proposals continue through their separate application workflow.
+
+## Replace a pending invoice correction review
 
 For WOS-APR-006 and WOS-INV-004/008, the requester in the original active role can replace the inspected pending review of a full-line reversal, discount or write-off. The command checks the current decision sequence and exact billing confirmation. The new review uses the effective policy and verifies independent reviewers and source scope again. Its first stage, replacement reference and audit evidence commit together. Approval and rejection are terminal for replacement. Replaying the same command returns its retained receipt.
 
