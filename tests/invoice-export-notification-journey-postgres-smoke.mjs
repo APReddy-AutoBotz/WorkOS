@@ -1,7 +1,7 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
 import {assertCsvOperationAudit, readCsvOperationAudit} from './support/invoice-csv-audit-test.mjs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createOperationalAlertRoute} from '../server/modules/integrations/operational-alert-route.mjs';
 import {runMigrations} from '../server/migrate.mjs';
@@ -194,10 +194,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       'commercial.invoice_batch.confirm',
     ]]);
   }
+  const sessionSecret = randomBytes(48).toString('base64url');
   await withCommercialApi(
-    { databaseUrl, identities: ids, financeProviderFixture: permanentRejection ? 'reject' : providerJourney,
+    { databaseUrl, identities: ids, sessionSecret, financeProviderFixture: permanentRejection ? 'reject' : providerJourney,
       opsAlertReceiver:providerJourney, onServerError: (s) => process.stderr.write(s) },
     async ({ request }) => {
+      const integrationHealth = '/api/integrations/health';
+      const health = ok(await request(integrationHealth));
+      assert.equal(health.financeExportMode, providerJourney ? 'https' : 'csv');
+      const publicHealth = JSON.stringify(health);
+      const fixtureDestination = 'https://finance.example.invalid/fixture';
+      assert(!publicHealth.includes(sessionSecret));
+      assert(!publicHealth.includes(fixtureDestination));
+      assert(!publicHealth.includes(createHash('sha256').update(fixtureDestination).digest('hex')));
+      const unsignedHealth = await request(integrationHealth, { authenticated: false });
+      assert.equal(unsignedHealth.status, 401);
+      assert.equal(unsignedHealth.body.financeExportMode, undefined);
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
           contract: {

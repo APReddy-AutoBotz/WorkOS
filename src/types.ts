@@ -502,6 +502,7 @@ export interface IntegrationCredentialCheck {
 
 export interface IntegrationHealthReport {
   worklogProvider?: 'csv' | 'disabled' | 'unconfigured';
+  financeExportMode?: 'https' | 'csv';
   latestWorklogApply?: {status: string; errors: number; recordedAt: string} | null;
   generatedAt: string;
   identityProvider: string;

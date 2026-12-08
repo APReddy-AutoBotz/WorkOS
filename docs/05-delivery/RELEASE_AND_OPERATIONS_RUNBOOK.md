@@ -363,6 +363,8 @@ GRANT SELECT (created_at) ON public.invoice_export_notice_failures TO delivery_m
 
 Each invocation returns one JSON sample. `sampledAt` uses database time. `pendingInvoiceAlerts` counts outbox entries awaiting a receiver acceptance, including routes configured for the internal outbox. `oldestPendingSeconds` measures the oldest one's age and is null for an empty queue. The four failure counts cover occurrences in the preceding 15 minutes, including failures subsequently recovered. Some signals can describe the same incident. Compare consecutive samples individually because their windows overlap.
 
+The Finance export card on the integration mapping pages shows whether the deployment has a configured HTTPS adapter or offers CSV export only. Read the invoice delivery outcome in the invoice workspace. The card reads the mode from the running deployment configuration.
+
 ### Invoice export operational alerts
 
 For invoice export failures, deploy the release migrations through 218 and configure the deployment HTTPS receiver. An authorized invoice alert route manager chooses **Configured HTTPS receiver** and publishes the route version. The invoice notification policy must select that exact route. Previously queued entries retain their original route version and destination binding.
