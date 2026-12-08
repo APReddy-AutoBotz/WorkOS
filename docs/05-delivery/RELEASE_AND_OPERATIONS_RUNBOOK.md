@@ -369,6 +369,8 @@ Utilization Analysis exports the scoped report roster from Reports Center and Im
 
 Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. If the report changed, refresh and verify the filters before exporting. The audit records the selected date, worker IDs, report token, file format version and file checksum.
 
+Actual Utilization Global Report takes the selected month and review status. Audit Trail adds the current worker search and work entry details. If a stale-report message appears, refresh the report and check the selections before downloading. The scoped audit records the matching import/export history, timesheet IDs, report date, expected weekly hours and file checksum.
+
 Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
 
 ### Invoice export operational alerts

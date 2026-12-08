@@ -64,7 +64,9 @@ import {createWorkforceCapabilitiesRouter} from './modules/workforce/capabilitie
 import {workSourceIdentityInput,validateWorkSourceReplacement} from './modules/work-capture/work-source-identity.mjs';
 import {createSubmissionDeadlineRouter} from './modules/work-capture/submission-deadline.mjs';
 import {authorizeDirectReportReview} from './modules/work-capture/timesheet-read-scope.mjs';
-import {createTimesheetApprovalDeskHandler,createTimesheetListHandler} from './modules/work-capture/timesheet-approval-desk.mjs';
+import {
+  createTimesheetApprovalDeskHandler,createTimesheetListHandler,timesheetListQuery,
+} from './modules/work-capture/timesheet-approval-desk.mjs';
 import {createTimesheetOverviewHandler} from './modules/work-capture/timesheet-overview.mjs';
 import {createWorkHistoryRouter} from './modules/work-capture/work-history-router.mjs';
 import {workReferenceInput} from './modules/work-capture/work-reference.mjs';
@@ -122,6 +124,7 @@ import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {
   plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
 } from './modules/reports/utilization-export.mjs';
+import {actualUtilizationExport} from './modules/reports/actual-utilization-export.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
@@ -1704,7 +1707,7 @@ app.post('/api/users/:id/password-reset', requireDatabase, requireAuth, requireP
   }
 });
 
-app.get('/api/employees', requireDatabase, requireAuth, requirePermission('employees.view'), async (req, res) => {
+const employeeDirectoryScope = req => {
   const params = [];
   let where = '';
   if (req.user.activeRole === 'Employee' || req.user.activeRole === 'TeamLead') {
@@ -1750,6 +1753,11 @@ app.get('/api/employees', requireDatabase, requireAuth, requirePermission('emplo
   }
   params.push(req.organizationScope.organizationId, req.organizationScope.legalEntityId);
   where = `where e.organization_id = $${params.length - 1} and e.legal_entity_id = $${params.length}${where ? ` and (${where.replace(/^\s*where\s+/, '').trim()})` : ''}`;
+  return {params, where};
+};
+
+app.get('/api/employees', requireDatabase, requireAuth, requirePermission('employees.view'), async (req, res) => {
+  const {params, where} = employeeDirectoryScope(req);
   await run(res, `
     select e.*, coalesce(json_agg(ecdm.country_director_id) filter (where ecdm.country_director_id is not null), '[]') as mapped_country_director_ids
     from employees e
@@ -5048,6 +5056,21 @@ app.post('/api/reports/planned-utilization/export', requireDatabase, requireAuth
     expectedToken:z.string().regex(/^[a-f0-9]{64}$/),
     workerIds:z.array(z.string().min(1).max(200)).refine(ids => new Set(ids).size === ids.length),
   }).strict()}));
+
+const actualExportFields = {
+  sourceDate:strictIsoDateSchema,
+  month:z.string().regex(/^(?:all|(?!0000)\d{4}-(?:0[1-9]|1[0-2]))$/),
+  status:z.enum(['Consolidated','Approved Only','Pending Review']),
+  expectedDigest:z.string().regex(/^[a-f0-9]{64}$/),
+};
+app.post('/api/reports/actual-utilization/export', requireDatabase, requireAuth,
+  requirePermission('reports.view_utilization'), requirePermission('timesheets.submit'),
+  requirePermission('employees.view'), requirePermission('reports.export'),
+  actualUtilizationExport({...utilizationExportOptions, timesheetListQuery, employeeDirectoryScope,
+    commandSchema:z.discriminatedUnion('mode',[
+      z.object({...actualExportFields,mode:z.literal('global')}).strict(),
+      z.object({...actualExportFields,mode:z.literal('visible'),search:z.string()}).strict(),
+    ])}));
 
 app.get('/api/reports/planned-utilization', requireDatabase, requireAuth, requirePermission('reports.view_utilization'), (req, res) => {
   getUtilizationReport(req, res, 'planned');

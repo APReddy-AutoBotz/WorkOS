@@ -48,6 +48,8 @@ Utilization Analysis in Reports Center and Import / Export uses the server's sel
 
 The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh.
 
+The compatibility Actual Utilization Global Report uses the selected month and review status across all returned workers. Its Audit Trail also applies the worker search and includes the scoped work entry details. The server compares the requested report fingerprint against a fresh worklog and directory read. It preserves the original timestamp, exact entry-hours evidence and approved-only utilization calculation, and returns the CSV only after committing the history and checksum receipt.
+
 Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.

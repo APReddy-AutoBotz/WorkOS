@@ -1,5 +1,7 @@
 import {actualPercent} from '../shared/actual-work.mjs';
 import {quoteCsvCell} from '../shared/csv-cell.mjs';
+import {actualWorklogSelection} from '../shared/actual-worklog-report.mjs';
+import {normalizeTimesheetReportFields} from '../shared/timesheet-report-fields.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {canonicalHours,sumHours} from '../shared/work-hours.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
@@ -274,12 +276,67 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    await pool.query('update employees set name=$2 where id=$1',[worker.id,worker.name]);
  }
  assert.equal(await utilisationSelectionCount(),selectionHistoryBeforeRefusal);
- const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel in ('Utilization Analysis','Planned Utilization')")).rows[0].n;
+ const actualPath='/api/reports/actual-utilization/export';
+ const sheets=okActual(await request('/api/timesheets'));
+ const employees=okActual(await request('/api/employees'));
+ function okActual(response) {
+   assert.equal(response.status,200,JSON.stringify(response.body));
+   return response.body;
+ }
+ const employeeNames=new Map(employees.map(row=>[row.id,row.name]));
+ const displayRows=sheets.map(row=>normalizeTimesheetReportFields(row,employeeNames.get(row.employee_id)));
+ const expectedWeeklyHours=fullReport.body.expectedWeeklyHours;
+ const globalFilter={sourceDate:today,month:'2020-03',status:'Approved Only',mode:'global'};
+ const globalView=actualWorklogSelection(displayRows,globalFilter,expectedWeeklyHours);
+ assert.ok(globalView.rows.length>0);
+ const ownerRow=displayRows.find(row=>row.employeeId===f.ownerId && row.entries.length>0);
+ assert.ok(ownerRow);
+ const visibleFilter={sourceDate:today,month:'all',status:'Consolidated',mode:'visible',search:ownerRow.employeeName};
+ const visibleView=actualWorklogSelection(displayRows,visibleFilter,expectedWeeklyHours);
+ assert.ok(visibleView.rows.some(row=>JSON.parse(row.entries).length>0));
+ const exportActual=(filter,view,options={})=>request(actualPath,
+   {method:'POST',body:{...filter,expectedDigest:sha(view.observation)},...options});
+ for(const [filter,view] of [[globalFilter,globalView],[visibleFilter,visibleView]]){
+   const response=await exportActual(filter,view), result=okActual(response);
+   assert.equal(result.csv,view.csv);
+   assert.equal(result.recordCount,view.rows.length);
+   assert.equal(result.sha256,sha(view.csv));
+   const {rows:[receipt]}=await pool.query(
+     `select a.new_value, a.legal_entity_id, h.total_rows from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+       where a.action='Export Actual Utilization' and a.correlation_id=$1`,
+     [response.response.headers.get('x-correlation-id')]);
+   const {sourceDate,...requestFilters}=filter;
+   assert.equal(receipt.legal_entity_id,f.legalEntityId);
+   assert.equal(receipt.total_rows,view.rows.length);
+   assert.equal(receipt.new_value.sha256,result.sha256);
+   assert.equal(receipt.new_value.sourceDate,sourceDate);
+   assert.deepEqual(receipt.new_value.filters,{...requestFilters,timesheetIds:view.ids});
+ }
+ const missingFilter={...visibleFilter,search:'Synthetic no worker match'};
+ const missingLedger=okActual(await exportActual(missingFilter,actualWorklogSelection(displayRows,missingFilter,expectedWeeklyHours)));
+ assert.equal(missingLedger.recordCount,0);
+ assert.equal(missingLedger.csv,'');
+ assert.equal((await exportActual({...globalFilter,search:'ignored'},globalView)).status,400);
+ assert.equal((await exportActual(globalFilter,globalView,{authenticated:false})).status,401);
+ await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('TeamLead','timesheets.submit',true) on conflict(role_name,permission_key)do update set enabled=true");
+ assert.equal((await exportActual(visibleFilter,visibleView,scoped)).status,409);
+ const actualHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Actual Utilization'")).rows[0].n;
+ const actualHistory=await actualHistoryCount();
+ await pool.query("update system_settings set value=to_jsonb($1::numeric) where key='expectedWeeklyHours'",[expectedWeeklyHours+1]);
+ try {
+   const staleActual=await exportActual(globalFilter,globalView);
+   assert.equal(staleActual.status,409,JSON.stringify(staleActual.body));
+   assert.equal(staleActual.body.csv,undefined);
+ } finally {
+   await pool.query("update system_settings set value=to_jsonb($1::numeric) where key='expectedWeeklyHours'",[expectedWeeklyHours]);
+ }
+ assert.equal(await actualHistoryCount(),actualHistory);
+ const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel in ('Utilization Analysis','Planned Utilization','Actual Utilization')")).rows[0].n;
  const historyBeforeFailure=await utilizationHistoryCount();
  await pool.query(`create function synthetic_refuse_utilization_audit() returns trigger language plpgsql
    as $$begin raise exception 'Synthetic receipt refusal'; end$$;
    create trigger synthetic_refuse_utilization_audit before insert on audit_logs for each row
-   when (new.action in ('Export Utilization Analysis','Export Planned Utilization')) execute function synthetic_refuse_utilization_audit()`);
+   when (new.action in ('Export Utilization Analysis','Export Planned Utilization','Export Actual Utilization')) execute function synthetic_refuse_utilization_audit()`);
  try {
    const refused=await prepareExport(today,scoped);
    assert.equal(refused.status,503);
@@ -287,6 +344,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    const refusedSelection=await selectExport();
    assert.equal(refusedSelection.status,503,JSON.stringify(refusedSelection.body));
    assert.equal(refusedSelection.body.csv,undefined);
+   const refusedActual=await exportActual(visibleFilter,visibleView);
+   assert.equal(refusedActual.status,503,JSON.stringify(refusedActual.body));
+   assert.equal(refusedActual.body.csv,undefined);
    assert.equal(await utilizationHistoryCount(),historyBeforeFailure);
  } finally {
    await pool.query('drop trigger synthetic_refuse_utilization_audit on audit_logs; drop function synthetic_refuse_utilization_audit()');

@@ -38,12 +38,23 @@ const timesheetRowsSql = where => `
     order by t.week_ending desc, t.updated_at desc)
     select (v.header).*,v.week_ending,v.write_token,v.work_assurance,v.entries,coalesce(w.value->v.id::text,'[]'::jsonb) capture_warnings from visible v
     cross join (select work_capture_overtime_warnings(array_agg(id)) value from visible) w
-    order by v.week_ending desc,v.updated_at desc
+    order by v.week_ending desc,v.updated_at desc,v.id
   `;
 
-export const createTimesheetListHandler = run => (req, res) => {
+export function timesheetListQuery(req, month = 'all') {
   const {params, where} = timesheetReadScope(req);
-  return run(res, timesheetRowsSql(where), params, rows => rows.map(projectTimesheetDuplicateCheck));
+  const start = month === 'all' ? null : '$' + params.push(month + '-01');
+  return {
+    params,
+    sql: timesheetRowsSql(start
+      ? `${where} and t.week_ending >= ${start}::date and t.week_ending < ${start}::date + interval '1 month'`
+      : where),
+  };
+}
+
+export const createTimesheetListHandler = run => (req, res) => {
+  const {params, sql} = timesheetListQuery(req);
+  return run(res, sql, params, rows => rows.map(projectTimesheetDuplicateCheck));
 };
 
 export const createTimesheetApprovalDeskHandler = (run, isStrictIsoDate) => (req, res) => {
