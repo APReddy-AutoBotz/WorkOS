@@ -82,7 +82,21 @@ export type WorkApprovalSource = {
         workReference: string | null;
     }>;
 };
+export type WorkApprovalWithdrawal = {
+    id:string;
+    instanceId:string;
+    actorId:string;
+    activeRole:string;
+    requestId:string;
+    sourceToken:string;
+    sequence:number;
+    operationId:string;
+    reason:string;
+    createdAt:string;
+};
 export type WorkApprovalInstance = {
+    canWithdraw?:true;
+    withdrawal?:WorkApprovalWithdrawal;
     delegations?: DelegationBinding[];
     id: string;
     timesheetId: string;
@@ -102,7 +116,7 @@ export type WorkApprovalInstance = {
         effectiveFrom: string;
         stages: WorkStage[];
     };
-    state: WorkStageState;
+    state: WorkStageState | {status:'Cancelled';sequence:number;currentStage:null};
     transitions: WorkDecisionReceipt[];
     stageReminders?: Array<{stage:number;deliveredAt:string;readAt:string|null}>;
     overdueDeliveries?: Array<{stage:number;dueAt:string;attempts:number;status:'Pending'|'Recipient unavailable'|'Delivered'}>;
@@ -339,6 +353,7 @@ const owner = (c: WorkApprovalContext | null) => { if (!c || !isWorkApprovalCont
 const invalid = (): never => { throw new ApiClientError('Work approval acknowledgement could not be confirmed. Read current history before retrying.', { status: 503 }); };
 const object = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)), keys = (v: unknown, k: string[]) => approvalKeys(v, k), text = (v: unknown, max = 200) => approvalText(v, max), uuid = (v: unknown): v is string => approvalUuid(v), hash = (v: unknown): v is string => approvalHash(v), integer = (v: unknown, min = 0, max = 2147483647) => Number.isInteger(v) && Number(v) >= min && Number(v) <= max, instant = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT.*Z$/.test(v) && !Number.isNaN(Date.parse(v));
 const digest = async (v: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)))).map(n => n.toString(16).padStart(2, '0')).join('');
+const canonical = (x: unknown) => JSON.stringify(x, (_k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
 const ownerKey = (c: WorkApprovalContext) => digest(JSON.stringify([c.username, c.accountIdentity, c.activeRole, c.scope.organizationId, c.scope.legalEntityId]));
 const stages = (v: unknown): v is WorkStage[] => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every(s => keys(s, ['userId', 'role']) && uuid(s.userId) && text(s.role, 100));
 const state = (v: unknown): v is WorkStageState => object(v) && keys(v, ['status', 'sequence', 'currentStage']) && ['Pending', 'Approved', 'Rejected'].includes(String(v.status)) && integer(v.sequence, 0, 10) && (v.currentStage === null || integer(v.currentStage, 0, 9));
@@ -353,8 +368,15 @@ const sameState = (a: {
 }) => a.status === b.status && a.sequence === b.sequence && a.currentStage === b.currentStage;
 export const decodeWorkDecision = (v: unknown, instance?: string): WorkDecisionReceipt => { if (!object(v) || !keys(v, ['id', 'instanceId', 'sequence', 'stage', 'decision', 'actorId', 'activeRole', 'requestId', 'operationId', 'reason', 'outcome', 'createdAt',...('delegationBindingId' in v?['delegationBindingId']:[])]) || 'delegationBindingId' in v&&!uuid(v.delegationBindingId) || !uuid(v.id) || !uuid(v.instanceId) || instance !== undefined && v.instanceId !== instance || !integer(v.sequence, 1, 10) || !integer(v.stage, 0, 9) || !['Approved', 'Rejected'].includes(String(v.decision)) || !uuid(v.actorId) || !text(v.activeRole, 100) || !uuid(v.requestId) || !text(v.operationId) || !text(v.reason, 1000) || !state(v.outcome) || v.outcome.sequence !== v.sequence || !instant(v.createdAt))
     return invalid(); return v as WorkDecisionReceipt; };
+const decodeWorkWithdrawal = (v:unknown):WorkApprovalWithdrawal => {
+    if (!object(v) || !keys(v,['id','instanceId','actorId','activeRole','requestId','sourceToken','sequence','operationId','reason','createdAt']) ||
+        !uuid(v.id) || !uuid(v.instanceId) || !uuid(v.actorId) || !uuid(v.requestId) || !hash(v.sourceToken) ||
+        !text(v.activeRole,100) || !integer(v.sequence,0,9) || !text(v.operationId) || !text(v.reason,1000) || !instant(v.createdAt))
+        return invalid();
+    return v as unknown as WorkApprovalWithdrawal;
+};
 export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprovalInstance => {
-    if (!object(v) || !keys(v, ['id', 'timesheetId', 'submissionId', 'submissionSequence', 'sourceToken', 'requesterUserId', 'worker', 'createdAt', 'policy', 'state', 'transitions', 'notificationFailures', 'source',...(Object.hasOwn(v,'delegations')?['delegations']:[]),...(Object.hasOwn(v,'stageReminders')?['stageReminders']:[]),...(Object.hasOwn(v,'overdueDeliveries')?['overdueDeliveries']:[])]) || !uuid(v.id) || id !== undefined && v.id !== id || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.submissionSequence, 1) || !hash(v.sourceToken) || !uuid(v.requesterUserId) || !object(v.worker) || !keys(v.worker, ['id', 'code', 'name']) || !text(v.worker.id) || !text(v.worker.code) || !text(v.worker.name, 2000) || !instant(v.createdAt) || !object(v.policy) || !keys(v.policy, ['id', 'sequence', 'effectiveFrom', 'stages']) || !uuid(v.policy.id) || !integer(v.policy.sequence, 1) || !validCapabilityDate(v.policy.effectiveFrom) || !stages(v.policy.stages) || !Array.isArray(v.transitions) || v.transitions.length > 10 || !state(v.state) || !Array.isArray(v.notificationFailures) || v.notificationFailures.length > 10)
+    if (!object(v) || !keys(v, ['id', 'timesheetId', 'submissionId', 'submissionSequence', 'sourceToken', 'requesterUserId', 'worker', 'createdAt', 'policy', 'state', 'transitions', 'notificationFailures', 'source',...(Object.hasOwn(v,'delegations')?['delegations']:[]),...(Object.hasOwn(v,'stageReminders')?['stageReminders']:[]),...(Object.hasOwn(v,'overdueDeliveries')?['overdueDeliveries']:[]),...(Object.hasOwn(v,'canWithdraw')?['canWithdraw']:[]),...(Object.hasOwn(v,'withdrawal')?['withdrawal']:[])]) || !uuid(v.id) || id !== undefined && v.id !== id || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.submissionSequence, 1) || !hash(v.sourceToken) || !uuid(v.requesterUserId) || !object(v.worker) || !keys(v.worker, ['id', 'code', 'name']) || !text(v.worker.id) || !text(v.worker.code) || !text(v.worker.name, 2000) || !instant(v.createdAt) || !object(v.policy) || !keys(v.policy, ['id', 'sequence', 'effectiveFrom', 'stages']) || !uuid(v.policy.id) || !integer(v.policy.sequence, 1) || !validCapabilityDate(v.policy.effectiveFrom) || !stages(v.policy.stages) || !Array.isArray(v.transitions) || v.transitions.length > 10 || !object(v.state) || !Array.isArray(v.notificationFailures) || v.notificationFailures.length > 10)
         return invalid();
     if (v.stageReminders!==undefined && (!Array.isArray(v.stageReminders) || v.stageReminders.length>10 ||
         v.stageReminders.some(x=>!object(x) || !keys(x,['stage','deliveredAt','readAt']) || !integer(x.stage,0,9) ||
@@ -383,8 +405,18 @@ export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprova
     const row = v as unknown as WorkApprovalInstance, receipts = row.transitions.map(t => decodeWorkDecision(t, row.id));
     try {
         const actual = approvalState(row.policy.stages, receipts);
-        if (!sameState(actual, row.state))
+        if (Object.hasOwn(v,'withdrawal')) {
+            const w = decodeWorkWithdrawal(row.withdrawal);
+            if (w.instanceId!==row.id || w.actorId!==row.requesterUserId || w.sourceToken!==row.sourceToken ||
+                w.sequence!==actual.sequence || actual.status!=='Pending' || !keys(row.state,['status','sequence','currentStage']) ||
+                !sameState(row.state,{status:'Cancelled',sequence:w.sequence,currentStage:null}) ||
+                row.source?.isCurrentSubmission && row.source.currentHeaderStatus!=='Rejected' && row.source.currentHeaderStatus!=='Draft' ||
+                Object.hasOwn(v,'canWithdraw')) return invalid();
+        } else if (!state(row.state) || !sameState(actual,row.state) ||
+            Object.hasOwn(v,'canWithdraw') && (row.canWithdraw!==true || actual.status!=='Pending' ||
+                row.source!==null && (!row.source.isCurrentSubmission || row.source.currentHeaderStatus!=='Submitted'))) {
             return invalid();
+        }
         for (const [t, i] of receipts.map((t, i) => [t, i] as const)) {
             if (!validStageReceipt(row.policy.stages,row.delegations,t) || t.actorId === row.requesterUserId || !sameState(t.outcome, approvalState(row.policy.stages, receipts.slice(0, i + 1))))
                 return invalid();
@@ -462,7 +494,6 @@ export const workApprovals = {
         return invalid(); return { policies: rows, nextBefore: r.nextBefore as number | null }; },
     adopt: async (expectedLatestId: string | null, effectiveFrom: string, definition: WorkApprovalDefinition, reason: string, c: WorkApprovalContext | null) => { const ctx = owner(c); if (ctx.mode !== 'configure' || expectedLatestId !== null && !uuid(expectedLatestId) || !validCapabilityDate(effectiveFrom) || !validWorkApprovalPolicy(definition) || !text(reason.trim(), 1000))
         return invalid(); const r = await request('POST', '/policies', ctx, { expectedLatestId, effectiveFrom, definition, reason }), p = policy(r.policy); if (p.actorId !== r.actorUserId || p.activeRole !== ctx.activeRole || p.effectiveFrom !== effectiveFrom || p.reason !== reason.trim() || JSON.stringify(p.definition) !== JSON.stringify(definition)) {
-        const canonical = (x: unknown) => JSON.stringify(x, (_k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
         if (p.actorId !== r.actorUserId || p.activeRole !== ctx.activeRole || p.effectiveFrom !== effectiveFrom || p.reason !== reason.trim() || canonical(p.definition) !== canonical(definition))
             return invalid();
     } return p; },
@@ -471,12 +502,39 @@ export const workApprovals = {
         return invalid(); let prior = after ?? ''; const rows = r.instances.map(v => { const p = decodeWorkApprovalInstance(v); if (compareCapabilityIds(p.id, prior) <= 0 || timesheetId && p.timesheetId !== timesheetId)
         return invalid(); prior = p.id; return p; }); if (r.nextAfter !== null && (rows.length !== 20 || r.nextAfter !== prior))
         return invalid(); return { instances: rows, nextAfter: r.nextAfter as string | null, actorUserId: r.actorUserId as string, ownerKey: r.ownerKey as string }; },
+    current: async (timesheetId:string,c:WorkApprovalContext|null):Promise<WorkApprovalPage|null> => {
+        const ctx = owner(c);
+        if (ctx.mode!=='read' || !uuid(timesheetId)) return invalid();
+        const query = new URLSearchParams({timesheetId,current:'true'});
+        const r = await request('GET','/instances?'+query,ctx);
+        if (!Array.isArray(r.instances) || r.instances.length>1 || r.nextAfter!==null) return invalid();
+        if (!r.instances.length) return null;
+        const instance = decodeWorkApprovalInstance(r.instances[0]);
+        if (instance.timesheetId!==timesheetId || instance.source!==null ||
+            instance.canWithdraw && instance.requesterUserId!==r.actorUserId) return invalid();
+        return {instance,actorUserId:r.actorUserId as string,ownerKey:r.ownerKey as string};
+    },
     instance: async (id: string, c: WorkApprovalContext | null): Promise<WorkApprovalPage> => { const ctx = owner(c); if (!uuid(id))
         return invalid(); const r = await request('GET', '/instances/' + encodeURIComponent(id), ctx); const decoded = decodeWorkApprovalInstance(r.instance, id); if (!decoded.source)
         return invalid(); return { instance: decoded, actorUserId: r.actorUserId as string, ownerKey: r.ownerKey as string }; },
     decide: async (page: WorkApprovalPage, decision: 'Approved' | 'Rejected', reason: string, requestId: string, c: WorkApprovalContext | null) => { const ctx = owner(c), v = page.instance; if (ctx.mode !== 'decide' || v.state.status !== 'Pending' || !uuid(requestId) || !text(reason.trim(), 1000) || page.ownerKey !== await ownerKey(ctx))
         return invalid(); const r = await request('POST', '/instances/' + encodeURIComponent(v.id) + '/decisions', ctx, { expectedSourceToken: v.sourceToken, expectedSequence: v.state.sequence, requestId, decision, reason }), receipt = decodeWorkDecision(r.receipt, v.id); if (typeof r.replayed !== 'boolean' || r.sourceToken !== v.sourceToken || r.actorUserId !== page.actorUserId || receipt.actorId !== page.actorUserId || receipt.activeRole !== ctx.activeRole || receipt.requestId !== requestId || receipt.decision !== decision || receipt.reason !== reason.trim() || receipt.sequence !== v.state.sequence + 1 || receipt.stage !== v.state.currentStage || !validStageReceipt(v.policy.stages,v.delegations,receipt) || !sameState(receipt.outcome, approvalState(v.policy.stages, [...v.transitions, receipt])))
         return invalid(); return { receipt, replayed: r.replayed as boolean, sourceToken: r.sourceToken as string }; },
+    withdraw: async (page:WorkApprovalPage,reason:string,requestId:string,c:WorkApprovalContext|null):Promise<WorkApprovalPage> => {
+        const ctx = owner(c), v = page.instance;
+        if (ctx.mode!=='read' || !v.canWithdraw || v.state.status!=='Pending' || v.requesterUserId!==page.actorUserId ||
+            !uuid(requestId) || !text(reason.trim(),1000) || page.ownerKey!==await ownerKey(ctx)) return invalid();
+        const r = await request('POST','/instances/'+encodeURIComponent(v.id)+'/withdrawals',ctx,{
+            expectedSourceToken:v.sourceToken,expectedSequence:v.state.sequence,requestId,reason,
+        });
+        const result = decodeWorkApprovalInstance(r.instance,v.id), w=result.withdrawal;
+        if (typeof r.replayed!=='boolean' || r.actorUserId!==page.actorUserId || !w || w.actorId!==page.actorUserId ||
+            w.activeRole!==ctx.activeRole || w.requestId!==requestId || w.reason!==reason.trim() || w.sourceToken!==v.sourceToken ||
+            w.sequence!==v.state.sequence || result.timesheetId!==v.timesheetId || result.submissionId!==v.submissionId ||
+            canonical(result.transitions)!==canonical(v.transitions) || canonical(result.policy)!==canonical(v.policy) ||
+            !result.source || !r.replayed && (!result.source.isCurrentSubmission || result.source.currentHeaderStatus!=='Rejected')) return invalid();
+        return {instance:result,actorUserId:page.actorUserId,ownerKey:page.ownerKey};
+    },
     inbox: async (after: string | null, c: WorkApprovalContext | null) => { const ctx = owner(c); if (ctx.mode !== 'inbox' || after !== null && !uuid(after))
         return invalid(); const r = await request('GET', '/inbox' + (after ? '?after=' + after : ''), ctx); if (!Array.isArray(r.notifications) || r.notifications.length > 20)
         return invalid(); let prior = after ?? ''; const rows = r.notifications.map(v => { const n = notification(v); if (compareCapabilityIds(n.id, prior) <= 0)

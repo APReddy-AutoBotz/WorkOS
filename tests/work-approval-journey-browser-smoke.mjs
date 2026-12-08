@@ -15,7 +15,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     await withCommercialApi({ runBackgroundWorkers:process.argv.includes('--observe-deadline'), databaseUrl, identities }, async ({ baseUrl: apiUrl, request, tokenFor }) => {
         await prepareStagedWork(request, identities, today);
         assert.equal((await request('/api/v1/work-capture-modes/settings', { method: 'POST', body: { expectedLatestId: null, enabledModes: ['daily', 'weekly'] } })).status, 201);
-        assert.equal((await request('/api/allocations', { method: 'POST', body: { employee_id: workers.first, project_id: f.projectId, percentage: 20, start_date: pastMonday, end_date: shiftCapacityDate(today, 7), billable: false, status: 'Active' } })).status, 200);
+        assert.equal((await request('/api/allocations', { method: 'POST', body: { employee_id: workers.first, project_id: f.projectId, percentage: 20, start_date: shiftCapacityDate(pastMonday,-7), end_date: shiftCapacityDate(today, 7), billable: false, status: 'Active' } })).status, 200);
         const fixtureServer = await startFixtureServer({root, fixtures: ['work-approval'], apiUrl});
         let browser;
         try {
@@ -223,6 +223,47 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await note.getByText(/In-app Enabled · Read /).waitFor();
             await inbox.getByRole('button', { name: 'Load my governed notifications', exact: true }).click();
             await inbox.getByText(/In-app Enabled · Read /).waitFor();
+            // My Timesheet recovers a committed withdrawal even when its acknowledgement is lost.
+            const recoveryWeek=shiftCapacityDate(pastMonday,-3);
+            const submittedForRecovery=await submitStagedWork(request,identities.first,recoveryWeek,{
+                entries:[{work_type:'Project Work',project_id:f.projectId,work_date:recoveryWeek,hours:'1.25',
+                    billable:false,remark:'Synthetic submitted work preserved after withdrawal'}],
+            });
+            const pendingRecovery=submittedForRecovery.instance;
+            const withdrawalPath=api+'/instances/'+pendingRecovery.id+'/withdrawals';
+            await w.goto(url+'?savedWeek='+recoveryWeek);
+            const recovery=w.getByRole('region',{name:'Timesheet approval recovery',exact:true});
+            await recovery.getByRole('button',{name:'Check timesheet approval',exact:true}).click();
+            const reason='Synthetic withdrawal after the assigned reviewer left';
+            await recovery.getByLabel('Reason for timesheet withdrawal',{exact:true}).fill(reason);
+            let commitStatus;
+            await w.route('**'+withdrawalPath,async route=>{
+                const committed=await route.fetch();
+                commitStatus=committed.status();
+                await route.abort();
+            },{times:1});
+            await recovery.getByRole('button',{name:'Withdraw timesheet approval',exact:true}).click();
+            await recovery.getByText('Write not confirmed. Read current history before another attempt.',{exact:true}).waitFor();
+            assert.equal(commitStatus,201);
+            await recovery.getByRole('button',{name:'Check timesheet approval',exact:true}).click();
+            const withdrawalReceipt=recovery.getByRole('region',{name:'Timesheet withdrawal receipt',exact:true});
+            await withdrawalReceipt.getByText(reason,{exact:true}).waitFor();
+            await recovery.getByRole('button',{name:'Reload timesheet to edit',exact:true}).click();
+            await w.getByText('Timesheet Sent Back for Correction',{exact:true}).waitFor();
+            await w.getByRole('button',{name:'Load retained history',exact:true}).click();
+            const history=w.getByRole('region',{name:'Retained work history',exact:true});
+            await history.getByText(/Cancelled .*Governed requester withdrawal/).waitFor();
+            await history.getByText('Synthetic submitted work preserved after withdrawal',{exact:false}).waitFor();
+            const resubmission=w.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
+            await w.getByRole('button',{name:'Submit for Approval',exact:true}).click();
+            const resubmitted=await resubmission;
+            assert.equal(resubmitted.status(),200,await resubmitted.text());
+            const replacements=await pool.query(`select id,submission_sequence from work_approval_instances
+                where timesheet_id=$1 order by submission_sequence`,[pendingRecovery.timesheetId]);
+            assert.equal(replacements.rowCount,2);
+            assert.equal(replacements.rows[0].id,pendingRecovery.id);
+            assert.equal(replacements.rows[1].submission_sequence,2);
+            assert.notEqual(replacements.rows[1].id,pendingRecovery.id);
             // A late accepted old-owner policy request may not repopulate cleared account data.
             await config.getByRole('button', { name: 'Use policy 1 as draft', exact: true }).click();
             await config.getByLabel('Policy effective date', { exact: true }).fill(shiftCapacityDate(today, 1));

@@ -21,12 +21,14 @@ export async function collectOverdueWorkStages(pool) {
     const {rows}=await c.query(`select i.id from work_approval_instances i
       join work_approval_timed_stages s on s.instance_id=i.id
       where s.due_at < least(now(),coalesce(s.decided_at,now()))
+        and not exists(select from work_approval_withdrawals w where w.instance_id=i.id)
         and not exists(select from work_approval_overdue_stages e where e.instance_id=i.id and e.stage=s.stage)
       order by s.due_at,i.id,s.stage limit 100 for update of i skip locked`);
     // The fresh statement snapshot includes decisions committed before we took each instance lock.
     const result=await c.query(`insert into work_approval_overdue_stages(instance_id,stage,due_at)
       select instance_id,stage,due_at from work_approval_timed_stages
       where instance_id=any($1::uuid[]) and due_at < least(now(),coalesce(decided_at,now()))
+        and not exists(select from work_approval_withdrawals w where w.instance_id=work_approval_timed_stages.instance_id)
       on conflict do nothing`,[rows.map(row=>row.id)]);
     await c.query('commit');
     return result;
@@ -40,12 +42,14 @@ async function dispatchNext(c,o) {
   const {rows:[v]}=await c.query(`select d.instance_id,d.stage,i.organization_id,i.legal_entity_id,i.timesheet_id,
     i.employee_id,e.employee_id as worker_code,p.id as policy_id,p.definition,coalesce(last.attempt,0)+1 as attempt
     from work_approval_overdue_stages d join work_approval_instances i on i.id=d.instance_id
+    join timesheets t on t.id=i.timesheet_id
     join work_approval_policy_versions p on p.id=i.policy_id join employees e on e.id=i.employee_id
     left join lateral(select a.attempt,a.failure,a.created_at from work_approval_overdue_attempts a
       where a.instance_id=d.instance_id and a.stage=d.stage order by a.attempt desc limit 1) last on true
-    where last.attempt is null or (last.failure is not null and last.created_at
-      + interval '1 minute'*power(2,least(last.attempt-1,6))<=now())
-    order by d.due_at,d.instance_id,d.stage limit 1 for update of d skip locked`);
+    where not exists(select from work_approval_withdrawals w where w.instance_id=i.id)
+      and (last.attempt is null or (last.failure is not null and last.created_at
+        + interval '1 minute'*power(2,least(last.attempt-1,6))<=now()))
+    order by d.due_at,d.instance_id,d.stage limit 1 for update of d skip locked for share of t skip locked`);
   if (!v) return false;
   const req={organizationScope:{organizationId:v.organization_id,legalEntityId:v.legal_entity_id}};
   const stage=v.definition.stages[v.stage], escalation=v.definition.escalationUserId;

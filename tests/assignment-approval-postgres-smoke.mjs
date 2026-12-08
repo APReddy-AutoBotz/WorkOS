@@ -40,9 +40,11 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         assert.equal(first.status,201,JSON.stringify(first.body));
         const guardedTables=[...tables,'approval_records','project_allocations','assignment_versions'];
         const before=await snapshot(pool,guardedTables);
-        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['220_wos05_assignment_proposal_withdrawal']);
+        const through220=await withCommercialMigrationsThrough(220,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+        assert.deepEqual(through220.applied,['220_wos05_assignment_proposal_withdrawal']);
         assert.deepEqual(await snapshot(pool,guardedTables),before);
-        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+        const replay220=await withCommercialMigrationsThrough(220,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+        assert.deepEqual(replay220.applied,[]);
         const {body:{instance:retained}}=await request(base+'/instances/'+proposal.id,{identity:identities.requester});
         assert.equal(retained.canWithdraw,true);
         assert.deepEqual(retained.transitions,[first.body.receipt]);

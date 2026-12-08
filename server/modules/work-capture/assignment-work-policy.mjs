@@ -183,19 +183,24 @@ export const retainWorkSubmission=async(client,req,timesheet,entries,source)=>{
 // Decision-time period checks cover every stored work date, not just week end.
 // New submissions are evaluated against their immutable evidence, not today's
 // assignment or commercial policy. Legacy submissions remain explicitly unpinned.
-export const assertWorkDecisionAllowed=async(client,req,timesheet)=>{
+const assertRetainedWorkAllowed=async(client,req,timesheet,operation)=>{
   const entries=(await client.query('select *,work_date::text from timesheet_entries where timesheet_id=$1 order by id',[timesheet.id])).rows;
   await assertReportingPeriodAllows(client,{organizationId:timesheet.organization_id,legalEntityId:timesheet.legal_entity_id,
-    relevantDates:[timesheet.week_ending,...entries.map(x=>x.work_date)],operation:REPORTING_PERIOD_OPERATIONS.DECISION});
-  if(actorIds(req).includes(timesheet.employee_id))fail('WORK_SELF_APPROVAL_DENIED','Users cannot decide their own submitted work.',403);
-  // The source transition already resolved direct or delegated approval scope.
-  // Do not narrow delegation to the work-entry editor's reporting hierarchy.
+    relevantDates:[timesheet.week_ending,...entries.map(x=>x.work_date)],operation});
+  if(operation===REPORTING_PERIOD_OPERATIONS.DECISION&&actorIds(req).includes(timesheet.employee_id))
+    fail('WORK_SELF_APPROVAL_DENIED','Users cannot decide their own submitted work.',403);
   const retained=(await client.query('select entries from work_submission_evidence where organization_id=$1 and legal_entity_id=$2 and timesheet_id=$3 order by sequence desc limit 1',[...scope(req),timesheet.id])).rows[0];
   if(retained){
     const expected=entries.map(x=>({entryId:x.id,projectId:x.project_id||null,workType:x.work_type,workDate:x.work_date,hours:String(x.hours),billable:x.billable,clientName:x.client_name||null,category:x.category||null,categoryCode:x.category_code??null,categoryReference:x.category_reference??null,remark:x.remark||null,evidenceUrl:x.evidence_url||null,workReference:x.work_reference||null,sourceIdentity:x.source_identity||null}));
     if(retained.entries.length!==expected.length||expected.some(x=>!retained.entries.some(y=>Object.entries(x).every(([key,value])=>['categoryCode','categoryReference'].includes(key)?isDeepStrictEqual(y[key]??null,value):key==='sourceIdentity'?workSourceIdentityKey(y[key])===workSourceIdentityKey(value):(['evidenceUrl','workReference'].includes(key)?(y[key]??null):y[key])===value))))fail('WORK_SUBMISSION_CHANGED','Submitted work no longer matches its retained evidence.',409);
   }
 };
+
+// Review actors and withdrawal requesters are authorized separately against the source.
+export const assertWorkDecisionAllowed=(client,req,timesheet)=>
+  assertRetainedWorkAllowed(client,req,timesheet,REPORTING_PERIOD_OPERATIONS.DECISION);
+export const assertWorkWithdrawalAllowed=(client,req,timesheet)=>
+  assertRetainedWorkAllowed(client,req,timesheet,REPORTING_PERIOD_OPERATIONS.CONTENT);
 
 export const retainWorkDecision=async(client,req,timesheet,status,reason,source)=>{
   const submission=(await client.query('select id from work_submission_evidence where organization_id=$1 and legal_entity_id=$2 and timesheet_id=$3 order by sequence desc limit 1',[...scope(req),timesheet.id])).rows[0];

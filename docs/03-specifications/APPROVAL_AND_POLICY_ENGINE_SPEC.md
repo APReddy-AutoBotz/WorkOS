@@ -160,6 +160,12 @@ The native correction transaction reserves external intents with the same canoni
 
 The worker retains the correlation ID, provider outcome and scheduled retry. An accepted provider request has one terminal receipt. Confirmed failures retry with exponential backoff and observe a longer provider-requested delay. A lost or unconfirmed send is held for operator reconciliation. Scope refusals and changed destinations are suppressed. [Graph send acceptance](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0) · [Graph throttling](https://learn.microsoft.com/en-us/graph/throttling)
 
+## Withdraw a pending timesheet approval
+
+The original requester may withdraw their current submitted timesheet in the same active role and legal entity while every applicable reporting period is open for content changes. Withdrawal checks the inspected submission and stage sequence and preserves the submitted entries, earlier decisions, original policy and delivered notices. The approval and submission history record Cancelled. The editable timesheet returns to correction.
+
+The withdrawal receipt, cancelled compatibility record, correction status and before/after audit commit together. A stale stage or terminal approval refuses a new withdrawal. Replaying an identical request returns the retained receipt. Closed or missing periods prevent the return to correction. New overdue detection and delivery stop for withdrawn reviews. A new submission re-evaluates the effective routing policy and retains its own review history.
+
 ## Withdraw a pending assignment proposal
 
 The original requester can withdraw an inspected creation or material-change proposal in the original active role and legal entity. The requester must retain assignment management and worker/project access. The command binds the retained source and current decision sequence. The withdrawal receipt, Cancelled projection and before/after audit commit together. Same-request replay returns the original receipt. A completed, rejected, withdrawn or changed stage refuses a new withdrawal.

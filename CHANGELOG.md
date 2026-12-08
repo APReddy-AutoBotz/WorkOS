@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Timesheet requesters can withdraw a pending governed approval from My Timesheet, read the withdrawal receipt and resubmit the preserved work for review under the effective policy.
+
 - Assignment requesters can withdraw a pending creation or material-change proposal before submitting a fresh review. Both workspaces retain the withdrawal receipt.
 
 - Invoice batch approvals identifies a stale review and lets the original requester re-inspect the same draft after withdrawal before submitting a fresh review.
