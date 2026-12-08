@@ -9,10 +9,11 @@ import { validPlannedAssignment } from '../../../shared/assignment-version.mjs';
 import { validAssignmentApprovalPolicy, materialAssignmentFields, assignmentApprovalIdentity } from '../../../shared/assignment-approval.mjs';
 import { approvalState, approvalRecipients, renderApprovalTemplate, approvalText } from '../../../shared/work-approval.mjs';
 import { capacityHash, capacityCanonical } from '../planning/worker-capacity-service.mjs';
-import { workApprovalScope as scope, workApprovalUser, workApprovalFail as fail } from './work-approval-service.mjs';
+import { workApprovalScope as scope, workApprovalUser, workApprovalOwner, workApprovalFail as fail } from './work-approval-service.mjs';
 import { validateAssignmentPolicy } from '../work-capture/assignment-work-policy.mjs';
 import { setAssignmentVersionContext } from '../planning/assignment-version-context.mjs';
-export const assignmentDecisionPermissions = ['allocations.manage', 'allocations.view', 'projects.view', 'employees.view', 'approvals.view', 'notifications.view'];
+const assignmentWithdrawalPermissions = ['allocations.manage','allocations.view','projects.view','employees.view'];
+export const assignmentDecisionPermissions = [...assignmentWithdrawalPermissions, 'approvals.view', 'notifications.view'];
 export const setAssignmentApprovalContext = (c, req, instanceId = null) => c.query("select set_config('workos.assignment_approval_context',$1,true)", [JSON.stringify({ actorId: req.user.sub, activeRole: req.user.activeRole, operationId: req.operationId, organizationId: req.organizationScope.organizationId, legalEntityId: req.organizationScope.legalEntityId, instanceId })]);
 export const assignmentApprovalPolicyView = p => ({ id: p.id, sequence: p.sequence, effectiveFrom: p.effective_from, definition: p.definition, actorId: p.actor_id, activeRole: p.active_role, reason: p.reason, createdAt: p.created_at });
 export const assignmentApprovalSource = async (c, req, id, o, lock = false) => {
@@ -113,17 +114,30 @@ export const scopedAssignmentApproval = async (c, req, id, o) => {
     const p = (await c.query('select *,effective_from::text from assignment_approval_policies where id=$1 and organization_id=$2 and legal_entity_id=$3', [i.policy_id, ...scope(req)])).rows[0], transitions = (await c.query('select * from assignment_approval_transitions where instance_id=$1 order by sequence', [id])).rows;
     if (!p || !validAssignmentApprovalPolicy(p.definition))
         fail('ASSIGNMENT_APPROVAL_POLICY_UNAVAILABLE', 'Retained source policy is invalid.');
+    const recordedState = approvalState(p.definition.stages, transitions);
+    const {rows:[schema]} = await c.query("select to_regclass('assignment_approval_withdrawals') is not null ready");
+    const withdrawal = schema.ready ? (await c.query('select * from assignment_approval_withdrawals where instance_id=$1', [id])).rows[0] : null;
+    const canWithdraw = schema.ready && !withdrawal && recordedState.status === 'Pending' &&
+        req.user.sub === i.requester_user_id && req.user.activeRole === i.active_role &&
+        assignmentWithdrawalPermissions.every(key=>req.user.permissions.includes(key));
+    const state = withdrawal ? {status:'Cancelled',sequence:withdrawal.stage_sequence,currentStage:null} : recordedState;
     const notificationFailures = (await c.query('select transition_sequence sequence,code,created_at "createdAt" from assignment_approval_notification_failures where instance_id=$1 order by transition_sequence', [id])).rows;
     await delegationReceiptProof(c,i.operation_kind==='Creation'?'Creation':'Material',transitions);const delegations=await delegationBindings(c,req,i.operation_kind==='Creation'?'Creation':'Material',id);
     const deliveries=await stageDeliveryHistory(c,i.operation_kind==='Creation'?'Creation':'Material',id);
-    return { i, p, a, latestId, transitions, delegations, deliveries, state: approvalState(p.definition.stages, transitions), notificationFailures };
+    return { i, p, a, latestId, transitions, delegations, deliveries, state, withdrawal, canWithdraw, notificationFailures };
 };
 export const assignmentApprovalReceipt = t => ({ id: t.id, instanceId: t.instance_id, sequence: t.sequence, stage: t.stage, decision: t.decision, actorId: t.actor_id, activeRole: t.active_role, requestId: t.request_id, operationId: t.operation_id, reason: t.reason, outcome: t.outcome, createdAt: t.created_at,...(t.delegation_binding_id?{delegationBindingId:t.delegation_binding_id}:{}) });
+const withdrawalReceipt = row => ({
+    id:row.id, instanceId:row.instance_id, actorId:row.actor_id, activeRole:row.active_role,
+    requestId:row.request_id, sourceToken:row.source_token, sequence:row.stage_sequence,
+    operationId:row.operation_id, reason:row.reason, createdAt:row.created_at,
+});
 export const assignmentApprovalView = v => {
  const transitions=v.transitions.map(assignmentApprovalReceipt);
  const stage=v.state.status==='Pending' && v.i.source_revision === v.a.revision && v.i.source_version_id === v.latestId ? v.state.currentStage : null;
  const deadline=currentStageDeadline(v.p.definition.stageDueMinutes,stage,v.i.created_at,transitions,v.i.observed_at);
- return {...(v.deliveries?.length ? {overdueDeliveries:v.deliveries} : {}),...(deadline ? {stageDeadline:deadline} : {}),...(v.delegations?.length?{delegations:v.delegations}:{}), ...(v.i.operation_kind === 'Creation' ? { operationKind: 'Creation' } : {}), id: v.i.id, assignmentId: v.i.assignment_id, employeeId: v.i.employee_id, projectId: v.i.project_id, sourceRevision: v.i.source_revision, sourceVersionId: v.i.source_version_id, sourceToken: v.i.source_token, requesterUserId: v.i.requester_user_id, requestId: v.i.request_id, reason: v.i.reason, createdAt: v.i.created_at, worker: { id: v.a.employee_id, code: v.a.worker_code, name: v.a.worker_name }, policy: assignmentApprovalPolicyView(v.p), before: v.i.before_snapshot, proposed: v.i.proposed_definition, currentRevision: v.a.revision, currentVersionId: v.latestId, state: v.state, transitions, notificationFailures: v.notificationFailures };
+ return {...(v.withdrawal ? {withdrawal:withdrawalReceipt(v.withdrawal)} : {}),
+  ...(v.canWithdraw ? {canWithdraw:true} : {}), ...(v.deliveries?.length ? {overdueDeliveries:v.deliveries} : {}),...(deadline ? {stageDeadline:deadline} : {}),...(v.delegations?.length?{delegations:v.delegations}:{}), ...(v.i.operation_kind === 'Creation' ? { operationKind: 'Creation' } : {}), id: v.i.id, assignmentId: v.i.assignment_id, employeeId: v.i.employee_id, projectId: v.i.project_id, sourceRevision: v.i.source_revision, sourceVersionId: v.i.source_version_id, sourceToken: v.i.source_token, requesterUserId: v.i.requester_user_id, requestId: v.i.request_id, reason: v.i.reason, createdAt: v.i.created_at, worker: { id: v.a.employee_id, code: v.a.worker_code, name: v.a.worker_name }, policy: assignmentApprovalPolicyView(v.p), before: v.i.before_snapshot, proposed: v.i.proposed_definition, currentRevision: v.a.revision, currentVersionId: v.latestId, state: v.state, transitions, notificationFailures: v.notificationFailures };
 };
 
 // A creation proposal is a scoped request, never an allocation/reservation. Its
@@ -241,6 +255,45 @@ export const decideAssignmentApproval = async (c, req, id, input, o) => {
     await o.audit(c, req, { module: 'Approvals', action: 'Record Material Assignment Stage Decision', entityType: 'AssignmentProposal', entityId: id, oldValue: v.state, newValue: { receipt: assignmentApprovalReceipt(t), sourceToken: v.i.source_token }, reason: input.reason, details: 'Current named stage and exact source CAS; complete mandatory in-app handoff; no external delivery or protected reopen.' });
     return { receipt: assignmentApprovalReceipt(t), sourceToken: v.i.source_token, replayed: false };
 };
+export async function withdrawAssignmentApproval(c, req, id, input, o) {
+    const {sub,activeRole} = req.user;
+    await c.query('select lock_commercial_candidate_identity($1,$2,$3,$4)',[...scope(req),sub,activeRole]);
+    const account = await workApprovalUser(c,req,sub,o);
+    const permissions = await o.getEffectivePermissionsForUser(c,sub,activeRole);
+    const actor = {...req,user:{...req.user,username:account.username,employeeRecordId:account.employee_record_id,
+        employeeId:account.employee_id,countryDirectorId:account.country_director_id,permissions}};
+    if (!account.roles.includes(activeRole) || !assignmentWithdrawalPermissions.every(key=>permissions.includes(key)))
+        fail('ASSIGNMENT_APPROVAL_WITHDRAWAL_AUTHORITY', 'Current scoped assignment access is required.', 403);
+    if (workApprovalOwner(actor) !== workApprovalOwner(req))
+        fail('ASSIGNMENT_APPROVAL_STALE', 'Requester identity changed. Reload before withdrawing.');
+    const v = await scopedAssignmentApproval(c, actor, id, o);
+    if (v.i.requester_user_id !== sub || v.i.active_role !== activeRole)
+        fail('ASSIGNMENT_APPROVAL_WITHDRAWAL_AUTHORITY', 'Only the original requester in the original role may withdraw this proposal.', 403);
+    const prior = (await c.query('select * from assignment_approval_withdrawals where actor_id=$1 and request_id=$2',
+        [req.user.sub, input.requestId])).rows[0];
+    if (prior) {
+        if (prior.instance_id !== id || prior.active_role !== req.user.activeRole || prior.reason !== input.reason ||
+            prior.source_token !== input.expectedSourceToken || prior.stage_sequence !== input.expectedSequence)
+            fail('ASSIGNMENT_APPROVAL_REQUEST_CONFLICT', 'The original withdrawal differs. Reload the retained receipt.');
+        return {instance:assignmentApprovalView(v),replayed:true};
+    }
+    if (!v.canWithdraw || v.state.sequence !== input.expectedSequence || v.i.source_token !== input.expectedSourceToken)
+        fail('ASSIGNMENT_APPROVAL_STALE', 'The inspected proposal or stage changed. Reload before withdrawing.');
+    await setAssignmentApprovalContext(c, req, id);
+    const withdrawal = (await c.query(`insert into assignment_approval_withdrawals
+        (id,instance_id,actor_id,active_role,request_id,source_token,stage_sequence,reason,operation_id)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+        [randomUUID(),id,req.user.sub,req.user.activeRole,input.requestId,v.i.source_token,v.state.sequence,input.reason,req.operationId])).rows[0];
+    await c.query("update approval_records set status='Cancelled',updated_at=clock_timestamp() where entity_type='AssignmentProposal' and entity_id=$1 and status='Pending'",[id]);
+    const state = {status:'Cancelled',sequence:v.state.sequence,currentStage:null};
+    await o.audit(c,req,{
+        module:'Approvals', action:'Withdraw Assignment Proposal', entityType:'AssignmentProposal', entityId:id,
+        reason:input.reason, oldValue:v.state, details:'Retired the inspected pending assignment proposal.',
+        newValue:{...state,withdrawalId:withdrawal.id,sourceToken:v.i.source_token},
+    });
+    return {instance:assignmentApprovalView({...v,state,withdrawal,canWithdraw:false}),replayed:false};
+}
+
 export const assignmentApprovalInboxRows = async (c, req, o, { after = null, id = null, completionReceipt = false } = {}) => {
   const completionOnly = completionReceipt && id;
     const p = [req.user.sub, ...scope(req), after, id], where = o.buildEmployeeScopeWhere(req, p, 'e');

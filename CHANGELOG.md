@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Assignment requesters can withdraw a pending creation or material-change proposal before submitting a fresh review. Both workspaces retain the withdrawal receipt.
+
 - Invoice batch approvals identifies a stale review and lets the original requester re-inspect the same draft after withdrawal before submitting a fresh review.
 
 - The Employee Master, Project Master and Allocation Matrix catalogue downloads return server-scoped CSVs after the audit receipt and export history commit.

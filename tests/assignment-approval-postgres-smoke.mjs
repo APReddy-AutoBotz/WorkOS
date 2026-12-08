@@ -1,8 +1,9 @@
+import {verifyAssignmentWithdrawals} from './support/assignment-withdrawal-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
+import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi, withCommercialMigrationsThrough } from './support/commercial-drafting-test.mjs';
 import { ASSIGNMENT_APPROVAL_BASE as base, seedAssignmentApproval, adoptAssignmentApproval, createApprovalAssignment, getAssignmentApprovalSource, proposeAssignment, decideAssignment, withPreAssignmentApprovalMigrations, assignmentApprovalDefinition } from './support/assignment-approval-test.mjs';
 import { runMigrations } from '../server/migrate.mjs';
 import { readApprovalOwner } from './support/work-approval-test.mjs';
@@ -23,6 +24,39 @@ await withCommercialDatabase(async ({ pool }) => withPreAssignmentApprovalMigrat
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
     assert.deepEqual(await snapshot(pool, keep), before);
 }));
+await withCommercialDatabase(async ({pool,databaseUrl}) => {
+    await withCommercialMigrationsThrough(219,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+    const fx=await seedAssignmentApproval(pool);
+    const {identities}=fx;
+    await withCommercialApi({databaseUrl,identities},async ({request})=>{
+        const assignment=await createApprovalAssignment(request,fx);
+        await adoptAssignmentApproval(request,fx);
+        const {body:{source}}=await getAssignmentApprovalSource(request,assignment.id,identities.requester);
+        const made=await proposeAssignment(request,fx,source);
+        assert.equal(made.status,201,JSON.stringify(made.body));
+        const proposal=made.body.instance;
+        assert.equal(proposal.canWithdraw,undefined);
+        const first=await decideAssignment(request,identities.manager,proposal);
+        assert.equal(first.status,201,JSON.stringify(first.body));
+        const guardedTables=[...tables,'approval_records','project_allocations','assignment_versions'];
+        const before=await snapshot(pool,guardedTables);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['220_wos05_assignment_proposal_withdrawal']);
+        assert.deepEqual(await snapshot(pool,guardedTables),before);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+        const {body:{instance:retained}}=await request(base+'/instances/'+proposal.id,{identity:identities.requester});
+        assert.equal(retained.canWithdraw,true);
+        assert.deepEqual(retained.transitions,[first.body.receipt]);
+        const withdrawal=await request(base+'/instances/'+proposal.id+'/withdrawals',{
+            method:'POST',identity:identities.requester,body:{
+                expectedOwnerKey:await readApprovalOwner(request,identities.requester),
+                expectedSourceToken:proposal.sourceToken,expectedSequence:1,requestId:randomUUID(),reason:'Synthetic legacy proposal withdrawal',
+            },
+        });
+        assert.equal(withdrawal.status,201,JSON.stringify(withdrawal.body));
+        assert.deepEqual(withdrawal.body.instance.transitions,retained.transitions);
+        assert.equal(withdrawal.body.instance.state.status,'Cancelled');
+    });
+});
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     await migrateCommercialDatabase(pool);
     const fx = await seedAssignmentApproval(pool), { identities } = fx;
@@ -231,6 +265,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }
         const invalidPolicy = { ...d, materialFields: ['quantityExact', 'quantityExact'] };
         assert.equal((await request(base + '/policies', { method: 'POST', body: { expectedOwnerKey: owner, expectedLatestId: policy.id, effectiveFrom: fx.today, definition: invalidPolicy, reason: 'Synthetic invalid duplicate material fields' } })).status, 400);
+        await verifyAssignmentWithdrawals({pool,request,fx,source,policy,definition:d});
     });
 });
 console.log('Material assignment real PostgreSQL/API source proposal -> two named stages -> atomic final source version passed.');
