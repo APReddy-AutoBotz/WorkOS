@@ -354,10 +354,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const unsupportedYear='0000'+firstPage.nextBefore.slice(4);
     expect(await request(pagePath+'?before='+encodeURIComponent(unsupportedYear),{identity:applicant}),400);
     const overduePath=`${engagementPath}/budget-approvals?overdueOnly=true`;
-    const overdue=expect(await request(overduePath,{identity:applicant}),200);
-    assert.equal(overdue.nextBefore,undefined);
-    assert.deepEqual(overdue.drafts.map(row=>row.id),[older]);
-    assert.equal(overdue.drafts[0].stageDeadline.overdue,true);
+    const overduePage=expect(await request(overduePath,{identity:applicant}),200);
+    assert.equal(overduePage.nextBefore,undefined);
+    const overdue=overduePage.drafts;
+    assert.deepEqual(overdue.map(row=>row.id),[older]);
+    assert.equal(overdue[0].stageDeadline.overdue,true);
     assert.deepEqual(expect(await request(overduePath,{identity:first}),200).drafts.map(row=>row.id),[older]);
     expect(await request(overduePath,{identity:first,scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
 
