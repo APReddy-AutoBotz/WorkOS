@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- The Employee Hub keeps the profile visible when assignments or recent timesheets are unavailable. Workers can retry those work lists from the workspace.
+
 - Revising an event-specific notification channel policy retains the event key in the prior audit snapshot as well as the saved snapshot.
 
 - Allocation CSV previews use the same assignment dates as apply when a batch moves work between days. Manual, imported and approved changes preserve the business dates in their history.
