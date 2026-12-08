@@ -375,6 +375,8 @@ Forecast Report and Forecast download the same compatibility ledger selection. T
 
 Timesheet Approval Ops Export records the selected week, status, consultant and project or client searches, timesheet IDs and the exact CSV checksum. The date in the filename is the UTC date of generation. If the selection changed, reload approvals and confirm the filters. If the connection or scope changed while exporting, check Import History in the original scope before retrying. No database rollback is required.
 
+Employee Master, Project Registry and Allocation Control export the filtered rows in their displayed order. The export receipt records the selected UTC date, filters, ordered IDs and file checksum. If the register changed, reload the page and check the selection. If an export could not be confirmed, look for its receipt in Import History under the original organization and legal entity before retrying. Roll back by restoring the prior application build and retaining audit and export history.
+
 Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
 
 ### Invoice export operational alerts

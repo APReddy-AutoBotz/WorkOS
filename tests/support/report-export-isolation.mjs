@@ -3,6 +3,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {actualWorklogSelection} from '../../shared/actual-worklog-report.mjs';
 import {forecastExportSelection} from '../../shared/forecast-utilization.mjs';
 import {timesheetApprovalCsvHeader,timesheetApprovalObservation} from '../../shared/timesheet-approval-csv.mjs';
+import {operationalRegisters,operationalRegisterTokenInput} from '../../shared/operational-registers.mjs';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -33,6 +34,14 @@ export async function verifyReportExportIsolation(pool, request) {
   const approvalFilters={status:'Submitted',week:null,workerSearch:'Synthetic unmatched approval',projectSearch:'',timesheetIds:[]};
   const approvalDigest=createHash('sha256').update(timesheetApprovalObservation(approvalFilters,
     createHash('sha256').update(timesheetApprovalCsvHeader).digest('hex'))).digest('hex');
+  const registerDate=planned.body.sourceDate;
+  const registerSearch='Synthetic unmatched operational register';
+  const operationalFilters={
+    'employee-master':{search:registerSearch,department:null,country:null,status:null,director:null,assignment:'Any',utilization:'Any'},
+    'project-registry':{search:registerSearch,client:null,status:null,director:null,billing:'Any'},
+    'allocation-control':{search:registerSearch,department:null,director:null,utilization:'Any'},
+  };
+  const emptyChecksum=createHash('sha256').update('').digest('hex');
   const commands = [
     {path: project + '/evidence', method: 'POST', body: retain, action: 'Retain Project Contribution Evidence',
       status: 201, digestField: 'artifactSha256'},
@@ -55,6 +64,12 @@ export async function verifyReportExportIsolation(pool, request) {
       action:'Export Forecast Utilization',status:200,digestField:'sha256'},
     {path:'/api/v1/timesheets/approval-desk/export',method:'POST',body:() => ({...approvalFilters,expectedDigest:approvalDigest}),
       action:'Export Timesheet Approval',status:200,digestField:'sha256'},
+    ...Object.entries(operationalFilters).map(([register,filters])=>({
+      path:'/api/reports/'+register+'/export',method:'POST',action:'Export '+operationalRegisters[register],
+      body:()=>({date:registerDate,filters,rowIds:[],expectedDigest:createHash('sha256')
+        .update(operationalRegisterTokenInput(register,registerDate,filters,[],emptyChecksum)).digest('hex')}),
+      status:200,digestField:'sha256',
+    })),
   ];
   const blocker = await pool.connect();
   const readBudgetMs = 2000;
@@ -84,7 +99,7 @@ export async function verifyReportExportIsolation(pool, request) {
       await delay(125);
     } while (performance.now() < deadline);
     assert.equal(observedWaiters, 2, 'Audit and data quality must occupy both export slots');
-    active.push(...Array.from({length: 10}, (_, index) => startExport(commands[index % commands.length])));
+    active.push(...commands.map(startExport));
     exports = Promise.allSettled(active);
     for (let sample = 0; sample < 8; sample++) {
       await delay(125);

@@ -7,6 +7,7 @@ import {canonicalHours,sumHours} from '../../shared/work-hours.mjs';
 import {actualWorklogFilename} from '../../shared/actual-worklog-report.mjs';
 import {forecastUtilizationFilename} from '../../shared/forecast-utilization.mjs';
 import {timesheetApprovalCsvFilename, timesheetApprovalObservation} from '../../shared/timesheet-approval-csv.mjs';
+import {operationalRegisterFilename,operationalRegisterTokenInput} from '../../shared/operational-registers.mjs';
 import {isRateContextCurrent,type RateContext} from './rateCandidates';
 /**
  * api.ts — Dual-mode service layer.
@@ -2944,6 +2945,26 @@ export type ForecastUtilizationFilters = {
 };
 type ScopedCsvExportResponse = {
   fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
+};
+
+export type OperationalRegister = 'employee-master' | 'project-registry' | 'allocation-control';
+export type OperationalRegisterFilters = Record<string,string|null>;
+export const exportOperationalRegister = async (
+  register:OperationalRegister, date:string, filters:OperationalRegisterFilters,
+  rowIds:string[], inspectedCsv:string, context:RateContext,
+) => {
+  const checksum = await sha256(inspectedCsv);
+  const expectedDigest = await sha256(operationalRegisterTokenInput(register,date,filters,rowIds,checksum));
+  if (!isRateContextCurrent(context)) return null;
+  const result = await api.requestWithContext<ScopedCsvExportResponse>(
+    'POST', '/api/reports/' + register + '/export', {date,filters,rowIds,expectedDigest}, context);
+  if (!isRateContextCurrent(context)) return null;
+  if (result?.formatVersion !== 'workos.' + register + '/1' || result.fileName !== operationalRegisterFilename(register)
+    || result.sourceDate !== date || result.recordCount !== rowIds.length
+    || !Number.isFinite(Date.parse(result.generatedAt)) || result.sha256 !== checksum || result.csv !== inspectedCsv) {
+    throw new ApiClientError('Export response could not be confirmed.',{status:503});
+  }
+  return result;
 };
 
 const readUtilizationExport = async (
