@@ -786,6 +786,7 @@ export const normalizeIntegrationHealthReport = (r: Record<string, unknown>): In
   latestWorklogApply: normalizeWorklogApply(r.latestWorklogApply),
   worklogProvider: r.worklogProvider === 'csv' || r.worklogProvider === 'disabled' || r.worklogProvider === 'unconfigured'
     ? r.worklogProvider : undefined,
+  financeExportMode: r.financeExportMode === 'https' || r.financeExportMode === 'csv' ? r.financeExportMode : undefined,
   generatedAt: String(r.generated_at ?? r.generatedAt ?? new Date().toISOString()),
   identityProvider: String(r.identity_provider ?? r.identityProvider ?? 'local'),
   teamsProvider: String(r.teams_provider ?? r.teamsProvider ?? 'mock'),

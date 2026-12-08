@@ -113,6 +113,14 @@ function WorklogHealthPanel({health}: {health: IntegrationHealthReport | null}) 
   );
 }
 
+const FinanceExportHealthPanel = ({mode}: {mode: IntegrationHealthReport['financeExportMode']}) => (
+  <Card title="Finance export">
+    <Badge variant={mode ? 'info' : 'warning'}>
+      {mode === 'https' ? 'HTTPS configured' : mode === 'csv' ? 'CSV only' : 'Unavailable'}
+    </Badge>
+  </Card>
+);
+
 const CredentialReadinessPanel = ({ health }: { health: IntegrationHealthReport | null }) => {
   const checks = health?.credentialChecks || [];
   if (checks.length === 0) return null;
@@ -208,6 +216,7 @@ export const IdentityIntegration = () => {
           </div>
 
           <WorklogHealthPanel health={health} />
+          <FinanceExportHealthPanel mode={health.financeExportMode} />
           <CredentialReadinessPanel health={health} />
         </>
       ) : (
@@ -429,6 +438,7 @@ export const TeamsIntegration = () => {
           </div>
 
           <WorklogHealthPanel health={health} />
+          <FinanceExportHealthPanel mode={health.financeExportMode} />
           <CredentialReadinessPanel health={health} />
           <Card title="Integration Health">
             <div className="space-y-3">

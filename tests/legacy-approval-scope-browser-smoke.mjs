@@ -92,6 +92,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await expectUnavailable('Teams User Mapping','Integration health is unavailable. Try again.');
    await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();
    await retryHealth();
+   await page.getByText('CSV only',{exact:true}).waitFor();
    await checkConflict();
    const eventsRoute = '**/api/integrations/events';
    const eventsUnavailable = route => route.fulfill({status:503, contentType:'application/json', body:'{}'});
@@ -171,6 +172,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
        await retryHealth();
        await page.getByText('CSV ready', {exact:true}).waitFor();
        await page.getByText('No applied batch recorded', {exact:true}).waitFor();
+       await page.getByText('CSV only',{exact:true}).waitFor();
        await checkConflict();
      }
      await page.goto(origin+'/admin/module-releases');

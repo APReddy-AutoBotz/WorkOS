@@ -4063,6 +4063,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       teamsProvider: row.teams_provider,
       emailProvider: row.email_provider,
       worklogProvider: resolveWorklogProviderMode(),
+      financeExportMode: financeProvider ? 'https' : 'csv',
       latestWorklogApply: row.latest_worklog_apply,
       linkedIdentityCount: row.linked_identity_count,
       linkedTeamsCount: row.linked_teams_count,
