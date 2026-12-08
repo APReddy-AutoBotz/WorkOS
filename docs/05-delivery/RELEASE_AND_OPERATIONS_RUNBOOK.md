@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Reconcile a Worklog Audit export
+
+Download **Worklog Audit Export** in Reports Center or the **Data Exports** tab of Import / Export. The export requires report export, timesheet and employee viewing permissions. Check the coverage column before reconciling weekly figures. A complete timesheet carries its saved week totals and available approval evidence. A partial row reports the totals for the visible entries.
+
+Find the Worklog Audit history row and its linked checksum receipt in the selected legal entity. If the server refuses the export, inspect that history before retrying. An audit refusal rolls back the history entry. This change requires no migration.
+
 ## Reconcile a Client Master export
 
 Download **Client Master Export** from Reports Center or the **Data Exports** tab of Import / Export. Access requires client viewing and report export permissions. Use Import History in the selected legal entity to find the export. The linked audit entry records its UTC source date, row count and SHA-256.

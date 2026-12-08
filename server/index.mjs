@@ -123,6 +123,7 @@ import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decisi
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {clientMasterExport} from './modules/reports/client-master-export.mjs';
+import {worklogAuditExport} from './modules/reports/worklog-audit-export.mjs';
 import {clientDirectoryQuery} from './modules/clients/client-directory.mjs';
 import {
   plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
@@ -5062,6 +5063,11 @@ const actualExportFields = {
   status:z.enum(['Consolidated','Approved Only','Pending Review']),
   expectedDigest:z.string().regex(/^[a-f0-9]{64}$/),
 };
+app.post('/api/reports/worklog-audit/export', requireDatabase, requireAuth,
+  requirePermission('timesheets.submit'), requirePermission('employees.view'), requirePermission('reports.export'),
+  worklogAuditExport({pool:reportExportPool, audit, employeeDirectoryScope, buildProjectScopeWhere,
+    logError:error => console.error('Worklog Audit export failed',error?.code ?? 'UNKNOWN')}));
+
 app.post('/api/reports/actual-utilization/export', requireDatabase, requireAuth,
   requirePermission('reports.view_utilization'), requirePermission('timesheets.submit'),
   requirePermission('employees.view'), requirePermission('reports.export'),

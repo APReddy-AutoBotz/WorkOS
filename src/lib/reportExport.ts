@@ -1,4 +1,4 @@
-import { adminService, allocationService, clientService, employeeService, exportClientMasterReport, projectService, timesheetService, utilizationReportService } from '../services/api';
+import { adminService, allocationService, clientService, employeeService, exportClientMasterReport, exportWorklogAuditReport, projectService, timesheetService, utilizationReportService } from '../services/api';
 import { downloadCsv, downloadCsvText } from './csv';
 import {brandedCsvFilename} from '../../shared/report-filename.mjs';
 
@@ -70,21 +70,21 @@ export const downloadReportExport = async (id: string) => {
   let rows: object[];
   if (id === 'master_emp') {
     rows = (await employeeService.getAll()).map(e => ({ ...e, mappedCountryDirectorIds: e.mappedCountryDirectorIds.join('|') }));
-  } else if (id === 'master_client') {
+  } else if (id === 'master_client' || id === 'timesheet_logs') {
     const context = captureRateContext();
     if (!isDemoFallbackAllowed() || await checkBackend()) {
       if (!matchesScope(expectedScope, getOrganizationScope()) || (context && !isRateContextCurrent(context))) return 'cancelled';
-      if (!context) throw new Error('Select an active scope before downloading Client Master.');
-      const result = await exportClientMasterReport(context);
+      if (!context) throw new Error('Select an active scope before downloading the report.');
+      const result = await (id === 'master_client' ? exportClientMasterReport(context) : exportWorklogAuditReport(context));
       if (!isRateContextCurrent(context)) return 'cancelled';
       downloadCsvText(result.fileName,result.csv);
       return 'completed';
     }
-    rows = (await clientService.getAll()).map(client => ({ ...client, countryDirectorIds: client.countryDirectorIds.join('|') }));
+    rows = id === 'master_client'
+      ? (await clientService.getAll()).map(client => ({ ...client, countryDirectorIds: client.countryDirectorIds.join('|') }))
+      : (await timesheetService.getAll()).map(t => ({ ...t, entries: JSON.stringify(t.entries) }));
   } else if (id === 'master_prj') {
     rows = await projectService.getAll();
-  } else if (id === 'timesheet_logs') {
-    rows = (await timesheetService.getAll()).map(t => ({ ...t, entries: JSON.stringify(t.entries) }));
   } else if (id === 'alloc_matrix') {
     rows = await allocationService.getAll();
   } else if (id === 'system_audit') {

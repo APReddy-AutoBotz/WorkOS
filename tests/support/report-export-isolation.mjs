@@ -51,6 +51,8 @@ export async function verifyReportExportIsolation(pool, request) {
       status: 200, count: 'recordCount', digestField: 'sha256'},
     {path: '/api/reports/data-quality/export', method: 'POST', body: () => ({}), action: 'Export Data Quality',
       status: 200, count: 'issueCount', digestField: 'sha256'},
+    {path: '/api/reports/worklog-audit/export', method: 'POST', body: () => ({}),
+      action: 'Export Worklog Audit', status: 200, digestField: 'sha256'},
     {path: '/api/reports/client-master/export', method: 'POST', body: () => ({}),
       action: 'Export Client Master', status: 200, digestField: 'sha256'},
     {path: '/api/reports/utilization-analysis/export', method: 'POST', body: () => ({date:'2024-02-01'}), action: 'Export Utilization Analysis',
@@ -137,5 +139,5 @@ export async function verifyReportExportIsolation(pool, request) {
     assert.equal(receipt[0].new_value[command.digestField], createHash('sha256').update(result.body.csv).digest('hex'));
     if (command.method === 'GET') assert.equal(result.body.csv, retained.body.csv);
   }
-  console.log(`Report export isolation: 12 mixed exports, ${observedWaiters} audit-lock waiters, three interactive reads in ${readElapsedMs} ms, all receipts matched.`);
+  console.log(`Report export isolation: ${commands.length} export configurations, ${observedWaiters} audit-lock waiters, three interactive reads in ${readElapsedMs} ms, all receipts matched.`);
 }

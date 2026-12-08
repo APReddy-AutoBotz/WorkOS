@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {timesheetListQuery} from '../server/modules/work-capture/timesheet-approval-desk.mjs';
 
 const server = readFileSync('server/index.mjs', 'utf8');
 const projectSaveRoute = server.slice(
@@ -23,7 +24,8 @@ const leaveRouter = readFileSync('server/modules/leave/leave-router.mjs', 'utf8'
 const availabilityReportRouter = readFileSync('server/modules/reports/availability-report-router.mjs', 'utf8');
 const importIdempotency = readFileSync('server/modules/imports/idempotency.mjs', 'utf8');
 const importOperationMigration = readFileSync('server/migrations/039_wos03_import_operation_contract.sql', 'utf8');
-const timesheetReadModule = readFileSync('server/modules/work-capture/timesheet-approval-desk.mjs', 'utf8');
+const timesheetReadQuery = timesheetListQuery({user:{activeRole:'Admin'},
+  organizationScope:{organizationId:'synthetic-organization',legalEntityId:'synthetic-entity'}}).sql;
 const allocationImportRoute = operationalImportRouter.slice(
   operationalImportRouter.indexOf("router.post('/imports/allocations/apply'"),
   operationalImportRouter.indexOf("router.post('/imports/timesheets/apply'"),
@@ -315,7 +317,7 @@ assert.match(server, /action: 'Deactivate Blocked'[\s\S]*active project\(s\) rem
 assert.match(server, /action: 'Deactivate Client'[\s\S]*oldValue: previous[\s\S]*newValue: result\.rows\[0\]/, 'client deactivation must be audited with old and new values');
 assert.match(server, /app\.get\('\/api\/timesheets', requireDatabase, requireAuth, requirePermission\('timesheets\.submit'\),\s+authorizeDirectReportReview, createTimesheetListHandler\(run\)\)/,
   'legacy timesheet reads must use the scoped list handler');
-assert.match(timesheetReadModule, /json_agg\(\(?jsonb?_build_object[\s\S]*?filter \(where te\.id is not null\), '\[\]'\) as entries/,
+assert.match(timesheetReadQuery, /json_agg\(\(?jsonb?_build_object[\s\S]*?filter \(where te\.id is not null\), '\[\]'\) as entries/,
   'the shared timesheet projection must include entries, with an empty array when absent');
 assert.match(server, /app\.get\('\/api\/reports\/planned-utilization'/, 'planned utilization report route must exist');
 assert.match(server, /app\.get\('\/api\/reports\/actual-utilization'/, 'actual utilization report route must exist');

@@ -1,4 +1,5 @@
 import {timesheetReadScope} from './timesheet-read-scope.mjs';
+import {timesheetEntryReport} from './timesheet-entry-report.mjs';
 import {projectTimesheetDuplicateCheck} from './duplicate-entry-check.mjs';
 
 const approvalRoles = new Set(['Admin', 'CountryDirector', 'ProjectManager', 'TeamLead']);
@@ -11,24 +12,7 @@ const timesheetRowsSql = where => `
     with visible as (select
       t header,t.id,t.updated_at,t.week_ending::text,work_capture_write_token(t.id) write_token,
       (select json_build_object('id',w.id,'sequence',w.sequence,'policyVersion',w.policy_version,'entryCount',jsonb_array_length(w.entries),'governedEntryCount',(select count(*) from jsonb_array_elements(w.entries) x where x->>'kind'='governed'),'submissionTiming',w.submission_timing,'duplicateCheck',case when w.duplicate_entry_check is not null then json_build_object('version',w.duplicate_entry_check->>'version','groupCount',jsonb_array_length(w.duplicate_entry_check->'groups')) else null end) from work_submission_evidence w where w.timesheet_id=t.id and w.organization_id=t.organization_id and w.legal_entity_id=t.legal_entity_id order by w.sequence desc limit 1) work_assurance,
-      coalesce(json_agg((jsonb_build_object(
-        'id', te.id,
-        'employee_id', t.employee_id,
-        'project_id', te.project_id,
-        'project_name', p.name,
-        'work_type', te.work_type,
-        'client_name', te.client_name,
-        'category', te.category,
-        'work_date', te.work_date,
-        'hours', te.hours,
-        'hours_exact', te.hours::text,
-        'remark', te.remark,
-        'evidence_url', te.evidence_url,
-        'work_reference', te.work_reference,'source_identity',te.source_identity,
-        'status', t.status,
-        'billable', te.billable,
-        'week_ending', t.week_ending
-      )||case when te.category_reference is not null then jsonb_build_object('category_code',te.category_code,'category_reference',te.category_reference)else '{}'::jsonb end) order by te.work_date, te.id) filter (where te.id is not null), '[]') as entries
+      coalesce(json_agg(${timesheetEntryReport} order by te.work_date, te.id) filter (where te.id is not null), '[]') as entries
     from timesheets t
     join employees e on e.id = t.employee_id
     left join timesheet_entries te on te.timesheet_id = t.id
