@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {actualWorklogSelection} from '../../shared/actual-worklog-report.mjs';
+import {forecastExportSelection} from '../../shared/forecast-utilization.mjs';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -24,6 +25,10 @@ export async function verifyReportExportIsolation(pool, request) {
   assert.ok(plannedWorker);
   const actualFilters={sourceDate:planned.body.sourceDate,month:'2099-12',status:'Consolidated',mode:'global'};
   const actualEmpty=actualWorklogSelection([],actualFilters,planned.body.expectedWeeklyHours);
+  const forecastFilters={sourceDate:planned.body.sourceDate,horizonMonths:3,department:null,search:'Synthetic unmatched forecast export'};
+  const forecastEmpty=forecastExportSelection([],forecastFilters,{
+    utilizationThresholdHigh:planned.body.thresholds.high,utilizationThresholdLow:planned.body.thresholds.low,
+  });
   const commands = [
     {path: project + '/evidence', method: 'POST', body: retain, action: 'Retain Project Contribution Evidence',
       status: 201, digestField: 'artifactSha256'},
@@ -41,6 +46,9 @@ export async function verifyReportExportIsolation(pool, request) {
     {path: '/api/reports/actual-utilization/export',method:'POST',
       body: () => ({...actualFilters,expectedDigest:createHash('sha256').update(actualEmpty.observation).digest('hex')}),
       action:'Export Actual Utilization',status:200,digestField:'sha256'},
+    {path:'/api/reports/forecast-utilization/export',method:'POST',
+      body: () => ({...forecastFilters,expectedDigest:createHash('sha256').update(forecastEmpty.observation).digest('hex')}),
+      action:'Export Forecast Utilization',status:200,digestField:'sha256'},
   ];
   const blocker = await pool.connect();
   const readBudgetMs = 2000;

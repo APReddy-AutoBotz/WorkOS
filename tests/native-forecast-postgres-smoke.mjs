@@ -1,6 +1,7 @@
 import {actualPercent} from '../shared/actual-work.mjs';
 import {quoteCsvCell} from '../shared/csv-cell.mjs';
 import {actualWorklogSelection} from '../shared/actual-worklog-report.mjs';
+import {forecastCheckpoints,forecastCurrentPlans,forecastExportSelection,forecastLedgerRows} from '../shared/forecast-utilization.mjs';
 import {normalizeTimesheetReportFields} from '../shared/timesheet-report-fields.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {canonicalHours,sumHours} from '../shared/work-hours.mjs';
@@ -331,12 +332,93 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    await pool.query("update system_settings set value=to_jsonb($1::numeric) where key='expectedWeeklyHours'",[expectedWeeklyHours]);
  }
  assert.equal(await actualHistoryCount(),actualHistory);
- const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel in ('Utilization Analysis','Planned Utilization','Actual Utilization')")).rows[0].n;
+ const forecastPath='/api/reports/forecast-utilization/export';
+ const forecastFilter={sourceDate:today,horizonMonths:3,department:null,search:ownerRow.employeeName};
+ const forecastFromRead=async (filters,options={})=>{
+   const [readWorkers,readProjects,readAllocations,report]=await Promise.all([
+     request('/api/employees',options), request('/api/projects',options), request('/api/allocations',options),
+     request('/api/reports/forecast-utilization?'+new URLSearchParams({date:filters.sourceDate,months:filters.horizonMonths}),options),
+   ]).then(results=>results.map(okActual));
+   const unavailable=new Set(report.rows.filter(row=>row.planned_utilization===null).map(row=>row.id));
+   const workers=readWorkers.filter(row=>!unavailable.has(row.id)).map(row=>({
+     id:row.id, employeeId:row.employee_id, name:row.name, country:row.country, department:row.department,
+     designation:row.designation, status:row.status, utilizationEligible:row.utilization_eligible,
+   }));
+   const dates=row=>({id:row.id,status:row.status,startDate:row.start_date.slice(0,10),endDate:row.end_date.slice(0,10)});
+   const projects=readProjects.map(dates);
+   const allocations=readAllocations.filter(row=>!unavailable.has(row.employee_id)).map(row=>({
+     ...dates(row),employeeId:row.employee_id,projectId:row.project_id,percentage:Number(row.percentage),
+   }));
+   const settings={utilizationThresholdHigh:report.thresholds.high,utilizationThresholdLow:report.thresholds.low};
+   const points=forecastCheckpoints(filters.sourceDate,filters.horizonMonths);
+   const rows=forecastLedgerRows(forecastCurrentPlans(workers,allocations,projects,filters.sourceDate),
+     allocations,projects,points,settings,report.rows.filter(row=>!unavailable.has(row.id))
+       .map(row=>({id:row.id,plannedUtilization:Number(row.planned_utilization)})));
+   return {report,points,selection:forecastExportSelection(rows,filters,settings)};
+ };
+ const exportForecast=(filters,selection,options={})=>request(forecastPath,{
+   method:'POST',body:{...filters,expectedDigest:sha(selection.observation)},...options,
+ });
+ const forecastView=await forecastFromRead(forecastFilter);
+ assert.deepEqual(forecastView.selection.ids,[f.ownerId]);
+ assert.equal(forecastView.selection.records[0].horizonLoad,
+   Number(forecastView.report.rows.find(row=>row.id===f.ownerId).planned_utilization));
+ assert.equal(forecastView.selection.records[0]['Now'],forecastView.selection.records[0].currentPlannedUtilization);
+ const forecastResponse=await exportForecast(forecastFilter,forecastView.selection);
+ const forecastResult=okActual(forecastResponse);
+ assert.equal(forecastResult.formatVersion,'workos.forecast-utilization/1');
+ assert.equal(forecastResult.fileName,'forecast-utilization-export.csv');
+ assert.equal(forecastResult.csv,forecastView.selection.csv);
+ assert.equal(forecastResult.recordCount,1);
+ assert.equal(forecastResult.sha256,sha(forecastResult.csv));
+ const {rows:[forecastReceipt]}=await pool.query(`
+   select a.new_value,a.legal_entity_id,h.total_rows from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+   where a.correlation_id=$1 and a.action='Export Forecast Utilization'`,
+   [forecastResponse.response.headers.get('x-correlation-id')]);
+ assert.equal(forecastReceipt.total_rows,1);
+ assert.equal(forecastReceipt.legal_entity_id,f.legalEntityId);
+ assert.equal(forecastReceipt.new_value.sourceDate,today);
+ assert.equal(forecastReceipt.new_value.sha256,forecastResult.sha256);
+ assert.equal(forecastReceipt.new_value.reportToken,sha(forecastView.selection.observation));
+ assert.deepEqual(forecastReceipt.new_value.filters,{
+   horizonMonths:3,search:forecastFilter.search,department:null,horizonDate:forecastView.report.asOfDate,
+   checkpointDates:forecastView.points.map(point=>point.iso),workerIds:[f.ownerId],
+   thresholds:{high:forecastView.report.thresholds.high,low:forecastView.report.thresholds.low},
+ });
+ const scopedView=await forecastFromRead(forecastFilter,scoped);
+ assert.deepEqual(scopedView.selection.ids,[],'the worker with hidden project evidence has no export row');
+ assert.equal(okActual(await exportForecast(forecastFilter,scopedView.selection,scoped)).csv,'');
+ const scopeRefusal=await exportForecast(forecastFilter,forecastView.selection,scoped);
+ assert.equal(scopeRefusal.status,409);
+ assert.equal(scopeRefusal.body.csv,undefined);
+ assert.equal((await exportForecast(forecastFilter,forecastView.selection,{authenticated:false})).status,401);
+ assert.equal((await exportForecast({...forecastFilter,horizonMonths:4},forecastView.selection)).status,400);
+ assert.equal((await exportForecast({...forecastFilter,sourceDate:'9999-11-30'},forecastView.selection)).status,400);
+ assert.equal((await exportForecast({...forecastFilter,workerIds:[f.foreignOwnerId]},forecastView.selection)).status,400);
+ await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
+ try {
+   assert.equal((await exportForecast(forecastFilter,scopedView.selection,scoped)).status,403);
+ } finally {
+   await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
+ }
+ const departmentFilter={...forecastFilter,department:forecastView.selection.records[0].department};
+ assert.equal((await exportForecast(departmentFilter,forecastView.selection)).status,409,'filter changes invalidate the inspected command');
+ const departmentView=await forecastFromRead(departmentFilter);
+ assert.equal(okActual(await exportForecast(departmentFilter,departmentView.selection)).csv,forecastResult.csv);
+ await pool.query("update employees set department='Synthetic new forecast department' where id=$1",[f.ownerId]);
+ try {
+   const stale=await exportForecast(departmentFilter,departmentView.selection);
+   assert.equal(stale.status,409);
+   assert.equal(stale.body.csv,undefined);
+ } finally {
+   await pool.query('update employees set department=$2 where id=$1',[f.ownerId,departmentFilter.department]);
+ }
+ const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel in ('Utilization Analysis','Planned Utilization','Actual Utilization','Forecast Utilization')")).rows[0].n;
  const historyBeforeFailure=await utilizationHistoryCount();
  await pool.query(`create function synthetic_refuse_utilization_audit() returns trigger language plpgsql
    as $$begin raise exception 'Synthetic receipt refusal'; end$$;
    create trigger synthetic_refuse_utilization_audit before insert on audit_logs for each row
-   when (new.action in ('Export Utilization Analysis','Export Planned Utilization','Export Actual Utilization')) execute function synthetic_refuse_utilization_audit()`);
+   when (new.action in ('Export Utilization Analysis','Export Planned Utilization','Export Actual Utilization','Export Forecast Utilization')) execute function synthetic_refuse_utilization_audit()`);
  try {
    const refused=await prepareExport(today,scoped);
    assert.equal(refused.status,503);
@@ -347,6 +429,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    const refusedActual=await exportActual(visibleFilter,visibleView);
    assert.equal(refusedActual.status,503,JSON.stringify(refusedActual.body));
    assert.equal(refusedActual.body.csv,undefined);
+   const refusedForecast=await exportForecast(forecastFilter,forecastView.selection);
+   assert.equal(refusedForecast.status,503,JSON.stringify(refusedForecast.body));
+   assert.equal(refusedForecast.body.csv,undefined);
    assert.equal(await utilizationHistoryCount(),historyBeforeFailure);
  } finally {
    await pool.query('drop trigger synthetic_refuse_utilization_audit on audit_logs; drop function synthetic_refuse_utilization_audit()');
