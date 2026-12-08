@@ -5,6 +5,7 @@ import {fail} from './contracts.mjs';
 import {commercialActiveDraftSql,commercialWithdrawalAvailable,commercialWithdrawalFields,commercialWithdrawalInput,
   withdrawCommercialReview} from './commercial-review-withdrawal.mjs';
 import {stagedCommercialReview} from './budget-approvals.mjs';
+import {commercialReviewBefore,commercialReviewPage,commercialReviewPageOrder,commercialReviewPageStamp,commercialReviewQuery} from './commercial-review-pages.mjs';
 import {beginStagedReviewAudit,stagedReviewAuditValues} from './staged-review-audit.mjs';
 import {commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
 import {commercialReviewPolicyAudit,commercialReviewPolicyAuditColumns} from './review-policy-audit.mjs';
@@ -17,7 +18,7 @@ const inbox=['commercial.contracts.view','notifications.view'];
 const uuid=z.string().uuid();
 const reason=z.string().trim().min(3).max(1000);
 const person=z.object({userId:uuid,role:z.string().trim().min(1).max(80)}).strict();
-const {history,transition,emit,submitInput,decisionInput,stageDueMinutes,reviewQuery}=stagedCommercialReview;
+const {history,transition,emit,submitInput,decisionInput,stageDueMinutes}=stagedCommercialReview;
 const policySchema=z.object({expectedPolicyId:uuid.nullable(),effectiveFrom:z.string().date(),enabled:z.boolean(),
   owner:person,stages:z.array(person).min(1).max(10),reason,stageDueMinutes,stageNotices:commercialReviewNoticeSettings}).strict()
   .refine(x=>new Set(x.stages.map(stage=>stage.userId)).size===x.stages.length
@@ -68,7 +69,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     }
   }
 
-  const selectReview=`select d.*,p.organization_id,p.legal_entity_id,p.owner_role,p.owner_user_id,p.stages,p.stage_notices,${linkedColumns}
+  const selectReview=`select d.*,${commercialReviewPageStamp},p.organization_id,p.legal_entity_id,p.owner_role,p.owner_user_id,p.stages,p.stage_notices,${linkedColumns}
     from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
     ${join}
     where (p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)=($1,$2,'${kind}',$3)`;
@@ -122,7 +123,7 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   }
 
 
-  router.get(path,handle(reviewQuery,false,async(c,r,query)=>{
+  router.get(path,handle(commercialReviewQuery,false,async(c,r,query)=>{
     const record=await readSource(c,r), configured=await policy(c,r), person=actor(r);
     const ownerWorker=source.ownerWorker?await source.ownerWorker(c,r):null;
     const actorScope={organization:'$1',legalEntity:'$2',user:'$4',role:'$5'};
@@ -132,18 +133,17 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     });
     const {rows}=await c.query(`${selectReview} and ${participantScope}
       and (not $12::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
-      order by d.created_at desc,d.id limit 20`,[...keys(r),person.userId,person.role,JSON.stringify([person]),
+      and ${commercialReviewBefore(13,14)} ${commercialReviewPageOrder}`,[...keys(r),person.userId,person.role,JSON.stringify([person]),
         reviewerPermissions,commercialReviewApplicationPermissions(finalPermission),source.canFinalizeOtherProposals===true,
-        ownerWorker,Boolean(source.ownerWorker),query.overdueOnly==='true']);
-    const drafts=[];
-    for (const row of rows) drafts.push(await view(c,r,row));
+        ownerWorker,Boolean(source.ownerWorker),query.overdueOnly==='true',...(query.before??[null,null])]);
+    const page=await commercialReviewPage(rows,row=>view(c,r,row));
     const [org,legal]=keys(r);
     const notices=configured.latest?.stage_notices && (await one(c,'select budget_approval_actor_valid($1,$2,$3,$4,$5) allowed',
       [org,legal,person.userId,person.role,['commercial.contracts.view',configure]])).allowed;
     return {currentPolicyId:configured.active,latestPolicyId:configured.latest?.id??null,today:record.today,
       ...(configured.latest?.stage_due_minutes!=null?{latestStageDueMinutes:configured.latest.stage_due_minutes}:{}),
       ...(notices?{latestStageNotices:configured.latest.stage_notices}:{}),
-      canPropose:!record.released&&canPropose(record,r.user.sub),drafts};
+      canPropose:!record.released&&canPropose(record,r.user.sub),...page};
   }));
 
   router.post(`${path}/policy`,handle(policySchema,true,async(c,r,input)=>{

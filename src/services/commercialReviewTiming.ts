@@ -3,6 +3,17 @@ import {delegationBindingSchema,type DelegationBinding} from './canonicalDelegat
 
 const timestamp = z.string().datetime({offset:true});
 const uuid=z.string().uuid();
+const commercialReviewBoundary=z.tuple([z.string().datetime({precision:6}),uuid]);
+export const commercialReviewNextBefore=z.string().max(64).refine(value=>
+  commercialReviewBoundary.safeParse(value.split('~')).success).optional();
+
+export type CommercialReviewPage={overdueOnly?:boolean;before?:string};
+export function commercialReviewPageQuery({overdueOnly,before}:CommercialReviewPage={}) {
+  const query=new URLSearchParams();
+  if (overdueOnly) query.set('overdueOnly','true');
+  if (before) query.set('before',before);
+  return query.size?'?'+query.toString():'';
+}
 const withdrawalReceipt=z.object({
   id:uuid,draftId:uuid,actorId:uuid,activeRole:z.string().min(1),requestId:uuid,stage:z.number().int().min(0).max(9),
   reason:z.string().min(3).max(1000),operationId:z.string().min(1),createdAt:timestamp,

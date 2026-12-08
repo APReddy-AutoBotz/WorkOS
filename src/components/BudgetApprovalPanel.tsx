@@ -1,8 +1,10 @@
 import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
+import {CommercialReviewPageButtons} from './CommercialReviewPageButtons';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {budgetApprovalRequest,budgetApprovals,withdrawBudgetReview,type BudgetSource,type BudgetApprovalWorkspace,type BudgetProposal} from '../services/budgetApprovals';
 import {isCommercialAmendmentContextCurrent,type AmendmentTerms,type CommercialAmendmentContext} from '../services/commercialAmendments';
 import {authService} from '../services/authService';
+import {commercialReviewPageQuery,type CommercialReviewPage} from '../services/commercialReviewTiming';
 import {getEffectivePermissions} from '../services/permissions';
 import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
@@ -29,6 +31,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   onPolicy:(policyId:string|null,minimumBudgetValue?:string)=>void; proposal:BudgetProposal|null; onAdopt:()=>void;
 }) {
   const [record,setRecord]=useState<BudgetApprovalWorkspace|null>(null);
+  const [page,setPage]=useState<CommercialReviewPage>({});
   const [busy,setBusy]=useState(false), operation=useRef(false), mounted=useRef(false), [message,setMessage]=useState('');
   const [ownerRole,setOwnerRole]=useState(''), [effectiveFrom,setEffectiveFrom]=useState(today);
   const [enabled,setEnabled]=useState(true), [policyReason,setPolicyReason]=useState('');
@@ -42,10 +45,12 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   const current=()=>mounted.current && Boolean(context && isCommercialAmendmentContextCurrent(context));
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
 
-  const load=async(overdueOnly=false)=>{
-    const next=await budgetApprovalRequest(context,type,id,overdueOnly?'budget-approvals?overdueOnly=true':'budget-approvals',budgetApprovals.workspace);
+  const load=async(request:CommercialReviewPage={})=>{
+    const next=await budgetApprovalRequest(context,type,id,'budget-approvals'+commercialReviewPageQuery(request),budgetApprovals.workspace);
     if (!current()) return;
     setRecord(next);
+    setPage(request);
+    setSelected(previous=>next.drafts.some(row=>row.id===previous)?previous:'');
     setMinimumBudgetValue(next.latestMinimumBudgetValue??'');
     setDuration(String(next.latestStageDueMinutes??''));
     onPolicy(next.currentPolicyId,next.minimumBudgetValue);
@@ -101,7 +106,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
         budgetApprovals.draft,body,!outcome);
       if (!current()) return;
       setComment('');
-      await load();
+      await load(page);
       if (current()) setMessage(outcome ? 'Decision recorded.' : 'Budget proposal submitted.');
     });
   };
@@ -115,7 +120,9 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   return <section aria-label="Budget amendment approvals" className="mt-5 space-y-3 rounded border p-4">
     <h3 className="font-semibold">Budget amendment approvals</h3>
     <button type="button" disabled={busy} onClick={()=>void execute(load)}>{record?'Reload budget approvals':'Load budget approvals'}</button>
-    <button type="button" disabled={busy} onClick={()=>void execute(()=>load(true))}>Load overdue budget approvals</button>
+    <button type="button" disabled={busy} onClick={()=>void execute(()=>load({overdueOnly:true}))}>Load overdue budget approvals</button>
+    {record&&<CommercialReviewPageButtons page={page} nextBefore={record.nextBefore} label="budget" disabled={busy}
+      onLoad={request=>void execute(()=>load(request))}/>}
     {message && <p role="status">{message}</p>}
     {record && <>
       {record.currentPolicyId&&<p>Review policy ID {record.currentPolicyId}</p>}
@@ -158,8 +165,8 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
         <CommercialReviewDelegationEvidence review={active}/>
         <CommercialReviewWithdrawal key={active.id+':'+active.stage} review={active} disabled={busy||!canManage}
           onWithdraw={command=>void execute(async()=>{
-            await withdrawBudgetReview(context,type,id,active.id,command);
-            if (current()) await load();
+            const saved=await withdrawBudgetReview(context,type,id,active.id,command);
+            if (current()) setRecord(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)});
           })}/>
         <p>{active.reason}</p>
         <table className="w-full text-left text-sm"><thead><tr><th>Terms</th><th>Before</th><th>Proposed</th></tr></thead>

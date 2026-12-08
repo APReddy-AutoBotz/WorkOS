@@ -14,6 +14,7 @@ import {commercialPromptKey, enqueueApprovalNoticeChannels} from '../notificatio
 import {commercialActiveDraftSql,commercialWithdrawalAvailable,commercialWithdrawalFields,commercialWithdrawalInput,
   readCommercialWithdrawal,withdrawCommercialReview} from './commercial-review-withdrawal.mjs';
 import {budgetReviewDecisionPermissions,commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
+import {commercialReviewBefore,commercialReviewPage,commercialReviewPageOrder,commercialReviewPageStamp,commercialReviewQuery} from './commercial-review-pages.mjs';
 
 const manage = 'commercial.amendments.manage';
 const configure = 'commercial.budget_approvals.configure';
@@ -26,7 +27,6 @@ const role = z.string().trim().min(1).max(80);
 const reason = z.string().trim().min(3).max(1000);
 const empty = z.object({}).strict();
 const stageDueMinutes = z.number().int().positive().max(2147483647).optional();
-const reviewQuery = z.object({overdueOnly:z.literal('true').optional()}).strict();
 const policyInput = z.object({expectedPolicyId:uuid.nullable(),effectiveFrom:z.string().date(),enabled:z.boolean(),
   ownerRole:role,stages:z.array(z.object({userId:uuid,role}).strict()).min(1).max(10),reason,
   minimumBudgetValue:decimalAmount.optional(),stageDueMinutes,stageNotices:commercialReviewNoticeSettings}).strict()
@@ -138,9 +138,9 @@ async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,event
   }
 }
 
-export const stagedCommercialReview = {history,transition,emit,submitInput,decisionInput,stageDueMinutes,reviewQuery};
+export const stagedCommercialReview = {history,transition,emit,submitInput,decisionInput,stageDueMinutes};
 
-const selectDraft=`select d.*,p.organization_id,p.legal_entity_id,p.owner_role,p.stages,p.stage_notices,a.id as amendment_id
+const selectDraft=`select d.*,${commercialReviewPageStamp},p.organization_id,p.legal_entity_id,p.owner_role,p.stages,p.stage_notices,a.id as amendment_id
   from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
   left join commercial_amendments a on a.budget_approval_id=d.id
   where (p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)=($1,$2,$3,$4)`;
@@ -224,7 +224,7 @@ async function rejectConcurrentReview(c,r,policyId,command,draftId) {
 
 export function registerBudgetAmendmentRoutes(router,handle,audit) {
   const path='/amendments/:type/:id';
-  router.get(`${path}/budget-approvals`,handle(reviewQuery,false,async(c,r,query)=>{
+  router.get(`${path}/budget-approvals`,handle(commercialReviewQuery,false,async(c,r,query)=>{
     const keys=source(r);
     const record=await getAmendmentWorkspace(c,r,r.params.type,r.params.id);
     const configured=await policy(c,r), actor=currentActor(r);
@@ -232,9 +232,9 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       stageIdentity:'$7::jsonb',reviewerPermissions:'$8'});
     const {rows}=await c.query(`${selectDraft} and ${participantScope}
       and (not $9::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
-      order by d.created_at desc,d.id limit 20`,[...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer,query.overdueOnly==='true']);
-    const drafts=[];
-    for (const row of rows) drafts.push(view(row,await history(c,row),actor));
+      and ${commercialReviewBefore(10,11)} ${commercialReviewPageOrder}`,
+      [...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer,query.overdueOnly==='true',...(query.before??[null,null])]);
+    const page=await commercialReviewPage(rows,async row=>view(row,await history(c,row),actor));
     const notices=configured.latest?.stage_notices && (await one(c,'select budget_approval_actor_valid($1,$2,$3,$4,$5) allowed',
       [...scope(r),actor.userId,actor.role,['commercial.contracts.view',configure]])).allowed;
     return {currentPolicyId:configured.current,latestPolicyId:configured.latest?.id??null,
@@ -242,7 +242,7 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       ...(configured.latest?.minimum_budget_value!=null?{latestMinimumBudgetValue:configured.latest.minimum_budget_value}:{}),
       ...(configured.latest?.stage_due_minutes!=null?{latestStageDueMinutes:configured.latest.stage_due_minutes}:{}),
       ...(notices?{latestStageNotices:configured.latest.stage_notices}:{}),
-      drafts};
+      ...page};
   }));
 
   router.post(`${path}/budget-policy`,handle(policyInput,true,async(c,r,input)=>{
