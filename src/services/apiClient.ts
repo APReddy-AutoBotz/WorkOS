@@ -808,6 +808,7 @@ export const normalizeIntegrationHealthReport = (r: Record<string, unknown>): In
   recentFailures: Number(r.recent_failures ?? r.recentFailures ?? 0),
   invoiceOccupancyConflicts: typeof r.invoiceOccupancyConflicts === 'number' ? r.invoiceOccupancyConflicts : undefined,
   billingEligibilityConflicts: typeof r.billingEligibilityConflicts === 'number' ? r.billingEligibilityConflicts : undefined,
+  billingReconciliationFailures: typeof r.billingReconciliationFailures === 'number' ? r.billingReconciliationFailures : undefined,
   missingIdentityLinks: Number(r.missing_identity_links ?? r.missingIdentityLinks ?? 0),
   missingTeamsLinks: Number(r.missing_teams_links ?? r.missingTeamsLinks ?? 0),
   graphCredentialReady: Boolean(r.graph_credential_ready ?? r.graphCredentialReady ?? false),

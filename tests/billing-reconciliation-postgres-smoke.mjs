@@ -1796,8 +1796,80 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .rows[0].n,
         0,
       );
+      const healthPath = '/api/integrations/health';
+      assert.equal(ok(await request(healthPath)).billingReconciliationFailures, 0);
+
+      // Seed a synthetic retained amount mismatch after all ordinary draft operations are verified.
+      const snapshotId = availableReport.items[0].snapshotId;
+      const setup = await pool.connect();
+      try {
+        await setup.query('begin');
+        await setup.query('alter table commercial_tm_valuations disable trigger immutable_commercial_tm_valuation');
+        const changed = await setup.query(
+          "update commercial_tm_valuations set result=jsonb_set(result,'{billableValue}',to_jsonb($2::text)) where id=$1",
+          [snapshotId, '911.03'],
+        );
+        assert.equal(changed.rowCount, 1);
+        await setup.query('alter table commercial_tm_valuations enable trigger immutable_commercial_tm_valuation');
+        await setup.query('commit');
+      } finally {
+        await setup.query('rollback');
+        setup.release();
+      }
+
+      const limitedFailureReport = ok(await request(reportPath, { identity: ids.denied }));
+      assert.equal(limitedFailureReport.exceptionCount, 0);
+      assert.equal(ok(await request(healthPath)).billingReconciliationFailures, 0);
+      const failedReports = await Promise.all([request(reportPath), request(reportPath)]);
+      for (const response of failedReports) {
+        const failed = ok(response);
+        assert.equal(failed.exceptionCount, 1);
+        assert.equal(failed.items.find(item => item.itemId === itemId).sourceMatches, false);
+        assert.equal(failed.reconciliationFailure, undefined);
+      }
+      assert.equal(ok(await request(healthPath)).billingReconciliationFailures, 1);
+
+      const noTokenPortfolio = ok(await request(portfolioPath));
+      assert.equal(noTokenPortfolio.exceptionCount, 1);
+      const failedPortfolioWithToken = ok(await request(portfolioPath + '&forExport=true'));
+      assert.equal(failedPortfolioWithToken.exceptionCount, 1);
+      assert.equal(typeof failedPortfolioWithToken.reportToken, 'string');
+      const withheld = await request(route + '/reconciliation/portfolio/exports', {
+        method: 'POST',
+        body: {
+          ...originalPortfolioCommand,
+          expectedReportToken: failedPortfolioWithToken.reportToken,
+          requestId: randomUUID(),
+        },
+      });
+      assert.equal(withheld.status, 409);
+      assert.equal(withheld.body.error.code, 'BILLING_REPORT_EXCEPTION');
+      assert.equal((await request(healthPath, { identity: ids.reader })).status, 403);
+
+      const health = ok(await request(healthPath));
+      assert.equal(health.billingReconciliationFailures, 2);
+      const signals = health.events.filter(event => event.event_type === 'BillingReconciliationControlFailed');
+      assert.equal(signals.length, 2);
+      assert.deepEqual(signals.map(event => event.response_payload.reportKind).sort(), ['engagement', 'portfolio']);
+      for (const event of signals) {
+        assert.equal(event.entity_id, null);
+        assert.deepEqual(Object.keys(event.response_payload).sort(), [
+          'correlationId', 'operationId', 'reportKind', 'sourceType',
+        ]);
+        assert.ok(event.response_payload.operationId);
+        assert.ok(event.response_payload.correlationId);
+      }
+      await pool.query(
+        'insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true) on conflict do nothing',
+        [ids.manager.id, f.organizationId, f.otherLegalEntityId],
+      );
+      const otherHealth = ok(await request(healthPath, {
+        scope: { organizationId: f.organizationId, legalEntityId: f.otherLegalEntityId },
+      }));
+      assert.equal(otherHealth.billingReconciliationFailures, 0);
+      assert.ok(otherHealth.events.every(event => event.event_type !== 'BillingReconciliationControlFailed'));
       console.log(
-        'invoice draft occupancy, duplicate, owner loss and cancellation API passed in disposable PostgreSQL.',
+        'Invoice draft controls, reconciliation failure visibility and legal-entity isolation passed in disposable PostgreSQL.',
       );
     },
   );

@@ -365,7 +365,7 @@ Each invocation returns one JSON sample. `sampledAt` uses database time. `pendin
 
 The Finance export card on the integration mapping pages shows whether the deployment has a configured HTTPS adapter or offers CSV export only. For the configured HTTPS destination, the card shows the latest recorded attempt and its time for the selected legal entity. Use the invoice workspace to inspect the invoice and recover a missing receipt. Changing destinations starts the view with the selected destination history. Migration 219 adds an index for this read and preserves recorded delivery evidence.
 
-Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace.
+Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
 
 ### Invoice export operational alerts
 

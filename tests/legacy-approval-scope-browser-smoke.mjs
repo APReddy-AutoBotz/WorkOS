@@ -17,7 +17,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  values('synthetic-comment-review','AllocationChange','synthetic-comment-source',$1,'Synthetic requester','Pending')`,[recipient]);
  await pool.query(`insert into integration_event_logs(provider,event_type,entity_type,status,organization_id,legal_entity_id)
    values('finance','InvoiceDraftOccupancyConflict','InvoiceDraft','Failed',$1,$2),
-         ('finance','BillingEligibilityConflict','BillingEligibility','Failed',$1,$2)`,[f.organizationId,f.legalEntityId]);
+         ('finance','BillingEligibilityConflict','BillingEligibility','Failed',$1,$2),
+         ('finance','BillingReconciliationControlFailed','BillingReconciliation','Failed',$1,$2)`,[f.organizationId,f.legalEntityId]);
  await withCommercialApi({databaseUrl,identities:ids},async({request,tokenFor,baseUrl})=>{
   const identity=ids.manager,current=await request('/api/auth/me');assert.equal(current.status,200);
   const fixtureServer = await startFixtureServer({root, fixtures: ['legacy-approval'], application:true, apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
@@ -74,6 +75,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await page.getByRole('alert').filter({hasText:message}).waitFor();
     assert.equal(await page.getByText('Invoice reservation conflicts',{exact:true}).count(),0);
     assert.equal(await page.getByText('Billing eligibility conflicts',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Billing reconciliation control failures',{exact:true}).count(),0);
     assert.equal(await page.getByText('Recent failures',{exact:true}).count(),0);
     assert.equal(await page.getByText('No integration events recorded.',{exact:true}).count(),0);
    };
@@ -93,6 +95,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const billing = page.getByText('Billing eligibility conflicts',{exact:true}).locator('..');
     await billing.getByText('1',{exact:true}).waitFor();
     await page.getByText('Billing eligibility conflict',{exact:true}).waitFor();
+    const reconciliation = page.getByText('Billing reconciliation control failures',{exact:true}).locator('..');
+    await reconciliation.getByText('1',{exact:true}).waitFor();
+    await page.getByText('Billing reconciliation control failed',{exact:true}).waitFor();
    };
    await expectUnavailable('Teams User Mapping','Integration health is unavailable. Try again.');
    await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();

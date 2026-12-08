@@ -1196,7 +1196,7 @@ WOS-RPT-004, WOS-RPT-006 and WOS-RPT-007. Portfolio reconciliation identifies sc
 
 WOS-RPT-007 and WOS-INV-008. The commercial drafting journey follows registered retainer periods, managed-service periods and managed-service units alongside their full-line credits. The engagement report compares pinned source amounts, current and released lines, exports and confirmations using the source's existing billing permission.
 
-WOS-RPT-007. The portfolio report accepts an eligible date range for registered fixed-fee installments, retainer periods, managed-service units or managed-service periods. The commercial drafting journey exercises the source permissions, signed balances, portfolio controls and audited CSV download.
+WOS-RPT-007. The portfolio report accepts an eligible date range for registered fixed-fee installments, retainer periods, managed-service units or managed-service periods. The commercial drafting journey exercises the source permissions, signed balances, portfolio controls and audited CSV download. WOS-INT-004 also covers sanitized Integration Health evidence when an authorized report detects a lineage or control exception.
 
 WOS-CTR-002 and WOS-COM-013 extend purchase-order commitments to approved fixed-fee installments in migration 131. The existing commercial drafting journey exercises the approved line, an over-limit refusal, a successful browser allocation, replay and revoked source access.
 

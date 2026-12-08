@@ -71,6 +71,7 @@ const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: strin
 const integrationEventLabels: Record<string, string> = {
   InvoiceDraftOccupancyConflict: 'Invoice reservation conflict',
   BillingEligibilityConflict: 'Billing eligibility conflict',
+  BillingReconciliationControlFailed: 'Billing reconciliation control failed',
 };
 
 const EventLogPanel = ({events, health, notice}: {
@@ -83,6 +84,7 @@ const EventLogPanel = ({events, health, notice}: {
       {[
         {label: 'Invoice reservation conflicts', count: health?.invoiceOccupancyConflicts},
         {label: 'Billing eligibility conflicts', count: health?.billingEligibilityConflicts},
+        {label: 'Billing reconciliation control failures', count: health?.billingReconciliationFailures},
       ].map(({label,count}) => count != null && (
         <div key={label} className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
           <span>{label}</span>

@@ -519,6 +519,7 @@ export interface IntegrationHealthReport {
   recentFailures: number;
   invoiceOccupancyConflicts?: number;
   billingEligibilityConflicts?: number;
+  billingReconciliationFailures?: number;
   missingIdentityLinks: number;
   missingTeamsLinks: number;
   graphCredentialReady?: boolean;
