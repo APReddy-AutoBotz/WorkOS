@@ -782,8 +782,18 @@ function normalizeWorklogApply(value: unknown): IntegrationHealthReport['latestW
   return {status: row.status, errors: row.errors, recordedAt: row.recordedAt};
 }
 
+function normalizeFinanceDelivery(value: unknown): IntegrationHealthReport['latestFinanceDelivery'] {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') return undefined;
+  const {status, recordedAt} = value as Record<string, unknown>;
+  if (status !== 'accepted' && status !== 'unconfirmed' && status !== 'permanently_rejected') return undefined;
+  if (typeof recordedAt !== 'string' || !Number.isFinite(Date.parse(recordedAt))) return undefined;
+  return {status, recordedAt};
+}
+
 export const normalizeIntegrationHealthReport = (r: Record<string, unknown>): IntegrationHealthReport => ({
   latestWorklogApply: normalizeWorklogApply(r.latestWorklogApply),
+  latestFinanceDelivery: normalizeFinanceDelivery(r.latestFinanceDelivery),
   worklogProvider: r.worklogProvider === 'csv' || r.worklogProvider === 'disabled' || r.worklogProvider === 'unconfigured'
     ? r.worklogProvider : undefined,
   financeExportMode: r.financeExportMode === 'https' || r.financeExportMode === 'csv' ? r.financeExportMode : undefined,

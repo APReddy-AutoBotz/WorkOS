@@ -216,6 +216,7 @@ const stopApi = async child => {
 
 export const withCommercialApi = async ({databaseUrl, identities, enableLeave = false, timeZone = 'UTC', worklogProvider,
   sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false,
+  financeProviderEndpoint = 'https://finance.example.invalid/fixture',
   teamsProviderFixture = false, opsAlertReceiver = false, runBackgroundWorkers = false, serveStatic = false, apiRoot = root,
   unbatchedMaxAgeDays}, test) => {
   const port = await availablePort();
@@ -225,7 +226,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
   if (financeProviderFixture) preload.push('--import','./tests/support/lost-finance-receipt.mjs');
   if (teamsProviderFixture) preload.push('--import',new URL('./graph-teams-fixture.mjs', import.meta.url).href);
   const child = spawn(process.execPath, [...preload,'server/index.mjs'], {cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'], env: {
-    ...(financeProviderFixture ? {FINANCE_EXPORT_ENDPOINT:'https://finance.example.invalid/fixture', FINANCE_EXPORT_TOKEN:secret,WORKOS_FIXTURE_REJECT_INVOICE:String(financeProviderFixture==='reject')} : {}),
+    ...(financeProviderFixture ? {FINANCE_EXPORT_ENDPOINT:financeProviderEndpoint, FINANCE_EXPORT_TOKEN:secret,WORKOS_FIXTURE_REJECT_INVOICE:String(financeProviderFixture==='reject')} : {}),
     ...(opsAlertReceiver ? {OPS_ALERT_ENDPOINT:'https://operations.example.invalid/alerts', OPS_ALERT_TOKEN:secret} : {}),
     PATH: process.env.PATH, TZ: timeZone, NODE_ENV: runBackgroundWorkers ? 'development' : 'test', APP_MODE: 'test', PORT: String(port),
     DATABASE_URL: databaseUrl, PGSSLMODE: 'disable', API_SESSION_SECRET: secret, APP_URL: baseUrl,

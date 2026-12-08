@@ -503,6 +503,10 @@ export interface IntegrationCredentialCheck {
 export interface IntegrationHealthReport {
   worklogProvider?: 'csv' | 'disabled' | 'unconfigured';
   financeExportMode?: 'https' | 'csv';
+  latestFinanceDelivery?: {
+    status: 'accepted' | 'unconfirmed' | 'permanently_rejected';
+    recordedAt: string;
+  } | null;
   latestWorklogApply?: {status: string; errors: number; recordedAt: string} | null;
   generatedAt: string;
   identityProvider: string;
