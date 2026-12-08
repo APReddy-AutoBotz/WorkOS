@@ -248,6 +248,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(audit.old_value.stage,0);
     assert.equal(audit.new_value.withdrawalId,withdrawn.withdrawal.id);
     assert.equal(audit.new_value.sourceId,contract.id);
+    assert.deepEqual(await blockers(author),['needsRevalidation'],'the separate pending review continues to block closure');
+    const unrelated=check(await get(path),200).drafts.find(row=>row.id===overdueDraft);
+    assert.equal(unrelated.status,'Pending');
+    const retired=check(await post(`${path}/${overdueDraft}/withdrawals`,{...withdraw,
+      requestId:randomUUID(),reason:'Synthetic overdue contract proposal retired'}),201);
+    assert.deepEqual(retired.history,unrelated.history);
+    assert.deepEqual(retired.stageNoticeHistory,unrelated.stageNoticeHistory);
     assert.deepEqual(await blockers(author),[]);
     assert.deepEqual(await closure(author),{pending:0,awaitingApplication:0});
     assert.equal((await pool.query('select term_review_id from commercial_contract_versions where id=$1',[receipt.publishedVersionId])).rows[0].term_review_id,replacement.id);
