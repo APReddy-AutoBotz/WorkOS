@@ -1,3 +1,4 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import { Router } from 'express';
 import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
@@ -71,6 +72,7 @@ export const createTmBillingRouter = (o) => {
       const out = await fn(c, r);
       await c.query('commit');
       begun = false;
+      if (out.billingEligibilityConflict) return res.status(409).json(out.billingEligibilityConflict);
       res.status(write && !out.replayed ? 201 : 200).json(out);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
@@ -506,6 +508,7 @@ export const createTmBillingRouter = (o) => {
         r.body,
       );
       fence(r, d.expectedOwnerKey);
+      await lockCommercialLifecycle(c,r.organizationScope);
       await authorize(c, r, 'manager');
       const source = await snapshot(c, r, d.snapshotId, true, true),
         digest = fingerprint(d);
@@ -530,6 +533,15 @@ export const createTmBillingRouter = (o) => {
         )
       ).rows[0];
       if (!p) throw fail(409, 'TM_BILLING_POLICY', 'Exact billing policy unavailable.');
+      const issued = await c.query(
+        'select 1 from billing_eligibility_events where organization_id=$1 and legal_entity_id=$2 and snapshot_id=$3',
+        [...scope(r),d.snapshotId],
+      );
+      if (issued.rowCount) {
+        return reportBillingEligibilityConflict(c,r,'TM_SNAPSHOT',['request',d.requestId.toLowerCase()],{
+          code:'TM_BILLING_CONFLICT', error:'Current billing scope, source, owner or stage changed. Reload.',
+        });
+      }
       const instanceId = randomUUID();
       await context(c, r, instanceId);
       const i = (
@@ -627,8 +639,19 @@ export const createTmBillingRouter = (o) => {
           )
         ).rows,
         state = tmEligibilityState(p.definition, transitions);
-      if (state.status !== 'Pending' || state.sequence !== d.expectedSequence)
+      if (state.status !== 'Pending' || state.sequence !== d.expectedSequence) {
+        if (state.status === 'Approved' && d.decision === 'Approved') {
+          const issued = await c.query(`select 1 from billing_eligibility_events e
+            join tm_billing_eligibility_transitions t on t.id=e.decision_id
+            where e.organization_id=$1 and e.legal_entity_id=$2 and e.instance_id=$3
+              and t.actor_id=$4 and t.active_role=$5 and t.sequence=$6`,
+          [...scope(r),i.id,r.user.sub,r.user.activeRole,d.expectedSequence+1]);
+          if (issued.rowCount) return reportBillingEligibilityConflict(c,r,'TM_SNAPSHOT',['decision',d.requestId.toLowerCase()],{
+            code:'TM_BILLING_STALE', error:'Review stage changed. Reload.',
+          });
+        }
         throw fail(409, 'TM_BILLING_STALE', 'Review stage changed. Reload.');
+      }
       const final = d.decision === 'Approved' && state.sequence + 1 === p.definition.stages.length,
         eventId = final ? randomUUID() : null,
         itemId = final ? randomUUID() : null,

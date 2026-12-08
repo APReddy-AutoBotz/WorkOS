@@ -1,3 +1,4 @@
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
@@ -1142,14 +1143,16 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Admin','commercial.reversal_eligibility.create',true) on conflict(role_name,permission_key) do update set enabled=true");
           const eligible=ok(await request(adjustmentPath+'/eligibility'));
           const issuanceReason='Register synthetic milestone discount';
-          const issueDiscount=()=>postAdjustment('/eligibility',{expectedOwnerKey:currentOwner,reviewId:review.id,
-            decisionId:eligible.source.decisionId,confirmationId:receipt.id,eligibleOn:eligible.serverDate,reason:issuanceReason});
+          const issueDiscount=(reason=issuanceReason)=>postAdjustment('/eligibility',{expectedOwnerKey:currentOwner,reviewId:review.id,
+            decisionId:eligible.source.decisionId,confirmationId:receipt.id,eligibleOn:eligible.serverDate,reason});
           await withIncompleteReversalAudit(pool,issueDiscount);
           assert.equal(ok(await request(adjustmentPath+'/eligibility')).receipt,null);
           assert.equal((await pool.query('select id from billing_eligibility_events where reversal_decision_id=$1',[eligible.source.decisionId])).rowCount,0);
           const issueWrite=await issueDiscount();
           const registered=ok(issueWrite,201).receipt;
           assert.equal(ok(await issueDiscount()).replayed,true);
+          await assertBillingEligibilityConflict(pool,f,'CHARGE_ADJUSTMENT',()=>
+            issueDiscount('Repeat the registered milestone discount with a different reason'));
           await assertReversalLifecycleAudit(pool,{...discountAudit,reason:issuanceReason,entityType:'Billing Eligibility Event',
             id:registered.eventId,action:'Issue Charge Adjustment',headers:issueWrite.response.headers,
             before:{decisionId:eligible.source.decisionId,eventId:null},
@@ -1243,9 +1246,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(await readMilestoneCredits(),null);
         assert.equal(await readSettlement(),null);
         await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
-        const issue = () => request(creditPath,{method:'POST',body:{
+        const issue = (reason='Synthetic milestone credit') => request(creditPath,{method:'POST',body:{
           expectedOwnerKey:inspection.ownerKey, reviewId:milestoneReview.id, decisionId:credit.source.decisionId,
-          confirmationId:credit.source.confirmationId,eligibleOn:credit.serverDate,reason:'Synthetic milestone credit',
+          confirmationId:credit.source.confirmationId,eligibleOn:credit.serverDate,reason,
         }});
         assert.equal((await issue()).status,403);
         await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Admin','commercial.reversal_eligibility.create',true) on conflict(role_name,permission_key) do update set enabled=true");
@@ -1269,6 +1272,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(issues.map(x=>x.status).sort(),[200,201],JSON.stringify(issues));
         const issued = ok(await request(creditPath)).receipt;
         assert.equal(issued.amount,credit.source.amount);
+        await assertBillingEligibilityConflict(pool,f,'FULL_LINE_REVERSAL',()=>
+          issue('Repeat the registered full reversal with a different reason'));
         assert.deepEqual(await readMilestoneCredits(),[],'registration moves the obligation out of the pre-registration count');
         assert.deepEqual(await readSettlement(),expectedSettlement({registeredCredits:'-125.15',pendingConfirmation:2}));
         const correctionDraftPath='/api/v1/invoice-csv/batches/'+artifact.batchId+'/correction-drafts';

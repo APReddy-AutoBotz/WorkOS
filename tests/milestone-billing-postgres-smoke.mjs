@@ -1,3 +1,4 @@
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
@@ -264,7 +265,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       });
       let browser, finalKey, final;
       try {
-        browser = await chromium.launch();
+        browser = await chromium.launch({
+          ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath:process.env.WORKOS_CHROMIUM_PATH} : {}),
+        });
         const page = await browser.newPage();
         await page.addInitScript(
           ({ user, scope, token }) => {
@@ -329,6 +332,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await pool.query("update reporting_periods set status='Closed' where id='synthetic-eligibility-fiscal'");
         assert.equal(ok(await decision(ids.second, 1, 'Approved', finalKey)).itemId, final.itemId);
         await pool.query("delete from reporting_periods where id='synthetic-eligibility-fiscal'");
+        const duplicateDecisionKey = randomUUID();
+        await assertBillingEligibilityConflict(pool,f,'MILESTONE_ACCEPTANCE',()=>
+          decision(ids.second,1,'Approved',duplicateDecisionKey));
+        const duplicateRequest = {...requestBody,requestId:randomUUID()};
+        await assertBillingEligibilityConflict(pool,f,'MILESTONE_ACCEPTANCE',()=>request(route+'/requests',{
+          method:'POST',identity:ids.requester,body:duplicateRequest,
+        }));
         const register = ok(await request(route + '/register'));
         assert.equal(register.batchSupport, true);
         assert.equal(register.items.length, 1);

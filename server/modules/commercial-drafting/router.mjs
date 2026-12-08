@@ -74,7 +74,9 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       if(write)await assertCommercialAuthority(client,req,permission);
       if(write && permission==='commercial.amendments.manage')await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
       const result=await command(client,req,parsed.data);
-      await client.query('commit');begun=false;res.status(write?201:200).json(result);
+      await client.query('commit');begun=false;
+      if(result.billingEligibilityConflict) return res.status(409).json(result.billingEligibilityConflict);
+      res.status(write?201:200).json(result);
     }catch(error){
       if(begun)await client.query('rollback').catch(()=>{});
       const orderReview=req.path?.startsWith('/purchase-orders/');

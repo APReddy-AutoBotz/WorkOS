@@ -1,3 +1,4 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
@@ -38,7 +39,9 @@ export async function fixedFeeRegister(c,req,command,audit) {
         fail(409,'INSTALLMENT_IDENTITY_CHANGED','The original approval identity can no longer be verified.');
       return {receipts:await receipts()};
     }
-    fail(409,'INSTALLMENT_ALREADY_REGISTERED','This installment already has a billing eligibility receipt.');
+    return reportBillingEligibilityConflict(c,req,'FIXED_FEE_INSTALLMENT',[prior.id,command],{
+      error:{code:'INSTALLMENT_ALREADY_REGISTERED',message:'This installment already has a billing eligibility receipt.'},
+    });
   }
   await c.query("select set_config('workos.fixed_fee_issue_operation',$1,true)",[req.operationId]);
   let event;

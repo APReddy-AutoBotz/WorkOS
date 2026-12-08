@@ -1,3 +1,4 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {getRetainerConsumption} from './retainer-consumption.mjs';
@@ -26,7 +27,9 @@ export async function retainerRegister(c,req,workerScope,command,audit) {
   if (prior) {
     if (command && (prior.actorId!==req.user.sub || prior.activeRole!==req.user.activeRole ||
       ['engagementId','statementId','reviewId','reason'].some(key=>prior[key]!==command[key])))
-      fail(409,'RETAINER_ALREADY_REGISTERED','This period already has a billing register receipt.');
+      return reportBillingEligibilityConflict(c,req,'RETAINER_PERIOD',[prior.eventId,command],{
+        error:{code:'RETAINER_ALREADY_REGISTERED',message:'This period already has a billing register receipt.'},
+      });
     return {receipt:prior,statement:null,engagements:[]};
   }
   const statement=(await c.query(`select s.id as "statementId",r.id as "reviewId",s.evidence->'price'->'periodPrice'->>'total' amount,

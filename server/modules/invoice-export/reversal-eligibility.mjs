@@ -1,3 +1,4 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
@@ -48,7 +49,12 @@ export function registerReversalEligibility(router, { path, handle, inspect, env
     const context=await envelope(c,r);
     if(receipt){
       if(receipt.actorId!==r.user.sub || receipt.activeRole!==r.user.activeRole || receipt.reason!==d.reason ||
-        receipt.eligibleOn!==d.eligibleOn || receipt.confirmationId!==d.confirmationId) throw fail(409,'A different issuance is recorded. Retrieve its receipt.');
+        receipt.eligibleOn!==d.eligibleOn || receipt.confirmationId!==d.confirmationId) {
+        const sourceType = existing.kind ? 'CHARGE_ADJUSTMENT' : 'FULL_LINE_REVERSAL';
+        return reportBillingEligibilityConflict(c,r,sourceType,[receipt.eventId,d],{
+          code:'REVERSAL_ELIGIBILITY',error:'A different issuance is recorded. Retrieve its receipt.',
+        });
+      }
       return {...context,requestId:existing.id,source,receipt,replayed:true};
     }
     if(context.serverDate!==d.eligibleOn || source.confirmationId!==d.confirmationId) throw fail(409,'Billing evidence or UTC eligibility date changed.');
