@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {actualWorklogSelection} from '../../shared/actual-worklog-report.mjs';
 import {forecastExportSelection} from '../../shared/forecast-utilization.mjs';
+import {timesheetApprovalCsvHeader,timesheetApprovalObservation} from '../../shared/timesheet-approval-csv.mjs';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -29,6 +30,9 @@ export async function verifyReportExportIsolation(pool, request) {
   const forecastEmpty=forecastExportSelection([],forecastFilters,{
     utilizationThresholdHigh:planned.body.thresholds.high,utilizationThresholdLow:planned.body.thresholds.low,
   });
+  const approvalFilters={status:'Submitted',week:null,workerSearch:'Synthetic unmatched approval',projectSearch:'',timesheetIds:[]};
+  const approvalDigest=createHash('sha256').update(timesheetApprovalObservation(approvalFilters,
+    createHash('sha256').update(timesheetApprovalCsvHeader).digest('hex'))).digest('hex');
   const commands = [
     {path: project + '/evidence', method: 'POST', body: retain, action: 'Retain Project Contribution Evidence',
       status: 201, digestField: 'artifactSha256'},
@@ -49,6 +53,8 @@ export async function verifyReportExportIsolation(pool, request) {
     {path:'/api/reports/forecast-utilization/export',method:'POST',
       body: () => ({...forecastFilters,expectedDigest:createHash('sha256').update(forecastEmpty.observation).digest('hex')}),
       action:'Export Forecast Utilization',status:200,digestField:'sha256'},
+    {path:'/api/v1/timesheets/approval-desk/export',method:'POST',body:() => ({...approvalFilters,expectedDigest:approvalDigest}),
+      action:'Export Timesheet Approval',status:200,digestField:'sha256'},
   ];
   const blocker = await pool.connect();
   const readBudgetMs = 2000;

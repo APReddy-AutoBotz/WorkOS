@@ -65,8 +65,9 @@ import {workSourceIdentityInput,validateWorkSourceReplacement} from './modules/w
 import {createSubmissionDeadlineRouter} from './modules/work-capture/submission-deadline.mjs';
 import {authorizeDirectReportReview} from './modules/work-capture/timesheet-read-scope.mjs';
 import {
-  createTimesheetApprovalDeskHandler,createTimesheetListHandler,timesheetListQuery,
+  approvalDeskStatuses,createTimesheetApprovalDeskHandler,createTimesheetListHandler,requireApprovalDeskAccess,timesheetListQuery,
 } from './modules/work-capture/timesheet-approval-desk.mjs';
+import {timesheetApprovalExport} from './modules/work-capture/timesheet-approval-export.mjs';
 import {createTimesheetOverviewHandler} from './modules/work-capture/timesheet-overview.mjs';
 import {createWorkHistoryRouter} from './modules/work-capture/work-history-router.mjs';
 import {workReferenceInput} from './modules/work-capture/work-reference.mjs';
@@ -2825,6 +2826,22 @@ app.get('/api/timesheets', requireDatabase, requireAuth, requirePermission('time
   authorizeDirectReportReview, createTimesheetListHandler(run));
 app.get('/api/v1/timesheets/approval-desk', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
   createTimesheetApprovalDeskHandler(run, isStrictIsoDate));
+app.post('/api/v1/timesheets/approval-desk/export', requireDatabase, requireAuth,
+  requirePermission('timesheets.submit'), requireApprovalDeskAccess, requirePermission('employees.view'),
+  requirePermission('projects.view'), requirePermission('reports.export'),
+  timesheetApprovalExport({
+    pool:reportExportPool, audit, employeeDirectoryScope,
+    logError:error => console.error('Timesheet approval export failed',error?.code ?? 'UNKNOWN'),
+    commandSchema:z.object({
+      status:z.enum(approvalDeskStatuses),
+      week:strictIsoDateSchema.nullable(),
+      workerSearch:z.string(),
+      projectSearch:z.string(),
+      timesheetIds:z.array(z.string().uuid().transform(id=>id.toLowerCase()))
+        .refine(ids=>new Set(ids).size===ids.length),
+      expectedDigest:z.string().regex(/^[a-f0-9]{64}$/),
+    }).strict(),
+  }));
 app.post('/api/timesheets', requireDatabase, requireAuth, requirePermission('timesheets.submit'), async (req, res) => {
   const entrySchema = z.object({
     id: z.string().optional(),

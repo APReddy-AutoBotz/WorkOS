@@ -6,6 +6,7 @@ import {normalizeImportOvertimeWarnings,type ImportOvertimeWarnings} from './ove
 import {canonicalHours,sumHours} from '../../shared/work-hours.mjs';
 import {actualWorklogFilename} from '../../shared/actual-worklog-report.mjs';
 import {forecastUtilizationFilename} from '../../shared/forecast-utilization.mjs';
+import {timesheetApprovalCsvFilename, timesheetApprovalObservation} from '../../shared/timesheet-approval-csv.mjs';
 import {isRateContextCurrent,type RateContext} from './rateCandidates';
 /**
  * api.ts — Dual-mode service layer.
@@ -43,8 +44,8 @@ import {captureOrganizationProfileContext, assertOrganizationProfileContext, isO
 import { productConfig } from '../config/productConfig';
 import { displayEntityType } from '../config/terminology';
 const todayIso = () => new Date().toISOString().split('T')[0];
-const sha256 = async (value: string) => {
-  const data = new TextEncoder().encode(value);
+const sha256 = async (value: string | ArrayBuffer) => {
+  const data = typeof value === 'string' ? new TextEncoder().encode(value) : value;
   const digest = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
 };
@@ -653,6 +654,9 @@ async function decideTimesheet(timesheetId: string, status: 'Approved' | 'Reject
 }
 
 export type ApprovalDeskStatus = 'All' | 'Submitted' | 'Approved' | 'Rejected';
+export type ApprovalDeskExportFilters = {
+  status:ApprovalDeskStatus; week:string|null; workerSearch:string; projectSearch:string; timesheetIds:string[];
+};
 const approvalDeskPath = '/api/v1/timesheets/approval-desk';
 type ApprovalDeskResponse = {rows: Record<string, unknown>[]; weeks: string[]; nextCursor: string | null};
 
@@ -665,7 +669,7 @@ export const timesheetService = {
     if (!backend) {
       const rows = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
       return {rows: rows.filter(row => (status === 'All' || row.status === status) && (!week || row.weekEnding === week)),
-        weeks: Array.from(new Set(rows.map(row => row.weekEnding))).sort().reverse()};
+        weeks: Array.from(new Set(rows.map(row => row.weekEnding))).sort().reverse(), localDemo:true as const};
     }
     if (!scope) throw new ApiClientError('Select an organization scope before reviewing approvals.', {status: 403});
     const rows: TimesheetSummary[] = [];
@@ -685,6 +689,25 @@ export const timesheetService = {
     rows.sort((a, b) => b.weekEnding.localeCompare(a.weekEnding) ||
       (b.updatedAt || '').localeCompare(a.updatedAt || '') || (a.id || '').localeCompare(b.id || ''));
     return {rows, weeks};
+  },
+  exportApprovalDesk: async (filters: ApprovalDeskExportFilters, inspected: {blob:Blob; rowCount:number},
+    context: ApiRequestContext, signal: AbortSignal) => {
+    const checksum = await sha256(await inspected.blob.arrayBuffer());
+    const expectedDigest = await sha256(timesheetApprovalObservation(filters,checksum));
+    signal.throwIfAborted();
+    const result = await api.requestWithContext<ScopedCsvExportResponse>(
+      'POST', approvalDeskPath + '/export', {...filters,expectedDigest}, context, signal);
+    signal.throwIfAborted();
+    if (result?.formatVersion !== 'workos.timesheet-approval/1'
+      || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+      || result.fileName !== timesheetApprovalCsvFilename(result.sourceDate)
+      || !Number.isFinite(Date.parse(result.generatedAt)) || result.generatedAt.slice(0,10) !== result.sourceDate
+      || result.recordCount !== inspected.rowCount || result.sha256 !== checksum
+      || typeof result.csv !== 'string' || await sha256(result.csv) !== checksum) {
+      throw new ApiClientError('Timesheet approval export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    signal.throwIfAborted();
+    return result;
   },
   getReviewedApprovalRows: async (keys: string[], current: () => boolean): Promise<TimesheetSummary[]> => {
     const scope = getOrganizationScope();
@@ -2919,7 +2942,7 @@ export type ActualWorklogFilters = {sourceDate:string;month:string;status:'Conso
 export type ForecastUtilizationFilters = {
   sourceDate:string; horizonMonths:number; department:string|null; search:string;
 };
-type UtilizationExportResponse = {
+type ScopedCsvExportResponse = {
   fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
 };
 
@@ -2928,7 +2951,7 @@ const readUtilizationExport = async (
   command: PlannedUtilizationSelection | null,
   context: ApiRequestContext,
 ) => {
-  const result = await api.requestWithContext<UtilizationExportResponse>(
+  const result = await api.requestWithContext<ScopedCsvExportResponse>(
     'POST', `/api/reports/${resource}/export`, command ?? {}, context);
   const validFile = command
     ? result?.fileName === 'planned-utilization-export.csv'
@@ -2951,7 +2974,7 @@ export const utilizationReportService = {
   exportActual: async (filters: ActualWorklogFilters, selection: {observation:string;csv:string;ids:unknown[]}, context: RateContext) => {
     const expectedDigest = await sha256(selection.observation);
     if (!isRateContextCurrent(context)) return null;
-    const result = await api.requestWithContext<UtilizationExportResponse>(
+    const result = await api.requestWithContext<ScopedCsvExportResponse>(
       'POST', '/api/reports/actual-utilization/export', {...filters,expectedDigest}, context);
     if (!isRateContextCurrent(context)) return null;
     if (result?.formatVersion !== 'workos.actual-utilization/1'
@@ -2966,7 +2989,7 @@ export const utilizationReportService = {
     selection: {observation:string; csv:string; ids:string[]}, context: RateContext) => {
     const [expectedDigest, checksum] = await Promise.all([sha256(selection.observation), sha256(selection.csv)]);
     if (!isRateContextCurrent(context)) return null;
-    const result = await api.requestWithContext<UtilizationExportResponse>(
+    const result = await api.requestWithContext<ScopedCsvExportResponse>(
       'POST', '/api/reports/forecast-utilization/export', {...filters,expectedDigest}, context);
     if (!isRateContextCurrent(context)) return null;
     if (result?.formatVersion !== 'workos.forecast-utilization/1'

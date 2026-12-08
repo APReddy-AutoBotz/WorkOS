@@ -2,7 +2,7 @@ import {timesheetReadScope} from './timesheet-read-scope.mjs';
 import {projectTimesheetDuplicateCheck} from './duplicate-entry-check.mjs';
 
 const approvalRoles = new Set(['Admin', 'CountryDirector', 'ProjectManager', 'TeamLead']);
-const reviewStatuses = new Set(['All', 'Submitted', 'Approved', 'Rejected']);
+export const approvalDeskStatuses = Object.freeze(['All', 'Submitted', 'Approved', 'Rejected']);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const pageSize = 100;
 
@@ -57,15 +57,27 @@ export const createTimesheetListHandler = run => (req, res) => {
   return run(res, sql, params, rows => rows.map(projectTimesheetDuplicateCheck));
 };
 
+const canReadApprovalDesk = ({activeRole,permissions}) => approvalRoles.has(activeRole)
+  && (activeRole !== 'TeamLead' || permissions.includes('timesheets.approve'));
+
+const refuseApprovalDesk = res =>
+  res.status(403).json({error: 'Timesheet approval workspace is unavailable for the active role.'});
+
+export const requireApprovalDeskAccess = (req, res, next) =>
+  canReadApprovalDesk(req.user) ? next() : refuseApprovalDesk(res);
+
+export const approvalDeskScope = req => timesheetReadScope({
+  user:req.user,
+  organizationScope:req.organizationScope,
+  query:req.user.activeRole === 'TeamLead' ? {view:'direct-report-review'} : {},
+});
+
 export const createTimesheetApprovalDeskHandler = (run, isStrictIsoDate) => (req, res) => {
-  const {activeRole, permissions} = req.user;
-  if (!approvalRoles.has(activeRole) || activeRole === 'TeamLead' && !permissions.includes('timesheets.approve')) {
-    return res.status(403).json({error: 'Timesheet approval workspace is unavailable for the active role.'});
-  }
+  if (!canReadApprovalDesk(req.user)) return refuseApprovalDesk(res);
   const {status = 'Submitted', ids, after, week} = req.query;
   const selected = typeof ids === 'string' ? ids.toLowerCase().split(',') : [];
   if (Object.keys(req.query).some(key => !['status', 'ids', 'after', 'week'].includes(key)) ||
-      !reviewStatuses.has(status) ||
+      !approvalDeskStatuses.includes(status) ||
       week !== undefined && !isStrictIsoDate(week) ||
       after !== undefined && (typeof after !== 'string' || !uuid.test(after)) ||
       ids !== undefined && (req.query.status !== undefined || after !== undefined || week !== undefined ||
@@ -73,11 +85,7 @@ export const createTimesheetApprovalDeskHandler = (run, isStrictIsoDate) => (req
         new Set(selected).size !== selected.length)) {
     return res.status(400).json({error: 'Timesheet approval selection is invalid.'});
   }
-  const {params, where} = timesheetReadScope({
-    user: req.user,
-    organizationScope: req.organizationScope,
-    query: activeRole === 'TeamLead' ? {view: 'direct-report-review'} : {},
-  });
+  const {params, where} = approvalDeskScope(req);
   const append = value => {
     params.push(value);
     return '$' + params.length;

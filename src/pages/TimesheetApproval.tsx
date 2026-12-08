@@ -1,6 +1,8 @@
 import {ROUTE_ROLES} from '../services/accessControl';
 import {hasPermission} from '../services/permissions';
 import {buildTimesheetCsv} from '../lib/timesheetCsv';
+import {downloadCsvText} from '../lib/csv';
+import {timesheetApprovalCsvFilename, timesheetApprovalMatchesSearch} from '../../shared/timesheet-approval-csv.mjs';
 import {ApiClientError, getToken, getOrganizationScope} from '../services/apiClient';
 import {WorkCategory} from '../components/WorkCategory';
 import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
@@ -11,7 +13,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import { timesheetService, employeeService, projectService, adminService, allocationService } from '../services/api';
-import type {ApprovalDeskStatus} from '../services/api';
+import type {ApprovalDeskExportFilters, ApprovalDeskStatus} from '../services/api';
 import { authService } from '../services/authService';
 import { TimesheetSummary, Employee, Project, Allocation } from '../types';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
@@ -64,7 +66,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadedFilter, setLoadedFilter] = useState<{status: ApprovalDeskStatus; week?: string} | null>(null);
+  const [loadedFilter, setLoadedFilter] = useState<{status: ApprovalDeskStatus; week?: string; localDemo?:true} | null>(null);
   const [weekOptions, setWeekOptions] = useState<string[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -82,6 +84,12 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [owner] = useState(approvalContext);
   const live = useRef(true);
   const activeExport = useRef<AbortController | null>(null);
+  const exportSelection = useRef(0);
+  const observedExportSelection = exportSelection.current;
+  const invalidateExport = () => {
+    exportSelection.current += 1;
+    activeExport.current?.abort();
+  };
   const [exporting, setExporting] = useState(false);
   const cancel = useCallback(() => {
     live.current = false;
@@ -135,7 +143,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         if (controller.signal.aborted || !isCurrent()) return;
         setTimesheets(tsData.rows);
         setWeekOptions(tsData.weeks);
-        setLoadedFilter({status: statusFilter, week: selectedWeek});
+        setLoadedFilter({status:statusFilter, week:selectedWeek, localDemo:tsData.localDemo});
         setEmployees(empData);
         setProjects(projData);
         setAllocations(allocData);
@@ -178,13 +186,9 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         if (!hasManagedProject) return false;
       }
 
-      const matchesSearch = ts.employeeName.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesProject = !projectQuery || ts.entries.some(entry =>
-        (entry.projectName || entry.clientName || '').toLowerCase().includes(projectQuery.toLowerCase())
-      );
       const matchesWeek = weekFilter === 'All Weeks' || ts.weekEnding === weekFilter;
       const matchesStatus = statusFilter === 'All' || ts.status === statusFilter;
-      return matchesSearch && matchesProject && matchesWeek && matchesStatus;
+      return matchesWeek && matchesStatus && timesheetApprovalMatchesSearch(ts,searchQuery,projectQuery);
     });
   }, [timesheets, employees, allocations, projects, searchQuery, projectQuery, weekFilter, statusFilter, user, changingFilter]);
 
@@ -195,6 +199,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
     if (!isCurrent()) return false;
     const tsData = await timesheetService.getApprovalDesk(statusFilter, selectedWeek);
     if (!isCurrent()) return false;
+    invalidateExport();
     setTimesheets(tsData.rows);
     setWeekOptions(tsData.weeks);
     return true;
@@ -299,27 +304,44 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
     setActionNotice(`Bulk review complete. ${approved} of ${rows.length} timesheets currently approved.`);
   };
 
+  const canExport = loadedFilter?.localDemo || hasPermission(user,'reports.export');
   const handleExport = async () => {
-    if (activeExport.current || changingFilter || !isCurrent()) return;
+    if (!canExport || activeExport.current || changingFilter
+      || observedExportSelection !== exportSelection.current || !isCurrent()) return;
+    const scope = getOrganizationScope();
+    if (!scope && !loadedFilter?.localDemo) return;
     const controller = new AbortController();
+    const current = () => !controller.signal.aborted && isCurrent();
     activeExport.current = controller;
     setExporting(true);
+    setActionNotice('');
     try {
-      const {blob, rowCount} = await buildTimesheetCsv(filteredTimesheets, controller.signal);
-      if (controller.signal.aborted || !isCurrent()) return;
-      const url = URL.createObjectURL(blob);
-      try {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `timesheet-approval-export-${new Date().toISOString().slice(0, 10)}.csv`;
-        link.click();
-      } finally {
-        URL.revokeObjectURL(url);
+      const inspected = await buildTimesheetCsv(filteredTimesheets, controller.signal);
+      if (!current()) return;
+      if (loadedFilter?.localDemo) {
+        const url = URL.createObjectURL(inspected.blob);
+        try {
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = timesheetApprovalCsvFilename(new Date().toISOString().slice(0,10));
+          link.click();
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        adminService.logAction('Export','Timesheet Governance', 'Exported ' + inspected.rowCount + ' timesheet approval rows from current filter scope');
+      } else if (scope) {
+        const filters: ApprovalDeskExportFilters = {status:statusFilter, week:selectedWeek ?? null,
+          workerSearch:searchQuery, projectSearch:projectQuery, timesheetIds:filteredTimesheets.map(sheet=>sheet.id ?? '')};
+        const result = await timesheetService.exportApprovalDesk(filters,inspected,{scope,token:getToken()},controller.signal);
+        if (!current() || !hasPermission(authService.getCurrentUser(),'reports.export')) return;
+        downloadCsvText(result.fileName,result.csv);
       }
-      adminService.logAction('Export', 'Timesheet Governance', `Exported ${rowCount} timesheet approval rows from current filter scope`);
+      const {rowCount} = inspected;
       setActionNotice(`Exported ${rowCount} timesheet entr${rowCount === 1 ? 'y' : 'ies'} from the current filter scope.`);
-    } catch {
-      if (!controller.signal.aborted) setActionNotice('The export could not be prepared. Try exporting again.');
+    } catch (error) {
+      if (current()) setActionNotice(error instanceof ApiClientError && error.status === 409
+        ? 'Timesheet approval results changed. Reload approvals before exporting.'
+        : 'The export could not be confirmed. Check export history before retrying.');
     } finally {
       if (activeExport.current === controller) {
         activeExport.current = null;
@@ -360,7 +382,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
           <div className="flex items-center gap-3">
              <button
                 onClick={handleExport}
-                disabled={exporting || changingFilter} aria-busy={exporting}
+                disabled={!canExport || exporting || changingFilter} aria-busy={exporting}
                 className="btn-secondary py-2.5 px-5 flex items-center gap-2"
              >
                 <Download size={14} /> {exporting ? 'Preparing export…' : 'Ops Export'}
@@ -412,7 +434,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                 type="text"
                 placeholder="Search by consultant name..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { invalidateExport(); setSearchQuery(e.target.value); }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-10 pr-4 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
               />
             </div>
@@ -421,7 +443,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                 type="text"
                 placeholder="Project or client..."
                 value={projectQuery}
-                onChange={(e) => setProjectQuery(e.target.value)}
+                onChange={(e) => { invalidateExport(); setProjectQuery(e.target.value); }}
                 className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold text-heading outline-none focus:ring-2 focus:ring-primary/20"
               />
               <select
@@ -429,6 +451,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                 disabled={busy || !!preview || !!rejectionTarget || exporting}
                 onChange={(e) => {
                   setSelectedId(null);
+                  invalidateExport();
                   setWeekFilter(e.target.value);
                 }}
                 className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-heading outline-none focus:ring-2 focus:ring-primary/20"
@@ -441,6 +464,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                 disabled={busy || !!preview || !!rejectionTarget || exporting}
                 onChange={(e) => {
                   setSelectedId(null);
+                  invalidateExport();
                   setStatusFilter(e.target.value as ApprovalDeskStatus);
                 }}
                 className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-heading outline-none focus:ring-2 focus:ring-primary/20"
