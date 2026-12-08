@@ -224,16 +224,69 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
  assert.equal((await prepareExport(today,scoped)).status,403);
  await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
- const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Utilization Analysis'")).rows[0].n;
+ const selectedPath = '/api/reports/planned-utilization/export';
+ const fullReport = await request('/api/reports/planned-utilization?date='+today);
+ assert.equal(fullReport.status,200,JSON.stringify(fullReport.body));
+ assert.match(fullReport.body.exportToken,/^[a-f0-9]{64}$/);
+ const availableRows=fullReport.body.rows.filter(row=>row.planned_utilization!==null).slice(0,2).reverse();
+ assert.equal(availableRows.length,2);
+ const selection={date:today,expectedToken:fullReport.body.exportToken,workerIds:availableRows.map(row=>row.id)};
+ const selectExport=(body=selection,options={})=>request(selectedPath,{method:'POST',body,...options});
+ const selective=await selectExport();
+ assert.equal(selective.status,200,JSON.stringify(selective.body));
+ assert.equal(selective.body.fileName,'planned-utilization-export.csv');
+ assert.equal(selective.body.formatVersion,'workos.planned-utilization/1');
+ assert.equal(selective.body.recordCount,2);
+ assert.equal(sha(selective.body.csv),selective.body.sha256);
+ assert.deepEqual(selective.body.csv.split('\n').slice(1).map(line=>line.split(',')[0]),
+   availableRows.map(row=>quoteCsvCell(row.employee_id)));
+ const {rows:[selectionReceipt]}=await pool.query(
+   `select a.new_value,h.channel,h.total_rows from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+     where a.correlation_id=$1 and a.action='Export Planned Utilization'`,
+   [selective.response.headers.get('x-correlation-id')]);
+ assert.deepEqual(selectionReceipt.new_value.filters,{date:today,workerIds:selection.workerIds});
+ assert.equal(selectionReceipt.new_value.reportToken,selection.expectedToken);
+ assert.equal(selectionReceipt.new_value.sha256,selective.body.sha256);
+ assert.equal(selectionReceipt.channel,'Planned Utilization');
+ assert.equal(selectionReceipt.total_rows,2);
+
+ const utilisationSelectionCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Planned Utilization'")).rows[0].n;
+ const emptySelection=await selectExport({...selection,workerIds:[]});
+ assert.equal(emptySelection.status,200,JSON.stringify(emptySelection.body));
+ assert.equal(emptySelection.body.recordCount,0);
+ assert.equal(emptySelection.body.csv.split('\n').length,1);
+ const selectionHistoryBeforeRefusal=await utilisationSelectionCount();
+ const leadReport=await request('/api/reports/planned-utilization?date='+today,scoped);
+ assert.equal(leadReport.status,200,JSON.stringify(leadReport.body));
+ const incomplete=await selectExport({date:today,expectedToken:leadReport.body.exportToken,workerIds:[f.ownerId]},scoped);
+ assert.equal(incomplete.status,409);
+ assert.equal(incomplete.body.csv,undefined);
+ assert.equal((await selectExport({...selection,workerIds:[f.foreignOwnerId]})).status,409);
+ assert.equal((await selectExport({...selection,workerIds:[selection.workerIds[0],selection.workerIds[0]]})).status,400);
+ assert.equal((await selectExport(selection,scoped)).status,409);
+ const worker=availableRows[0];
+ await pool.query('update employees set name=$2 where id=$1',[worker.id,'Synthetic changed planned worker']);
+ try {
+   const stale=await selectExport();
+   assert.equal(stale.status,409,JSON.stringify(stale.body));
+   assert.equal(stale.body.csv,undefined);
+ } finally {
+   await pool.query('update employees set name=$2 where id=$1',[worker.id,worker.name]);
+ }
+ assert.equal(await utilisationSelectionCount(),selectionHistoryBeforeRefusal);
+ const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel in ('Utilization Analysis','Planned Utilization')")).rows[0].n;
  const historyBeforeFailure=await utilizationHistoryCount();
  await pool.query(`create function synthetic_refuse_utilization_audit() returns trigger language plpgsql
    as $$begin raise exception 'Synthetic receipt refusal'; end$$;
    create trigger synthetic_refuse_utilization_audit before insert on audit_logs for each row
-   when (new.action='Export Utilization Analysis') execute function synthetic_refuse_utilization_audit()`);
+   when (new.action in ('Export Utilization Analysis','Export Planned Utilization')) execute function synthetic_refuse_utilization_audit()`);
  try {
    const refused=await prepareExport(today,scoped);
    assert.equal(refused.status,503);
    assert.equal(refused.body.csv,undefined);
+   const refusedSelection=await selectExport();
+   assert.equal(refusedSelection.status,503,JSON.stringify(refusedSelection.body));
+   assert.equal(refusedSelection.body.csv,undefined);
    assert.equal(await utilizationHistoryCount(),historyBeforeFailure);
  } finally {
    await pool.query('drop trigger synthetic_refuse_utilization_audit on audit_logs; drop function synthetic_refuse_utilization_audit()');

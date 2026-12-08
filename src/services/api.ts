@@ -2884,6 +2884,7 @@ const buildLocalUtilizationReport = async (mode: UtilizationReportMode, months =
     sourceDate,
     forecastMonths: mode === 'forecast' ? months : null,
     expectedWeeklyHours: settings.expectedWeeklyHours,
+    localDemo: true,
     thresholds: {
       high: settings.utilizationThresholdHigh,
       low: settings.utilizationThresholdLow,
@@ -2909,21 +2910,34 @@ const getBackendUtilizationReport = async (path: string): Promise<UtilizationRep
   return normalizeUtilizationReport(raw);
 };
 
+type PlannedUtilizationSelection = {date:string; expectedToken:string; workerIds:string[]};
+
+const readUtilizationExport = async (
+  resource: 'utilization-analysis' | 'planned-utilization',
+  command: PlannedUtilizationSelection | null,
+  context: ApiRequestContext,
+) => {
+  const result = await api.requestWithContext<{
+    fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string
+  }>('POST', `/api/reports/${resource}/export`, command ?? {}, context);
+  const validFile = command
+    ? result?.fileName === 'planned-utilization-export.csv'
+    : /^(?:[\p{L}\p{N}_-]+-)?utilization-report\.csv$/u.test(result?.fileName);
+  if (result?.formatVersion !== `workos.${resource}/1`
+    || !validFile || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+    || !Number.isFinite(Date.parse(result.generatedAt))
+    || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
+    || (command && (result.sourceDate !== command.date || result.recordCount !== command.workerIds.length))
+    || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.csv !== 'string' || !result.csv) {
+    throw new ApiClientError('Utilization export response is unavailable. Check export history before retrying.', {status:503});
+  }
+  return result;
+};
+
 export const utilizationReportService = {
-  exportAnalysis: async (context: ApiRequestContext) => {
-    const result = await api.requestWithContext<{
-      fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string
-    }>('POST', '/api/reports/utilization-analysis/export', {}, context);
-    if (result?.formatVersion !== 'workos.utilization-analysis/1'
-      || !/^(?:[\p{L}\p{N}_-]+-)?utilization-report\.csv$/u.test(result.fileName)
-      || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
-      || !Number.isFinite(Date.parse(result.generatedAt))
-      || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
-      || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.csv !== 'string' || !result.csv) {
-      throw new ApiClientError('Utilization export response is unavailable. Check export history before retrying.', {status:503});
-    }
-    return result;
-  },
+  exportAnalysis: (context: ApiRequestContext) => readUtilizationExport('utilization-analysis', null, context),
+  exportPlanned: (command: PlannedUtilizationSelection, context: ApiRequestContext) =>
+    readUtilizationExport('planned-utilization', command, context),
   getPlanned: async (): Promise<UtilizationReport> => {
     return (await getBackendUtilizationReport('/api/reports/planned-utilization'))
       ?? buildLocalUtilizationReport('planned');

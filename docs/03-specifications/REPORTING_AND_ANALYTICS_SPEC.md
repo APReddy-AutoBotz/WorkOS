@@ -46,6 +46,8 @@ The selected-scope Audit Trail exports the entries currently selected in its loa
 
 Utilization Analysis in Reports Center and Import / Export uses the server's selected-date utilization roster. The file identifies the source date, latest approved week and compatibility hours denominator. An unknown actual percentage is blank and a measured zero is explicit. The server saves the export history and audit with the report version, date, row count and file checksum before returning the CSV.
 
+The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh.
+
 Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.

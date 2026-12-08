@@ -796,6 +796,8 @@ export interface UtilizationReport {
   mode: UtilizationReportMode;
   asOfDate: string;
   sourceDate: string;
+  exportToken?: string;
+  localDemo?: true;
   forecastMonths: number | null;
   expectedWeeklyHours: number;
   thresholds: {

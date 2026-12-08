@@ -298,6 +298,7 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
     mode: r.mode as UtilizationReport['mode'],
     asOfDate: String(r.asOfDate),
     sourceDate: String(r.sourceDate),
+    ...(typeof r.exportToken === 'string' && /^[a-f0-9]{64}$/.test(r.exportToken) ? {exportToken:r.exportToken} : {}),
     forecastMonths: r.forecastMonths === null || r.forecastMonths === undefined ? null : Number(r.forecastMonths),
     expectedWeeklyHours: Number(r.expectedWeeklyHours ?? 40),
     thresholds: {

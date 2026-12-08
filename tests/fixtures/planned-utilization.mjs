@@ -1,12 +1,13 @@
 // Synthetic full-page acceptance harness. No real API, provider or production data.
-// The actual CSV helper and import/export audit service remain in use. Only their
-// network boundary is replaced, so successful exports still download real CSV.
+// The download transport stays in use. The synthetic server returns CSV bytes
+// for the inspected worker selection, so the browser never assembles the file.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
 import {PlannedUtilization} from '../../src/pages/PlannedUtilization.tsx';
 import {adminService, utilizationReportService} from '../../src/services/api.ts';
-import {api, ApiClientError, resetBackendCheck} from '../../src/services/apiClient.ts';
+import { ApiClientError, resetBackendCheck } from '../../src/services/apiClient.ts';
+import {quoteCsvCell} from '../../shared/csv-cell.mjs';
 import '../../src/index.css';
 
 const root = createRoot(document.getElementById('root'));
@@ -17,9 +18,15 @@ const legacyAuditCalls = [];
 const healthReads = [];
 const unexpectedFetches = [];
 const captured = new Map();
+const reports = new Map();
+let refuseNextExport = false;
+let holdNextExport = false;
+let releaseExport;
 const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
 let sequence = 0;
 sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+sessionStorage.setItem('workos_session', JSON.stringify({id:'synthetic-export-actor', userName:'synthetic-exporter',
+  role:'Admin', permissionRole:'Admin', permissions:['reports.view_utilization','reports.export']}));
 const copy = value => JSON.parse(JSON.stringify(value));
 const request = (reader, args) => new Promise((resolve, reject) => {
   const id = ++sequence;
@@ -38,27 +45,39 @@ window.fetch = async (url, init = {}) => {
     healthReads.push({url, method: init.method || 'GET'});
     return new Response(JSON.stringify({database: 'connected'}), {status: 200});
   }
+  if (url === '/api/reports/planned-utilization/export' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    const headers = new Headers(init.headers);
+    writes.push(copy({path:url, body, scope:{organizationId:headers.get('X-Organization-Id'),
+      legalEntityId:headers.get('X-Legal-Entity-Id')}}));
+    if (holdNextExport) {
+      holdNextExport = false;
+      await new Promise(resolve => { releaseExport = resolve; });
+    }
+    if (refuseNextExport) {
+      refuseNextExport = false;
+      return Response.json({error:'Synthetic internal details withheld'},{status:409});
+    }
+    const report = reports.get(body.expectedToken);
+    const rows = new Map(report.rows.map(row => [row.id, row]));
+    const columns = ['employeeId','name','department','country','countryDirector','plannedUtilization','actualUtilization',
+      'activeProjectCount','status','utilizationEligible','sourceDate','latestApprovedWeek','expectedWeeklyHours'];
+    const selected = body.workerIds.map(id => {
+      const row = rows.get(id);
+      return [row.employeeId,row.name,row.department,row.country,
+        row.primaryCountryDirectorId === 'synthetic-director-a' ? 'Synthetic Lead A' : 'Synthetic Lead B',
+        row.plannedUtilization,row.actualUtilization,row.activeProjectCount,row.status,'Yes',report.sourceDate,
+        row.latestApprovedWeek,report.expectedWeeklyHours];
+    });
+    const csv = [columns,...selected].map(row => row.map(quoteCsvCell).join(',')).join('\n');
+    return Response.json({fileName:'planned-utilization-export.csv',formatVersion:'workos.planned-utilization/1',
+      sourceDate:report.sourceDate,generatedAt:'2026-10-20T00:00:00.000Z',recordCount:selected.length,
+      sha256:'a'.repeat(64),csv});
+  }
   unexpectedFetches.push({url: String(url), method: init.method || 'GET'});
   throw new Error('Unexpected network request in synthetic planned fixture');
 };
 resetBackendCheck();
-api.postWithScope = async (path, body, expectedScope) => {
-  writes.push(copy({path, body, scope: expectedScope}));
-  if (path === '/api/import-export-logs') return [{
-    id: `synthetic-export-${writes.length}`,
-    operation: body.operation,
-    channel: body.channel,
-    file_name: body.fileName,
-    status: body.status,
-    total_rows: body.totalRows,
-    valid_rows: body.validRows,
-    error_rows: body.errorRows,
-    user_name: 'Synthetic Export Actor',
-    created_at: '2026-10-20T00:00:00Z',
-  }];
-  if (path === '/api/audit-events') return {id: `synthetic-audit-${writes.length}`};
-  throw new Error('Unexpected synthetic write target');
-};
 
 const buttonHandler = name => {
   const button = [...document.querySelectorAll('button')].find(element =>
@@ -90,7 +109,10 @@ window.plannedHarness = {
       correlationId: 'synthetic-private-correlation',
       operationId: 'synthetic-private-operation',
     }));
-    else item.resolve(result);
+    else {
+      if (item.reader === 'planned') reports.set(result.exportToken, result);
+      item.resolve(result);
+    }
   },
   capture(name, label) { captured.set(label, buttonHandler(name)); },
   invoke(labels) {
@@ -106,6 +128,9 @@ window.plannedHarness = {
     buttonHandler('Refresh planned utilization')();
     this.invoke(labels);
   },
+  refuseExport() { refuseNextExport = true; },
+  holdExport() { holdNextExport = true; },
+  finishExport() { releaseExport(); releaseExport = undefined; },
   hide() { root.render(null); },
   show: render,
 };
