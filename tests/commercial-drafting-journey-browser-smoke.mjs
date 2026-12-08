@@ -1407,6 +1407,10 @@ const verifyCommercialDrafting = async reversalScenario => {
             reason:'Synthetic replacement reviewer order',
           })).policy;
           const readCurrent=()=>apiRequest(reversalPath+'/review',{identity:finance});
+          const openReviews=async()=>checked(await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:finance}),200)
+            .evidence.pendingInvoiceCreditReviews;
+          const pendingBeforeReplacement=await openReviews();
+          assert.equal(pendingBeforeReplacement,2,'the reversal and the adjustment that exceeded the balance are pending');
           const originalEvidence=await pool.query(`select to_jsonb(a) as artifact,to_jsonb(c) as confirmation
             from invoice_csv_artifacts a join invoice_batch_confirmations c on c.artifact_id=a.id where a.id=$1`,[a.id]);
           await csvDesk.getByLabel('Invoice export engagement').selectOption(engagementId);
@@ -1452,8 +1456,7 @@ const verifyCommercialDrafting = async reversalScenario => {
             'A replacement cannot approve a charge already fully accounted for by partial credits');
           const inbox=checked(await apiRequest('/api/v1/work-approvals/inbox',{identity:alias}),200).notifications;
           assert.ok(!inbox.some(n=>n.instanceId===savedReview.id && n.eventKey==='approval.action_required'));
-          const readiness=checked(await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:finance}),200);
-          assert.equal(readiness.evidence.pendingInvoiceCreditReviews,1);
+          assert.equal(await openReviews(),pendingBeforeReplacement,'the replacement preserves the count of pending correction requests');
           assert.equal(checked(await apiRequest(reversalPath+'/eligibility',{identity:finance}),200).source,null);
           assert.deepEqual((await pool.query(`select to_jsonb(a) as artifact,to_jsonb(c) as confirmation
             from invoice_csv_artifacts a join invoice_batch_confirmations c on c.artifact_id=a.id where a.id=$1`,[a.id])).rows,originalEvidence.rows);
