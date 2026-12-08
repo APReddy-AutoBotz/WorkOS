@@ -122,6 +122,8 @@ import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
+import {clientMasterExport} from './modules/reports/client-master-export.mjs';
+import {clientDirectoryQuery} from './modules/clients/client-directory.mjs';
 import {
   plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
 } from './modules/reports/utilization-export.mjs';
@@ -2375,42 +2377,14 @@ app.patch('/api/projects/:id/status', requireDatabase, requireAuth, requirePermi
     client.release();
   }
 });
-app.get('/api/clients', requireDatabase, requireAuth, requirePermission('clients.view'), async (req, res) => {
-  const params = [];
-  let where = '';
-  if (req.user.activeRole === 'CountryDirector') {
-    params.push(req.user.countryDirectorId);
-    where = `
-      where exists (
-        select 1 from client_country_director_map scope
-        where scope.client_id = c.id and scope.country_director_id = $1
-      )
-    `;
-  } else if (req.user.activeRole === 'ProjectManager') {
-    params.push(req.user.employeeRecordId, req.user.employeeId);
-    where = 'where exists (select 1 from projects p where p.client_id = c.id and (p.manager_id = $1 or p.manager_id = $2))';
-  } else if (req.user.activeRole === 'Employee' || req.user.activeRole === 'TeamLead') {
-    params.push(req.user.employeeRecordId, req.user.employeeId);
-    where = `
-      where exists (
-        select 1
-        from projects p
-        join project_allocations pa on pa.project_id = p.id
-        where p.client_id = c.id and (pa.employee_id = $1 or pa.employee_id = $2)
-      )
-    `;
-  }
-  params.push(req.organizationScope.organizationId, req.organizationScope.legalEntityId);
-  where = `where c.organization_id = $${params.length - 1} and c.legal_entity_id = $${params.length}${where ? ` and (${where.replace(/^\s*where\s+/, '').trim()})` : ''}`;
-  await run(res, `
-    select c.*, coalesce(json_agg(ccdm.country_director_id) filter (where ccdm.country_director_id is not null), '[]') as country_director_ids
-    from clients c
-    left join client_country_director_map ccdm on ccdm.client_id = c.id
-    ${where}
-    group by c.id
-    order by c.name
-  `, params);
+app.get('/api/clients', requireDatabase, requireAuth, requirePermission('clients.view'), (req, res) => {
+  const {sql, params} = clientDirectoryQuery(req);
+  return run(res, sql, params);
 });
+app.post('/api/reports/client-master/export', requireDatabase, requireAuth,
+  requirePermission('clients.view'), requirePermission('reports.export'),
+  clientMasterExport({pool:reportExportPool, audit, logError:error =>
+    console.error('Client Master export failed',error?.code ?? 'UNKNOWN')}));
 const clientDependencyMessage = 'Client has active projects. Complete or reassign projects before deactivation.';
 const replaceClientDirectors = async (client, clientId, directorIds) => {
   const removed = await client.query(

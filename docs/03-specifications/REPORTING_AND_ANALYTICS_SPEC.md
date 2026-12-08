@@ -56,6 +56,8 @@ Timesheet Approval Ops Export uses the current approval desk's ordered timesheet
 
 Employee Master, Project Registry and Allocation Control retain their filtered selection, row order and CSV columns. Each server command requires report-export access and the underlying read permissions, rechecks its ordered worker, project or allocation selection, and verifies the displayed CSV fingerprint. Project staffing and planned worker metrics use the declared UTC date. Export history and the checksum receipt are committed together before the CSV is returned.
 
+Client Master Export in Reports Center and Import / Export uses the current client directory for the active role and legal entity. The server requires both client viewing and report export permissions. It keeps the operational client columns and records the UTC source date, scope, count and file checksum in the export receipt before returning the CSV.
+
 Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.

@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Reconcile a Client Master export
+
+Download **Client Master Export** from Reports Center or the **Data Exports** tab of Import / Export. Access requires client viewing and report export permissions. Use Import History in the selected legal entity to find the export. The linked audit entry records its UTC source date, row count and SHA-256.
+
+If the export fails to return a file, inspect that scope's history before retrying. A refused audit transaction leaves no successful export receipt. This change requires no migration.
+
 ## Recover employee workspace work records
 
 If the Employee Hub reports that some work records could not be loaded, check the selected organization and legal entity and use **Retry employee workspace**. The profile remains available when only assignments or timesheet history fail. Check the **Work & Utilization** tab for the affected list. If retrying after access is restored still fails, use the corresponding scoped API response to investigate.

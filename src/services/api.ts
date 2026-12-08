@@ -2947,6 +2947,20 @@ type ScopedCsvExportResponse = {
   fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
 };
 
+export const exportClientMasterReport = async (context: ApiRequestContext) => {
+  const result = await api.requestWithContext<ScopedCsvExportResponse>('POST', '/api/reports/client-master/export', {}, context);
+  if (result?.formatVersion !== 'workos.client-master/1'
+    || !/^(?:[\p{L}\p{N}_-]+-)?clients\.csv$/u.test(result.fileName)
+    || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+    || !Number.isFinite(Date.parse(result.generatedAt))
+    || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
+    || typeof result.csv !== 'string' || (result.recordCount > 0) !== Boolean(result.csv)
+    || !/^[a-f0-9]{64}$/.test(result.sha256) || await sha256(result.csv) !== result.sha256) {
+    throw new ApiClientError('Client Master export could not be confirmed. Check export history before retrying.', {status:503});
+  }
+  return result;
+};
+
 export type OperationalRegister = 'employee-master' | 'project-registry' | 'allocation-control';
 export type OperationalRegisterFilters = Record<string,string|null>;
 export const exportOperationalRegister = async (
