@@ -178,6 +178,23 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal((await pool.query('select policy_review_id from commercial_tm_policy_versions where id=$1',[exact.id])).rows[0].policy_review_id,saved.id);
     assert.equal(checked(await get(path,reviewer),200).drafts.find(row=>row.id===saved.id).status,'Applied');
     checked(await postReview(competingRoute+'/decide',{...decision,requestId:randomUUID()},reviewer),409);
+    const pending=checked(await get(path,author),200).drafts.find(row=>row.id===competing.id);
+    assert.equal(pending.canWithdraw,true);
+    const withdraw={requestId:randomUUID(),expectedPolicyId:policyId,expectedStage:0,reason:'Synthetic superseded valuation proposal'};
+    const withdrawn=checked(await postReview(competingRoute+'/withdrawals',withdraw),201);
+    assert.equal(withdrawn.status,'Withdrawn');
+    assert.equal(withdrawn.withdrawal.actorId,author.id);
+    assert.deepEqual(withdrawn.history,pending.history);
+    assert.deepEqual(await blockers(author),['needsRevalidation'],'the separate pending review continues to block closure');
+    const reminded=checked(await get(path,author),200).drafts.find(row=>row.id===reminderDraft);
+    assert(reminded.stageNoticeHistory.some(notice=>notice.kind==='Reminder'));
+    const retiredReminder=checked(await postReview(path+'/'+reminderDraft+'/withdrawals',{...withdraw,
+      requestId:randomUUID(),reason:'Synthetic obsolete reminder review'}),201);
+    assert.deepEqual(retiredReminder.stageNoticeHistory,reminded.stageNoticeHistory);
+    await processCommercialReviewStageNotices(pool);
+    assert(!checked(await get(inbox,reviewer),200).notifications.some(n=>n.id===reminder.id));
+    assert.deepEqual(await blockers(author),[]);
+    assert.equal((await effective(next.effectiveFrom)).id,exact.id);
   });
 });
 console.log('T&M valuation policy review populated upgrade, exact scoped notices, separate publication and effective-date selection passed.');

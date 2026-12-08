@@ -54,7 +54,8 @@ export async function processCommercialReviewStageNotices(pool) {
         left join commercial_review_stage_notice_events e on e.draft_id=clock.draft_id and e.stage=clock.stage and e.kind=kinds.kind
         left join lateral (select a.attempt,a.failure,a.created_at from commercial_review_stage_notice_attempts a
           where a.event_id=e.id order by a.attempt desc limit 1) last on true
-        where (commercial_review_stage_notice_eligible(clock,kinds.kind,statement_timestamp())
+        where coalesce((to_jsonb(clock)->>'withdrawn')::boolean,false) is false
+          and (commercial_review_stage_notice_eligible(clock,kinds.kind,statement_timestamp())
           or (e.id is not null and kinds.kind='Overdue'))
           and (last.attempt is null or (last.failure is not null and statement_timestamp()>=last.created_at
             + interval '1 minute'*power(2,least(last.attempt-1,6))))
@@ -63,6 +64,10 @@ export async function processCommercialReviewStageNotices(pool) {
       const scopeKey=`commercial-lifecycle:${candidate.organization_id}:${candidate.legal_entity_id}`;
       const {rows:[{locked}]}=await c.query('select pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',[scopeKey]);
       if (!locked) return false;
+      const {rows:[stage]}=await c.query(`select coalesce((to_jsonb(clock)->>'withdrawn')::boolean,false) withdrawn
+        from commercial_review_stage_notice_clocks clock where (clock.draft_id,clock.stage)=($1,$2)`,
+        [candidate.draft_id,candidate.stage]);
+      if (!stage || stage.withdrawn) return true;
       const created=candidate.event_id?null:await c.query(`insert into commercial_review_stage_notice_events(draft_id,stage,kind)
         values($1,$2,$3) on conflict (draft_id,stage,kind) do nothing returning id`,
       [candidate.draft_id,candidate.stage,candidate.kind]);
@@ -114,6 +119,7 @@ export async function commercialReviewStageNoticeInboxRows(c,req,after,id) {
     left join commercial_review_stage_notice_reads rd on rd.recipient_id=r.id and rd.user_id=r.user_id
     where r.user_id=$1 and (clock.organization_id,clock.legal_entity_id)=($2,$3) and $6=any(r.roles)
       and ($4::uuid is null or r.id>$4) and ($5::uuid is null or r.id=$5)
+      and ($5::uuid is not null or e.kind<>'Reminder' or coalesce((to_jsonb(clock)->>'withdrawn')::boolean,false) is false)
       and commercial_review_notice_reader($2,$3,clock.entity_type,clock.entity_id,$1,$6)
       ${delegation}
     order by r.id limit 21`,[req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,

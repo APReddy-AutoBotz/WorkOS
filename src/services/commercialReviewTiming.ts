@@ -2,6 +2,27 @@ import {z} from 'zod';
 import {delegationBindingSchema,type DelegationBinding} from './canonicalDelegations';
 
 const timestamp = z.string().datetime({offset:true});
+const uuid=z.string().uuid();
+const withdrawalReceipt=z.object({
+  id:uuid,draftId:uuid,actorId:uuid,activeRole:z.string().min(1),requestId:uuid,stage:z.number().int().min(0).max(9),
+  reason:z.string().min(3).max(1000),operationId:z.string().min(1),createdAt:timestamp,
+}).strict();
+export const commercialReviewStatus=z.enum(['Draft','Pending','Approved','Rejected','Applied','Withdrawn']);
+export const commercialWithdrawalFields={canWithdraw:z.literal(true).optional(),withdrawal:withdrawalReceipt.optional()};
+export type CommercialWithdrawalReceipt=z.infer<typeof withdrawalReceipt>;
+export type CommercialWithdrawalCommand={requestId:string;expectedPolicyId:string;expectedStage:number;reason:string};
+
+export function confirmCommercialWithdrawal<T extends {id:string;policyId:string;status:string;stage?:number|null;withdrawal?:CommercialWithdrawalReceipt}>(
+  review:T,draftId:string,command:CommercialWithdrawalCommand,
+) {
+  const receipt=review.withdrawal;
+  if (review.id!==draftId || review.policyId!==command.expectedPolicyId || review.status!=='Withdrawn' ||
+      review.stage!==null || !receipt || receipt.draftId!==draftId || receipt.requestId!==command.requestId ||
+      receipt.stage!==command.expectedStage || receipt.reason!==command.reason)
+    throw new Error('The withdrawal receipt could not be confirmed. Reload the proposal.');
+  return review;
+}
+
 export const commercialStageDeadline = z.object({
   stage:z.number().int().min(0).max(9), dueAt:timestamp, observedAt:timestamp, overdue:z.boolean(),
 }).strict().optional();

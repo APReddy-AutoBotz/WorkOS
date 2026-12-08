@@ -2,6 +2,7 @@ import {workApprovalInboxRows} from '../approvals/work-approval-inbox.mjs';
 import {timedWorkInboxRows} from '../approvals/overdue-work.mjs';
 import {assignmentApprovalInboxRows} from '../approvals/assignment-approval-service.mjs';
 import {leaveApprovalInboxRows} from '../approvals/leave-approval-service.mjs';
+import {commercialActiveDraftSql,commercialWithdrawalAvailable} from '../commercial-drafting/commercial-review-withdrawal.mjs';
 import {budgetApprovalInboxRows} from '../commercial-drafting/budget-approval-inbox.mjs';
 import {commercialApprovalInboxRows} from '../commercial-rates/approval-inbox.mjs';
 import {invoiceBatchInboxRows} from '../invoice-approval/inbox.mjs';
@@ -96,9 +97,10 @@ const stagedSources = {
 
 async function openingRemainsCurrent(client, row, kind, commercialKind, accountId, role) {
   if (commercialKind) {
+    const active=commercialActiveDraftSql(await commercialWithdrawalAvailable(client),'d');
     const {rows:[check]} = await client.query(`
       select 1 from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
-      where d.id=$1 and p.id=budget_approval_current_policy(p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)
+      where d.id=$1 and ${active} and p.id=budget_approval_current_policy(p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)
         and (select max(sequence) from budget_approval_transitions where draft_id=d.id)=$2
         and commercial_review_action_visible(d.id,$2,$3,$4)
     `, [row.draftId, row.transitionSequence, accountId, role]);

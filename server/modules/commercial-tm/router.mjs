@@ -90,6 +90,8 @@ export const createGovernedTmRouter = (o) => {
           });
       else if (e.code === 'TMP04')
         res.status(409).json({code:'TM_POLICY_REVIEW_REQUIRED',error:'The exact current valuation policy needs an approved review.'});
+      else if (e.code==='BAP03')
+        res.status(409).json({code:'TM_POLICY_REVIEW_AUDIT_UNAVAILABLE',error:'Valuation policy review audit evidence could not be recorded.'});
       else if (['BAP01','BAP02'].includes(e.code))
         res.status(e.code==='BAP01'?403:409).json({code:'TM_POLICY_REVIEW_STALE',error:'Check the current scoped valuation policy and review stage.'});
       else if (['CTM01', 'CTM02', 'CTM03', '23505', '23514', '40001', '40P01'].includes(e.code))

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
+import {addUtcDays} from './support/commercial-amendments-test.mjs';
 import {termReviewPermissions,seedContractTermReview,setupTermReviewContract} from './support/contract-term-review-test.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -101,6 +103,31 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button(manager,'Load contract term reviews').click();
       await manager.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);
       await manager.getByText('Published',{exact:true}).waitFor();
+      const proposed=await request(`${base}/term-reviews`,{method:'POST',body:{
+        draftId:randomUUID(),expectedPolicyId:(await request(base)).body.termReviewPolicyId,
+        revision:{...revision,expectedVersion:2,effectiveFrom:addUtcDays(revision.effectiveFrom,1)},
+      }});
+      assert.equal(proposed.status,201,JSON.stringify(proposed.body));
+      const withdrawId=proposed.body.id;
+      const submitted=await request(`${base}/term-reviews/${withdrawId}/submit`,{method:'POST',body:{requestId:randomUUID()}});
+      assert.equal(submitted.status,201,JSON.stringify(submitted.body));
+      await button(manager,'Load contract term reviews').click();
+      const proposals=manager.getByLabel('Contract term proposal',{exact:true});
+      await proposals.selectOption(withdrawId);
+      const reason='Synthetic withdrawn revision after inspection';
+      await manager.getByLabel('Commercial withdrawal reason').fill(reason);
+      const withdrawal=manager.waitForResponse(response=>response.request().method()==='POST'
+        && new URL(response.url()).pathname.endsWith(`${base}/term-reviews/${withdrawId}/withdrawals`));
+      await button(manager,'Withdraw commercial proposal').click();
+      const saved=await withdrawal;
+      assert.equal(saved.status(),201,await saved.text());
+      const receipt=manager.getByRole('region',{name:'Commercial proposal withdrawal receipt'});
+      await receipt.getByText(reason,{exact:true}).waitFor();
+      await button(manager,'Load contract term reviews').click();
+      await proposals.selectOption(withdrawId);
+      await receipt.getByText(reason,{exact:true}).waitFor();
+      await inspect();
+      await closure.getByText('No visible reviews are pending or awaiting application.',{exact:true}).waitFor();
       const {versions}= (await request(base)).body;
       assert.equal(versions.find(version=>version.id===publishedVersionId)?.value,revision.value);
     } finally {

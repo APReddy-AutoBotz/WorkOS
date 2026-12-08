@@ -231,7 +231,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await amendmentTransition(request,'Contract',contract.id,1,pin,'On Hold');
     ok(await decide(`${otherPath}/${staleDraft.id}`,0,'Approved',first),409);
     await amendmentTransition(request,'Contract',contract.id,2,pin);
-    ok(await decide(`${otherPath}/${staleDraft.id}`,0,'Approved',first),409);
+    const staleRoute=`${otherPath}/${staleDraft.id}`;
+    ok(await decide(staleRoute,0,'Approved',first),409);
+    assert.deepEqual(await blockers(finalizer),['needsRevalidation']);
+    const pending=ok(await request(otherPath),200).drafts.find(row=>row.id===staleDraft.id);
+    assert.equal(pending.canWithdraw,true);
+    const withdrawn=ok(await post(staleRoute+'/withdrawals',{requestId:randomUUID(),expectedPolicyId:otherPolicy,
+      expectedStage:0,reason:'Synthetic stale purchase order contract pin'}),201);
+    assert.equal(withdrawn.status,'Withdrawn');
+    assert.equal(withdrawn.withdrawal.actorId,author.id);
+    assert.deepEqual(withdrawn.history,pending.history);
+    assert.deepEqual(await blockers(finalizer),[]);
+    assert.equal(ok(await request(`${base}/balance`,{identity:first}),200).remaining,'7500.4500');
   });
 });
 console.log('Purchase order release review passed populated upgrade, legacy replay, exact scope and terms, two stages, rejection, notices, independent release, and stale contract checks.');

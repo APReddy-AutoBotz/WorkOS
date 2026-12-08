@@ -1,3 +1,4 @@
+import {commercialActiveDraftSql} from './commercial-review-withdrawal.mjs';
 import {commercialReviewStageNoticeInboxRows} from './review-stage-notices.mjs';
 import {commercialReviewDelegationAvailable} from './review-delegation.mjs';
 
@@ -36,7 +37,7 @@ const noticeStores={
     source:"p.entity_type='TmValuationPolicy'",templates:tmPolicyMessages},
 };
 
-async function readNotices(c,req,after,id,completionOnly,{kind,notices,reads,source,templates}) {
+async function readNotices(c,req,after,id,completionOnly,{kind,notices,reads,source,templates},withdrawalsReady) {
   const delegation=await commercialReviewDelegationAvailable(c)
     ? `and (n.event_key<>'approval.action_required' or commercial_review_action_visible(d.id,n.transition_sequence,$1,$6))` : '';
   const {rows}=await c.query(`select n.id,$7::text kind,n.event_id as "eventId",n.draft_id as "draftId",
@@ -50,6 +51,7 @@ async function readNotices(c,req,after,id,completionOnly,{kind,notices,reads,sou
     and ${completionOnly ? "n.event_key='approval.completed'" : "n.channel_decision<>'SuppressedPreference'"}
     and ($4::uuid is null or n.id>$4) and ($5::uuid is null or n.id=$5)
     and budget_approval_actor_valid($2,$3,$1,$6,array['commercial.contracts.view','notifications.view'])
+    and ($5::uuid is not null or n.event_key<>'approval.action_required' or ${commercialActiveDraftSql(withdrawalsReady,'d')})
     ${delegation} order by n.id limit 21`,
   [req.user.sub,req.organizationScope.organizationId,req.organizationScope.legalEntityId,after,id,req.user.activeRole,kind]);
   return rows.map(row=>{
@@ -63,13 +65,14 @@ export async function budgetApprovalInboxRows(c,req,{after=null,id=null,completi
   const {rows:[schema]}=await c.query(`select to_regclass('public.budget_approval_notices') is not null ready,
     to_regclass('public.po_release_review_notices') is not null "purchaseOrderReady",
     to_regclass('public.contract_term_review_notices') is not null "contractTermReady",
-    to_regclass('public.tm_valuation_policy_review_notices') is not null "tmPolicyReady"`);
+    to_regclass('public.tm_valuation_policy_review_notices') is not null "tmPolicyReady",
+    to_regclass('public.commercial_review_withdrawals') is not null "commercialWithdrawalReady"`);
   if (!schema.ready) return [];
   const stores=[noticeStores.budget];
   if (schema.purchaseOrderReady) stores.push(noticeStores.order);
   if (schema.contractTermReady) stores.push(noticeStores.contract);
   if (schema.tmPolicyReady) stores.push(noticeStores.tmPolicy);
   const rows=completionOnly ? [] : await commercialReviewStageNoticeInboxRows(c,req,after,id);
-  for (const store of stores) rows.push(...await readNotices(c,req,after,id,completionOnly,store));
+  for (const store of stores) rows.push(...await readNotices(c,req,after,id,completionOnly,store,schema.commercialWithdrawalReady));
   return rows.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,21);
 }

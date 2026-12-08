@@ -43,8 +43,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const at=async date=>check(await get(`/workspace?asOf=${date}`),200).contracts.find(row=>row.id===contract.id);
     const prior=contract.versions[0];
     assert.deepEqual((await withCommercialMigrationsThrough(153,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[migration]);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(migration).slice(1));
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const withdrawalMigration='223_wos06_commercial_review_withdrawal';
+    assert.deepEqual((await withCommercialMigrationsThrough(222,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,
+      expectedMigrationsFrom(migration).slice(1,-expectedMigrationsFrom(withdrawalMigration).length));
     await seedRequiredApprovalStageChannels(pool,author.id);
     await seedRequiredCommercialCorrectionEmail(pool,author);
     await seedApprovalCompletionPolicy(pool,author.id);
@@ -97,6 +98,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(started.stageDeadline?.stage,0);
       assert.equal(started.stageDeadline?.overdue,false);
       assert.equal(check(await post(`${route}/submit`,command),201).stageDeadline?.dueAt,started.stageDeadline.dueAt);
+      return started;
     };
     const decision=async(route,stage,outcome,who,status=201,requestId=randomUUID())=>
       check(await post(`${route}/decide`,{requestId,expectedStage:stage,outcome,reason:'Synthetic independent decision'},who),status);
@@ -164,11 +166,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const replacement=check(await post(path,{...proposal,draftId:randomUUID(),revision:exact}),201);
     const approvedRoute=`${path}/${replacement.id}`;
     const competing=check(await post(path,{...proposal,draftId:randomUUID(),revision:{...revision,billingTerms:'Synthetic competing terms'}}),201);
-    await submit(`${path}/${competing.id}`);
+    const competingRoute=`${path}/${competing.id}`;
+    const submittedCompeting=await submit(competingRoute);
+    assert.equal(submittedCompeting.canWithdraw,undefined);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(withdrawalMigration));
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const upgraded=check(await get(path),200).drafts.find(row=>row.id===competing.id);
+    assert.deepEqual(upgraded.history,submittedCompeting.history);
+    assert.equal(upgraded.canWithdraw,true);
+    const withdraw={requestId:randomUUID(),expectedPolicyId:policyId,expectedStage:0,reason:'Synthetic superseded contract proposal'};
     await submit(approvedRoute);
     await decision(approvedRoute,0,'Approved',first);
     assert.equal((await decision(approvedRoute,1,'Approved',second)).status,'Approved');
     assert.equal((await closure(author)).awaitingApplication,1);
+    assert.deepEqual(await blockers(author),['approvedAwaitingApplication','awaitingDecision']);
+    check(await post(approvedRoute+'/withdrawals',withdraw),409);
     assert.deepEqual(await blockers(author),['approvedAwaitingApplication','awaitingDecision']);
     await assertApprovalCompletionProjection(pool,'ContractTerms');
     assert.equal(check(await get(base),200).latestVersion,1);
@@ -194,7 +206,50 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual(published.versions[1],prior);
     assert.equal((await at(today)).currentTerms.id,prior.id);
     assert.equal((await at(revision.effectiveFrom)).currentTerms.id,receipt.publishedVersionId);
-    await decision(`${path}/${competing.id}`,0,'Approved',first,409);
+    await decision(competingRoute,0,'Approved',first,409);
+    check(await post(competingRoute+'/withdrawals',{...withdraw,expectedPolicyId:randomUUID()}),409);
+    check(await post(competingRoute+'/withdrawals',{...withdraw,expectedStage:1}),409);
+    check(await post(competingRoute+'/withdrawals',withdraw,first),403);
+    check(await post(`/contracts/${legacy.contract.id}/term-reviews/${competing.id}/withdrawals`,withdraw),404);
+    await pool.query(`create function refuse_commercial_withdrawal_witness() returns trigger language plpgsql as $$
+      begin new.new_value:=new.new_value-'withdrawalId'; return new; end $$;
+      create trigger refuse_commercial_withdrawal_witness before insert on audit_logs for each row
+      when (new.action='Withdraw Commercial Review') execute function refuse_commercial_withdrawal_witness()`);
+    try {
+      check(await post(competingRoute+'/withdrawals',withdraw),409);
+      assert.equal((await pool.query('select id from commercial_review_withdrawals where draft_id=$1',[competing.id])).rowCount,0);
+      assert.deepEqual(await blockers(author),['needsRevalidation']);
+    } finally {
+      await pool.query('drop trigger refuse_commercial_withdrawal_witness on audit_logs; drop function refuse_commercial_withdrawal_witness()');
+    }
+    const withdrawReview=()=>post(competingRoute+'/withdrawals',withdraw);
+    const [firstWithdrawal,replayed]=await Promise.all([withdrawReview(),withdrawReview()]);
+    const withdrawn=check(firstWithdrawal,201);
+    assert.deepEqual(check(replayed,201),withdrawn);
+    assert.equal(withdrawn.status,'Withdrawn');
+    assert.equal(withdrawn.stage,null);
+    assert.equal(withdrawn.stageDeadline,undefined);
+    assert.equal(withdrawn.canDecide,false);
+    assert.deepEqual(withdrawn.history,submittedCompeting.history);
+    assert.equal(withdrawn.withdrawal.reason,withdraw.reason);
+    assert.equal(withdrawn.withdrawal.actorId,author.id);
+    assert.equal(withdrawn.withdrawal.activeRole,author.role);
+    assert.equal(withdrawn.withdrawal.requestId,withdraw.requestId);
+    check(await post(competingRoute+'/withdrawals',{...withdraw,reason:'Synthetic mismatched replay'}),409);
+    await decision(competingRoute,0,'Approved',first,409);
+    const {rows:audits}=await pool.query(`select user_id,active_role,reason,old_value,new_value,operation_id from audit_logs
+      where action='Withdraw Commercial Review' and entity_id=$1`,[competing.id]);
+    assert.equal(audits.length,1);
+    const [audit]=audits;
+    assert.equal(audit.user_id,author.id);
+    assert.equal(audit.active_role,author.role);
+    assert.equal(audit.reason,'See the protected review record.');
+    assert.equal(audit.operation_id,withdrawn.withdrawal.operationId);
+    assert.equal(audit.old_value.stage,0);
+    assert.equal(audit.new_value.withdrawalId,withdrawn.withdrawal.id);
+    assert.equal(audit.new_value.sourceId,contract.id);
+    assert.deepEqual(await blockers(author),[]);
+    assert.deepEqual(await closure(author),{pending:0,awaitingApplication:0});
     assert.equal((await pool.query('select term_review_id from commercial_contract_versions where id=$1',[receipt.publishedVersionId])).rows[0].term_review_id,replacement.id);
     assert.equal(check(await get(path,first),200).drafts.find(d=>d.id===replacement.id).status,'Applied');
     assert.equal((await amendmentWorkspace(request,'Contract',contract.id)).lifecycle.contractVersionId,prior.id);

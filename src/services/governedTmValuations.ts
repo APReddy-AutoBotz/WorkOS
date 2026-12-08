@@ -3,6 +3,7 @@ import { validTmValuationPolicy, calculateTmEntry } from '../../shared/governed-
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
+import {commercialReviewStatus,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
 import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
 const uuid = z.string().uuid(),
   id = z.string().min(1).max(200),
@@ -167,7 +168,7 @@ const reviewTerms=z.object({effectiveFrom:date,definition:policy.shape.definitio
 const reviewPrior=reviewTerms.extend({id:uuid,sequence:z.number().int().positive()});
 const valuationPolicyReview=z.object({
   id:uuid,engagementId:id,policyId:uuid,publishedPolicyId:uuid.nullable(),owns:z.boolean(),canDecide:z.boolean(),
-  status:z.enum(['Draft','Pending','Approved','Rejected','Applied']),stage:z.number().int().min(0).max(9).nullable(),
+  status:commercialReviewStatus,...commercialWithdrawalFields,stage:z.number().int().min(0).max(9).nullable(),
   stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,
   terms:reviewTerms,previousPolicy:z.union([reviewPrior,z.object({}).strict().transform(()=>null)]),reason,
   history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
@@ -250,7 +251,7 @@ const reviewEndpoint=(engagementId:string)=>{
   if (!id.safeParse(engagementId).success) return bad();
   return '/engagements/'+encodeURIComponent(engagementId)+'/valuation-policy-reviews';
 };
-const reviewAction=(engagementId:string,draftId:string,action:'submit'|'decide'|'publish')=>{
+const reviewAction=(engagementId:string,draftId:string,action:'submit'|'decide'|'publish'|'withdrawals')=>{
   if (!uuid.safeParse(draftId).success) return bad();
   return reviewEndpoint(engagementId)+'/'+draftId+'/'+action;
 };
@@ -287,6 +288,10 @@ export const tmPolicyReviews={
     reviewReceipt(await call('POST',reviewAction(engagementId,draftId,'submit'),c,true,true,{requestId}),engagementId,draftId),
   decide:async(engagementId:string,draftId:string,input:{requestId:string;expectedStage:number;outcome:'Approved'|'Rejected';reason:string},c:RateContext|null)=>
     reviewReceipt(await call('POST',reviewAction(engagementId,draftId,'decide'),c,false,false,input),engagementId,draftId),
+  withdraw:async(engagementId:string,draftId:string,command:CommercialWithdrawalCommand,c:RateContext|null)=>{
+    const raw=await call('POST',reviewAction(engagementId,draftId,'withdrawals'),c,true,true,command);
+    return confirmCommercialWithdrawal(reviewReceipt(raw,engagementId,draftId),draftId,command);
+  },
   publish:async(engagementId:string,draftId:string,c:RateContext|null)=>{
     const raw=await call('POST',reviewAction(engagementId,draftId,'publish'),c,true,true,{});
     const parsed=z.object({...envelope,publishedPolicyId:uuid}).strict().safeParse(raw);

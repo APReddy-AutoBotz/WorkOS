@@ -1,3 +1,4 @@
+import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
@@ -20,7 +21,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   const [selected,setSelected]=useState(''),[reason,setReason]=useState(''),[comment,setComment]=useState('');
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const active=workspace?.drafts.find(item=>item.id===selected);
-  const currentPolicy=Boolean(active&&active.policyId===workspace?.currentPolicyId);
+  const currentPolicy=Boolean(active&&active.policyId===workspace?.currentPolicyId&&active.terms.contractVersionId===order.contractVersionId);
   const mounted=useRef(false),pending=useRef(false);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const isCurrent=()=>mounted.current&&isCommercialDraftingContextCurrent(context);
@@ -118,6 +119,11 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
       <StageDeadline deadline={active.stageDeadline}/>
       <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
       <CommercialReviewDelegationEvidence review={active}/>
+      <CommercialReviewWithdrawal key={active.id+':'+active.stage} review={active} disabled={busy||!context.canManage}
+        onWithdraw={command=>void run(async()=>{
+          await service.withdrawPurchaseOrderReview(order,context,active.id,command);
+          if (isCurrent()) await refresh();
+        })}/>
       <p>{active.terms.currency} {active.terms.value} · {active.terms.startsOn} to {active.terms.endsOn} · Warning threshold {active.terms.warningThresholdPercent}%</p>
       <p>Contract version {active.terms.contractVersionId}</p>
       <ol>{active.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

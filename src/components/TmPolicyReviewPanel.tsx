@@ -1,3 +1,4 @@
+import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
 import {useState,type FormEvent} from 'react';
 import {tmPolicyReviews,type TmPolicyReview,type TmPolicyReviewWorkspace} from '../services/governedTmValuations';
 import {hasRatePermission,type RateContext} from '../services/rateCandidates';
@@ -87,6 +88,11 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
       <StageDeadline deadline={row.stageDeadline}/>
       <CommercialReviewNoticeHistory rows={row.stageNoticeHistory}/>
       <CommercialReviewDelegationEvidence review={row}/>
+      <CommercialReviewWithdrawal key={row.id+':'+row.stage} review={row} disabled={disabled||!canPublish}
+        onWithdraw={command=>void run(async(c)=>{
+          await tmPolicyReviews.withdraw(engagementId,row.id,command,c);
+          await refresh(c);
+        })}/>
       {row.previousPolicy&&<ReviewTerms label="Published valuation policy" terms={row.previousPolicy}/>}
       <ReviewTerms label="Proposed valuation policy" terms={row.terms}/>
       <ol>{row.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>

@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Commercial requesters can withdraw pending budget amendments, purchase order releases, contract term changes and time-and-materials valuation policy proposals. The workspaces retain the reason and earlier stage history, and closure preflight drops the retired review.
+
 - Invoice correction requesters can replace a pending reversal or charge-adjustment review under the effective policy and inspect its earlier decisions.
 
 - Timesheet requesters can withdraw a pending governed approval from My Timesheet, read the withdrawal receipt and resubmit the preserved work for review under the effective policy.
