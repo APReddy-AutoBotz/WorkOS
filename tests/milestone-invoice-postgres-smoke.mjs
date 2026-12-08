@@ -1,3 +1,4 @@
+import {verifyCorrectionReviewReplacement} from './support/invoice-correction-replacement-test.mjs';
 import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
@@ -623,8 +624,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           true,
         );
         if (verifyPurchaseOrder) {
-          const upgrade=await migrateCommercialDatabase(pool);
-          assert.deepEqual(upgrade.applied,expectedMigrationsFrom('082_wos06_invoice_review_identity'));
+          const upgrade=await withCommercialMigrationsThrough(221,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+          const recoveryUpgrade=expectedMigrationsFrom('222_wos06_invoice_correction_review_replacement');
+          assert.deepEqual(upgrade.applied,expectedMigrationsFrom('082_wos06_invoice_review_identity').slice(0,-recoveryUpgrade.length));
           const instancePath=invoiceApproval+'/instances/'+firstReview.id;
           const actorView=()=>request(instancePath,{identity:ids.manager});
           assert.equal(ok(await actorView()).approval.current,true);
@@ -1108,15 +1110,19 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await withIncompleteReversalAudit(pool,submitDiscount);
           assert.equal(ok(await request(adjustmentPath+'/review')).review,null);
           const reviewWrite=await submitDiscount();
-          const review=ok(reviewWrite,201).review;
+          const original=ok(reviewWrite,201).review;
           assert.equal(ok(await submitDiscount()).replayed,true);
-          const {rows:[{delivery_id:deliveryId}]}=await pool.query('select delivery_id from invoice_reversal_reviews where id=$1',[review.id]);
+          const {rows:[{delivery_id:deliveryId}]}=await pool.query('select delivery_id from invoice_reversal_reviews where id=$1',[original.id]);
           await assertReversalLifecycleAudit(pool,{...discountAudit,entityType:'Invoice Reversal Review',
-            id:review.id,action:'Submit Charge Adjustment',headers:reviewWrite.response.headers,
+            id:original.id,action:'Submit Charge Adjustment',headers:reviewWrite.response.headers,
             before:{requestId:adjustmentId,reviewId:null},
-            after:{reviewId:review.id,requestId:adjustmentId,lineId:discount.lineId,batchId:draft.batch.id,
+            after:{reviewId:original.id,requestId:adjustmentId,lineId:discount.lineId,batchId:draft.batch.id,
               policyId:adjustmentPolicy.id,confirmationId:receipt.id,reviewerId:ids.second.id,reviewerRole:ids.second.role,
               deliveryId,state:'Pending'}});
+          const {review,replace:replaceApproved}=await verifyCorrectionReviewReplacement({pool,request,path:adjustmentPath,
+            scope:f,requester:ids.manager,reviewer:ids.second,original,ownerKey:currentOwner,batchId:draft.batch.id,lineId:discount.lineId});
+          assert.deepEqual(await readSettlement(),expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15',pendingCorrections:1}));
+          assert.deepEqual(await readMilestoneBlockers(),['milestoneCorrectionsAwaitingApproval']);
           const decisionPath='/api/v1/work-approvals/reversal-reviews/'+review.id;
           const beforeDiscount=ok(await request(decisionPath,{identity:ids.second})).review;
           const discountReason='Approve synthetic milestone discount';
@@ -1126,6 +1132,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           });
           const decision=ok(discountWrite,201).review;
           assert.equal(decision.status,'Approved');
+          assert.equal((await replaceApproved({expectedSequence:1})).status,409);
           await assertInvoiceCorrectionDecisionAudit(pool,{before:beforeDiscount,after:decision,actor:ids.second,
             reason:discountReason,headers:discountWrite.response.headers});
           assert.deepEqual(await readSettlement(),

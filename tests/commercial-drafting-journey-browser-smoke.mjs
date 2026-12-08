@@ -1399,6 +1399,65 @@ const verifyCommercialDrafting = async reversalScenario => {
           [crypto.randomUUID(),savedReview.id,alias.id,alias.role,receipt.id,crypto.randomUUID()]),
           err=>err.code==='IBA02' && err.message.includes('Reversal reviewer identity changed'));
         assert.equal((await pool.query('select sequence from invoice_reversal_decisions where review_id=$1',[savedReview.id])).rowCount,1);
+        if (sourceType==='RETAINER_PERIOD') {
+          const {rows:[oldPolicy]}=await pool.query('select definition from invoice_batch_approval_policies where id=$1',[policyId]);
+          const replacementPolicy=checked(await act('/policies',finance,{
+            expectedOwnerKey:ownerKey,requestId:crypto.randomUUID(),engagementId,expectedLatestId:policyId,effectiveFrom:today,
+            definition:{...oldPolicy.definition,stages:[...oldPolicy.definition.stages].reverse()},
+            reason:'Synthetic replacement reviewer order',
+          })).policy;
+          const readCurrent=()=>apiRequest(reversalPath+'/review',{identity:finance});
+          const originalEvidence=await pool.query(`select to_jsonb(a) as artifact,to_jsonb(c) as confirmation
+            from invoice_csv_artifacts a join invoice_batch_confirmations c on c.artifact_id=a.id where a.id=$1`,[a.id]);
+          await csvDesk.getByLabel('Invoice export engagement').selectOption(engagementId);
+          await csvDesk.getByRole('button',{name:'Load invoice export batches'}).click();
+          await csvDesk.getByLabel('Invoice export batch').selectOption(batchId);
+          await csvDesk.getByRole('button',{name:'Inspect invoice export source'}).click();
+          await csvDesk.getByRole('button',{name:'Retrieve retained invoice CSV'}).click();
+          await csvDesk.getByLabel('Exported line to review').selectOption(lineId);
+          await csvDesk.getByRole('button',{name:'Check reversal request'}).click();
+          await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
+          await csvDesk.getByText('Review policy '+replacementPolicy.id+' · effective '+today,{exact:true}).waitFor();
+          const reason='Replace the stale review after a reviewer identity change';
+          await csvDesk.getByLabel('Reason for replacing correction review').fill(reason);
+          const replacementPath=reversalPath+'/review/replacements';
+          let committed;
+          await csvBrowser.page.route('**'+replacementPath,async route=>{
+            const response=await route.fetch();
+            committed={status:response.status(),body:await response.json(),command:route.request().postDataJSON()};
+            await route.abort();
+          },{times:1});
+          await csvDesk.getByRole('button',{name:'Replace pending review'}).click();
+          await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
+          const replacementReceipt=csvDesk.getByRole('region',{name:'Correction review replacement receipt'});
+          await replacementReceipt.getByText('Replaced review '+savedReview.id+' · '+reason,{exact:true}).waitFor();
+          assert.equal(committed.status,201,JSON.stringify(committed.body));
+          const freshReview=checked(await readCurrent(),200).review;
+          assert.equal(freshReview.id,committed.body.review.id);
+          assert.equal(freshReview.reviewerId,alias.id);
+          assert.equal(freshReview.sequence,0);
+          assert.equal(checked(await reverse('/review/replacements',committed.command),200).replayed,true);
+          await replacementReceipt.getByRole('button',{name:'Inspect earlier correction review'}).click();
+          const superseded=csvDesk.getByRole('region',{name:'Earlier correction review'});
+          await superseded.getByText('Stage 1 · Approved · '+identities.manager.role+' · Verified retained service period charge',{exact:true}).waitFor();
+          assert.equal(checked(await apiRequest(decisionPath,{identity:alias}),200).review.status,'Superseded');
+          assert.equal((await stageDecision(alias,secondKey,1)).status,409);
+          const finalPath='/api/v1/work-approvals/reversal-reviews/'+freshReview.id+'/decisions';
+          const decideFresh=(who,key,sequence)=>apiRequest(finalPath,{method:'POST',identity:who,body:{
+            expectedOwnerKey:key,expectedSequence:sequence,policyId:replacementPolicy.id,confirmationId:receipt.id,
+            decision:'Approved',reason:'Check the replacement against the original charge',
+          }});
+          checked(await decideFresh(alias,secondKey,0));
+          assert.equal((await decideFresh(identities.manager,reviewerKey,1)).status,409,
+            'A replacement cannot approve a charge already fully accounted for by partial credits');
+          const inbox=checked(await apiRequest('/api/v1/work-approvals/inbox',{identity:alias}),200).notifications;
+          assert.ok(!inbox.some(n=>n.instanceId===savedReview.id && n.eventKey==='approval.action_required'));
+          const readiness=checked(await apiRequest('/lifecycle/Engagement/'+engagementId+'/readiness',{identity:finance}),200);
+          assert.equal(readiness.evidence.pendingInvoiceCreditReviews,1);
+          assert.equal(checked(await apiRequest(reversalPath+'/eligibility',{identity:finance}),200).source,null);
+          assert.deepEqual((await pool.query(`select to_jsonb(a) as artifact,to_jsonb(c) as confirmation
+            from invoice_csv_artifacts a join invoice_batch_confirmations c on c.artifact_id=a.id where a.id=$1`,[a.id])).rows,originalEvidence.rows);
+        }
       } else {
         const ok=(response,code=201)=>{assert.equal(response.status,code,JSON.stringify(response.body));return response.body;};
         assert.equal((await apiRequest(reversalPath+'/eligibility',{identity:finance})).body.source,null);

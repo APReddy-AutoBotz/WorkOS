@@ -172,6 +172,12 @@ The original requester can withdraw an inspected creation or material-change pro
 
 Withdrawal preserves the existing allocation, source versions, decisions and delivered notices. The retired proposal cannot receive another decision, enter project closure counts or create new stage reminders. Load the current policy before filing a new proposal after a reviewer changes.
 
+## Replace a pending invoice correction review
+
+For WOS-APR-006 and WOS-INV-004/008, the requester in the original active role can replace the inspected pending review of a full-line reversal, discount or write-off. The command checks the current decision sequence and exact billing confirmation. The new review uses the effective policy and verifies independent reviewers and source scope again. Its first stage, replacement reference and audit evidence commit together. Approval and rejection are terminal for replacement. Replaying the same command returns its retained receipt.
+
+The earlier review and its decisions remain available in history. The active review alone can receive new decisions or count as pending for commercial closure. Approved adjustments still reduce the original charge balance at final decision. The exported artifact, confirmation, original line occupancy and financial request retain their identities across attempts.
+
 ## Employee reassignment during invoice review
 
 Under WOS-IAM-009 and WOS-INV-006, submission records the current employee-link generation of the requester, batch owner, preparer and every configured reviewer. Assigning, removing or replacing a participant’s employee link makes the open review stale. The requester can withdraw it and submit the batch again. The original review remains available in history. The account link change and the next decision serialize on the affected user record.

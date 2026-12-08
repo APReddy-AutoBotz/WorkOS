@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
+import { currentReversalReviewSql } from './reversal-review.mjs';
 import { useReversalLifecycleAudit } from './reversal-lifecycle-audit.mjs';
 
 const uuid = z.string().uuid();
@@ -22,7 +23,7 @@ export function registerReversalEligibility(router, { path, handle, inspect, env
     const source = (await c.query(
       `select s.id as "reviewId",v.final_decision as "decisionId",v.original_event as "originalEventId",v.confirmation as "confirmationId",
         v.currency,trim_scale(v.amount)::text amount from invoice_reversal_reviews s cross join lateral ${sourceFunction}(s.id) v
-        where s.request_id=$1 and s.organization_id=$2 and s.legal_entity_id=$3`,[existing.id,row.organization_id,row.legal_entity_id],
+        where s.request_id=$1 and s.organization_id=$2 and s.legal_entity_id=$3 and ${currentReversalReviewSql('s')}`,[existing.id,row.organization_id,row.legal_entity_id],
     )).rows[0] ?? null;
     const receipt = source ? (await c.query(
       `select ev.id as "eventId",item.id as "itemId",ev.eligible_on::text as "eligibleOn",ev.currency,trim_scale(ev.amount)::text amount,

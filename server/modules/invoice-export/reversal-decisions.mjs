@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { setWorkApprovalContext, workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { currentReversalReviewSql } from './reversal-review.mjs';
 import { enqueueApprovalCompletionChannels } from '../notifications/protected-approval-channel-queue.mjs';
 
 const uuid = z.string().uuid();
@@ -16,7 +17,8 @@ async function inspect(c, r, write) {
       l.batch_id as "batchId",l.id as "lineId",l.item_id as "itemId",l.source_type as "sourceType",l.currency,
       to_jsonb(r)->>'adjustment_kind' as kind,trim_scale(coalesce((to_jsonb(r)->>'requested_amount')::numeric,l.amount))::text amount,r.reason as "requestReason",a.id as "artifactId",a.sha256,
       cf.id as "confirmationId",cf.external_reference as "externalReference",
-      reversal_review_actor_visible(s.id,$4,$5,true) as "deciderAuthority"
+      reversal_review_actor_visible(s.id,$4,$5,true) as "deciderAuthority",
+      ${currentReversalReviewSql('s')} as "currentReview"
      from invoice_reversal_reviews s join invoice_batch_approval_policies p on p.id=s.policy_id
      join invoice_line_reversal_requests r on r.id=s.request_id join invoice_draft_lines l on l.id=r.line_id
      join invoice_csv_artifacts a on a.id=r.artifact_id left join invoice_batch_confirmations cf on cf.artifact_id=a.id
@@ -27,11 +29,12 @@ async function inspect(c, r, write) {
         and (n.required_role is null or n.required_role=$5) and reversal_review_actor_visible(s.id,$4,$5,n.required_role is not null)))
      ` + (write ? 'for update of s' : ''), args);
   if (!rows.length) throw fail(404, 'Review unavailable in this role and scope.');
-  const { stages, deciderAuthority, ...source } = rows[0];
+  const { stages, deciderAuthority, currentReview, ...source } = rows[0];
   const decisions = (await c.query(
     'select id,sequence,decision,actor_id as "actorId",active_role as "activeRole",reason,confirmation_id as "confirmationId",created_at as "createdAt" from invoice_reversal_decisions where review_id=$1 order by sequence',
     [source.id])).rows;
-  const status = decisions.some(d => d.decision === 'Rejected') ? 'Rejected' : decisions.length === stages.length ? 'Approved' : 'Pending';
+  const status = !currentReview ? 'Superseded' : decisions.some(d => d.decision === 'Rejected') ? 'Rejected'
+    : decisions.length === stages.length ? 'Approved' : 'Pending';
   const next = stages[decisions.length];
   const assigned = Boolean(status === 'Pending' && deciderAuthority && next?.userId.toLowerCase() === r.user.sub.toLowerCase() && next.role === r.user.activeRole);
   const canDecide = assigned && (!['RETAINER_PERIOD','MANAGED_SERVICE_UNIT','MANAGED_SERVICE_PERIOD','FIXED_FEE_INSTALLMENT'].includes(source.sourceType) || (await c.query(
