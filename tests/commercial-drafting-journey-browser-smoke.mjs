@@ -1,3 +1,4 @@
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import {verifyRecoveredCredit} from './support/retainer-credit-recovery.mjs';
@@ -359,7 +360,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     if (reversalScenario==='stale reviewer') assert.deepEqual(await outstandingSchedule(),{...scheduled,dueCount:0,dueAmount:'0'});
     if (currentSchema) assert.deepEqual(await registrationPreflight(identities.manager,contractId),{blockers:['futureInstallmentsAwaitingRegistration'],unresolvedChecks:[]});
     assert.equal((await issue(identities.reader)).body.receipts[0].itemId,registered.itemId);
-    assert.equal((await issue(identities.reader,{...command,reason:'Changed reason'})).status,409);
+    await assertBillingEligibilityConflict(pool,scope,'FIXED_FEE_INSTALLMENT',()=>
+      issue(identities.reader,{...command,reason:'Changed reason'}));
     assert.equal((await apiRequest(path,{identity:identities.reader,headers:{'x-legal-entity-id':'other-synthetic-entity'}})).status,403);
     const totals=(await pool.query(`select (select count(*) from approved_unbilled_items where event_id=$1::uuid)::int items,
       (select count(*) from audit_logs where entity_id=$1::text and action='Approve Installment')::int audits,
@@ -829,6 +831,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     await issuer.page.getByText(/Approved-unbilled · GBP 3500.0000/).waitFor();
     const issued=await issueRetainer(retainerCommand);
     assert.equal(issued.status,201,JSON.stringify(issued.body));assert.equal(issued.body.receipt.amount,'3500.0000');
+    await assertBillingEligibilityConflict(pool,scope,'RETAINER_PERIOD',()=>
+      issueRetainer({...retainerCommand,reason:'Repeat retainer registration with a changed reason'}));
     const partial=await pool.connect();
     try {
       await partial.query('begin');
@@ -1913,7 +1917,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual((await apiRequest(projectClosurePath,{identity:finance})).body.evidence.unregisteredApprovedServicePeriods,[]);
       await (await showPeriodClosure()).getByText('No approved reviews awaiting registration.',{exact:true}).waitFor();
       assert.equal((await issuePeriod(issueBody)).body.receipt.itemId,issuedPeriod.itemId);
-      assert.equal((await issuePeriod({...issueBody,reason:'Changed decision'})).status,409);
+      await assertBillingEligibilityConflict(pool,scope,'MANAGED_SERVICE_PERIOD',()=>
+        issuePeriod({...issueBody,reason:'Changed decision'}));
       assert.equal((await pool.query("select count(*)::int n from commercial_service_period_valuations where review_id=$1",[periodReview.id])).rows[0].n,0);
       const entries=await pool.query(`select ev.billing_evidence,ev.amount::text from billing_eligibility_events ev join approved_unbilled_items i on i.event_id=ev.id
         where ev.service_period_review_id=$1 and i.id=$2 and ev.source_type='MANAGED_SERVICE_PERIOD'`,[periodReview.id,issuedPeriod.itemId]);
@@ -2316,6 +2321,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       const billReceipt=await serviceBill(replay.body.id,accepted.body.id);
       assert.equal(billReceipt.status,201,JSON.stringify(billReceipt.body));
       assert.equal(billReceipt.body.receipt.amount,'150.0000');
+      await assertBillingEligibilityConflict(pool,scope,'MANAGED_SERVICE_UNIT',()=>
+        serviceBill(replay.body.id,accepted.body.id,{body:{reviewId:accepted.body.id,reason:'Changed service issuance decision'}}));
       assert.equal((await pool.query('select count(*)::int n from commercial_service_unit_valuations')).rows[0].n,0);
       const link=await pool.query('select source_type,billing_evidence from billing_eligibility_events where id=$1',[billReceipt.body.receipt.eventId]);
       assert.equal(link.rows[0].source_type,'MANAGED_SERVICE_UNIT');assert.equal(link.rows[0].billing_evidence.contractVersionId,serviceVersion);

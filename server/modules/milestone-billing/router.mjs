@@ -1,3 +1,4 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import { Router } from 'express';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
 import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
@@ -62,6 +63,7 @@ export const createMilestoneBillingRouter = (o) => {
       const result = await fn(c, r);
       await c.query('commit');
       begun = false;
+      if (result.billingEligibilityConflict) return res.status(409).json(result.billingEligibilityConflict);
       res.status(write && !result.replayed ? 201 : 200).json(result);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
@@ -551,6 +553,14 @@ export const createMilestoneBillingRouter = (o) => {
           'MILESTONE_BILLING_SOURCE',
           'Current source, policy and required explicit evidence are unavailable.',
         );
+      const issued = await c.query(`select 1 from billing_eligibility_events
+        where organization_id=$1 and legal_entity_id=$2 and source_type='MILESTONE_ACCEPTANCE'
+          and billing_evidence->>'milestoneId'=$3`,[...scope(r),d.milestoneId]);
+      if (issued.rowCount) {
+        return reportBillingEligibilityConflict(c,r,'MILESTONE_ACCEPTANCE',['request',d.requestId.toLowerCase()],{
+          code:'MILESTONE_BILLING_CONFLICT', error:'Current milestone, owner, scope or approval changed. Reload.',
+        });
+      }
       const instanceId = randomUUID();
       await ctx(c, r, { instanceId });
       const i = (
@@ -646,8 +656,19 @@ export const createMilestoneBillingRouter = (o) => {
           )
         ).rows,
         state = milestoneBillingState(p.definition, transitions);
-      if (state.status !== 'Pending' || state.sequence !== d.expectedSequence)
+      if (state.status !== 'Pending' || state.sequence !== d.expectedSequence) {
+        if (state.status === 'Approved' && d.decision === 'Approved') {
+          const issued = await c.query(`select 1 from billing_eligibility_events e
+            join milestone_billing_transitions t on t.id=e.milestone_decision_id
+            where e.organization_id=$1 and e.legal_entity_id=$2 and e.milestone_instance_id=$3
+              and t.actor_id=$4 and t.active_role=$5 and t.sequence=$6`,
+          [...scope(r),i.id,r.user.sub,r.user.activeRole,d.expectedSequence+1]);
+          if (issued.rowCount) return reportBillingEligibilityConflict(c,r,'MILESTONE_ACCEPTANCE',['decision',d.requestId.toLowerCase()],{
+            code:'MILESTONE_BILLING_STALE', error:'Review stage changed. Reload.',
+          });
+        }
         throw fail(409, 'MILESTONE_BILLING_STALE', 'Review stage changed. Reload.');
+      }
       const final = d.decision === 'Approved' && state.sequence + 1 === p.definition.stages.length,
         eventId = final ? randomUUID() : null,
         itemId = final ? randomUUID() : null,

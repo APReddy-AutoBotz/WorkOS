@@ -99,7 +99,7 @@ Negative cases include:
 
 - Employee cannot infer another worker/client/cost/margin via totals, filters, exports or error messages.
 - A raw source/snapshot cannot appear directly in approved-unbilled or invoice-ready totals.
-- Duplicate eligibility event/register item is flagged.
+- Duplicate eligibility event/register item is flagged. An authorized issuance attempt against an already registered billing source leaves a scoped billing eligibility conflict. Exact replays continue to retrieve their existing receipts. The operational evidence contains only the source type and operation and correlation references.
 - The same approved-unbilled-item version appearing twice in one batch is a blocking control failure.
 - The same item version appearing in two occupying batches is a blocking control failure.
 - Concurrent/different-key duplicate occupancy is rejected and reportable while same-key retry remains idempotent.

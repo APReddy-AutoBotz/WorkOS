@@ -1,3 +1,4 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
@@ -21,7 +22,9 @@ export async function servicePeriodRegister(client,req,command,audit) {
   const receipt=await readReceipt();
   if(receipt) {
     if(command && (command.reason!==receipt.reason || req.user.sub!==receipt.actorId || req.user.activeRole!==receipt.activeRole))
-      fail(409,'SERVICE_ALREADY_REGISTERED','This period already has a billing decision.');
+      return reportBillingEligibilityConflict(client,req,'MANAGED_SERVICE_PERIOD',[receipt.eventId,command],{
+        error:{code:'SERVICE_ALREADY_REGISTERED',message:'This period already has a billing decision.'},
+      });
     return {charge:null,receipt};
   }
   if(!command) {

@@ -69,6 +69,7 @@ export const createInvoiceCsvRouter = (o) => {
       await c.query('commit');
       begun = false;
       if (out.occupancyConflict) return res.status(409).json(out.occupancyConflict);
+      if (out.billingEligibilityConflict) return res.status(409).json(out.billingEligibilityConflict);
       res.status(write && !out.replayed ? 201 : 200).json(out);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});

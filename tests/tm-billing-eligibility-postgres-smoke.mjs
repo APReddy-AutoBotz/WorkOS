@@ -1,3 +1,4 @@
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
 import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
@@ -867,28 +868,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const employeeReg = ok(await request(b + '/register', { identity: ids.reader }));
       assert.equal(employeeReg.items.length, 1);
       assert.doesNotMatch(JSON.stringify(employeeReg), /costValue|marginValue|costRateExact|costAdoptionId/);
-      assert.equal(
-        (
-          await request(b + '/requests', {
-            method: 'POST',
-            identity: ids.requester,
-            body: { ...requestBody, requestId: randomUUID() },
-          })
-        ).status,
-        409,
-        'A different request cannot duplicate an eligible snapshot',
-      );
-      assert.equal(
-        (
-          await request(b + '/instances/' + created.id + '/decisions', {
-            method: 'POST',
-            identity: ids.second,
-            body: { ...stage1Body, requestId: randomUUID() },
-          })
-        ).status,
-        409,
-        'A different final decision cannot duplicate the event',
-      );
+      const healthPath = '/api/integrations/health';
+      assert.equal(ok(await request(healthPath)).billingEligibilityConflicts,0);
+      const repeatedRequest = {...requestBody,requestId:randomUUID()};
+      const rejectedRequest = await assertBillingEligibilityConflict(pool,f,'TM_SNAPSHOT',()=>request(b+'/requests',{
+        method:'POST',identity:ids.requester,body:repeatedRequest,
+      }));
+      const repeatedDecision = {...stage1Body,requestId:randomUUID()};
+      await assertBillingEligibilityConflict(pool,f,'TM_SNAPSHOT',()=>request(b+'/instances/'+created.id+'/decisions',{
+        method:'POST',identity:ids.second,body:repeatedDecision,
+      }));
+      assert.equal((await request(healthPath,{identity:ids.reader})).status,403);
+      const health = ok(await request(healthPath));
+      assert.equal(health.billingEligibilityConflicts,2);
+      assert(health.events.some(event=>event.id===rejectedRequest.id));
+      await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true) on conflict do nothing',
+        [ids.manager.id,f.organizationId,f.otherLegalEntityId]);
+      const other = ok(await request(healthPath,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}));
+      assert.equal(other.billingEligibilityConflicts,0);
+      assert(other.events.every(event=>event.id!==rejectedRequest.id));
       const rejectReq = ok(
           await request(b + '/requests', {
             method: 'POST',
