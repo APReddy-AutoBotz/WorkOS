@@ -19,6 +19,30 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const baseUrl=fixtureServer.url;browser=await chromium.launch({headless:true});const c=await browser.newContext({viewport:{width:1600,height:1200},timezoneId:'Pacific/Kiritimati'});await c.addInitScript(({session,scope,token})=>{sessionStorage.setItem('workos_session',JSON.stringify(session));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);},{session:{id:f.ownerId,employeeId:identities.reader.employeeId,name:'Synthetic worker operator',role:'Employee',permissionRole:'Employee',permissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.reader)});const p=await c.newPage(),errors=[],external=[];p.setDefaultTimeout(20000);p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==baseUrl)external.push(r.url());});
    await p.clock.setFixedTime(new Date('2025-02-01T01:00:00Z'));
    await p.goto(baseUrl+'/tests/fixtures/own-work-planning.html?canonical=1');const own=p.getByRole('region',{name:'My authoritative period',exact:true}),load=async(from=monday,to=dates[4])=>{await own.getByLabel('My period starts',{exact:true}).fill(from);await own.getByLabel('My period ends',{exact:true}).fill(to);const reply=p.waitForResponse(r=>new URL(r.url()).pathname===route);await own.getByRole('button',{name:'Load my period',exact:true}).click();const response=await reply;assert.equal(response.status(),200,await response.text());await own.getByText(/Available capacity:/).waitFor();return response.json();};assert.equal(await own.getByLabel('My period starts',{exact:true}).inputValue(),'');assert.equal(await own.getByRole('button',{name:'Load my period',exact:true}).isDisabled(),true);
+   const assignmentsPath = '**/api/allocations';
+   const recentTimesheetsPath = '**/api/timesheets';
+   const failWorkList = route => route.fulfill({
+     status:new URL(route.request().url()).pathname==='/api/allocations' ? 403 : 503,
+     json:{error:'Synthetic work list failure'},
+   });
+   await p.route(assignmentsPath,failWorkList);
+   await p.route(recentTimesheetsPath,failWorkList);
+   try {
+     await p.reload();
+     await p.getByText('Profile & Identity',{exact:true}).waitFor();
+     await p.getByText('Current assignments could not be loaded.',{exact:true}).waitFor();
+     await p.getByRole('button',{name:'Work & Utilization',exact:true}).click();
+     await p.getByText('Allocation timeline could not be loaded.',{exact:true}).waitFor();
+     await p.getByText('Recent timesheets could not be loaded.',{exact:true}).waitFor();
+     assert.equal(await p.getByText('No timesheets available yet.',{exact:true}).count(),0);
+   } finally {
+     await p.unroute(assignmentsPath,failWorkList);
+     await p.unroute(recentTimesheetsPath,failWorkList);
+   }
+   await p.getByRole('button',{name:'Retry employee workspace',exact:true}).click();
+   await p.getByText('Recent Timesheets',{exact:true}).waitFor();
+   assert.equal(await p.getByText('Some work records could not be loaded.',{exact:true}).count(),0);
+   await p.getByRole('button',{name:'Overview',exact:true}).click();
    const personalActions=p.getByRole('region',{name:'My timesheet actions',exact:true});
    await personalActions.getByRole('link',{name:'Start timesheet for '+currentFridayWorkWeek(today),exact:true}).waitFor();
    await p.clock.setFixedTime(new Date());

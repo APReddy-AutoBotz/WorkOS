@@ -1286,6 +1286,8 @@ WOS-WKF-007, WOS-TIM-008 and WOS-IAM-005. The employee hub reads the current UTC
 
 WOS-WKF-007, WOS-RES-004 and WOS-IAM-005. Employee current planned load uses the server UTC date and the same effective capacity and fixed-hours distribution as planning. PostgreSQL verifies mixed units after leave and distinguishes unavailable capacity, zero planned load and zero eligible capacity. The browser journey checks both employee workspace entry points and the original unit on assignment cards. [PostgreSQL case](../../tests/own-work-planning-postgres-smoke.mjs) [Employee browser journey](../../tests/own-work-planning-journey-browser-smoke.mjs)
 
+WOS-WKF-007 and WOS-NFR-UX-001. The Employee Hub loads the scoped profile independently of the work lists. Unavailable assignments and recent timesheets are shown as unavailable. The worker can retry work list reads from either workspace entry point. The [employee browser journey](../../tests/own-work-planning-journey-browser-smoke.mjs) checks the profile during a work list outage and verifies recovery.
+
 WOS-WKF-007, WOS-TIM-010, WOS-RPT-002 and WOS-IAM-005. The latest-approved-week self-service summary uses the governed actual-work calculation and compares it with the same report range. The [PostgreSQL suite](../../tests/actual-work-postgres-smoke.mjs) checks the UTC cutoff, empty history and worker binding. The [browser journey](../../tests/actual-work-journey-browser-smoke.mjs) checks the two employee views, unavailable weekly capacity and suppression of an in-flight response after a scope switch. The [service tests](../../tests/actual-work-service-smoke.mjs) distinguish measured zero from a period with no approval.
 
 ### Contract term publication reviews
