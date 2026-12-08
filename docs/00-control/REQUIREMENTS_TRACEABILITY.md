@@ -1029,7 +1029,7 @@ WOS-RPT-007 — Finance can reconcile visible T&M and milestone billing across e
 
 WOS-RPT-006 and WOS-RPT-007 — Portfolio CSV export binds the inspected scope, filters, source membership and controls. Browser and PostgreSQL tests cover downloaded bytes, audit evidence, permission loss, changed filters, stale occupancy and duplicate requests.
 
-WOS-RPT-006. The shared Utilization Analysis action in Reports Center and Import / Export uses the server report roster and records the source date, version, scope, checksum and history in one transaction. [PostgreSQL evidence](../../tests/native-forecast-postgres-smoke.mjs) and [scope-bound download](../../tests/project-import-ui-contract-smoke.mjs).
+WOS-RPT-006. The shared Utilization Analysis action in Reports Center and Import / Export uses the server report roster and records the source date, version, scope, checksum and history in one transaction. [PostgreSQL evidence](../../tests/native-forecast-postgres-smoke.mjs) and [scope-bound download](../../tests/project-import-ui-contract-smoke.mjs). The detailed Planned Utilization export binds the inspected report token and selected worker IDs to the same scoped audit and history transaction. [PostgreSQL selection and rollback](../../tests/native-forecast-postgres-smoke.mjs) and [browser filters and scope switch](../../tests/planned-utilization-browser-smoke.mjs).
 
 WOS-APR-007, WOS-TIM-009 and WOS-COM-006 — New T&M valuations require financial-period authority for the approved work date. PostgreSQL and browser tests cover closed periods, missing Weekly authority, concurrent period creation, retained receipts and eligible post-approval valuation. Protected reopening remains open.
 

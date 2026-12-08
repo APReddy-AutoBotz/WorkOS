@@ -367,6 +367,8 @@ The Finance export card on the integration mapping pages shows whether the deplo
 
 Utilization Analysis exports the scoped report roster from Reports Center and Import / Export. The audit names the source date, expected weekly hours, format version and SHA-256. Use its history reference to locate the matching export, and compare the checksum to the downloaded file. Unknown actual percentages and unavailable planned totals are blank.
 
+Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. If the report changed, refresh and verify the filters before exporting. The audit records the selected date, worker IDs, report token, file format version and file checksum.
+
 Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
 
 ### Invoice export operational alerts

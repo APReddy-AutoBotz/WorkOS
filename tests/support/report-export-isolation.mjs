@@ -17,6 +17,10 @@ export async function verifyReportExportIsolation(pool, request) {
     requestId: randomUUID(), reason: 'Synthetic export isolation'});
   const retained = await request(project + '/evidence', {method: 'POST', body: retain()});
   assert.equal(retained.status, 201, JSON.stringify(retained.body));
+  const planned=await request('/api/reports/planned-utilization?date=2024-02-01');
+  assert.equal(planned.status,200,JSON.stringify(planned.body));
+  const plannedWorker=planned.body.rows.find(row=>row.planned_utilization!==null);
+  assert.ok(plannedWorker);
   const commands = [
     {path: project + '/evidence', method: 'POST', body: retain, action: 'Retain Project Contribution Evidence',
       status: 201, digestField: 'artifactSha256'},
@@ -28,6 +32,9 @@ export async function verifyReportExportIsolation(pool, request) {
       status: 200, count: 'issueCount', digestField: 'sha256'},
     {path: '/api/reports/utilization-analysis/export', method: 'POST', body: () => ({date:'2024-02-01'}), action: 'Export Utilization Analysis',
       status: 200, digestField: 'sha256'},
+    {path: '/api/reports/planned-utilization/export', method: 'POST',
+      body: () => ({date:planned.body.sourceDate,expectedToken:planned.body.exportToken,workerIds:[plannedWorker.id]}),
+      action: 'Export Planned Utilization', status: 200, digestField: 'sha256'},
   ];
   const blocker = await pool.connect();
   const readBudgetMs = 2000;

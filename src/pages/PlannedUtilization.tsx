@@ -35,15 +35,26 @@ import { cn } from '../lib/utils';
 import { getUtilizationEligibleEmployees } from '../services/calculations';
 import { formatPercent } from '../lib/format';
 import { downloadAuditedCsv } from '../lib/reportExport';
+import { downloadCsvText } from '../lib/csv';
+import { captureRateContext, hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 import { productConfig } from '../config/productConfig';
 const COLORS = ['#EF7D00', '#1E293B', '#64748B', '#94A3B8', '#CBD5E1'];
 
 type PlannedStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type PlannedSnapshot = { employees: Employee[]; directors: CountryDirector[]; settings: SystemSettings; unavailableCount: number };
+type PlannedSnapshot = {
+  employees: Employee[];
+  directors: CountryDirector[];
+  settings: SystemSettings;
+  unavailableCount: number;
+  date: string;
+  exportToken?: string;
+  localDemo?: true;
+};
 type PlannedResult = {
   generation: number;
-} & ({ status: 'ready'; snapshot: PlannedSnapshot } | { status: Exclude<PlannedStatus, 'ready'>; snapshot: null });
+} & ({ status: 'ready'; snapshot: PlannedSnapshot; context: RateContext | null }
+  | { status: Exclude<PlannedStatus, 'ready'>; snapshot: null });
 
 // Retain all three existing readers and their normalization/calculation behavior.
 export const readPlannedUtilization = async (): Promise<PlannedSnapshot> => {
@@ -57,7 +68,10 @@ export const readPlannedUtilization = async (): Promise<PlannedSnapshot> => {
   if (!report || !Array.isArray(report.rows) || !Array.isArray(directors) || !settings) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees: report.rows, directors, settings, unavailableCount: report.unavailablePlans?.length ?? 0 };
+  return {
+    employees: report.rows, directors, settings, unavailableCount: report.unavailablePlans?.length ?? 0,
+    date: report.sourceDate, exportToken: report.exportToken, localDemo: report.localDemo,
+  };
 };
 
 export const PlannedUtilizationStatus = ({ status, retry }: { status: PlannedStatus; retry: () => void }) => {
@@ -88,13 +102,19 @@ export const PlannedUtilization = () => {
   const [result, setResult] = useState<PlannedResult>({ status: 'loading', generation: 0, snapshot: null });
   const requestVersion = useRef(0);
   const mounted = useRef(false);
+  const exportInFlight = useRef(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const loadReport = useCallback(() => {
     // Invalidate synchronously, including callbacks captured before React rerenders.
     const generation = ++requestVersion.current;
     setResult({ status: 'loading', generation, snapshot: null });
+    setExportError('');
     const current = () => mounted.current && generation === requestVersion.current;
+    const context = captureRateContext(current);
     void Promise.resolve().then(() => current() ? readPlannedUtilization() : null).then(snapshot => {
-      if (current() && snapshot) setResult({ status: 'ready', generation, snapshot });
+      if (current() && snapshot && (!context || isRateContextCurrent(context)))
+        setResult({ status: 'ready', generation, snapshot, context });
     }).catch(error => {
       if (!current()) return;
       const status = error instanceof ApiClientError
@@ -110,7 +130,9 @@ export const PlannedUtilization = () => {
   const directors = snapshot?.directors || [];
   const settings: Partial<SystemSettings> = snapshot?.settings || {};
   const hasData = status === 'ready' && employees.length > 0;
-  const canExport = status === 'ready' && mounted.current && result.generation === requestVersion.current;
+  const canExport = result.status === 'ready' && mounted.current && result.generation === requestVersion.current
+    && !exporting && (result.snapshot.localDemo === true || Boolean(result.snapshot.exportToken
+      && result.context && isRateContextCurrent(result.context) && hasRatePermission('reports.export')));
 
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('All Departments');
@@ -120,7 +142,19 @@ export const PlannedUtilization = () => {
   useEffect(() => {
     mounted.current = true;
     loadReport();
-    return () => { mounted.current = false; requestVersion.current += 1; };
+    const invalidate = () => {
+      const generation = ++requestVersion.current;
+      setResult({status:'loading',generation,snapshot:null});
+      setExportError('');
+    };
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', loadReport);
+    return () => {
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', loadReport);
+      mounted.current = false;
+      requestVersion.current += 1;
+    };
   }, [loadReport]);
 
   const filteredEmployees = useMemo(() => {
@@ -197,20 +231,43 @@ export const PlannedUtilization = () => {
   const currentQuarter = Math.floor(new Date().getMonth() / 3) + 1;
   const currentYear = new Date().getFullYear();
 
-  const handleExport = () => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    void downloadAuditedCsv('planned-utilization-export.csv', filteredEmployees.map(emp => ({
-      employeeId: emp.employeeId,
-      name: emp.name,
-      department: emp.department,
-      country: emp.country,
-      countryDirector: directors.find(director => director.id === emp.primaryCountryDirectorId)?.name || emp.primaryCountryDirectorId,
-      plannedUtilization: emp.plannedUtilization,
-      actualUtilization: emp.actualUtilization,
-      activeProjectCount: emp.activeProjectCount,
-      status: emp.status,
-      utilizationEligible: 'Yes',
-    })), 'Planned Utilization');
+  const handleExport = async () => {
+    if (result.status !== 'ready' || !mounted.current || result.generation !== requestVersion.current || exportInFlight.current) return;
+    const {context, snapshot} = result;
+    if (!snapshot.localDemo && (!snapshot.exportToken || !context || !isRateContextCurrent(context) || !hasRatePermission('reports.export'))) return;
+    exportInFlight.current = true;
+    setExporting(true);
+    setExportError('');
+    try {
+      if (snapshot.localDemo) {
+        await downloadAuditedCsv('planned-utilization-export.csv', filteredEmployees.map(emp => ({
+          employeeId: emp.employeeId,
+          name: emp.name,
+          department: emp.department,
+          country: emp.country,
+          countryDirector: directors.find(director => director.id === emp.primaryCountryDirectorId)?.name || emp.primaryCountryDirectorId,
+          plannedUtilization: emp.plannedUtilization,
+          actualUtilization: emp.actualUtilization,
+          activeProjectCount: emp.activeProjectCount,
+          status: emp.status,
+          utilizationEligible: 'Yes',
+        })), 'Planned Utilization');
+      } else if (context && snapshot.exportToken) {
+        const file = await utilizationReportService.exportPlanned({
+          date:snapshot.date, expectedToken:snapshot.exportToken, workerIds:filteredEmployees.map(employee => employee.id),
+        },context);
+        if (isRateContextCurrent(context)) downloadCsvText(file.fileName,file.csv);
+      }
+    } catch (error) {
+      if (context && isRateContextCurrent(context)) {
+        setExportError(error instanceof ApiClientError && error.status === 409
+          ? 'Planned utilization changed. Refresh the report before exporting.'
+          : 'Planned utilization export could not be confirmed. Check export history before retrying.');
+      }
+    } finally {
+      exportInFlight.current = false;
+      if (mounted.current) setExporting(false);
+    }
   };
 
   return (
@@ -245,6 +302,7 @@ export const PlannedUtilization = () => {
       />
 
       <PlannedUtilizationStatus status={status} retry={loadReport} />
+      {exportError && <p role="alert" className="rounded-xl bg-orange-50 p-4 text-sm text-heading">{exportError}</p>}
       {Boolean(snapshot?.unavailableCount) && <p role="status">Planned figures and exports cover workers with complete project visibility. Unavailable worker plans: {snapshot?.unavailableCount}.</p>}
 
       {status === 'ready' && employees.length === 0 && !snapshot?.unavailableCount && (

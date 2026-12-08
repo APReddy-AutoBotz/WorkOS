@@ -119,7 +119,9 @@ import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
-import {utilizationAnalysisExport} from './modules/reports/utilization-analysis-export.mjs';
+import {
+  plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
+} from './modules/reports/utilization-export.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
@@ -4946,6 +4948,7 @@ const readUtilizationReport = async (client, req, mode, options) => {
         el.reporting_manager_id,
         el.primary_country_director_id,
         el.mapped_country_director_ids,
+        cd.name as country_director_name,
         el.status,
         el.utilization_eligible,
         el.joining_date,
@@ -4969,6 +4972,7 @@ const readUtilizationReport = async (client, req, mode, options) => {
         end as utilization_band
       from employee_load el
       left join latest_approved la on la.employee_id = el.id
+      left join country_directors cd on cd.id = el.primary_country_director_id
       where (
         not (upper(el.employee_id) like 'PM-%' or el.designation = 'Project Manager')
         or not el.complete
@@ -4977,7 +4981,7 @@ const readUtilizationReport = async (client, req, mode, options) => {
       )
       order by
         case when $7 = 'actual' then coalesce(la.actual_utilization, 0) when el.complete then el.planned_utilization end desc nulls last,
-        el.name
+        el.name, el.id
     `, params);
   const measured = result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0);
   const complete = result.rows.filter(row => row.planned_utilization !== null);
@@ -5017,18 +5021,33 @@ const getUtilizationReport = async (req, res, mode) => {
   const parsed = utilizationReportSchema.safeParse(req.query);
   if (!parsed.success) return res.status(400).json({error:parsed.error.flatten()});
   try {
-    res.json(await readUtilizationReport(pool, req, mode, parsed.data));
+    const report = await readUtilizationReport(pool, req, mode, parsed.data);
+    if (mode === 'planned') {
+      report.exportToken = plannedUtilizationToken(report, req);
+      res.set('Cache-Control','no-store');
+    }
+    res.json(report);
   } catch (error) {
     console.error(error);
     res.status(500).json({error:'Utilization report failed'});
   }
 };
 
+const utilizationExportOptions = {
+  pool:reportExportPool, readUtilizationReport, audit,
+  logError:error => console.error('Utilization export failed',error?.code ?? 'UNKNOWN'),
+};
 app.post('/api/reports/utilization-analysis/export', requireDatabase, requireAuth,
   requirePermission('reports.view_utilization'), requirePermission('reports.export'),
-  utilizationAnalysisExport({pool:reportExportPool, readUtilizationReport,
-    dateSchema:z.object({date:strictIsoDateSchema.optional()}).strict(), audit,
-    logError:error => console.error('Utilization analysis export failed',error?.code ?? 'UNKNOWN')}));
+  utilizationAnalysisExport({...utilizationExportOptions,
+    commandSchema:z.object({date:strictIsoDateSchema.optional()}).strict()}));
+app.post('/api/reports/planned-utilization/export', requireDatabase, requireAuth,
+  requirePermission('reports.view_utilization'), requirePermission('reports.export'),
+  plannedUtilizationExport({...utilizationExportOptions, commandSchema:z.object({
+    date:strictIsoDateSchema,
+    expectedToken:z.string().regex(/^[a-f0-9]{64}$/),
+    workerIds:z.array(z.string().min(1).max(200)).refine(ids => new Set(ids).size === ids.length),
+  }).strict()}));
 
 app.get('/api/reports/planned-utilization', requireDatabase, requireAuth, requirePermission('reports.view_utilization'), (req, res) => {
   getUtilizationReport(req, res, 'planned');
