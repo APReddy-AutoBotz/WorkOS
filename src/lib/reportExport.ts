@@ -1,4 +1,5 @@
-import { adminService, allocationService, clientService, employeeService, exportClientMasterReport, exportWorklogAuditReport, projectService, timesheetService, utilizationReportService } from '../services/api';
+import { adminService, allocationService, clientService, employeeService, exportCatalogReport, projectService, timesheetService, utilizationReportService } from '../services/api';
+import type { CatalogReport } from '../services/api';
 import { downloadCsv, downloadCsvText } from './csv';
 import {brandedCsvFilename} from '../../shared/report-filename.mjs';
 
@@ -31,6 +32,14 @@ export const getReportExportOptions = (): ReportExportOption[] => [
     description: 'The latest 500 audit records in the selected legal entity.', fileName: 'audit-logs.csv', category: 'Governance' as const }] : []),
 ];
 export const reportExportOptions = getReportExportOptions();
+
+const catalogResources: Partial<Record<string, CatalogReport>> = {
+  master_emp: 'employee-directory',
+  master_client: 'client-master',
+  master_prj: 'project-master',
+  timesheet_logs: 'worklog-audit',
+  alloc_matrix: 'allocation-matrix',
+};
 
 export const downloadAuditedCsv = async (
   fileName: string,
@@ -67,19 +76,23 @@ export const downloadReportExport = async (id: string) => {
   const option = getReportExportOptions().find(item => item.id === id);
   if (!option) throw new Error(`Unknown report export: ${id}`);
 
-  let rows: object[];
-  if (id === 'master_emp') {
-    rows = (await employeeService.getAll()).map(e => ({ ...e, mappedCountryDirectorIds: e.mappedCountryDirectorIds.join('|') }));
-  } else if (id === 'master_client' || id === 'timesheet_logs') {
+  const resource = catalogResources[id];
+  if (resource) {
     const context = captureRateContext();
     if (!isDemoFallbackAllowed() || await checkBackend()) {
       if (!matchesScope(expectedScope, getOrganizationScope()) || (context && !isRateContextCurrent(context))) return 'cancelled';
       if (!context) throw new Error('Select an active scope before downloading the report.');
-      const result = await (id === 'master_client' ? exportClientMasterReport(context) : exportWorklogAuditReport(context));
+      const result = await exportCatalogReport(resource, context);
       if (!isRateContextCurrent(context)) return 'cancelled';
-      downloadCsvText(result.fileName,result.csv);
+      downloadCsvText(result.fileName, result.csv);
       return 'completed';
     }
+  }
+
+  let rows: object[];
+  if (id === 'master_emp') {
+    rows = (await employeeService.getAll()).map(e => ({ ...e, mappedCountryDirectorIds: e.mappedCountryDirectorIds.join('|') }));
+  } else if (id === 'master_client' || id === 'timesheet_logs') {
     rows = id === 'master_client'
       ? (await clientService.getAll()).map(client => ({ ...client, countryDirectorIds: client.countryDirectorIds.join('|') }))
       : (await timesheetService.getAll()).map(t => ({ ...t, entries: JSON.stringify(t.entries) }));

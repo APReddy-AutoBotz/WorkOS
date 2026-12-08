@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {withImportAuditJourney,journeyFixture} from './support/import-audit-journey.mjs';
 import {verifyClientMasterExport} from './support/client-master-export.mjs';
+import {verifyCatalogDirectoryExports} from './support/catalog-directory-export.mjs';
 
 await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewer}) => {
   await pool.query(`insert into employees
@@ -180,6 +181,7 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await deployment.getByRole('button',{name:'Refresh'}).click();
     await deployment.getByText('Client deployment unavailable.').waitFor();
     await verifyClientMasterExport({pool,page,browserUrl,producerId,producer,reviewer,fixture:journeyFixture});
+    await verifyCatalogDirectoryExports({pool,page,browserUrl,producerId,producer,reviewer,fixture:journeyFixture});
   } finally {
     await browser.close();
   }

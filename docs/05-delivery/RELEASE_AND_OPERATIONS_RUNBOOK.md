@@ -1,5 +1,9 @@
 # WorkOS Release and Operations Runbook
 
+## Reconcile a catalogue export
+
+Download Employee Master, Project Master or Allocation Matrix in Reports Center or the Data Exports tab of Import / Export. Match the filename, scope, UTC source date, row count and SHA-256 to the corresponding history entry and audit receipt. A blank Employee Master total can indicate incomplete row scope. If a scope switch interrupts delivery, check the original scope for its history before retrying. An audit failure rolls back export history. The catalogue routes require no migration.
+
 ## Reconcile a Worklog Audit export
 
 Download **Worklog Audit Export** in Reports Center or the **Data Exports** tab of Import / Export. The export requires report export, timesheet and employee viewing permissions. Check the coverage column before reconciling weekly figures. A complete timesheet carries its saved week totals and available approval evidence. A partial row reports the totals for the visible entries.
