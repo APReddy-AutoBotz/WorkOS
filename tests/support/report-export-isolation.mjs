@@ -51,6 +51,8 @@ export async function verifyReportExportIsolation(pool, request) {
       status: 200, count: 'recordCount', digestField: 'sha256'},
     {path: '/api/reports/data-quality/export', method: 'POST', body: () => ({}), action: 'Export Data Quality',
       status: 200, count: 'issueCount', digestField: 'sha256'},
+    {path: '/api/reports/client-master/export', method: 'POST', body: () => ({}),
+      action: 'Export Client Master', status: 200, digestField: 'sha256'},
     {path: '/api/reports/utilization-analysis/export', method: 'POST', body: () => ({date:'2024-02-01'}), action: 'Export Utilization Analysis',
       status: 200, digestField: 'sha256'},
     {path: '/api/reports/planned-utilization/export', method: 'POST',

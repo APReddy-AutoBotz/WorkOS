@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Client Master exports use the server directory scope and save the export history and checksum audit before delivering the CSV.
+
 - The Employee Hub keeps the profile visible when assignments or recent timesheets are unavailable. Workers can retry those work lists from the workspace.
 
 - Revising an event-specific notification channel policy retains the event key in the prior audit snapshot as well as the saved snapshot.

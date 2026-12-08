@@ -3,6 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {withImportAuditJourney,journeyFixture} from './support/import-audit-journey.mjs';
+import {verifyClientMasterExport} from './support/client-master-export.mjs';
 
 await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewer}) => {
   await pool.query(`insert into employees
@@ -178,6 +179,7 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await pool.query("update role_permissions set enabled=false where role_name=$1 and permission_key='allocations.view'",[producer.session.role]);
     await deployment.getByRole('button',{name:'Refresh'}).click();
     await deployment.getByText('Client deployment unavailable.').waitFor();
+    await verifyClientMasterExport({pool,page,browserUrl,producerId,producer,reviewer,fixture:journeyFixture});
   } finally {
     await browser.close();
   }

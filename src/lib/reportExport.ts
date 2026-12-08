@@ -1,4 +1,4 @@
-import { adminService, allocationService, clientService, employeeService, projectService, timesheetService, utilizationReportService } from '../services/api';
+import { adminService, allocationService, clientService, employeeService, exportClientMasterReport, projectService, timesheetService, utilizationReportService } from '../services/api';
 import { downloadCsv, downloadCsvText } from './csv';
 import {brandedCsvFilename} from '../../shared/report-filename.mjs';
 
@@ -71,6 +71,15 @@ export const downloadReportExport = async (id: string) => {
   if (id === 'master_emp') {
     rows = (await employeeService.getAll()).map(e => ({ ...e, mappedCountryDirectorIds: e.mappedCountryDirectorIds.join('|') }));
   } else if (id === 'master_client') {
+    const context = captureRateContext();
+    if (!isDemoFallbackAllowed() || await checkBackend()) {
+      if (!matchesScope(expectedScope, getOrganizationScope()) || (context && !isRateContextCurrent(context))) return 'cancelled';
+      if (!context) throw new Error('Select an active scope before downloading Client Master.');
+      const result = await exportClientMasterReport(context);
+      if (!isRateContextCurrent(context)) return 'cancelled';
+      downloadCsvText(result.fileName,result.csv);
+      return 'completed';
+    }
     rows = (await clientService.getAll()).map(client => ({ ...client, countryDirectorIds: client.countryDirectorIds.join('|') }));
   } else if (id === 'master_prj') {
     rows = await projectService.getAll();

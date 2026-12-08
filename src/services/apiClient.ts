@@ -1,4 +1,5 @@
 import {normalizeTimesheetReportFields} from '../../shared/timesheet-report-fields.mjs';
+import {normalizeClientDirectoryRow} from '../../shared/client-directory-row.mjs';
 import {normalizeSubmissionTiming} from './submissionDeadline';
 import {normalizeOvertimeWarnings} from './overtimeCapture';
 import {normalizeDuplicateEntryCheck,normalizeDuplicateCheckSummary} from './duplicateEntryCheck';
@@ -362,18 +363,7 @@ export const normalizeAllocation = (
   };
 };
 
-export const normalizeClient = (r: Record<string, unknown>): Client => ({
-  id: String(r.id),
-  name: String(r.name),
-  industry: String(r.industry ?? 'Unclassified'),
-  accountOwnerId: r.account_owner_id ? String(r.account_owner_id) : undefined,
-  countryDirectorIds: Array.isArray(r.country_director_ids)
-    ? (r.country_director_ids as string[])
-    : [],
-  status: r.status as Client['status'],
-  createdAt: String(r.created_at),
-  updatedAt: String(r.updated_at),
-});
+export const normalizeClient = (row: Record<string, unknown>): Client => normalizeClientDirectoryRow(row);
 
 export const normalizeWorkAssurance = (value: unknown): TimesheetSummary['workAssurance'] => {
   if (!value || typeof value !== 'object') return undefined;
