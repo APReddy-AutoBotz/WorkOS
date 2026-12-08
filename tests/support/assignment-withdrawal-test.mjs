@@ -52,7 +52,9 @@ export async function verifyAssignmentWithdrawals({pool,request,fx,source,policy
     expectStatus(await withdraw(pending,{...w,expectedOwnerKey:await readApprovalOwner(request,second)},second),403);
     expectStatus(await withdraw(pending,w,requester,{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}),403);
     expectStatus(await withdraw(pending,{...w,expectedSequence:0}),409);
-    expectStatus(await withdraw(pending,{...w,expectedSourceToken:'0'.repeat(64)}),409);
+    const sourceStart=pending.sourceToken.startsWith('0') ? '1' : '0';
+    const staleSourceToken=sourceStart+pending.sourceToken.slice(1);
+    expectStatus(await withdraw(pending,{...w,expectedSourceToken:staleSourceToken}),409);
 
     await pool.query(`create function synthetic_missing_assignment_withdrawal_audit() returns trigger language plpgsql as $$
       begin new.new_value := new.new_value - 'status'; return new; end $$;
