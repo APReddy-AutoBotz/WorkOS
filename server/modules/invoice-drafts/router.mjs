@@ -1,4 +1,5 @@
 import {recordInvoiceOccupancyConflict} from './occupancy-conflict.mjs';
+import {recordReconciliationControlFailure} from './reconciliation-health.mjs';
 import {cancelInvoiceReview} from './cancel-review.mjs';
 import {
   MILESTONE_RECONCILIATION_VERSION,
@@ -91,9 +92,12 @@ export const createInvoiceDraftRouter = (o) => {
       await c.query(write === true ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
       if (write === true) await lockCommercialLifecycle(c,r.organizationScope);
-      const result = await fn(c, r);
+      const { reconciliationFailure, ...result } = await fn(c, r);
       await c.query('commit');
       begun = false;
+      // Report the observation after releasing the report snapshot so a logging failure cannot invalidate it.
+      if (reconciliationFailure)
+        await recordReconciliationControlFailure(c, r, reconciliationFailure).catch(error => o.logError?.(error));
       if (result.occupancyConflict) return res.status(409).json(result.occupancyConflict);
       res.status(write && !result.replayed ? 201 : 200).json(result);
     } catch (e) {
@@ -447,6 +451,14 @@ export const createInvoiceDraftRouter = (o) => {
     };
     return { ...value, reportToken: reconciliationToken(reportScope(r), value) };
   };
+  const reportResult = async (c, r, value, issue) => {
+    const context = await envelope(c, r);
+    return {
+      ...context,
+      ...value,
+      ...(issue ? { reconciliationFailure: { ...issue, serverDate: context.serverDate } } : {}),
+    };
+  };
   const chargeReports = contractChargeSources.map(({path,source,model})=>[path,source,model]);
   for (const [path,source,model] of chargeReports) {
     router.get('/reconciliation/'+path, handle(false, async (c,r) => {
@@ -456,8 +468,11 @@ export const createInvoiceDraftRouter = (o) => {
       if (!rows) throw fail(404,'BILLING_REPORT_SOURCE','Scoped billing engagement unavailable.');
       const balances = source==='FIXED_FEE_INSTALLMENT'
         ? rows.map(({charges,...row})=>({...row,installments:charges})) : rows;
-      return {...await envelope(c,r),engagementId,balances,
-        ...(controls ? {controls:await readChargeControls(c,scope(r),engagementId,source)} : {})};
+      const checks = controls ? await readChargeControls(c, scope(r), engagementId, source) : null;
+      return reportResult(c, r, { engagementId, balances, ...(checks ? { controls: checks } : {}) },
+        checks?.some(check => check.exceptions > 0)
+          ? { reportKind: 'engagement', sourceType: source, selection: [engagementId] }
+          : null);
     }));
   }
   const portfolioFilters = {
@@ -512,10 +527,10 @@ export const createInvoiceDraftRouter = (o) => {
         r.query,
       );
       await authorize(c, r, 'view', portfolioPermissions(q.source));
-      return {
-        ...(await envelope(c, r)),
-        ...(await portfolioReport(c, r, q, Boolean(q.forExport))),
-      };
+      const value = await portfolioReport(c, r, q, Boolean(q.forExport));
+      return reportResult(c, r, value, value.exceptionCount > 0
+        ? { reportKind: 'portfolio', sourceType: q.source, selection: [q.start, q.end] }
+        : null);
     }),
   );
   router.get(
@@ -523,7 +538,13 @@ export const createInvoiceDraftRouter = (o) => {
     handle(false, async (c, r) => {
       const q = parse(z.object({ engagementId: id }).strict(), r.query);
       await authorize(c, r, 'view', ['commercial.invoice_export.view']);
-      return { ...(await envelope(c, r)), ...(await report(c, r, q.engagementId)) };
+      const value = await report(c, r, q.engagementId);
+      const sourceType = value.version === MILESTONE_RECONCILIATION_VERSION
+        ? 'MILESTONE_ACCEPTANCE'
+        : 'TM_SNAPSHOT';
+      return reportResult(c, r, value, value.exceptionCount > 0
+        ? { reportKind: 'engagement', sourceType, selection: [q.engagementId] }
+        : null);
     }),
   );
   const exportReport = (portfolio) =>

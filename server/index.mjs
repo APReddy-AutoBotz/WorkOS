@@ -4046,6 +4046,9 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
         (select count(*)::int from integration_event_logs
          where provider='finance' and event_type='BillingEligibilityConflict' and status='Failed'
            and organization_id=$4 and legal_entity_id=$5) as billing_eligibility_conflicts,
+        (select count(*)::int from integration_event_logs
+         where provider='finance' and event_type='BillingReconciliationControlFailed' and status='Failed'
+           and organization_id=$4 and legal_entity_id=$5) as billing_reconciliation_failures,
         (select count(*)::int from active_employees ae where not exists (
           select 1 from identity_provider_links ipl where ipl.employee_id = ae.id and ipl.status = 'Linked'
         )) as missing_identity_links,
@@ -4086,6 +4089,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       recentFailures: row.recent_failures,
       invoiceOccupancyConflicts: row.invoice_occupancy_conflicts,
       billingEligibilityConflicts: row.billing_eligibility_conflicts,
+      billingReconciliationFailures: row.billing_reconciliation_failures,
       missingIdentityLinks: row.missing_identity_links,
       missingTeamsLinks: row.missing_teams_links,
       graphCredentialReady,
