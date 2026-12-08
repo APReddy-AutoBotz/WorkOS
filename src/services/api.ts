@@ -2910,6 +2910,20 @@ const getBackendUtilizationReport = async (path: string): Promise<UtilizationRep
 };
 
 export const utilizationReportService = {
+  exportAnalysis: async (context: ApiRequestContext) => {
+    const result = await api.requestWithContext<{
+      fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string
+    }>('POST', '/api/reports/utilization-analysis/export', {}, context);
+    if (result?.formatVersion !== 'workos.utilization-analysis/1'
+      || !/^(?:[\p{L}\p{N}_-]+-)?utilization-report\.csv$/u.test(result.fileName)
+      || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+      || !Number.isFinite(Date.parse(result.generatedAt))
+      || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
+      || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.csv !== 'string' || !result.csv) {
+      throw new ApiClientError('Utilization export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    return result;
+  },
   getPlanned: async (): Promise<UtilizationReport> => {
     return (await getBackendUtilizationReport('/api/reports/planned-utilization'))
       ?? buildLocalUtilizationReport('planned');

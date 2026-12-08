@@ -119,6 +119,7 @@ import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
+import {utilizationAnalysisExport} from './modules/reports/utilization-analysis-export.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
@@ -4841,22 +4842,16 @@ const utilizationReportSchema = z.object({
   months: z.coerce.number().int().min(1).max(24).optional(),
 });
 
-const getUtilizationReport = async (req, res, mode) => {
-  const parsed = utilizationReportSchema.safeParse(req.query);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
-    return;
-  }
-
-  const settingsResult = await pool.query('select key, value from system_settings');
+const readUtilizationReport = async (client, req, mode, options) => {
+  const settingsResult = await client.query('select key, value from system_settings');
   const settings = Object.fromEntries(settingsResult.rows.map(row => [row.key, row.value]));
   const expectedWeeklyHours = Number(settings.expectedWeeklyHours ?? 40);
   const highThreshold = Number(settings.utilizationThresholdHigh ?? 100);
   const lowThreshold = Number(settings.utilizationThresholdLow ?? 80);
   const benchThreshold = Number(settings.benchThreshold ?? 20);
 
-  const reportDate = parsed.data.date || todayIso();
-  const forecastMonths = parsed.data.months || 3;
+  const reportDate = options.date ?? todayIso();
+  const forecastMonths = options.months ?? 3;
   const forecastDate = new Date(`${reportDate}T00:00:00.000Z`);
   forecastDate.setUTCMonth(forecastDate.getUTCMonth() + forecastMonths);
   const targetDate = mode === 'forecast' ? forecastDate.toISOString().slice(0, 10) : reportDate;
@@ -4866,8 +4861,7 @@ const getUtilizationReport = async (req, res, mode) => {
   const scopeWhere = buildEmployeeScopeWhere(req, params, 'e');
   const projectScope = buildProjectScopeWhere(req, params, 'p');
 
-  try {
-    const result = await pool.query(`
+  const result = await client.query(`
       with scoped_employees as (
         select e.*,
           coalesce(jsonb_agg(ecdm.country_director_id) filter (where ecdm.country_director_id is not null), '[]'::jsonb) as mapped_country_director_ids
@@ -4985,43 +4979,56 @@ const getUtilizationReport = async (req, res, mode) => {
         case when $7 = 'actual' then coalesce(la.actual_utilization, 0) when el.complete then el.planned_utilization end desc nulls last,
         el.name
     `, params);
-    const measured = result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0);
-    const complete = result.rows.filter(row => row.planned_utilization !== null);
-    res.json({
-      mode,
-      asOfDate: targetDate,
-      sourceDate: reportDate,
-      forecastMonths: mode === 'forecast' ? forecastMonths : null,
-      expectedWeeklyHours,
-      thresholds: {
-        high: highThreshold,
-        low: lowThreshold,
-        bench: benchThreshold,
-      },
-      summary: {
-        rows: result.rows.length,
-        averagePlanned: complete.length !== result.rows.length ? null : result.rows.length
-          ? Number((result.rows.reduce((sum, row) => sum + Number(row.planned_utilization), 0) / result.rows.length).toFixed(1))
-          : 0,
-        actualWorkerCount: measured.length,
-        actualBelowThreshold: measured.filter(row => Number(row.actual_utilization) < lowThreshold || Number(row.actual_utilization) <= benchThreshold).length,
-        averageActual: measured.length
-          ? Number((measured.reduce((sum, row) => sum + Number(row.actual_utilization), 0) / measured.length).toFixed(1))
-          : null,
-        overloaded: complete.filter(row => Number(row.planned_utilization) > highThreshold).length,
-        underutilized: complete.filter(row => {
-          const planned = Number(row.planned_utilization);
-          return planned < lowThreshold && planned > benchThreshold;
-        }).length,
-        bench: complete.filter(row => Number(row.planned_utilization) <= benchThreshold).length,
-      },
-      rows: result.rows,
-    });
+  const measured = result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0);
+  const complete = result.rows.filter(row => row.planned_utilization !== null);
+  return {
+    mode,
+    asOfDate: targetDate,
+    sourceDate: reportDate,
+    forecastMonths: mode === 'forecast' ? forecastMonths : null,
+    expectedWeeklyHours,
+    thresholds: {
+      high: highThreshold,
+      low: lowThreshold,
+      bench: benchThreshold,
+    },
+    summary: {
+      rows: result.rows.length,
+      averagePlanned: complete.length !== result.rows.length ? null : result.rows.length
+        ? Number((result.rows.reduce((sum, row) => sum + Number(row.planned_utilization), 0) / result.rows.length).toFixed(1))
+        : 0,
+      actualWorkerCount: measured.length,
+      actualBelowThreshold: measured.filter(row => Number(row.actual_utilization) < lowThreshold || Number(row.actual_utilization) <= benchThreshold).length,
+      averageActual: measured.length
+        ? Number((measured.reduce((sum, row) => sum + Number(row.actual_utilization), 0) / measured.length).toFixed(1))
+        : null,
+      overloaded: complete.filter(row => Number(row.planned_utilization) > highThreshold).length,
+      underutilized: complete.filter(row => {
+        const planned = Number(row.planned_utilization);
+        return planned < lowThreshold && planned > benchThreshold;
+      }).length,
+      bench: complete.filter(row => Number(row.planned_utilization) <= benchThreshold).length,
+    },
+    rows: result.rows,
+  };
+};
+
+const getUtilizationReport = async (req, res, mode) => {
+  const parsed = utilizationReportSchema.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({error:parsed.error.flatten()});
+  try {
+    res.json(await readUtilizationReport(pool, req, mode, parsed.data));
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: 'Utilization report failed' });
+    res.status(500).json({error:'Utilization report failed'});
   }
 };
+
+app.post('/api/reports/utilization-analysis/export', requireDatabase, requireAuth,
+  requirePermission('reports.view_utilization'), requirePermission('reports.export'),
+  utilizationAnalysisExport({pool:reportExportPool, readUtilizationReport,
+    dateSchema:z.object({date:strictIsoDateSchema.optional()}).strict(), audit,
+    logError:error => console.error('Utilization analysis export failed',error?.code ?? 'UNKNOWN')}));
 
 app.get('/api/reports/planned-utilization', requireDatabase, requireAuth, requirePermission('reports.view_utilization'), (req, res) => {
   getUtilizationReport(req, res, 'planned');

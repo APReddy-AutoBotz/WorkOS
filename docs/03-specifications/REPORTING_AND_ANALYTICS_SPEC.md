@@ -44,6 +44,8 @@ The Data Quality report and its audited CSV surface work-date exceptions for pos
 
 The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. Organization-wide and deployment-wide audit views have read-only controls.
 
+Utilization Analysis in Reports Center and Import / Export uses the server's selected-date utilization roster. The file identifies the source date, latest approved week and compatibility hours denominator. An unknown actual percentage is blank and a measured zero is explicit. The server saves the export history and audit with the report version, date, row count and file checksum before returning the CSV.
+
 Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
