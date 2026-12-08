@@ -131,7 +131,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                     await blocker.query('rollback');
                 blocker.release();
             }
-            assert.equal((await pool.query("select count(*)::int n from assignment_approval_instances where reason='Synthetic late accepted material proposal'")).rows[0].n, 1);
+            const {rows:[late]}=await pool.query("select id from assignment_approval_instances where reason='Synthetic late accepted material proposal'");
+            assert.ok(late);
+            await r.goto(url);
+            const recovered=await readProposal(r,late.id);
+            const withdraw=recovered.getByRole('button',{name:'Withdraw assignment proposal',exact:true});
+            assert.equal(await withdraw.isDisabled(),true);
+            await recovered.getByLabel('Withdrawal reason',{exact:true}).fill('Synthetic withdraw before applying a new reviewer policy');
+            const withdrawal=r.waitForResponse(v=>new URL(v.url()).pathname===base+'/instances/'+late.id+'/withdrawals' && v.request().method()==='POST');
+            await withdraw.click();
+            assert.equal((await withdrawal).status(),201);
+            const saved=recovered.getByRole('region',{name:'Assignment withdrawal receipt'});
+            await saved.getByText('Synthetic withdraw before applying a new reviewer policy',{exact:true}).waitFor();
+            await a.goto(url);
+            const oldReviewer=await readProposal(a,late.id);
+            await oldReviewer.getByRole('region',{name:'Assignment withdrawal receipt'}).waitFor();
+            assert.equal(await oldReviewer.getByRole('button',{name:'Approve material assignment stage',exact:true}).count(),0);
             assert.equal(await amount(), '25');
             assert.deepEqual(errors, []);
             assert.deepEqual(external, []);

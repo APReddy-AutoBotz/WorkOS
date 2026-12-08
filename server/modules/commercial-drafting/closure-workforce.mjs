@@ -9,6 +9,8 @@ const pendingAssignmentProposal = `from assignment_approval_instances i
   where i.organization_id=$1 and i.legal_entity_id=$2 and i.project_id=any($3::text[])
     and ((i.operation_kind='Creation' and a.id is null) or
          (a.employee_id=e.id and a.project_id=p.id and a.organization_id=i.organization_id and a.legal_entity_id=i.legal_entity_id))
+    and not exists (select from approval_records r where r.entity_type='AssignmentProposal'
+      and r.entity_id=i.id::text and r.status='Cancelled')
     and not exists (select 1 from assignment_approval_transitions t where t.instance_id=i.id
       and (t.decision='Rejected' or t.stage+1=jsonb_array_length(policy.definition->'stages')))`;
 

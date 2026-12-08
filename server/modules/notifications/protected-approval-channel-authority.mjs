@@ -58,7 +58,9 @@ const stagedSources = {
     instances:'assignment_approval_instances', policies:'assignment_approval_policies', transitions:'assignment_approval_transitions',
     delegate:`canonical_stage_actor(case when i.operation_kind='Creation' then 'Creation' else 'Material' end,
       i.id,$2,(picked.stage->>'userId')::uuid,$3,$4)`,
-    current:`case when i.operation_kind='Creation'
+    current:`not exists (select from approval_records r where r.entity_type='AssignmentProposal'
+      and r.entity_id=i.id::text and r.status='Cancelled')
+      and case when i.operation_kind='Creation'
       then not exists (select from project_allocations a where a.id=i.assignment_id)
         and not exists (select from assignment_versions v where v.assignment_id=i.assignment_id)
       else exists (select from project_allocations a where a.id=i.assignment_id

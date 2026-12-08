@@ -160,6 +160,12 @@ The native correction transaction reserves external intents with the same canoni
 
 The worker retains the correlation ID, provider outcome and scheduled retry. An accepted provider request has one terminal receipt. Confirmed failures retry with exponential backoff and observe a longer provider-requested delay. A lost or unconfirmed send is held for operator reconciliation. Scope refusals and changed destinations are suppressed. [Graph send acceptance](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0) · [Graph throttling](https://learn.microsoft.com/en-us/graph/throttling)
 
+## Withdraw a pending assignment proposal
+
+The original requester can withdraw an inspected creation or material-change proposal in the original active role and legal entity. The requester must retain assignment management and worker/project access. The command binds the retained source and current decision sequence. The withdrawal receipt, Cancelled projection and before/after audit commit together. Same-request replay returns the original receipt. A completed, rejected, withdrawn or changed stage refuses a new withdrawal.
+
+Withdrawal preserves the existing allocation, source versions, decisions and delivered notices. The retired proposal cannot receive another decision, enter project closure counts or create new stage reminders. Load the current policy before filing a new proposal after a reviewer changes.
+
 ## Employee reassignment during invoice review
 
 Under WOS-IAM-009 and WOS-INV-006, submission records the current employee-link generation of the requester, batch owner, preparer and every configured reviewer. Assigning, removing or replacing a participant’s employee link makes the open review stale. The requester can withdraw it and submit the batch again. The original review remains available in history. The account link change and the next decision serialize on the affected user record.

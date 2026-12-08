@@ -1430,6 +1430,12 @@ In Commercial drafting, use **Reviewed invoice bulk decisions** to choose a scop
 
 A permission or stage refusal leaves that item unchanged. Reload and inspect the source before adding a fresh decision. After an uncertain write, read the original receipt in the original account, role and entity before resuming. Application rollback can restore the prior queue source coverage while retaining the original decisions and data. This change adds no migration.
 
+### Withdraw a pending assignment proposal
+
+Open the retained creation or material-change proposal from the original requester account and role. Inspect the current stage, enter a reason and select **Withdraw assignment proposal**. Reload the same proposal after an uncertain response. A committed withdrawal displays a Cancelled state and a retained receipt. The corresponding **Withdraw Assignment Proposal** audit shows the before and after stage and source token. Load the effective policy before making a new proposal. The original allocation and planning history remain available.
+
+Deploy migration 220 before enabling the withdrawal command. If reverting the application, leave the migration installed. Its database guard continues to refuse decisions on withdrawn proposals. Restore the current application to display their receipt and Cancelled state.
+
 ### Recover a stale invoice review
 
 In **Invoice batch approvals**, inspect the pending review. The original requester uses their original role, enters a reason and selects **Withdraw invoice review**. If the acknowledgement is lost, read the original receipt from the workspace. A confirmed withdrawal unlocks **Inspect withdrawn invoice draft**. Inspect the reserved lines and total, select the currently effective approval policy, confirm the retained lineage and submit the Draft for review. The fresh review starts at its first stage. Check the original review and its withdrawal receipt in retained history.

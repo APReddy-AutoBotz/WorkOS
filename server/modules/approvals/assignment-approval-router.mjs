@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validAssignmentApprovalPolicy } from '../../../shared/assignment-approval.mjs';
 import { validPlannedAssignment } from '../../../shared/assignment-version.mjs';
 import { workApprovalRecipientScope, workApprovalScope as scope, workApprovalFail as fail } from './work-approval-service.mjs';
-import { assignmentDecisionPermissions, assignmentApprovalSource, assignmentApprovalPolicy, assignmentApprovalActor, assignmentApprovalPolicyView, setAssignmentApprovalContext, scopedAssignmentApproval, assignmentApprovalView, proposeAssignmentApproval, decideAssignmentApproval, assignmentCreationSource, proposeAssignmentCreation } from './assignment-approval-service.mjs';
+import { assignmentDecisionPermissions, assignmentApprovalSource, assignmentApprovalPolicy, assignmentApprovalActor, assignmentApprovalPolicyView, setAssignmentApprovalContext, scopedAssignmentApproval, assignmentApprovalView, proposeAssignmentApproval, decideAssignmentApproval, withdrawAssignmentApproval, assignmentCreationSource, proposeAssignmentCreation } from './assignment-approval-service.mjs';
 export const registerAssignmentApprovalRoutes = (router, o, { config, handle, parse, uuid, hash, date, reason }) => {
     const read = ['projects.view', 'allocations.view'].map(o.requirePermission), manage = o.requirePermission('allocations.manage'), decide = assignmentDecisionPermissions.map(o.requirePermission);
     router.get('/assignments/choices', ...config, manage, ...read, handle(false, async (c, req) => {
@@ -77,5 +77,14 @@ export const registerAssignmentApprovalRoutes = (router, o, { config, handle, pa
         return { instances, nextAfter: rows.length > 20 ? rows[19].id : null };
     }));
     router.get('/assignments/instances/:id', ...read, handle(false, async (c, req) => { parse(z.object({}).strict(), req.query); const id = parse(uuid, req.params.id); return { instance: assignmentApprovalView(await scopedAssignmentApproval(c, req, id, o)) }; }));
+    router.post('/assignments/instances/:id/withdrawals', ...read, manage, handle(true, async (c, req) => {
+        const id = parse(uuid, req.params.id);
+        const {expectedOwnerKey, ...input} = parse(z.object({
+            expectedOwnerKey:hash, expectedSourceToken:hash, expectedSequence:z.number().int().min(0).max(9),
+            requestId:uuid, reason,
+        }).strict(), req.body);
+        const out = await withdrawAssignmentApproval(c, req, id, input, o);
+        return {status:out.replayed ? 200 : 201,body:out};
+    }, {sourceLock:true}));
     router.post('/assignments/instances/:id/decisions', ...decide, handle(true, async (c, req) => { const id = parse(uuid, req.params.id), d = parse(z.object({ expectedOwnerKey: hash, expectedSourceToken: hash, expectedSequence: z.number().int().min(0).max(9), requestId: uuid, decision: z.enum(['Approved', 'Rejected']), reason }).strict(), req.body), { expectedOwnerKey, ...input } = d, out = await decideAssignmentApproval(c, req, id, input, o); return { status: out.replayed ? 200 : 201, body: out }; }, { sourceLock: true }));
 };

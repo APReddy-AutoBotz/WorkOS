@@ -246,6 +246,7 @@ const expected = [
   '217_wos05_timed_approval_delivery_audits',
   '218_wos07_integration_alert_effective_scope',
   '219_wos07_finance_delivery_health_index',
+  '220_wos05_assignment_proposal_withdrawal',
 ];
 
 export function expectedMigrationsFrom(first) {
