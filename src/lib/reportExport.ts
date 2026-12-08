@@ -1,5 +1,6 @@
 import { adminService, allocationService, clientService, employeeService, projectService, timesheetService, utilizationReportService } from '../services/api';
 import { downloadCsv, downloadCsvText } from './csv';
+import {brandedCsvFilename} from '../../shared/report-filename.mjs';
 
 import { productConfig } from '../config/productConfig';
 import { term, termPlural, termPluralTitle, termTitle } from '../config/terminology';
@@ -59,10 +60,7 @@ export const downloadAuditedCsv = async (
   return matchesScope(expectedScope, getOrganizationScope()) ? 'completed' : 'completed-original-scope';
 };
 
-export const brandedReportFilename = (filename: string) => {
-  const brand = productConfig.reportBrand.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '');
-  return brand ? brand + '-' + filename : filename;
-};
+export const brandedReportFilename = (filename: string) => brandedCsvFilename(filename, productConfig.reportBrand);
 
 export const downloadReportExport = async (id: string) => {
   const expectedScope = getOrganizationScope();
@@ -92,6 +90,15 @@ export const downloadReportExport = async (id: string) => {
     }
     rows = await adminService.getAuditLogs();
   } else {
+    if (!isDemoFallbackAllowed() || await checkBackend()) {
+      if (!matchesScope(expectedScope,getOrganizationScope())) return 'cancelled';
+      const context = captureRateContext();
+      if (!context) throw new Error('Select an active scope before downloading utilization analysis.');
+      const result = await utilizationReportService.exportAnalysis(context);
+      if (!isRateContextCurrent(context)) return 'cancelled';
+      downloadCsvText(result.fileName,result.csv);
+      return 'completed';
+    }
     const [employees, report] = await Promise.all([employeeService.getAll(), utilizationReportService.getPlanned()]);
     const verifiedPlans = new Map(report.rows.map(worker => [worker.id, worker]));
     rows = employees.map(e => ({

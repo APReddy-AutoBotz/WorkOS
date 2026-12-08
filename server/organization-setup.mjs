@@ -85,6 +85,13 @@ export const resolveOrganizationScope = async (database, request) => {
 const asOfPredicate = (alias, parameter) =>
   `${alias}.effective_from <= ${parameter} and (${alias}.effective_to is null or ${alias}.effective_to >= ${parameter})`;
 
+export const readOrganizationReportBranding = async (client, organizationId, asOf) => {
+  const {rows:[profile]} = await client.query(`select name as "organizationName",product_display_name as "productName",branding
+    from organization_profile_versions p where organization_id=$1 and (p.created_by is not null or p.branding is not null) and ${asOfPredicate('p','$2')}
+    order by effective_from desc limit 1`,[organizationId,asOf]);
+  return profile;
+};
+
 const isLocale = value => { try { return Intl.getCanonicalLocales(value).length === 1; } catch { return false; } };
 const isTimeZone = value => { try { new Intl.DateTimeFormat('en', { timeZone:value }).format(); return true; } catch { return false; } };
 const isFiscalStart = value => {
@@ -577,10 +584,7 @@ export const registerOrganizationSetupRoutes = ({
     const row=result.rows[0];
     const termsResponse=row?{...row,terms:normalizeTerminologyTerms(row.terms)}:{terms:{}};
     if(req.query.includeBrand !== '1') return res.json(termsResponse);
-    const brand=await pool.query(`select name as "organizationName",product_display_name as "productName",branding
-      from organization_profile_versions p where organization_id=$1 and (p.created_by is not null or p.branding is not null) and ${asOfPredicate('p','$2')}
-      order by effective_from desc limit 1`,[req.organizationScope.organizationId,asOf]);
-    const profile=brand.rows[0];
+    const profile=await readOrganizationReportBranding(pool, req.organizationScope.organizationId, asOf);
     const releases = req.query.includeReleases === '1'
       ? {releases:await effectiveReleases(pool, req.organizationScope.organizationId)} : {};
     res.set('Cache-Control','no-store').json({...termsResponse,...releases,...(profile ? {brand:{...brandingSchema.parse(profile.branding ?? {}),

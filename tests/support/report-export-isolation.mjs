@@ -26,6 +26,8 @@ export async function verifyReportExportIsolation(pool, request) {
       status: 200, count: 'recordCount', digestField: 'sha256'},
     {path: '/api/reports/data-quality/export', method: 'POST', body: () => ({}), action: 'Export Data Quality',
       status: 200, count: 'issueCount', digestField: 'sha256'},
+    {path: '/api/reports/utilization-analysis/export', method: 'POST', body: () => ({date:'2024-02-01'}), action: 'Export Utilization Analysis',
+      status: 200, digestField: 'sha256'},
   ];
   const blocker = await pool.connect();
   const readBudgetMs = 2000;
@@ -42,7 +44,7 @@ export async function verifyReportExportIsolation(pool, request) {
     await blocker.query('lock table audit_logs in share mode');
     const startExport = command => request(command.path, {method: command.method, body: command.body?.()})
       .then(result => ({command, result}));
-    const active = commands.slice(2).map(startExport);
+    const active = commands.slice(2,4).map(startExport);
     exports = Promise.allSettled(active);
     const waiters = async () => (await pool.query(`select count(*)::int as waiting from pg_locks
       where database = (select oid from pg_database where datname = current_database())
@@ -74,7 +76,7 @@ export async function verifyReportExportIsolation(pool, request) {
     await reads;
   }
   assert.ok(readResults, `Interactive reads exceeded ${readBudgetMs} ms with ${observedWaiters} export transactions waiting`);
-  assert.equal(observedWaiters, 2, 'All four export routes must share the bounded transaction capacity');
+  assert.equal(observedWaiters, 2, 'All export routes must share the bounded transaction capacity');
   for (const read of readResults) assert.equal(read.status, 200, JSON.stringify(read.body));
   assert.equal(readResults[0].body.latest_approved.length, 250);
   assert.equal(readResults[2].body.result.controls.approvedEntryCount, 200);

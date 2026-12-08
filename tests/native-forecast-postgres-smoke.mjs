@@ -1,6 +1,7 @@
 import {actualPercent} from '../shared/actual-work.mjs';
+import {quoteCsvCell} from '../shared/csv-cell.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
-import {sumHours} from '../shared/work-hours.mjs';
+import {canonicalHours,sumHours} from '../shared/work-hours.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
@@ -176,6 +177,66 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    assert.equal(restricted.body.summary.bench,restricted.body.rows.filter(row=>row.utilization_band==='Bench').length);
    assert.equal(worker.actual_utilization,fullWorker.actual_utilization);
    assert.ok(Number(fullWorker.planned_utilization)>0);
+ }
+ const utilizationExport = '/api/reports/utilization-analysis/export';
+ const prepareExport = (date, options={}) => request(utilizationExport,{...options,method:'POST',body:{date}});
+ const auditResult = async (response, date, options={}) => {
+   assert.equal(response.status,200,JSON.stringify(response.body));
+   const {csv, recordCount, sha256, sourceDate, fileName, formatVersion} = response.body;
+   const observed = await request('/api/reports/planned-utilization?date='+date,options);
+   assert.equal(observed.status,200,JSON.stringify(observed.body));
+   const {rows,expectedWeeklyHours} = observed.body;
+   const expected = rows.map(row => [
+     row.employee_id,row.name,row.department,row.country,
+     row.planned_utilization === null ? '' : canonicalHours(row.planned_utilization),
+     row.latest_approved_week && expectedWeeklyHours>0 ? canonicalHours(row.actual_utilization) : '',
+     row.active_project_count,row.status,date,row.latest_approved_week?.slice(0,10),expectedWeeklyHours,
+   ].map(quoteCsvCell).join(','));
+   assert.equal(sourceDate,date);
+   assert.equal(formatVersion,'workos.utilization-analysis/1');
+   assert.equal(sha256,sha(csv));
+   assert.equal(recordCount,rows.length);
+   assert.deepEqual(csv.split('\n').slice(1),expected);
+   const correlationId=response.response.headers.get('x-correlation-id');
+   const {rows:[receipt]}=await pool.query(
+     `select a.new_value, a.legal_entity_id, h.file_name, h.total_rows, h.channel
+       from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+       where a.correlation_id=$1 and a.action='Export Utilization Analysis'`,[correlationId]);
+   assert.equal(receipt.legal_entity_id,f.legalEntityId);
+   assert.equal(receipt.file_name,fileName);
+   assert.equal(receipt.total_rows,recordCount);
+   assert.equal(receipt.channel,'Utilization Analysis');
+   assert.deepEqual(receipt.new_value.filters,{date,roster:'scoped eligible workers'});
+   assert.equal(receipt.new_value.sha256,sha256);
+   assert.equal(receipt.new_value.bytes,Buffer.byteLength(csv));
+   return {rows,expected,csv};
+ };
+ const restrictedExport=await auditResult(await prepareExport(today,scoped),today,scoped);
+ assert.doesNotMatch(restrictedExport.csv,/SYN-HIDDEN|confidential|synthetic-hidden-forecast-project/);
+ assert.equal(restrictedExport.rows.find(row=>row.id===f.ownerId).planned_utilization,null);
+ const measuredZero=await auditResult(await prepareExport('2020-04-05'),'2020-04-05');
+ const missingWeek=await auditResult(await prepareExport('2020-03-14'),'2020-03-14');
+ const workerCsv=(result)=>result.expected[result.rows.findIndex(row=>row.id===f.ownerId)].split(',');
+ assert.equal(workerCsv(measuredZero)[5],quoteCsvCell(0));
+ assert.equal(workerCsv(missingWeek)[5],quoteCsvCell(null));
+ assert.equal((await prepareExport(today,{authenticated:false})).status,401);
+ assert.equal((await request(utilizationExport,{method:'POST',body:{date:today,worker:f.foreignOwnerId},...scoped})).status,400);
+ await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
+ assert.equal((await prepareExport(today,scoped)).status,403);
+ await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
+ const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Utilization Analysis'")).rows[0].n;
+ const historyBeforeFailure=await utilizationHistoryCount();
+ await pool.query(`create function synthetic_refuse_utilization_audit() returns trigger language plpgsql
+   as $$begin raise exception 'Synthetic receipt refusal'; end$$;
+   create trigger synthetic_refuse_utilization_audit before insert on audit_logs for each row
+   when (new.action='Export Utilization Analysis') execute function synthetic_refuse_utilization_audit()`);
+ try {
+   const refused=await prepareExport(today,scoped);
+   assert.equal(refused.status,503);
+   assert.equal(refused.body.csv,undefined);
+   assert.equal(await utilizationHistoryCount(),historyBeforeFailure);
+ } finally {
+   await pool.query('drop trigger synthetic_refuse_utilization_audit on audit_logs; drop function synthetic_refuse_utilization_audit()');
  }
  assert.equal(restrictedPlan.status,200,JSON.stringify(restrictedPlan.body));
  const mixed=restrictedPlan.body.rows.find(row=>row.employee_id===f.ownerId);
