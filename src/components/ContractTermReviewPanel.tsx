@@ -1,3 +1,4 @@
+import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
@@ -123,6 +124,11 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
       <StageDeadline deadline={active.stageDeadline}/>
       <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
       <CommercialReviewDelegationEvidence review={active}/>
+      <CommercialReviewWithdrawal key={active.id+':'+active.stage} review={active} disabled={busy||!context.canManage}
+        onWithdraw={command=>void run(async()=>{
+          await service.withdrawContractTermReview(contractId,active.id,context,command);
+          if (isCurrent()) await refresh();
+        })}/>
       <Terms label="Published source terms" terms={active.previousTerms}/>
       <Terms label="Proposed contract terms" terms={active.terms}/>
       <ol>{active.history.map(row=><li key={row.sequence}>{row.outcome} · {row.role} · {row.reason}</li>)}</ol>

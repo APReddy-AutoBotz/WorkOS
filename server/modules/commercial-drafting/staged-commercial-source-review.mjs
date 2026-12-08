@@ -2,6 +2,8 @@ import {createHash, randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
 import {fail} from './contracts.mjs';
+import {commercialActiveDraftSql,commercialWithdrawalAvailable,commercialWithdrawalFields,commercialWithdrawalInput,
+  withdrawCommercialReview} from './commercial-review-withdrawal.mjs';
 import {stagedCommercialReview} from './budget-approvals.mjs';
 import {beginStagedReviewAudit,stagedReviewAuditValues} from './staged-review-audit.mjs';
 import {commercialReviewNoticeSettings,validateCommercialReviewNotices} from './review-stage-notices.mjs';
@@ -79,10 +81,10 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   }
 
   async function view(c,r,row) {
-    const state=await history(c,row);
+    const state=await history(c,row), owns=row.proposer_id===r.user.sub&&row.proposer_role===r.user.activeRole;
     return {id:row.id,policyId:row.policy_id,status:state.status,stage:state.stage,terms:row.after_terms,reason:source.reason(row.command),
       ...source.reviewFields?.(r,row),
-      owns:row.proposer_id===r.user.sub&&row.proposer_role===r.user.activeRole,
+      owns,...commercialWithdrawalFields(state,owns),
       canDecide:commercialReviewCanDecide(state,row.stages,actor(r)),
       ...(state.stageDeadline?{stageDeadline:state.stageDeadline}:{}),
       ...(state.noticeHistory?.length?{stageNoticeHistory:state.noticeHistory}:{}),
@@ -179,8 +181,9 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
     if (record.released || (await policy(c,r)).active!==input.expectedPolicyId) stale();
     const active=await one(c,'select * from budget_approval_policies where id=$1',[input.expectedPolicyId]);
     const terms=await evidence(c,r,command,record);
+    const live=commercialActiveDraftSql(await commercialWithdrawalAvailable(c),'d');
     const existing=await one(c,`${selectReview} and d.policy_id=$4 and d.after_terms=$5::jsonb
-      and not exists(select from budget_approval_transitions where draft_id=d.id and outcome='Rejected') limit 1`,
+      and ${live} and not exists(select from budget_approval_transitions where draft_id=d.id and outcome='Rejected') limit 1`,
     [...keys(r),active.id,JSON.stringify(terms.after)]);
     if (existing) stale();
     const changeOwner=await owner(c,r,active.owner_user_id,active.owner_role);
@@ -236,6 +239,12 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
       {status:saved.status,stage:saved.stage,...(delegationBindingId?{delegationBindingId}:{})},{sequence,outcome:input.outcome});
     return saved;
   },decidePermission));
+
+  router.post(`${path}/:draftId/withdrawals`,handle(commercialWithdrawalInput,true,async(c,r,input)=>{
+    const row=await review(c,r), state=await history(c,row);
+    await withdrawCommercialReview(c,r,row,state,input,audit);
+    return view(c,r,row);
+  },manage));
 
   router.post(`${path}/:draftId/${finalAction}`,handle(finalSchema,true,async(c,r,input)=>{
     const row=await review(c,r);

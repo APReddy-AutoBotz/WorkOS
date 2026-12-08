@@ -274,7 +274,24 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await budgetAudit(type,id,saved.id,proposal.expectedPolicyId);
       return inspectDelegatedCommercialCorrection(pool,{request,review:returned,source:'Budget',author:applicant,owner,delegate,grant});
     }
+    async function withdrawAndRetainBudget(path,proposal) {
+      const [, , type,id]=path.split('/');
+      const scan=closureReviewBlockers(pool,type,type==='Engagement'?{engagementIds:[id]}:{projectIds:[id]});
+      const initial=await scan(applicant);
+      const drafted=expect(await post(`${path}/budget-drafts`,{...proposal,draftId:randomUUID()}),201);
+      const reviewPath=`${path}/budget-drafts/${drafted.id}`;
+      const pending=expect(await post(reviewPath+'/submit',{requestId:randomUUID()}),201);
+      assert.equal(pending.canWithdraw,true);
+      assert((await scan(applicant)).includes('awaitingDecision'));
+      const withdrawn=expect(await post(reviewPath+'/withdrawals',{requestId:randomUUID(),
+        expectedPolicyId:proposal.expectedPolicyId,expectedStage:0,reason:'Synthetic obsolete budget request'}),201);
+      assert.equal(withdrawn.status,'Withdrawn');
+      assert.equal(withdrawn.withdrawal.actorId,applicant.id);
+      assert.deepEqual(withdrawn.history,pending.history);
+      assert.deepEqual(await scan(applicant),initial);
+    }
     const engagementDeliveries=await rejectDelegatedBudget(engagementPath,command,grantReceipt.delegation);
+    await withdrawAndRetainBudget(engagementPath,command);
     const delegated=await submitAndAdopt(engagementPath,{...command,draftId:randomUUID()},[delegate,second],{engagementTiming:true});
     const revokedGrant=await grantReceipt.revoke();
     expect(revokedGrant,201);
@@ -297,6 +314,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       amendment:{...projectTerms,previewToken:projectPreview.previewToken}};
     const projectDeliveries=await rejectDelegatedBudget(projectPath,projectCommand,projectGrant.delegation);
     await verifyCommercialCorrectionEmails(pool,{databaseUrl,identities,deliveryIds:[...engagementDeliveries,...projectDeliveries]});
+    await withdrawAndRetainBudget(projectPath,projectCommand);
     await submitAndAdopt(projectPath,projectCommand,delegatedTiming?[delegate]:[first],
       delegatedTiming?{grant:projectGrant,timing:true}:{});
     assert.equal((await pool.query('select count(*)::int n from commercial_amendments where budget_approval_id is not null')).rows[0].n,2);

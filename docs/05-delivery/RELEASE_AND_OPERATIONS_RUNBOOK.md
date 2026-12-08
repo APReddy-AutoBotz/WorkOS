@@ -1041,6 +1041,14 @@ Apply migration 061 before serving calendar-backed full-day leave. Retain the im
 
 Run migration 062 before enabling the updated Forecast page. The migration creates an empty forecast evidence table. To recover from an application regression, keep the migration and retained exports and roll forward with a corrected application. Older applications can reject the newer migration ledger.
 
+## Withdraw a pending commercial review
+
+Apply migration 223 through the standard database upgrade. From closure preflight, identify the pending budget, release, term or valuation policy review that needs revalidation. Open the source workspace in the original requester's role, select the retained proposal, enter a reason and choose **Withdraw commercial proposal**. The same account and role must still have proposal authority in the legal entity. An approved proposal follows its existing application workflow.
+
+After an interrupted response, reload the source review list and reopen the proposal. Read the withdrawal receipt and earlier stage history. Rerun closure preflight. When the change is still required, inspect the current source and prepare a fresh proposal under the effective policy before requesting another decision.
+
+Keep migration 223 and the backend that recognizes its receipts during recovery so closure and overdue notices continue to account for the disposition. Verify that the withdrawn review is available in history and that other pending and approved obligations still appear in closure preflight.
+
 ## Replace a pending invoice correction review
 
 Apply migration 222 through the regular database upgrade. In **Invoice CSV export**, open the original retained invoice, select its line and load the reversal or adjustment. Choose **Check reversal reviewers** or **Check adjustment reviewers**. After reviewing the effective policy, enter a reason and select **Replace pending review**. The account and role that requested the correction must retain submission authority for the entire invoice.

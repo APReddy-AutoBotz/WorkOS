@@ -11,6 +11,8 @@ import {commercialReviewPolicyAudit,commercialReviewPolicyAuditColumns} from './
 import {beginStagedReviewAudit,stagedReviewAuditValues} from './staged-review-audit.mjs';
 import {commercialReviewCanDecide,commercialReviewDelegations,commercialReviewStageDelegate} from './review-delegation.mjs';
 import {commercialPromptKey, enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
+import {commercialActiveDraftSql,commercialWithdrawalAvailable,commercialWithdrawalFields,commercialWithdrawalInput,
+  readCommercialWithdrawal,withdrawCommercialReview} from './commercial-review-withdrawal.mjs';
 import {budgetReviewDecisionPermissions,commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
 
 const manage = 'commercial.amendments.manage';
@@ -159,11 +161,14 @@ async function history(c,row) {
     [row.id,row.organization_id,row.legal_entity_id]);
   if (!rows.length) return {rows,status:'Draft',stage:null};
   const {status,currentStage}=approvalState(row.stages,rows.slice(1).map(t=>({sequence:t.sequence,stage:t.sequence-1,decision:t.outcome})));
-  const stageDeadline=rows[0].due_at?{stage:currentStage,dueAt:rows[0].due_at,observedAt:rows[0].observed_at,overdue:rows[0].overdue}:null;
+  const applied=row.amendment_id||row.released_order_id||row.published_version_id;
+  const disposition=status==='Pending' && !applied?await readCommercialWithdrawal(c,row.id):{};
+  const stage=disposition.withdrawal?null:currentStage;
+  const stageDeadline=stage!==null&&rows[0].due_at?{stage,dueAt:rows[0].due_at,observedAt:rows[0].observed_at,overdue:rows[0].overdue}:null;
   const noticeHistory=row.stage_notices?await commercialReviewStageNoticeHistory(c,row.id):[];
-  const delegations=rows[0].has_delegations?await commercialReviewDelegations(c,row.id,currentStage):[];
-  return {rows,status:row.amendment_id||row.released_order_id||row.published_version_id?'Applied':status,
-    stage:currentStage,stageDeadline,noticeHistory,delegations};
+  const delegations=rows[0].has_delegations?await commercialReviewDelegations(c,row.id,stage):[];
+  return {...disposition,rows,status:applied?'Applied':disposition.withdrawal?'Withdrawn':status,
+    stage,stageDeadline,noticeHistory,delegations};
 }
 
 function view(row,state,actor) {
@@ -171,6 +176,7 @@ function view(row,state,actor) {
   return {id:row.id,policyId:row.policy_id,status:state.status,stage:state.stage,createdAt:row.created_at,
     before:row.before_terms,after:row.after_terms,effectiveOn:row.command.effectiveOn,reason:row.command.reason,
     amendmentId:row.amendment_id??null,owns,canDecide:commercialReviewCanDecide(state,row.stages,actor),
+    ...commercialWithdrawalFields(state,owns),
     ...(state.stageDeadline?{stageDeadline:state.stageDeadline}:{}),
     ...(state.noticeHistory?.length?{stageNoticeHistory:state.noticeHistory}:{}),
     ...(state.delegations?.length?{delegations:state.delegations}:{}),
@@ -205,7 +211,9 @@ async function transition(c,r,row,sequence,outcome,requestId,comment) {
 }
 
 async function rejectConcurrentReview(c,r,policyId,command,draftId) {
+  const active=commercialActiveDraftSql(await commercialWithdrawalAvailable(c),'d');
   const pending=await one(c,`${selectDraft} and d.policy_id=$5 and d.id<>$6 and a.id is null and d.command @> $7::jsonb
+    and ${active}
     and exists(select 1 from budget_approval_transitions t where t.draft_id=d.id and t.sequence=0)
     and not exists(select 1 from budget_approval_transitions t where t.draft_id=d.id and
       (t.outcome='Rejected' or t.sequence=jsonb_array_length(p.stages))) limit 1`,[...source(r),policyId,draftId,
@@ -283,7 +291,7 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       fail(422,'BUDGET_APPROVAL_CHANGE_REQUIRED','The proposed terms do not meet the effective budget review policy.');
     await rejectConcurrentReview(c,r,active.id,command,input.draftId);
     const conflicts=await c.query(`${selectDraft} and d.policy_id=$5 and d.witness=$6 and a.id is null`,[...keys,active.id,witness]);
-    for (const prior of conflicts.rows) if ((await history(c,prior)).status!=='Rejected') stale();
+    for (const prior of conflicts.rows) if (!['Rejected','Withdrawn'].includes((await history(c,prior)).status)) stale();
     const author=await identity(c,r,currentActor(r),requester,true);
     for (const stage of active.stages) await ensureReviewer(c,r,stage,{...owner,employeeId},author);
     const audited=await beginBudgetAudit(c,r);
@@ -346,6 +354,12 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       {sequence:decision.sequence,outcome:decision.outcome});
     return view(row,result,currentActor(r));
   },decide));
+
+  router.post(`${path}/budget-drafts/:draftId/withdrawals`,handle(commercialWithdrawalInput,true,async(c,r,input)=>{
+    const row=await readDraft(c,r), state=await history(c,row);
+    await withdrawCommercialReview(c,r,row,state,input,audit);
+    return view(row,await history(c,row),currentActor(r));
+  },manage));
 
   router.post(`${path}/budget-drafts/:draftId/adopt`,handle(empty,true,async(c,r)=>{
     const row=await readDraft(c,r);

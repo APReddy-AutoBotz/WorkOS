@@ -1,5 +1,6 @@
+import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {budgetApprovalRequest,budgetApprovals,type BudgetSource,type BudgetApprovalWorkspace,type BudgetProposal} from '../services/budgetApprovals';
+import {budgetApprovalRequest,budgetApprovals,withdrawBudgetReview,type BudgetSource,type BudgetApprovalWorkspace,type BudgetProposal} from '../services/budgetApprovals';
 import {isCommercialAmendmentContextCurrent,type AmendmentTerms,type CommercialAmendmentContext} from '../services/commercialAmendments';
 import {authService} from '../services/authService';
 import {getEffectivePermissions} from '../services/permissions';
@@ -155,6 +156,11 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
         <StageDeadline deadline={active.stageDeadline}/>
         <CommercialReviewNoticeHistory rows={active.stageNoticeHistory}/>
         <CommercialReviewDelegationEvidence review={active}/>
+        <CommercialReviewWithdrawal key={active.id+':'+active.stage} review={active} disabled={busy||!canManage}
+          onWithdraw={command=>void execute(async()=>{
+            await withdrawBudgetReview(context,type,id,active.id,command);
+            if (current()) await load();
+          })}/>
         <p>{active.reason}</p>
         <table className="w-full text-left text-sm"><thead><tr><th>Terms</th><th>Before</th><th>Proposed</th></tr></thead>
           <tbody>{fields.filter(([key])=>active.before[key]!==undefined||active.after[key]!==undefined).map(([key,label])=><tr key={key}>
