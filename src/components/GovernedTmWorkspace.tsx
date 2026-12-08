@@ -1,6 +1,7 @@
 import {validTmEntryCap} from '../../shared/governed-tm-valuation.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { TmPolicyReviewPanel } from './TmPolicyReviewPanel';
+import type {CommercialReviewPage} from '../services/commercialReviewTiming';
 import { ApiClientError } from '../services/apiClient';
 import { describeRateConflict, approvedRateSources } from '../services/approvedRateSources';
 import {
@@ -123,6 +124,7 @@ const TmEngagement = ({
   const [publicationReviewPolicyId,setPublicationReviewPolicyId]=useState<string|null>(null);
   const [reviewWorkspace,setReviewWorkspace]=useState<TmPolicyReviewWorkspace|null>(null);
   const [reviewSelection,setReviewSelection]=useState('');
+  const [reviewPage,setReviewPage]=useState<CommercialReviewPage>({});
   const clearSummary = () => {
     setMemberPage(null);
     setSummary(null);
@@ -148,6 +150,7 @@ const TmEngagement = ({
     setPublicationReviewPolicyId(null);
     setReviewWorkspace(null);
     setReviewSelection('');
+    setReviewPage({});
     setEffective('');
     setCurrency('');
     setPrecision('');
@@ -226,9 +229,11 @@ const TmEngagement = ({
       setRates(null);
       setSnapshot(null);
     });
-  const refreshPolicyReviews=async(c:RateContext,overdueOnly=false)=>{
-    const reviews=await tmPolicyReviews.load(engagementId,c,overdueOnly);
+  const refreshPolicyReviews=async(c:RateContext,request:CommercialReviewPage={})=>{
+    const reviews=await tmPolicyReviews.load(engagementId,c,request);
     setReviewWorkspace(reviews);
+    setReviewPage(request);
+    setReviewSelection(previous=>reviews.drafts.some(row=>row.id===previous)?previous:'');
     setPublicationReviewPolicyId(reviews.currentPolicyId);
     return reviews;
   };
@@ -511,9 +516,11 @@ const TmEngagement = ({
       <button type="button" disabled={busy || !!pending} onClick={()=>void run(async(c)=>{await refreshPolicyReviews(c);})}>
         Load valuation policy reviews
       </button>
-      {reviewWorkspace&&<TmPolicyReviewPanel engagementId={engagementId} workspace={reviewWorkspace} selection={reviewSelection}
+      {reviewWorkspace&&<TmPolicyReviewPanel engagementId={engagementId} workspace={reviewWorkspace} page={reviewPage} selection={reviewSelection}
         setSelection={setReviewSelection} disabled={busy||!!pending} canPublish={canPolicy} run={run}
-        refresh={async(c,overdueOnly)=>{await refreshPolicyReviews(c,overdueOnly);}} onPublished={id=>{
+        refresh={async(c,request)=>{await refreshPolicyReviews(c,request);}}
+        onWithdrawal={saved=>setReviewWorkspace(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)})}
+        onPublished={id=>{
           setPolicies(null);
           setSources([]);
           setEffectivePolicy(null);

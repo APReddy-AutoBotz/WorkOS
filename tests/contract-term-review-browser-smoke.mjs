@@ -103,31 +103,56 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button(manager,'Load contract term reviews').click();
       await manager.getByLabel('Contract term proposal',{exact:true}).selectOption(reviewId);
       await manager.getByText('Published',{exact:true}).waitFor();
-      const proposed=await request(`${base}/term-reviews`,{method:'POST',body:{
-        draftId:randomUUID(),expectedPolicyId:(await request(base)).body.termReviewPolicyId,
-        revision:{...revision,expectedVersion:2,effectiveFrom:addUtcDays(revision.effectiveFrom,1)},
-      }});
-      assert.equal(proposed.status,201,JSON.stringify(proposed.body));
-      const withdrawId=proposed.body.id;
-      const submitted=await request(`${base}/term-reviews/${withdrawId}/submit`,{method:'POST',body:{requestId:randomUUID()}});
-      assert.equal(submitted.status,201,JSON.stringify(submitted.body));
+      const termReviews=`${base}/term-reviews`;
+      const expectedPolicyId=(await request(base)).body.termReviewPolicyId;
+      const saveProposal=async billingTerms=>{
+        const proposed=await request(termReviews,{method:'POST',body:{draftId:randomUUID(),expectedPolicyId,
+          revision:{...revision,expectedVersion:2,billingTerms,effectiveFrom:addUtcDays(revision.effectiveFrom,1)}}});
+        assert.equal(proposed.status,201,JSON.stringify(proposed.body));
+        return proposed.body.id;
+      };
+      const submitProposal=async id=>{
+        const submitted=await request(`${termReviews}/${id}/submit`,{method:'POST',body:{requestId:randomUUID()}});
+        assert.equal(submitted.status,201,JSON.stringify(submitted.body));
+      };
+      const withdrawId=await saveProposal('Synthetic older pending contract change');
+      await submitProposal(withdrawId);
+      const otherId=await saveProposal('Synthetic pending contract change to retain');
+      await submitProposal(otherId);
+      for(let i=0;i<20;i++) await saveProposal('Synthetic later contract proposal '+i);
       await button(manager,'Load contract term reviews').click();
+      const older=button(manager,'Load older contract term reviews');
+      await older.waitFor();
       const proposals=manager.getByLabel('Contract term proposal',{exact:true});
+      assert.equal(await proposals.locator('option').count(),21);
+      assert(!(await proposals.locator('option').evaluateAll(options=>options.map(option=>option.value))).includes(withdrawId));
+      await older.click();
       await proposals.selectOption(withdrawId);
+      await manager.getByText('Pending · Stage 1',{exact:true}).waitFor();
+      await inspect();
+      await row.getByRole('cell',{name:'2',exact:true}).waitFor();
       const reason='Synthetic withdrawn revision after inspection';
       await manager.getByLabel('Commercial withdrawal reason').fill(reason);
-      const withdrawal=manager.waitForResponse(response=>response.request().method()==='POST'
-        && new URL(response.url()).pathname.endsWith(`${base}/term-reviews/${withdrawId}/withdrawals`));
+      let withdrawalStatus;
+      await manager.route('**'+termReviews+'/'+withdrawId+'/withdrawals',async route=>{
+        withdrawalStatus=(await route.fetch()).status();
+        await route.abort();
+      },{times:1});
       await button(manager,'Withdraw commercial proposal').click();
-      const saved=await withdrawal;
-      assert.equal(saved.status(),201,await saved.text());
+      await manager.getByRole('group',{name:'Contract term review',exact:true}).getByRole('alert').waitFor();
+      assert.equal(withdrawalStatus,201);
+      await button(manager,'Reload this contract term page').click();
       const receipt=manager.getByRole('region',{name:'Commercial proposal withdrawal receipt'});
       await receipt.getByText(reason,{exact:true}).waitFor();
-      await button(manager,'Load contract term reviews').click();
-      await proposals.selectOption(withdrawId);
-      await receipt.getByText(reason,{exact:true}).waitFor();
+      await manager.getByRole('region',{name:'Selected contract term proposal'}).getByText(/Submitted ·/).waitFor();
       await inspect();
-      await closure.getByText('No visible reviews are pending or awaiting application.',{exact:true}).waitFor();
+      await row.getByRole('cell',{name:'1',exact:true}).waitFor();
+      assert.deepEqual(await row.getByRole('cell').allTextContents(),['1','0']);
+      await proposals.selectOption(otherId);
+      await manager.getByText('Pending · Stage 1',{exact:true}).waitFor();
+      await button(manager,'Load contract term reviews').click();
+      await button(manager,'Load older contract term reviews').waitFor();
+      assert(!(await proposals.locator('option').evaluateAll(options=>options.map(option=>option.value))).includes(withdrawId));
       const {versions}= (await request(base)).body;
       assert.equal(versions.find(version=>version.id===publishedVersionId)?.value,revision.value);
     } finally {

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {commercialReviewStatus,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
+import {commercialReviewNextBefore,commercialReviewStatus,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
 import {api,ApiClientError} from './apiClient';
 import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings} from './commercialReviewTiming';
 import {assertCommercialAmendmentContext,normalizeAmendmentTerms,type AmendmentInput,type CommercialAmendmentContext} from './commercialAmendments';
@@ -18,7 +18,7 @@ const draft = z.object({id,policyId:id,status:commercialReviewStatus,...commerci
 const threshold=z.string().regex(/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/).optional();
 const workspace=z.object({currentPolicyId:id.nullable(),latestPolicyId:id.nullable(),
   minimumBudgetValue:threshold,latestMinimumBudgetValue:threshold,latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,
-  drafts:z.array(draft).max(20)}).strict()
+  nextBefore:commercialReviewNextBefore,drafts:z.array(draft).max(20)}).strict()
   .refine(row=>(row.minimumBudgetValue===undefined||row.currentPolicyId!==null)
     &&(row.latestMinimumBudgetValue===undefined||row.latestPolicyId!==null));
 export type BudgetApprovalWorkspace=z.infer<typeof workspace>;

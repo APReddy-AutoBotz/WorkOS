@@ -1,6 +1,8 @@
 import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
+import {CommercialReviewPageButtons} from './CommercialReviewPageButtons';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
+import type {CommercialReviewPage} from '../services/commercialReviewTiming';
 import {getEffectivePermissions} from '../services/permissions';
 import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
@@ -15,6 +17,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   key?:string;order:PurchaseOrder;context:CommercialDraftingContext;released:boolean;onPolicy:(required:boolean)=>void;onRelease:()=>void;
 }) {
   const [workspace,setWorkspace]=useState<PurchaseOrderReviewWorkspace|null>(null);
+  const [page,setPage]=useState<CommercialReviewPage>({});
   const [enabled,setEnabled]=useState(true),[owner,setOwner]=useState(emptyPerson),[stages,setStages]=useState([emptyPerson()]);
   const [effectiveFrom,setEffectiveFrom]=useState(''),[policyReason,setPolicyReason]=useState('');
   const [duration,setDuration]=useState('');
@@ -28,10 +31,12 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   const user=authService.getCurrentUser();
   const canConfigure=Boolean(user && getEffectivePermissions(user).includes('commercial.purchase_order_reviews.configure'));
 
-  async function refresh(overdueOnly=false) {
-    const next=await service.purchaseOrderReviews(order,context,overdueOnly);
+  async function refresh(request:CommercialReviewPage={}) {
+    const next=await service.purchaseOrderReviews(order,context,request);
     if (!isCurrent()) return;
     setWorkspace(next);
+    setPage(request);
+    setSelected(previous=>next.drafts.some(row=>row.id===previous)?previous:'');
     setDuration(String(next.latestStageDueMinutes??''));
     setEffectiveFrom(previous=>previous||next.today);
     onPolicy(Boolean(next.currentPolicyId));
@@ -76,7 +81,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
     const expectedStage=active.stage;
     void run(async()=>{
       await service.decidePurchaseOrderReview(order,context,active.id,{requestId:crypto.randomUUID(),expectedStage,outcome,reason:comment.trim()});
-      if (isCurrent()) {setComment('');await refresh();}
+      if (isCurrent()) {setComment('');await refresh(page);}
     });
   }
 
@@ -84,7 +89,9 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
   return <fieldset disabled={busy}>
     <legend>Purchase order release review</legend>
     <button type="button" onClick={()=>void run(refresh)}>Load release reviews</button>
-    <button type="button" onClick={()=>void run(()=>refresh(true))}>Load overdue release reviews</button>
+    <button type="button" onClick={()=>void run(()=>refresh({overdueOnly:true}))}>Load overdue release reviews</button>
+    {workspace&&<CommercialReviewPageButtons page={page} nextBefore={workspace.nextBefore} label="release"
+      onLoad={request=>void run(()=>refresh(request))}/>}
     {message&&<p role="alert">{message}</p>}
     {workspace&&!released&&<p>{workspace.currentPolicyId?'Staged release review is required.':'External release evidence can be recorded.'}</p>}
     {workspace?.currentPolicyId&&<p>Review policy ID {workspace.currentPolicyId}</p>}
@@ -121,14 +128,14 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
       <CommercialReviewDelegationEvidence review={active}/>
       <CommercialReviewWithdrawal key={active.id+':'+active.stage} review={active} disabled={busy||!context.canManage}
         onWithdraw={command=>void run(async()=>{
-          await service.withdrawPurchaseOrderReview(order,context,active.id,command);
-          if (isCurrent()) await refresh();
+          const saved=await service.withdrawPurchaseOrderReview(order,context,active.id,command);
+          if (isCurrent()) setWorkspace(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)});
         })}/>
       <p>{active.terms.currency} {active.terms.value} · {active.terms.startsOn} to {active.terms.endsOn} · Warning threshold {active.terms.warningThresholdPercent}%</p>
       <p>Contract version {active.terms.contractVersionId}</p>
       <ol>{active.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>
       {!released&&currentPolicy&&active.status==='Draft'&&active.owns&&context.canManage&&<button type="button" onClick={()=>void run(async()=>{
-        await service.submitPurchaseOrderReview(order,context,active.id,crypto.randomUUID());if (isCurrent()) await refresh();
+        await service.submitPurchaseOrderReview(order,context,active.id,crypto.randomUUID());if (isCurrent()) await refresh(page);
       })}>Submit release proposal</button>}
       {!released&&currentPolicy&&(active.canDecide||(active.status==='Approved'&&canRelease))&&<label>Review action reason <input value={comment} maxLength={1000} onChange={event=>setComment(event.target.value)}/></label>}
       {!released&&currentPolicy&&active.canDecide&&<>
@@ -137,7 +144,7 @@ export function PurchaseOrderReviewPanel({order,context,released,onPolicy,onRele
       </>}
       {currentPolicy&&active.status==='Approved'&&canRelease&&<button type="button" disabled={comment.trim().length<3} onClick={()=>void run(async()=>{
         await service.releaseReviewedPurchaseOrder(order,context,active.id,comment.trim());
-        if (isCurrent()) {onRelease();await refresh();}
+        if (isCurrent()) {onRelease();await refresh(page);}
       })}>Release reviewed purchase order</button>}
     </section>}
   </fieldset>;

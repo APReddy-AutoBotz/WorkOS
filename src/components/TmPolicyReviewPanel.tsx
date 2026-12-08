@@ -1,7 +1,9 @@
 import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
+import {CommercialReviewPageButtons} from './CommercialReviewPageButtons';
 import {useState,type FormEvent} from 'react';
 import {tmPolicyReviews,type TmPolicyReview,type TmPolicyReviewWorkspace} from '../services/governedTmValuations';
 import {hasRatePermission,type RateContext} from '../services/rateCandidates';
+import type {CommercialReviewPage} from '../services/commercialReviewTiming';
 import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
 import {StageDeadline,StageDurationInput} from './StageDeadline';
@@ -18,10 +20,10 @@ function ReviewTerms({label,terms}:{label:string;terms:TmPolicyReview['terms']})
   </section>;
 }
 
-export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelection,disabled,canPublish,run,refresh,onPublished}:{
-  engagementId:string;workspace:TmPolicyReviewWorkspace;selection:string;setSelection:(value:string)=>void;
+export function TmPolicyReviewPanel({engagementId,workspace,page,selection,setSelection,disabled,canPublish,run,refresh,onWithdrawal,onPublished}:{
+  engagementId:string;workspace:TmPolicyReviewWorkspace;page:CommercialReviewPage;selection:string;setSelection:(value:string)=>void;
   disabled:boolean;canPublish:boolean;run:(action:(c:RateContext)=>Promise<void>)=>Promise<void>;
-  refresh:(c:RateContext,overdueOnly?:boolean)=>Promise<void>;onPublished:(id:string)=>void;
+  refresh:(c:RateContext,page?:CommercialReviewPage)=>Promise<void>;onWithdrawal:(review:TmPolicyReview)=>void;onPublished:(id:string)=>void;
 }) {
   const [owner,setOwner]=useState(emptyPerson),[stages,setStages]=useState([emptyPerson()]);
   const [enabled,setEnabled]=useState(true),[effectiveFrom,setEffectiveFrom]=useState(''),[policyReason,setPolicyReason]=useState('');
@@ -51,13 +53,15 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
     void run(async(c)=>{
       await tmPolicyReviews.decide(engagementId,row.id,{requestId:crypto.randomUUID(),expectedStage,outcome,reason:comment.trim()},c);
       setComment('');
-      await refresh(c);
+      await refresh(c,page);
     });
   }
 
   return <fieldset disabled={disabled} className="space-y-2">
     <legend>Valuation policy review</legend>
-    <button type="button" onClick={()=>void run(c=>refresh(c,true))}>Load overdue valuation policy reviews</button>
+    <button type="button" onClick={()=>void run(c=>refresh(c,{overdueOnly:true}))}>Load overdue valuation policy reviews</button>
+    <CommercialReviewPageButtons page={page} nextBefore={workspace.nextBefore} label="valuation policy"
+      onLoad={request=>void run(c=>refresh(c,request))}/>
     {workspace.currentPolicyId&&<p>Review policy ID {workspace.currentPolicyId}</p>}
     {workspace.currentPolicyId&&<p>Staged review is required before publishing valuation policies.</p>}
     {canConfigure&&<form aria-label="Valuation policy review configuration" onSubmit={configure} className="space-y-2">
@@ -90,15 +94,14 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
       <CommercialReviewDelegationEvidence review={row}/>
       <CommercialReviewWithdrawal key={row.id+':'+row.stage} review={row} disabled={disabled||!canPublish}
         onWithdraw={command=>void run(async(c)=>{
-          await tmPolicyReviews.withdraw(engagementId,row.id,command,c);
-          await refresh(c);
+          onWithdrawal(await tmPolicyReviews.withdraw(engagementId,row.id,command,c));
         })}/>
       {row.previousPolicy&&<ReviewTerms label="Published valuation policy" terms={row.previousPolicy}/>}
       <ReviewTerms label="Proposed valuation policy" terms={row.terms}/>
       <ol>{row.history.map(item=><li key={item.sequence}>{item.outcome} · {item.role} · {item.reason}</li>)}</ol>
       {current&&row.owns&&row.status==='Draft'&&canPublish&&<button type="button" onClick={()=>void run(async(c)=>{
         await tmPolicyReviews.submit(engagementId,row.id,crypto.randomUUID(),c);
-        await refresh(c);
+        await refresh(c,page);
       })}>Submit valuation policy proposal</button>}
       {current&&row.canDecide&&<>
         <label>Valuation review decision reason <input value={comment} maxLength={1000} onChange={e=>setComment(e.target.value)}/></label>
@@ -108,7 +111,7 @@ export function TmPolicyReviewPanel({engagementId,workspace,selection,setSelecti
       {current&&row.owns&&row.status==='Approved'&&canPublish&&<button type="button" onClick={()=>void run(async(c)=>{
         const published=await tmPolicyReviews.publish(engagementId,row.id,c);
         onPublished(published);
-        await refresh(c);
+        await refresh(c,page);
       })}>Publish reviewed valuation policy</button>}
     </section>}
   </fieldset>;

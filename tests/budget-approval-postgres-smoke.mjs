@@ -324,13 +324,39 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     // The ordinary transition guard still checks the source, actor and policy.
     const older=await seedElapsedCommercialReviewStage(pool,draft.id,applicant,31);
     const reminder=await seedElapsedCommercialReviewStage(pool,draft.id,applicant,23);
-    await pool.query(`insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
-      command,before_terms,after_terms,witness)
-      select gen_random_uuid(),policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,command,before_terms,after_terms,witness
-      from budget_approval_drafts cross join generate_series(1,20) where id=$1`,[draft.id]);
-    assert(!(await scoped(engagementPath)).drafts.some(row=>row.id===older));
+    const {rows:chronological}=await pool.query(`with generated as (
+      insert into budget_approval_drafts(id,policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,
+        command,before_terms,after_terms,witness,created_at)
+      select gen_random_uuid(),policy_id,proposer_id,proposer_role,owner_id,owner_employee_id,command,before_terms,after_terms,witness,
+        date_trunc('millisecond',statement_timestamp())+make_interval(secs=>(100+position/7)*0.000001)
+      from budget_approval_drafts cross join generate_series(1,25) position where id=$1
+      returning id,created_at)
+      select id,created_at::text from generated order by created_at desc,id`,[draft.id]);
+    const pagePath=`${engagementPath}/budget-approvals`;
+    const firstPage=await scoped(engagementPath);
+    assert.equal(firstPage.drafts.length,20);
+    assert(firstPage.nextBefore);
+    assert.equal(chronological[19].created_at,chronological[20].created_at,'distinct proposals share the page timestamp');
+    assert.notEqual(chronological[0].created_at,chronological[19].created_at,'the page includes sub-millisecond timestamps');
+    assert.deepEqual(firstPage.drafts.map(row=>row.id),chronological.slice(0,20).map(row=>row.id));
+    const olderPath=pagePath+'?before='+encodeURIComponent(firstPage.nextBefore);
+    const historyPage=expect(await request(olderPath,{identity:applicant}),200);
+    assert.deepEqual(historyPage.drafts.slice(0,5).map(row=>row.id),chronological.slice(20).map(row=>row.id));
+    assert(historyPage.drafts.some(row=>row.id===older&&row.status==='Pending'));
+    assert.equal(historyPage.nextBefore,undefined);
+    const reviewerHistory=expect(await request(olderPath,{identity:first}),200);
+    assert(!reviewerHistory.drafts.some(row=>chronological.some(draft=>draft.id===row.id)),'the cursor never admits private drafts');
+    const projectHistory=expect(await request(olderPath.replace(engagementPath,projectPath),{identity:applicant}),200);
+    const projectIds=new Set((await scoped(projectPath)).drafts.map(row=>row.id));
+    assert(projectHistory.drafts.every(row=>projectIds.has(row.id)));
+    expect(await request(olderPath,{identity:applicant,scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
+    expect(await request(pagePath+'?before=invalid',{identity:applicant}),400);
+    const unsupportedYear='0000'+firstPage.nextBefore.slice(4);
+    expect(await request(pagePath+'?before='+encodeURIComponent(unsupportedYear),{identity:applicant}),400);
     const overduePath=`${engagementPath}/budget-approvals?overdueOnly=true`;
-    const overdue=expect(await request(overduePath,{identity:applicant}),200).drafts;
+    const overduePage=expect(await request(overduePath,{identity:applicant}),200);
+    assert.equal(overduePage.nextBefore,undefined);
+    const overdue=overduePage.drafts;
     assert.deepEqual(overdue.map(row=>row.id),[older]);
     assert.equal(overdue[0].stageDeadline.overdue,true);
     assert.deepEqual(expect(await request(overduePath,{identity:first}),200).drafts.map(row=>row.id),[older]);

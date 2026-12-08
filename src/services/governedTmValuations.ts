@@ -3,7 +3,7 @@ import { validTmValuationPolicy, calculateTmEntry } from '../../shared/governed-
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
-import {commercialReviewStatus,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
+import {commercialReviewNextBefore,commercialReviewPageQuery,commercialReviewStatus,type CommercialReviewPage,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
 import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
 const uuid = z.string().uuid(),
   id = z.string().min(1).max(200),
@@ -177,7 +177,7 @@ const valuationPolicyReview=z.object({
 }).strict();
 const valuationPolicyReviewWorkspace=z.object({currentPolicyId:uuid.nullable(),latestPolicyId:uuid.nullable(),
   today:date,canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,
-  drafts:z.array(valuationPolicyReview.refine(validCommercialReviewDelegationHistory)).max(20)}).strict();
+  nextBefore:commercialReviewNextBefore,drafts:z.array(valuationPolicyReview.refine(validCommercialReviewDelegationHistory)).max(20)}).strict();
 type ReviewPerson={userId:string;role:string};
 type ReviewConfiguration={expectedPolicyId:string|null;effectiveFrom:string;enabled:boolean;owner:ReviewPerson;stages:ReviewPerson[];reason:string;stageDueMinutes?:number;stageNotices?:CommercialStageNoticeSettings};
 export type TmPolicyReview=z.infer<typeof valuationPolicyReview>;
@@ -262,12 +262,12 @@ const reviewReceipt=(raw:unknown,engagementId:string,draftId:string)=>{
   return review;
 };
 export const tmPolicyReviews={
-  load:async(engagementId:string,c:RateContext|null,overdueOnly=false)=>{
-    const raw=await call('GET',reviewEndpoint(engagementId)+(overdueOnly?'?overdueOnly=true':''),c);
+  load:async(engagementId:string,c:RateContext|null,page?:CommercialReviewPage)=>{
+    const raw=await call('GET',reviewEndpoint(engagementId)+commercialReviewPageQuery(page),c);
     const parsed=z.object({...envelope,...valuationPolicyReviewWorkspace.shape}).strict().safeParse(raw);
     if (!parsed.success || parsed.data.drafts.some(row=>row.engagementId!==engagementId)) return bad();
-    const {currentPolicyId,latestPolicyId,today,canPropose,latestStageDueMinutes,latestStageNotices,drafts}=parsed.data;
-    return {currentPolicyId,latestPolicyId,today,canPropose,latestStageDueMinutes,latestStageNotices,drafts};
+    const {currentPolicyId,latestPolicyId,today,canPropose,latestStageDueMinutes,latestStageNotices,nextBefore,drafts}=parsed.data;
+    return {currentPolicyId,latestPolicyId,today,canPropose,latestStageDueMinutes,latestStageNotices,nextBefore,drafts};
   },
   configure:async(engagementId:string,input:ReviewConfiguration,c:RateContext|null)=>{
     const raw=await call('POST',reviewEndpoint(engagementId)+'/policy',c,false,false,input);

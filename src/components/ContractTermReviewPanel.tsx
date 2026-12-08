@@ -1,6 +1,8 @@
 import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
+import {CommercialReviewPageButtons} from './CommercialReviewPageButtons';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {authService} from '../services/authService';
+import type {CommercialReviewPage} from '../services/commercialReviewTiming';
 import {getEffectivePermissions} from '../services/permissions';
 import {CommercialReviewDelegationEvidence} from './CanonicalDelegationEvidence';
 import {CommercialReviewNoticeFields,CommercialReviewNoticeHistory,commercialStageNoticesFromForm} from './CommercialReviewNoticeFields';
@@ -36,6 +38,7 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
   key?:string;contractId:string;context:CommercialDraftingContext;savedId?:string;onPolicy:(id:string|null)=>void;onPublish:()=>void;
 }) {
   const [workspace,setWorkspace]=useState<ContractTermReviewWorkspace|null>(null);
+  const [page,setPage]=useState<CommercialReviewPage>({});
   const [owner,setOwner]=useState(emptyPerson),[stages,setStages]=useState([emptyPerson()]);
   const [enabled,setEnabled]=useState(true),[effectiveFrom,setEffectiveFrom]=useState(''),[policyReason,setPolicyReason]=useState('');
   const [duration,setDuration]=useState('');
@@ -49,10 +52,12 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
   const active=workspace?.drafts.find(item=>item.id===selected);
   const currentPolicy=Boolean(active&&active.policyId===workspace?.currentPolicyId);
 
-  async function refresh(overdueOnly=false) {
-    const next=await service.contractTermReviews(contractId,context,overdueOnly);
+  async function refresh(request:CommercialReviewPage={}) {
+    const next=await service.contractTermReviews(contractId,context,request);
     if (!isCurrent()) return;
     setWorkspace(next);
+    setPage(request);
+    setSelected(previous=>next.drafts.some(row=>row.id===previous)?previous:'');
     setDuration(String(next.latestStageDueMinutes??''));
     setEffectiveFrom(previous=>previous||next.today);
     onPolicy(next.currentPolicyId);
@@ -85,14 +90,16 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
     const expectedStage=active.stage;
     void run(async()=>{
       await service.decideContractTermReview(contractId,active.id,{expectedStage,outcome,reason:comment.trim(),requestId:crypto.randomUUID()},context);
-      if (isCurrent()) {setComment('');await refresh();}
+      if (isCurrent()) {setComment('');await refresh(page);}
     });
   }
 
   return <fieldset disabled={busy} className="space-y-2">
     <legend>Contract term review</legend>
     <button type="button" onClick={()=>void run(async()=>{await refresh();if (isCurrent()&&savedId) setSelected(savedId);})}>Load contract term reviews</button>
-    <button type="button" onClick={()=>void run(()=>refresh(true))}>Load overdue contract term reviews</button>
+    <button type="button" onClick={()=>void run(()=>refresh({overdueOnly:true}))}>Load overdue contract term reviews</button>
+    {workspace&&<CommercialReviewPageButtons page={page} nextBefore={workspace.nextBefore} label="contract term"
+      onLoad={request=>void run(()=>refresh(request))}/>}
     {message&&<p role="alert">{message}</p>}
     {workspace&&canConfigure&&<form onSubmit={savePolicy} aria-label="Contract term review policy" className="space-y-2">
       <label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Require staged review before publication</label>
@@ -126,15 +133,15 @@ export function ContractTermReviewPanel({contractId,context,savedId,onPolicy,onP
       <CommercialReviewDelegationEvidence review={active}/>
       <CommercialReviewWithdrawal key={active.id+':'+active.stage} review={active} disabled={busy||!context.canManage}
         onWithdraw={command=>void run(async()=>{
-          await service.withdrawContractTermReview(contractId,active.id,context,command);
-          if (isCurrent()) await refresh();
+          const saved=await service.withdrawContractTermReview(contractId,active.id,context,command);
+          if (isCurrent()) setWorkspace(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)});
         })}/>
       <Terms label="Published source terms" terms={active.previousTerms}/>
       <Terms label="Proposed contract terms" terms={active.terms}/>
       <ol>{active.history.map(row=><li key={row.sequence}>{row.outcome} · {row.role} · {row.reason}</li>)}</ol>
       {currentPolicy&&active.status==='Draft'&&active.owns&&context.canManage&&<button type="button" onClick={()=>void run(async()=>{
         await service.submitContractTermReview(contractId,active.id,crypto.randomUUID(),context);
-        if (isCurrent()) await refresh();
+        if (isCurrent()) await refresh(page);
       })}>Submit contract term proposal</button>}
       {currentPolicy&&active.canDecide&&<>
         <label>Contract decision reason <input value={comment} maxLength={1000} onChange={e=>setComment(e.target.value)}/></label>
