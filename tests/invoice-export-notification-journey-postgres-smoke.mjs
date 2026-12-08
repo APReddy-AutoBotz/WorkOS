@@ -202,6 +202,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const integrationHealth = '/api/integrations/health';
       const health = ok(await request(integrationHealth));
       assert.equal(health.financeExportMode, providerJourney ? 'https' : 'csv');
+      assert.equal(health.latestFinanceDelivery, null, 'configuration alone has no attempt result');
       const publicHealth = JSON.stringify(health);
       const fixtureDestination = 'https://finance.example.invalid/fixture';
       assert(!publicHealth.includes(sessionSecret));
@@ -1273,10 +1274,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               body:{expectedOwnerKey:inspected.ownerKey,expectedCancellationToken:inspected.cancellationToken,
                 requestId:randomUUID(),expectedLineCount:1,reason:'Replace rejected export'}});
           };
+          assert.equal(ok(await request(integrationHealth)).latestFinanceDelivery,null,'a reservation alone has no delivery result');
+          const assertFinanceDeliveryHealth = async (status, attemptId) => {
+            const read = ok(await request(integrationHealth)).latestFinanceDelivery;
+            const {rows:[attempt]} = await pool.query('select attempted_at from invoice_provider_attempts where id=$1',[attemptId]);
+            assert.deepEqual(Object.keys(read).sort(),['recordedAt','status']);
+            assert.equal(read.status,status);
+            assert.equal(new Date(read.recordedAt).toISOString(),attempt.attempted_at.toISOString());
+          };
           if (permanentRejection) {
             const rejectedResponse = await deliver();
             assert.equal(ok(rejectedResponse,201).deliveryStatus,'permanently_rejected');
             const rejectedState = await assertAttemptAudit(rejectedResponse, reservedAuditState, 'permanently_rejected', 2);
+            await assertFinanceDeliveryHealth('permanently_rejected',rejectedState.attemptId);
             const failure = await assertProviderFailureExportAudit(
               rejectedResponse,rejectedState.attemptId,'PROVIDER_DELIVERY_REJECTED',
             );
@@ -1329,6 +1339,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const unconfirmedResponse = await deliverWhileCheckingClosure();
           assert.equal(ok(unconfirmedResponse,201).deliveryStatus,'unconfirmed');
           const unconfirmedAuditState = await assertAttemptAudit(unconfirmedResponse, reservedAuditState, 'unconfirmed', 2);
+          await assertFinanceDeliveryHealth('unconfirmed',unconfirmedAuditState.attemptId);
           await assertProviderFailureExportAudit(unconfirmedResponse,unconfirmedAuditState.attemptId,'PROVIDER_DELIVERY_UNCONFIRMED');
           await expectUnconfirmed();
           await noSuccessIntent();
@@ -1358,6 +1369,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const acceptedResponse = await deliver();
           const accepted = ok(acceptedResponse,201);
           const acceptedState = await assertAttemptAudit(acceptedResponse, unconfirmedAuditState, 'accepted', 3);
+          await assertFinanceDeliveryHealth('accepted',acceptedState.attemptId);
+          if (!digestJourney) {
+            await pool.query(
+              'insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true) on conflict do nothing',
+              [ids.manager.id,f.organizationId,f.otherLegalEntityId],
+            );
+            const other = ok(await request(integrationHealth,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}));
+            assert.equal(other.financeExportMode,'https');
+            assert.equal(other.latestFinanceDelivery,null,'another authorized legal entity does not inherit the result');
+            await withCommercialApi({
+              databaseUrl,identities:ids,financeProviderFixture:true,
+              financeProviderEndpoint:'https://finance.example.invalid/replacement',
+            },async({request:replacementRequest})=>{
+              const replacement = ok(await replacementRequest(integrationHealth));
+              assert.equal(replacement.financeExportMode,'https');
+              assert.equal(replacement.latestFinanceDelivery,null,'replacing the destination does not inherit the prior result');
+            });
+          }
           assert.equal(acceptedState.artifactId, accepted.artifact.id);
           assert.equal(acceptedState.sha256, accepted.artifact.sha256);
           const acceptedExportAudit = await assertCsvOperationAudit(pool,acceptedResponse,ids.manager,accepted.artifact);
@@ -1602,6 +1631,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     console.log('Accepted finance result delivered opt-in Email and Teams once with in-app disabled.');
     const {projectId,ownerKey,artifact} = closureReceipt;
     await withCommercialApi({databaseUrl,identities:ids},async({request})=>{
+      const csvHealth = ok(await request('/api/integrations/health'));
+      assert.equal(csvHealth.financeExportMode,'csv');
+      assert.equal(csvHealth.latestFinanceDelivery,null,'CSV-only deployments do not report the former HTTPS destination');
       const confirmation={
         expectedOwnerKey:ownerKey,requestId:randomUUID(),batchId:artifact.batchId,artifactId:artifact.id,
         artifactVersion:artifact.version,artifactSha256:artifact.sha256,currency:artifact.currency,total:artifact.total,

@@ -4018,6 +4018,16 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
            and batch.schema_version='timesheet-import/1'
            and batch.status <> 'Dry Run' and not coalesce(batch.dry_run, false)
          order by batch.created_at desc, batch.id desc limit 1) as latest_worklog_apply,
+        (select json_build_object('status', attempt.result, 'recordedAt', attempt.attempted_at)
+         from invoice_provider_exports reservation
+         join lateral (
+           select a.id, a.result, a.attempted_at
+           from invoice_provider_attempts a
+           where a.export_id=reservation.id
+           order by a.attempted_at desc, a.id desc limit 1
+         ) attempt on true
+         where reservation.organization_id=$4 and reservation.legal_entity_id=$5 and reservation.destination_hash=$6
+         order by attempt.attempted_at desc, attempt.id desc limit 1) as latest_finance_delivery,
         (select count(distinct ipl.employee_id)::int
          from identity_provider_links ipl join employees e on e.id=ipl.employee_id
          where ipl.status = 'Linked' and e.organization_id=$4 and e.legal_entity_id=$5) as linked_identity_count,
@@ -4040,7 +4050,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
           select 1 from teams_user_links tul where tul.employee_id = ae.id and tul.status = 'Linked'
         )) as missing_teams_links
     `, [process.env.IDENTITY_PROVIDER || 'local', teamsProvider, emailProvider,
-      req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
+      req.organizationScope.organizationId, req.organizationScope.legalEntityId, financeProvider?.destinationHash ?? null]);
     const events = await pool.query(`
       select * from integration_event_logs
       where organization_id=$1 and legal_entity_id=$2
@@ -4064,6 +4074,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       emailProvider: row.email_provider,
       worklogProvider: resolveWorklogProviderMode(),
       financeExportMode: financeProvider ? 'https' : 'csv',
+      latestFinanceDelivery: row.latest_finance_delivery,
       latestWorklogApply: row.latest_worklog_apply,
       linkedIdentityCount: row.linked_identity_count,
       linkedTeamsCount: row.linked_teams_count,

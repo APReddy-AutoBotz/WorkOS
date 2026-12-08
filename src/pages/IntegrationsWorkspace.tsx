@@ -113,13 +113,30 @@ function WorklogHealthPanel({health}: {health: IntegrationHealthReport | null}) 
   );
 }
 
-const FinanceExportHealthPanel = ({mode}: {mode: IntegrationHealthReport['financeExportMode']}) => (
-  <Card title="Finance export">
-    <Badge variant={mode ? 'info' : 'warning'}>
-      {mode === 'https' ? 'HTTPS configured' : mode === 'csv' ? 'CSV only' : 'Unavailable'}
-    </Badge>
-  </Card>
-);
+const financeDeliveryLabels = {
+  accepted: 'Accepted',
+  unconfirmed: 'Receipt unconfirmed',
+  permanently_rejected: 'Permanently rejected',
+};
+
+const FinanceExportHealthPanel = ({health}: {health: IntegrationHealthReport}) => {
+  const {financeExportMode: mode, latestFinanceDelivery: delivery} = health;
+  return (
+    <Card title="Finance export">
+      <Badge variant={mode ? 'info' : 'warning'}>
+        {mode === 'https' ? 'HTTPS configured' : mode === 'csv' ? 'CSV only' : 'Unavailable'}
+      </Badge>
+      {mode === 'https' && (
+        <>
+          <p className="mt-3 text-sm font-bold">Latest HTTPS delivery attempt</p>
+          <p className="text-sm">{delivery
+            ? financeDeliveryLabels[delivery.status] + ' | ' + new Date(delivery.recordedAt).toLocaleString()
+            : delivery === null ? 'No HTTPS delivery attempts recorded' : 'Delivery history unavailable'}</p>
+        </>
+      )}
+    </Card>
+  );
+};
 
 const CredentialReadinessPanel = ({ health }: { health: IntegrationHealthReport | null }) => {
   const checks = health?.credentialChecks || [];
@@ -216,7 +233,7 @@ export const IdentityIntegration = () => {
           </div>
 
           <WorklogHealthPanel health={health} />
-          <FinanceExportHealthPanel mode={health.financeExportMode} />
+          <FinanceExportHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
         </>
       ) : (
@@ -438,7 +455,7 @@ export const TeamsIntegration = () => {
           </div>
 
           <WorklogHealthPanel health={health} />
-          <FinanceExportHealthPanel mode={health.financeExportMode} />
+          <FinanceExportHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
           <Card title="Integration Health">
             <div className="space-y-3">

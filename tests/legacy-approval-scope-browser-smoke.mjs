@@ -104,6 +104,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.unroute(eventsRoute,eventsUnavailable);
    await page.getByRole('button',{name:'Retry integration event history',exact:true}).click();
    await checkConflict();
+   const financePreview = async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),financeExportMode:'https',
+      latestFinanceDelivery:{status:'unconfirmed',recordedAt:'2026-06-01T10:20:30.000Z'}}});
+   };
+   await page.route(healthRoute,financePreview);
+   await page.getByRole('button',{name:'Refresh Health',exact:true}).click();
+   await page.getByText('Latest HTTPS delivery attempt',{exact:true}).waitFor();
+   await page.getByText(/^Receipt unconfirmed/).waitFor();
+   await page.unroute(healthRoute,financePreview);
    await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
      values('synthetic-teams-review','AllocationChange','synthetic-teams-source',$1,'Synthetic requester','Pending')`,[recipient]);
    const issued = await request('/api/integrations/teams-action-tokens',{method:'POST',body:{

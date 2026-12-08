@@ -117,6 +117,17 @@ assert.equal(normalizeIntegrationHealthReport({financeExportMode:'https'}).finan
 assert.equal(normalizeIntegrationHealthReport({financeExportMode:'csv'}).financeExportMode,'csv');
 assert.equal(normalizeIntegrationHealthReport({}).financeExportMode,undefined);
 assert.equal(normalizeIntegrationHealthReport({financeExportMode:'unrecognized'}).financeExportMode,undefined);
+const recordedAt = '2026-06-01T10:20:30.000Z';
+for (const status of ['accepted','unconfirmed','permanently_rejected']) {
+  assert.deepEqual(normalizeIntegrationHealthReport({latestFinanceDelivery:{status,recordedAt,privateField:'ignored'}})
+    .latestFinanceDelivery,{status,recordedAt});
+}
+assert.equal(normalizeIntegrationHealthReport({latestFinanceDelivery:null}).latestFinanceDelivery,null);
+assert.equal(normalizeIntegrationHealthReport({}).latestFinanceDelivery,undefined);
+assert.equal(normalizeIntegrationHealthReport({latestFinanceDelivery:{status:'accepted',recordedAt:'invalid'}})
+  .latestFinanceDelivery,undefined);
+assert.equal(normalizeIntegrationHealthReport({latestFinanceDelivery:{status:'unknown',recordedAt}})
+  .latestFinanceDelivery,undefined);
 const health = await integrationService.getHealth();
 assert.ok(health.linkedIdentityCount >= 1, 'integration health should count identity links');
 assert.ok(health.linkedTeamsCount >= 1, 'integration health should count Teams links');
