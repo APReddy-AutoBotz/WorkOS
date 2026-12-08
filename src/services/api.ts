@@ -2947,19 +2947,27 @@ type ScopedCsvExportResponse = {
   fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
 };
 
-export const exportClientMasterReport = async (context: ApiRequestContext) => {
-  const result = await api.requestWithContext<ScopedCsvExportResponse>('POST', '/api/reports/client-master/export', {}, context);
-  if (result?.formatVersion !== 'workos.client-master/1'
-    || !/^(?:[\p{L}\p{N}_-]+-)?clients\.csv$/u.test(result.fileName)
+const exportCatalogReport = async (resource: 'client-master' | 'worklog-audit', context: ApiRequestContext) => {
+  const isClientMaster = resource === 'client-master';
+  const fileNamePattern = isClientMaster
+    ? /^(?:[\p{L}\p{N}_-]+-)?clients\.csv$/u
+    : /^(?:[\p{L}\p{N}_-]+-)?timesheets\.csv$/u;
+  const result = await api.requestWithContext<ScopedCsvExportResponse>('POST', '/api/reports/' + resource + '/export', {}, context);
+  if (result?.formatVersion !== 'workos.' + resource + '/1'
+    || !fileNamePattern.test(result.fileName)
     || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
     || !Number.isFinite(Date.parse(result.generatedAt))
     || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
     || typeof result.csv !== 'string' || (result.recordCount > 0) !== Boolean(result.csv)
     || !/^[a-f0-9]{64}$/.test(result.sha256) || await sha256(result.csv) !== result.sha256) {
-    throw new ApiClientError('Client Master export could not be confirmed. Check export history before retrying.', {status:503});
+    const label = isClientMaster ? 'Client Master' : 'Worklog Audit';
+    throw new ApiClientError(label + ' export could not be confirmed. Check export history before retrying.', {status:503});
   }
   return result;
 };
+
+export const exportClientMasterReport = (context: ApiRequestContext) => exportCatalogReport('client-master', context);
+export const exportWorklogAuditReport = (context: ApiRequestContext) => exportCatalogReport('worklog-audit', context);
 
 export type OperationalRegister = 'employee-master' | 'project-registry' | 'allocation-control';
 export type OperationalRegisterFilters = Record<string,string|null>;

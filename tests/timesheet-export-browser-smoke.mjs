@@ -11,6 +11,7 @@ import {seedWorkPeriods,workAllocation} from './support/work-assignment-test.mjs
 import {grantAmendmentPermissions,createAmendmentHierarchy} from './support/commercial-amendments-test.mjs';
 import {workPermissions} from './support/work-assignment-test.mjs';
 import {parseCsv} from './support/csv-output-test.mjs';
+import {verifyWorklogAuditExport} from './support/worklog-audit-export.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const hostile='\t=SUM(1,2)';
 const approvalDesk='/api/v1/timesheets/approval-desk';
@@ -60,7 +61,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    return rows;
   };
   const before=await sourceSnapshot();
-  const fixtureServer = await startFixtureServer({root, fixtures: ['timesheet-export'], apiUrl, modules: {csv: 'src/lib/csv.ts'}});
+  const fixtureServer = await startFixtureServer({root, fixtures: ['timesheet-export'], application: true, apiUrl, modules: {csv: 'src/lib/csv.ts'}});
   let browser;
   try {
    browser=await chromium.launch({headless:true,
@@ -445,6 +446,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await page.locator('tbody tr').count(),0);
    assert.equal((await pool.query('select status from timesheets where id=$1',[saved.body.id])).rows[0].status,'Approved');
    assert.deepEqual(errors,[]);
+   await verifyWorklogAuditExport({pool,request,tokenFor,identities,browser,browserUrl:fixtureServer.url,scope:f});
   }finally{await browser?.close();await fixtureServer.close();}
  });
 });

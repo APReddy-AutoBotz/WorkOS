@@ -227,6 +227,8 @@ Terminal closure remains open. A zero count covers the viewer’s records. Accep
 
 WOS-NFR-REL-009. Managed shutdown drains admitted HTTP requests and active worker runs before releasing both database pools. [Shutdown ordering checks](../../tests/runtime-shutdown.test.mjs) · [Production signal check](../../tests/production-identity-smoke.mjs)
 
+WOS-RPT-006, WOS-CORE-005 and WOS-IAM-005. Worklog Audit joins authorized workers and projects before aggregating entries. The report marks partial sheets and calculates totals from visible entries. The [real Chromium and PostgreSQL case](../../tests/support/worklog-audit-export.mjs) verifies the downloaded bytes, retained submission reference, both entry points and rollback on audit refusal.
+
 WOS-RPT-006, WOS-CORE-005 and WOS-IAM-005. Client Master export uses the same server query as the scoped client directory. Each CSV commits its receipt, SHA-256 and history together. The [Chromium and PostgreSQL case](../../tests/support/client-master-export.mjs) covers both report entry points, exact file bytes, current permissions, legal-entity isolation and no download on audit refusal.
 
 WOS-RPT-005/006 and WOS-CORE-005. Data Quality CSV exports use a fresh scoped snapshot and commit a server-authored audit record before releasing the file. [PostgreSQL/API verification](../../tests/support/data-quality-export.mjs)
