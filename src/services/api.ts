@@ -2947,27 +2947,30 @@ type ScopedCsvExportResponse = {
   fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
 };
 
-const exportCatalogReport = async (resource: 'client-master' | 'worklog-audit', context: ApiRequestContext) => {
-  const isClientMaster = resource === 'client-master';
-  const fileNamePattern = isClientMaster
-    ? /^(?:[\p{L}\p{N}_-]+-)?clients\.csv$/u
-    : /^(?:[\p{L}\p{N}_-]+-)?timesheets\.csv$/u;
+const catalogReports = {
+  'employee-directory': {label:'Employee Master', file:/^(?:[\p{L}\p{N}_-]+-)?employees\.csv$/u},
+  'client-master': {label:'Client Master', file:/^(?:[\p{L}\p{N}_-]+-)?clients\.csv$/u},
+  'project-master': {label:'Project Master', file:/^(?:[\p{L}\p{N}_-]+-)?projects\.csv$/u},
+  'worklog-audit': {label:'Worklog Audit', file:/^(?:[\p{L}\p{N}_-]+-)?timesheets\.csv$/u},
+  'allocation-matrix': {label:'Allocation Matrix', file:/^(?:[\p{L}\p{N}_-]+-)?allocations\.csv$/u},
+};
+
+export type CatalogReport = keyof typeof catalogReports;
+
+export const exportCatalogReport = async (resource: CatalogReport, context: ApiRequestContext) => {
+  const {label,file} = catalogReports[resource];
   const result = await api.requestWithContext<ScopedCsvExportResponse>('POST', '/api/reports/' + resource + '/export', {}, context);
   if (result?.formatVersion !== 'workos.' + resource + '/1'
-    || !fileNamePattern.test(result.fileName)
+    || !file.test(result.fileName)
     || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
     || !Number.isFinite(Date.parse(result.generatedAt))
     || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
     || typeof result.csv !== 'string' || (result.recordCount > 0) !== Boolean(result.csv)
     || !/^[a-f0-9]{64}$/.test(result.sha256) || await sha256(result.csv) !== result.sha256) {
-    const label = isClientMaster ? 'Client Master' : 'Worklog Audit';
     throw new ApiClientError(label + ' export could not be confirmed. Check export history before retrying.', {status:503});
   }
   return result;
 };
-
-export const exportClientMasterReport = (context: ApiRequestContext) => exportCatalogReport('client-master', context);
-export const exportWorklogAuditReport = (context: ApiRequestContext) => exportCatalogReport('worklog-audit', context);
 
 export type OperationalRegister = 'employee-master' | 'project-registry' | 'allocation-control';
 export type OperationalRegisterFilters = Record<string,string|null>;

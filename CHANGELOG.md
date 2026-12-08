@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- The Employee Master, Project Master and Allocation Matrix catalogue downloads return server-scoped CSVs after the audit receipt and export history commit.
+
 - Worklog Audit downloads use a server-generated CSV with an audit receipt and show totals for the entries the active role can view.
 
 - Client Master exports use the server directory scope and save the export history and checksum audit before delivering the CSV.

@@ -55,6 +55,9 @@ export async function verifyReportExportIsolation(pool, request) {
       action: 'Export Worklog Audit', status: 200, digestField: 'sha256'},
     {path: '/api/reports/client-master/export', method: 'POST', body: () => ({}),
       action: 'Export Client Master', status: 200, digestField: 'sha256'},
+    ...[['employee-directory','Employee Master'],['project-master','Project Master'],['allocation-matrix','Allocation Matrix']]
+      .map(([resource,channel])=>({path:'/api/reports/'+resource+'/export',method:'POST',body:()=>({}),
+        action:'Export '+channel,status:200,digestField:'sha256',minCount:1})),
     {path: '/api/reports/utilization-analysis/export', method: 'POST', body: () => ({date:'2024-02-01'}), action: 'Export Utilization Analysis',
       status: 200, digestField: 'sha256'},
     {path: '/api/reports/planned-utilization/export', method: 'POST',
@@ -131,6 +134,7 @@ export async function verifyReportExportIsolation(pool, request) {
     const {command, result} = item.value;
     assert.equal(result.status, command.status, JSON.stringify(result.body));
     if (command.count) assert.ok(result.body[command.count] >= 500);
+    if (command.minCount) assert.ok(result.body.recordCount >= command.minCount);
     const correlationId = result.response.headers.get('x-correlation-id');
     assert.ok(correlationId);
     const receipt = (await pool.query('select new_value from audit_logs where action=$1 and correlation_id=$2',

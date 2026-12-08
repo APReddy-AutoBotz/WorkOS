@@ -1,4 +1,3 @@
-import {allocationReadScope} from './modules/work-capture/allocation-read-scope.mjs';
 import {compareHours} from '../shared/work-hours.mjs';
 import {annualPlanningAvailability} from './modules/planning/annual-availability.mjs';
 import {rollsOffSoon} from '../shared/planning-roll-off.mjs';
@@ -124,6 +123,8 @@ import {createAvailabilityReportRouter} from './modules/reports/availability-rep
 import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
 import {clientMasterExport} from './modules/reports/client-master-export.mjs';
 import {worklogAuditExport} from './modules/reports/worklog-audit-export.mjs';
+import {catalogDirectoryExport} from './modules/reports/catalog-directory-export.mjs';
+import {allocationDirectoryQuery,employeeDirectoryQuery,projectDirectoryQuery} from './modules/directory-queries.mjs';
 import {clientDirectoryQuery} from './modules/clients/client-directory.mjs';
 import {
   plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
@@ -1763,16 +1764,9 @@ const employeeDirectoryScope = req => {
   return {params, where};
 };
 
-app.get('/api/employees', requireDatabase, requireAuth, requirePermission('employees.view'), async (req, res) => {
-  const {params, where} = employeeDirectoryScope(req);
-  await run(res, `
-    select e.*, coalesce(json_agg(ecdm.country_director_id order by ecdm.country_director_id) filter (where ecdm.country_director_id is not null), '[]') as mapped_country_director_ids
-    from employees e
-    left join employee_country_director_map ecdm on ecdm.employee_id = e.id
-    ${where}
-    group by e.id
-    order by e.name, e.id
-  `, params);
+app.get('/api/employees', requireDatabase, requireAuth, requirePermission('employees.view'), (req, res) => {
+  const {sql, params} = employeeDirectoryQuery(req, employeeDirectoryScope);
+  return run(res, sql, params);
 });
 
 app.post('/api/employees', requireDatabase, requireAuth, requirePermission('employees.manage'), async (req, res) => {
@@ -2143,9 +2137,9 @@ const projectDirectoryScope = req => {
   return {params, where};
 };
 
-app.get('/api/projects', requireDatabase, requireAuth, requirePermission('projects.view'), async (req, res) => {
-  const {params, where} = projectDirectoryScope(req);
-  await run(res, `select projects.*, start_date::text, end_date::text from projects ${where} order by name, id`, params);
+app.get('/api/projects', requireDatabase, requireAuth, requirePermission('projects.view'), (req, res) => {
+  const {sql, params} = projectDirectoryQuery(req, projectDirectoryScope);
+  return run(res, sql, params);
 });
 app.post('/api/projects', requireDatabase, requireAuth, requirePermission('projects.manage'), async (req, res) => {
   const schema = z.object({
@@ -2548,9 +2542,9 @@ app.delete('/api/clients/:id', requireDatabase, requireAuth, requirePermission('
     client.release();
   }
 });
-app.get('/api/allocations', requireDatabase, requireAuth, requirePermission('timesheets.submit'), async (req, res) => {
-  const {params,where}=allocationReadScope(req);
-  await run(res, `select *,start_date::text,end_date::text from project_allocations ${where} order by project_allocations.start_date desc, project_allocations.id`, params);
+app.get('/api/allocations', requireDatabase, requireAuth, requirePermission('timesheets.submit'), (req, res) => {
+  const {sql, params} = allocationDirectoryQuery(req);
+  return run(res, sql, params);
 });
 app.post('/api/allocations', requireDatabase, requireAuth, requirePermission('allocations.manage'), async (req, res) => {
   const schema = z.object({
@@ -5095,6 +5089,19 @@ app.post('/api/reports/forecast-utilization/export', requireDatabase, requireAut
         return false;
       }
     })}));
+
+const catalogDirectoryOptions = {
+  pool:reportExportPool, audit, employeeDirectoryScope, projectDirectoryScope, buildProjectScopeWhere,
+  logError:error => console.error('Catalogue directory export failed',error?.code ?? 'UNKNOWN'),
+};
+const catalogExportGuards = [requireDatabase, requireAuth, requirePermission('reports.export')];
+app.post('/api/reports/employee-directory/export', ...catalogExportGuards, requirePermission('employees.view'),
+  requirePermission('projects.view'), requirePermission('timesheets.submit'),
+  catalogDirectoryExport('employee-directory',catalogDirectoryOptions));
+app.post('/api/reports/project-master/export', ...catalogExportGuards, requirePermission('projects.view'),
+  catalogDirectoryExport('project-master',catalogDirectoryOptions));
+app.post('/api/reports/allocation-matrix/export', ...catalogExportGuards, requirePermission('projects.view'),
+  requirePermission('timesheets.submit'), catalogDirectoryExport('allocation-matrix',catalogDirectoryOptions));
 
 const operationalRegisterExportOptions = {
   pool:reportExportPool, audit, employeeDirectoryScope, projectDirectoryScope, dateSchema:strictIsoDateSchema,
