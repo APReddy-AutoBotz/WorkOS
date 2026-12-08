@@ -790,11 +790,15 @@ try {
   page.on('download',file=>catalogueDownloads.push(file));
   prepareDeferredCatalogExport();
   const catalogRequest = () => page.waitForRequest(request=>new URL(request.url()).pathname==='/api/reports/employee-directory/export');
+  const scopeSelector = page.getByLabel('Organization context');
+  const originalCatalogScope = await scopeSelector.inputValue();
+  const alternateCatalogScope = originalCatalogScope === 'org-synthetic:entity-synthetic'
+    ? 'org-synthetic-next:entity-synthetic-next' : 'org-synthetic:entity-synthetic';
   const firstCatalogRequest = catalogRequest();
   await page.getByTitle('Download Employee Master Export').click();
-  assert.equal((await firstCatalogRequest).headers()['x-legal-entity-id'], 'entity-synthetic');
+  assert.equal((await firstCatalogRequest).headers()['x-legal-entity-id'], originalCatalogScope.split(':')[1]);
   const scopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-  await page.getByLabel('Organization context').selectOption('org-synthetic-next:entity-synthetic-next');
+  await scopeSelector.selectOption(alternateCatalogScope);
   await scopeReload;
   releaseCatalogExport();
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
@@ -806,9 +810,9 @@ try {
   prepareDeferredCatalogExport();
   const secondCatalogRequest = catalogRequest();
   await page.getByRole('button', {name: 'CSV'}).first().click();
-  assert.equal((await secondCatalogRequest).headers()['x-legal-entity-id'], 'entity-synthetic-next');
+  assert.equal((await secondCatalogRequest).headers()['x-legal-entity-id'], alternateCatalogScope.split(':')[1]);
   const reportScopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-  await page.getByLabel('Organization context').selectOption('org-synthetic:entity-synthetic');
+  await scopeSelector.selectOption(originalCatalogScope);
   await reportScopeReload;
   releaseCatalogExport();
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
