@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
 import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
+import {assertReviewCancellationAudit} from './support/invoice-review-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { processInvoiceStageNotices } from '../server/modules/invoice-approval/stage-notices.mjs';
@@ -1255,19 +1256,76 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await bulk.getByRole('button', { name: 'Add reviewed invoice' }).click();
               const staleReview = review,
                 staleRow = bulk.getByRole('article', { name: 'Reviewed invoice ' + staleReview.id });
-              const withdraw = await request(
-                approvalRoute + '/instances/' + staleReview.id + '/withdrawals',
-                {
-                  method: 'POST',
-                  identity: ids.requester,
-                  body: {
-                    expectedOwnerKey: invoiceRequesterKey,
-                    requestId: randomUUID(),
-                    reason: 'Synthetic stale source withdrawal',
-                  },
-                },
-              );
-              assert.equal(withdraw.status, 201, JSON.stringify(withdraw.body));
+              const {rows:[retainedIdentity]} = await pool.query(
+                'select generations from invoice_review_identity_receipts where instance_id=$1',[staleReview.id]);
+              const alternateWorker = 'synthetic-invoice-reassigned-reviewer';
+              await pool.query(`insert into employees
+                (id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
+                values($1,$1,'Synthetic reassigned reviewer','invoice-reassigned@example.test','Reviewer','Finance',
+                  'US','director-commercial','Active',$2,$3)`,[alternateWorker,f.organizationId,f.legalEntityId]);
+              const {rows:[originalLink]} = await pool.query(
+                'select employee_record_id,employee_id from users where id=$1',[ids.manager.id]);
+              await pool.query('update users set employee_record_id=$2,employee_id=$2 where id=$1',[ids.manager.id,alternateWorker]);
+              try {
+                const stale = ok(await request(approvalRoute + '/instances/' + staleReview.id,{identity:ids.requester}));
+                assert.equal(stale.approval.current,false);
+                assert.equal(stale.batch.state,'Under Review');
+                assert.deepEqual(stale.approval.state,staleReview.state);
+              } finally {
+                await pool.query('update users set employee_record_id=$2,employee_id=$3 where id=$1',
+                  [ids.manager.id,originalLink.employee_record_id,originalLink.employee_id]);
+              }
+              const inspectStale = async viewer => {
+                await load(viewer);
+                await viewer.ui.getByLabel('Invoice batch review',{exact:true}).selectOption(staleReview.id);
+                const selectedReview = wait(viewer.p,approvalRoute + '/instances/' + staleReview.id);
+                await viewer.ui.getByRole('button',{name:'Inspect invoice review'}).click();
+                assert.equal((await body(selectedReview)).approval.current,false,'restoring the old link still requires a new review');
+              };
+              await inspectStale(actor);
+              const reviewerPanel = a.getByRole('region',{name:'Inspected invoice review'});
+              await reviewerPanel.getByText('This review is stale. The original requester can withdraw it and submit a fresh review.').waitFor();
+              assert.equal(await reviewerPanel.getByRole('button',{name:'Record invoice approval decision'}).count(),0);
+              assert.equal(await reviewerPanel.getByRole('button',{name:'Withdraw invoice review'}).count(),0);
+              const staleDecision = await request(approvalRoute + '/instances/' + staleReview.id + '/decisions',{
+                method:'POST',identity:ids.manager,
+                body:{expectedOwnerKey:inspected.ownerKey,expectedSequence:staleReview.state.sequence,
+                  requestId:randomUUID(),decision:'Approved',reason:'Synthetic refusal after reviewer relink'},
+              });
+              assert.equal(staleDecision.status,409,JSON.stringify(staleDecision.body));
+
+              await inspectStale(requester);
+              const recovery = requester.ui.getByRole('region',{name:'Inspected invoice review'});
+              await recovery.getByText('This review is stale. Withdraw it, inspect the draft again and submit a fresh review under the effective policy.').waitFor();
+              const withdrawButton = recovery.getByRole('button',{name:'Withdraw invoice review'});
+              assert.equal(await withdrawButton.isDisabled(),true);
+              await recovery.getByLabel('Invoice approval withdrawal reason').fill('Synthetic reviewer link changed');
+              const withdrawalUrl = '**' + approvalRoute + '/instances/' + staleReview.id + '/withdrawals';
+              let acknowledgeWithdrawal;
+              const acceptedWithdrawal = new Promise(resolve=>{ acknowledgeWithdrawal=resolve; });
+              await requester.p.route(withdrawalUrl, async route => {
+                const committed = await route.fetch();
+                acknowledgeWithdrawal(committed);
+                await route.abort('failed');
+              }, {times:1});
+              await withdrawButton.click();
+              const withdrawal = await acceptedWithdrawal;
+              const {approval:cancelled} = await body(withdrawal,201);
+              const receiptButton = requester.ui.getByRole('button',{name:'Read original invoice approval receipt'});
+              await receiptButton.waitFor();
+              const withdrawalReceipt = wait(requester.p,approvalRoute + '/receipts/withdrawal/' + cancelled.cancellation.requestId);
+              await receiptButton.click();
+              const recoveredReceipt = await body(withdrawalReceipt);
+              assert.equal(recoveredReceipt.approval.cancellation.id,cancelled.cancellation.id);
+              assert.equal(cancelled.state.status,'Cancelled');
+              assert.deepEqual(cancelled.transitions,staleReview.transitions);
+              assert.equal(cancelled.cancellation.reason,'Synthetic reviewer link changed');
+              await assertReviewCancellationAudit(pool, {
+                instanceId:staleReview.id,batchId:draft.batch.id,actor:ids.requester,
+                headers:new Headers(withdrawal.headers()),reason:'Scoped review withdrawal.',
+              });
+              assert.deepEqual((await pool.query(
+                'select generations from invoice_review_identity_receipts where instance_id=$1',[staleReview.id])).rows[0],retainedIdentity);
               const submitAgain = async () => {
                 const nextSource = ok(
                   await request(approvalRoute + '/sources/' + draft.batch.id, { identity: ids.requester }),
@@ -1289,7 +1347,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                   201,
                 ).approval;
               };
-              review = await submitAgain();
+              const reopenedSource = wait(requester.p,approvalRoute + '/sources/' + draft.batch.id);
+              await requester.ui.getByRole('button',{name:'Inspect withdrawn invoice draft'}).click();
+              const {batch:reopened} = await body(reopenedSource);
+              assert.equal(reopened.id,draft.batch.id);
+              assert.equal(reopened.state,'Draft');
+              assert.equal(reopened.lineageHash,staleReview.lineageHash);
+              await requester.ui.getByRole('region',{name:'Inspected invoice Draft source'}).waitFor();
+              const freshSubmit = requester.ui.getByRole('button',{name:'Submit invoice Draft for review'});
+              assert.equal(await freshSubmit.isDisabled(),true);
+              await requester.ui.getByLabel('Invoice batch review policy').selectOption(policy.id);
+              await requester.ui.getByLabel('Invoice approval request reason').fill('Synthetic fresh review after relink');
+              assert.equal(await freshSubmit.isDisabled(),true,'resubmission requires a fresh lineage confirmation');
+              await requester.ui.getByLabel('I inspected the retained lineage and control total').check();
+              const submitted = wait(requester.p,approvalRoute + '/requests','POST');
+              await freshSubmit.click();
+              review = (await body(submitted,201)).approval;
+              assert.notEqual(review.id,staleReview.id);
+              assert.equal(review.sequence,staleReview.sequence+1);
+              assert.equal(review.policy.id,policy.id);
+              assert.equal(review.current,true);
+              assert.deepEqual(review.transitions,[]);
+              const {rows:[newIdentity]} = await pool.query(
+                'select generations from invoice_review_identity_receipts where instance_id=$1',[review.id]);
+              assert.ok(Number(newIdentity.generations[ids.manager.id])>Number(retainedIdentity.generations[ids.manager.id]));
               assert.equal(
                 (
                   await pool.query(
@@ -1610,7 +1691,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .waitFor();
           assert.deepEqual(requester.errors, []);
           assert.deepEqual(requester.external, []);
-          console.log('real React/API/PostgreSQL invoice review with two named stages passed.');
+          console.log('Real React/API/PostgreSQL invoice review passed two named stages, reviewer relink recovery and withdrawal receipt reconciliation.');
         } finally {
           for (const ctx of contexts) await ctx.close();
           if (browser) await browser.close();
