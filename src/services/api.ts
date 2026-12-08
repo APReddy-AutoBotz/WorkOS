@@ -4,6 +4,8 @@ import {sourceIdentityCommandRequiresAcknowledgement,readSourceIdentityCheck} fr
 import {normalizeImportSubmissionTiming,type ImportSubmissionTiming} from './submissionDeadline';
 import {normalizeImportOvertimeWarnings,type ImportOvertimeWarnings} from './overtimeCapture';
 import {canonicalHours,sumHours} from '../../shared/work-hours.mjs';
+import {actualWorklogFilename} from '../../shared/actual-worklog-report.mjs';
+import {isRateContextCurrent,type RateContext} from './rateCandidates';
 /**
  * api.ts — Dual-mode service layer.
  * AUTO-DETECTS backend: if /api/health returns database:connected → uses REST API.
@@ -2911,15 +2913,19 @@ const getBackendUtilizationReport = async (path: string): Promise<UtilizationRep
 };
 
 type PlannedUtilizationSelection = {date:string; expectedToken:string; workerIds:string[]};
+export type ActualWorklogFilters = {sourceDate:string;month:string;status:'Consolidated'|'Approved Only'|'Pending Review'}
+  & ({mode:'global'} | {mode:'visible';search:string});
+type UtilizationExportResponse = {
+  fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
+};
 
 const readUtilizationExport = async (
   resource: 'utilization-analysis' | 'planned-utilization',
   command: PlannedUtilizationSelection | null,
   context: ApiRequestContext,
 ) => {
-  const result = await api.requestWithContext<{
-    fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string
-  }>('POST', `/api/reports/${resource}/export`, command ?? {}, context);
+  const result = await api.requestWithContext<UtilizationExportResponse>(
+    'POST', `/api/reports/${resource}/export`, command ?? {}, context);
   const validFile = command
     ? result?.fileName === 'planned-utilization-export.csv'
     : /^(?:[\p{L}\p{N}_-]+-)?utilization-report\.csv$/u.test(result?.fileName);
@@ -2938,6 +2944,20 @@ export const utilizationReportService = {
   exportAnalysis: (context: ApiRequestContext) => readUtilizationExport('utilization-analysis', null, context),
   exportPlanned: (command: PlannedUtilizationSelection, context: ApiRequestContext) =>
     readUtilizationExport('planned-utilization', command, context),
+  exportActual: async (filters: ActualWorklogFilters, selection: {observation:string;csv:string;ids:unknown[]}, context: RateContext) => {
+    const expectedDigest = await sha256(selection.observation);
+    if (!isRateContextCurrent(context)) return null;
+    const result = await api.requestWithContext<UtilizationExportResponse>(
+      'POST', '/api/reports/actual-utilization/export', {...filters,expectedDigest}, context);
+    if (!isRateContextCurrent(context)) return null;
+    if (result?.formatVersion !== 'workos.actual-utilization/1'
+      || result.fileName !== actualWorklogFilename(filters.mode) || result.sourceDate !== filters.sourceDate
+      || result.recordCount !== selection.ids.length || result.csv !== selection.csv
+      || !Number.isFinite(Date.parse(result.generatedAt)) || !/^[a-f0-9]{64}$/.test(result.sha256)) {
+      throw new ApiClientError('Actual utilization export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    return result;
+  },
   getPlanned: async (): Promise<UtilizationReport> => {
     return (await getBackendUtilizationReport('/api/reports/planned-utilization'))
       ?? buildLocalUtilizationReport('planned');

@@ -76,7 +76,7 @@ function plannedFile(_client, req, report, command) {
   };
 }
 
-function exportUtilization({pool, readUtilizationReport, commandSchema, audit, logError}, makeFile) {
+export function exportUtilization({pool, commandSchema, audit, logError}, readFile) {
   return async (req, res) => {
     const parsed = commandSchema.safeParse(req.body ?? {});
     if (!parsed.success || Object.keys(req.query).length)
@@ -90,16 +90,14 @@ function exportUtilization({pool, readUtilizationReport, commandSchema, audit, l
       const generatedAt = new Date(stamp).toISOString();
       const generatedDate = generatedAt.slice(0,10);
       const {organizationId, legalEntityId} = req.organizationScope;
-      const report = await readUtilizationReport(client, req, 'planned', {date: parsed.data.date ?? generatedDate});
-      const {sourceDate, expectedWeeklyHours} = report;
-      const file = await makeFile(client, req, report, parsed.data, generatedDate);
+      const file = await readFile(client, req, parsed.data, generatedDate);
       if (!file) {
         await client.query('rollback');
-        return res.status(409).json({error:'Planned utilization changed or the selection is unavailable. Refresh the report before exporting.'});
+        return res.status(409).json({error:'Utilization changed or the selection is unavailable. Refresh the report before exporting.'});
       }
 
-      const {channel, fileName, columns, rows, formatVersion, filters, reportToken} = file;
-      const csv = [columns,...rows].map(row => row.map(quoteCsvCell).join(',')).join('\n');
+      const {channel, fileName, columns, rows, formatVersion, filters, reportToken, sourceDate, expectedWeeklyHours} = file;
+      const csv = file.csv ?? [columns,...rows].map(row => row.map(quoteCsvCell).join(',')).join('\n');
       const recordCount = rows.length;
       const sha256 = digest(csv);
       const {rows:[history]} = await client.query(`
@@ -130,5 +128,13 @@ function exportUtilization({pool, readUtilizationReport, commandSchema, audit, l
   };
 }
 
-export const utilizationAnalysisExport = options => exportUtilization(options, analysisFile);
-export const plannedUtilizationExport = options => exportUtilization(options, plannedFile);
+function exportPlannedReport(options, makeFile) {
+  return exportUtilization(options, async (client, req, command, generatedDate) => {
+    const report = await options.readUtilizationReport(client, req, 'planned', {date:command.date ?? generatedDate});
+    const file = await makeFile(client, req, report, command, generatedDate);
+    return file && {...file, sourceDate:report.sourceDate, expectedWeeklyHours:report.expectedWeeklyHours};
+  });
+}
+
+export const utilizationAnalysisExport = options => exportPlannedReport(options, analysisFile);
+export const plannedUtilizationExport = options => exportPlannedReport(options, plannedFile);

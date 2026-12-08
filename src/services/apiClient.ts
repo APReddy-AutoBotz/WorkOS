@@ -1,5 +1,4 @@
-import {readCategoryEntry} from '../../shared/work-category.mjs';
-import {normalizeWorkSourceIdentity} from '../../shared/work-source-identity.mjs';
+import {normalizeTimesheetReportFields} from '../../shared/timesheet-report-fields.mjs';
 import {normalizeSubmissionTiming} from './submissionDeadline';
 import {normalizeOvertimeWarnings} from './overtimeCapture';
 import {normalizeDuplicateEntryCheck,normalizeDuplicateCheckSummary} from './duplicateEntryCheck';
@@ -11,7 +10,7 @@ import {normalizeDuplicateEntryCheck,normalizeDuplicateCheckSummary} from './dup
 
 import type {
   Employee, Project, Allocation, Client, CountryDirector,
-  TimesheetSummary, TimesheetEntry, AuditLog, SystemSettings,
+  TimesheetSummary, AuditLog, SystemSettings,
   RoleDefinition, CatalogItem, UserSession, UserRole, ImportExportLog,
   UtilizationReport, DataQualityReport, DashboardReport,
   LeaveType, LeavePolicy, HolidayCalendar, Holiday, LeaveBalance, LeaveRequest,
@@ -393,49 +392,13 @@ export const normalizeWorkAssurance = (value: unknown): TimesheetSummary['workAs
 export const normalizeTimesheetSummary = (
   r: Record<string, unknown>,
   employeeMap: Map<string, Employee>,
-): TimesheetSummary => {
-  const entries = Array.isArray(r.entries) ? (r.entries as Record<string, unknown>[]) : [];
-  return {
-    workAssurance: normalizeWorkAssurance(r.work_assurance),
-    duplicateEntryCheck: normalizeDuplicateEntryCheck(r.duplicate_entry_check),
-    captureWarnings: normalizeOvertimeWarnings(r.capture_warnings),
-    writeToken: typeof r.write_token === 'string' ? r.write_token : undefined,
-    id: r.id ? String(r.id) : undefined,
-    employeeId: String(r.employee_id),
-    employeeName: employeeMap.get(String(r.employee_id))?.name ?? String(r.employee_id),
-    weekEnding: String(r.week_ending).slice(0, 10),
-    totalHours: Number(r.total_hours),
-    billableHours: Number(r.billable_hours),
-    status: r.status as TimesheetSummary['status'],
-    rejectionReason: r.rejection_reason ? String(r.rejection_reason) : undefined,
-    submittedAt: r.submitted_at ? String(r.submitted_at) : undefined,
-    approvedAt: r.approved_at ? String(r.approved_at) : undefined,
-    approvedBy: r.approved_by ? String(r.approved_by) : undefined,
-    rejectedAt: r.rejected_at ? String(r.rejected_at) : undefined,
-    rejectedBy: r.rejected_by ? String(r.rejected_by) : undefined,
-    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
-    entries: entries.map((entry): TimesheetEntry => ({
-      id: String(entry.id),
-      employeeId: String(entry.employee_id ?? r.employee_id),
-      projectId: entry.project_id ? String(entry.project_id) : undefined,
-      projectName: entry.project_name ? String(entry.project_name) : undefined,
-      workType: entry.work_type as TimesheetEntry['workType'],
-      clientName: entry.client_name ? String(entry.client_name) : undefined,
-      category: entry.category ? String(entry.category) : undefined,
-      date: String(entry.work_date).slice(0, 10),
-      hours: Number(entry.hours),
-      hoursExact: String(entry.hours_exact ?? entry.hours),
-      remark: entry.remark ? String(entry.remark) : undefined,
-      evidenceUrl: typeof entry.evidence_url === 'string' ? entry.evidence_url : null,
-      workReference: typeof entry.work_reference === 'string' ? entry.work_reference : null,
-      sourceIdentity:entry.source_identity===undefined?undefined:normalizeWorkSourceIdentity(entry.source_identity),
-      ...readCategoryEntry(entry.category_code,entry.category_reference,entry.work_type,String(entry.work_date).slice(0,10),entry.billable,entry.category),
-      status: (entry.status || r.status) as TimesheetEntry['status'],
-      billable: Boolean(entry.billable),
-      weekEnding: String(entry.week_ending ?? r.week_ending).slice(0, 10),
-    })),
-  };
-};
+): TimesheetSummary => ({
+  workAssurance: normalizeWorkAssurance(r.work_assurance),
+  duplicateEntryCheck: normalizeDuplicateEntryCheck(r.duplicate_entry_check),
+  captureWarnings: normalizeOvertimeWarnings(r.capture_warnings),
+  writeToken: typeof r.write_token === 'string' ? r.write_token : undefined,
+  ...normalizeTimesheetReportFields(r, employeeMap.get(String(r.employee_id))?.name),
+});
 
 const auditContextText = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined;
 
