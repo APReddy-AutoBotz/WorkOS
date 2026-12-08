@@ -1153,6 +1153,10 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal(firstReversal.status,201,JSON.stringify(firstReversal.body));
       assert.equal(firstReversal.body.review.sourceType,sourceType);
       if (reversalScenario === 'stale reviewer') {
+        const checked = (response, expected = 201) => {
+          assert.equal(response.status, expected, JSON.stringify(response.body));
+          return response.body;
+        };
         if (sourceType === 'RETAINER_PERIOD') {
           const decideAdjustment=(reviewId,identity,key,sequence)=>apiRequest('/api/v1/work-approvals/reversal-reviews/'+reviewId+'/decisions',{
             method:'POST',identity,body:{expectedOwnerKey:key,expectedSequence:sequence,policyId,confirmationId:receipt.id,
@@ -1242,10 +1246,6 @@ const verifyCommercialDrafting = async reversalScenario => {
           await creditReadiness.getByText('No visible approved credits awaiting registration.',{exact:true}).waitFor();
           const reservePath=csv+'/batches/'+batchId+'/correction-drafts';
           const reserveCredits = (body) => apiRequest(reservePath, {method:'POST', identity:finance, body});
-          const checked = (response, expected = 201) => {
-            assert.equal(response.status, expected, JSON.stringify(response.body));
-            return response.body;
-          };
           const [occupiedItem, availableItem] = itemIds;
           assert.notEqual(occupiedItem, availableItem);
           const correctionAudit={scope,originalBatchId:batchId,actor:finance};
