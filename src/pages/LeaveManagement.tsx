@@ -1,7 +1,7 @@
 import {LeaveApprovalInbox} from '../components/GovernedLeaveApprovals';
 import {useCalendarLeaveRequest,CalendarLeaveSummary,CalendarLeaveHistory} from '../components/CalendarLeave';
 import {OwnWorkPlanning} from '../components/OwnWorkPlanning';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -22,6 +22,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { authService } from '../services/authService';
+import { getOrganizationScope, getToken } from '../services/apiClient';
 import {
   adminService,
   allocationService,
@@ -76,6 +77,8 @@ type LeaveViewState = {
   projects: Project[];
   allocations: Allocation[];
   timesheets: TimesheetSummary[];
+  assignmentsAvailable: boolean;
+  timesheetsAvailable: boolean;
   settings: SystemSettings;
   types: LeaveType[];
   policies: LeavePolicy[];
@@ -93,6 +96,8 @@ const emptyState: LeaveViewState = {
   projects: [],
   allocations: [],
   timesheets: [],
+  assignmentsAvailable: false,
+  timesheetsAvailable: false,
   settings: {
     utilizationThresholdHigh: 100,
     utilizationThresholdLow: 80,
@@ -117,7 +122,8 @@ const leaveFeatureEnabled = () => isEnterpriseFeatureEnabled('leave');
 const notificationsFeatureEnabled = () => isEnterpriseFeatureEnabled('notifications');
 const identityFeatureEnabled = () => isEnterpriseFeatureEnabled('entra') || isEnterpriseFeatureEnabled('teams');
 
-const loadLeaveViewState = async (): Promise<LeaveViewState> => {
+const loadLeaveViewState = async (personal: boolean): Promise<LeaveViewState> => {
+  const readWorkList = <T,>(read: Promise<T[]>): Promise<T[] | null> => personal ? read.catch(() => null) : read;
   const leaveEnabled = leaveFeatureEnabled();
   const notificationsEnabled = notificationsFeatureEnabled();
   const [
@@ -136,11 +142,11 @@ const loadLeaveViewState = async (): Promise<LeaveViewState> => {
     approvals,
     notifications,
   ] = await Promise.all([
-    employeeService.getAll(),
+    personal ? employeeService.getDirectory() : employeeService.getAll(),
     adminService.getCountryDirectors(),
-    projectService.getAll(),
-    allocationService.getAll(),
-    timesheetService.getAll(),
+    readWorkList(projectService.getAll()),
+    readWorkList(allocationService.getAll()),
+    readWorkList(timesheetService.getAll()),
     adminService.getSettings(),
     leaveEnabled ? leaveService.getTypes().catch(() => []) : Promise.resolve([]),
     leaveEnabled ? leaveService.getPolicies().catch(() => []) : Promise.resolve([]),
@@ -151,28 +157,58 @@ const loadLeaveViewState = async (): Promise<LeaveViewState> => {
     notificationsEnabled ? approvalService.getAll().catch(() => []) : Promise.resolve([]),
     notificationsEnabled ? notificationService.getAll().catch(() => []) : Promise.resolve([]),
   ]);
-  return { employees, directors, projects, allocations, timesheets, settings, types, policies, calendars, balances, requests, availability, approvals, notifications };
+  return {
+    employees, directors, settings, types, policies, calendars, balances, requests, availability, approvals, notifications,
+    projects: projects ?? [], allocations: projects && allocations ? allocations : [], timesheets: timesheets ?? [],
+    assignmentsAvailable: projects !== null && allocations !== null, timesheetsAvailable: timesheets !== null,
+  };
 };
 
-const useLeaveViewState = () => {
+const employeeWorkspaceOwner = () => {
+  const user = authService.getCurrentUser();
+  const scope = getOrganizationScope();
+  return JSON.stringify([getToken(), user?.id, user?.role, user?.permissionRole, scope?.organizationId, scope?.legalEntityId]);
+};
+
+const useLeaveViewState = (personal = false) => {
   const [state, setState] = useState(emptyState);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [notice, setNotice] = useState('');
+  const request = useRef(0);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
+    const attempt = ++request.current;
+    const owner = personal ? employeeWorkspaceOwner() : null;
+    const isCurrent = () => attempt === request.current;
     setLoading(true);
+    setLoadFailed(false);
     try {
-      setState(await loadLeaveViewState());
+      const data = await loadLeaveViewState(personal);
+      if (!isCurrent()) return;
+      if (personal && owner !== employeeWorkspaceOwner()) {
+        setState(emptyState);
+        setLoadFailed(true);
+        return;
+      }
+      setState(data);
+    } catch (error) {
+      if (!personal) throw error;
+      if (isCurrent()) {
+        setState(emptyState);
+        setLoadFailed(true);
+      }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  };
+  }, [personal]);
 
   useEffect(() => {
-    refresh();
-  }, []);
+    void refresh().catch(() => undefined);
+    return () => { ++request.current; };
+  }, [refresh]);
 
-  return { state, loading, notice, setNotice, refresh };
+  return { state, loading, loadFailed, notice, setNotice, refresh };
 };
 
 const getCurrentEmployee = (employees: Employee[]) => {
@@ -263,7 +299,7 @@ const SummaryTile = ({ label, value, sub, icon: Icon }: { label: string; value: 
 );
 
 export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssSection } = {}) => {
-  const { state, loading, notice, setNotice, refresh } = useLeaveViewState();
+  const { state, loading, loadFailed, notice, setNotice, refresh } = useLeaveViewState(true);
   const [activeSection, setActiveSection] = useState<EssSection>(initialSection);
   const workActions = useOwnWorkActions();
   const employee = getCurrentEmployee(state.employees);
@@ -367,7 +403,12 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
         )}
       />
       {(activeSection==='overview'||activeSection==='work')&&<OwnWorkPlanning/>}
-      {loading ? <Card>Loading employee self-service data...</Card> : !employee ? (
+      {loading ? <Card>Loading employee self-service data...</Card> : loadFailed ? (
+        <Card>
+          <p role="alert">Employee workspace data could not be loaded for the current scope.</p>
+          <button type="button" className="btn-secondary mt-3" onClick={() => void refresh()}>Retry employee workspace</button>
+        </Card>
+      ) : !employee ? (
         <Card>
           <div className="py-8 text-center">
             <p className="text-base font-black text-heading">Self-service profile unavailable</p>
@@ -377,6 +418,12 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
       ) : (
         <>
           {notice && <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm font-bold text-green-700">{notice}</div>}
+          {(!state.assignmentsAvailable || !state.timesheetsAvailable) && (
+            <Card>
+              <p role="status">Some work records could not be loaded.</p>
+              <button type="button" className="btn-secondary mt-3" onClick={() => void refresh()}>Retry employee workspace</button>
+            </Card>
+          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6">
             <SummaryTile label="Planned Load" value={plannedLoad.value} sub={plannedLoad.detail} icon={Target} />
             <SummaryTile label="Actual Utilization" value={actualUtilization.value} sub={actualUtilization.detail} icon={TrendingUp} />
@@ -409,6 +456,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
               primaryDirector={primaryDirector}
               mappedDirectors={mappedDirectors}
               currentAllocations={currentAllocations}
+              assignmentsAvailable={state.assignmentsAvailable}
               upcomingAllocations={upcomingAllocations}
               projectById={projectById}
               plannedLoad={plannedLoad}
@@ -426,6 +474,8 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
             <EssWorkPanel
               employee={employee}
               employeeTimesheets={employeeTimesheets}
+              timesheetsAvailable={state.timesheetsAvailable}
+              assignmentsAvailable={state.assignmentsAvailable}
               upcomingAllocations={upcomingAllocations}
               plannedLoad={plannedLoad}
               reloadPlannedLoad={employeePlannedLoad.reload}
@@ -490,6 +540,7 @@ const EssOverview = ({
   primaryDirector,
   mappedDirectors,
   currentAllocations,
+  assignmentsAvailable,
   upcomingAllocations,
   projectById,
   plannedLoad,
@@ -506,6 +557,7 @@ const EssOverview = ({
   primaryDirector?: CountryDirector;
   mappedDirectors: CountryDirector[];
   currentAllocations: Allocation[];
+  assignmentsAvailable: boolean;
   upcomingAllocations: Allocation[];
   projectById: Map<string, Project>;
   plannedLoad: PlannedLoadSummary;
@@ -533,9 +585,11 @@ const EssOverview = ({
           </div>
           <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
             <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Current Assignment</p>
-            <p className="mt-3 text-2xl font-black text-heading">{currentAllocations.length}</p>
-            <p className="mt-1 text-xs font-bold text-body/60">Active project{currentAllocations.length === 1 ? '' : 's'} today</p>
-            <p className="mt-4 text-xs font-bold text-primary">{upcomingAllocations[0] ? `Next roll-off: ${upcomingAllocations[0].endDate}` : 'No active roll-off date'}</p>
+            <p className="mt-3 text-2xl font-black text-heading">{assignmentsAvailable ? currentAllocations.length : '—'}</p>
+            {assignmentsAvailable && <>
+              <p className="mt-1 text-xs font-bold text-body/60">Active project{currentAllocations.length === 1 ? '' : 's'} today</p>
+              <p className="mt-4 text-xs font-bold text-primary">{upcomingAllocations[0] ? `Next roll-off: ${upcomingAllocations[0].endDate}` : 'No active roll-off date'}</p>
+            </>}
           </div>
           <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
             <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Action Queue</p>
@@ -571,7 +625,8 @@ const EssOverview = ({
               </Link>
             );
           })}
-          {currentAllocations.length === 0 && (
+          {!assignmentsAvailable && <p>Current assignments could not be loaded.</p>}
+          {assignmentsAvailable && currentAllocations.length === 0 && (
             <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center">
               <Briefcase className="mx-auto text-slate-300" size={28} />
               <p className="mt-3 text-sm font-bold text-heading">No current active project allocation</p>
@@ -686,6 +741,8 @@ const PersonalTimesheetActions = ({actions}: {actions: ReturnType<typeof useOwnW
 const EssWorkPanel = ({
   employee,
   employeeTimesheets,
+  timesheetsAvailable,
+  assignmentsAvailable,
   upcomingAllocations,
   plannedLoad,
   reloadPlannedLoad,
@@ -697,6 +754,8 @@ const EssWorkPanel = ({
 }: {
   employee: Employee;
   employeeTimesheets: TimesheetSummary[];
+  timesheetsAvailable: boolean;
+  assignmentsAvailable: boolean;
   upcomingAllocations: Allocation[];
   plannedLoad: PlannedLoadSummary;
   reloadPlannedLoad: () => Promise<void>;
@@ -753,7 +812,8 @@ const EssWorkPanel = ({
               </div>
             </div>
           ))}
-          {upcomingAllocations.length === 0 && (
+          {!assignmentsAvailable && <p>Allocation timeline could not be loaded.</p>}
+          {assignmentsAvailable && upcomingAllocations.length === 0 && (
             <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center md:col-span-2">
               <CalendarDays className="mx-auto text-slate-300" size={28} />
               <p className="mt-3 text-xs font-bold text-slate-400">No active allocation timeline to show.</p>
@@ -773,7 +833,8 @@ const EssWorkPanel = ({
               <Badge variant={timesheet.status === 'Approved' ? 'success' : timesheet.status === 'Rejected' ? 'danger' : timesheet.status === 'Submitted' ? 'warning' : 'neutral'}>{timesheet.status}</Badge>
             </div>
           ))}
-          {employeeTimesheets.length === 0 && <p className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-sm font-bold text-slate-400">No timesheets available yet.</p>}
+          {!timesheetsAvailable && <p>Recent timesheets could not be loaded.</p>}
+          {timesheetsAvailable && employeeTimesheets.length === 0 && <p className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-sm font-bold text-slate-400">No timesheets available yet.</p>}
         </div>
       </Card>
     </div>

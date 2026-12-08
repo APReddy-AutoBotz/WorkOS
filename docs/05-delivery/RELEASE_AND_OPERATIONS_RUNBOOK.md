@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Recover employee workspace work records
+
+If the Employee Hub reports that some work records could not be loaded, check the selected organization and legal entity and use **Retry employee workspace**. The profile remains available when only assignments or timesheet history fail. Check the **Work & Utilization** tab for the affected list. If retrying after access is restored still fails, use the corresponding scoped API response to investigate.
+
+This change requires no migration.
+
 ## Reconcile a notification channel policy change
 
 Use the operation ID to find the Notifications audit receipt for the selected organization and legal entity. The receipt identifies the acting account, active role, channel, reason and saved policy ID. For an event-specific policy, compare the event key and the previous and saved revision IDs with the scoped policy ledger. Initial adoption has an empty prior snapshot. A concurrent save against an older revision returns a conflict. Reload the current policy before submitting a further change.
