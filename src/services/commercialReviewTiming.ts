@@ -3,7 +3,7 @@ import {delegationBindingSchema,type DelegationBinding} from './canonicalDelegat
 
 const timestamp = z.string().datetime({offset:true});
 const uuid=z.string().uuid();
-const commercialReviewBoundary=z.tuple([z.string().datetime({precision:6}),uuid]);
+const commercialReviewBoundary=z.tuple([z.string().datetime({precision:6}).refine(value=>!value.startsWith('0000')),uuid]);
 export const commercialReviewNextBefore=z.string().max(64).refine(value=>
   commercialReviewBoundary.safeParse(value.split('~')).success).optional();
 

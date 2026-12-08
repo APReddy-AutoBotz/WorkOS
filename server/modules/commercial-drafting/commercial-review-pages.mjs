@@ -1,6 +1,6 @@
 import {z} from 'zod';
 
-const boundary=z.tuple([z.string().datetime({precision:6}),z.string().uuid()]);
+const boundary=z.tuple([z.string().datetime({precision:6}).refine(value=>!value.startsWith('0000')),z.string().uuid()]);
 export const commercialReviewQuery=z.object({
   overdueOnly:z.literal('true').optional(),
   before:z.string().max(64).transform(value=>value.split('~')).pipe(boundary).optional(),

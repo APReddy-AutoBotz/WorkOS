@@ -351,6 +351,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert(projectHistory.drafts.every(row=>projectIds.has(row.id)));
     expect(await request(olderPath,{identity:applicant,scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
     expect(await request(pagePath+'?before=invalid',{identity:applicant}),400);
+    const unsupportedYear='0000'+firstPage.nextBefore.slice(4);
+    expect(await request(pagePath+'?before='+encodeURIComponent(unsupportedYear),{identity:applicant}),400);
     const overduePath=`${engagementPath}/budget-approvals?overdueOnly=true`;
     const overdue=expect(await request(overduePath,{identity:applicant}),200);
     assert.equal(overdue.nextBefore,undefined);
