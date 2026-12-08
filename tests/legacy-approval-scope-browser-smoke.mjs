@@ -62,6 +62,26 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await evidence.fill('Synthetic approved Teams handover');
    await page.getByRole('button',{name:'Enable Teams',exact:true}).click();
    await page.getByRole('status').filter({hasText:'Release decision saved.'}).waitFor();
+   const healthRoute = '**/api/integrations/health';
+   let healthStatus = 200;
+   const healthFixture = route => healthStatus === 200 ? route.continue() : route.fulfill({
+    status:healthStatus, contentType:'application/json', body:JSON.stringify({code:'SYNTHETIC_HEALTH_UNAVAILABLE'}),
+   });
+   await page.route(healthRoute,healthFixture);
+   const expectUnavailable = async (mapping, message) => {
+    await page.getByRole('heading',{name:mapping,exact:true}).waitFor();
+    await page.getByRole('alert').filter({hasText:message}).waitFor();
+    assert.equal(await page.getByText('Invoice reservation conflicts',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Recent failures',{exact:true}).count(),0);
+    assert.equal(await page.getByText('No integration events recorded.',{exact:true}).count(),0);
+   };
+   const retryHealth = async () => {
+    healthStatus = 200;
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/integrations/health');
+    await page.getByRole('button',{name:'Retry integration health',exact:true}).click();
+    assert.equal((await response).status(),200);
+   };
+   healthStatus = 503;
    await page.getByRole('link',{name:'Open Teams mapping'}).click();
    await page.getByRole('heading',{name:'Teams Mapping',exact:true}).waitFor();
    const checkConflict = async () => {
@@ -69,6 +89,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     await count.getByText('1',{exact:true}).waitFor();
     await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();
    };
+   await expectUnavailable('Teams User Mapping','Integration health is unavailable. Try again.');
+   await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();
+   await retryHealth();
+   await checkConflict();
+   const eventsRoute = '**/api/integrations/events';
+   const eventsUnavailable = route => route.fulfill({status:503, contentType:'application/json', body:'{}'});
+   await page.route(eventsRoute,eventsUnavailable);
+   await page.getByRole('button',{name:'Refresh Health',exact:true}).click();
+   await page.getByRole('alert').filter({hasText:'Integration event history is unavailable. Try again.'}).waitFor();
+   await page.getByText('Invoice reservation conflicts',{exact:true}).locator('..').getByText('1',{exact:true}).waitFor();
+   assert.equal(await page.getByText('No integration events recorded.',{exact:true}).count(),0);
+   await page.unroute(eventsRoute,eventsUnavailable);
+   await page.getByRole('button',{name:'Retry integration event history',exact:true}).click();
    await checkConflict();
    await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
      values('synthetic-teams-review','AllocationChange','synthetic-teams-source',$1,'Synthetic requester','Pending')`,[recipient]);
@@ -130,9 +163,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await page.getByLabel('Module',{exact:true}).selectOption(module);
      await evidence.fill('Synthetic activation of '+label);
      await page.getByRole('button',{name:'Enable '+label,exact:true}).click();
+     if (module === 'entra') healthStatus = 403;
      await page.getByRole('link',{name:link,exact:true}).click();
      await page.getByRole('heading',{name:heading,level:1,exact:true}).waitFor();
      if (module === 'entra') {
+       await expectUnavailable('Identity Provider Links','Access to integration health could not be confirmed.');
+       await retryHealth();
        await page.getByText('CSV ready', {exact:true}).waitFor();
        await page.getByText('No applied batch recorded', {exact:true}).waitFor();
        await checkConflict();
@@ -150,6 +186,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('heading',{name:'Allocation Control',level:1}).waitFor();
    await page.goto(origin+'/approvals');
    await page.getByLabel('Delegator',{exact:true}).waitFor();
+   console.log('Teams and Entra recover from unavailable health, denied health access and independent event history failures.');
    console.log('Real approval workspace: invalid participant role displays server refusal with zero writes; corrected delegation saves once and displays acknowledgement.');
   }finally{await browser?.close();await fixtureServer.close();}
  });
