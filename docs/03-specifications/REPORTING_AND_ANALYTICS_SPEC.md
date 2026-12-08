@@ -50,6 +50,8 @@ The detailed Planned Utilization report exports the ordered worker selection fro
 
 The compatibility Actual Utilization Global Report uses the selected month and review status across all returned workers. Its Audit Trail also applies the worker search and includes the scoped work entry details. The server compares the requested report fingerprint against a fresh worklog and directory read. It preserves the original timestamp, exact entry-hours evidence and approved-only utilization calculation, and returns the CSV only after committing the history and checksum receipt.
 
+Both compatibility Forecast Utilization download controls export the same filtered ledger. The server regenerates the scoped worker rows at the selected UTC source date and monthly checkpoints. It applies the horizon, department and worker search to the current data. The displayed rows and CSV use the same source date for the current planned value. Workers with incomplete project visibility across the horizon contribute no export row. The server verifies the inspected fingerprint and commits the filter, checkpoint dates, worker selection and checksum with the export history before releasing the CSV.
+
 Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.

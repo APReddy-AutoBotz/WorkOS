@@ -5,6 +5,7 @@ import {normalizeImportSubmissionTiming,type ImportSubmissionTiming} from './sub
 import {normalizeImportOvertimeWarnings,type ImportOvertimeWarnings} from './overtimeCapture';
 import {canonicalHours,sumHours} from '../../shared/work-hours.mjs';
 import {actualWorklogFilename} from '../../shared/actual-worklog-report.mjs';
+import {forecastUtilizationFilename} from '../../shared/forecast-utilization.mjs';
 import {isRateContextCurrent,type RateContext} from './rateCandidates';
 /**
  * api.ts — Dual-mode service layer.
@@ -2915,6 +2916,9 @@ const getBackendUtilizationReport = async (path: string): Promise<UtilizationRep
 type PlannedUtilizationSelection = {date:string; expectedToken:string; workerIds:string[]};
 export type ActualWorklogFilters = {sourceDate:string;month:string;status:'Consolidated'|'Approved Only'|'Pending Review'}
   & ({mode:'global'} | {mode:'visible';search:string});
+export type ForecastUtilizationFilters = {
+  sourceDate:string; horizonMonths:number; department:string|null; search:string;
+};
 type UtilizationExportResponse = {
   fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
 };
@@ -2955,6 +2959,21 @@ export const utilizationReportService = {
       || result.recordCount !== selection.ids.length || result.csv !== selection.csv
       || !Number.isFinite(Date.parse(result.generatedAt)) || !/^[a-f0-9]{64}$/.test(result.sha256)) {
       throw new ApiClientError('Actual utilization export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    return result;
+  },
+  exportForecast: async (filters: ForecastUtilizationFilters,
+    selection: {observation:string; csv:string; ids:string[]}, context: RateContext) => {
+    const [expectedDigest, checksum] = await Promise.all([sha256(selection.observation), sha256(selection.csv)]);
+    if (!isRateContextCurrent(context)) return null;
+    const result = await api.requestWithContext<UtilizationExportResponse>(
+      'POST', '/api/reports/forecast-utilization/export', {...filters,expectedDigest}, context);
+    if (!isRateContextCurrent(context)) return null;
+    if (result?.formatVersion !== 'workos.forecast-utilization/1'
+      || result.fileName !== forecastUtilizationFilename || result.sourceDate !== filters.sourceDate
+      || result.recordCount !== selection.ids.length || result.csv !== selection.csv
+      || !Number.isFinite(Date.parse(result.generatedAt)) || result.sha256 !== checksum) {
+      throw new ApiClientError('Forecast export response is unavailable. Check export history before retrying.', {status:503});
     }
     return result;
   },

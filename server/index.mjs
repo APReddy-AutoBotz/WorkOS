@@ -125,6 +125,8 @@ import {
   plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
 } from './modules/reports/utilization-export.mjs';
 import {actualUtilizationExport} from './modules/reports/actual-utilization-export.mjs';
+import {forecastUtilizationExport} from './modules/reports/forecast-utilization-export.mjs';
+import {nativeCheckpoint} from '../shared/native-forecast.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
@@ -1764,7 +1766,7 @@ app.get('/api/employees', requireDatabase, requireAuth, requirePermission('emplo
     left join employee_country_director_map ecdm on ecdm.employee_id = e.id
     ${where}
     group by e.id
-    order by e.name
+    order by e.name, e.id
   `, params);
 });
 
@@ -2103,7 +2105,7 @@ app.delete('/api/employees/:id', requireDatabase, requireAuth, requirePermission
   }
 });
 
-app.get('/api/projects', requireDatabase, requireAuth, requirePermission('projects.view'), async (req, res) => {
+const projectDirectoryScope = req => {
   const params = [];
   let where = '';
   if (req.user.activeRole === 'Employee' || req.user.activeRole === 'TeamLead') {
@@ -2133,6 +2135,11 @@ app.get('/api/projects', requireDatabase, requireAuth, requirePermission('projec
   }
   params.push(req.organizationScope.organizationId, req.organizationScope.legalEntityId);
   where = `where projects.organization_id = $${params.length - 1} and projects.legal_entity_id = $${params.length}${where ? ` and (${where.replace(/^\s*where\s+/, '').trim()})` : ''}`;
+  return {params, where};
+};
+
+app.get('/api/projects', requireDatabase, requireAuth, requirePermission('projects.view'), async (req, res) => {
+  const {params, where} = projectDirectoryScope(req);
   await run(res, `select * from projects ${where} order by name`, params);
 });
 app.post('/api/projects', requireDatabase, requireAuth, requirePermission('projects.manage'), async (req, res) => {
@@ -2566,7 +2573,7 @@ app.delete('/api/clients/:id', requireDatabase, requireAuth, requirePermission('
 });
 app.get('/api/allocations', requireDatabase, requireAuth, requirePermission('timesheets.submit'), async (req, res) => {
   const {params,where}=allocationReadScope(req);
-  await run(res, `select *,start_date::text,end_date::text from project_allocations ${where} order by project_allocations.start_date desc`, params);
+  await run(res, `select *,start_date::text,end_date::text from project_allocations ${where} order by project_allocations.start_date desc, project_allocations.id`, params);
 });
 app.post('/api/allocations', requireDatabase, requireAuth, requirePermission('allocations.manage'), async (req, res) => {
   const schema = z.object({
@@ -5071,6 +5078,25 @@ app.post('/api/reports/actual-utilization/export', requireDatabase, requireAuth,
       z.object({...actualExportFields,mode:z.literal('global')}).strict(),
       z.object({...actualExportFields,mode:z.literal('visible'),search:z.string()}).strict(),
     ])}));
+
+app.post('/api/reports/forecast-utilization/export', requireDatabase, requireAuth,
+  requirePermission('reports.view_utilization'), requirePermission('employees.view'),
+  requirePermission('projects.view'), requirePermission('timesheets.submit'), requirePermission('reports.export'),
+  forecastUtilizationExport({...utilizationExportOptions, employeeDirectoryScope, projectDirectoryScope,
+    commandSchema:z.object({
+      sourceDate:strictIsoDateSchema,
+      horizonMonths:z.number().int().min(1).max(3),
+      department:z.string().nullable(),
+      search:z.string(),
+      expectedDigest:z.string().regex(/^[a-f0-9]{64}$/),
+    }).strict().refine(({sourceDate,horizonMonths}) => {
+      try {
+        nativeCheckpoint(sourceDate,horizonMonths);
+        return true;
+      } catch {
+        return false;
+      }
+    })}));
 
 app.get('/api/reports/planned-utilization', requireDatabase, requireAuth, requirePermission('reports.view_utilization'), (req, res) => {
   getUtilizationReport(req, res, 'planned');
