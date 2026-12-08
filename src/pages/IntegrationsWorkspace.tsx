@@ -1,13 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Activity, CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, UsersRound } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
+import { useAuditRead, type AuditReadStatus } from '../components/audit/useAuditRead';
+import { getOrganizationScope } from '../services/apiClient';
+import { authService } from '../services/authService';
 import { employeeService, integrationService } from '../services/api';
-import type { Employee, EntraRoleMapping, IdentityProviderLink, IntegrationEventLog, IntegrationHealthReport, TeamsActionToken, TeamsUserLink, UserRole } from '../types';
+import type { IntegrationEventLog, IntegrationHealthReport, TeamsActionToken, UserRole } from '../types';
 
 import { productConfig } from '../config/productConfig';
 import { termTitle } from '../config/terminology';
+const integrationReadKey = () => {
+  const user = authService.getCurrentUser();
+  const scope = getOrganizationScope();
+  return JSON.stringify([user?.id, user?.role, user?.permissionRole, scope?.organizationId, scope?.legalEntityId]);
+};
+
+const loadIdentitySetup = async () => {
+  const [employees, links, mappings] = await Promise.all([
+    employeeService.getAll(),
+    integrationService.getIdentityLinks(),
+    integrationService.getEntraRoleMappings(),
+  ]);
+  return {employees, links, mappings};
+};
+
+const loadTeamsSetup = async () => {
+  const [employees, links] = await Promise.all([
+    employeeService.getAll(),
+    integrationService.getTeamsUserLinks(),
+  ]);
+  return {employees, links};
+};
+
+const IntegrationReadNotice = ({status, label, retry}: {
+  status: AuditReadStatus;
+  label: string;
+  retry: () => void;
+}) => {
+  if (status === 'ready') return null;
+  if (status === 'loading') return <p role="status">Loading {label}...</p>;
+  return (
+    <div className="space-y-2">
+      <p role="alert">{status === 'access' ? 'Access to ' + label + ' could not be confirmed.'
+        : label[0].toUpperCase() + label.slice(1) + ' is unavailable. Try again.'}</p>
+      <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={retry}>{'Retry ' + label}</button>
+    </div>
+  );
+};
+
 const roleOptions: UserRole[] = ['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'];
 const statusVariant = (status: string) => status === 'Linked' || status === 'Success' ? 'success' : status === 'Failed' ? 'danger' : 'warning';
 
@@ -26,9 +68,10 @@ const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: strin
   </Card>
 );
 
-const EventLogPanel = ({events, invoiceOccupancyConflicts}: {
-  events: IntegrationEventLog[];
+const EventLogPanel = ({events, invoiceOccupancyConflicts, notice}: {
+  events: IntegrationEventLog[] | null;
   invoiceOccupancyConflicts?: number;
+  notice?: ReactNode;
 }) => (
   <Card title="Integration Event Logs">
     <div className="space-y-3">
@@ -38,7 +81,8 @@ const EventLogPanel = ({events, invoiceOccupancyConflicts}: {
           <Badge variant={invoiceOccupancyConflicts ? 'warning' : 'success'}>{invoiceOccupancyConflicts}</Badge>
         </div>
       )}
-      {events.slice(0, 12).map(event => (
+      {notice}
+      {events?.slice(0, 12).map(event => (
         <div key={event.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-black text-heading">
@@ -49,7 +93,7 @@ const EventLogPanel = ({events, invoiceOccupancyConflicts}: {
           <p className="mt-1 text-xs font-bold text-body/60">{event.provider} | {event.entityType || 'Integration'} | {new Date(event.createdAt).toLocaleString()}</p>
         </div>
       ))}
-      {events.length === 0 && <p className="py-8 text-center text-sm font-bold text-slate-400">No integration events recorded.</p>}
+      {events?.length === 0 && <p className="py-8 text-center text-sm font-bold text-slate-400">No integration events recorded.</p>}
     </div>
   </Card>
 );
@@ -95,11 +139,11 @@ const CredentialReadinessPanel = ({ health }: { health: IntegrationHealthReport 
 };
 
 export const IdentityIntegration = () => {
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [links, setLinks] = useState<IdentityProviderLink[]>([]);
-  const [mappings, setMappings] = useState<EntraRoleMapping[]>([]);
-  const [health, setHealth] = useState<IntegrationHealthReport | null>(null);
-  const [loading, setLoading] = useState(true);
+  const key = integrationReadKey();
+  const setup = useAuditRead(true, key, loadIdentitySetup, integrationReadKey);
+  const healthRead = useAuditRead(true, key, integrationService.getHealth, integrationReadKey);
+  const {employees = [], links = [], mappings = []} = setup.data ?? {};
+  const health = healthRead.data;
   const [notice, setNotice] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const [providerSubject, setProviderSubject] = useState('');
@@ -108,27 +152,11 @@ export const IdentityIntegration = () => {
   const [groupId, setGroupId] = useState('');
   const [roleName, setRoleName] = useState<UserRole>('Employee');
 
-  const refresh = async () => {
-    setLoading(true);
-    const [employeeRows, linkRows, mappingRows, healthReport] = await Promise.all([
-      employeeService.getAll(),
-      integrationService.getIdentityLinks(),
-      integrationService.getEntraRoleMappings(),
-      integrationService.getHealth(),
-    ]);
-    setEmployees(employeeRows);
-    setLinks(linkRows);
-    setMappings(mappingRows);
-    setHealth(healthReport);
-    setSelectedEmployeeId(current => current || employeeRows[0]?.id || '');
-    setLoading(false);
+  const refresh = () => {
+    setup.refresh();
+    healthRead.refresh();
   };
-
-  useEffect(() => {
-    refresh();
-  }, []);
-
-  const selectedEmployee = useMemo(() => employees.find(employee => employee.id === selectedEmployeeId), [employees, selectedEmployeeId]);
+  const selectedEmployee = selectedEmployeeId ? employees.find(employee => employee.id === selectedEmployeeId) : employees[0];
 
   const saveIdentityLink = async () => {
     if (!selectedEmployee || !providerSubject.trim()) return;
@@ -144,7 +172,7 @@ export const IdentityIntegration = () => {
     setNotice(`Linked ${selectedEmployee.name} to Entra subject.`);
     setProviderSubject('');
     setProviderUpn('');
-    await refresh();
+    refresh();
   };
 
   const saveRoleMapping = async () => {
@@ -159,7 +187,7 @@ export const IdentityIntegration = () => {
     setNotice(`Mapped ${groupName.trim()} to ${roleName}.`);
     setGroupId('');
     setGroupName('');
-    await refresh();
+    refresh();
   };
 
   return (
@@ -170,22 +198,28 @@ export const IdentityIntegration = () => {
         breadcrumb={['Workforce OS', 'Integrations', 'Identity']}
       />
       {notice && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
-      {loading ? <Card>Loading identity integrations...</Card> : (
+      {health ? (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-            <Metric label="Provider" value={health?.identityProvider || 'local'} sub="Adapter mode" icon={ShieldCheck} />
-            <Metric label="Linked Identity" value={health?.linkedIdentityCount || 0} sub="Employees with provider links" icon={UsersRound} />
-            <Metric label="Role Mappings" value={health?.activeRoleMappings || 0} sub="Active Entra group mappings" icon={KeyRound} />
-            <Metric label="Missing Links" value={health?.missingIdentityLinks || 0} sub="Active employees still unmapped" icon={Activity} />
+            <Metric label="Provider" value={health.identityProvider} sub="Adapter mode" icon={ShieldCheck} />
+            <Metric label="Linked Identity" value={health.linkedIdentityCount} sub="Employees with provider links" icon={UsersRound} />
+            <Metric label="Role Mappings" value={health.activeRoleMappings} sub="Active Entra group mappings" icon={KeyRound} />
+            <Metric label="Missing Links" value={health.missingIdentityLinks} sub="Active employees still unmapped" icon={Activity} />
           </div>
 
           <WorklogHealthPanel health={health} />
           <CredentialReadinessPanel health={health} />
-
+        </>
+      ) : (
+        <Card title="Integration Health">
+          <IntegrationReadNotice status={healthRead.status} label="integration health" retry={healthRead.refresh} />
+        </Card>
+      )}
+      {setup.data ? (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_1fr]">
             <Card title="Identity Provider Links">
               <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_1fr_auto]">
-                <select className="input-field" value={selectedEmployeeId} onChange={event => setSelectedEmployeeId(event.target.value)}>
+                <select className="input-field" value={selectedEmployee?.id ?? ''} onChange={event => setSelectedEmployeeId(event.target.value)}>
                   {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
                 </select>
                 <input className="input-field" placeholder="Entra object ID" value={providerSubject} onChange={event => setProviderSubject(event.target.value)} />
@@ -239,9 +273,12 @@ export const IdentityIntegration = () => {
               </div>
             </Card>
           </div>
-          <EventLogPanel events={health?.events || []} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts} />
-        </>
+      ) : (
+        <Card title="Identity Mapping">
+          <IntegrationReadNotice status={setup.status} label="identity mapping" retry={setup.refresh} />
+        </Card>
       )}
+      {health && <EventLogPanel events={health.events} invoiceOccupancyConflicts={health.invoiceOccupancyConflicts} />}
     </div>
   );
 };
@@ -256,12 +293,13 @@ type TeamsSendRequest = {
 };
 
 export const TeamsIntegration = () => {
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [links, setLinks] = useState<TeamsUserLink[]>([]);
-  const [health, setHealth] = useState<IntegrationHealthReport | null>(null);
-  const [events, setEvents] = useState<IntegrationEventLog[]>([]);
+  const key = integrationReadKey();
+  const setup = useAuditRead(true, key, loadTeamsSetup, integrationReadKey);
+  const healthRead = useAuditRead(true, key, integrationService.getHealth, integrationReadKey);
+  const eventRead = useAuditRead(true, key, integrationService.getIntegrationEvents, integrationReadKey);
+  const {employees = [], links = []} = setup.data ?? {};
+  const health = healthRead.data;
   const [lastToken, setLastToken] = useState<TeamsActionToken | null>(null);
-  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const [teamsUserId, setTeamsUserId] = useState('');
@@ -270,27 +308,12 @@ export const TeamsIntegration = () => {
   const [sending, setSending] = useState(false);
   const [lastSend, setLastSend] = useState<TeamsSendRequest | null>(null);
 
-  const refresh = async () => {
-    setLoading(true);
-    const [employeeRows, linkRows, healthReport, eventRows] = await Promise.all([
-      employeeService.getAll(),
-      integrationService.getTeamsUserLinks(),
-      integrationService.getHealth(),
-      integrationService.getIntegrationEvents(),
-    ]);
-    setEmployees(employeeRows);
-    setLinks(linkRows);
-    setHealth(healthReport);
-    setEvents(eventRows);
-    setSelectedEmployeeId(current => current || employeeRows[0]?.id || '');
-    setLoading(false);
+  const refresh = () => {
+    setup.refresh();
+    healthRead.refresh();
+    eventRead.refresh();
   };
-
-  useEffect(() => {
-    refresh();
-  }, []);
-
-  const selectedEmployee = useMemo(() => employees.find(employee => employee.id === selectedEmployeeId), [employees, selectedEmployeeId]);
+  const selectedEmployee = selectedEmployeeId ? employees.find(employee => employee.id === selectedEmployeeId) : employees[0];
 
   const saveTeamsLink = async () => {
     if (!selectedEmployee || !teamsUserId.trim()) return;
@@ -307,7 +330,7 @@ export const TeamsIntegration = () => {
     setTeamsUserId('');
     setTeamsUpn('');
     setTeamsTenantId('');
-    await refresh();
+    refresh();
   };
 
   const createPortalToken = async () => {
@@ -321,7 +344,7 @@ export const TeamsIntegration = () => {
     });
     setLastToken(token);
     setNotice('Created deterministic Teams portal action token.');
-    await refresh();
+    refresh();
   };
 
   const sendPortalLink = async (request: TeamsSendRequest, retryAfterAttemptId?: string) => {
@@ -346,7 +369,7 @@ export const TeamsIntegration = () => {
     setSending(true);
     try {
       await sendPortalLink(lastSend, retryAfterAttemptId);
-      await refresh().catch(() => setLoading(false));
+      refresh();
     } catch {
       setNotice('The original request could not be confirmed. Check delivery history.');
     } finally {
@@ -377,7 +400,7 @@ export const TeamsIntegration = () => {
     } finally {
       setSending(false);
     }
-    await refresh().catch(() => setLoading(false));
+    refresh();
   };
 
   const executeToken = async () => {
@@ -385,7 +408,7 @@ export const TeamsIntegration = () => {
     const token = await integrationService.executeTeamsActionToken(lastToken.token);
     setLastToken(token);
     setNotice('Executed Teams action token and wrote audit/event logs.');
-    await refresh();
+    refresh();
   };
 
   return (
@@ -396,19 +419,47 @@ export const TeamsIntegration = () => {
         breadcrumb={['Workforce OS', 'Integrations', 'Teams']}
       />
       {notice && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
-      {loading ? <Card>Loading Teams integrations...</Card> : (
+      {health ? (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-            <Metric label="Provider" value={health?.teamsProvider || 'mock'} sub="Teams adapter mode" icon={Link2} />
-            <Metric label="Teams Links" value={health?.linkedTeamsCount || 0} sub="Employees with Teams links" icon={UsersRound} />
-            <Metric label="Open Tokens" value={health?.openActionTokens || 0} sub="Unexpired deterministic actions" icon={KeyRound} />
-            <Metric label="Missing Links" value={health?.missingTeamsLinks || 0} sub="Active employees still unmapped" icon={Activity} />
+            <Metric label="Provider" value={health.teamsProvider} sub="Teams adapter mode" icon={Link2} />
+            <Metric label="Teams Links" value={health.linkedTeamsCount} sub="Employees with Teams links" icon={UsersRound} />
+            <Metric label="Open Tokens" value={health.openActionTokens} sub="Unexpired deterministic actions" icon={KeyRound} />
+            <Metric label="Missing Links" value={health.missingTeamsLinks} sub="Active employees still unmapped" icon={Activity} />
           </div>
 
+          <WorklogHealthPanel health={health} />
+          <CredentialReadinessPanel health={health} />
+          <Card title="Integration Health">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
+                <span>Email adapter</span><Badge variant="info">{health.emailProvider}</Badge>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
+                <span>Graph credentials</span><Badge variant={health.graphCredentialReady ? 'success' : 'warning'}>{health.graphCredentialReady ? 'Ready' : 'Pending'}</Badge>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
+                <span>Teams activity</span><Badge variant={health.teamsCredentialReady ? 'success' : 'warning'}>{health.teamsActivityType || 'systemDefault'}</Badge>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
+                <span>Recent failures</span><Badge variant={health.recentFailures ? 'danger' : 'success'}>{health.recentFailures}</Badge>
+              </div>
+              <button type="button" onClick={() => { healthRead.refresh(); eventRead.refresh(); }} className="btn-secondary flex w-full items-center justify-center gap-2 px-4 py-2 text-sm">
+                <RefreshCw size={16} /> Refresh Health
+              </button>
+            </div>
+          </Card>
+        </>
+      ) : (
+        <Card title="Integration Health">
+          <IntegrationReadNotice status={healthRead.status} label="integration health" retry={healthRead.refresh} />
+        </Card>
+      )}
+      {setup.data ? (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_0.8fr]">
             <Card title="Teams User Mapping">
               <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_1fr_1fr_auto]">
-                <select className="input-field" value={selectedEmployeeId} onChange={event => setSelectedEmployeeId(event.target.value)}>
+                <select className="input-field" value={selectedEmployee?.id ?? ''} onChange={event => setSelectedEmployeeId(event.target.value)}>
                   {employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
                 </select>
                 <input className="input-field" placeholder="Teams user ID" value={teamsUserId} onChange={event => setTeamsUserId(event.target.value)} />
@@ -478,33 +529,15 @@ export const TeamsIntegration = () => {
                   )}
                 </div>
               </Card>
-              <Card title="Integration Health">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
-                    <span>Email adapter</span><Badge variant="info">{health?.emailProvider || 'mock'}</Badge>
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
-                    <span>Graph credentials</span><Badge variant={health?.graphCredentialReady ? 'success' : 'warning'}>{health?.graphCredentialReady ? 'Ready' : 'Pending'}</Badge>
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
-                    <span>Teams activity</span><Badge variant={health?.teamsCredentialReady ? 'success' : 'warning'}>{health?.teamsActivityType || 'systemDefault'}</Badge>
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
-                    <span>Recent failures</span><Badge variant={health?.recentFailures ? 'danger' : 'success'}>{health?.recentFailures || 0}</Badge>
-                  </div>
-                  <button type="button" onClick={refresh} className="btn-secondary flex w-full items-center justify-center gap-2 px-4 py-2 text-sm">
-                    <RefreshCw size={16} /> Refresh Health
-                  </button>
-                </div>
-              </Card>
             </div>
           </div>
-
-          <WorklogHealthPanel health={health} />
-          <CredentialReadinessPanel health={health} />
-          <EventLogPanel events={events} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts} />
-        </>
+      ) : (
+        <Card title="Teams User Mapping">
+          <IntegrationReadNotice status={setup.status} label="Teams user mapping" retry={setup.refresh} />
+        </Card>
       )}
+      <EventLogPanel events={eventRead.data} invoiceOccupancyConflicts={health?.invoiceOccupancyConflicts}
+        notice={<IntegrationReadNotice status={eventRead.status} label="integration event history" retry={eventRead.refresh} />} />
     </div>
   );
 };
