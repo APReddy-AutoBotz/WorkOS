@@ -1,22 +1,15 @@
 import type {TimesheetSummary} from '../types';
-import {quoteCsvCell} from '../../shared/csv-cell.mjs';
-
-const headers = ['Employee', 'EmployeeId', 'WeekEnding', 'Status', 'ProjectOrClient', 'WorkType',
-  'Category', 'Date', 'Hours', 'Remark', 'ApprovedBy', 'RejectedBy', 'RejectionReason'];
+import {timesheetApprovalCsvHeader, timesheetApprovalCsvLine} from '../../shared/timesheet-approval-csv.mjs';
 
 export async function buildTimesheetCsv(timesheets: TimesheetSummary[], signal: AbortSignal) {
-  const chunks: BlobPart[] = [headers.map(quoteCsvCell).join(',')];
+  const chunks: BlobPart[] = [timesheetApprovalCsvHeader];
   let lines: string[] = [];
   let rowCount = 0;
   let deadline = performance.now() + 8;
   signal.throwIfAborted();
   for (const sheet of timesheets) {
     for (const entry of sheet.entries) {
-      const cells = [sheet.employeeName, sheet.employeeId, sheet.weekEnding, sheet.status,
-        entry.projectName || entry.clientName || '', entry.workType, entry.category || '', entry.date,
-        entry.hours, entry.remark || '', sheet.approvedBy || '', sheet.rejectedBy || '',
-        sheet.rejectionReason || sheet.rejectionNote || ''];
-      lines.push('\n' + cells.map(quoteCsvCell).join(','));
+      lines.push(timesheetApprovalCsvLine(sheet, entry));
       rowCount++;
       if (lines.length >= 256 || performance.now() >= deadline) {
         chunks.push(lines.join(''));

@@ -373,6 +373,8 @@ Actual Utilization Global Report takes the selected month and review status. Aud
 
 Forecast Report and Forecast download the same compatibility ledger selection. The audit records the source and horizon dates, intermediate checkpoints, threshold values, department, search, worker IDs and CSV checksum. Incomplete project visibility excludes the affected workers. When the report changed, refresh it and check the selections before trying again. For an unconfirmed export, check export history first. This change requires no database rollback.
 
+Timesheet Approval Ops Export records the selected week, status, consultant and project or client searches, timesheet IDs and the exact CSV checksum. The date in the filename is the UTC date of generation. If the selection changed, reload approvals and confirm the filters. If the connection or scope changed while exporting, check Import History in the original scope before retrying. No database rollback is required.
+
 Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
 
 ### Invoice export operational alerts

@@ -52,6 +52,8 @@ The compatibility Actual Utilization Global Report uses the selected month and r
 
 Both compatibility Forecast Utilization download controls export the same filtered ledger. The server regenerates the scoped worker rows at the selected UTC source date and monthly checkpoints. It applies the horizon, department and worker search to the current data. The displayed rows and CSV use the same source date for the current planned value. Workers with incomplete project visibility across the horizon contribute no export row. The server verifies the inspected fingerprint and commits the filter, checkpoint dates, worker selection and checksum with the export history before releasing the CSV.
 
+Timesheet Approval Ops Export uses the current approval desk's ordered timesheet selection, week, status, consultant search and project or client search. The server rechecks the selected sheets within the active reviewer's approval scope and verifies the inspected CSV fingerprint. The export preserves the existing entry columns and spreadsheet-safe text. It records the UTC generation date, filters, selected sheets, row count and file checksum in the same transaction as export history. A changed or unavailable selection requires the reviewer to reload the desk.
+
 Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
