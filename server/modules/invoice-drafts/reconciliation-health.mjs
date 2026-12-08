@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export async function recordReconciliationControlFailure(client, req, observation) {
   const { organizationId, legalEntityId } = req.organizationScope;
@@ -11,5 +11,5 @@ export async function recordReconciliationControlFailure(client, req, observatio
     values($1, 'finance', 'BillingReconciliationControlFailed', 'BillingReconciliation', 'Failed', $2, $3,
       jsonb_build_object('reportKind',$4::text,'sourceType',$5::text,'operationId',$6::text,'correlationId',$7::text))
     on conflict (id) do nothing
-  `, [id, organizationId, legalEntityId, reportKind, sourceType, req.operationId, req.correlationId]);
+  `, [id, organizationId, legalEntityId, reportKind, sourceType, req.operationId ?? randomUUID(), req.correlationId]);
 }
