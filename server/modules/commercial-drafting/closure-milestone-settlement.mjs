@@ -1,6 +1,6 @@
 import {retainedBillingConfirmationExists,retainedBillingItemMatches} from './closure-billing.mjs';
 import {confirmedRegisterItem} from './closure-billing-preflight.mjs';
-import {reversalReviewStateSql} from '../invoice-export/reversal-review.mjs';
+import {currentReversalReviewSql,reversalReviewStateSql} from '../invoice-export/reversal-review.mjs';
 
 const DETAIL_LIMIT = 200;
 
@@ -107,7 +107,7 @@ async function readSettlement(client, req, engagementIds, preflight) {
         join invoice_line_reversal_requests request on request.line_id=original.id
           and request.organization_id=$1 and request.legal_entity_id=$2
         left join invoice_reversal_reviews review on review.request_id=request.id
-          and review.organization_id=$1 and review.legal_entity_id=$2
+          and review.organization_id=$1 and review.legal_entity_id=$2 and ${currentReversalReviewSql('review')}
         left join invoice_batch_approval_policies policy on policy.id=review.policy_id
           and policy.organization_id=$1 and policy.legal_entity_id=$2 and policy.engagement_id=accepted.engagement_id
       ), corrections as (

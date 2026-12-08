@@ -1,4 +1,4 @@
-import {reversalReviewStateSql} from '../invoice-export/reversal-review.mjs';
+import {currentReversalReviewSql,reversalReviewStateSql} from '../invoice-export/reversal-review.mjs';
 import {billingRegisterSources} from './closure-billing.mjs';
 import {retainedTmProjectBinding} from './closure-billing-preflight.mjs';
 
@@ -59,6 +59,7 @@ export async function readPendingFinanceReviews(client, req, engagementIds, proj
         and requested.organization_id=line.organization_id and requested.legal_entity_id=line.legal_entity_id
       join invoice_reversal_reviews review on review.request_id=requested.id
         and review.organization_id=requested.organization_id and review.legal_entity_id=requested.legal_entity_id
+        and ${currentReversalReviewSql('review')}
       join invoice_batch_approval_policies policy on policy.id=review.policy_id
         and policy.organization_id=review.organization_id and policy.legal_entity_id=review.legal_entity_id
         and policy.engagement_id=batch.engagement_id
@@ -120,7 +121,7 @@ export async function readClosureFinanceApprovalDependencies(client,req,engageme
         join invoice_line_reversal_requests requested on requested.line_id=line.id
           and requested.organization_id=$1 and requested.legal_entity_id=$2
         left join invoice_reversal_reviews review on review.request_id=requested.id
-          and review.organization_id=$1 and review.legal_entity_id=$2
+          and review.organization_id=$1 and review.legal_entity_id=$2 and ${currentReversalReviewSql('review')}
         left join invoice_batch_approval_policies policy on policy.id=review.policy_id
           and policy.organization_id=$1 and policy.legal_entity_id=$2 and policy.engagement_id=batch.engagement_id
         where review.id is null or policy.id is null or ${reversalReviewStateSql('review.id',"policy.definition->'stages'")}='Pending'

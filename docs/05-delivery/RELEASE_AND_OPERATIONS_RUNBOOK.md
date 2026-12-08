@@ -1041,6 +1041,14 @@ Apply migration 061 before serving calendar-backed full-day leave. Retain the im
 
 Run migration 062 before enabling the updated Forecast page. The migration creates an empty forecast evidence table. To recover from an application regression, keep the migration and retained exports and roll forward with a corrected application. Older applications can reject the newer migration ledger.
 
+## Replace a pending invoice correction review
+
+Apply migration 222 through the regular database upgrade. In **Invoice CSV export**, open the original retained invoice, select its line and load the reversal or adjustment. Choose **Check reversal reviewers** or **Check adjustment reviewers**. After reviewing the effective policy, enter a reason and select **Replace pending review**. The account and role that requested the correction must retain submission authority for the entire invoice.
+
+If the response is interrupted, check the reviewers again. The new review shows the prior review reference and replacement reason. Use **Inspect earlier correction review** to retrieve its retained stage decisions. Compare the confirmation and invoice line before issuing a corrective eligibility item from the final approved review.
+
+Keep migration 222 and a backend that selects the current review during a rollback. Earlier applications assume one review per request. Use a frontend rollback only with the compatible history reader and confirm the original export, occupancy and correction balance during the rehearsal.
+
 ## Withdraw a pending timesheet approval
 
 Apply migration 221 through the standard database upgrade. In **My Timesheet**, use **Check timesheet approval** on the submitted period. Enter a reason and choose **Withdraw timesheet approval**. Select **Reload timesheet to edit** after the receipt appears. A requester with access to the governed approvals workspace can also inspect the pending review and withdraw it there. The same account, active role and legal entity used for submission must still have access, and all applicable reporting periods must permit content changes.

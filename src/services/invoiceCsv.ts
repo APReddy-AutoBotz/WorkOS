@@ -521,7 +521,10 @@ const reviewRoute = z.discriminatedUnion('status', [
 ]);
 const submittedReview = z.object({
   id: uuid, requestId: uuid, policyId: uuid, confirmationId: uuid.nullable(), reviewerId: uuid,
-  reviewerRole: id, createdAt: instant, state: z.enum(['Pending','Approved','Rejected']).optional(),
+  reviewerRole: id, createdAt: instant, state: z.enum(['Pending','Approved','Rejected','Superseded']).optional(),
+  sequence:z.number().int().min(0).max(10).optional(),
+  replacement:z.object({supersedesId:uuid,replacementRequestId:uuid,sequence:z.number().int().min(0).max(9),
+    reason:z.string().min(3).max(1000)}).strict().optional(),
 }).strict();
 export type SubmittedReversalReview = z.infer<typeof submittedReview>;
 export type InvoiceReversalRoute = z.infer<typeof reviewRoute>;
@@ -665,12 +668,47 @@ export const invoiceCsv = {
         record.data.review.policyId !== submission.policyId || record.data.review.reviewerId !== submission.firstReviewer.userId ||
         record.data.review.reviewerRole !== submission.firstReviewer.role ||
         Boolean(record.data.review.confirmationId) !== (submission.inspectedState === 'Billed/Confirmed')) return bad();
-      return { review: record.data.review, canSubmit: false };
+      return { review: record.data.review, canSubmit: false, recovery:null };
     }
     const raw = await call('GET', path, c, 'view');
-    const result = z.object({ ...envelope, requestId: uuid, review: submittedReview.nullable(), canSubmit: z.boolean() }).strict().safeParse(raw);
-    if (!result.success || result.data.requestId !== request.id || (result.data.review && result.data.review.requestId !== request.id)) return bad();
-    return { review: result.data.review, canSubmit: result.data.canSubmit };
+    const result = z.object({ ...envelope, requestId: uuid, review: submittedReview.nullable(), canSubmit: z.boolean(),
+      recovery:z.object({confirmationId:uuid.nullable()}).strict().optional() }).strict().safeParse(raw);
+    if (!result.success || result.data.requestId !== request.id || (result.data.review && result.data.review.requestId !== request.id) ||
+      result.data.review?.state==='Superseded' || result.data.recovery && (!result.data.canSubmit || result.data.review?.state!=='Pending' ||
+      result.data.review.sequence===undefined || result.data.review.sequence>=10)) return bad();
+    return { review: result.data.review, canSubmit: result.data.canSubmit, recovery:result.data.recovery??null };
+  },
+  replaceReversalReview: async (batchId:string,request:InvoiceLineReversalRequest,review:SubmittedReversalReview,c:RateContext,input:{
+    policyId:string;firstReviewer:{userId:string;role:string};confirmationId:string|null;replacementRequestId:string;reason:string;
+  }) => {
+    if (!hasRatePermission('commercial.invoice_drafts.prepare') || !uuid.safeParse(batchId).success ||
+      review.requestId!==request.id || review.state!=='Pending' || review.sequence===undefined) return bad();
+    const reason=input.reason.trim();
+    const raw=await call('POST',reviewPath(batchId,request)+'/review/replacements',c,'view',{
+      requestId:request.id,reviewId:review.id,expectedSequence:review.sequence,policyId:input.policyId,
+      confirmationId:input.confirmationId,replacementRequestId:input.replacementRequestId,reason,
+    });
+    const result=z.object({...envelope,requestId:uuid,review:submittedReview,replayed:z.boolean()}).strict().safeParse(raw);
+    if (!result.success || result.data.requestId!==request.id) return bad();
+    const saved=result.data.review, receipt=saved.replacement;
+    if (saved.id===review.id || saved.requestId!==request.id || saved.policyId!==input.policyId ||
+      saved.confirmationId!==input.confirmationId || saved.reviewerId!==input.firstReviewer.userId ||
+      saved.reviewerRole!==input.firstReviewer.role || !receipt || receipt.supersedesId!==review.id ||
+      receipt.sequence!==review.sequence || receipt.replacementRequestId!==input.replacementRequestId || receipt.reason!==reason ||
+      (!result.data.replayed && (saved.state!=='Pending' || saved.sequence!==0))) return bad();
+    return saved;
+  },
+  reversalReviewHistory: async (batchId:string,request:InvoiceLineReversalRequest,reviewId:string,c:RateContext) => {
+    if (!hasRatePermission('commercial.invoice_drafts.prepare') ||
+      ![batchId,reviewId].every(value=>uuid.safeParse(value).success)) return bad();
+    const raw=await call('GET',reviewPath(batchId,request)+'/review/history/'+reviewId,c,'view');
+    const record=z.object({sequence:z.number().int().min(1).max(9),actorId:uuid,activeRole:id,
+      reason:z.string().min(3).max(1000),decision:z.literal('Approved'),createdAt:instant}).strict();
+    const out=z.object({...envelope,requestId:uuid,review:submittedReview,decisions:z.array(record).max(9)}).strict().safeParse(raw);
+    if (!out.success || out.data.requestId!==request.id || out.data.review.requestId!==request.id || out.data.review.id!==reviewId ||
+      out.data.review.state!=='Superseded' || out.data.review.sequence!==out.data.decisions.length ||
+      out.data.decisions.some((decision,index)=>decision.sequence!==index+1)) return bad();
+    return out.data;
   },
   reversalReviewRoute: async (batchId: string, request: InvoiceLineReversalRequest, c: RateContext) => {
     if (!hasRatePermission('commercial.invoice_drafts.prepare') || !uuid.safeParse(batchId).success) return bad();

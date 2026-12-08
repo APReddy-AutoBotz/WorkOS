@@ -1,3 +1,4 @@
+import { currentReversalReviewSql } from './reversal-review.mjs';
 import { approvalEventIdentity, renderApprovalTemplate } from '../../../shared/work-approval.mjs';
 export async function reversalDecisionInboxRows(c,r,{after=null,id = null, completionReceipt = false}={}) {
   const completionOnly = completionReceipt && id;
@@ -11,7 +12,9 @@ export async function reversalDecisionInboxRows(c,r,{after=null,id = null, compl
     left join invoice_reversal_decision_reads rd on rd.recipient_id=n.id and rd.user_id=$1
     where n.recipient_id=$1 and (n.required_role is null or n.required_role=$2) and s.organization_id=$3 and s.legal_entity_id=$4
       and ${completionOnly ? "n.event_key='approval.completed'" : "n.channel in ('Required','Enabled')"} and reversal_decision_notice_visible(n,$1,$2)
-      and ($5::uuid is null or n.id>$5) and ($6::uuid is null or n.id=$6) order by n.id limit 21`,
+      and ($5::uuid is null or n.id>$5) and ($6::uuid is null or n.id=$6)
+      and ($6::uuid is not null or n.event_key<>'approval.action_required' or ${currentReversalReviewSql('s')})
+    order by n.id limit 21`,
     [r.user.sub,r.user.activeRole,r.organizationScope.organizationId,r.organizationScope.legalEntityId,after,id]);
   return rows.map(({definition,request_id,...row})=>({
     ...row, reasons:row.reasons.sort(),kind:'invoice-reversal-decision',locale:definition.locale,deliveryStatus:'Delivered',
