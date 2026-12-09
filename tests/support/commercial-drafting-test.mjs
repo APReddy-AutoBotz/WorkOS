@@ -218,7 +218,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
   sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false,
   financeProviderEndpoint = 'https://finance.example.invalid/fixture',
   teamsProviderFixture = false, opsAlertReceiver = false, runBackgroundWorkers = false, serveStatic = false, apiRoot = root,
-  unbatchedMaxAgeDays}, test) => {
+  unbatchedMaxAgeDays, workPeriodNoticesFrom}, test) => {
   const port = await availablePort();
   const secret = sessionSecret || randomBytes(48).toString('base64url');
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -233,6 +233,7 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     IDENTITY_PROVIDER: 'local', API_SESSION_TTL_HOURS: sessionTtlHours, AUTO_SEED_DEMO: 'false', RESET_DEMO_DATA: 'false',
     ALLOW_TEST_FALLBACK: 'false', VITE_ALLOW_TEST_FALLBACK: 'false', ENTRA_ENABLED: 'false', TEAMS_ENABLED: 'false',
     ...(serveStatic ? {SERVE_STATIC: 'true'} : {}),
+    ...(workPeriodNoticesFrom === undefined ? {} : {WORKOS_WORK_PERIOD_NOTICE_AUTOMATION_FROM:workPeriodNoticesFrom}),
     ...(unbatchedMaxAgeDays === undefined ? {} : {WORKOS_UNBATCHED_MAX_AGE_DAYS: String(unbatchedMaxAgeDays)}),
     NOTIFICATION_PROVIDER: 'mock', TEAMS_PROVIDER: 'mock', EMAIL_PROVIDER: emailProvider,
     ...(teamsProviderFixture ? {TEAMS_PROVIDER:'graph',TEAMS_APP_ID:'fixture-app',GRAPH_TENANT_ID:'tenant-fixture',

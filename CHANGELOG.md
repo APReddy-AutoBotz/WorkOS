@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Adopted weekly submission policies can now issue scheduled due and overdue notices from an explicitly configured UTC start date. Scheduled evaluations retain a system audit and use the existing inbox and channel policies.
+
 - Approvals can display shared records for budget amendments, purchase-order releases, contract terms and T&M valuation policy reviews. The records link existing sources, show stages and retained history, and follow the current commercial permissions.
 
 - Assignment creation and material-change proposals show when the named reviewer loses decision authority. The original requester can withdraw the proposal and submit under the replacement policy while keeping the earlier decisions in history.

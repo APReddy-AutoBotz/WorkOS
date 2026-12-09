@@ -182,7 +182,7 @@ Commercial drafting recovery covers failed reconciliation reads after a lost or 
 
 Material assignment changes can now follow named approval stages. The work package covers edits and ending existing assignments, including import controls. Creation approvals are a separate package. [Material assignment approvals](../tasks/WOS-05-MATERIAL-ASSIGNMENT-APPROVALS.md)
 
-Weekly submission notices cover operator-initiated evaluation of configured UTC deadlines and audited in-app delivery. Automatic scheduling and external delivery remain open. [Deadline notice work package](../tasks/WOS-04-DEADLINE-INAPP-NOTICES.md)
+Weekly submission notices use adopted UTC deadlines and retain audited in-app delivery from operator or scheduled evaluation. Deployment operators can enable automatic evaluation from an explicit UTC start date. The existing event and legal-entity policies govern external delivery. [Deadline notice operations](RELEASE_AND_OPERATIONS_RUNBOOK.md#scheduled-work-period-notices)
 
 Staged timesheet approvals cover ordered decisions, correction history and recipient-scoped in-app notices. Buyers can adopt the policy prospectively for selected workers. Delegated stages and other approval sources remain separate work packages. [Approval work package](../tasks/WOS-05-STAGED-WORK-APPROVALS.md)
 

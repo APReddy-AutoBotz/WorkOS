@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Scheduled weekly submission notices (WOS-INT-002/003/005, WOS-TIM-007 and WOS-CORE-005).** Deployment operators can enable the existing due and overdue events from an explicit UTC start date. The worker rechecks adopted source authority and current recipients. It retains a system evaluation, the mandatory in-app receipts and configured channel decisions under the same transaction. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#scheduled-work-period-notices)
+
 **Catalogue report exports (WOS-RPT-006, WOS-CORE-005 and WOS-IAM-005).** Employee Master, Project Master and Allocation Matrix use the active directory scopes in both menus. The server preserves operational columns, withholds incomplete Employee Master totals and commits the receipt with export history. The Chromium and PostgreSQL case covers the three files across both menus, role and entity boundaries, permission loss and audit rollback. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
 
 **Worklog Audit export (WOS-RPT-006 and WOS-IAM-005).** Reports Center and Import / Export return the scoped file after export history and its checksum commit. The browser and PostgreSQL journey checks partial project visibility, personal work, permission changes and audit rollback. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
