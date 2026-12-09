@@ -10,6 +10,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Hosted CI distributes approval, buyer import and milestone tests across existing jobs to shorten the full verification run.
+
 - Tested release bundles include verified Alpine package declarations and the shipped Node.js license with its SHA-256.
 
 - Data Quality and its audited CSV flag missing and conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each issue retains the work date, commercial owner and approved source evidence.
