@@ -405,6 +405,9 @@ export const reconciliationGrants={
   'service-periods':'commercial.service_periods.issue',
 } as const;
 export type ChargeReportSource=keyof typeof reconciliationGrants;
+export const canReadChargeReport = (source: ChargeReportSource) =>
+  hasRatePermission(reconciliationGrants[source]) ||
+  (source === 'fixed-fee' && hasRatePermission('commercial.fixed_fee_reconciliation.view'));
 const portfolioSource=z.enum(['both','time_and_materials','milestone','fixed-fee','retainer','service-units','service-periods']);
 type PortfolioSource=z.infer<typeof portfolioSource>;
 const agingCursor = z.string().length(47).refine(value => {
@@ -413,7 +416,7 @@ const agingCursor = z.string().length(47).refine(value => {
 });
 const canReadPortfolioSource=(source:PortfolioSource)=>{
   if (source==='both' || source==='milestone') return hasRatePermission('commercial.milestone_billing.view');
-  return source==='time_and_materials' || hasRatePermission(reconciliationGrants[source]);
+  return source==='time_and_materials' || canReadChargeReport(source);
 };
 const chargePortfolioTotals={
   controls:z.array(z.object({
@@ -425,7 +428,7 @@ const chargePortfolioTotals={
   }).strict().refine(row=>row.status.endsWith('credits') ? balanceUnits(row.amount)<0n : balanceUnits(row.amount)>0n)),
 };
 const chargeReport = async(engagementId:string,c:RateContext|null, includeControls:boolean,source:ChargeReportSource)=>{
-    const allowed=()=>hasRatePermission(reconciliationGrants[source]) && hasRatePermission('commercial.invoice_export.view');
+    const allowed=()=>canReadChargeReport(source) && hasRatePermission('commercial.invoice_export.view');
     if (!allowed() || !id.safeParse(engagementId).success) return bad();
     const raw=await call('GET','/reconciliation/'+source+'?'+new URLSearchParams(includeControls ? {engagementId,controls:'1'} : {engagementId}),c,'view');
     const report=z.object({...envelope,engagementId:id,balances:z.array(source==='fixed-fee'?fixedFeeBalance:chargeBalance),controls:z.array(chargeControl).optional()}).strict().safeParse(raw);

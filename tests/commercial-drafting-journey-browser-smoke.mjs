@@ -1549,6 +1549,88 @@ const verifyCommercialDrafting = async reversalScenario => {
         assert.equal(creditConfirmation.sourceType,'FULL_LINE_REVERSAL');
         assert.equal(creditConfirmation.total,credit.amount);
         await checkChargeBalance('Confirmed');
+        if (currentSchema && sourceType === 'FIXED_FEE_INSTALLMENT') {
+          const executive = identities.denied;
+          const grantKey = 'commercial.fixed_fee_reconciliation.view';
+          const prerequisites = ['commercial.contracts.view', 'commercial.tm_billing.view', 'commercial.invoice_drafts.view',
+            'commercial.invoice_export.view', 'employees.view', 'notifications.view'];
+          const engagementReport = chargeReport + '&controls=1';
+          const portfolioPath = '/api/v1/invoice-drafts/reconciliation/portfolio';
+          const filters = {start: '2000-01-01', end: today, source: 'fixed-fee'};
+          const portfolioReport = portfolioPath + '?' + new URLSearchParams({...filters, forExport: 'true'});
+          const read = (route, options) => apiRequest(route, {identity: executive, ...options});
+          const grant = permission => pool.query(
+            'insert into user_permission_grants(user_id,permission_key) values($1,$2) on conflict do nothing returning permission_key',
+            [executive.id, permission],
+          );
+          const hadDefaultExport = (await pool.query(
+            "update role_permissions set enabled=false where role_name=$1 and permission_key='reports.export' and enabled returning permission_key",
+            [executive.role],
+          )).rowCount > 0;
+          const added = [];
+          try {
+            assert.equal((await pool.query('select 1 from role_permissions where permission_key=$1', [grantKey])).rowCount, 0);
+            for (const permission of prerequisites) if ((await grant(permission)).rowCount) added.push(permission);
+            assert.equal((await read(engagementReport)).status, 403);
+            assert.equal((await read(portfolioReport)).status, 403);
+            assert.equal((await grant(grantKey)).rowCount, 1);
+            added.push(grantKey);
+            const balance = ok(await read(engagementReport), 200).balances;
+            assert.deepEqual(balance, [{currency: a.currency, status: 'Confirmed', installments: 1, credits: 1,
+              gross: amount, adjustments: '-' + amount, net: '0'}]);
+            const portfolio = ok(await read(portfolioReport), 200);
+            assert.equal(portfolio.exceptionCount, 0);
+            assert.deepEqual(portfolio.controls.find(row => row.boundary === 'Confirmed line'),
+              {currency: a.currency, boundary: 'Confirmed line', expected: 2, lineCount: 2, amount: '0', exceptions: 0});
+            const exportReport = () => read(portfolioPath + '/exports', {method: 'POST', body: {
+              ...filters, expectedOwnerKey: portfolio.ownerKey, expectedReportToken: portfolio.reportToken,
+              requestId: crypto.randomUUID(), reason: 'Synthetic executive reconciliation',
+            }});
+            const deniedExport = await exportReport();
+            assert.equal(deniedExport.status, 403, JSON.stringify(deniedExport.body));
+            assert.equal((await read(engagementReport, {headers: {'x-legal-entity-id': 'other-synthetic-entity'}})).status, 403);
+            assert.equal((await read(portfolioReport, {headers: {'x-legal-entity-id': 'other-synthetic-entity'}})).status, 403);
+            assert.equal((await issue(executive)).status, 403);
+            assert.equal((await read('/api/v1/invoice-drafts/batches/' + batchId + '/available-installments')).status, 403);
+            const viewer = await createContext(executive, [...prerequisites, grantKey]);
+            try {
+              await viewer.page.goto(baseUrl + '/tests/fixtures/commercial-drafting.html?live=1');
+              const report = viewer.page.getByRole('region', {name: 'Billing reconciliation'});
+              await report.getByLabel('Reconciliation engagement').selectOption(engagementId);
+              await report.getByRole('button', {name: 'Load billing reconciliation'}).click();
+              await report.getByRole('region', {name: 'Fixed-fee billing balances'}).getByRole('cell', {name: 'Confirmed', exact: true}).waitFor();
+              await report.getByLabel('Eligible from').fill(filters.start);
+              await report.getByLabel('Eligible through').fill(filters.end);
+              await report.getByLabel('Portfolio sources').selectOption(filters.source);
+              await report.getByRole('button', {name: 'Load portfolio reconciliation'}).click();
+              const row = report.getByRole('table', {name: 'Portfolio billing control totals'}).getByRole('row')
+                .filter({has: viewer.page.getByRole('rowheader', {name: 'confirmed line', exact: true})});
+              await row.waitFor();
+              assert.deepEqual(await row.getByRole('cell').allTextContents(), [a.currency, '2', '2', '0', '0']);
+              assert.equal(await report.getByRole('button', {name: 'Download audited portfolio CSV'}).count(), 0);
+            } finally {
+              await viewer.context.close();
+            }
+            assert.equal((await grant('reports.export')).rowCount, 1);
+            added.push('reports.export');
+            const exported = ok(await exportReport(), 201);
+            assert.match(exported.csv, /Confirmed credits/);
+            const {rows: [audit]} = await pool.query(
+              "select user_id, new_value->>'artifactSha256' hash from audit_logs where entity_id=$1 and action='Export Portfolio Billing Reconciliation'",
+              [exported.requestId],
+            );
+            assert.deepEqual(audit, {user_id: executive.id, hash: exported.sha256});
+            await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2', [executive.id, grantKey]);
+            assert.equal((await read(portfolioReport)).status, 403);
+          } finally {
+            await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
+              [executive.id, added]);
+            if (hadDefaultExport) await pool.query(
+              "update role_permissions set enabled=true where role_name=$1 and permission_key='reports.export'",
+              [executive.role],
+            );
+          }
+        }
         {
           await csvBrowser.page.reload();
           const report=csvBrowser.page.getByRole('region',{name:'Billing reconciliation'});

@@ -139,3 +139,5 @@ Negative cases include:
 Imported legacy reports remain compatibility views until control totals and role journeys match. Compatibility reports must not expose a direct raw-source-to-batch interpretation, duplicate current line occupancy or split one approved-unbilled item across lines. Report changes are versioned; rollback restores the prior read model without rewriting authoritative snapshots, eligibility events, register items, line/membership history, current occupancy or finalized batch evidence.
 
 For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.
+
+For WOS-RPT-007 and WOS-IAM-005, buyers can explicitly grant executive readers access to fixed-fee reconciliation by engagement and portfolio. The report uses the existing scoped invoice view prerequisites and exposes the signed totals for installments and credits. Report export requires the separate export permission. Finance users with existing installment authority retain report access.

@@ -53,6 +53,8 @@ The WorkOS CI buyer reconciliation journey exercises this sequence with syntheti
 - [ ] Executive reader and auditor.
 - [ ] Protected deep links and negative cross-scope cases.
 
+For the fixed-fee portfolio walkthrough, assign View fixed-fee billing reconciliation to the executive reader with the scoped commercial, T&M billing, invoice draft, invoice CSV, employee and notifications view permissions. The reader can compare confirmed line totals with Finance. Grant report export separately when the walkthrough calls for a downloaded report.
+
 ## 6. Security and privacy
 
 - [ ] Security architecture and threat model reviewed.

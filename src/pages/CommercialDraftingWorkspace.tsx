@@ -11,6 +11,7 @@ import {PurchaseOrderRiskRegister} from '../components/PurchaseOrderRiskRegister
 import {PurchaseOrderReleasePanel} from '../components/PurchaseOrderReleasePanel';
 import {ContractTermReviewPanel} from '../components/ContractTermReviewPanel';
 import {hasRatePermission} from '../services/rateCandidates';
+import { canReadChargeReport } from '../services/invoiceDrafts';
 import {MilestoneBillingWorkspace} from '../components/MilestoneBillingWorkspace';
 import {InvoiceActionNotice} from '../components/InvoiceActionNotice';
 import {BillingReconciliation} from '../components/BillingReconciliation';
@@ -273,7 +274,9 @@ export const CommercialDraftingWorkspace = () => {
   const draftEngagements=[...invoiceEngagements,...(workspace?.engagements.filter(e=>(e.model==='managed_service' && state.context?.canIssueServiceUnits) || (e.model==='fixed_fee' && state.context?.canIssueInstallment) || (e.model==='retainer' && hasRatePermission('commercial.retainer_eligibility.issue')))??[])];
   const periodOnlyEngagements=(workspace?.engagements??[]).filter(e=>e.model==='managed_service' && state.context?.canIssuePeriods && !state.context?.canIssueServiceUnits);
   const deliveryChoices=[...draftEngagements,...periodOnlyEngagements].map(e=>({id:e.id,label:e.name}));
-  const installmentChoices = draftEngagements.filter(e=>e.model==='fixed_fee').map(e=>({id:e.id,label:e.name,source:'fixed-fee' as const}));
+  const installmentChoices = canReadChargeReport('fixed-fee')
+    ? (workspace?.engagements ?? []).filter(e => e.model === 'fixed_fee').map(e => ({id:e.id,label:e.name,source:'fixed-fee' as const}))
+    : [];
   const retainerChoices=draftEngagements.filter(e=>e.model==='retainer').map(e=>({id:e.id,label:e.name,source:'retainer' as const}));
   const serviceChoices=(workspace?.engagements ?? []).filter(e=>e.model==='managed_service').flatMap(e=>[
     ...(state.context?.canIssueServiceUnits?[{id:e.id,selectionId:'units/'+e.id,label:e.name+' (units)',source:'service-units' as const}]:[]),
