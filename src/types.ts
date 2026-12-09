@@ -523,7 +523,12 @@ export interface IntegrationHealthReport {
     status: 'accepted' | 'unconfirmed' | 'permanently_rejected';
     recordedAt: string;
   } | null;
-  latestWorklogApply?: {status: string; errors: number; recordedAt: string} | null;
+  latestWorklogApply?: {
+    status: string;
+    errors: number;
+    recordedAt: string;
+    mappingGaps?: {worker: number; project: number};
+  } | null;
   generatedAt: string;
   identityProvider: string;
   teamsProvider: string;

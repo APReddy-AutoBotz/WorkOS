@@ -693,7 +693,12 @@ function normalizeWorklogApply(value: unknown): IntegrationHealthReport['latestW
   if (!value || typeof value !== 'object') return undefined;
   const row = value as Record<string, unknown>;
   if (typeof row.status !== 'string' || typeof row.errors !== 'number' || typeof row.recordedAt !== 'string') return undefined;
-  return {status: row.status, errors: row.errors, recordedAt: row.recordedAt};
+  const gaps = row.mappingGaps as Partial<{worker: number; project: number}> | undefined;
+  const mappingGaps = gaps && typeof gaps.worker === 'number' && typeof gaps.project === 'number' &&
+    Number.isSafeInteger(gaps.worker) && Number.isSafeInteger(gaps.project) && gaps.worker >= 0 && gaps.project >= 0
+    ? {worker: gaps.worker, project: gaps.project}
+    : undefined;
+  return {status: row.status, errors: row.errors, recordedAt: row.recordedAt, ...(mappingGaps && {mappingGaps})};
 }
 
 function normalizeFinanceDelivery(value: unknown): IntegrationHealthReport['latestFinanceDelivery'] {

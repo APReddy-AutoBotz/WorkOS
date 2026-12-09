@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
@@ -149,7 +150,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  [f.organizationId,f.legalEntityId,f.otherLegalEntityId]);
  await checkTeamsRecipient(pool,f.ownerId);
  const permissions=['notifications.view','notifications.manage','settings.manage','employees.view','allocations.view','projects.view',
-   'integrations.teams','integrations.teams_actions','integrations.identity'];
+   'integrations.teams','integrations.teams_actions','integrations.identity','imports.manage'];
  await pool.query("insert into role_permissions(role_name,permission_key,enabled) select 'Admin',key,true from unnest($1::text[])key on conflict(role_name,permission_key) do update set enabled=true",[permissions]);
  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',[identities.manager.id,f.organizationId,f.otherLegalEntityId]);
  for(const [id,worker,channel,status] of [['local',f.ownerId,'Email','Failed'],['other',f.otherOwnerId,'Teams','Delivered'],['foreign',f.foreignOwnerId,'InApp','Failed']]) {
@@ -168,6 +169,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assert.deepEqual([health.body.emailProvider,health.body.emailCredentialReady,health.body.teamsProvider,
     health.body.teamsCredentialReady], ['graph',true,'graph',true]);
   assert.equal(JSON.stringify(health.body).includes('sender@example.invalid'),false);
+  const mapping = await request('/api/v1/imports/timesheets/apply',{method:'POST',
+    headers:{'Idempotency-Key':randomUUID()},body:{schemaVersion:'timesheet-import/1',
+      fileName:'synthetic-private-worklog.csv',rows:[{employeeId:'synthetic-unmapped-worker',weekEnding:'2024-01-07',
+        workType:'Project Work',projectId:'synthetic-unmapped-project',date:'2024-01-06',hours:1,status:'Draft'}]}});
+  assert.equal(mapping.status,200,JSON.stringify(mapping.body));
+  assert.deepEqual(mapping.body.errors.map(error=>error.code),[
+    'WORKLOG_WORKER_MAPPING_MISSING','WORKLOG_PROJECT_MAPPING_MISSING',
+  ]);
   const fixtureServer = await startFixtureServer({root, fixtures: ['notification-diagnostics'], apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try {
@@ -590,6 +599,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.deepEqual(errors,[]);
    await page.evaluate(scope=>sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope)),{organizationId:f.organizationId,legalEntityId:f.legalEntityId});
    await page.goto(fixtureServer.url+'/tests/fixtures/notification-diagnostics.html?teams');
+   const worklog = page.locator('.dashboard-card').filter({has:page.getByText('Latest versioned import',{exact:true})});
+   await worklog.getByText('Unresolved worker references',{exact:true}).waitFor();
+   await worklog.getByText('Unresolved project references',{exact:true}).waitFor();
+   assert.deepEqual(await worklog.locator('dd').allTextContents(),['1','1']);
+   assert.doesNotMatch(await worklog.innerText(),/synthetic-unmapped|synthetic-private/);
    await page.getByRole('combobox').selectOption(f.ownerId);
    const sendAction = async (expected, button='Create & Send Link') => {
      const [reply] = await Promise.all([
