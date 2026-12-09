@@ -140,6 +140,10 @@ Select the reporting month, then open **Review workers without logs**. Each list
 
 For an approved timesheet, compare billable hours with the configured expected weekly hours. A measured zero is valid. For an unavailable result, check approval status and weekly capacity before using the value in a comparison. The global CSV preserves the same distinction. Weekly reconciliation requires a comparable plan for every approved worker before displaying a gap. Use the governed report when effective available capacity is required. Reverting the presentation change requires no data migration.
 
+## Verify production mutation and audit evidence
+
+Run `npm run test:audit-governance` against a disposable local PostgreSQL 16 instance configured through `WORKOS_TEST_DATABASE_URL`. The command creates and removes its own randomized database. It captures the test-mode application's mounted write routes before the listener starts and compares them with the production mutation review. Add a cited regression case when a new write route changes the inventory. Use the same candidate's packaged readiness and restore receipts for the release checkpoint. [Production mutation review](../04-quality/PRODUCTION_MUTATION_REVIEW.md) · [WOS-03 acceptance evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md)
+
 ## Exporting selected audit history
 
 In Audit Trail, select the legal entity and filter its history. **Export Logs** exports the visible selection, and **Report** exports the open entry. Both actions require audit and report export access. If the export could not be confirmed, look for an **Export Audit History** entry before retrying. The receipt records UTC generation time, selected row IDs, file bytes and SHA-256. Reload if any entry has aged out of the latest 500 records. Application rollback requires no migration and preserves the export receipts.
