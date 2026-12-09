@@ -263,6 +263,45 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await ap.getByRole('article',{name:'Recorded timesheet reopen receipt',exact:true}).getByText('Synthetic reopen receipt recovery',{exact:true}).waitFor();
             assert.equal((await pool.query('select status from timesheets where id=$1',[reopenable.timesheetId])).rows[0].status,'Draft');
 
+            const {instance:stalled}=await submitStagedWork(request,identities.optional,today);
+            const stalledPath=api+'/instances/'+stalled.id;
+            const stageOne=await request(stalledPath+'/decisions',{method:'POST',body:{
+                expectedOwnerKey:await readApprovalOwner(request,identities.manager),expectedSourceToken:stalled.sourceToken,
+                expectedSequence:0,requestId:crypto.randomUUID(),decision:'Approved',reason:'Synthetic approval before reassignment'}});
+            assert.equal(stageOne.status,201,JSON.stringify(stageOne.body));
+            const setPreviousScope=active=>pool.query('update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+                [identities.second.id,f.organizationId,f.legalEntityId,active]);
+            await setPreviousScope(false);
+            try {
+                await ap.getByLabel('Approval instance reference',{exact:true}).fill(stalled.id);
+                await ap.getByRole('button',{name:'Load current work approval',exact:true}).click();
+                const reassign=ap.getByRole('region',{name:'Pending stage reviewer reassignment',exact:true});
+                await reassign.getByRole('button',{name:'Inspect pending stage reviewer',exact:true}).click();
+                await reassign.getByText('The current reviewer lost decision authority.',{exact:true}).waitFor();
+                await reassign.getByLabel('Replacement reviewer',{exact:true}).selectOption(identities.requester.id);
+                const transferReason='Synthetic pending reviewer transfer';
+                await reassign.getByLabel('Reassignment reason',{exact:true}).fill(transferReason);
+                await reassign.getByRole('button',{name:'Reassign pending stage',exact:true}).click();
+                await ap.getByRole('region',{name:'Work stage reassignment history',exact:true}).getByText(transferReason,{exact:true}).waitFor();
+                const replacementContext=await contextFor(identities.requester,adminPermissions);
+                try {
+                    const page=await replacementContext.newPage();
+                    page.setDefaultTimeout(20000);
+                    page.on('pageerror',e=>errors.push(e.stack??e.message));
+                    await page.goto(url);
+                    const inbox=panel(page);
+                    await inbox.getByLabel('Approval instance reference',{exact:true}).fill(stalled.id);
+                    await inbox.getByRole('button',{name:'Load current work approval',exact:true}).click();
+                    await inbox.getByLabel('Work approval decision reason',{exact:true}).fill('Synthetic replacement completes stage');
+                    const final=page.waitForResponse(r=>new URL(r.url()).pathname===stalledPath+'/decisions' && r.request().method()==='POST');
+                    await inbox.getByRole('button',{name:'Approve current work stage',exact:true}).click();
+                    const response=await final;
+                    assert.equal(response.status(),201,await response.text());
+                    await inbox.getByRole('article',{name:'Recorded work stage receipt',exact:true}).waitFor();
+                } finally {await replacementContext.close();}
+            } finally {await setPreviousScope(true);}
+            assert.equal((await pool.query('select status from timesheets where id=$1',[stalled.timesheetId])).rows[0].status,'Approved');
+
             // My Timesheet recovers a committed withdrawal even when its acknowledgement is lost.
             const recoveryWeek=shiftCapacityDate(pastMonday,-3);
             const submittedForRecovery=await submitStagedWork(request,identities.first,recoveryWeek,{

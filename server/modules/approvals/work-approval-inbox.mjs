@@ -8,7 +8,7 @@ export async function workApprovalInboxRows(client, req, {buildEmployeeScopeWher
     select r.id, r.event_id "eventId", w.id "instanceId", w.timesheet_id "timesheetId", w.submission_id "submissionId",
       ev.transition_sequence "transitionSequence", ev.event_key "eventKey", ev.policy_class "policyClass",
       ev.template_id "templateId", ev.operation_id "operationId", ev.locale, ev.title, ev.body, r.reasons,
-      r.channel_decision "channelDecision", ev.created_at "createdAt", rd.read_at "readAt"
+      r.channel_decision "channelDecision", coalesce((to_jsonb(r)->>'reassigned_at')::timestamptz,ev.created_at) "createdAt", rd.read_at "readAt"
     from work_approval_recipients r
     join work_approval_events ev on ev.id = r.event_id
     join work_approval_instances w on w.id = ev.instance_id

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { APPROVAL_EVENT_KEYS, validWorkApprovalPolicy, approvalUuid } from '../../shared/work-approval.mjs';
 import { compareCapabilityIds, validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { ApiClientError } from '../services/apiClient';
-import { approvedWorkAggregateLabels, approvedWorkReferenceLabels, hasApprovedWorkCorrectionInspection, workApprovals, captureWorkApprovalContext, isWorkApprovalContextCurrent, type WorkApprovalContext, type WorkApprovalDefinition, type WorkPolicy, type WorkApprovalInstance, type WorkApprovalPage, type ApprovedWorkCorrectionEvidence, type ApprovedWorkReopenBasis, type WorkReopenPolicy, type WorkReopenReceipt, type WorkDecisionReceipt, type CanonicalWorkNotice } from '../services/workApprovals';
+import { approvedWorkAggregateLabels, approvedWorkReferenceLabels, hasApprovedWorkCorrectionInspection, hasWorkReassignmentManagement, currentWorkReassignment, workReviewStages, workApprovals, captureWorkApprovalContext, isWorkApprovalContextCurrent, type WorkApprovalContext, type WorkApprovalDefinition, type WorkPolicy, type WorkApprovalInstance, type WorkApprovalPage, type ApprovedWorkCorrectionEvidence, type ApprovedWorkReopenBasis, type WorkReopenPolicy, type WorkReopenReceipt, type WorkReassignmentInspection, type WorkDecisionReceipt, type CanonicalWorkNotice } from '../services/workApprovals';
 export const useApprovalLease = (reset: () => void) => {
     const generation = useRef(0), mounted = useRef(false), busy = useRef(false), owner = useRef<WorkApprovalContext | null>(null), resetRef = useRef(reset), [phase, setPhase] = useState<'idle' | 'loading' | 'saving' | 'ready' | 'blocked' | 'uncertain'>('idle'), [notice, setNotice] = useState('');
     resetRef.current = reset;
@@ -188,6 +188,42 @@ const reopenStatus:Record<ApprovedWorkReopenBasis['eligibility'],string> = {
     eligible:'This timesheet can be returned to an editable draft.',
 };
 
+function WorkStageReassignmentControl({page,reload}:{key?:string;page:WorkApprovalPage;reload:()=>void}) {
+    const [inspection,setInspection]=useState<WorkReassignmentInspection|null>(null);
+    const [reviewer,setReviewer]=useState(''),[reason,setReason]=useState('');
+    const reset=()=>{setInspection(null);setReviewer('');setReason('');};
+    const lease=useApprovalLease(reset);
+    if (!hasWorkReassignmentManagement()) return null;
+    const load=(after:string|null=null)=>lease.run('read',false,async(c,live)=>{
+        if (!after) reset();
+        const observed=await workApprovals.inspectReassignment(page,after,c);
+        if (!live()) return;
+        setInspection(prior=>after && prior && prior.priorId===observed.priorId ?
+            {...observed,candidates:[...prior.candidates,...observed.candidates]} : observed);
+    });
+    const save=()=>lease.run('read',true,async(c,live)=>{
+        if (!inspection?.canReassign || !reviewer || reason.trim().length<3) return;
+        await workApprovals.reassign(inspection,reviewer,reason,crypto.randomUUID(),c);
+        if (live()) reload();
+    });
+    return <section aria-label="Pending stage reviewer reassignment" className="space-y-2">
+        <button type="button" disabled={lease.waiting} onClick={()=>void load()}>Inspect pending stage reviewer</button>
+        {lease.notice && <p role="status">{lease.notice}</p>}
+        {inspection && <p>{inspection.reviewerAvailable ? 'The named reviewer has current authority.' :
+            inspection.canReassign ? 'The current reviewer lost decision authority.' : 'A scoped administrator must reassign this stage.'}</p>}
+        {inspection?.canReassign && <fieldset disabled={lease.waiting||lease.phase==='uncertain'} className="space-y-2">
+            <legend>Replace the current reviewer</legend>
+            <label>Replacement reviewer<select aria-label="Replacement reviewer" value={reviewer} onChange={e=>setReviewer(e.target.value)}>
+                <option value="">Choose an eligible reviewer</option>
+                {inspection.candidates.map(candidate=><option key={candidate.id} value={candidate.id}>{candidate.username}</option>)}
+            </select></label>
+            {inspection.nextAfter && <button type="button" onClick={()=>void load(inspection.nextAfter)}>More eligible reviewers</button>}
+            <label>Reassignment reason<input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
+            <button type="button" disabled={!reviewer||reason.trim().length<3} onClick={()=>void save()}>Reassign pending stage</button>
+        </fieldset>}
+    </section>;
+}
+
 export const GovernedWorkApprovalInbox = () => {
     const [rows, setRows] = useState<WorkApprovalInstance[]>([]), [next, setNext] = useState<string | null>(null), [selected, setSelected] = useState(''), [page, setPage] = useState<WorkApprovalPage | null>(null), [reason, setReason] = useState(''), [receipt, setReceipt] = useState<WorkDecisionReceipt | null>(null);
     const [correctionEvidence, setCorrectionEvidence] = useState<ApprovedWorkCorrectionEvidence | null>(null);
@@ -273,10 +309,22 @@ export const GovernedWorkApprovalInbox = () => {
     };
     if (!captureWorkApprovalContext('read'))
         return null;
-    const v = page?.instance, stage = v?.state.currentStage == null ? null : v.policy.stages[v.state.currentStage], canDecide = Boolean(v?.state.status === 'Pending' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus === 'Submitted' && v&&canActAtStage(v.policy.stages,v.delegations,v.state.currentStage,page?.actorUserId,captureWorkApprovalContext('read')?.activeRole) && captureWorkApprovalContext('decide'));
+    const v=page?.instance,stage=v?.state.currentStage==null ? null : workReviewStages(v)[v.state.currentStage];
+    const change=v && currentWorkReassignment(v), heldRole=captureWorkApprovalContext('read')?.activeRole;
+    const stageAuthority=v && (change ? change.reviewerId===page?.actorUserId && change.reviewerRole===heldRole :
+        canActAtStage(v.policy.stages,v.delegations,v.state.currentStage,page?.actorUserId,heldRole));
+    const canDecide=Boolean(v?.state.status==='Pending' && v.source?.isCurrentSubmission &&
+        v.source.currentHeaderStatus==='Submitted' && stageAuthority && captureWorkApprovalContext('decide'));
     return <section aria-label="Governed work approval inbox" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Governed submitted-work approvals</h2><p>Only explicitly adopted new submissions appear here. Inspect the retained work before deciding. Each stage preserves existing permission, direct relationship, source and period checks; intermediate approval leaves work Submitted.</p><button disabled={lease.waiting} onClick={() => void list()}>Load governed work approvals</button>{next && <button disabled={lease.waiting} onClick={() => void list(next)}>More governed work approvals</button>}<label className="block">Approval instance reference<input aria-label="Approval instance reference" disabled={lease.waiting} value={selected} onChange={e => { setSelected(e.target.value); setPage(null); setReceipt(null); clearCorrection(); }}/></label><button disabled={lease.waiting || !approvalUuid(selected)} onClick={() => void load()}>Load current work approval</button>{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording current-stage decision…' : 'Loading retained work approval…'}</p>}{lease.notice && <p role="status">{lease.notice}</p>}
  <div>{rows.map(r => <article key={r.id} aria-label={`Approval source ${r.id}`} className="border-t p-2"><p>{r.worker.name} · {r.worker.code} · Submission {r.submissionSequence} · {r.state.status}{r.state.currentStage !== null && ` · Stage ${r.state.currentStage + 1} of ${r.policy.stages.length}`}</p><button disabled={lease.waiting} onClick={() => void load(r.id)}>Inspect work approval {r.id}</button></article>)}</div>
  {page && v && <article aria-label="Current governed work approval" className="rounded border p-3 space-y-3"><h3>{v.worker.name} · Submission {v.submissionSequence} · {v.state.status}</h3><p>Policy version {v.policy.sequence} from {v.policy.effectiveFrom}. {stage ? `Current stage ${v.state.currentStage! + 1} of ${v.policy.stages.length}, configured role ${stage.role}.` : 'The retained instance is terminal.'}</p><WorkSource instance={v}/>
+ {v.state.status==='Pending' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus==='Submitted' &&
+    <WorkStageReassignmentControl key={v.id+':'+v.state.sequence+':'+(change?.id??'original')} page={page} reload={()=>void load(v.id)}/>}
+ {v.reassignments?.length ? <section aria-label="Work stage reassignment history">{v.reassignments.map(change=><article key={change.id}>
+    <p>Stage {change.stage+1} · {change.reviewerRole} · {change.createdAt}</p><p>{change.reason}</p>
+    <p>Previous reviewer {change.previousReviewerId} · Replacement reviewer {change.reviewerId}</p>
+    <p>Recorded by {change.actorId} · Operation {change.operationId}</p>
+ </article>)}</section> : null}
  {v.state.status==='Approved' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus==='Approved' &&
     hasApprovedWorkCorrectionInspection() && <section aria-label="Approved-work correction evidence">
         <button type="button" disabled={lease.waiting} onClick={inspectCorrection}>Inspect correction evidence</button>

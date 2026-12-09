@@ -1,6 +1,6 @@
 import { ApiClientError } from './apiClient';
 import { approvalUuid } from '../../shared/work-approval.mjs';
-import { workApprovals, isWorkApprovalContextCurrent, type WorkApprovalContext, type WorkApprovalPage, type WorkDecisionReceipt } from './workApprovals';
+import { workApprovals, isWorkApprovalContextCurrent, currentWorkReassignment, type WorkApprovalContext, type WorkApprovalPage, type WorkDecisionReceipt } from './workApprovals';
 import type { AssignmentApprovalPage, AssignmentCreationPage } from './assignmentApprovals';
 import type { LeaveApprovalPage } from './leaveApprovals';
 
@@ -53,6 +53,6 @@ export const reconcileReviewedApproval = async (item: ReviewedApproval, c: WorkA
     return { status: 'Confirmed' as const, receipt: found };
   }
   const sameStage = now.state.status === 'Pending' && now.state.sequence === before.state.sequence && now.state.currentStage === before.state.currentStage;
-  const sameSource = item.kind === 'Work' ? Boolean((now as WorkApprovalPage['instance']).source?.isCurrentSubmission && (now as WorkApprovalPage['instance']).source?.currentHeaderStatus === 'Submitted') : item.kind === 'Leave' ? Boolean((now as LeaveApprovalPage['instance']).current && (now as LeaveApprovalPage['instance']).currentStatus === 'Submitted' && !(now as LeaveApprovalPage['instance']).cancelled && (now as LeaveApprovalPage['instance']).revision === (before as LeaveApprovalPage['instance']).revision) : (now as AssignmentApprovalPage['instance']).currentRevision === (before as AssignmentApprovalPage['instance']).sourceRevision && (now as AssignmentApprovalPage['instance']).currentVersionId === (before as AssignmentApprovalPage['instance']).sourceVersionId;
+  const sameSource = item.kind === 'Work' ? Boolean((now as WorkApprovalPage['instance']).source?.isCurrentSubmission && (now as WorkApprovalPage['instance']).source?.currentHeaderStatus === 'Submitted' && currentWorkReassignment(now as WorkApprovalPage['instance'])?.id === currentWorkReassignment(before as WorkApprovalPage['instance'])?.id) : item.kind === 'Leave' ? Boolean((now as LeaveApprovalPage['instance']).current && (now as LeaveApprovalPage['instance']).currentStatus === 'Submitted' && !(now as LeaveApprovalPage['instance']).cancelled && (now as LeaveApprovalPage['instance']).revision === (before as LeaveApprovalPage['instance']).revision) : (now as AssignmentApprovalPage['instance']).currentRevision === (before as AssignmentApprovalPage['instance']).sourceRevision && (now as AssignmentApprovalPage['instance']).currentVersionId === (before as AssignmentApprovalPage['instance']).sourceVersionId;
   return { status: sameStage && sameSource ? 'Unresolved' as const : 'Changed' as const };
 };

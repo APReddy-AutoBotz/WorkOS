@@ -174,6 +174,12 @@ The native correction transaction reserves external intents with the same canoni
 
 The worker retains the correlation ID, provider outcome and scheduled retry. An accepted provider request has one terminal receipt. Confirmed failures retry with exponential backoff and observe a longer provider-requested delay. A lost or unconfirmed send is held for operator reconciliation. Scope refusals and changed destinations are suppressed. [Graph send acceptance](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0) · [Graph throttling](https://learn.microsoft.com/en-us/graph/throttling)
 
+## Reassign a pending timesheet reviewer
+
+An independent scoped Admin with permission to manage approval configuration can reassign the current governed timesheet stage when its named reviewer loses current decision authority. Select an eligible account with the same held role and direct authority over this source. The replacement must be independent of the requester and worker. It cannot be the administrator performing the reassignment, a reviewer named at another stage or an earlier decision actor.
+
+The command checks the inspected source, stage, prior assignment and reporting periods. It retains the previous and replacement reviewers with the actor, reason and operation, and records the replacement’s required in-app handoff in the same transaction as the audit. Earlier decisions, the approved policy, original notice history and current stage deadline remain available. Prospective delegation stays bound to the original named reviewer. A later reinstatement of the previous account’s access leaves the replacement as the named reviewer. Invoice reviews continue through their source-specific withdrawal and replacement controls.
+
 ## Withdraw a pending timesheet approval
 
 The original requester may withdraw their current submitted timesheet in the same active role and legal entity while every applicable reporting period is open for content changes. Withdrawal checks the inspected submission and stage sequence and preserves the submitted entries, earlier decisions, original policy and delivered notices. The approval and submission history record Cancelled. The editable timesheet returns to correction.

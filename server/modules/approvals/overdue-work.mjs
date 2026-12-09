@@ -40,19 +40,20 @@ export async function collectOverdueWorkStages(pool) {
 
 async function dispatchNext(c,o) {
   const {rows:[v]}=await c.query(`select d.instance_id,d.stage,i.organization_id,i.legal_entity_id,i.timesheet_id,
-    i.employee_id,e.employee_id as worker_code,p.id as policy_id,p.definition,coalesce(last.attempt,0)+1 as attempt
+    i.employee_id,e.employee_id as worker_code,p.id as policy_id,p.definition,s.approver_id,coalesce(last.attempt,0)+1 as attempt
     from work_approval_overdue_stages d join work_approval_instances i on i.id=d.instance_id
     join timesheets t on t.id=i.timesheet_id
+    join work_approval_timed_stages s on (s.instance_id,s.stage)=(d.instance_id,d.stage)
     join work_approval_policy_versions p on p.id=i.policy_id join employees e on e.id=i.employee_id
     left join lateral(select a.attempt,a.failure,a.created_at from work_approval_overdue_attempts a
       where a.instance_id=d.instance_id and a.stage=d.stage order by a.attempt desc limit 1) last on true
     where not exists(select from work_approval_withdrawals w where w.instance_id=i.id)
       and (last.attempt is null or (last.failure is not null and last.created_at
         + interval '1 minute'*power(2,least(last.attempt-1,6))<=now()))
-    order by d.due_at,d.instance_id,d.stage limit 1 for update of d skip locked for share of t skip locked`);
+    order by d.due_at,d.instance_id,d.stage limit 1 for update of d skip locked for share of t,i skip locked`);
   if (!v) return false;
   const req={organizationScope:{organizationId:v.organization_id,legalEntityId:v.legal_entity_id}};
-  const stage=v.definition.stages[v.stage], escalation=v.definition.escalationUserId;
+  const stage={...v.definition.stages[v.stage],userId:v.approver_id}, escalation=v.definition.escalationUserId;
   await c.query('savepoint deliver_overdue');
   try {
     await workApprovalActor(c,req,stage,{id:v.timesheet_id,employee_id:v.employee_id},o);
