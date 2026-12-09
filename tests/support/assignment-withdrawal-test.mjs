@@ -158,7 +158,11 @@ export async function verifyAssignmentWithdrawals({pool,request,fx,source,policy
         for (const item of held) {
             const path=base+(item.operationKind==='Creation'?'/creation-instances/':'/instances/')+item.id;
             const unavailable=expectStatus(await request(path,{identity:requester}),200).instance;
-            assert.deepEqual(unavailable,{...item,reviewerUnavailable:true});
+            assert(Date.parse(unavailable.stageDeadline.observedAt)>=Date.parse(item.stageDeadline.observedAt));
+            assert.deepEqual(unavailable,{
+                ...item,reviewerUnavailable:true,
+                stageDeadline:{...item.stageDeadline,observedAt:unavailable.stageDeadline.observedAt},
+            });
             const otherViewer=expectStatus(await request(path,{identity:manager}),200).instance;
             assert.equal(otherViewer.reviewerUnavailable,true);
             assert.equal(otherViewer.canWithdraw,undefined);
