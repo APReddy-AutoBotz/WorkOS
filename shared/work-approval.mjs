@@ -3,6 +3,15 @@ export const canInspectApprovedWorkCorrection = (activeRole, permissions) => act
   ['employees.view','settings.manage','approvals.view','timesheets.approve','commercial.contracts.view']
     .every(permission => permissions.includes(permission));
 
+export const canManageWorkReassignment = (activeRole, permissions) => activeRole==='Admin' &&
+  ['permissions.manage','settings.manage','employees.view','approvals.view','timesheets.approve','timesheets.submit']
+    .every(permission=>permissions.includes(permission));
+export const workStageReassignmentAt=(reassignments=[],stage)=>reassignments.reduce((last,r)=>r.stage===stage?r:last,undefined);
+export const effectiveWorkReviewStages=(stages,reassignments=[])=>stages.map((stage,index)=>{
+  const change=workStageReassignmentAt(reassignments,index);
+  return change ? {userId:change.reviewerId,role:change.reviewerRole} : stage;
+});
+
 export const WORK_APPROVAL_VERSION = 'work-approval/1';
 export const APPROVAL_EVENT_KEYS = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
 export const OVERDUE_KEY='approval.overdue_or_escalated';

@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Approvals administrators can reassign a pending timesheet stage after its named reviewer loses authority. The replacement keeps the original stage deadline, and the earlier approval decisions stay in history.
+
 - Legal entities can opt in to reopening eligible approved timesheets. An independent administrator can return verified internal or unvalued T&M work to a draft while preserving the approval and its audit history.
 
 - Approved-work correction inspection traces retained period valuations and billing evidence through invoice reservation, export, and confirmation. It distinguishes released reservations from retained draft history.

@@ -4,7 +4,7 @@ import {createLeaveApprovalClient,decodeLeaveNotice,type LeaveApprovalNotice} fr
 import { reversalDecisionClient } from './reversalReviewDecisions';
 import {createAssignmentApprovalClient,decodeAssignmentApprovalNotice,type AssignmentApprovalNotice} from './assignmentApprovals';
 import {createPeriodNoticeClient,decodePeriodNotice,type PeriodNotice} from './workPeriodNotices';
-import { canInspectApprovedWorkCorrection, WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, tmValuationPolicyReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
+import { canInspectApprovedWorkCorrection, canManageWorkReassignment, effectiveWorkReviewStages, workStageReassignmentAt, WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, tmValuationPolicyReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
 import { canonicalHours, sumHours } from '../../shared/work-hours.mjs';
 import { evidenceUrlIsValid } from '../../shared/work-evidence.mjs';
 import { validCapabilityDate, compareCapabilityIds } from '../../shared/workforce-capabilities.mjs';
@@ -94,7 +94,31 @@ export type WorkApprovalWithdrawal = {
     reason:string;
     createdAt:string;
 };
+export type WorkStageReassignment = {
+    id:string;instanceId:string;stage:number;priorId:string|null;previousReviewerId:string;reviewerId:string;
+    reviewerRole:string;actorId:string;activeRole:string;reason:string;requestId:string;sourceToken:string;
+    operationId:string;createdAt:string;recipientId:string;
+};
+export type WorkReassignmentInspection = {
+    instanceId:string;sourceToken:string;stage:number;reviewerId:string;reviewerRole:string;priorId:string|null;
+    canReassign:boolean;reviewerAvailable:boolean;candidates:{id:string;username:string}[];nextAfter:string|null;
+};
+export const hasWorkReassignmentManagement=()=>{
+    const user=authService.getCurrentUser();
+    return Boolean(user && canManageWorkReassignment(user.role,getEffectivePermissions(user)));
+};
+export const currentWorkReassignment=(instance:WorkApprovalInstance)=>
+    workStageReassignmentAt(instance.reassignments,instance.state.currentStage) as WorkStageReassignment|undefined;
+export const workReviewStages=(instance:WorkApprovalInstance):WorkStage[]=>
+    effectiveWorkReviewStages(instance.policy.stages,instance.reassignments);
+const validWorkStageReceipt=(instance:WorkApprovalInstance,receipt:WorkDecisionReceipt)=>{
+    const change=workStageReassignmentAt(instance.reassignments,receipt.stage) as WorkStageReassignment|undefined;
+    return change ? !receipt.delegationBindingId && change.reviewerId===receipt.actorId && change.reviewerRole===receipt.activeRole &&
+        change.createdAt<=receipt.createdAt : validStageReceipt(instance.policy.stages,instance.delegations,receipt);
+};
+
 export type WorkApprovalInstance = {
+    reassignments?:WorkStageReassignment[];
     canWithdraw?:true;
     withdrawal?:WorkApprovalWithdrawal;
     delegations?: DelegationBinding[];
@@ -421,10 +445,20 @@ const decodeWorkWithdrawal = (v:unknown):WorkApprovalWithdrawal => {
         return invalid();
     return v as unknown as WorkApprovalWithdrawal;
 };
-export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprovalInstance => {
-    if (!object(v) || !keys(v, ['id', 'timesheetId', 'submissionId', 'submissionSequence', 'sourceToken', 'requesterUserId', 'worker', 'createdAt', 'policy', 'state', 'transitions', 'notificationFailures', 'source',...(Object.hasOwn(v,'delegations')?['delegations']:[]),...(Object.hasOwn(v,'stageReminders')?['stageReminders']:[]),...(Object.hasOwn(v,'overdueDeliveries')?['overdueDeliveries']:[]),...(Object.hasOwn(v,'canWithdraw')?['canWithdraw']:[]),...(Object.hasOwn(v,'withdrawal')?['withdrawal']:[])]) || !uuid(v.id) || id !== undefined && v.id !== id || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.submissionSequence, 1) || !hash(v.sourceToken) || !uuid(v.requesterUserId) || !object(v.worker) || !keys(v.worker, ['id', 'code', 'name']) || !text(v.worker.id) || !text(v.worker.code) || !text(v.worker.name, 2000) || !instant(v.createdAt) || !object(v.policy) || !keys(v.policy, ['id', 'sequence', 'effectiveFrom', 'stages']) || !uuid(v.policy.id) || !integer(v.policy.sequence, 1) || !validCapabilityDate(v.policy.effectiveFrom) || !stages(v.policy.stages) || !Array.isArray(v.transitions) || v.transitions.length > 10 || !object(v.state) || !Array.isArray(v.notificationFailures) || v.notificationFailures.length > 10)
+const decodeWorkReassignment=(v:unknown):WorkStageReassignment=>{
+    if (!object(v) || !keys(v,['id','instanceId','stage','priorId','previousReviewerId','reviewerId','reviewerRole','actorId',
+        'activeRole','reason','requestId','sourceToken','operationId','createdAt','recipientId']) ||
+        !uuid(v.id) || !uuid(v.instanceId) || !integer(v.stage,0,9) || (v.priorId!==null && !uuid(v.priorId)) ||
+        !uuid(v.previousReviewerId) || !uuid(v.reviewerId) || v.previousReviewerId===v.reviewerId || !text(v.reviewerRole,100) ||
+        !uuid(v.actorId) || v.actorId===v.reviewerId || v.activeRole!=='Admin' || !text(v.reason,1000) ||
+        !uuid(v.requestId) || !hash(v.sourceToken) || !text(v.operationId) || !instant(v.createdAt) || !uuid(v.recipientId))
         return invalid();
-    if (v.stageReminders!==undefined && (!Array.isArray(v.stageReminders) || v.stageReminders.length>10 ||
+    return v as WorkStageReassignment;
+};
+export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprovalInstance => {
+    if (!object(v) || !keys(v, ['id', 'timesheetId', 'submissionId', 'submissionSequence', 'sourceToken', 'requesterUserId', 'worker', 'createdAt', 'policy', 'state', 'transitions', 'notificationFailures', 'source',...(Object.hasOwn(v,'delegations')?['delegations']:[]),...(Object.hasOwn(v,'stageReminders')?['stageReminders']:[]),...(Object.hasOwn(v,'overdueDeliveries')?['overdueDeliveries']:[]),...(Object.hasOwn(v,'canWithdraw')?['canWithdraw']:[]),...(Object.hasOwn(v,'withdrawal')?['withdrawal']:[]),...(Object.hasOwn(v,'reassignments')?['reassignments']:[])]) || !uuid(v.id) || id !== undefined && v.id !== id || !uuid(v.timesheetId) || !text(v.submissionId) || !integer(v.submissionSequence, 1) || !hash(v.sourceToken) || !uuid(v.requesterUserId) || !object(v.worker) || !keys(v.worker, ['id', 'code', 'name']) || !text(v.worker.id) || !text(v.worker.code) || !text(v.worker.name, 2000) || !instant(v.createdAt) || !object(v.policy) || !keys(v.policy, ['id', 'sequence', 'effectiveFrom', 'stages']) || !uuid(v.policy.id) || !integer(v.policy.sequence, 1) || !validCapabilityDate(v.policy.effectiveFrom) || !stages(v.policy.stages) || !Array.isArray(v.transitions) || v.transitions.length > 10 || !object(v.state) || !Array.isArray(v.notificationFailures) || v.notificationFailures.length > 10)
+        return invalid();
+    if (v.stageReminders!==undefined && (!Array.isArray(v.stageReminders) ||
         v.stageReminders.some(x=>!object(x) || !keys(x,['stage','deliveredAt','readAt']) || !integer(x.stage,0,9) ||
           !instant(x.deliveredAt) || (x.readAt!==null && !instant(x.readAt))))) return invalid();
     if (v.overdueDeliveries!==undefined && (!Array.isArray(v.overdueDeliveries) || v.overdueDeliveries.length>10 ||
@@ -449,6 +483,15 @@ export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprova
     }
     if(!validInstanceDelegations(v,v.policy.stages as WorkStage[]))return invalid();
     const row = v as unknown as WorkApprovalInstance, receipts = row.transitions.map(t => decodeWorkDecision(t, row.id));
+    if (row.reassignments!==undefined && !Array.isArray(row.reassignments)) return invalid();
+    const byStage = new Map<number,WorkStageReassignment>();
+    for (const value of row.reassignments??[]) {
+        const change=decodeWorkReassignment(value), prior=byStage.get(change.stage), initial=row.policy.stages[change.stage];
+        if (!initial || change.instanceId!==row.id || change.sourceToken!==row.sourceToken || change.stage>receipts.length ||
+            change.priorId!==(prior?.id??null) || change.previousReviewerId!==(prior?.reviewerId??initial.userId) ||
+            change.reviewerRole!==initial.role || (prior && change.createdAt<prior.createdAt)) return invalid();
+        byStage.set(change.stage,change);
+    }
     try {
         const actual = approvalState(row.policy.stages, receipts);
         if (Object.hasOwn(v,'withdrawal')) {
@@ -464,7 +507,7 @@ export const decodeWorkApprovalInstance = (v: unknown, id?: string): WorkApprova
             return invalid();
         }
         for (const [t, i] of receipts.map((t, i) => [t, i] as const)) {
-            if (!validStageReceipt(row.policy.stages,row.delegations,t) || t.actorId === row.requesterUserId || !sameState(t.outcome, approvalState(row.policy.stages, receipts.slice(0, i + 1))))
+            if (!validWorkStageReceipt(row,t) || t.actorId === row.requesterUserId || !sameState(t.outcome, approvalState(row.policy.stages, receipts.slice(0, i + 1))))
                 return invalid();
         }
     }
@@ -605,6 +648,35 @@ export const workApprovals = {
             receipt.actorId!==result.actorUserId || receipt.reason!==reason.trim() || typeof result.replayed!=='boolean') return invalid();
         return receipt;
     },
+    inspectReassignment: async (page:WorkApprovalPage,after:string|null,c:WorkApprovalContext|null) => {
+        const ctx=owner(c),v=page.instance;
+        if (ctx.mode!=='read' || !hasWorkReassignmentManagement() || v.state.status!=='Pending' ||
+            page.ownerKey!==await ownerKey(ctx) || (after!==null && !uuid(after))) return invalid();
+        const q=after ? '?after='+encodeURIComponent(after) : '';
+        const {inspection:i}=await request('GET','/instances/'+v.id+'/reassignments'+q,ctx);
+        if (!object(i) || !keys(i,['instanceId','sourceToken','stage','reviewerId','reviewerRole','priorId',
+            'canReassign','reviewerAvailable','candidates','nextAfter']) || i.instanceId!==v.id || i.sourceToken!==v.sourceToken ||
+            i.stage!==v.state.currentStage || !uuid(i.reviewerId) || !text(i.reviewerRole,100) ||
+            (i.priorId!==null && !uuid(i.priorId)) || typeof i.canReassign!=='boolean' || typeof i.reviewerAvailable!=='boolean' ||
+            !Array.isArray(i.candidates) || i.candidates.length>100 || i.candidates.some(candidate=>
+                !object(candidate) || !keys(candidate,['id','username']) || !uuid(candidate.id) || !text(candidate.username)) ||
+            (i.nextAfter!==null && (!uuid(i.nextAfter) || i.nextAfter!==i.candidates.at(-1)?.id))) return invalid();
+        return i as WorkReassignmentInspection;
+    },
+    reassign: async (inspection:WorkReassignmentInspection,reviewerId:string,reason:string,requestId:string,c:WorkApprovalContext|null) => {
+        const ctx=owner(c);
+        if (ctx.mode!=='read' || !hasWorkReassignmentManagement() || !inspection.canReassign || !uuid(reviewerId) ||
+            !uuid(requestId) || !text(reason.trim(),1000)) return invalid();
+        const result=await request('POST','/instances/'+inspection.instanceId+'/reassignments',ctx,{
+            expectedSourceToken:inspection.sourceToken,expectedSequence:inspection.stage,expectedPriorId:inspection.priorId,
+            reviewerId,reason:reason.trim(),requestId});
+        const receipt=decodeWorkReassignment(result.receipt);
+        if (typeof result.replayed!=='boolean' || receipt.instanceId!==inspection.instanceId || receipt.sourceToken!==inspection.sourceToken ||
+            receipt.stage!==inspection.stage || receipt.priorId!==inspection.priorId || receipt.previousReviewerId!==inspection.reviewerId ||
+            receipt.reviewerRole!==inspection.reviewerRole || receipt.reviewerId!==reviewerId || receipt.reason!==reason.trim() ||
+            receipt.requestId!==requestId || receipt.actorId!==result.actorUserId) return invalid();
+        return receipt;
+    },
     correctionEvidence: async (page:WorkApprovalPage, c:WorkApprovalContext | null):Promise<ApprovedWorkCorrectionEvidence> => {
         const ctx = owner(c), {instance} = page;
         if (ctx.mode!=='read' || !hasApprovedWorkCorrectionInspection() || instance.state.status!=='Approved' ||
@@ -627,7 +699,7 @@ export const workApprovals = {
         return v as ApprovedWorkCorrectionEvidence;
     },
     decide: async (page: WorkApprovalPage, decision: 'Approved' | 'Rejected', reason: string, requestId: string, c: WorkApprovalContext | null) => { const ctx = owner(c), v = page.instance; if (ctx.mode !== 'decide' || v.state.status !== 'Pending' || !uuid(requestId) || !text(reason.trim(), 1000) || page.ownerKey !== await ownerKey(ctx))
-        return invalid(); const r = await request('POST', '/instances/' + encodeURIComponent(v.id) + '/decisions', ctx, { expectedSourceToken: v.sourceToken, expectedSequence: v.state.sequence, requestId, decision, reason }), receipt = decodeWorkDecision(r.receipt, v.id); if (typeof r.replayed !== 'boolean' || r.sourceToken !== v.sourceToken || r.actorUserId !== page.actorUserId || receipt.actorId !== page.actorUserId || receipt.activeRole !== ctx.activeRole || receipt.requestId !== requestId || receipt.decision !== decision || receipt.reason !== reason.trim() || receipt.sequence !== v.state.sequence + 1 || receipt.stage !== v.state.currentStage || !validStageReceipt(v.policy.stages,v.delegations,receipt) || !sameState(receipt.outcome, approvalState(v.policy.stages, [...v.transitions, receipt])))
+        return invalid(); const reassigned=currentWorkReassignment(v); const r = await request('POST', '/instances/' + encodeURIComponent(v.id) + '/decisions', ctx, { expectedSourceToken: v.sourceToken, expectedSequence: v.state.sequence, ...(reassigned ? {expectedReassignmentId:reassigned.id} : {}), requestId, decision, reason }), receipt = decodeWorkDecision(r.receipt, v.id); if (typeof r.replayed !== 'boolean' || r.sourceToken !== v.sourceToken || r.actorUserId !== page.actorUserId || receipt.actorId !== page.actorUserId || receipt.activeRole !== ctx.activeRole || receipt.requestId !== requestId || receipt.decision !== decision || receipt.reason !== reason.trim() || receipt.sequence !== v.state.sequence + 1 || receipt.stage !== v.state.currentStage || !validWorkStageReceipt(v,receipt) || !sameState(receipt.outcome, approvalState(v.policy.stages, [...v.transitions, receipt])))
         return invalid(); return { receipt, replayed: r.replayed as boolean, sourceToken: r.sourceToken as string }; },
     withdraw: async (page:WorkApprovalPage,reason:string,requestId:string,c:WorkApprovalContext|null):Promise<WorkApprovalPage> => {
         const ctx = owner(c), v = page.instance;

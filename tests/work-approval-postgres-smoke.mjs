@@ -1,3 +1,4 @@
+import {verifyWorkStageReassignment} from './support/work-stage-reassignment-test.mjs';
 import {verifyWorkApprovalReopen} from './support/work-approval-reopen-test.mjs';
 import {verifyWorkApprovalWithdrawal} from './support/work-approval-withdrawal-test.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
@@ -284,3 +285,6 @@ console.log('Real PostgreSQL retained requester withdrawal, populated upgrade, r
 
 await withCommercialDatabase(verifyWorkApprovalReopen);
 console.log('Approved work reopening passed populated upgrade, opt-in, scope, current-period, concurrent replay, audit rollback and corrected resubmission checks.');
+
+await withCommercialDatabase(verifyWorkStageReassignment);
+console.log('Pending work reviewer reassignment passed populated upgrade, loss of authority, receipt and audit, timer continuity, replay and final decision checks.');

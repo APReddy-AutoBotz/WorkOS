@@ -176,10 +176,17 @@ await q.getByLabel('Leave approval instance',{exact:true}).fill(current.id);let 
         operationId=written.headers()['x-operation-id'];
         await route.abort();
       },{times:1});
+      const lostReply=approverWorker.waitForEvent('requestfailed',{
+        predicate:request=>new URL(request.url()).pathname===cancelPath && request.method()==='PATCH',
+      });
       await originalRow.getByRole('button',{name:'Cancel',exact:true}).click();
-      await originalRow.getByText('Cancelled',{exact:true}).waitFor();
-      assert.equal(cancellationStatus,200);
+      await lostReply;
+      assert.equal(cancellationStatus,200,'The cancellation must commit before the browser loses its response.');
       assert.deepEqual(cancellationBody,{expectedStatus:'Submitted',comments:'Cancelled before approval.'});
+      // Reopen My Leave to read the durable result after losing the response.
+      await nav(approverWorker,'Own capacity and actual');
+      await nav(approverWorker,'My calendar leave');
+      await originalRow.getByText('Cancelled',{exact:true}).waitFor();
       const recovered=region(approverWorker,'Configured leave approval inbox');
       await recovered.getByLabel('Leave approval instance',{exact:true}).fill(held.id);
       const recoveryReply=reply(approverWorker,paths.work+'/leave/instances/'+held.id);
