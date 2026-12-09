@@ -864,6 +864,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         } finally {
           await setReviewerScope(true);
         }
+        await review.getByRole('button',{name:'Close commercial approval',exact:true}).click();
 
         await billing.getByLabel('Engagement for preview', { exact: true }).selectOption(engagement.id);
         await billing.getByLabel('Preview as-of UTC', { exact: true }).fill(fx.today);
