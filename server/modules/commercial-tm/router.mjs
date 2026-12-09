@@ -1,4 +1,5 @@
 import { registerPeriodRoutes } from './period-versions.mjs';
+import { registerBaseValuationRoutes } from './base-valuations.mjs';
 import { tmPublicationAudit } from './publication-audit.mjs';
 import { effectiveTmPolicyReview, lockTmPolicyReview, registerTmPolicyReviews } from './policy-reviews.mjs';
 import { Router } from 'express';
@@ -81,6 +82,8 @@ export const createGovernedTmRouter = (o) => {
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
       if (e.statusCode) res.status(e.statusCode).json({ code: e.code, error: e.message });
+      else if (e.code === 'CTM05')
+        res.status(409).json({code:'TM_BASE_CHANGED',error:'Inspect the current base rate and prior valuation again.'});
       else if (e.code === 'CTM04')
         res
           .status(409)
@@ -372,20 +375,22 @@ export const createGovernedTmRouter = (o) => {
       throw fail(409, 'TM_SOURCE_UNAVAILABLE', 'Exact approved work evidence is required.');
     return { s, h, e, decision, item: item[0] };
   };
+  const loadValuation = async (c,r,id,write) => {
+    await authorize(c,r,write);
+    const {rows:[v]} = await c.query(
+      'select '+snapshotProjection+' from commercial_tm_valuations where id=$1 and organization_id=$2 and legal_entity_id=$3',
+      [id,...scope(r)]);
+    if (!v) throw fail(404,'TM_SOURCE_UNAVAILABLE','Protected valuation is unavailable.');
+    await engagement(c,r,v.engagementId,write);
+    await source(c,r,v,write);
+    return v;
+  };
+  registerBaseValuationRoutes(router,{handle,parse,scope,envelope,loadValuation,fail,audit:o.audit});
   router.get(
     '/valuations/:id',
     handle(false, async (c, r) => {
       const q = parse(z.object({ includeRateEvidence: z.literal('true').optional() }).strict(), r.query);
-      await authorize(c, r);
-      const v = (
-        await c.query(
-          `select ${snapshotProjection} from commercial_tm_valuations where id=$1 and organization_id=$2 and legal_entity_id=$3`,
-          [parse(uuid, r.params.id), ...scope(r)],
-        )
-      ).rows[0];
-      if (!v) throw fail(404, 'TM_SOURCE_UNAVAILABLE', 'Protected valuation is unavailable.');
-      await engagement(c, r, v.engagementId);
-      await source(c, r, v);
+      const v = await loadValuation(c,r,parse(uuid,r.params.id),false);
       const p = (
         await c.query(
           `select ${policyProjection} from commercial_tm_policy_versions where id=$1 and organization_id=$2 and legal_entity_id=$3 and engagement_id=$4`,
