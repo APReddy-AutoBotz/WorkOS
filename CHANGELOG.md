@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Governance Settings can publish deployment and legal entity retention rules. Review cutoffs reflect the longest configured minimum and active legal holds. Each publication retains its policy and audit history.
+
 - Named independent budget reviewers can resolve an approved proposal after a newer source revision prevents its application. The proposal keeps its approval history and a separate resolution receipt.
 
 - Closure preflight flags budget reviews that need revalidation after their amendment, lifecycle or contract version changes. Unapplied reviews remain closure blockers.

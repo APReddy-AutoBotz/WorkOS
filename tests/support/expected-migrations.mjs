@@ -251,31 +251,44 @@ const expected = [
   '222_wos06_invoice_correction_review_replacement',
   '223_wos06_commercial_review_withdrawal',
   '224_wos06_stale_budget_review_resolution',
+  '225_wos03_retention_policy_versions',
 ];
 
-export function expectedMigrationsFrom(first) {
-  const index = expected.indexOf(first);
-  if (index < 0) throw new Error('Unknown expected upgrade migration: ' + first);
-  return expected.slice(index);
+export function expectedMigrationsFrom(first, through = expected.at(-1)) {
+  const start = expected.indexOf(first);
+  const end = expected.indexOf(through);
+  if (start < 0 || end < start) throw new Error('Invalid expected upgrade range: ' + first + ' to ' + through);
+  return expected.slice(start, end + 1);
 }
 
-export function assertReleaseGrantUpgrade(before, after) {
-  const isNewGrant = row => row.permission_key === 'releases.manage';
+export const retentionPermissionDefinitions = [
+  {permission_key:'retention.manage', module:'Admin', label:'Manage legal entity retention',
+    description:'Record policy and holds for an authorized legal entity.', protected:false},
+  {permission_key:'retention.deployment.manage', module:'Admin', label:'Manage deployment retention',
+    description:'Record buyer-wide defaults and holds in the active Admin role.', protected:true},
+];
+export const retentionPermissionKeys = retentionPermissionDefinitions.map(row => row.permission_key);
+const platformGrantKeys = ['releases.manage', ...retentionPermissionKeys];
+
+export function assertReleaseGrantUpgrade(before, after, keys = platformGrantKeys) {
+  const isNewGrant = row => keys.includes(row.permission_key);
   assert.equal(before.some(isNewGrant), false);
   const additions = after.filter(isNewGrant);
-  assert.equal(additions.length, 1);
-  const {updated_at, ...grant} = additions[0];
-  assert.ok(Number.isFinite(Date.parse(updated_at)));
-  assert.deepEqual(grant, {role_name:'Admin', permission_key:'releases.manage', enabled:true, updated_by:null});
+  assert.deepEqual(additions.map(({updated_at, ...grant}) => {
+    assert.ok(Number.isFinite(Date.parse(updated_at)));
+    return grant;
+  }).sort((a,b) => a.permission_key.localeCompare(b.permission_key)), [...keys].sort((a,b) => a.localeCompare(b))
+    .map(permission_key => ({role_name:'Admin', permission_key, enabled:true, updated_by:null})));
   assert.deepEqual(after.filter(row => !isNewGrant(row)), before);
 }
 
-/** Include migration 129's single verified addition in a historical table snapshot. */
-export async function includeReleaseGrant(pool, expectedRows) {
+/** Include the verified platform grants added across the migration range in a historical snapshot. */
+export async function includeReleaseGrant(pool, expectedRows, keys = platformGrantKeys) {
   const field = Object.keys(expectedRows[0])[0];
   const {rows} = await pool.query('select to_jsonb(r) as grant from role_permissions r order by to_jsonb(r)::text');
   const after = rows.map(row => row.grant);
-  assertReleaseGrantUpgrade(expectedRows.map(row => row[field]), after);
-  const index = after.findIndex(row => row.permission_key === 'releases.manage');
-  expectedRows.splice(index, 0, {[field]:after[index]});
+  assertReleaseGrantUpgrade(expectedRows.map(row => row[field]), after, keys);
+  for (const [index, grant] of after.entries()) {
+    if (keys.includes(grant.permission_key)) expectedRows.splice(index, 0, {[field]:grant});
+  }
 }

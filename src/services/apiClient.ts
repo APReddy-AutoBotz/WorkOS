@@ -195,16 +195,16 @@ async function apiFetch<T>(
 }
 
 export const api = {
-  // Owned commercial requests retain the scope and token captured before any
+  // Owned requests retain the scope and token captured before any
   // await. A late 401 must not clear a replacement session or redirect it.
-  requestWithContext: async <T>(method: string, path: string, body: unknown, context: ApiRequestContext, signal?: AbortSignal): Promise<T> => {
+  requestWithContext: async <T>(method: string, path: string, body: unknown, context: Readonly<{scope: OrganizationScope | null; token: string | null}>, signal?: AbortSignal): Promise<T> => {
     const res = await fetch(path, {
       method,
       headers: {
         'Content-Type': 'application/json',
         ...(context.token ? {Authorization: `Bearer ${context.token}`} : {}),
-        'X-Organization-Id': context.scope.organizationId,
-        'X-Legal-Entity-Id': context.scope.legalEntityId,
+        ...(context.scope ? {'X-Organization-Id': context.scope.organizationId,
+          'X-Legal-Entity-Id': context.scope.legalEntityId} : {}),
       },
       credentials: 'include',
       ...(signal === undefined ? {} : {signal}),
