@@ -1007,7 +1007,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await pool.query('select id from invoice_export_notice_events where confirmation_id=$1',[receipt.id])).rowCount,1);
       return {a,receipt,attest,attestationRequest,csv,sendExport,csvDesk,csvBrowser,exportCmd};
     };
-    const verifyCorrection=async({exported,engagementId,ownerKey,batchId,lineId,policyId,original,sourceType,amount,act,reviewerKey,secondKey})=>{
+    const verifyCorrection=async({exported,engagementId,ownerKey,batchId,lineId,policyId,original,sourceType,amount,act,reviewerKey,secondKey,tryRegisterCharge})=>{
       const {a,receipt,attest,attestationRequest,csv,sendExport,csvDesk,csvBrowser,exportCmd}=exported;
       const correctionGrant={
         FIXED_FEE_INSTALLMENT:grant,
@@ -1595,7 +1595,8 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.equal(deniedExport.status, 403, JSON.stringify(deniedExport.body));
             assert.equal((await read(engagementReport, {headers: {'x-legal-entity-id': 'other-synthetic-entity'}})).status, 403);
             assert.equal((await read(portfolioReport, {headers: {'x-legal-entity-id': 'other-synthetic-entity'}})).status, 403);
-            assert.equal((await read(reversalPath + '/eligibility', {method: 'POST', body: issueBody})).status, 403);
+            const deniedRegistration = await tryRegisterCharge(executive);
+            assert.equal(deniedRegistration.status, 403, JSON.stringify(deniedRegistration.body));
             assert.equal((await read('/api/v1/invoice-drafts/batches/' + batchId + '/' + availablePath)).status, 403);
             for (const source of ['fixed-fee', 'retainer', 'service-units', 'service-periods'].filter(source => source !== reportPath)) {
               assert.equal((await read(portfolioPath + '?' + new URLSearchParams({...filters, source}))).status, 403);
@@ -1860,7 +1861,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       itemId:issued.body.receipt.itemId,eventId:issued.body.receipt.eventId,sourceId:retainerCommand.statementId,reviewId:retainerCommand.reviewId,
       sourceLabel:/retainer source/,sourceType:'RETAINER_PERIOD'});
     await verifyCorrection({exported,engagementId:eng.body.id,ownerKey,batchId,lineId:rebatched.body.line.id,policyId:stagedPolicy.body.policy.id,
-      original:issued.body.receipt,sourceType:'RETAINER_PERIOD',amount:'3500',act,reviewerKey,secondKey});
+      original:issued.body.receipt,sourceType:'RETAINER_PERIOD',amount:'3500',act,reviewerKey,secondKey,
+      tryRegisterCharge: identity => apiRequest(registerPath,{identity,method:'POST',body:retainerCommand})});
     if (fixedDelivery) {
       const fixedEngagement=engagement.result.id;
       const roles=[finance.role,identities.manager.role];
@@ -1874,7 +1876,8 @@ const verifyCommercialDrafting = async reversalScenario => {
         assert.equal(correctionPolicy.status,201,JSON.stringify(correctionPolicy.body));
         await verifyCorrection({exported:{...exported,...fixedDelivery,attestationRequest:{...fixedDelivery.attestationRequest,expectedOwnerKey:ownerKey},
           exportCmd:{...fixedDelivery.exportCmd,expectedOwnerKey:ownerKey}},engagementId:fixedEngagement,ownerKey,batchId:fixedDelivery.batchId,lineId:fixedDelivery.lineId,
-          policyId:correctionPolicy.body.policy.id,original:registered,sourceType:'FIXED_FEE_INSTALLMENT',amount:'12000',act,reviewerKey,secondKey});
+          policyId:correctionPolicy.body.policy.id,original:registered,sourceType:'FIXED_FEE_INSTALLMENT',amount:'12000',act,reviewerKey,secondKey,
+          tryRegisterCharge: issue});
       } finally {
         for (const role of roles) {
           const row=prior.find(p=>p.role_name===role);
@@ -2127,6 +2130,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         periodPolicyId=correctionPolicy.body.policy.id;
         await verifyCorrection({exported:delivery,engagementId:serviceEng.body.id,ownerKey:key,batchId:serviceBatchId,
           lineId:reservedPeriod.rebatched.body.line.id,policyId:periodPolicyId,original:issuedPeriod,sourceType:'MANAGED_SERVICE_PERIOD',amount:'100.025',act:call,
+          tryRegisterCharge: identity => issuePeriod(issueBody, identity),
           reviewerKey:(await call('/sources/'+serviceBatchId,reviewer)).body.ownerKey,secondKey:(await call('/sources/'+serviceBatchId,alias)).body.ownerKey});
         const periodReport=(await pool.query('select service_margin_report($1,$2,$3,$4) report',
           [scope.organizationId,scope.legalEntityId,serviceEng.body.id,'2024-01-01'])).rows[0].report;
@@ -2522,6 +2526,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         assert.equal(correctionPolicy.status,201,JSON.stringify(correctionPolicy.body));
         await verifyCorrection({exported,engagementId:serviceEng.body.id,ownerKey:key,batchId:serviceBatchId,lineId:rebatched.body.line.id,
           policyId:correctionPolicy.body.policy.id,original:billReceipt.body.receipt,sourceType:'MANAGED_SERVICE_UNIT',amount:'150',act:call,
+          tryRegisterCharge: identity => serviceBill(replay.body.id,accepted.body.id,{identity}),
           reviewerKey:(await call('/sources/'+serviceBatchId,reviewer)).body.ownerKey,secondKey:(await call('/sources/'+serviceBatchId,alias)).body.ownerKey});
         const unitReport=(await pool.query('select service_margin_report($1,$2,$3,$4) report',
           [scope.organizationId,scope.legalEntityId,serviceEng.body.id,today.slice(0,7)+'-01'])).rows[0].report;
