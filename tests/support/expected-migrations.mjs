@@ -278,6 +278,10 @@ export const workReopenPermissionDefinition = {
   permission_key:'timesheets.reopen_approved',module:'Approvals',label:'Reopen approved timesheets',
   description:'Return an exact approved source to editing under the adopted legal entity policy.',protected:true,
 };
+export const fixedFeeReportPermissionDefinition = {
+  permission_key:'commercial.fixed_fee_reconciliation.view',module:'Commercial',label:'View fixed-fee billing reconciliation',
+  description:'Inspect scoped installment and credit control totals by engagement or portfolio.',protected:false,
+};
 const platformGrantKeys = ['releases.manage', ...retentionPermissionKeys];
 
 export function assertReleaseGrantUpgrade(before, after, keys = platformGrantKeys) {

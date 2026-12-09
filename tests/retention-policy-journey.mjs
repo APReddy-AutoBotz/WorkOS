@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {retentionCategories,retentionReview} from '../shared/retention-policy.mjs';
-import {assertReleaseGrantUpgrade,expectedMigrationsFrom,retentionPermissionDefinitions,retentionPermissionKeys,workReopenPermissionDefinition} from './support/expected-migrations.mjs';
+import {assertReleaseGrantUpgrade,expectedMigrationsFrom,retentionPermissionDefinitions,retentionPermissionKeys,workReopenPermissionDefinition,fixedFeeReportPermissionDefinition} from './support/expected-migrations.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f,migrateCommercialDatabase,seedCommercialIdentities,seedCommercialReferences,
   withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
@@ -36,10 +36,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   assertReleaseGrantUpgrade(beforeGrants,await snapshot('role_permissions'),retentionPermissionKeys);
   const definitions = await snapshot('permission_definitions');
   const isRetention = row => retentionPermissionKeys.includes(row.permission_key);
-  const {created_at:reopenCreatedAt,...reopenDefinition}=definitions.find(row=>row.permission_key===workReopenPermissionDefinition.permission_key);
-  assert.ok(Number.isFinite(Date.parse(reopenCreatedAt)));
-  assert.deepEqual(reopenDefinition,workReopenPermissionDefinition);
-  assert.deepEqual(definitions.filter(row => !isRetention(row) && row.permission_key!==workReopenPermissionDefinition.permission_key),beforeDefinitions);
+  const otherDefinitions = [workReopenPermissionDefinition, fixedFeeReportPermissionDefinition];
+  for (const expected of otherDefinitions) {
+    const {created_at, ...definition} = definitions.find(row => row.permission_key === expected.permission_key);
+    assert.ok(Number.isFinite(Date.parse(created_at)));
+    assert.deepEqual(definition, expected);
+  }
+  assert.deepEqual(definitions.filter(row => !isRetention(row) &&
+    !otherDefinitions.some(definition => definition.permission_key === row.permission_key)), beforeDefinitions);
+  assert.equal((await pool.query('select 1 from user_permission_grants where permission_key=$1',
+    [fixedFeeReportPermissionDefinition.permission_key])).rowCount, 0);
   assert.deepEqual(definitions.filter(isRetention).map(({created_at,...definition}) => {
     assert.ok(Number.isFinite(Date.parse(created_at)));
     return definition;
