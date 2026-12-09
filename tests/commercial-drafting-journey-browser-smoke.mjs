@@ -1549,15 +1549,19 @@ const verifyCommercialDrafting = async reversalScenario => {
         assert.equal(creditConfirmation.sourceType,'FULL_LINE_REVERSAL');
         assert.equal(creditConfirmation.total,credit.amount);
         await checkChargeBalance('Confirmed');
-        // The approved fixed-fee fixture upgrades to the current schema before confirming the credit.
-        if (sourceType === 'FIXED_FEE_INSTALLMENT') {
+        {
           const executive = identities.denied;
-          const grantKey = 'commercial.fixed_fee_reconciliation.view';
+          const [grantKey, availablePath] = {
+            FIXED_FEE_INSTALLMENT: ['commercial.fixed_fee_reconciliation.view', 'available-installments'],
+            RETAINER_PERIOD: ['commercial.retainer_reconciliation.view', 'available-retainer-charges'],
+            MANAGED_SERVICE_UNIT: ['commercial.service_unit_reconciliation.view', 'available-service-charges'],
+            MANAGED_SERVICE_PERIOD: ['commercial.service_period_reconciliation.view', 'available-period-charges'],
+          }[sourceType];
           const prerequisites = ['commercial.contracts.view', 'commercial.tm_billing.view', 'commercial.invoice_drafts.view',
             'commercial.invoice_export.view', 'employees.view', 'notifications.view'];
           const engagementReport = chargeReport + '&controls=1';
           const portfolioPath = '/api/v1/invoice-drafts/reconciliation/portfolio';
-          const filters = {start: '2000-01-01', end: today, source: 'fixed-fee'};
+          const filters = {start: '2000-01-01', end: today, source: reportPath};
           const portfolioReport = portfolioPath + '?' + new URLSearchParams({...filters, forExport: 'true'});
           const read = (route, options) => apiRequest(route, {identity: executive, ...options});
           const grant = permission => pool.query(
@@ -1577,7 +1581,7 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.equal((await grant(grantKey)).rowCount, 1);
             added.push(grantKey);
             const balance = ok(await read(engagementReport), 200).balances;
-            assert.deepEqual(balance, [{currency: a.currency, status: 'Confirmed', installments: 1, credits: 1,
+            assert.deepEqual(balance, [{currency: a.currency, status: 'Confirmed', [countKey]: 1, credits: 1,
               gross: amount, adjustments: '-' + amount, net: '0'}]);
             const portfolio = ok(await read(portfolioReport), 200);
             assert.equal(portfolio.exceptionCount, 0);
@@ -1591,15 +1595,18 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.equal(deniedExport.status, 403, JSON.stringify(deniedExport.body));
             assert.equal((await read(engagementReport, {headers: {'x-legal-entity-id': 'other-synthetic-entity'}})).status, 403);
             assert.equal((await read(portfolioReport, {headers: {'x-legal-entity-id': 'other-synthetic-entity'}})).status, 403);
-            assert.equal((await issue(executive)).status, 403);
-            assert.equal((await read('/api/v1/invoice-drafts/batches/' + batchId + '/available-installments')).status, 403);
+            assert.equal((await read(reversalPath + '/eligibility', {method: 'POST', body: issueBody})).status, 403);
+            assert.equal((await read('/api/v1/invoice-drafts/batches/' + batchId + '/' + availablePath)).status, 403);
+            for (const source of ['fixed-fee', 'retainer', 'service-units', 'service-periods'].filter(source => source !== reportPath)) {
+              assert.equal((await read(portfolioPath + '?' + new URLSearchParams({...filters, source}))).status, 403);
+            }
             const viewer = await createContext(executive, [...prerequisites, grantKey]);
             try {
               await viewer.page.goto(baseUrl + '/tests/fixtures/commercial-drafting.html?live=1');
               const report = viewer.page.getByRole('region', {name: 'Billing reconciliation'});
-              await report.getByLabel('Reconciliation engagement').selectOption(engagementId);
+              await report.getByLabel('Reconciliation engagement').selectOption(option);
               await report.getByRole('button', {name: 'Load billing reconciliation'}).click();
-              await report.getByRole('region', {name: 'Fixed-fee billing balances'}).getByRole('cell', {name: 'Confirmed', exact: true}).waitFor();
+              await report.getByRole('region', {name: label + ' billing balances'}).getByRole('cell', {name: 'Confirmed', exact: true}).waitFor();
               await report.getByLabel('Eligible from').fill(filters.start);
               await report.getByLabel('Eligible through').fill(filters.end);
               await report.getByLabel('Portfolio sources').selectOption(filters.source);
@@ -1623,7 +1630,7 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.deepEqual(audit, {user_id: executive.id, hash: exported.sha256});
             await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2', [executive.id, grantKey]);
             assert.equal((await read(portfolioReport)).status, 403);
-            console.log('Scoped executive fixed-fee reconciliation passed with confirmed invoice and credit.');
+            console.log('Scoped executive reconciliation passed with confirmed invoice and credit:', sourceType);
           } finally {
             await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
               [executive.id, added]);

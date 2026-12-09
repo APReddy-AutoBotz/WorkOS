@@ -258,6 +258,7 @@ const expected = [
   '229_wos07_scheduled_work_period_notices',
   '230_wos09_commercial_draft_import_lineage',
   '231_wos07_fixed_fee_reconciliation_reader',
+  '232_wos07_contract_charge_reconciliation_readers',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {
@@ -278,10 +279,25 @@ export const workReopenPermissionDefinition = {
   permission_key:'timesheets.reopen_approved',module:'Approvals',label:'Reopen approved timesheets',
   description:'Return an exact approved source to editing under the adopted legal entity policy.',protected:true,
 };
-export const fixedFeeReportPermissionDefinition = {
-  permission_key:'commercial.fixed_fee_reconciliation.view',module:'Commercial',label:'View fixed-fee billing reconciliation',
-  description:'Inspect scoped installment and credit control totals by engagement or portfolio.',protected:false,
-};
+export const chargeReportPermissionDefinitions = [
+  {
+    permission_key:'commercial.fixed_fee_reconciliation.view', module:'Commercial', label:'View fixed-fee billing reconciliation',
+    description:'Inspect scoped installment and credit control totals by engagement or portfolio.', protected:false,
+  },
+  {
+    permission_key:'commercial.retainer_reconciliation.view', module:'Commercial', label:'View retainer billing reconciliation',
+    description:'Inspect scoped retainer charge and credit control totals by engagement or portfolio.', protected:false,
+  },
+  {
+    permission_key:'commercial.service_unit_reconciliation.view', module:'Commercial', label:'View managed-service unit billing reconciliation',
+    description:'Inspect scoped managed-service unit and credit control totals by engagement or portfolio.', protected:false,
+  },
+  {
+    permission_key:'commercial.service_period_reconciliation.view', module:'Commercial', label:'View managed-service period billing reconciliation',
+    description:'Inspect scoped managed-service period and credit control totals by engagement or portfolio.', protected:false,
+  },
+];
+export const chargeReportPermissionKeys = chargeReportPermissionDefinitions.map(row => row.permission_key);
 const platformGrantKeys = ['releases.manage', ...retentionPermissionKeys];
 
 export function assertReleaseGrantUpgrade(before, after, keys = platformGrantKeys) {

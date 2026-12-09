@@ -277,10 +277,12 @@ export const CommercialDraftingWorkspace = () => {
   const installmentChoices = canReadChargeReport('fixed-fee')
     ? (workspace?.engagements ?? []).filter(e => e.model === 'fixed_fee').map(e => ({id:e.id,label:e.name,source:'fixed-fee' as const}))
     : [];
-  const retainerChoices=draftEngagements.filter(e=>e.model==='retainer').map(e=>({id:e.id,label:e.name,source:'retainer' as const}));
+  const retainerChoices = canReadChargeReport('retainer')
+    ? (workspace?.engagements ?? []).filter(e => e.model === 'retainer').map(e => ({id:e.id,label:e.name,source:'retainer' as const}))
+    : [];
   const serviceChoices=(workspace?.engagements ?? []).filter(e=>e.model==='managed_service').flatMap(e=>[
-    ...(state.context?.canIssueServiceUnits?[{id:e.id,selectionId:'units/'+e.id,label:e.name+' (units)',source:'service-units' as const}]:[]),
-    ...(state.context?.canIssuePeriods?[{id:e.id,selectionId:'periods/'+e.id,label:e.name+' (periods)',source:'service-periods' as const}]:[]),
+    ...(canReadChargeReport('service-units')?[{id:e.id,selectionId:'units/'+e.id,label:e.name+' (units)',source:'service-units' as const}]:[]),
+    ...(canReadChargeReport('service-periods')?[{id:e.id,selectionId:'periods/'+e.id,label:e.name+' (periods)',source:'service-periods' as const}]:[]),
   ]);
   const invoiceChoices = invoiceEngagements.map(e => ({ id: e.id, label: e.name }));
   const draft = workspace && state.context?.canManage ? state.draft : undefined;
