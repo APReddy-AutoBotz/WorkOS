@@ -33,6 +33,12 @@ Installment positions identify previously issued charges across versions and eng
 
 Both the owner and preparer require fixed-fee access in addition to their invoice permissions. To suspend new reservations, withdraw preparation authority while retaining authorized cancellation access. During rollback preserve the migration, historical lines and occupancy records. Fixed-fee batch approval, export, downstream billing confirmation and earned-management policy adoption remain separate delivery gates.
 
+## Configured exchange rates
+
+Organization Profile lets a settings administrator record a directed rate for the selected legal entity, source currency and date. One unit of source currency converts to the stated number of organization base currency units. WorkOS resolves the organization base currency for that date, retains the source reference and reason, and appends any correction as a new revision. A matching request retry retrieves its original revision.
+
+The settings preview uses the selected revision and exact decimal operands. The user chooses zero to four output decimal places and half-up, half-even or toward-zero rounding. A stale revision, a changed target currency or a missing rate prevents conversion. Each date requires its own configured input. This preview does not write to commercial valuations or invoices.
+
 ## Operational earned-management revenue
 
 Operational earned-management revenue is a project-control metric, not statutory accounting recognition. T&M may use the approved-eligible-value profile. For fixed-fee, milestone, retainer and managed-service models the calculation is disabled until an authorized effective-dated profile is selected. Supported profiles include fixed-fee time-elapsed, fixed-fee progress/effort, milestone acceptance, retainer service-period/base/overage and managed-service accepted-unit/period-charge.

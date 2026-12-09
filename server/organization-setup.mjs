@@ -1,3 +1,4 @@
+import {registerExchangeRateRoutes} from './modules/commercial-exchange-rates.mjs';
 import {registerModuleReleaseRoutes, effectiveReleases} from './modules/module-releases.mjs';
 import { registerFinancialPeriodRoutes } from './modules/financial-periods.mjs';
 import {asyncHandler} from './api/async-handler.mjs';
@@ -186,6 +187,7 @@ export const registerOrganizationSetupRoutes = ({
   }));
 
   registerModuleReleaseRoutes(router, {pool, requirePermission, audit});
+  registerExchangeRateRoutes(router, {pool, requirePermission, resolveScope:resolveOrganizationScope, audit});
 
   router.get('/context', requirePermission('settings.manage'), asyncHandler(async (req, res) => {
     const { organizationId, legalEntityId } = req.organizationScope;

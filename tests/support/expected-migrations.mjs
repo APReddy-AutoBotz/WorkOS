@@ -259,6 +259,7 @@ const expected = [
   '230_wos09_commercial_draft_import_lineage',
   '231_wos07_fixed_fee_reconciliation_reader',
   '232_wos07_contract_charge_reconciliation_readers',
+  '233_wos06_configured_exchange_rates',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {

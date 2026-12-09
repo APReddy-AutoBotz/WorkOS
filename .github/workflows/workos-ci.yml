@@ -550,6 +550,9 @@ jobs:
 
       - *chromium
 
+      - name: Verify configured exchange rates on fresh and upgraded PostgreSQL
+        run: node tests/configured-exchange-rates-postgres-smoke.mjs
+
       - name: Verify commercial drafting PostgreSQL migration and API acceptance
         run: npm run test:commercial-drafting-postgres
 

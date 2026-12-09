@@ -1891,3 +1891,9 @@ Apply migration 154 and open **Load valuation policy reviews** for the governed 
 Compare the proposed currency, rounding, exclusions, ceiling and effective date with the review receipt and prior policy. Check the policy ID selected for the affected work date after publication. Historical valuation records retain their original policy IDs. Resolve uncertain commands by reading the proposal and decision history.
 
 For application rollback, keep migration 154, its guard and review history. Use the compatible build to finish pending approvals. With authorization, record a disabled policy that takes effect before reverting to resume direct publication. The database blocks direct changes while the policy is active. Retain versions, links, notices and read receipts for reconciliation.
+
+### Configure dated exchange rates
+
+Open Organization Profile, select the legal entity and inspect the source currency and rate date. Record the directed rate, its source reference and the reason. Inspect Rate history for earlier revisions. Specify decimal places and a rounding rule before previewing an amount. After an uncertain save, retry with the same inputs. After a conflict, inspect the date again before revising.
+
+Migration 233 adds exchange-rate history and requires no data backfill. To roll back the application, keep the table and its audit records. Restore the previous application using its matching package and database recovery procedure if its migration manifest cannot accept a later ledger.
