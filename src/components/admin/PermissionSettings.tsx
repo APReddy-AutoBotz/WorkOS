@@ -4,7 +4,7 @@ import { Badge } from '../ui/Badge';
 import { cn } from '../../lib/utils';
 import { adminService } from '../../services/api';
 import { hasPermission, PERMISSION_DEFINITIONS, PROTECTED_PERMISSION_KEYS, SYSTEM_ROLES } from '../../services/permissions';
-import { OrganizationAuditGrantConfig, PermissionConfig, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserPermissionGrant, UserRole } from '../../types';
+import { OrganizationAuditGrantConfig, PermissionConfig, PermissionKey, UserPermissionGrant, UserRole } from '../../types';
 import { authService } from '../../services/authService';
 import { getOrganizationScope } from '../../services/apiClient';
 
@@ -40,6 +40,12 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
   const [moduleFilter, setModuleFilter] = useState('All');
   const [userSearch, setUserSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
+  const [selectedPreviewRole, setSelectedPreviewRole] = useState<UserRole>();
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const [preview, setPreview] = useState<{
+    userId: string; role: UserRole; config: PermissionConfig; version: number;
+    keys?: PermissionKey[]; error?: string;
+  }>();
   const [selectedPermission, setSelectedPermission] = useState<PermissionKey>('dashboard.view');
   const [savingKey, setSavingKey] = useState('');
   const [organizationAuditConfig, setOrganizationAuditConfig] = useState<OrganizationAuditGrantConfig | null>(null);
@@ -75,6 +81,27 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
   const selectedUser = users.find(user => user.id === selectedUserId) || filteredUsers[0];
   const userGrants = (config?.userGrants || []).filter(grant => selectedUser && grant.userId === selectedUser.id);
   const roleSettings = config?.rolePermissions || [];
+  const previewUserId = selectedUser?.status === 'Active' ? selectedUser.id : undefined;
+  const previewRole = selectedUser?.roles.find(role => role === selectedPreviewRole) ?? selectedUser?.roles[0];
+  const currentPreview = preview && preview.userId === previewUserId && preview.role === previewRole &&
+    preview.config === config && preview.version === previewVersion ? preview : undefined;
+
+  useEffect(() => {
+    if (!config || !previewUserId || !previewRole) return;
+    let current = true;
+    const stop = () => { current = false; setPreview(undefined); };
+    window.addEventListener('workos:organization-scope-changed', stop);
+    const selection = {userId: previewUserId, role: previewRole, config, version: previewVersion};
+    adminService.getPermissionPreview(previewUserId, previewRole)
+      .then(keys => { if (current) setPreview({...selection, keys}); })
+      .catch(error => {
+        if (current) setPreview({...selection, error: error instanceof Error ? error.message : 'Access preview could not be loaded.'});
+      });
+    return () => {
+      current = false;
+      window.removeEventListener('workos:organization-scope-changed', stop);
+    };
+  }, [config, previewUserId, previewRole, previewVersion]);
 
   const isRolePermissionEnabled = (roleName: UserRole, permissionKey: PermissionKey) =>
     roleSettings.find(setting => setting.roleName === roleName && setting.permissionKey === permissionKey)?.enabled ?? false;
@@ -137,6 +164,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
   const reloadOrganizationAuditGrants = async () => {
     const config = await adminService.getOrganizationAuditGrantConfig();
     setOrganizationAuditConfig(config);
+    setPreviewVersion(version => version + 1);
     setOrganizationAuditUserId(current => config.eligibleUsers.some(user => user.id === current)
       ? current
       : config.eligibleUsers[0]?.id || '');
@@ -169,20 +197,6 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     } finally {
       setSavingKey('');
     }
-  };
-
-  const previewPermissions = (user: PermissionUserSummary | undefined) => {
-    if (!user) return [];
-    const baseline = new Set<PermissionKey>();
-    user.roles.forEach(role => {
-      roleSettings
-        .filter(setting => setting.roleName === role && setting.enabled)
-        .forEach(setting => baseline.add(setting.permissionKey));
-    });
-    (config?.userGrants || [])
-      .filter(grant => grant.userId === user.id)
-      .forEach(grant => baseline.add(grant.permissionKey));
-    return PERMISSION_DEFINITIONS.filter(permission => baseline.has(permission.key));
   };
 
   if (!config) {
@@ -350,7 +364,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
             {filteredUsers.slice(0, 50).map(user => (
               <button
                 key={user.id}
-                onClick={() => setSelectedUserId(user.id)}
+                onClick={() => { setSelectedUserId(user.id); setSelectedPreviewRole(undefined); }}
                 className={cn(
                   'w-full rounded-xl border p-3 text-left transition-colors',
                   selectedUser?.id === user.id ? 'border-primary bg-white shadow-sm' : 'border-slate-100 bg-white hover:border-primary/30'
@@ -421,17 +435,48 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">Access Preview</p>
-                  <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-100 divide-y divide-slate-100">
-                    {previewPermissions(selectedUser).map(permission => (
-                      <div key={permission.key} className="px-3 py-2.5">
-                        <p className="text-xs font-bold text-heading">{permission.label}</p>
-                        <p className="text-[10px] text-slate-500">{permission.module}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <section aria-labelledby="permission-access-preview">
+                  <h5 id="permission-access-preview" className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">Access Preview</h5>
+                  {selectedUser.status !== 'Active' ? (
+                    <p className="text-xs text-slate-500">This account is inactive.</p>
+                  ) : !previewRole ? (
+                    <p className="text-xs text-slate-500">No directly assigned roles. Entra group roles are resolved at sign-in.</p>
+                  ) : (
+                    <>
+                      <label className="block mb-3 text-xs font-semibold text-heading">
+                        Active role to preview
+                        <select
+                          value={previewRole}
+                          onChange={event => setSelectedPreviewRole(event.target.value as UserRole)}
+                          className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                        >
+                          {selectedUser.roles.map(role => <option key={role} value={role}>{role}</option>)}
+                        </select>
+                      </label>
+                      {currentPreview?.error ? (
+                        <div className="space-y-2">
+                          <p role="alert" className="text-xs text-danger">{currentPreview.error}</p>
+                          <button type="button" className="btn-secondary px-3 py-2 text-xs"
+                            onClick={() => setPreviewVersion(version => version + 1)}>Retry preview</button>
+                        </div>
+                      ) : !currentPreview?.keys ? (
+                        <p role="status" className="text-xs text-slate-500">Loading effective permissions…</p>
+                      ) : currentPreview.keys.length === 0 ? (
+                        <p className="text-xs text-slate-500">This role has no effective permissions for this account.</p>
+                      ) : (
+                        <ul className="max-h-72 overflow-y-auto rounded-xl border border-slate-100 divide-y divide-slate-100">
+                          {currentPreview.keys.map(key => {
+                            const permission = config.permissions.find(definition => definition.key === key);
+                            return <li key={key} className="px-3 py-2.5">
+                              <p className="text-xs font-bold text-heading">{permission?.label ?? key}</p>
+                              <p className="text-[10px] font-mono text-slate-500">{key}</p>
+                            </li>;
+                          })}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </section>
               </div>
             </>
           ) : (

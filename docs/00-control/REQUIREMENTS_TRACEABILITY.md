@@ -1,5 +1,8 @@
 # WorkOS Requirements Traceability
 
+WOS-IAM-003/005/007. Access Preview uses the server's effective permission set for one directly assigned role and checks account status and legal-entity membership. The PostgreSQL case compares both roles of one account with their session permission lists and verifies grant revocation and scope refusal. [Regression](../../tests/protected-identity-administration-postgres-smoke.mjs) · [Access review](../03-specifications/ORGANIZATION_AND_SETUP_SPEC.md#access-review)
+
+
 WOS-CORE-005 and WOS-GOV-002/004. Governed CSV applies retain one append-only outcome audit linked to the saved batch, actor, active role, scope and operation. It records the status, schema version and counts for successful, partial and rejected-only batches. Shared PostgreSQL coverage verifies both API versions, prior row-level evidence, rollback and replay. [Production mutation review](../04-quality/PRODUCTION_MUTATION_REVIEW.md) · [Browser verification](../../tests/import-audit-journey-browser-smoke.mjs)
 
 WOS-INT-001/003/004 and WOS-RPT-005. Both timesheet import routes reject ambiguous worker and project references. Versioned apply preserves the result for replay, and Integration Health counts only sanitized server mapping issues from the scoped applied batch. The [workstream evidence review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md) links the notification, reporting and adapter acceptance tests.

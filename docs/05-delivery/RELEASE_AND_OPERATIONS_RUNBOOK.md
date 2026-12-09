@@ -376,6 +376,10 @@ The CI step summary records the public table count, migration count, archive sna
 
 Buyer policy defines frequency, retention, encryption and RPO/RTO. Restore rehearsal verifies application version, schema, organization/configuration, users/roles, critical counts, audit continuity, commercial control totals and representative role journeys.
 
+## Review account permissions
+
+In Permission Settings, select the legal entity, the account and an active role under **Access Preview**. Compare the listed permission keys with the role template and extra grants. For an account whose roles come solely from Entra groups, review its configured group-role mappings and confirm the active role in a named sign-in. After an account or role change, refresh Permission Settings and review the updated keys. Application rollback requires no migration.
+
 ## Delivery monitoring
 
 Use **Test Send** in Notification Center to check the chosen recipient. Read the result for each attempted channel, including channels enabled by the recipient's preferences. A Graph acceptance confirms the provider accepted the request. Mock delivery is simulated. If the request is refused, check the current scope and module releases. If the reply is lost, inspect delivery history and provider evidence before sending again. The application submits each test once.
