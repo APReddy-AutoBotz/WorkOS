@@ -12,7 +12,7 @@ const verifier = fileURLToPath(new URL("../scripts/verify-tested-image.mjs", imp
 const original = readFileSync(join(bundle, "SHA256SUMS"), "utf8");
 const fixture = mkdtempSync(join(dirname(bundle), "workos-image-check-"));
 const payloads = [
-  "alpine-packages.txt", "image-id.txt", "image.tar.gz", "npm-runtime.cdx.json",
+  "alpine-packages.txt", "base-runtime-inventory.json", "image-id.txt", "image.tar.gz", "npm-runtime.cdx.json",
   "npm-third-party-notices.json", "source-commit.txt", "stylesheet-notices.txt",
 ];
 const files = [];
@@ -59,7 +59,18 @@ try {
 
   replaceDigest("image-id.txt", "sha256:" + "0".repeat(64) + "\n");
   expectFailure(/Bundle image ID does not match the archive/);
-  console.log("Tested image bundle rejects inventory, source revision and image ID changes");
+  copyFileSync(join(bundle, "image-id.txt"), join(fixture, "image-id.txt"));
+
+  writeFileSync(manifest, original.split(/\r?\n/).filter(line => !line.endsWith("  base-runtime-inventory.json")).join("\n"));
+  expectFailure(/base runtime inventory must be listed/);
+
+  const inventory = JSON.parse(readFileSync(join(bundle, "base-runtime-inventory.json"), "utf8"));
+  assert.ok(inventory.alpine.packages.length > 0);
+  assert.equal(createHash("sha256").update(inventory.node.notice.text).digest("hex"), inventory.node.notice.sha256);
+  inventory.alpine.packages[0].declaredLicense = "Synthetic changed declaration";
+  replaceDigest("base-runtime-inventory.json", JSON.stringify(inventory, null, 2) + "\n");
+  expectFailure(/Base runtime inventory differs from the saved image/);
+  console.log("Tested image bundle rejects changed inventories, source revision and image ID");
 } finally {
   for (const file of files) unlinkSync(file);
   rmdirSync(fixture);

@@ -847,10 +847,10 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob dotglob
-          payloads=(alpine-packages.txt image-id.txt image.tar.gz npm-runtime.cdx.json
+          payloads=(alpine-packages.txt base-runtime-inventory.json image-id.txt image.tar.gz npm-runtime.cdx.json
             npm-third-party-notices.json source-commit.txt stylesheet-notices.txt)
           files=(*)
-          [[ "${#files[@]}" -eq 8 ]]
+          [[ ${#files[@]} -eq $((${#payloads[@]} + 1)) ]]
           for file in SHA256SUMS "${payloads[@]}"; do
             [[ -s "$file" && -f "$file" && ! -L "$file" ]]
           done
