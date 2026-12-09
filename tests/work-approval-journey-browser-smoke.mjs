@@ -11,6 +11,8 @@ import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     await migrateCommercialDatabase(pool);
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.contracts.view',true)
+        on conflict(role_name,permission_key) do update set enabled=true`);
     const { identities, today } = await seedWorkApproval(pool), weekday = new Date(today + 'T00:00:00Z').getUTCDay(), monday = shiftCapacityDate(today, weekday === 6 ? 2 : weekday === 0 ? 1 : 1 - weekday), pastMonday = shiftCapacityDate(monday, -7);
     await withCommercialApi({ runBackgroundWorkers:process.argv.includes('--observe-deadline'), databaseUrl, identities }, async ({ baseUrl: apiUrl, request, tokenFor }) => {
         await prepareStagedWork(request, identities, today);
@@ -22,7 +24,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
 
             const origin = fixtureServer.url;
             browser = await chromium.launch({ headless: true });
-            const errors = [], external = [], adminPermissions = [...workPermissions, 'permissions.manage', 'notifications.manage', 'notifications.view'], employeePermissions = ['employees.view', 'projects.view', 'timesheets.submit', 'employee_workspace.view', 'notifications.view'];
+            const errors = [], external = [], adminPermissions = [...workPermissions, 'permissions.manage', 'notifications.manage', 'notifications.view','commercial.contracts.view'], employeePermissions = ['employees.view', 'projects.view', 'timesheets.submit', 'employee_workspace.view', 'notifications.view'];
             const contextFor = async (identity, permissions) => { const c = await browser.newContext({ viewport: { width: 1600, height: 1200 }, timezoneId: 'Pacific/Kiritimati' }); await c.addInitScript(({ session, scope, token }) => { sessionStorage.setItem('workos_session', JSON.stringify(session)); sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope)); sessionStorage.setItem('workos_api_token', token); }, { session: { id: identity.employeeRecordId ?? identity.id, employeeId: identity.employeeId ?? identity.id, userName: identity.username, name: 'Synthetic staged operator', role: identity.role, permissionRole: identity.role, permissions }, scope: { organizationId: f.organizationId, legalEntityId: f.legalEntityId }, token: tokenFor(identity) }); return c; };
             const ac = await contextFor(identities.manager, adminPermissions), bc = await contextFor(identities.second, adminPermissions), wc = await contextFor(identities.first, employeePermissions), a = await ac.newPage(), b = await bc.newPage(), w = await wc.newPage(), stale = await ac.newPage(), url = origin + '/tests/fixtures/work-approval.html';
             for (const p of [a, b, w, stale]) {
@@ -213,6 +215,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await load(a);
             assert.equal(await ap.getByRole('button', { name: 'Approve current work stage', exact: true }).count(), 0);
             assert.equal(await ap.getByRole('region', { name: 'Immutable work stage history', exact: true }).getByRole('article').count(), 2);
+            const correctionEvidence = ap.getByRole('region',{name:'Approved-work correction evidence',exact:true});
+            await correctionEvidence.getByRole('button',{name:'Inspect correction evidence',exact:true}).click();
+            await correctionEvidence.getByText('Reporting periods open · Reopen policy unconfigured',{exact:true}).waitFor();
+            await correctionEvidence.getByText('Exact retained references · None found in the inspected ledgers',{exact:true}).waitFor();
             await w.getByRole('button', { name: 'My notifications', exact: true }).click();
             const inbox = w.getByRole('region', { name: 'Canonical work approval notifications', exact: true });
             await inbox.getByRole('button', { name: 'Load my governed notifications', exact: true }).click();

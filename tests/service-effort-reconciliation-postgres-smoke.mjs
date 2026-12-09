@@ -118,6 +118,10 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
     assert.deepEqual(await read(),{evidenceId:receipt.id,status:'matched',approvedHours:'3.75',recordedHours:'3.75',entryCount:2});
     if (marginScenario) {
       await verifyServiceMargin({pool,request,post,capture,review,receipt,accepted,base,identities,today,end,engagement,workerId:commercialFixture.ownerId});
+      const correction=await request(WORK_APPROVAL_BASE+'/instances/'+instance.id+'/correction-evidence');
+      assert.equal(correction.status,200,JSON.stringify(correction.body));
+      assert.deepEqual(correction.body.correctionEvidence.retainedReferences,[]);
+      assert.deepEqual(correction.body.correctionEvidence.overlappingAggregates,['managedServiceMargin']);
       await verifyMonthEndDelivery(databaseUrl,engagement.id,identities);
       return;
     }

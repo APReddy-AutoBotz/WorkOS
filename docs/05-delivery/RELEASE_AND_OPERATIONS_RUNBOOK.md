@@ -1356,6 +1356,12 @@ Open **Governance Settings → Customize Branding** with settings-management aut
 
 To publish the effective product name, login logo, favicon and accents before authentication, set `PUBLIC_BRANDING_ORGANIZATION_ID` to the deployment's buyer organization. An unset selector leaves the deployment login brand in use. A profile without a favicon uses the deployment logo configured by `VITE_PRODUCT_LOGO_URL`. The login endpoint takes no organization selector from the browser. For rollback, restore the prior values through the profile editor and retain the profile versions and audit records.
 
+### Inspect dependencies before correcting approved work
+
+In **Governed submitted-work approvals**, load the current approved submission and select **Inspect correction evidence**. Use the Admin role in the selected legal entity with settings, employee, timesheet, approval and commercial contract permissions. Inspect the reporting period result, the exact retained reference categories and any overlapping aggregates. A financial period reopened to Approval Closed still closes the timesheet correction window.
+
+An exact reference means a retained commercial record links to that submission. Trace it through the relevant valuation, statement or billing workspace under the appropriate Finance permissions. For a listed aggregate, reconcile the contributing work before considering source changes. The inspection reports the current evidence and the unconfigured reopen policy. Historical or mismatched submissions require a fresh inspection of the current source. Application rollback restores the prior inspection screen and API.
+
 ### Governed work approval deadlines
 
 For governed timesheets, set the optional time allowed per stage in the approval policy editor. Each pending stage gets its own UTC deadline. Leaving the field blank keeps the stage untimed. Migration 119 accepts the optional field on work policies. Preserve the migration and retained policies during rollback. An older application cannot read a policy containing this field, so verify reader compatibility before reverting after adoption.

@@ -4,7 +4,7 @@ import {createLeaveApprovalClient,decodeLeaveNotice,type LeaveApprovalNotice} fr
 import { reversalDecisionClient } from './reversalReviewDecisions';
 import {createAssignmentApprovalClient,decodeAssignmentApprovalNotice,type AssignmentApprovalNotice} from './assignmentApprovals';
 import {createPeriodNoticeClient,decodePeriodNotice,type PeriodNotice} from './workPeriodNotices';
-import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, tmValuationPolicyReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
+import { canInspectApprovedWorkCorrection, WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalKeys, approvalUuid, approvalHash, approvalText, approvalState, approvalEventIdentity, budgetApprovalEventIdentity, purchaseOrderReviewEventIdentity, contractTermReviewEventIdentity, tmValuationPolicyReviewEventIdentity, validWorkApprovalPolicy } from '../../shared/work-approval.mjs';
 import { canonicalHours, sumHours } from '../../shared/work-hours.mjs';
 import { evidenceUrlIsValid } from '../../shared/work-evidence.mjs';
 import { validCapabilityDate, compareCapabilityIds } from '../../shared/workforce-capabilities.mjs';
@@ -126,6 +126,28 @@ export type WorkApprovalInstance = {
         createdAt: string;
     }>;
     source: WorkApprovalSource | null;
+};
+export const approvedWorkReferenceLabels = {
+    tmValuation: 'Time and materials valuation',
+    fixedFeeCost: 'Fixed-fee work cost',
+    fixedFeeProgress: 'Fixed-fee progress value',
+    retainerStatement: 'Retainer statement',
+} as const;
+export const approvedWorkAggregateLabels = {
+    managedServiceMargin: 'Managed-service month-end margin',
+    fixedFeeForecast: 'Fixed-fee forecast',
+} as const;
+export type ApprovedWorkCorrectionEvidence = {
+    instanceId:string;
+    sourceToken:string;
+    periods:'open'|'closed'|'unverified';
+    retainedReferences:(keyof typeof approvedWorkReferenceLabels)[];
+    overlappingAggregates:(keyof typeof approvedWorkAggregateLabels)[];
+    policyAuthority:'unconfigured';
+};
+export const hasApprovedWorkCorrectionInspection = () => {
+    const user = authService.getCurrentUser();
+    return Boolean(user && canInspectApprovedWorkCorrection(user.role, getEffectivePermissions(user)));
 };
 export type WorkApprovalPage = {
     instance: WorkApprovalInstance;
@@ -517,6 +539,19 @@ export const workApprovals = {
     instance: async (id: string, c: WorkApprovalContext | null): Promise<WorkApprovalPage> => { const ctx = owner(c); if (!uuid(id))
         return invalid(); const r = await request('GET', '/instances/' + encodeURIComponent(id), ctx); const decoded = decodeWorkApprovalInstance(r.instance, id); if (!decoded.source)
         return invalid(); return { instance: decoded, actorUserId: r.actorUserId as string, ownerKey: r.ownerKey as string }; },
+    correctionEvidence: async (page:WorkApprovalPage, c:WorkApprovalContext | null):Promise<ApprovedWorkCorrectionEvidence> => {
+        const ctx = owner(c), {instance} = page;
+        if (ctx.mode!=='read' || !hasApprovedWorkCorrectionInspection() || instance.state.status!=='Approved' ||
+            page.ownerKey!==await ownerKey(ctx)) return invalid();
+        const {correctionEvidence:v} = await request('GET','/instances/'+encodeURIComponent(instance.id)+'/correction-evidence',ctx);
+        if (!object(v) || !keys(v,['instanceId','sourceToken','periods','retainedReferences','overlappingAggregates','policyAuthority']) ||
+            v.instanceId!==instance.id || v.sourceToken!==instance.sourceToken ||
+            !['open','closed','unverified'].includes(String(v.periods)) || v.policyAuthority!=='unconfigured' ||
+            !Array.isArray(v.retainedReferences) || v.retainedReferences.some(key=>typeof key!=='string' || !Object.hasOwn(approvedWorkReferenceLabels,key)) ||
+            !Array.isArray(v.overlappingAggregates) || v.overlappingAggregates.some(key=>typeof key!=='string' || !Object.hasOwn(approvedWorkAggregateLabels,key)))
+            return invalid();
+        return v as ApprovedWorkCorrectionEvidence;
+    },
     decide: async (page: WorkApprovalPage, decision: 'Approved' | 'Rejected', reason: string, requestId: string, c: WorkApprovalContext | null) => { const ctx = owner(c), v = page.instance; if (ctx.mode !== 'decide' || v.state.status !== 'Pending' || !uuid(requestId) || !text(reason.trim(), 1000) || page.ownerKey !== await ownerKey(ctx))
         return invalid(); const r = await request('POST', '/instances/' + encodeURIComponent(v.id) + '/decisions', ctx, { expectedSourceToken: v.sourceToken, expectedSequence: v.state.sequence, requestId, decision, reason }), receipt = decodeWorkDecision(r.receipt, v.id); if (typeof r.replayed !== 'boolean' || r.sourceToken !== v.sourceToken || r.actorUserId !== page.actorUserId || receipt.actorId !== page.actorUserId || receipt.activeRole !== ctx.activeRole || receipt.requestId !== requestId || receipt.decision !== decision || receipt.reason !== reason.trim() || receipt.sequence !== v.state.sequence + 1 || receipt.stage !== v.state.currentStage || !validStageReceipt(v.policy.stages,v.delegations,receipt) || !sameState(receipt.outcome, approvalState(v.policy.stages, [...v.transitions, receipt])))
         return invalid(); return { receipt, replayed: r.replayed as boolean, sourceToken: r.sourceToken as string }; },

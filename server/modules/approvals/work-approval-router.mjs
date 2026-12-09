@@ -5,6 +5,8 @@ import {registerLeaveApprovalRoutes} from './leave-approval-router.mjs';
 import {leaveApprovalInboxRows,setLeaveApprovalContext} from './leave-approval-service.mjs';
 import {timedWorkInboxRows} from './overdue-work.mjs';
 import { workApprovalRecipientScope } from './work-approval-service.mjs';
+import { readApprovedWorkCorrectionEvidence } from './approved-work-correction-evidence.mjs';
+import { canInspectApprovedWorkCorrection } from '../../../shared/work-approval.mjs';
 import {retainerRiskInboxRows} from '../commercial-drafting/retainer-risk-inbox.mjs';
 import {purchaseOrderRiskInboxRows} from '../commercial-drafting/purchase-order-risk-inbox.mjs';
 import {fixedFeeRiskInboxRows} from '../commercial-drafting/fixed-fee-risk-inbox.mjs';
@@ -159,6 +161,14 @@ export const createWorkApprovalRouter = options => {
         return { instances, nextAfter: rows.length > 20 ? rows[19].id : null };
     }));
     router.get('/instances/:id', read, handle(false, async (c, req) => { parse(z.object({}).strict(), req.query); const id = parse(uuid, req.params.id); return { instance: workApprovalView(await scopedWorkApproval(c, req, id, options, false, true)) }; }));
+    router.get('/instances/:id/correction-evidence', read, handle(false, async (c, req) => {
+        parse(z.object({}).strict(), req.query);
+        if (!canInspectApprovedWorkCorrection(req.user.activeRole, req.user.permissions))
+            workApprovalFail('WORK_CORRECTION_INSPECTION_FORBIDDEN','Scoped approval administration permission is required.',403);
+        const id = parse(uuid, req.params.id);
+        const approval = await scopedWorkApproval(c, req, id, options);
+        return {correctionEvidence:await readApprovedWorkCorrectionEvidence(c, req, approval)};
+    }));
     router.post('/instances/:id/decisions', requirePermission('approvals.view'), requirePermission('timesheets.approve'), handle(true, async (c, req) => { const id = parse(uuid, req.params.id), input = parse(z.object({ expectedOwnerKey: hash, expectedSourceToken: hash, expectedSequence: z.number().int().min(0).max(9), requestId: uuid, decision: z.enum(['Approved', 'Rejected']), reason }).strict(), req.body); const { expectedOwnerKey, ...command } = input; const out = await decideWorkApproval(c, req, id, command, options); return { status: out.replayed ? 200 : 201, body: out }; }, {sourceLock:true}));
     router.post('/instances/:id/withdrawals', read, handle(true, async (c, req) => {
         const id = parse(uuid,req.params.id);

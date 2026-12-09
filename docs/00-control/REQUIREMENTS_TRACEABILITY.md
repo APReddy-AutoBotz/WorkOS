@@ -1051,6 +1051,8 @@ WOS-RPT-006, WOS-CORE-005 and WOS-IAM-005. Employee Master, Project Registry and
 
 WOS-APR-007, WOS-TIM-009 and WOS-COM-006 — New T&M valuations require financial-period authority for the approved work date. PostgreSQL and browser tests cover closed periods, missing Weekly authority, concurrent period creation, retained receipts and eligible post-approval valuation. Protected reopening remains open.
 
+WOS-APR-007, WOS-TIM-006/008/009 and WOS-CORE-005 — The approved-work inspection reads scoped reporting periods and retained commercial references from the exact approved submission. The [T&M PostgreSQL case](../../tests/governed-tm-postgres-smoke.mjs) verifies read neutrality, scope refusal, the retained valuation link and continued approval closure after financial reopening. [Chromium](../../tests/work-approval-journey-browser-smoke.mjs) checks the inspection in the existing approvals workspace. Fixed-fee and managed-service evidence distinguish exact work references from overlapping forecasts or margins. Source reopen still requires a selected policy and exact downstream state.
+
 WOS-APR-007 and WOS-TIM-009 — Governance can close a reporting period financially and reopen it to Approval Closed. The T&M PostgreSQL and browser journeys cover explicit authority, reason, exact revision, concurrent and stale requests, audit rollback and resumed valuation of approved work. Generic work and invoice reopening remain separate.
 
 WOS-APR-007 and WOS-TIM-009 — Create an editable period before financial lock or permanent closure. Both transitions require a current, scoped inspection and an audited reason. Closed is terminal. The T&M PostgreSQL and browser journeys exercise the financial transition API and permanent closure.
