@@ -9,6 +9,7 @@ import {validateWorkSourceReplacement} from '../work-capture/work-source-identit
 import {readSubmissionTiming,assertSubmissionTiming} from '../work-capture/submission-deadline.mjs';
 import {prospectiveImportOvertimeWarnings} from '../work-capture/overtime-policy.mjs';
 import {createCsvWorklogProvider,worklogMappingCodes} from './worklog-provider.mjs';
+import {recordAppliedImportBatch} from './import-batch-audit.mjs';
 import {resolveWorkEntryMetadataReplacement, readWorkEntryAudit, workEntryAudit} from '../work-capture/work-evidence.mjs';
 import {validateCapturePolicy,assertCaptureReplacementPeriods} from '../work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from '../work-capture/work-hours.mjs';
@@ -460,6 +461,7 @@ export const createOperationalImportRouter = ({
       `, [importBatchId, parsed.data.fileName, status, totalRows, saved, errors.length,
         errors.length ? JSON.stringify(responseErrors) : null, req.user.username, scope.organizationId,
         scope.legalEntityId, versioned ? parsed.data.schemaVersion : null, dryRun,assignmentPolicyWarnings.length?JSON.stringify(assignmentPolicyWarnings):null]);
+      if (!dryRun) await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Allocation Control CSV');
       if (versioned) await persistIdempotency({client, scope, context: idempotency, channel, requestHash});
       await client.query('commit');
       transactionOpen = false;
@@ -751,6 +753,7 @@ export const createOperationalImportRouter = ({
       `, [importBatchId, parsed.data.fileName, status, totalRows, validEntryRows, errors.length,
         errors.length ? JSON.stringify(responseErrors) : null, req.user.username, scope.organizationId,
         scope.legalEntityId, versioned ? parsed.data.schemaVersion : null, dryRun, JSON.stringify(captureWarnings),JSON.stringify(deadlineGroups),JSON.stringify({version:'work-source/1',mode:dryRun?'preview':'apply',linkedEntries:stagedSourceKeys.size})]);
+      if (!dryRun) await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Timesheet Import CSV');
       if (versioned) await persistIdempotency({client, scope, context: idempotency, channel, requestHash});
       await client.query('commit');
       transactionOpen = false;

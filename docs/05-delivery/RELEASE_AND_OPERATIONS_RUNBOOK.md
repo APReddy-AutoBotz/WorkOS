@@ -60,6 +60,8 @@ To roll back, deploy the previous application and keep the approval records, aud
 
 ## Trace a timesheet entry replacement
 
+For a saved governed CSV apply, find **Record Import Batch Outcome** by the import batch ID in the scoped Audit Trail. It records the actor, active role, source, operation, correlation, status and counts for successful, partial and rejected-only batches. Use Import / Export for authorized row diagnostics. After an unconfirmed versioned apply, resend the original request with its original key to retrieve the retained result. An audit write failure rolls back the batch and all accepted rows. Rollback to an earlier application preserves existing receipts. Earlier applications omit this batch-level event on new imports.
+
 In the selected legal entity, use an account with `audit.view` to read `GET /api/audit-logs`. Find the `Timesheet` record for the timesheet ID and operation ID. Web saves record **Create Timesheet** or **Update Timesheet**. Timesheet Import records **Import Create Timesheet** or **Import Update Timesheet** and includes the import batch ID.
 
 Compare the two `entryEvidence` lists by date, project or client, work type and category. Each row carries its physical entry ID, exact saved hours and billability. Replacing a week assigns new physical IDs. A change can move work between dates or projects even when the totals match. The general audit retains the existing evidence and source references. Authorized work reviewers can consult the submission history for submitted remarks.
