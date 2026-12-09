@@ -250,6 +250,7 @@ const expected = [
   '221_wos05_work_approval_withdrawal',
   '222_wos06_invoice_correction_review_replacement',
   '223_wos06_commercial_review_withdrawal',
+  '224_wos06_stale_budget_review_resolution',
 ];
 
 export function expectedMigrationsFrom(first) {

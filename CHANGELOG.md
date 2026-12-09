@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Named independent budget reviewers can resolve an approved proposal after a newer source revision prevents its application. The proposal keeps its approval history and a separate resolution receipt.
+
 - Closure preflight flags budget reviews that need revalidation after their amendment, lifecycle or contract version changes. Unapplied reviews remain closure blockers.
 
 - My Leave checks the displayed status before cancelling a request and refreshes the list after an interrupted response. Configured leave history shows the retained cancellation receipt alongside earlier stage decisions.

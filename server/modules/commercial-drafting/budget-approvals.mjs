@@ -13,6 +13,7 @@ import {commercialReviewCanDecide,commercialReviewDelegations,commercialReviewSt
 import {commercialPromptKey, enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import {commercialActiveDraftSql,commercialWithdrawalAvailable,commercialWithdrawalFields,commercialWithdrawalInput,
   readCommercialWithdrawal,withdrawCommercialReview} from './commercial-review-withdrawal.mjs';
+import {budgetResolutionAvailable,budgetResolutionInput,readBudgetResolution,resolveBudgetReview,unresolvedBudgetReviewSql} from './budget-review-resolution.mjs';
 import {budgetReviewDecisionPermissions,commercialReviewVisibleSql} from './commercial-review-visibility.mjs';
 import {commercialReviewBefore,commercialReviewPage,commercialReviewPageOrder,commercialReviewPageStamp,commercialReviewQuery} from './commercial-review-pages.mjs';
 
@@ -140,7 +141,7 @@ async function emit(c,r,row,key,sequence,stage,{reviewPermissions=reviewer,event
 
 export const stagedCommercialReview = {history,transition,emit,submitInput,decisionInput,stageDueMinutes};
 
-const selectDraft=`select d.*,${commercialReviewPageStamp},p.organization_id,p.legal_entity_id,p.owner_role,p.stages,p.stage_notices,a.id as amendment_id
+const selectDraft=`select d.*,${commercialReviewPageStamp},p.organization_id,p.legal_entity_id,p.entity_type,p.owner_role,p.stages,p.stage_notices,a.id as amendment_id
   from budget_approval_drafts d join budget_approval_policies p on p.id=d.policy_id
   left join commercial_amendments a on a.budget_approval_id=d.id
   where (p.organization_id,p.legal_entity_id,p.entity_type,p.entity_id)=($1,$2,$3,$4)`;
@@ -152,7 +153,7 @@ async function readDraft(c,r) {
   return row;
 }
 
-async function history(c,row) {
+async function history(c,row,{actor,resolutionReady}={}) {
   const {rows}=await c.query(`with timing as materialized (select commercial_review_stage_due_at($1,$2,$3) due_at)
     select sequence,outcome,request_id,actor_id,active_role,reason,created_at,delegation_binding_id,due_at,transaction_timestamp() observed_at,
       due_at<=transaction_timestamp() overdue,
@@ -163,11 +164,14 @@ async function history(c,row) {
   const {status,currentStage}=approvalState(row.stages,rows.slice(1).map(t=>({sequence:t.sequence,stage:t.sequence-1,decision:t.outcome})));
   const applied=row.amendment_id||row.released_order_id||row.published_version_id;
   const disposition=status==='Pending' && !applied?await readCommercialWithdrawal(c,row.id):{};
+  const budget=['Engagement','Project'].includes(row.entity_type);
+  const resolution=budget && status==='Approved' && !applied && (resolutionReady??await budgetResolutionAvailable(c))
+    ? await readBudgetResolution(c,row.id,actor) : {};
   const stage=disposition.withdrawal?null:currentStage;
   const stageDeadline=stage!==null&&rows[0].due_at?{stage,dueAt:rows[0].due_at,observedAt:rows[0].observed_at,overdue:rows[0].overdue}:null;
   const noticeHistory=row.stage_notices?await commercialReviewStageNoticeHistory(c,row.id):[];
   const delegations=rows[0].has_delegations?await commercialReviewDelegations(c,row.id,stage):[];
-  return {...disposition,rows,status:applied?'Applied':disposition.withdrawal?'Withdrawn':status,
+  return {...disposition,...resolution,rows,status:applied?'Applied':resolution.resolution?'Superseded':disposition.withdrawal?'Withdrawn':status,
     stage,stageDeadline,noticeHistory,delegations};
 }
 
@@ -177,6 +181,9 @@ function view(row,state,actor) {
     before:row.before_terms,after:row.after_terms,effectiveOn:row.command.effectiveOn,reason:row.command.reason,
     amendmentId:row.amendment_id??null,owns,canDecide:commercialReviewCanDecide(state,row.stages,actor),
     ...commercialWithdrawalFields(state,owns),
+    ...(state.resolution?{resolution:state.resolution}:{}),
+    ...(state.sourceChanged?{sourceChanged:true}:{}),
+    ...(state.resolutionPins?{resolutionPins:state.resolutionPins}:{}),
     ...(state.stageDeadline?{stageDeadline:state.stageDeadline}:{}),
     ...(state.noticeHistory?.length?{stageNoticeHistory:state.noticeHistory}:{}),
     ...(state.delegations?.length?{delegations:state.delegations}:{}),
@@ -230,11 +237,17 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     const configured=await policy(c,r), actor=currentActor(r);
     const participantScope=commercialReviewVisibleSql({organization:'$1',legalEntity:'$2',user:'$5',role:'$6',
       stageIdentity:'$7::jsonb',reviewerPermissions:'$8'});
-    const {rows}=await c.query(`${selectDraft} and ${participantScope}
+    const resolutionReady=await budgetResolutionAvailable(c);
+    const resolutionScope=resolutionReady?`a.id is null and budget_review_resolution_actor_valid(p,d,$5,$6)
+      and exists(select from budget_approval_transitions t where t.draft_id=d.id
+        and t.sequence=jsonb_array_length(p.stages) and t.outcome='Approved')
+      and (exists(select from budget_review_resolutions receipt where receipt.draft_id=d.id and receipt.actor_id=$5)
+        or (${unresolvedBudgetReviewSql(true,'d')} and budget_review_resolution_pins(p,d) is not null))`:'false';
+    const {rows}=await c.query(`${selectDraft} and (${participantScope} or (${resolutionScope}))
       and (not $9::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
       and ${commercialReviewBefore(10,11)} ${commercialReviewPageOrder}`,
       [...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer,query.overdueOnly==='true',...(query.before??[null,null])]);
-    const page=await commercialReviewPage(rows,async row=>view(row,await history(c,row),actor));
+    const page=await commercialReviewPage(rows,async row=>view(row,await history(c,row,{actor,resolutionReady}),actor));
     const notices=configured.latest?.stage_notices && (await one(c,'select budget_approval_actor_valid($1,$2,$3,$4,$5) allowed',
       [...scope(r),actor.userId,actor.role,['commercial.contracts.view',configure]])).allowed;
     return {currentPolicyId:configured.current,latestPolicyId:configured.latest?.id??null,
@@ -360,6 +373,12 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
     await withdrawCommercialReview(c,r,row,state,input,audit);
     return view(row,await history(c,row),currentActor(r));
   },manage));
+
+  router.post(`${path}/budget-drafts/:draftId/resolutions`,handle(budgetResolutionInput,true,async(c,r,input)=>{
+    const row=await readDraft(c,r), state=await history(c,row);
+    await resolveBudgetReview(c,r,row,state,input,audit);
+    return view(row,await history(c,row),currentActor(r));
+  },decide));
 
   router.post(`${path}/budget-drafts/:draftId/adopt`,handle(empty,true,async(c,r)=>{
     const row=await readDraft(c,r);

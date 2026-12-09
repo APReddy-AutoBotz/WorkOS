@@ -180,6 +180,58 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
       assert.equal(after.history[0].approvalReference,reviewId);
       assert.equal(after.history[0].budget,'9200.0417');
       assert.equal(after.currentTerms.budget,before.currentTerms.budget);
+      if(!threshold) {
+        const stale=await createAmendmentHierarchy(request,'SYN-BUDGET-BROWSER-STALE');
+        const reviewed=await seedApplicableAmendmentVersion(pool,identities.manager,stale.contract,today);
+        const contractWorkspace=await amendmentWorkspace(request,'Contract',stale.contract.id);
+        await amendmentApply(request,'Contract',stale.contract.id,amendmentInput(contractWorkspace,reviewed,{effectiveOn}));
+        const budgetPath='/amendments/Engagement/'+stale.engagement.id;
+        const post=(path,body,identity)=>request(path,{method:'POST',body,identity});
+        const configured=await post(budgetPath+'/budget-policy',{expectedPolicyId:null,effectiveFrom:today,enabled:true,
+          ownerRole:identities.reader.role,stages:[{userId:identities.denied.id,role:identities.denied.role}],reason:'Synthetic budget reviewer'});
+        assert.equal(configured.status,201,JSON.stringify(configured.body));
+        const workspace=await amendmentWorkspace(request,'Engagement',stale.engagement.id);
+        const terms=amendmentInput(workspace,reviewed,{effectiveOn,budget:'9500.0004',approvalReference:'Staged budget review'});
+        const preview=await post(budgetPath+'/preview',terms);
+        assert.equal(preview.status,201,JSON.stringify(preview.body));
+        const staleDraft=await post(budgetPath+'/budget-drafts',{draftId:crypto.randomUUID(),expectedPolicyId:configured.body.id,
+          amendment:{...terms,previewToken:preview.body.previewToken}});
+        assert.equal(staleDraft.status,201,JSON.stringify(staleDraft.body));
+        const draftPath=budgetPath+'/budget-drafts/'+staleDraft.body.id;
+        const submitted=await post(draftPath+'/submit',{requestId:crypto.randomUUID()});
+        assert.equal(submitted.status,201,JSON.stringify(submitted.body));
+        const approved=await post(draftPath+'/decide',{requestId:crypto.randomUUID(),expectedStage:0,outcome:'Approved',
+          reason:'Synthetic independent approval'},identities.denied);
+        assert.equal(approved.status,201,JSON.stringify(approved.body));
+        const latest=await request('/contracts/'+stale.contract.id);
+        assert.equal(latest.status,200,JSON.stringify(latest.body));
+        await seedApplicableAmendmentVersion(pool,identities.manager,latest.body,addUtcDays(today,1));
+        for (const page of [manager,reviewer]) {
+          await page.reload();
+          await page.getByLabel('Record type',{exact:true}).selectOption('Engagement');
+          await page.getByLabel('Record',{exact:true}).selectOption(stale.engagement.id);
+          await button(page,'Load budget approvals').click();
+          await page.getByLabel('Review a saved budget proposal').selectOption(staleDraft.body.id);
+          await page.getByText('A newer source revision prevents this approved amendment from being applied.',{exact:true}).waitFor();
+        }
+        assert.equal(await button(manager,'Adopt approved budget amendment').count(),0);
+        assert.equal(await button(manager,'Resolve stale budget approval').count(),0);
+        const resolutionReason='Synthetic resolution after the contract changed';
+        await reviewer.getByLabel('Budget resolution reason').fill(resolutionReason);
+        await reviewer.route('**/resolutions',async route=>{
+          const response=await route.fetch();
+          assert.equal(response.status(),201,await response.text());
+          await route.abort();
+        },{times:1});
+        await button(reviewer,'Resolve stale budget approval').click();
+        await button(reviewer,'Reload budget approvals').click();
+        const receipt=reviewer.getByRole('region',{name:'Budget resolution receipt'});
+        await receipt.getByText(resolutionReason,{exact:true}).waitFor();
+        await reviewer.getByText('Approved · '+identities.denied.role+' · Synthetic independent approval',{exact:true}).waitFor();
+        assert.equal(await button(reviewer,'Resolve stale budget approval').count(),0);
+        await button(manager,'Reload budget approvals').click();
+        await manager.getByRole('region',{name:'Budget resolution receipt'}).getByText(resolutionReason,{exact:true}).waitFor();
+      }
       if(threshold) {
         await manager.getByLabel('Record type',{exact:true}).selectOption('Project');
         await manager.getByLabel('Record',{exact:true}).selectOption(project.id);

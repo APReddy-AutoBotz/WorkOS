@@ -1,4 +1,5 @@
 import {commercialActiveDraftSql,commercialWithdrawalAvailable} from './commercial-review-withdrawal.mjs';
+import {budgetResolutionAvailable,unresolvedBudgetReviewSql} from './budget-review-resolution.mjs';
 import {tmValuationReadPermissions} from '../commercial-tm/approved-work.mjs';
 import {budgetReviewDecisionPermissions,commercialReviewApplicationPermissions,commercialReviewDecisionPermissions,commercialReviewFinalizerSql,
   commercialReviewOwnerSql,commercialReviewVisibleSql,purchaseOrderReviewReleasePermissions} from './commercial-review-visibility.mjs';
@@ -99,7 +100,8 @@ export async function readClosureCommercialReviews(client,req,{contractId,engage
   // Older schemas used by staged upgrades lack some of the protected sources.
   const {rows:[schema]}=await client.query(`select
     to_regprocedure('public.commercial_review_delegated_pending_access(uuid,uuid,text)') is not null as "commercialReviewReady",
-    to_regclass('public.commercial_review_withdrawals') is not null as "commercialWithdrawalReady"`);
+    to_regclass('public.commercial_review_withdrawals') is not null as "commercialWithdrawalReady",
+    to_regclass('public.budget_review_resolutions') is not null as "budgetResolutionReady"`);
   if (!schema.commercialReviewReady) return null;
 
   const {organizationId,legalEntityId}=req.organizationScope;
@@ -121,6 +123,7 @@ export async function readClosureCommercialReviews(client,req,{contractId,engage
       and budget_approval_actor_valid($1,$2,$3::uuid,$4,array['commercial.contracts.view'])
       and ${scopedReviewSource} and ${visible} and not ${exactApplication}
       and ${commercialActiveDraftSql(schema.commercialWithdrawalReady,'d')}
+      and ${unresolvedBudgetReviewSql(schema.budgetResolutionReady,'d')}
       and (p.entity_type<>'TmValuationPolicy' or (tm.id is not null
         and budget_approval_actor_valid($1,$2,$3::uuid,$4,$11::text[])))
     group by p.entity_type
@@ -134,6 +137,7 @@ export async function readClosureCommercialApprovalDependencies(client,req,{cont
   const {organizationId,legalEntityId}=req.organizationScope;
   const {sub,activeRole}=req.user;
   const active=commercialActiveDraftSql(await commercialWithdrawalAvailable(client),'d');
+  const unresolved=unresolvedBudgetReviewSql(await budgetResolutionAvailable(client),'d');
   const {rows}=await client.query(`
     with sources as materialized (
       select kind,case kind
@@ -160,7 +164,7 @@ export async function readClosureCommercialApprovalDependencies(client,req,{cont
       join lateral (select sequence,outcome from budget_approval_transitions
         where draft_id=d.id order by sequence desc limit 1) latest on latest.outcome in ('Submitted','Approved')
       where s.applicable and s.authorized and (p.organization_id,p.legal_entity_id)=($1,$2)
-        and ${scopedReviewSource} and not ${exactApplication} and ${active}
+        and ${scopedReviewSource} and not ${exactApplication} and ${active} and ${unresolved}
     )
     select s.kind,case when s.applicable and not s.authorized then null else
       array(select distinct o.blocker from obligations o where o.kind=s.kind order by o.blocker) end as blockers
