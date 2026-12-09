@@ -557,9 +557,9 @@ export const createOperationalImportRouter = ({
         if (!employee) {
           const ambiguous = employeeMatches.length > 1 && await worklogCandidatesVisible(client,req,employeeMatches);
           rowErrors.push({rowNumber, field:'employeeId',
-            code:ambiguous ? worklogMappingCodes.worker.ambiguous : worklogMappingCodes.worker.missing,
+            ...((ambiguous || versioned) && {code:ambiguous ? worklogMappingCodes.worker.ambiguous : worklogMappingCodes.worker.missing}),
             message:ambiguous ? 'The worker reference matches more than one record. Use an unambiguous worker ID or code.'
-              : 'Timesheet must reference an available worker in the active legal entity.'});
+              : 'Timesheet must reference an active employee.'});
         }
 
         let project = null;
@@ -577,12 +577,12 @@ export const createOperationalImportRouter = ({
               const ambiguous = projectMatches.length > 1 && employee &&
                 await worklogCandidatesVisible(client,req,projectMatches,employee.id);
               rowErrors.push({rowNumber, field:'projectId',
-                code:ambiguous ? worklogMappingCodes.project.ambiguous : worklogMappingCodes.project.missing,
+                ...((ambiguous || versioned) && {code:ambiguous ? worklogMappingCodes.project.ambiguous : worklogMappingCodes.project.missing}),
                 message:ambiguous ? 'The project reference matches more than one record. Use an unambiguous project ID or code.'
-                  : 'Project Work entries must reference an available project in the active legal entity.'});
+                  : 'Project Work entries must reference active, proposed, or on-hold projects.'});
             }
           } else {
-            rowErrors.push({rowNumber, field:'projectId',code:worklogMappingCodes.project.missing,
+            rowErrors.push({rowNumber, field:'projectId',...(versioned && {code:worklogMappingCodes.project.missing}),
               message:'Project Work entries require a project.'});
           }
         }

@@ -146,7 +146,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     });
     assert.equal(restricted.status,200,JSON.stringify(restricted.body));
     assert.equal(restricted.body.validRows,0);
-    assert.deepEqual(restricted.body.errors.map(error=>error.code),['WORKLOG_WORKER_MAPPING_MISSING']);
+    assert.deepEqual(restricted.body.errors,[{rowNumber:2,field:'employeeId',
+      message:'Timesheet must reference an active employee.',sourceIdentifier:null}]);
     assert.deepEqual(await workSnapshot(pool),logBefore);
     const legacy = await importWork([row],{versioned:false});
     assert.equal(legacy.status,200,JSON.stringify(legacy.body));
