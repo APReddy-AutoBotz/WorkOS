@@ -484,6 +484,11 @@ jobs:
           WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
         run: npm run test:import-audit-journey
 
+      - name: Reconcile linked buyer imports in Chromium and PostgreSQL
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/buyer-data-reconciliation-journey-browser-smoke.mjs
+
       - name: Verify audited Data Quality downloads in Chromium
         env:
           WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
