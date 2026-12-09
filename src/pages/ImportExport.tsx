@@ -67,10 +67,10 @@ type PendingImport = {
 const getImportOptions = (): Array<{ id: ImportChannel; title: string; description: string; icon: typeof FileText }> => [
   { id: 'employees', title: `${termTitle('employee')} Master`, description: `Bulk onboard or update ${termPluralTitle('employee').toLowerCase()}, skills, and mapping.`, icon: FileText },
   { id: 'clients', title: 'Client Master', description: 'Bulk create or update clients, industries, and director scope.', icon: FileText },
-  { id: 'commercial-drafts', title: commercialDraftImportChannel, description: 'Import new contracts and engagements for commercial review.', icon: FileText },
   { id: 'projects', title: `${termTitle('project')} Master`, description: `Batch create ${termPluralTitle('project').toLowerCase()}, ${termPluralTitle('manager').toLowerCase()}, clients, and timelines.`, icon: FileText },
   { id: 'allocations', title: 'Allocation Control', description: 'Validate assignment matrix and percentage loads.', icon: FileText },
   { id: 'timesheets', title: `${termTitle('worklog')} Import`, description: `Bulk load weekly time entries with ${termTitle('employee').toLowerCase()}, ${termTitle('project').toLowerCase()}, and date validation.`, icon: FileText },
+  { id: 'commercial-drafts', title: commercialDraftImportChannel, description: 'Import new contracts and engagements for commercial review.', icon: FileText },
 ];
 
 const employeeStatuses: Employee['status'][] = ['Active', 'On Leave', 'Exited'];
