@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
-import { WORK_APPROVAL_BASE as api, workApprovalWorkers as workers, seedWorkApproval, prepareStagedWork, stagedDefinition, submitStagedWork } from './support/work-approval-test.mjs';
+import { WORK_APPROVAL_BASE as api, workApprovalWorkers as workers, seedWorkApproval, prepareStagedWork, stagedDefinition, submitStagedWork, readApprovalOwner } from './support/work-approval-test.mjs';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     await migrateCommercialDatabase(pool);
-    await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.contracts.view',true)
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.contracts.view',true),('Admin','timesheets.reopen_approved',true)
         on conflict(role_name,permission_key) do update set enabled=true`);
     const { identities, today } = await seedWorkApproval(pool), weekday = new Date(today + 'T00:00:00Z').getUTCDay(), monday = shiftCapacityDate(today, weekday === 6 ? 2 : weekday === 0 ? 1 : 1 - weekday), pastMonday = shiftCapacityDate(monday, -7);
     await withCommercialApi({ runBackgroundWorkers:process.argv.includes('--observe-deadline'), databaseUrl, identities }, async ({ baseUrl: apiUrl, request, tokenFor }) => {
@@ -24,7 +24,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
 
             const origin = fixtureServer.url;
             browser = await chromium.launch({ headless: true });
-            const errors = [], external = [], adminPermissions = [...workPermissions, 'permissions.manage', 'notifications.manage', 'notifications.view','commercial.contracts.view'], employeePermissions = ['employees.view', 'projects.view', 'timesheets.submit', 'employee_workspace.view', 'notifications.view'];
+            const errors = [], external = [], adminPermissions = [...workPermissions, 'permissions.manage', 'notifications.manage', 'notifications.view','commercial.contracts.view','timesheets.reopen_approved'], employeePermissions = ['employees.view', 'projects.view', 'timesheets.submit', 'employee_workspace.view', 'notifications.view'];
             const contextFor = async (identity, permissions) => { const c = await browser.newContext({ viewport: { width: 1600, height: 1200 }, timezoneId: 'Pacific/Kiritimati' }); await c.addInitScript(({ session, scope, token }) => { sessionStorage.setItem('workos_session', JSON.stringify(session)); sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope)); sessionStorage.setItem('workos_api_token', token); }, { session: { id: identity.employeeRecordId ?? identity.id, employeeId: identity.employeeId ?? identity.id, userName: identity.username, name: 'Synthetic staged operator', role: identity.role, permissionRole: identity.role, permissions }, scope: { organizationId: f.organizationId, legalEntityId: f.legalEntityId }, token: tokenFor(identity) }); return c; };
             const ac = await contextFor(identities.manager, adminPermissions), bc = await contextFor(identities.second, adminPermissions), wc = await contextFor(identities.first, employeePermissions), a = await ac.newPage(), b = await bc.newPage(), w = await wc.newPage(), stale = await ac.newPage(), url = origin + '/tests/fixtures/work-approval.html';
             for (const p of [a, b, w, stale]) {
@@ -229,6 +229,40 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await note.getByText(/In-app Enabled · Read /).waitFor();
             await inbox.getByRole('button', { name: 'Load my governed notifications', exact: true }).click();
             await inbox.getByText(/In-app Enabled · Read /).waitFor();
+            const reopenPolicy=a.getByRole('region',{name:'Approved timesheet reopen policy',exact:true});
+            await reopenPolicy.getByRole('button',{name:'Load timesheet reopen policy',exact:true}).click();
+            await reopenPolicy.getByText('No policy adopted',{exact:true}).waitFor();
+            await reopenPolicy.getByLabel('Approved timesheet reopening',{exact:true}).selectOption('enabled');
+            await reopenPolicy.getByLabel('Reopen policy reason',{exact:true}).fill('Synthetic scoped reopen policy');
+            await reopenPolicy.getByRole('button',{name:'Save timesheet reopen policy',exact:true}).click();
+            await reopenPolicy.getByText('Version 1 · Enabled',{exact:true}).waitFor();
+            const {instance:reopenable}=await submitStagedWork(request,identities.correction,today);
+            const reopenPath=api+'/instances/'+reopenable.id;
+            for(const identity of [identities.manager,identities.second]){
+                const {body:{instance:stage}}=await request(reopenPath);
+                const decided=await request(reopenPath+'/decisions',{method:'POST',identity,body:{
+                    expectedOwnerKey:await readApprovalOwner(request,identity),expectedSourceToken:stage.sourceToken,
+                    expectedSequence:stage.state.sequence,requestId:crypto.randomUUID(),decision:'Approved',reason:'Synthetic reopen approval'}});
+                assert.equal(decided.status,201,JSON.stringify(decided.body));
+            }
+            await ap.getByLabel('Approval instance reference',{exact:true}).fill(reopenable.id);
+            await ap.getByRole('button',{name:'Load current work approval',exact:true}).click();
+            await correctionEvidence.getByRole('button',{name:'Inspect correction evidence',exact:true}).click();
+            await correctionEvidence.getByText('This timesheet can be returned to an editable draft.',{exact:true}).waitFor();
+            await correctionEvidence.getByLabel('Timesheet reopen reason',{exact:true}).fill('Synthetic reopen receipt recovery');
+            let reopenStatus;
+            await a.route('**'+reopenPath+'/reopenings',async route=>{
+                const committed=await route.fetch();
+                reopenStatus=committed.status();
+                await route.abort();
+            },{times:1});
+            await correctionEvidence.getByRole('button',{name:'Reopen approved timesheet',exact:true}).click();
+            await ap.getByText('Write not confirmed. Read current history before another attempt.',{exact:true}).waitFor();
+            assert.equal(reopenStatus,201);
+            await ap.getByRole('button',{name:'Read timesheet reopen receipt',exact:true}).click();
+            await ap.getByRole('article',{name:'Recorded timesheet reopen receipt',exact:true}).getByText('Synthetic reopen receipt recovery',{exact:true}).waitFor();
+            assert.equal((await pool.query('select status from timesheets where id=$1',[reopenable.timesheetId])).rows[0].status,'Draft');
+
             // My Timesheet recovers a committed withdrawal even when its acknowledgement is lost.
             const recoveryWeek=shiftCapacityDate(pastMonday,-3);
             const submittedForRecovery=await submitStagedWork(request,identities.first,recoveryWeek,{

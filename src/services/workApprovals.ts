@@ -156,7 +156,18 @@ export type ApprovedWorkCorrectionEvidence = {
     periods:'open'|'closed'|'unverified';
     retainedReferences:(keyof typeof approvedWorkReferenceLabels)[];
     overlappingAggregates:(keyof typeof approvedWorkAggregateLabels)[];
-    policyAuthority:'unconfigured';
+    policyAuthority:'unconfigured'|'configured';
+    reopen?:ApprovedWorkReopenBasis;
+};
+export type ApprovedWorkReopenBasis = {
+    policyId:string|null;
+    eligibility:'disabled'|'period'|'downstream'|'unverified'|'actor'|'eligible';
+    inspectionKey:string|null;
+};
+export type WorkReopenPolicy = {id:string;sequence:number;enabled:boolean;reason:string;createdAt:string};
+export type WorkReopenReceipt = {
+    id:string;instanceId:string;policyId:string;actorId:string;activeRole:string;requestId:string;
+    inspectionKey:string;reason:string;operationId:string;createdAt:string;
 };
 export const hasApprovedWorkCorrectionInspection = () => {
     const user = authService.getCurrentUser();
@@ -370,7 +381,7 @@ const assignmentEffectiveNotice = (v:unknown):AssignmentEffectiveNotice => {
 };
 export type CanonicalWorkNotice=AssignmentEffectiveNotice|StagedCommercialNotice|CommercialApprovalPromptNotice|IntegrationAlertNotice|LeaveApprovalNotice|MonthlyMarginRiskNotice|RetainerRiskNotice|PurchaseOrderRiskNotice|FixedFeeRiskNotice|MilestoneBillingNotice|InvoiceActionNotice|InvoiceExportNotice|InvoiceBatchNotice|CommercialCandidateNotice|TmBillingNotice|WorkApprovalNotification|PeriodNotice|AssignmentApprovalNotice;
 export type WorkApprovalContext = ApiRequestContext & {
-    mode: 'read' | 'configure' | 'decide' | 'inbox' | 'assignment' | 'assignment-decide' | 'leave' | 'leave-decide' | 'delegation';
+    mode: 'read' | 'configure' | 'reopen-policy' | 'decide' | 'inbox' | 'assignment' | 'assignment-decide' | 'leave' | 'leave-decide' | 'delegation';
     identityKey: string;
     username: string;
     accountIdentity: string;
@@ -380,7 +391,7 @@ export type WorkApprovalContext = ApiRequestContext & {
 };
 const roles = ['settings.manage', 'permissions.manage', 'notifications.manage', 'approvals.view', 'employees.view'];
 const identity = () => { const u = authService.getCurrentUser(); return u && JSON.stringify([u.id, u.employeeId, u.userName, u.role, u.permissionRole, u.cdId, [...getEffectivePermissions(u)].sort()]); };
-export const captureWorkApprovalContext = (mode: WorkApprovalContext['mode'] = 'read', isCurrent = () => true): WorkApprovalContext | null => { const u = authService.getCurrentUser(), scope = getOrganizationScope(), p = getEffectivePermissions(u); if (!u?.id || !u.userName || !scope?.organizationId || !scope.legalEntityId || (mode !== 'inbox' && mode !== 'delegation' && !p.includes('employees.view')) || mode === 'configure' && !roles.every(k => p.includes(k)) || mode === 'decide' && !['timesheets.approve', 'timesheets.submit', 'projects.view', 'approvals.view', 'notifications.view'].every(k => p.includes(k)) || mode === 'assignment' && !['allocations.manage','allocations.view','projects.view'].every(k=>p.includes(k)) || mode === 'assignment-decide' && !['allocations.manage','allocations.view','projects.view','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'leave' && !p.includes('leave.self_service') || mode === 'leave-decide' && !['leave.self_service','leave.approve','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'read' && !p.includes('timesheets.submit') || mode === 'delegation' && !['approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'inbox' && !p.includes('notifications.view'))
+export const captureWorkApprovalContext = (mode: WorkApprovalContext['mode'] = 'read', isCurrent = () => true): WorkApprovalContext | null => { const u = authService.getCurrentUser(), scope = getOrganizationScope(), p = getEffectivePermissions(u); if (!u?.id || !u.userName || !scope?.organizationId || !scope.legalEntityId || (mode !== 'inbox' && mode !== 'delegation' && !p.includes('employees.view')) || mode === 'configure' && !roles.every(k => p.includes(k)) || mode === 'reopen-policy' && (!canInspectApprovedWorkCorrection(u.role,p) || !p.includes('permissions.manage')) || mode === 'decide' && !['timesheets.approve', 'timesheets.submit', 'projects.view', 'approvals.view', 'notifications.view'].every(k => p.includes(k)) || mode === 'assignment' && !['allocations.manage','allocations.view','projects.view'].every(k=>p.includes(k)) || mode === 'assignment-decide' && !['allocations.manage','allocations.view','projects.view','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'leave' && !p.includes('leave.self_service') || mode === 'leave-decide' && !['leave.self_service','leave.approve','approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'read' && !p.includes('timesheets.submit') || mode === 'delegation' && !['approvals.view','notifications.view'].every(k=>p.includes(k)) || mode === 'inbox' && !p.includes('notifications.view'))
     return null; return { mode, scope: { ...scope }, token: getToken(), identityKey: identity()!, username: u.userName, accountIdentity: u.id, activeRole: u.role, isCurrent }; };
 export const isWorkApprovalContextCurrent = (c: WorkApprovalContext) => { const n = captureWorkApprovalContext(c.mode); return Boolean(c.isCurrent() && n && n.identityKey === c.identityKey && n.token === c.token && n.scope.organizationId === c.scope.organizationId && n.scope.legalEntityId === c.scope.legalEntityId); };
 const owner = (c: WorkApprovalContext | null) => { if (!c || !isWorkApprovalContextCurrent(c))
@@ -489,6 +500,21 @@ const notification = (v: unknown): CanonicalWorkNotice => {
     return invalid(); return v as WorkApprovalNotification; };
 const request = async (method: 'GET' | 'POST', tail: string, c: WorkApprovalContext | null, body?: Record<string, unknown>) => { const captured = owner(c), expected = await ownerKey(captured); owner(captured); const raw = await api.requestWithContext<unknown>(method, '/api/v1/work-approvals' + tail, body ? { ...body, expectedOwnerKey: expected } : undefined, captured); owner(captured); if (!object(raw) || raw.contractVersion !== WORK_APPROVAL_VERSION || raw.organizationId !== captured.scope.organizationId || raw.legalEntityId !== captured.scope.legalEntityId || raw.ownerKey !== expected || !uuid(raw.actorUserId) || captured.actorId !== undefined && raw.actorUserId !== captured.actorId)
     return invalid(); captured.actorId = raw.actorUserId; return raw; };
+const decodeReopenPolicy = (value:unknown):WorkReopenPolicy|null => {
+    if (value===null) return null;
+    if (!object(value) || !keys(value,['id','sequence','enabled','reason','createdAt']) || !uuid(value.id) ||
+        !integer(value.sequence,1) || typeof value.enabled!=='boolean' || !text(value.reason,1000) || !instant(value.createdAt))
+        return invalid();
+    return value as WorkReopenPolicy;
+};
+const decodeReopenReceipt = (value:unknown, instanceId:string):WorkReopenReceipt|null => {
+    if (value===null) return null;
+    if (!object(value) || !keys(value,['id','instanceId','policyId','actorId','activeRole','requestId','inspectionKey','reason','operationId','createdAt']) ||
+        value.instanceId!==instanceId || !uuid(value.id) || !uuid(value.policyId) || !uuid(value.actorId) || !uuid(value.requestId) ||
+        !hash(value.inspectionKey) || value.activeRole!=='Admin' || !text(value.reason,1000) || !text(value.operationId) || !instant(value.createdAt))
+        return invalid();
+    return value as WorkReopenReceipt;
+};
 export const workApprovals = {
     delegations:createCanonicalDelegationClient(request),
     reversalReview:reversalDecisionClient(request),
@@ -552,17 +578,52 @@ export const workApprovals = {
     instance: async (id: string, c: WorkApprovalContext | null): Promise<WorkApprovalPage> => { const ctx = owner(c); if (!uuid(id))
         return invalid(); const r = await request('GET', '/instances/' + encodeURIComponent(id), ctx); const decoded = decodeWorkApprovalInstance(r.instance, id); if (!decoded.source)
         return invalid(); return { instance: decoded, actorUserId: r.actorUserId as string, ownerKey: r.ownerKey as string }; },
+    reopenPolicy: async (c:WorkApprovalContext|null) => {
+        const ctx=owner(c);
+        if (ctx.mode!=='reopen-policy') return invalid();
+        return decodeReopenPolicy((await request('GET','/reopen-policy',ctx)).policy);
+    },
+    adoptReopenPolicy: async (expectedLatestId:string|null,enabled:boolean,reason:string,c:WorkApprovalContext|null) => {
+        const ctx=owner(c);
+        if (ctx.mode!=='reopen-policy' || (expectedLatestId!==null && !uuid(expectedLatestId)) || !text(reason.trim(),1000)) return invalid();
+        const policy=decodeReopenPolicy((await request('POST','/reopen-policy',ctx,{expectedLatestId,enabled,reason:reason.trim()})).policy);
+        if (!policy || policy.enabled!==enabled || policy.reason!==reason.trim() || policy.id===expectedLatestId) return invalid();
+        return policy;
+    },
+    reopenReceipt: async (id:string,c:WorkApprovalContext|null) => {
+        const ctx=owner(c);
+        if (ctx.mode!=='read' || !uuid(id) || !hasApprovedWorkCorrectionInspection()) return invalid();
+        return decodeReopenReceipt((await request('GET','/instances/'+id+'/reopenings',ctx)).receipt,id);
+    },
+    reopen: async (id:string,basis:ApprovedWorkReopenBasis,reason:string,requestId:string,c:WorkApprovalContext|null) => {
+        const ctx=owner(c), {policyId,inspectionKey}=basis;
+        if (ctx.mode!=='read' || !uuid(id) || !uuid(requestId) || !uuid(policyId) || !hash(inspectionKey) ||
+            basis.eligibility!=='eligible' || !text(reason.trim(),1000)) return invalid();
+        const result=await request('POST','/instances/'+id+'/reopenings',ctx,{policyId,inspectionKey,reason:reason.trim(),requestId});
+        const receipt=decodeReopenReceipt(result.receipt,id);
+        if (!receipt || receipt.policyId!==policyId || receipt.inspectionKey!==inspectionKey || receipt.requestId!==requestId ||
+            receipt.actorId!==result.actorUserId || receipt.reason!==reason.trim() || typeof result.replayed!=='boolean') return invalid();
+        return receipt;
+    },
     correctionEvidence: async (page:WorkApprovalPage, c:WorkApprovalContext | null):Promise<ApprovedWorkCorrectionEvidence> => {
         const ctx = owner(c), {instance} = page;
         if (ctx.mode!=='read' || !hasApprovedWorkCorrectionInspection() || instance.state.status!=='Approved' ||
             page.ownerKey!==await ownerKey(ctx)) return invalid();
         const {correctionEvidence:v} = await request('GET','/instances/'+encodeURIComponent(instance.id)+'/correction-evidence',ctx);
-        if (!object(v) || !keys(v,['instanceId','sourceToken','periods','retainedReferences','overlappingAggregates','policyAuthority']) ||
+        if (!object(v) || !keys(v,['instanceId','sourceToken','periods','retainedReferences','overlappingAggregates','policyAuthority',...(v.reopen!==undefined?['reopen']:[])]) ||
             v.instanceId!==instance.id || v.sourceToken!==instance.sourceToken ||
-            !['open','closed','unverified'].includes(String(v.periods)) || v.policyAuthority!=='unconfigured' ||
+            !['open','closed','unverified'].includes(String(v.periods)) || !['unconfigured','configured'].includes(String(v.policyAuthority)) ||
             !Array.isArray(v.retainedReferences) || v.retainedReferences.some(key=>typeof key!=='string' || !Object.hasOwn(approvedWorkReferenceLabels,key)) ||
             !Array.isArray(v.overlappingAggregates) || v.overlappingAggregates.some(key=>typeof key!=='string' || !Object.hasOwn(approvedWorkAggregateLabels,key)))
             return invalid();
+        if (v.reopen!==undefined) {
+            const b=v.reopen;
+            if (!object(b) || !keys(b,['policyId','eligibility','inspectionKey']) ||
+                !['disabled','period','downstream','unverified','actor','eligible'].includes(String(b.eligibility)) ||
+                (b.policyId!==null && !uuid(b.policyId)) ||
+                (b.eligibility==='eligible' ? !uuid(b.policyId) || !hash(b.inspectionKey) : b.inspectionKey!==null) ||
+                (b.policyId!==null)!==(v.policyAuthority==='configured')) return invalid();
+        }
         return v as ApprovedWorkCorrectionEvidence;
     },
     decide: async (page: WorkApprovalPage, decision: 'Approved' | 'Rejected', reason: string, requestId: string, c: WorkApprovalContext | null) => { const ctx = owner(c), v = page.instance; if (ctx.mode !== 'decide' || v.state.status !== 'Pending' || !uuid(requestId) || !text(reason.trim(), 1000) || page.ownerKey !== await ownerKey(ctx))

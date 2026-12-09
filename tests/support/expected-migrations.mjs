@@ -253,6 +253,7 @@ const expected = [
   '224_wos06_stale_budget_review_resolution',
   '225_wos03_retention_policy_versions',
   '226_wos06_fixed_fee_forecast_work_lineage',
+  '227_wos05_approved_work_reopen',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {
@@ -269,6 +270,10 @@ export const retentionPermissionDefinitions = [
     description:'Record buyer-wide defaults and holds in the active Admin role.', protected:true},
 ];
 export const retentionPermissionKeys = retentionPermissionDefinitions.map(row => row.permission_key);
+export const workReopenPermissionDefinition = {
+  permission_key:'timesheets.reopen_approved',module:'Approvals',label:'Reopen approved timesheets',
+  description:'Return an exact approved source to editing under the adopted legal entity policy.',protected:true,
+};
 const platformGrantKeys = ['releases.manage', ...retentionPermissionKeys];
 
 export function assertReleaseGrantUpgrade(before, after, keys = platformGrantKeys) {

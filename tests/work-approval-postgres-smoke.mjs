@@ -1,3 +1,4 @@
+import {verifyWorkApprovalReopen} from './support/work-approval-reopen-test.mjs';
 import {verifyWorkApprovalWithdrawal} from './support/work-approval-withdrawal-test.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
@@ -280,3 +281,6 @@ console.log('Staged work real PostgreSQL/API fresh/062 upgrade/replay, unchanged
 
 await withCommercialDatabase(verifyWorkApprovalWithdrawal);
 console.log('Real PostgreSQL retained requester withdrawal, populated upgrade, replay, concurrency and replacement workflow passed.');
+
+await withCommercialDatabase(verifyWorkApprovalReopen);
+console.log('Approved work reopening passed populated upgrade, opt-in, scope, current-period, concurrent replay, audit rollback and corrected resubmission checks.');

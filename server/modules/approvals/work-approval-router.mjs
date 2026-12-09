@@ -29,6 +29,7 @@ import { periodNoticeInboxRows } from '../notifications/work-period-notice-servi
 import {assignmentEffectiveInboxRows} from '../notifications/assignment-effective-inbox.mjs';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+import {adoptWorkReopenPolicy,inspectWorkReopen,readWorkReopenPolicy,readWorkReopenReceipt,reopenApprovedWork} from './work-approval-reopen.mjs';
 import { z } from 'zod';
 import { WORK_APPROVAL_VERSION, validWorkApprovalPolicy, approvalUuid, approvalHash } from '../../../shared/work-approval.mjs';
 import { validCapabilityDate } from '../../../shared/workforce-capabilities.mjs';
@@ -46,7 +47,7 @@ export const createWorkApprovalRouter = options => {
         return p.data;
     };
     const config = configPermissions.map(requirePermission), read = (req, res, next) => req.user.permissions.includes('timesheets.submit') ? next() : res.status(403).json({ error: 'Work approval access is unavailable.' });
-    const handle = (write, fn, { sourceLock = false } = {}) => async (req, res) => {
+    const handle = (write, fn, { sourceLock = false, reopenWrite = false } = {}) => async (req, res) => {
         let c, begun = false, sessionLock = null, lifecycleLock = null, discard = false;
         try {
             if (write && req.body?.expectedOwnerKey !== workApprovalOwner(req))
@@ -60,7 +61,7 @@ export const createWorkApprovalRouter = options => {
                 lifecycleLock = 'commercial-lifecycle:' + workApprovalScope(req).join(':');
                 await c.query('select pg_advisory_lock(hashtextextended($1,0))', [lifecycleLock]);
             }
-            await c.query('begin isolation level repeatable read');
+            await c.query(reopenWrite ? 'begin isolation level read committed' : 'begin isolation level repeatable read');
             begun = true;
             const out = await fn(c, req);
             await c.query('commit');
@@ -77,7 +78,9 @@ export const createWorkApprovalRouter = options => {
                 res.status(403).json({error:'A current scoped budget notification recipient is required.',code:'BUDGET_APPROVAL_DENIED'});
             else if (['ALP01', 'ALP02'].includes(e.code))
                 res.status(422).json({ error: 'Current assignment overlap policy rejects or cannot validate this final source. Reload planning and policy.', code: e.code === 'ALP01' ? 'ASSIGNMENT_OVERLAP_BLOCKED' : 'ASSIGNMENT_OVERLAP_AUTHORITY' });
-            else if (['CDG02','CDG03','LGA02','LGA03','LGA04','IBA02','ASA01','ASA02','ASA03','ASA04','WDN02', 'WDN03', '23505', '40001', 'WGA02', 'WGA03', 'WGA04', 'WGA05'].includes(e.code))
+            else if (e.code==='WGR01')
+                res.status(403).json({error:'Current scoped work correction authority is required.',code:'WORK_REOPEN_FORBIDDEN'});
+            else if (['WGR02','WGR03','CDG02','CDG03','LGA02','LGA03','LGA04','IBA02','ASA01','ASA02','ASA03','ASA04','WDN02', 'WDN03', '23505', '40001', 'WGA02', 'WGA03', 'WGA04', 'WGA05'].includes(e.code))
                 res.status(409).json({ error: 'Work approval authority, source or current stage changed. Read history before retrying.', code: 'WORK_APPROVAL_CONFLICT' });
             else if (['CDG01','LGA01','IBA01','CCA01','WDN01', '23514', '23503', 'WGA01'].includes(e.code))
                 res.status(422).json({ error: 'The scoped work approval configuration/evidence is invalid.', code: 'WORK_APPROVAL_AUTHORITY' });
@@ -167,8 +170,29 @@ export const createWorkApprovalRouter = options => {
             workApprovalFail('WORK_CORRECTION_INSPECTION_FORBIDDEN','Scoped approval administration permission is required.',403);
         const id = parse(uuid, req.params.id);
         const approval = await scopedWorkApproval(c, req, id, options);
-        return {correctionEvidence:await readApprovedWorkCorrectionEvidence(c, req, approval)};
+        const evidence=await readApprovedWorkCorrectionEvidence(c,req,approval);
+        const reopen=await inspectWorkReopen(c,req,approval,evidence);
+        return {correctionEvidence:{...evidence,...(reopen ? {reopen,...(reopen.policyId ? {policyAuthority:'configured'} : {})} : {})}};
     }));
+    router.get('/reopen-policy',handle(false,async(c,req)=>{
+        parse(z.object({}).strict(),req.query);
+        return {policy:await readWorkReopenPolicy(c,req)};
+    }));
+    router.post('/reopen-policy',handle(true,async(c,req)=>{
+        const d=parse(z.object({expectedOwnerKey:hash,expectedLatestId:uuid.nullable(),enabled:z.boolean(),
+            reason:z.string().trim().min(3).max(1000)}).strict(),req.body);
+        return {status:201,body:{policy:await adoptWorkReopenPolicy(c,req,d,audit)}};
+    },{sourceLock:true}));
+    router.get('/instances/:id/reopenings',read,handle(false,async(c,req)=>{
+        parse(z.object({}).strict(),req.query);
+        return {receipt:await readWorkReopenReceipt(c,req,parse(uuid,req.params.id),options)};
+    }));
+    router.post('/instances/:id/reopenings',read,handle(true,async(c,req)=>{
+        const d=parse(z.object({expectedOwnerKey:hash,requestId:uuid,policyId:uuid,inspectionKey:hash,
+            reason:z.string().trim().min(3).max(1000)}).strict(),req.body);
+        const out=await reopenApprovedWork(c,req,parse(uuid,req.params.id),d,options);
+        return {status:out.replayed?200:201,body:out};
+    },{sourceLock:true,reopenWrite:true}));
     router.post('/instances/:id/decisions', requirePermission('approvals.view'), requirePermission('timesheets.approve'), handle(true, async (c, req) => { const id = parse(uuid, req.params.id), input = parse(z.object({ expectedOwnerKey: hash, expectedSourceToken: hash, expectedSequence: z.number().int().min(0).max(9), requestId: uuid, decision: z.enum(['Approved', 'Rejected']), reason }).strict(), req.body); const { expectedOwnerKey, ...command } = input; const out = await decideWorkApproval(c, req, id, command, options); return { status: out.replayed ? 200 : 201, body: out }; }, {sourceLock:true}));
     router.post('/instances/:id/withdrawals', read, handle(true, async (c, req) => {
         const id = parse(uuid,req.params.id);
