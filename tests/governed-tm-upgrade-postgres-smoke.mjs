@@ -1,4 +1,4 @@
-import {expectedMigrationsFrom, includeReleaseGrant, retentionPermissionKeys} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, retentionPermissionKeys, workReopenPermissionDefinition} from './support/expected-migrations.mjs';
 import {stagedCommercialPermissionKeys} from './support/rate-candidate-permission-expectations.mjs';
 import { mkdtemp, mkdir, copyFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -294,6 +294,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const after = await snapshot(),
           newKeys = [
           ...stagedCommercialPermissionKeys,
+          workReopenPermissionDefinition.permission_key,
           'commercial.milestone_billing.view',
           'commercial.milestone_billing.manage',
           'commercial.milestone_billing.decide', 'periods.financial_reopen','commercial.reversal_eligibility.create','commercial.purchase_orders.release','commercial.fixed_fee_eligibility.issue','commercial.service_units.policy','commercial.service_units.value','commercial.service_units.issue','commercial.service_cost.view','commercial.service_cost.record','commercial.service_margin.view','commercial.service_margin.record','commercial.fixed_fee_cost.view','commercial.fixed_fee_cost.record','commercial.fixed_fee_forecast.record','commercial.fixed_fee_elapsed.record','commercial.fixed_fee_margin.view','commercial.fixed_fee_progress.record','commercial.fixed_fee_transition.approve','commercial.fixed_fee_statement.sign','commercial.fixed_fee_risk.configure','commercial.po_risk.configure','commercial.retainer_risk.configure','commercial.project_costs.prepare','commercial.project_costs.decide','commercial.service_margin_risk.configure','commercial.service_periods.issue','commercial.service_periods.value','commercial.service_periods.decide','commercial.service_units.decide','commercial.service_units.capture','commercial.retainer_statements.prepare','commercial.retainer_statements.decide','commercial.retainer_eligibility.issue',

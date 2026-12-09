@@ -3,6 +3,8 @@ import {assertInvoiceSuccessProjection,configureInvoiceSuccessChannels,invoiceSu
   invoiceSuccessSettings} from './support/invoice-success-channel-test.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
 import {assertNoticeRecoveryAudit, noticeRecoveryState, readNoticeRecoveryAudit} from './support/invoice-notice-recovery-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -55,6 +57,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await grantAmendmentPermissions(pool);
   for (const k of [
     'settings.manage',
+    'timesheets.reopen_approved',
     'commercial.rate_candidates.view',
     'commercial.rate_candidates.manage',
     'commercial.cost_candidates.view',
@@ -375,10 +378,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await decideWork(ids.manager);
       await decideWork(ids.second);
       const correctionPath=work+'/instances/'+submitted.instance.id+'/correction-evidence';
-      const inspectReferences=async()=>ok(await request(correctionPath)).correctionEvidence.retainedReferences;
+      const inspectWork=async()=>ok(await request(correctionPath)).correctionEvidence;
+      const inspectReferences=async()=>(await inspectWork()).retainedReferences;
       assert.deepEqual(await inspectReferences(),[]);
-      const calc = ok(
-        await request(base + '/valuations', {
+      const expectedOwnerKey=await readApprovalOwner(request,ids.manager);
+      const {policy:reopenPolicy}=ok(await request(work+'/reopen-policy',{method:'POST',body:{
+        expectedOwnerKey,expectedLatestId:null,enabled:true,reason:'Synthetic correction policy for the valuation race'}}),201);
+      const observedReopen=(await inspectWork()).reopen;
+      assert.equal(observedReopen.policyId,reopenPolicy.id);
+      assert.equal(observedReopen.eligibility,'eligible',JSON.stringify(observedReopen));
+      const reopenPath=correctionPath.replace('/correction-evidence','/reopenings');
+      const reopen=()=>request(reopenPath,{method:'POST',body:{
+        expectedOwnerKey,policyId:reopenPolicy.id,inspectionKey:observedReopen.inspectionKey,
+        requestId:randomUUID(),reason:'Synthetic inspected reopen before a valuation'}});
+      const firstValuation=()=>request(base + '/valuations', {
           method: 'POST',
           body: {
             expectedOwnerKey: policies.ownerKey,
@@ -391,9 +404,38 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             costAdoptionId: cost.id,
             reason: 'Synthetic calculation',
           },
-        }),
-        201,
-      ).valuation;
+        });
+      await pool.query(`create function delay_test_valuation_after_source_lock() returns trigger language plpgsql as $$begin
+        perform pg_advisory_xact_lock(hashtextextended('synthetic-work-reopen-valuation',0));return new;end $$;
+        create trigger z_test_delay_valuation before insert on commercial_tm_valuations
+        for each row execute function delay_test_valuation_after_source_lock()`);
+      const barrier=await pool.connect();
+      let valuationAttempt,reopenAttempt;
+      try {
+        await barrier.query('begin');
+        await barrier.query("select pg_advisory_xact_lock(hashtextextended('synthetic-work-reopen-valuation',0))");
+        valuationAttempt=firstValuation();
+        const valuationPid=await waitForAdvisoryWaiter(pool,barrier.processID);
+        reopenAttempt=reopen();
+        const deadline=Date.now()+5000;
+        let waiting=false;
+        do {
+          const {rows:[observed]}=await pool.query(`select exists(select from pg_stat_activity
+            where datname=current_database() and $1::integer=any(pg_blocking_pids(pid))) waiting`,[valuationPid]);
+          waiting=observed.waiting;
+          if (!waiting) await delay(25);
+        } while (!waiting && Date.now()<deadline);
+        assert(waiting,'Reopen should wait for the competing valuation’s timesheet share lock.');
+      } finally {
+        await barrier.query('rollback');
+        barrier.release();
+        await Promise.allSettled([valuationAttempt,reopenAttempt]);
+        await pool.query('drop trigger z_test_delay_valuation on commercial_tm_valuations;drop function delay_test_valuation_after_source_lock()');
+      }
+      const calc=ok(await valuationAttempt,201).valuation;
+      const raced=await reopenAttempt;
+      assert.equal(raced.status,409,JSON.stringify(raced.body));
+      assert.equal((await pool.query('select status from timesheets where id=$1',[submitted.instance.timesheetId])).rows[0].status,'Approved');
       const calc2 = ok(
         await request(base + '/valuations', {
           method: 'POST',
@@ -430,6 +472,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       ).valuation;
       const valuationReferences=['tmValuation'];
       assert.deepEqual(await inspectReferences(),valuationReferences);
+      assert.equal((await inspectWork()).reopen.eligibility,'downstream');
+      const staleReopen=await reopen();
+      assert.equal(staleReopen.status,409,JSON.stringify(staleReopen.body));
       const periodRange={engagementId:roots.engagement.id,start:fx.today,end:fx.today};
       const period=ok(await request(base+'/period-summary?'+new URLSearchParams({...periodRange,includeMembershipKey:'true'})));
       ok(await request(base+'/period-versions',{method:'POST',body:{...periodRange,membershipKey:period.membershipKey,
