@@ -1374,3 +1374,7 @@ WOS-GOV-001/002/003, WOS-CORE-005, WOS-IAM-005 and WOS-NFR-PRV-003/004. Migratio
 ## WOS-09 buyer data reconciliation rehearsal
 
 `tests/buyer-data-reconciliation-journey-browser-smoke.mjs` traces WOS-INT-003, WOS-INT-005 and WOS-GOV-004 through preview, apply and exact replay of linked worker, client, project, assignment and worklog imports. It verifies partial worklog apply and correction, retained scoped batch receipts and source identities, approved utilization and Data Quality reconciliation in WorkOS CI. Buyer-specific commercial data, role UAT and Gate D acceptance remain part of the [buyer handover checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md#4-data-and-reconciliation).
+
+## WOS-09 commercial draft onboarding
+
+WOS-CTR-001, WOS-CTR-003, WOS-ENG-002, WOS-INT-003, WOS-INT-005 and WOS-GOV-004. The Commercial Drafts CSV records scoped contract and engagement staging, deterministic term references, partial validation, exact replay, protected source lineage and rollback on a failed batch receipt. [Specification](../03-specifications/IMPORT_MIGRATION_ONBOARDING_SPEC.md#commercial-drafts-csv) · [Hosted journey source](../../tests/commercial-draft-import-journey-browser-smoke.mjs)

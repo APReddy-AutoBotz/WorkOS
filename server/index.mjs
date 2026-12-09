@@ -113,6 +113,7 @@ import {redactIntegrationHistoryRows} from './modules/audit/scoped-history-view.
 import {attachImportErrorSourceIdentifiers, importErrorRowSchema, resolveImportApplyRowNumbers} from './modules/imports/import-error-provenance.mjs';
 import {safeEmployeeImportDryRunErrors, validateEmployeeImportDryRun} from './modules/imports/employee-import-dry-run.mjs';
 import {createImportHistoryRouter} from './modules/imports/import-history-router.mjs';
+import {createCommercialDraftImportRouter} from './modules/imports/commercial-draft-import-router.mjs';
 import {parseImportBillable} from '../shared/import-billability.mjs';
 import {createProjectImportRouter} from './modules/imports/project-import-router.mjs';
 import {createOperationalImportRouter} from './modules/imports/operational-import-router.mjs';
@@ -6566,6 +6567,9 @@ app.use('/api/timesheets',workHistoryRouter);
 app.use('/api/v1/timesheets',workHistoryRouter);
 app.use('/api/v1/work-approvals',createWorkApprovalRouter({requireLeaveRelease:requireModuleRelease('leave'),pool,requireDatabase,requireAuth,requirePermission,...workApprovalOptions}));
 app.use('/api/v1/worker-capacity',createWorkerCapacityRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));
+const commercialDraftImportRouter = createCommercialDraftImportRouter({pool, requireDatabase, requireAuth, requirePermission, audit});
+app.use('/api/v1', commercialDraftImportRouter);
+
 app.use('/api/v1/assignment-versions',createAssignmentVersionRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,getSetting,audit,recordAllocationChangeApproval}));
 app.use('/api/v1/native-forecast',createNativeForecastRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,audit}));
 app.use('/api/v1/actual-work',createActualWorkRouter({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,audit}));

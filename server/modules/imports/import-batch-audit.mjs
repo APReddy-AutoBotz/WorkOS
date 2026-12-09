@@ -1,5 +1,5 @@
 // Record only the server-owned outcome. Each accepted row keeps its own domain audit.
-export function recordAppliedImportBatch(audit, client, req, batch, source) {
+export function recordAppliedImportBatch(audit, client, req, batch, source, previewBatchId) {
   return audit(client, req, {
     module: 'Import',
     action: 'Record Import Batch Outcome',
@@ -13,6 +13,7 @@ export function recordAppliedImportBatch(audit, client, req, batch, source) {
       totalRows: batch.total_rows,
       validRows: batch.valid_rows,
       errorRows: batch.error_rows,
+      ...(previewBatchId && {previewBatchId}),
     },
     details: 'Recorded CSV import batch outcome',
     source,

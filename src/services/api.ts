@@ -1,3 +1,4 @@
+import {commercialDraftImportSchema} from '../../shared/commercial-draft-csv.mjs';
 import {readOverlapAssessment,overlapWarningNotice,readOverlapImportWarnings} from '../../shared/assignment-overlap-policy.mjs';
 import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
 import {sourceIdentityCommandRequiresAcknowledgement,readSourceIdentityCheck} from '../../shared/work-source-identity.mjs';
@@ -2241,6 +2242,30 @@ export const adminService = {
       errorRows: Number(raw.errorRows ?? 0),
       errors: Array.isArray(raw.errors) ? raw.errors as ImportApplyError[] : [],
       log: raw.log && typeof raw.log === 'object' ? normalizeImportExportLog(raw.log as Record<string, unknown>) : undefined,
+    };
+  },
+  runVersionedCommercialDraftImport: async (request: {
+    rows: CsvImportRow[];
+    dryRun: boolean;
+    idempotencyKey: string;
+    previewBatchId?: string;
+  }, expectedScope?: OrganizationScope | null): Promise<VersionedImportResult> => {
+    if (!(await checkBackend())) throw new Error('Commercial draft import requires the backend.');
+    assertExpectedImportScope(expectedScope);
+    const raw = await api.postWithHeaders<Record<string, unknown>>('/api/v1/imports/commercial-drafts/apply', {
+      schemaVersion: commercialDraftImportSchema, dryRun: request.dryRun, rows: request.rows,
+      ...(request.previewBatchId && {previewBatchId: request.previewBatchId}),
+    }, {'Idempotency-Key': request.idempotencyKey});
+    const log = raw.log && typeof raw.log === 'object' ? raw.log as Record<string, unknown> : undefined;
+    return {
+      status: raw.status as ImportExportLog['status'],
+      totalRows: Number(raw.totalRows ?? request.rows.length),
+      validRows: Number(raw.validRows ?? 0),
+      errorRows: Number(raw.errorRows ?? 0),
+      errors: Array.isArray(raw.errors) ? raw.errors as ImportApplyError[] : [],
+      log: log ? normalizeImportExportLog(log) : undefined,
+      schemaVersion: typeof log?.schema_version === 'string' ? log.schema_version : '',
+      dryRun: log?.dry_run === true,
     };
   },
   runVersionedProjectImport: async (request: {
