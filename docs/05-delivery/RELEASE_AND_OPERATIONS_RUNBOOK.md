@@ -1284,6 +1284,12 @@ Check the budget approval reference, effective amendment and selected through da
 
 Apply migration 100 and assign the opt-in fixed-fee forecast recording permission to authorized finance operators with engagement-wide worker and cost visibility. Investigate missing approval or cost evidence when a completion estimate is unavailable. Inspect again if the actuals or latest version changed. On rollback, withdraw recording access and retain the forecast table, versions and audit records.
 
+### Fixed-fee forecast source evidence
+
+Apply migration 226 with the updated forecast writer. New forecast versions retain their observed work and cost references. Their existing save audit contains a fingerprint of those references. If a save returns a source or version conflict, inspect the forecast again and reconcile the approval and cost evidence before retrying.
+
+In correction evidence, trace an exact fixed-fee forecast reference to its retained version. For an overlapping aggregate, check its engagement and through date and reconcile contributing work. Historical forecast reports remain available with their original evidence. During an application rollback, withdraw forecast recording access until the migration-compatible writer is restored and preserve the forecast and audit rows.
+
 To suspend fixed-fee revenue outlook recording, withdraw the forecast recording grant. Retain the updated forecast reader when reverting the writing path so operators can inspect versions containing the optional revenue amount. Preserve the immutable forecast reports and their audit records.
 
 The optional labor_margin view of the fixed-fee forecast API derives its values from the requested immutable version under the existing financial permissions and worker-scope checks. To roll back, deploy the previous forecast UI and API together. Forecast records require no conversion.

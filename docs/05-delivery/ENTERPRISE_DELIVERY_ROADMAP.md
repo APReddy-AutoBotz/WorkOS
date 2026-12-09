@@ -426,7 +426,7 @@ Fixed-fee engagement amendments now record approved labor-cost budgets separatel
 
 Fixed-fee amendments now support approved effort budgets and work-date variance using verified billable and non-billable hours. Remaining commercial work includes cost-to-complete and hours forecasts, configurable thresholds and policy-governed earned-management valuation.
 
-Fixed-fee forecasts retain reviewed estimates for hours, labor cost and total revenue. Finance can compare actual, remaining and projected labor margin with a separate margin permission. Hours and cost each require complete evidence.
+Fixed-fee forecasts retain reviewed estimates for hours, labor cost and total revenue. Finance can compare actual, remaining and projected labor margin with a separate margin permission. Hours and cost each require complete evidence. New completion forecasts retain the observed work and cost references so approval administrators can trace the forecast to an approved submission. Historical forecast overlaps still require reconciliation.
 
 For elapsed time, finance can retain daily values against the approved engagement allocation and service dates and reconcile them over a selected period. For delivery effort, finance can retain the cumulative value of verified billable and non-billable hours against the approved effort budget, capped at 100%. The forecast uses the approved policy and retained evidence for the selected date.
 

@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {retentionCategories,retentionReview} from '../shared/retention-policy.mjs';
-import {assertReleaseGrantUpgrade,retentionPermissionDefinitions,retentionPermissionKeys} from './support/expected-migrations.mjs';
+import {assertReleaseGrantUpgrade,expectedMigrationsFrom,retentionPermissionDefinitions,retentionPermissionKeys} from './support/expected-migrations.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f,migrateCommercialDatabase,seedCommercialIdentities,seedCommercialReferences,
   withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
@@ -31,7 +31,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     .rows.map(({row}) => row);
   const beforeGrants = await snapshot('role_permissions');
   const beforeDefinitions = await snapshot('permission_definitions');
-  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['225_wos03_retention_policy_versions']);
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('225_wos03_retention_policy_versions'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
   assertReleaseGrantUpgrade(beforeGrants,await snapshot('role_permissions'),retentionPermissionKeys);
   const definitions = await snapshot('permission_definitions');

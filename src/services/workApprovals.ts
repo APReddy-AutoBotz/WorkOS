@@ -133,6 +133,7 @@ export const approvedWorkReferenceLabels = {
     fixedFeeProgress: 'Fixed-fee progress value',
     retainerStatement: 'Retainer statement',
     managedServiceMargin: 'Managed-service month-end margin',
+    fixedFeeForecast: 'Fixed-fee forecast',
 } as const;
 export const approvedWorkAggregateLabels = {
     fixedFeeForecast: 'Fixed-fee forecast',

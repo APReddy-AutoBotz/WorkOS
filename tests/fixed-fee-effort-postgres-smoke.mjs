@@ -12,6 +12,7 @@ import {verifyFixedFeeProgress} from './support/fixed-fee-progress-journey.mjs';
 import {checkElapsedHistory} from './support/fixed-fee-revenue-history.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import {runMigrations} from '../server/migrate.mjs';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
@@ -227,7 +228,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const saved=(await costs()).find(r=>r.entryId===entry.entryId);
     assert(saved.snapshotId);
     assert.deepEqual((await post(costPath,command)).entries,[saved]);
-    assert.deepEqual((await correction()).retainedReferences,['fixedFeeCost']);
+    assert.deepEqual((await correction()).retainedReferences,['fixedFeeCost','fixedFeeForecast']);
     await adopt('20',2);
     assert.deepEqual((await costs()).find(r=>r.entryId===entry.entryId),saved);
     await adopt('25',2);
@@ -327,6 +328,19 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const revised={...makeCommand(inspected),expectedTotalRevenue:'0'};
     assert.equal((await record({...revised,expectedTotalRevenue:'-1'})).status,400);
     assert.equal((await record({...revised,estimatedCost:'0'})).status,400);
+    await pool.query(`create function omit_test_forecast_source() returns trigger language plpgsql as $$begin
+      new.work_lineage:=jsonb_set(new.work_lineage,'{work}',(new.work_lineage->'work')-0);
+      return new;end $$;
+      create trigger omit_test_forecast_source before insert on commercial_fixed_fee_forecasts
+      for each row execute function omit_test_forecast_source()`);
+    try {
+      const rejected=await record(revised);
+      assert.equal(rejected.status,409,JSON.stringify(rejected.body));
+      assert.equal(rejected.body.error.code,'FORECAST_SOURCE_CHANGED');
+      assert.equal((await forecast()).latestVersion,1);
+    } finally {
+      await pool.query('drop trigger omit_test_forecast_source on commercial_fixed_fee_forecasts; drop function omit_test_forecast_source()');
+    }
     await pool.query(`create function reject_test_forecast_audit() returns trigger language plpgsql as $$begin
       raise exception 'Synthetic forecast audit failure';end $$;
       create trigger reject_test_forecast before insert on audit_logs for each row when(new.entity_type='Fixed Fee Completion Forecast')
@@ -338,7 +352,26 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     for (const r of [one,two]) assert.equal(r.status,201,JSON.stringify(r.body));
     assert.deepEqual(one.body.saved,two.body.saved);
     assert.equal(one.body.saved.report.expectedTotalRevenue,'0');
-    assert.deepEqual((await correction()).overlappingAggregates,['fixedFeeForecast']);
+    const correctionWithForecast=await correction();
+    assert.deepEqual(correctionWithForecast.retainedReferences,['fixedFeeCost','fixedFeeForecast']);
+    assert.deepEqual(correctionWithForecast.overlappingAggregates,[]);
+    assert.equal(one.body.saved.work_lineage,undefined);
+    assert.equal(one.body.saved.hasWorkLineage,undefined);
+    const {rows:[forecastLineage]}=await pool.query(`select f.work_lineage,
+      fixed_fee_forecast_work_lineage_sha(f.work_lineage) as sha,a.new_value
+      from commercial_fixed_fee_forecasts f join audit_logs a
+        on a.entity_id=f.id::text and a.operation_id=f.operation_id and a.entity_type='Fixed Fee Completion Forecast'
+      where f.id=$1`,[one.body.saved.id]);
+    const {rows:expectedWork}=await pool.query(`select e.id as "entryId",s.id as "submissionId",d.id as "decisionId",true verified
+      from timesheet_entries e join work_submission_evidence s on s.timesheet_id=e.timesheet_id
+      join work_submission_decisions d on d.submission_id=s.id and d.status='Approved'
+      where s.id=$1 order by e.id`,[instance.submissionId]);
+    const {rows:expectedCosts}=await pool.query(`select id as "costId",entry_id as "entryId",submission_id as "submissionId",
+      decision_id as "decisionId" from commercial_fixed_fee_work_costs where engagement_id=$1 order by id`,[engagement.id]);
+    assert.equal(expectedWork.length,3);
+    assert.equal(expectedCosts.length,3);
+    assert.deepEqual(forecastLineage.work_lineage,{work:expectedWork,costs:expectedCosts});
+    assert.deepEqual(forecastLineage.new_value,{engagementId:engagement.id,through:today,version:2,workLineageSha:forecastLineage.sha});
     const comparison=async version=>{
       const r=await request(forecastPath+'?through='+today+'&view=budget_comparison&version='+version);
       assert.equal(r.status,200); return r.body.budgetVariance;
@@ -552,7 +585,13 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.equal(oldForecast.report.actualHours,'4.5');
     const missing=await forecast();
     const incompleteForecast=await record({...makeCommand(missing),remainingHours:'0',remainingCost:'0'});
-    assert.equal(incompleteForecast.status,201);
+    assert.equal(incompleteForecast.status,201,JSON.stringify(incompleteForecast.body));
+    const {rows:[incompleteLineage]}=await pool.query('select work_lineage from commercial_fixed_fee_forecasts where id=$1',
+      [incompleteForecast.body.saved.id]);
+    const {rows:[unresolvedEntry]}=await pool.query('select id from timesheet_entries where timesheet_id=$1',[historicalSheet]);
+    assert.deepEqual(incompleteLineage.work_lineage.work.filter(source=>!source.verified),
+      [{entryId:unresolvedEntry.id,submissionId:null,decisionId:null,verified:false}]);
+    assert.deepEqual(incompleteLineage.work_lineage.costs,expectedCosts);
     assert.deepEqual(await comparison(incompleteForecast.body.saved.version),{hours:null,laborCost:null});
     assert.equal(incompleteForecast.body.saved.report.expectedTotalRevenue,undefined);
     assert.deepEqual([incompleteForecast.body.saved.report.estimatedHours,incompleteForecast.body.saved.report.estimatedCost],[null,null]);
@@ -592,6 +631,80 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.equal((await request(path)).status,403);
   });
 });
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await withCommercialMigrationsThrough(225,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  const {today,identities}=await seedWorkApproval(pool);
+  await grantAmendmentPermissions(pool);
+  const {organizationId,legalEntityId}=commercialFixture;
+  const manager=identities.manager;
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled) select $1,k,true from unnest($2::text[]) k
+    on conflict(role_name,permission_key) do update set enabled=true`,[manager.role,['employees.view','reports.view_utilization',
+    'commercial.contracts.view','commercial.fixed_fee_forecast.record','commercial.cost_candidates.view','commercial.fixed_fee_cost.view','approvals.view']]);
+  await withCommercialApi({databaseUrl,identities},async({request})=>{
+    const end=addUtcDays(today,30),contractStart=addUtcDays(today,-30);
+    const {engagement,project}=await createAmendmentHierarchy(request,'SYN-FIXED-OLD',{
+      contract:{model:'fixed_fee',startsOn:contractStart,endsOn:end,effectiveFrom:contractStart},
+      engagement:{startsOn:today,endsOn:end,budget:'50'},project:{startsOn:today,endsOn:end,budgetAllocation:'40'}});
+    const categories=await request('/api/v1/work-categories/catalogs',{method:'POST',body:{
+      expectedLatestId:null,effectiveFrom:today,definition:actualCatalog,reason:'Synthetic categories'}});
+    assert.equal(categories.status,201,JSON.stringify(categories.body));
+    await adoptStagedPolicy(request,identities,today);
+    const allocation=await request('/api/allocations',{method:'POST',body:{employee_id:commercialFixture.ownerId,
+      project_id:project.id,percentage:20,start_date:today,end_date:today,billable:true,status:'Active'}});
+    assert.equal(allocation.status,200,JSON.stringify(allocation.body));
+    const {instance}=await submitStagedWork(request,identities.reader,today,{entries:[{
+      project_id:project.id,work_type:'Project Work',category_code:'BILL',work_date:today,hours:'1.25',billable:true,remark:'Synthetic historical work'}]});
+    const approvalPath=WORK_APPROVAL_BASE+'/instances/'+instance.id;
+    for (const identity of [manager,identities.second]) {
+      const {body:{instance:current}}=await request(approvalPath);
+      const decision=await request(approvalPath+'/decisions',{method:'POST',identity,body:{
+        expectedOwnerKey:await readApprovalOwner(request,identity),expectedSourceToken:current.sourceToken,
+        expectedSequence:current.state.sequence,requestId:randomUUID(),decision:'Approved',reason:'Synthetic historical stage approval'}});
+      assert.equal(decision.status,201,JSON.stringify(decision.body));
+    }
+    const id=randomUUID(),operationId=randomUUID(),requestId=randomUUID(),expectedToken='a'.repeat(64);
+    const reason='Synthetic forecast retained before source membership';
+    const report={engagementId:engagement.id,through:today,currency:'GBP',actualHours:'1.25',actualCost:'0',
+      hoursComplete:true,costComplete:false,remainingHours:'1',remainingCost:'2',estimatedHours:'2.25',estimatedCost:null};
+    const client=await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query(`insert into commercial_fixed_fee_forecasts(organization_id,legal_entity_id,engagement_id,
+        through_date,id,version,request_id,evidence_token,report,reason,actor_id,active_role,operation_id)
+        values($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12)`,
+        [organizationId,legalEntityId,engagement.id,today,id,requestId,expectedToken,report,reason,manager.id,manager.role,operationId]);
+      await recordAuditEvent(client,{user:{sub:manager.id,activeRole:manager.role},organizationScope:{organizationId,legalEntityId},operationId},
+        {module:'Commercial Drafting',action:'Recorded',entityType:'Fixed Fee Completion Forecast',entityId:id,
+          details:'Synthetic historical forecast',newValue:{engagementId:engagement.id,through:today,version:1}});
+      await client.query('commit');
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+    const receipt=async()=>(await pool.query(`select to_jsonb(f)-'work_lineage' forecast,to_jsonb(a) audit
+      from commercial_fixed_fee_forecasts f join audit_logs a on a.operation_id=f.operation_id
+      where f.id=$1`,[id])).rows[0];
+    const before=await receipt();
+    assert(before);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('226_wos06_fixed_fee_forecast_work_lineage'));
+    const path='/engagements/'+engagement.id+'/fixed-fee-forecast';
+    const historical=await request(path+'?through='+today+'&version=1');
+    assert.equal(historical.status,200,JSON.stringify(historical.body));
+    assert.deepEqual(historical.body.saved.report,report);
+    const evidence=await request(approvalPath+'/correction-evidence');
+    assert.equal(evidence.status,200,JSON.stringify(evidence.body));
+    assert.deepEqual(evidence.body.correctionEvidence.retainedReferences,[]);
+    assert.deepEqual(evidence.body.correctionEvidence.overlappingAggregates,['fixedFeeForecast']);
+    const replay=await request(path,{method:'POST',body:{through:today,expectedVersion:0,expectedToken,requestId,
+      remainingHours:report.remainingHours,remainingCost:report.remainingCost,reason}});
+    assert.equal(replay.status,201,JSON.stringify(replay.body));
+    assert.equal(replay.body.saved.id,id);
+    assert.deepEqual(await receipt(),before);
+    assert.deepEqual((await pool.query('select version,work_lineage from commercial_fixed_fee_forecasts')).rows,
+      [{version:1,work_lineage:null}]);
+  });
+});
+
 await runFixedFeeJourney('elapsed');
 await runFixedFeeJourney('progress');
 await runFixedFeeJourney('reduction');
