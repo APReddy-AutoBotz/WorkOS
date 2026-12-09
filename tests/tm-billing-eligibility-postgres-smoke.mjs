@@ -6,7 +6,7 @@ import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } fro
 import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
-import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {assertReleaseGrantUpgrade, expectedMigrationsFrom, retentionPermissionKeys} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
@@ -46,15 +46,17 @@ await withCommercialDatabase(async ({pool}) => {
   const logger={log(){}};
   await withCommercialMigrationsThrough(181,rootDir=>runMigrations({pool,rootDir,logger}));
   const counts=()=>pool.query(`select
-    (select count(*) from role_permissions) roles,
     (select count(*) from user_permission_grants) grants,
     (select count(*) from billing_eligibility_events) events,
     (select count(*) from approved_unbilled_items) items`);
+  const grants=async()=> (await pool.query('select to_jsonb(r) as grant from role_permissions r order by role_name,permission_key')).rows.map(row=>row.grant);
   const before=(await counts()).rows;
+  const beforeGrants=await grants();
   const run=()=>runMigrations({pool,rootDir:commercialServerDir,logger});
   assert.deepEqual((await run()).applied,expectedMigrationsFrom(billingRegisterLockMigration));
   assert.deepEqual((await run()).applied,[]);
   assert.deepEqual((await counts()).rows,before);
+  assertReleaseGrantUpgrade(beforeGrants,await grants(),retentionPermissionKeys);
 });
 
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
