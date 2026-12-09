@@ -600,6 +600,7 @@ export const createLeaveRouter = ({
   router.patch('/leave/requests/:id/cancel', requireDatabase, requireAuth, requirePermission('leave.self_service'), requireLeaveRelease, async (req, res) => {
     const schema = z.object({
       comments: z.string().optional(),
+      expectedStatus: z.enum(['Submitted', 'Approved']).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -616,14 +617,27 @@ export const createLeaveRouter = ({
         res.status(404).json({ error: 'Leave request not found' });
         return;
       }
-      if (!['Submitted', 'Approved'].includes(previous.status)) {
-        await client.query('rollback');
-        res.status(422).json({ error: 'Only submitted or approved leave requests can be cancelled' });
-        return;
-      }
       if (previous.employee_id !== req.user.employeeRecordId && previous.employee_id !== req.user.employeeId) {
         await client.query('rollback');
         res.status(403).json({ error: 'Employees can cancel only their own leave requests' });
+        return;
+      }
+      const scopeParams = [previous.employee_id];
+      const {rows:[scopedEmployee]} = await client.query(`select 1 from employees e
+        where e.id = $1 and ${buildEmployeeScopeWhere(req, scopeParams, 'e')} limit 1`, scopeParams);
+      if (!scopedEmployee) {
+        await client.query('rollback');
+        res.status(403).json({ error: 'Leave request is outside active-role data scope' });
+        return;
+      }
+      if (parsed.data.expectedStatus !== undefined && previous.status !== parsed.data.expectedStatus) {
+        await client.query('rollback');
+        res.status(409).json({ error: 'Leave request status changed. Review its current status before cancelling.', code: 'LEAVE_REQUEST_CHANGED' });
+        return;
+      }
+      if (!['Submitted', 'Approved'].includes(previous.status)) {
+        await client.query('rollback');
+        res.status(422).json({ error: 'Only submitted or approved leave requests can be cancelled' });
         return;
       }
       const governed=await retainLeaveCancellation(client,req,previous,parsed.data.comments);

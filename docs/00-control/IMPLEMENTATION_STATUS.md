@@ -14,6 +14,8 @@
 
 **Invoice correction reviewer recovery (WOS-APR-006, WOS-INV-004/008 and WOS-CORE-005).** The original requester can replace a pending review for an existing full-line reversal or charge adjustment. The new stage uses the effective policy and retains the original export, request and review history. [WOS-05 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/7)
 
+**Configured leave reviewer recovery (WOS-APR-006, WOS-WKF-005 and WOS-CORE-005).** A worker can cancel a pending request in My Leave and submit a fresh request under the effective replacement policy. The worker's cancellation checks ownership, scope and the displayed status. The PostgreSQL and Chromium cases check retained decisions, receipt recovery and the balance change at final approval. [Configured leave journey](../../tests/leave-approval-journey-browser-smoke.mjs)
+
 **Commercial review history (WOS-APR-006 and WOS-IAM-005).** The budget, purchase order, contract term and T&M valuation policy review lists page through proposals in the active scope. Requesters can withdraw an older pending proposal and recover the receipt from its page. [Budget PostgreSQL checks](../../tests/budget-approval-postgres-smoke.mjs) · [Contract Chromium journey](../../tests/contract-term-review-browser-smoke.mjs)
 
 **Commercial review withdrawal (WOS-APR-006 and WOS-CORE-005).** An authorized original proposer can retire a pending engagement or project budget amendment, purchase order release, contract term revision or T&M valuation policy proposal. Retained decisions and the protected withdrawal receipt remain available. Closure preflight and the overdue worker omit the withdrawn review. [Commercial acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/8)

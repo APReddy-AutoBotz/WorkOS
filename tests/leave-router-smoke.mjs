@@ -71,9 +71,9 @@ const pool = {
         }
         if (sql.includes('from employees e') && sql.includes('limit 1')) {
           employeeScopeQueries.push({sql, params: [...params]});
-          assert.match(sql, /where e\.id = \$1 and e\.organization_id = \$2 and e\.legal_entity_id = \$3/,
-            'decision scope lookup must bind the exact employee and organization/legal-entity pair');
-          assert.deepEqual(params.slice(1), ['org-a', 'legal-a']);
+          assert.match(sql, /where e\.id = \$1 and \(?e\.organization_id = \$2 and e\.legal_entity_id = \$3/,
+            'leave scope lookup must bind the exact employee and organization/legal-entity pair');
+          assert.deepEqual(params.slice(1,3), ['org-a', 'legal-a']);
           return {rows: inScopeEmployeeIds.has(params[0]) ? [{id: params[0]}] : []};
         }
         if (sql.includes('update leave_requests')) {
@@ -331,6 +331,18 @@ try {
   assert(!transactionQueries.some(({sql}) => sql === 'rollback'));
 
   const submittedForCancellation = {...leaveRequests.get('request-cancel-own')};
+  inScopeEmployeeIds.delete('employee-row-1');
+  try {
+    const unscopedOwn = await request('/leave/requests/request-cancel-own/cancel', {
+      method: 'PATCH', role: 'Employee', body: {expectedStatus: 'Submitted'},
+    });
+    assert.equal(unscopedOwn.status, 403);
+    assert.deepEqual(employeeScopeQueries.at(-1).params, ['employee-row-1', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
+    assert.deepEqual(leaveRequests.get('request-cancel-own'), submittedForCancellation);
+    assert(!transactionQueries.some(({sql}) => sql.includes('update leave_requests')));
+  } finally {
+    inScopeEmployeeIds.add('employee-row-1');
+  }
   const cancellationAuditIndex = auditEvents.length;
   const cancellationDecisionIndex = approvalDecisions.length;
   const cancellationBalanceIndex = balanceRefreshes.length;
@@ -393,7 +405,7 @@ try {
     'leave.self_service', 'leave.admin', 'leave.admin', 'leave.admin',
     'leave.self_service', 'leave.self_service', 'leave.approve', 'leave.approve',
     'leave.approve', 'leave.approve', 'leave.approve', 'leave.self_service',
-    'leave.approve', 'leave.self_service',
+    'leave.self_service', 'leave.approve', 'leave.self_service',
   ]);
 } finally {
   await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

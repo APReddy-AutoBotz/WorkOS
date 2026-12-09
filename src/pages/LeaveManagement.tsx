@@ -933,14 +933,19 @@ const EmployeeLeavePanel = ({
   };
 
   const cancelRequest = async (request: LeaveRequest) => {
+    if (request.status !== 'Submitted' && request.status !== 'Approved') return;
+    const owner = employeeWorkspaceOwner();
     try {
-      await leaveService.updateRequestStatus(request.id, 'Cancelled', request.status === 'Approved' ? 'Cancelled after approval.' : 'Cancelled before approval.');
+      const reason = request.status === 'Approved' ? 'Cancelled after approval.' : 'Cancelled before approval.';
+      await leaveService.updateRequestStatus(request.id, 'Cancelled', reason, request.status);
+      if (owner !== employeeWorkspaceOwner()) return;
       setNotice('Leave request cancelled.');
       if (editingRequestId === request.id) cancelEdit();
-      await refresh();
     } catch (error) {
+      if (owner !== employeeWorkspaceOwner()) return;
       setNotice(error instanceof Error ? error.message : 'Leave request could not be cancelled.');
     }
+    await refresh();
   };
 
   return (
