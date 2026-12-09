@@ -37,7 +37,7 @@ import {canFetchScopedAuditHistory} from './accessControl';
 import { buildResourcePlanningReport, countAssignedProjects, getAllocationLoad, getLatestApprovedActualUtilization, getActiveAllocationsForEmployee, getDefaultUtilizationEligible, getUtilizationEligibleEmployees } from './calculations';
 import { roundMetric } from '../lib/format';
 import { validateDeactivateManager, validateEmployeeHierarchy } from './orgChart';
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, hasPermission } from './permissions';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, getEffectivePermissions, hasPermission } from './permissions';
 
 import {normalizeTerminologyConfiguration, rememberTerminologySave, TERMINOLOGY_KEYS, type TerminologyConfiguration} from './terminologyConfiguration';
 import {captureOrganizationProfileContext, assertOrganizationProfileContext, isOrganizationProfileContextCurrent, type OrganizationProfileContext} from './organizationProfileScope';
@@ -3068,11 +3068,35 @@ export const utilizationReportService = {
   },
 };
 
+const dashboardReportPath = '/api/reports/dashboard';
+
+async function fetchDashboardReport(context?: ApiRequestContext): Promise<DashboardReport | null> {
+  if (!(await checkBackend())) return null;
+  const report = context
+    ? await api.requestWithContext<Record<string, unknown>>('GET', dashboardReportPath, undefined, context)
+    : await api.get<Record<string, unknown>>(dashboardReportPath);
+  return normalizeDashboardReport(report);
+}
+
+let pendingDashboardReport: { owner: string; request: ReturnType<typeof fetchDashboardReport> } | undefined;
+
 export const dashboardService = {
   getKPIData: async () => [],
-  getReport: async (): Promise<DashboardReport | null> => {
-    if (!(await checkBackend())) return null;
-    return normalizeDashboardReport(await api.get<Record<string, unknown>>('/api/reports/dashboard'));
+  getReport: () => {
+    const user = authService.getCurrentUser();
+    const scope = getOrganizationScope();
+    if (!user || !scope) return fetchDashboardReport();
+
+    const token = getToken();
+    const owner = JSON.stringify([user.id, user.employeeId, user.role, user.permissionRole,
+      [...getEffectivePermissions(user)].sort(), scope.organizationId, scope.legalEntityId, token]);
+    if (pendingDashboardReport?.owner === owner) return pendingDashboardReport.request;
+
+    const request = fetchDashboardReport({scope, token}).finally(() => {
+      if (pendingDashboardReport?.request === request) pendingDashboardReport = undefined;
+    });
+    pendingDashboardReport = {owner, request};
+    return request;
   },
   getWorkspace: async () => {
     const connected = await checkBackend();

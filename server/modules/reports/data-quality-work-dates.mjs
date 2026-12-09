@@ -1,27 +1,38 @@
-// Only scoped workers and projects enter the report or the audited export.
+// Read each scoped sheet's retained submission once, then join its entries to visible projects.
+// Materialize before the lateral issue checks so project scoping cannot repeat the entry scan.
 export const dataQualityWorkDateIssues = `
+  (
+  with worker_sheets as materialized (
+    select sheet.id, sheet.organization_id, sheet.legal_entity_id, sheet.employee_id, submission.entries
+    from scoped_employees worker
+    join timesheets sheet on (sheet.organization_id,sheet.legal_entity_id,sheet.employee_id) =
+      (worker.organization_id,worker.legal_entity_id,worker.id) and sheet.status in ('Submitted','Approved')
+    left join lateral (
+      select evidence.entries from work_submission_evidence evidence
+      where (evidence.organization_id,evidence.legal_entity_id,evidence.timesheet_id) =
+        (sheet.organization_id,sheet.legal_entity_id,sheet.id)
+      order by evidence.sequence desc limit 1
+    ) submission on true
+  ),
+  sheet_work as materialized (
+    select entry.id, entry.work_date, entry.project_id, sheet.organization_id,
+      sheet.legal_entity_id, sheet.employee_id, sheet.entries
+    from worker_sheets sheet
+    join timesheet_entries entry on entry.timesheet_id=sheet.id and entry.hours>0
+  )
   select 'Work entry' as entity_type, work.id::text as entity_id,
     project.name || ' (' || work.work_date::text || ')' as entity,
-    issue.issue_type, worker.id as owner, issue.impact, issue.suggested_action
-  from scoped_employees worker
-  join timesheets sheet on (sheet.organization_id,sheet.legal_entity_id,sheet.employee_id) =
-    (worker.organization_id,worker.legal_entity_id,worker.id) and sheet.status in ('Submitted','Approved')
-  join timesheet_entries work on work.timesheet_id=sheet.id and work.hours>0
+    issue.issue_type, work.employee_id as owner, issue.impact, issue.suggested_action
+  from sheet_work work
   join scoped_projects project on (project.organization_id,project.legal_entity_id,project.id) =
-    (sheet.organization_id,sheet.legal_entity_id,work.project_id)
-  left join lateral (
-    select s.entries from work_submission_evidence s
-    where (s.organization_id,s.legal_entity_id,s.timesheet_id) =
-      (sheet.organization_id,sheet.legal_entity_id,sheet.id)
-    order by s.sequence desc limit 1
-  ) submission on true
+    (work.organization_id,work.legal_entity_id,work.project_id)
   left join lateral (
     select count(*) as matches, (jsonb_agg(item)->0) as entry
-    from jsonb_array_elements(submission.entries) item
+    from jsonb_array_elements(work.entries) item
     where item->>'entryId'=work.id::text
-  ) retained on submission.entries is not null
+  ) retained on work.entries is not null
   cross join lateral (
-    select submission.entries is not null as pinned,
+    select work.entries is not null as pinned,
       coalesce(retained.matches=1 and retained.entry->>'workDate'=work.work_date::text
         and retained.entry->>'projectId'=project.id
         and retained.entry->>'kind' in ('legacy-neutral','governed'),false) as valid
@@ -31,13 +42,13 @@ export const dataQualityWorkDateIssues = `
       when not evidence.pinned then exists(
         select from project_allocations assignment
         where (assignment.organization_id,assignment.legal_entity_id,assignment.employee_id,assignment.project_id) =
-          (sheet.organization_id,sheet.legal_entity_id,worker.id,project.id)
+          (work.organization_id,work.legal_entity_id,work.employee_id,project.id)
           and assignment.status in ('Active','Completed')
           and work.work_date between assignment.start_date and assignment.end_date
       )
       when evidence.valid and jsonb_typeof(retained.entry->'assignmentSnapshots')='array' then (
         select case when bool_and(coalesce(
-          assignment->>'workerId'=worker.id and assignment->>'projectId'=project.id
+          assignment->>'workerId'=work.employee_id and assignment->>'projectId'=project.id
           and valid_capability_date(assignment->>'startsOn') and valid_capability_date(assignment->>'endsOn')
           and assignment->>'startsOn'<=assignment->>'endsOn'
           and assignment->>'status' in ('Active','Paused','Completed'),false))
@@ -48,7 +59,7 @@ export const dataQualityWorkDateIssues = `
     end as covered
   ) assignment_check
   left join commercial_project_bindings binding on (binding.organization_id,binding.legal_entity_id,binding.project_id) =
-    (sheet.organization_id,sheet.legal_entity_id,project.id)
+    (work.organization_id,work.legal_entity_id,project.id)
   left join commercial_engagements engagement on (engagement.organization_id,engagement.legal_entity_id,engagement.id) =
     (binding.organization_id,binding.legal_entity_id,binding.engagement_id)
   left join lateral (
@@ -115,4 +126,5 @@ export const dataQualityWorkDateIssues = `
       'Inspect the original submission and its scoped source records before relying on the work date.')
   ) issue(applies,issue_type,impact,suggested_action)
   where issue.applies
+  )
 `;
