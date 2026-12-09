@@ -16,7 +16,7 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {commercialFixture, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
 import {actualCatalog} from './support/actual-work-test.mjs';
@@ -662,7 +662,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         expectedSequence:current.state.sequence,requestId:randomUUID(),decision:'Approved',reason:'Synthetic historical stage approval'}});
       assert.equal(decision.status,201,JSON.stringify(decision.body));
     }
-    const id=randomUUID(),operationId=randomUUID(),requestId=randomUUID(),expectedToken='a'.repeat(64);
+    const id=randomUUID(),operationId=randomUUID(),requestId=randomUUID();
+    const expectedToken=createHash('sha256').update(JSON.stringify([engagement.id,today,'Synthetic legacy actuals'])).digest('hex');
     const reason='Synthetic forecast retained before source membership';
     const report={engagementId:engagement.id,through:today,currency:'GBP',actualHours:'1.25',actualCost:'0',
       hoursComplete:true,costComplete:false,remainingHours:'1',remainingCost:'2',estimatedHours:'2.25',estimatedCost:null};
