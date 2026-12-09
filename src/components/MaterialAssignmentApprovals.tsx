@@ -90,7 +90,7 @@ const Proposals = () => {
     });
     if (!captureWorkApprovalContext('assignment'))
         return null;
-    const v = page?.instance, stage = v?.state.currentStage == null ? null : v.policy.definition.stages[v.state.currentStage], canDecide = Boolean(v && v.state.status === 'Pending' && v.sourceRevision === v.currentRevision && v.sourceVersionId === v.currentVersionId && v&&canActAtStage(v.policy.definition.stages,v.delegations,v.state.currentStage,page?.actorUserId,captureWorkApprovalContext('assignment-decide')?.activeRole));
+    const v = page?.instance, stage = v?.state.currentStage == null ? null : v.policy.definition.stages[v.state.currentStage], canDecide = Boolean(v && v.state.status === 'Pending' && !v.reviewerUnavailable && v.sourceRevision === v.currentRevision && v.sourceVersionId === v.currentVersionId && canActAtStage(v.policy.definition.stages,v.delegations,v.state.currentStage,page?.actorUserId,captureWorkApprovalContext('assignment-decide')?.activeRole));
     const decide = (decision: 'Approved' | 'Rejected') => {
         if (!page || !lease.isOwned())
             return;

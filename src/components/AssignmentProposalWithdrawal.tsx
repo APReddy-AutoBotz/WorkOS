@@ -15,12 +15,18 @@ export function AssignmentProposalWithdrawal({instance,disabled,onWithdraw}: {
             <p>{receipt.reason}</p>
         </section>;
     }
-    if (!instance.canWithdraw) return null;
-    return <fieldset disabled={disabled}>
-        <legend>Withdraw pending assignment proposal</legend>
-        <label>Withdrawal reason
-            <input maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/>
-        </label>
-        <button type="button" disabled={!reason.trim()} onClick={()=>onWithdraw(reason)}>Withdraw assignment proposal</button>
-    </fieldset>;
+    if (!instance.canWithdraw && !instance.reviewerUnavailable) return null;
+    return <>
+        {instance.reviewerUnavailable && <div role="status">
+            <p>The named reviewer for the current stage no longer has decision authority.</p>
+            <p>The original requester can withdraw this proposal and submit a new one after the replacement policy takes effect.</p>
+        </div>}
+        {instance.canWithdraw && <fieldset disabled={disabled}>
+            <legend>Withdraw pending assignment proposal</legend>
+            <label>Withdrawal reason
+                <input maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/>
+            </label>
+            <button type="button" disabled={!reason.trim()} onClick={()=>onWithdraw(reason)}>Withdraw assignment proposal</button>
+        </fieldset>}
+    </>;
 }

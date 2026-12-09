@@ -48,6 +48,7 @@ export async function verifyAssignmentWithdrawals({pool,request,fx,source,policy
     expectStatus(await decideAssignment(request,manager,material),201);
     const pending=expectStatus(await inspect(material),200).instance;
     assert.equal(pending.state.sequence,1);
+    assert.equal(pending.reviewerUnavailable,undefined);
     const w=command(pending);
     expectStatus(await withdraw(pending,{...w,expectedOwnerKey:await readApprovalOwner(request,second)},second),403);
     expectStatus(await withdraw(pending,w,requester,{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}),403);
@@ -136,18 +137,64 @@ export async function verifyAssignmentWithdrawals({pool,request,fx,source,policy
     expectStatus(await decideAssignment(request,manager,original),409);
     expectStatus(await decideAssignment(request,second,closed),409);
 
-    const replacedPolicy=await publish(oldPolicy,[...definition.stages].reverse());
-    const replaced=await create(replacedPolicy,'Synthetic replacement creation');
-    assert.notEqual(replaced.id,original.id);
-    assert.equal(replaced.policy.definition.stages[0].userId,second.id);
-    expectStatus(await decideAssignment(request,manager,replaced),403);
-    expectStatus(await decideAssignment(request,second,replaced),201);
-    const final=expectStatus(await inspect(replaced),200).instance;
-    expectStatus(await decideAssignment(request,manager,final),201);
-    const effective=expectStatus(await inspect(replaced),200).instance;
-    assert.equal(effective.state.status,'Approved');
-    expectStatus(await withdraw(effective,command(effective)),409);
-    const {rows}=await pool.query('select id from project_allocations where id=any($1::text[])',[[original.assignmentId,replaced.assignmentId]]);
-    assert.deepEqual(rows,[{id:replaced.assignmentId}]);
-    assert.deepEqual(expectStatus(await inspect(original),200).instance,closed);
+    const currentSource=await source();
+    const materialDefinition={...retired.proposed,quantityExact:currentSource.snapshot.quantityExact==='28'?'29':'28'};
+    const materialBeforeLoss=expectStatus(await proposeAssignment(request,fx,currentSource,{definition:materialDefinition}),201).instance;
+    const creationBeforeLoss=await create(oldPolicy,'Synthetic creation before reviewer loss');
+    const priorOwner=await readApprovalOwner(request,second);
+    const held=[];
+    for (const item of [materialBeforeLoss,creationBeforeLoss]) {
+        expectStatus(await decideAssignment(request,manager,item),201);
+        const inspected=expectStatus(await inspect(item),200).instance;
+        assert.equal(inspected.state.sequence,1);
+        assert.equal(inspected.reviewerUnavailable,undefined);
+        held.push(inspected);
+    }
+    const setReviewerScope=active=>pool.query(
+        'update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+        [second.id,f.organizationId,f.legalEntityId,active]);
+    assert.equal((await setReviewerScope(false)).rowCount,1);
+    try {
+        for (const item of held) {
+            const path=base+(item.operationKind==='Creation'?'/creation-instances/':'/instances/')+item.id;
+            const unavailable=expectStatus(await request(path,{identity:requester}),200).instance;
+            assert.deepEqual(unavailable,{...item,reviewerUnavailable:true});
+            const otherViewer=expectStatus(await request(path,{identity:manager}),200).instance;
+            assert.equal(otherViewer.reviewerUnavailable,true);
+            assert.equal(otherViewer.canWithdraw,undefined);
+            expectStatus(await request(base+'/instances/'+item.id+'/decisions',{method:'POST',identity:second,body:{
+                expectedOwnerKey:priorOwner,expectedSourceToken:item.sourceToken,expectedSequence:item.state.sequence,
+                requestId:randomUUID(),decision:'Approved',reason:'Synthetic former assignment reviewer decision',
+            }}),403);
+            const withdrawn=await receipt(item,await withdraw(item,command(item)),1);
+            assert.deepEqual(withdrawn.transitions,item.transitions);
+            assert.equal(withdrawn.reviewerUnavailable,undefined);
+            assert.deepEqual(expectStatus(await request(path,{identity:requester}),200).instance,withdrawn);
+        }
+        assert.deepEqual(await source(),currentSource);
+        const replacedPolicy=await publish(oldPolicy,[definition.stages[0]]);
+        const freshMaterial=expectStatus(await proposeAssignment(request,fx,await source(),{definition:materialDefinition}),201).instance;
+        const replaced=await create(replacedPolicy,'Synthetic replacement creation');
+        assert.notEqual(freshMaterial.id,materialBeforeLoss.id);
+        assert.notEqual(replaced.id,creationBeforeLoss.id);
+        for (const fresh of [freshMaterial,replaced]) {
+            const inspected=expectStatus(await inspect(fresh),200).instance;
+            assert.equal(inspected.policy.id,replacedPolicy.id);
+            assert.equal(inspected.state.sequence,0);
+            assert.equal(inspected.reviewerUnavailable,undefined);
+            assert.deepEqual(inspected.transitions,[]);
+            expectStatus(await decideAssignment(request,manager,fresh),201);
+            const effective=expectStatus(await inspect(fresh),200).instance;
+            assert.equal(effective.state.status,'Approved');
+            assert.equal(effective.reviewerUnavailable,undefined);
+            expectStatus(await withdraw(effective,command(effective)),409);
+        }
+        const {rows}=await pool.query('select id from project_allocations where id=any($1::text[])',
+            [[original.assignmentId,creationBeforeLoss.assignmentId,replaced.assignmentId]]);
+        assert.deepEqual(rows,[{id:replaced.assignmentId}]);
+        assert.deepEqual(expectStatus(await inspect(original),200).instance,closed);
+        assert.equal((await source()).snapshot.quantityExact,materialDefinition.quantityExact);
+    } finally {
+        await setReviewerScope(true);
+    }
 }

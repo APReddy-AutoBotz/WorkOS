@@ -10,7 +10,7 @@ import { validAssignmentApprovalPolicy, materialAssignmentFields, assignmentAppr
 import { approvalState, approvalRecipients, renderApprovalTemplate, approvalText } from '../../../shared/work-approval.mjs';
 import { capacityHash, capacityCanonical } from '../planning/worker-capacity-service.mjs';
 import { workApprovalScope as scope, workApprovalUser, workApprovalOwner, workApprovalFail as fail } from './work-approval-service.mjs';
-import { validateAssignmentPolicy } from '../work-capture/assignment-work-policy.mjs';
+import { WorkPolicyError, validateAssignmentPolicy } from '../work-capture/assignment-work-policy.mjs';
 import { setAssignmentVersionContext } from '../planning/assignment-version-context.mjs';
 const assignmentWithdrawalPermissions = ['allocations.manage','allocations.view','projects.view','employees.view'];
 export const assignmentDecisionPermissions = [...assignmentWithdrawalPermissions, 'approvals.view', 'notifications.view'];
@@ -138,6 +138,27 @@ export const assignmentApprovalView = v => {
  const deadline=currentStageDeadline(v.p.definition.stageDueMinutes,stage,v.i.created_at,transitions,v.i.observed_at);
  return {...(v.withdrawal ? {withdrawal:withdrawalReceipt(v.withdrawal)} : {}),
   ...(v.canWithdraw ? {canWithdraw:true} : {}), ...(v.deliveries?.length ? {overdueDeliveries:v.deliveries} : {}),...(deadline ? {stageDeadline:deadline} : {}),...(v.delegations?.length?{delegations:v.delegations}:{}), ...(v.i.operation_kind === 'Creation' ? { operationKind: 'Creation' } : {}), id: v.i.id, assignmentId: v.i.assignment_id, employeeId: v.i.employee_id, projectId: v.i.project_id, sourceRevision: v.i.source_revision, sourceVersionId: v.i.source_version_id, sourceToken: v.i.source_token, requesterUserId: v.i.requester_user_id, requestId: v.i.request_id, reason: v.i.reason, createdAt: v.i.created_at, worker: { id: v.a.employee_id, code: v.a.worker_code, name: v.a.worker_name }, policy: assignmentApprovalPolicyView(v.p), before: v.i.before_snapshot, proposed: v.i.proposed_definition, currentRevision: v.a.revision, currentVersionId: v.latestId, state: v.state, transitions, notificationFailures: v.notificationFailures };
+};
+
+const reviewerAuthorityErrors = new Set([
+    'WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE',
+    'ASSIGNMENT_APPROVAL_ACTOR_UNAVAILABLE',
+    'ASSIGNMENT_APPROVAL_SELF_DECISION',
+    'ASSIGNMENT_APPROVAL_NOT_FOUND',
+]);
+
+export const inspectedAssignmentApproval = async (c, req, v, o) => {
+    const view = assignmentApprovalView(v);
+    if (v.state.status !== 'Pending' || v.i.source_revision !== v.a.revision || v.i.source_version_id !== v.latestId)
+        return view;
+    const stage = v.p.definition.stages[v.state.currentStage];
+    try {
+        await assignmentApprovalActor(c, req, stage, v.a, o);
+    } catch (error) {
+        if (!(error instanceof WorkPolicyError) || !reviewerAuthorityErrors.has(error.code)) throw error;
+        return { ...view, reviewerUnavailable: true };
+    }
+    return view;
 };
 
 // A creation proposal is a scoped request, never an allocation/reservation. Its

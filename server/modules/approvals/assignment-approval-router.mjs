@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validAssignmentApprovalPolicy } from '../../../shared/assignment-approval.mjs';
 import { validPlannedAssignment } from '../../../shared/assignment-version.mjs';
 import { workApprovalRecipientScope, workApprovalScope as scope, workApprovalFail as fail } from './work-approval-service.mjs';
-import { assignmentDecisionPermissions, assignmentApprovalSource, assignmentApprovalPolicy, assignmentApprovalActor, assignmentApprovalPolicyView, setAssignmentApprovalContext, scopedAssignmentApproval, assignmentApprovalView, proposeAssignmentApproval, decideAssignmentApproval, withdrawAssignmentApproval, assignmentCreationSource, proposeAssignmentCreation } from './assignment-approval-service.mjs';
+import { assignmentDecisionPermissions, assignmentApprovalSource, assignmentApprovalPolicy, assignmentApprovalActor, assignmentApprovalPolicyView, setAssignmentApprovalContext, scopedAssignmentApproval, assignmentApprovalView, inspectedAssignmentApproval, proposeAssignmentApproval, decideAssignmentApproval, withdrawAssignmentApproval, assignmentCreationSource, proposeAssignmentCreation } from './assignment-approval-service.mjs';
 export const registerAssignmentApprovalRoutes = (router, o, { config, handle, parse, uuid, hash, date, reason }) => {
     const read = ['projects.view', 'allocations.view'].map(o.requirePermission), manage = o.requirePermission('allocations.manage'), decide = assignmentDecisionPermissions.map(o.requirePermission);
     router.get('/assignments/choices', ...config, manage, ...read, handle(false, async (c, req) => {
@@ -64,7 +64,7 @@ export const registerAssignmentApprovalRoutes = (router, o, { config, handle, pa
     router.get('/assignments/creation-instances/:id', ...read, handle(false, async (c, req) => {
         parse(z.object({}).strict(), req.query); const v = await scopedAssignmentApproval(c, req, parse(uuid, req.params.id), o);
         if (v.i.operation_kind !== 'Creation') fail('ASSIGNMENT_APPROVAL_NOT_FOUND', 'Creation request is unavailable.', 404);
-        return { instance: assignmentApprovalView(v) };
+        return { instance: await inspectedAssignmentApproval(c, req, v, o) };
     }));
     router.get('/assignments/sources/:id', ...read, handle(false, async (c, req) => { parse(z.object({}).strict(), req.query); const { a, latestId } = await assignmentApprovalSource(c, req, req.params.id, o), p = await assignmentApprovalPolicy(c, req, a.employee_id); return { source: { assignmentId: a.id, revision: a.revision, versionId: latestId, snapshot: a.snapshot, policy: p ? assignmentApprovalPolicyView(p) : null } }; }));
     router.post('/assignments/sources/:id/proposals', ...read, manage, handle(true, async (c, req) => { const d = parse(z.object({ expectedOwnerKey: hash, expectedRevision: hash, expectedLatestId: uuid.nullable(), definition: z.unknown().refine(validPlannedAssignment), requestId: uuid, reason }).strict(), req.body), { expectedOwnerKey, ...input } = d, out = await proposeAssignmentApproval(c, req, req.params.id, input, o); return { status: out.replayed ? 200 : 201, body: out }; }, { sourceLock: true }));
@@ -76,7 +76,11 @@ export const registerAssignmentApprovalRoutes = (router, o, { config, handle, pa
             instances.push(assignmentApprovalView(await scopedAssignmentApproval(c, req, r.id, o)));
         return { instances, nextAfter: rows.length > 20 ? rows[19].id : null };
     }));
-    router.get('/assignments/instances/:id', ...read, handle(false, async (c, req) => { parse(z.object({}).strict(), req.query); const id = parse(uuid, req.params.id); return { instance: assignmentApprovalView(await scopedAssignmentApproval(c, req, id, o)) }; }));
+    router.get('/assignments/instances/:id', ...read, handle(false, async (c, req) => {
+        parse(z.object({}).strict(), req.query);
+        const v = await scopedAssignmentApproval(c, req, parse(uuid, req.params.id), o);
+        return { instance: await inspectedAssignmentApproval(c, req, v, o) };
+    }));
     router.post('/assignments/instances/:id/withdrawals', ...read, manage, handle(true, async (c, req) => {
         const id = parse(uuid, req.params.id);
         const {expectedOwnerKey, ...input} = parse(z.object({
