@@ -310,8 +310,10 @@ jobs:
       - name: Verify concurrent deployment settings audit and rollback
         run: node tests/settings-audit-postgres-smoke.mjs
 
-      - name: Verify acknowledged settings save and load recovery
-        run: npm run test:settings-save-outcomes-browser
+      - name: Verify settings save recovery and role-specific access previews
+        run: |
+          npm run test:settings-save-outcomes-browser
+          node tests/permission-preview-journey-browser-smoke.mjs
 
       - name: Native percentage forecast planner browser acceptance
         run: npm run test:native-forecast-journey

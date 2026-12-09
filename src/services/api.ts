@@ -14,7 +14,7 @@ import {isRateContextCurrent,type RateContext} from './rateCandidates';
  * AUTO-DETECTS backend: if /api/health returns database:connected → uses REST API.
  * Otherwise → falls back to localStorage (demo mode). Zero code change needed to switch.
  */
-import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
+import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserRole, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
 import { DataStorage, STORAGE_KEYS } from './storage';
 import { authService } from './authService';
 import {
@@ -148,7 +148,7 @@ const normalizePermissionConfig = (raw: Record<string, unknown>): PermissionConf
       displayName: String(row.display_name || row.displayName || row.username || ''),
       email: String(row.email || ''),
       roles: Array.isArray(row.roles) ? row.roles as PermissionUserSummary['roles'] : [],
-      status: row.status === 'Disabled' ? 'Disabled' : 'Active',
+      status: row.status && row.status !== 'Active' ? 'Disabled' : 'Active',
     }))
     : [],
 });
@@ -2463,6 +2463,21 @@ export const adminService = {
         status: account.status,
       })),
     };
+  },
+  getPermissionPreview: async (userId: string, role: UserRole): Promise<PermissionKey[]> => {
+    if (await checkBackend()) {
+      const result = await api.get<{permissions: PermissionKey[]}>(
+        '/api/permissions/users/' + encodeURIComponent(userId) + '/preview?' + new URLSearchParams({role}),
+      );
+      return result.permissions;
+    }
+    requireLocalPermissionManager();
+    const {users, rolePermissions, userGrants} = await adminService.getPermissionConfig();
+    const user = users.find(account => account.id === userId && account.status === 'Active' && account.roles.includes(role));
+    if (!user) throw new Error('The account or assigned role is unavailable.');
+    const roleKeys = rolePermissions.filter(setting => setting.roleName === role && setting.enabled).map(setting => setting.permissionKey);
+    const grantKeys = userGrants.filter(grant => grant.userId === userId).map(grant => grant.permissionKey);
+    return [...new Set([...roleKeys, ...grantKeys])].filter(key => key !== 'permissions.manage' || role === 'Admin');
   },
   setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean): Promise<void> => {
     if (await checkBackend()) {

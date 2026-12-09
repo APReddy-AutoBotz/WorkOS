@@ -5,6 +5,7 @@ import {validFixedHours} from '../shared/assignment-version.mjs';
 import {assignmentPlannedPercentage} from './modules/planning/assignment-planned-load.mjs';
 import {startOverdueWorkWorker} from './modules/approvals/overdue-work.mjs';
 import {createRuntimeShutdown} from './runtime-lifecycle.mjs';
+import { permissionPreview } from './modules/identity-access/permission-preview.mjs';
 import {processMonthEndMarginAlerts} from './modules/commercial-drafting/month-end-margin-alerts.mjs';
 import {startRetainerRiskWorker} from './modules/commercial-drafting/retainer-risk-worker.mjs';
 import {startPurchaseOrderRiskWorker} from './modules/commercial-drafting/purchase-order-risk-worker.mjs';
@@ -4207,6 +4208,9 @@ app.get('/api/permissions/config', requireDatabase, requireAuth, requirePermissi
     res.status(500).json({ error: 'Permission configuration failed' });
   }
 });
+
+app.get('/api/permissions/users/:userId/preview', requireDatabase, requireAuth, requirePermission('permissions.manage'),
+  permissionPreview({pool, systemRoles, getEffectivePermissionsForUser}));
 
 const authorizePermissionEdit = async (client, req) => {
   // Permission edits can change rows used to authorize concurrent editors.

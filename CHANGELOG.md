@@ -2,6 +2,10 @@
 
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
+## Permission review
+
+- Access Preview shows the effective permission keys for one assigned active role and legal entity.
+
 ## [Unreleased]
 
 - Data Quality and its audited CSV flag missing and conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each issue retains the work date, commercial owner and approved source evidence.

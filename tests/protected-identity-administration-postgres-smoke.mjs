@@ -5,6 +5,64 @@ const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
 
+async function verifyRoleScopedPreview(pool, request, identities) {
+  const userId = randomUUID();
+  const target = {id:userId, username:'synthetic-permission-preview'};
+  const grantKey = 'commercial.clients.view';
+  const previewFor = (role, options={}, id=userId) =>
+    request('/api/permissions/users/' + id + '/preview?' + new URLSearchParams({role}), options);
+  await pool.query("insert into users(id,username,email,status) values ($1,$2,'access-preview@example.test','Active')",
+    [userId,target.username]);
+  await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name in ('Admin','Employee')",
+    [userId]);
+  await pool.query("insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values ($1,$2,$3,true)",
+    [userId,fixture.organizationId,fixture.legalEntityId]);
+  await pool.query('insert into user_permission_grants(user_id,permission_key) values ($1,$2)',[userId,grantKey]);
+  for (const role of ['Admin','Employee']) {
+    const preview = await previewFor(role);
+    assert.equal(preview.status,200,JSON.stringify(preview.body));
+    assert.equal(preview.response.headers.get('cache-control'),'no-store');
+    assert.deepEqual([preview.body.userId,preview.body.role],[userId,role]);
+    const session = await request('/api/auth/me',{identity:{...target,role}});
+    assert.equal(session.status,200,JSON.stringify(session.body));
+    assert.deepEqual(preview.body.permissions,[...session.body.permissions].sort());
+    assert.equal(preview.body.permissions.includes('permissions.manage'),role==='Admin');
+    assert.equal(preview.body.permissions.includes(grantKey),true);
+  }
+  assert.equal((await previewFor('Employee',{identity:identities.reader})).status,403);
+  assert.equal((await previewFor('TeamLead')).status,404);
+  assert.equal((await previewFor('Everyone')).status,400);
+  assert.equal((await previewFor('Employee',{},'invalid-id')).status,400);
+
+  const otherScope = {organizationId:fixture.organizationId,legalEntityId:fixture.otherLegalEntityId};
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
+    [identities.manager.id,otherScope.organizationId,otherScope.legalEntityId]);
+  assert.equal((await previewFor('Employee',{scope:otherScope})).status,404);
+  await pool.query('delete from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+    [identities.manager.id,otherScope.organizationId,otherScope.legalEntityId]);
+
+  await pool.query('insert into organization_audit_grants(organization_id,user_id,granted_by_active_role) values ($1,$2,$3)',
+    [fixture.otherOrganizationId,userId,'Admin']);
+  const localAudit = await previewFor('Employee');
+  assert.equal(localAudit.status,200);
+  assert(!localAudit.body.permissions.includes('audit.organization.view'));
+  const foreignScope = {organizationId:fixture.otherOrganizationId,legalEntityId:fixture.foreignLegalEntityId};
+  await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) select unnest($1::uuid[]),$2,$3,true',
+    [[identities.manager.id,userId],foreignScope.organizationId,foreignScope.legalEntityId]);
+  const foreignAudit = await previewFor('Employee',{scope:foreignScope});
+  assert.equal(foreignAudit.status,200);
+  assert(foreignAudit.body.permissions.includes('audit.organization.view'));
+  await pool.query('delete from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+    [identities.manager.id,foreignScope.organizationId,foreignScope.legalEntityId]);
+
+  await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2',[userId,grantKey]);
+  const afterRevocation = await previewFor('Employee');
+  assert.equal(afterRevocation.status,200);
+  assert(!afterRevocation.body.permissions.includes(grantKey));
+  await pool.query("update users set status='Inactive' where id=$1",[userId]);
+  assert.equal((await previewFor('Employee')).status,404);
+}
+
 async function verifyImportedRoleAudit(pool, request, identities) {
   const code = 'SYN-IMPORT-ROLES';
   const profile = {employee_id:code,name:'Synthetic role review worker',email:'import-roles@example.test',
@@ -599,6 +657,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal((await release(true,2)).status,201);
     await verifyWorkerIdentityBindingAudit(pool,request,identities);
     await verifyImportedRoleAudit(pool,request,identities);
+    await verifyRoleScopedPreview(pool,request,identities);
 
     const importRow={employeeId:profile.employee_id,name:profile.name,email:profile.email,primaryCountryDirectorId:profile.primary_country_director_id};
     result=await request('/api/imports/employees/apply',{method:'POST',identity:identities.reader,body:{fileName:'synthetic.csv',rows:[{...importRow,roles:'Employee'}]}});
