@@ -1,3 +1,4 @@
+import {commercialApprovalRecordPage, noStoreCommercialApprovalRecords} from './commercial-approval-records.mjs';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
@@ -155,7 +156,7 @@ async function readDraft(c,r) {
 
 async function history(c,row,{actor,resolutionReady}={}) {
   const {rows}=await c.query(`with timing as materialized (select commercial_review_stage_due_at($1,$2,$3) due_at)
-    select sequence,outcome,request_id,actor_id,active_role,reason,created_at,delegation_binding_id,due_at,transaction_timestamp() observed_at,
+    select sequence,outcome,request_id,actor_id,active_role,reason,created_at,operation_id,delegation_binding_id,due_at,transaction_timestamp() observed_at,
       due_at<=transaction_timestamp() overdue,
       exists(select from commercial_review_delegation_bindings where draft_id=$1) has_delegations
     from budget_approval_transitions cross join timing where draft_id=$1 order by sequence`,
@@ -231,10 +232,10 @@ async function rejectConcurrentReview(c,r,policyId,command,draftId) {
 
 export function registerBudgetAmendmentRoutes(router,handle,audit) {
   const path='/amendments/:type/:id';
-  router.get(`${path}/budget-approvals`,handle(commercialReviewQuery,false,async(c,r,query)=>{
+  async function scopedPage(c,r,query) {
     const keys=source(r);
     const record=await getAmendmentWorkspace(c,r,r.params.type,r.params.id);
-    const configured=await policy(c,r), actor=currentActor(r);
+    const actor=currentActor(r);
     const participantScope=commercialReviewVisibleSql({organization:'$1',legalEntity:'$2',user:'$5',role:'$6',
       stageIdentity:'$7::jsonb',reviewerPermissions:'$8'});
     const resolutionReady=await budgetResolutionAvailable(c);
@@ -247,6 +248,11 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       and (not $9::boolean or commercial_review_stage_due_at(d.id,$1,$2)<=transaction_timestamp())
       and ${commercialReviewBefore(10,11)} ${commercialReviewPageOrder}`,
       [...keys,actor.userId,actor.role,JSON.stringify([actor]),reviewer,query.overdueOnly==='true',...(query.before??[null,null])]);
+    return {rows,record,actor,resolutionReady};
+  }
+
+  router.get(`${path}/budget-approvals`,handle(commercialReviewQuery,false,async(c,r,query)=>{
+    const {rows,record,actor,resolutionReady}=await scopedPage(c,r,query), configured=await policy(c,r);
     const page=await commercialReviewPage(rows,async row=>view(row,await history(c,row,{actor,resolutionReady}),actor));
     const notices=configured.latest?.stage_notices && (await one(c,'select budget_approval_actor_valid($1,$2,$3,$4,$5) allowed',
       [...scope(r),actor.userId,actor.role,['commercial.contracts.view',configure]])).allowed;
@@ -257,6 +263,13 @@ export function registerBudgetAmendmentRoutes(router,handle,audit) {
       ...(notices?{latestStageNotices:configured.latest.stage_notices}:{}),
       ...page};
   }));
+
+  router.get(`${path}/budget-approvals/approval-records`,noStoreCommercialApprovalRecords,
+    handle(commercialReviewQuery,false,async(c,r,query)=>{
+      const {rows,actor,resolutionReady}=await scopedPage(c,r,query);
+      const kind=r.params.type==='Engagement'?'EngagementBudget':'ProjectBudget';
+      return commercialApprovalRecordPage(r,kind,rows,row=>history(c,row,{actor,resolutionReady}));
+    }));
 
   router.post(`${path}/budget-policy`,handle(policyInput,true,async(c,r,input)=>{
     const keys=source(r);

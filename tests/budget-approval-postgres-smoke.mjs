@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialApprovalRecords} from './support/commercial-approval-records-test.mjs';
 import assert from 'node:assert/strict';
 import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
@@ -291,6 +292,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(withdrawn.withdrawal.actorId,applicant.id);
       assert.deepEqual(withdrawn.history,pending.history);
       assert.deepEqual(await scan(applicant),initial);
+      await assertCommercialApprovalRecords(pool,request,{path:path+'/budget-approvals',identity:applicant,
+        kind:type==='Engagement'?'EngagementBudget':'ProjectBudget',sourceId:id,states:[[drafted.id,'Withdrawn']]});
     }
     const engagementDeliveries=await rejectDelegatedBudget(engagementPath,command,grantReceipt.delegation);
     await withdrawAndRetainBudget(engagementPath,command);
@@ -304,6 +307,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert(retained.delegations[0].revokedAt);
     assert.equal(retained.history[1].delegationBindingId,retained.delegations[0].id);
     assert.equal(retained.history[1].actorId,delegate.id);
+    const sharedPath=engagementPath+'/budget-approvals';
+    const [, , , sharedSource]=engagementPath.split('/');
+    await assertCommercialApprovalRecords(pool,request,{path:sharedPath,identity:applicant,kind:'EngagementBudget',
+      sourceId:sharedSource,states:[[delegated,'Applied']]});
+    const reviewerShared=await request(sharedPath+'/approval-records',{identity:first});
+    assert.equal(reviewerShared.status,200);
+    assert(reviewerShared.body.records.some(row=>row.id===delegated));
+    await pool.query("delete from user_permission_grants where user_id=$1 and permission_key='commercial.budget_approvals.decide'",[first.id]);
+    try {
+      const denied=await request(sharedPath+'/approval-records',{identity:first});
+      assert.equal(denied.status,200);
+      assert.deepEqual(denied.body.records,[]);
+    } finally {await grant(first,['commercial.budget_approvals.decide']);}
     console.log('Engagement budget timing retained distinct eligible-delegate receipts, both named escalation reasons and the actual decision actor after revocation.');
     const projectId=roots.project.id, projectPath=route('Project',projectId);
     const project=await amendmentWorkspace(request,'Project',projectId);
@@ -534,6 +550,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assert(!preflightAfter.terminalBlockers.includes('needsRevalidation'));
         assert.equal((await closureReviewCounts(request,type,sourceId,type)(applicant))?.awaitingApplication??0,0);
         assert.deepEqual((await review(applicant)).resolution,resolved.resolution);
+        await assertCommercialApprovalRecords(pool,request,{path:path+'/budget-approvals',identity:applicant,
+          kind:type==='Engagement'?'EngagementBudget':'ProjectBudget',sourceId,states:[[proposed.id,'Superseded']]});
         expect(await post(resolutionPath,{...resolutionCommand,reason:'Different resolution reason'},resolver),409);
         expect(await post(reviewPath+'/adopt',{}),409);
         const {rows:audits}=await pool.query(`select user_id,active_role,organization_id,legal_entity_id,old_value,new_value

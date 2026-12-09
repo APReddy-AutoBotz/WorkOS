@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialApprovalRecords} from './support/commercial-approval-records-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
@@ -174,6 +175,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const upgraded=check(await get(path),200).drafts.find(row=>row.id===competing.id);
     assert.deepEqual(upgraded.history,submittedCompeting.history);
     assert.equal(upgraded.canWithdraw,true);
+    await assertCommercialApprovalRecords(pool,request,{path,identity:author,kind:'ContractTerms',sourceId:contract.id,
+      states:[[competing.id,'Pending'],[delegatedDraft.id,'Rejected']]});
     const withdraw={requestId:randomUUID(),expectedPolicyId:policyId,expectedStage:0,reason:'Synthetic superseded contract proposal'};
     await submit(approvedRoute);
     await decision(approvedRoute,0,'Approved',first);
@@ -259,6 +262,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual(await closure(author),{pending:0,awaitingApplication:0});
     assert.equal((await pool.query('select term_review_id from commercial_contract_versions where id=$1',[receipt.publishedVersionId])).rows[0].term_review_id,replacement.id);
     assert.equal(check(await get(path,first),200).drafts.find(d=>d.id===replacement.id).status,'Applied');
+    await assertCommercialApprovalRecords(pool,request,{path,identity:author,kind:'ContractTerms',sourceId:contract.id,
+      states:[[competing.id,'Withdrawn'],[replacement.id,'Applied']]});
+    check(await request(path+'/approval-records',{identity:author,scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
     assert.equal((await amendmentWorkspace(request,'Contract',contract.id)).lifecycle.contractVersionId,prior.id);
     const next={...revision,expectedVersion:2,effectiveFrom:addUtcDays(revision.effectiveFrom,1)};
     check(await post(`${base}/versions`,next),409);

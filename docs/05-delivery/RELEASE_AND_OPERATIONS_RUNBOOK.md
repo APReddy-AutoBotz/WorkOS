@@ -1500,6 +1500,10 @@ In Commercial drafting, use **Reviewed invoice bulk decisions** to choose a scop
 
 A permission or stage refusal leaves that item unchanged. Reload and inspect the source before adding a fresh decision. After an uncertain write, read the original receipt in the original account, role and entity before resuming. Application rollback can restore the prior queue source coverage while retaining the original decisions and data. This change adds no migration.
 
+### Inspect a shared commercial approval record
+
+In **Approvals**, select the commercial review source and enter the reference from the relevant budget, purchase order, contract or T&M engagement workspace. Load the approval records. Use **Approval history** to inspect the submitted and decided stages, and use **Older commercial approval records** to read the next page. Reviewers and proposers see the records allowed by their active role and source relationship. Open the original commercial workspace to decide, withdraw, release, apply or publish a review.
+
 ### Withdraw a pending assignment proposal
 
 Open the retained creation or material-change proposal from the original requester account and role. The inspection warns if the current named reviewer has lost decision authority. Ask the policy manager to publish an effective replacement policy. Inspect the current stage, enter a reason and select **Withdraw assignment proposal**. Reload the same proposal after an uncertain response. A committed withdrawal displays a Cancelled state and a retained receipt. The corresponding **Withdraw Assignment Proposal** audit shows the before and after stage and source token. Load the effective policy before making a new proposal. The original allocation and planning history remain available.

@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialApprovalRecords} from './support/commercial-approval-records-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
@@ -218,6 +219,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.deepEqual(await blockers(finalizer),[]);
     assert.equal(released.release.approvalReference,replacement.id);
     assert.deepEqual(ok(await release(),201),released);
+    await assertCommercialApprovalRecords(pool,request,{path,identity:author,kind:'PurchaseOrder',sourceId:po.id,
+      states:[[delegatedDraft.id,'Rejected'],[replacement.id,'Applied']]});
     await assertStagedSourceReviewAudit(pool,{scope:f,label:'Purchase Order Review',draftId:replacement.id,
       sourceId:po.id,policyId:configured,proposer:author,
       applied:{id:po.id,actor:first,headers:releaseWrite.response.headers}});
