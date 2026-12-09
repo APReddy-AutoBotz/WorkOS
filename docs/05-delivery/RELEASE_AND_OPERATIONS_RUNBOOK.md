@@ -1041,6 +1041,14 @@ Apply migration 061 before serving calendar-backed full-day leave. Retain the im
 
 Run migration 062 before enabling the updated Forecast page. The migration creates an empty forecast evidence table. To recover from an application regression, keep the migration and retained exports and roll forward with a corrected application. Older applications can reject the newer migration ledger.
 
+## Recover a configured leave request
+
+Publish a prospective leave policy with the eligible replacement reviewer and confirm its effective UTC date. In **My Leave**, the affected worker selects **Cancel** on the submitted request. If the status changed, inspect the current request before trying again. The self-service command checks ownership and active-role worker scope.
+
+After an interrupted response, check the refreshed request list for **Cancelled**. Use **Configured leave approvals** to inspect the earlier review and read its cancellation receipt and retained decisions. Submit a fresh request once the replacement policy is effective. Confirm that the new request shows the replacement policy and that used days change only after final approval.
+
+Application rollback can restore the previous leave frontend and API against the existing configured leave migrations. Keep the retained cancellation and decision records with the source requests.
+
 ## Withdraw a pending commercial review
 
 Apply migration 223 through the standard database upgrade. From closure preflight, identify the pending budget, release, term or valuation policy review that needs revalidation. Open the source workspace in the original requester's role, select the retained proposal, enter a reason and choose **Withdraw commercial proposal**. The same account and role must still have proposal authority in the legal entity. An approved proposal follows its existing application workflow.

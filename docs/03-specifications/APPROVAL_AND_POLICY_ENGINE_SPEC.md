@@ -172,6 +172,12 @@ The original requester can withdraw an inspected creation or material-change pro
 
 Withdrawal preserves the existing allocation, source versions, decisions and delivered notices. The retired proposal cannot receive another decision, enter project closure counts or create new stage reminders. Load the current policy before filing a new proposal after a reviewer changes.
 
+## Recover a configured leave request
+
+When a named reviewer loses leave decision authority, the policy manager can publish a prospective replacement policy. An affected worker can cancel the pending source in My Leave and submit a fresh request when that policy is effective. The original review keeps its policy and stage history. A source edit still uses the pinned policy.
+
+My Leave uses the worker-owned cancellation route and checks the displayed status against the locked source. The cancellation, compatibility record and audit commit together. After an interrupted response, reload the request and inspect the cancellation receipt in configured leave approvals. A fresh request starts with the effective policy and its first independent stage. Pending stages preserve the approved-leave balance.
+
 ## Withdraw a pending commercial review
 
 For WOS-APR-006 and WOS-CORE-005, the original proposer in the original active role can withdraw an inspected pending engagement or project budget amendment, purchase order release, contract term revision or T&M valuation policy proposal. The account must retain scoped proposal authority. The command checks the retained policy and stage and can retire a review whose source or policy now needs revalidation. The protected reason, earlier stage history and scoped audit remain available. The exact replay returns the same receipt. Review actions, timed notices and closure counts use the retained withdrawal. A fresh proposal uses the current source, effective policy and independent reviewers. Approved proposals continue through their separate application workflow.

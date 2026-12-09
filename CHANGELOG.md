@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- My Leave checks the displayed status before cancelling a request and refreshes the list after an interrupted response. Configured leave history shows the retained cancellation receipt alongside earlier stage decisions.
+
 - Budget, purchase order release, contract term and T&M valuation policy workspaces can load older commercial proposals and recover a withdrawal receipt from the same review page.
 
 - Commercial requesters can withdraw pending budget amendments, purchase order releases, contract term changes and time-and-materials valuation policy proposals. The workspaces retain the reason and earlier stage history, and closure preflight drops the retired review.

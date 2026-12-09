@@ -130,6 +130,15 @@ The integrated candidate e3aef0cfca4e3ed969607b8e0be69547b847e50a passed the hos
 
 Issue #7 still needs workstream acceptance and a disposition on its reviewer reassignment criterion. The agreed prospective delegation policy preserves the authority of pending stages. The invoice browser journey checks a pending T&M review after the reviewer's employee link changes and is restored. It verifies requester-only withdrawal, retained audit and reservation evidence, and a fresh review with current link generations. [Invoice recovery journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) An in-place reviewer change on a pending stage has no verified acceptance case. [Prospective delegation decision](https://github.com/APReddy-AutoBotz/WorkOS/pull/379) | [Approval specification](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#employee-reassignment-during-invoice-review) | [Workstream acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/7)
 
+The reviewer recovery cases preserve the earlier source and stage decisions when a replacement review is needed. Configured leave now verifies recovery after a named second reviewer loses scope. My Leave records the worker's cancellation, and the fresh request uses the effective replacement policy. [Configured leave journey](../../tests/leave-approval-journey-browser-smoke.mjs)
+
+| Review source | Retained recovery evidence |
+| --- | --- |
+| Timesheets and assignment proposals | A scoped requester withdraws the pending review and submits under the effective policy. [Timesheet withdrawal](../../tests/support/work-approval-withdrawal-test.mjs) · [Assignment journey](../../tests/assignment-approval-journey-browser-smoke.mjs) |
+| Billing-rate and confidential-cost candidates | The authorized manager retires a stale review after ownership changes and creates a fresh request. [Commercial approval PostgreSQL](../../tests/commercial-approval-postgres-smoke.mjs) |
+| Budget, purchase order, contract terms and T&M valuation policies | The original proposer withdraws the inspected pending stage. Separate pending and approved obligations continue through their existing workflows. [Contract PostgreSQL](../../tests/contract-term-review-postgres-smoke.mjs) · [Older review Chromium](../../tests/contract-term-review-browser-smoke.mjs) |
+| Invoice batches and invoice corrections | The requester retires the stale batch review or replaces the pending correction review, keeping the earlier decisions and source evidence. [Invoice batch journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) · [Correction replacement](../../tests/support/invoice-correction-replacement-test.mjs) |
+
 ## Release evidence
 
 Operations can sample pending and overdue mandatory commercial notices across four queues. The purchase-order journey checks a failed delivery and its recovery. Buyer operations sets the local schedule, alert thresholds and responder. [Commercial notice monitoring](RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-notice-monitoring)
