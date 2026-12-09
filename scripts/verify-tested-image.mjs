@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -10,7 +10,8 @@ const exec = promisify(execFile);
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const revisionLabel = "org.opencontainers.image.revision";
 const archiveName = "image.tar.gz";
-const payloads = [
+const baseInventoryName = "base-runtime-inventory.json";
+const legacyPayloads = [
   archiveName,
   "npm-runtime.cdx.json",
   "npm-third-party-notices.json",
@@ -19,6 +20,7 @@ const payloads = [
   "source-commit.txt",
   "image-id.txt",
 ];
+const payloads = [...legacyPayloads, baseInventoryName];
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -41,10 +43,16 @@ async function checkPayloads(directory) {
       "Unexpected or duplicate SHA256SUMS entry");
     hashes.set(entry[2], entry[1]);
   }
-  assert.equal(hashes.size, payloads.length, "Incomplete SHA256SUMS");
+  assert(legacyPayloads.every(name => hashes.has(name)), "Incomplete SHA256SUMS");
   for (const [name, hash] of hashes) {
     assert.equal(await fileHash(join(directory, name)), hash, name + " checksum mismatch");
   }
+  const hasBaseInventory = hashes.has(baseInventoryName);
+  if (!hasBaseInventory) {
+    await assert.rejects(lstat(join(directory, baseInventoryName)), { code: "ENOENT" },
+      "The base runtime inventory must be listed in SHA256SUMS");
+  }
+  return hasBaseInventory;
 }
 
 async function readSavedImage(archive, revision) {
@@ -150,6 +158,18 @@ async function loadAndCheckImage(archive, saved, revision) {
   throw new Error("Could not inspect the image imported by Docker");
 }
 
+async function collectBaseInventory(directory, imageId) {
+  const script = await readFile(new URL("./image-base-runtime-inventory.mjs", import.meta.url), "utf8");
+  const { stdout } = await exec("docker", ["run", "--rm", "--pull=never", "--network", "none", "--read-only",
+    "--cap-drop", "ALL", imageId, "node", "--input-type=module", "-e", script],
+    { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 });
+  const { alpine: { packages } } = JSON.parse(stdout.toString("utf8"));
+  const installed = await readFile(join(directory, "alpine-packages.txt"), "utf8");
+  assert.deepEqual(packages.map(({ name, version }) => name + "-" + version).sort(),
+    installed.trimEnd().split(/\r?\n/).sort(), "Alpine inventory does not match the installed package list");
+  return stdout;
+}
+
 async function main([path, revision, mode, ...rest]) {
   assert(path && /^[0-9a-f]{40}$/.test(revision ?? "") &&
     (mode === undefined || mode === "--prepare") && rest.length === 0,
@@ -158,12 +178,25 @@ async function main([path, revision, mode, ...rest]) {
   const archive = join(directory, archiveName);
   const prepare = mode === "--prepare";
 
+  const hasBaseInventory = prepare || await checkPayloads(directory);
   if (!prepare) {
-    await checkPayloads(directory);
     const source = await readFile(join(directory, "source-commit.txt"), "utf8");
     assert.equal(source.trimEnd(), revision, "Bundle source revision mismatch");
   }
   const saved = await readSavedImage(archive, revision);
+  if (!prepare) {
+    const imageId = await readFile(join(directory, "image-id.txt"), "utf8");
+    assert(saved.archiveIds.has(imageId.trimEnd()), "Bundle image ID does not match the archive");
+  }
+
+  const dockerImageId = await loadAndCheckImage(archive, saved, revision);
+  if (hasBaseInventory) {
+    const inventoryPath = join(directory, baseInventoryName);
+    const inventory = await collectBaseInventory(directory, dockerImageId);
+    if (prepare) await writeFile(inventoryPath, inventory, { flag: "wx" });
+    else assert(inventory.equals(await readFile(inventoryPath)), "Base runtime inventory differs from the saved image");
+  }
+
   if (prepare) {
     await writeFile(join(directory, "source-commit.txt"), revision + "\n", { flag: "wx" });
     await writeFile(join(directory, "image-id.txt"), saved.configDigest + "\n", { flag: "wx" });
@@ -172,18 +205,14 @@ async function main([path, revision, mode, ...rest]) {
       hashes.push(await fileHash(join(directory, name)) + "  " + name);
     }
     await writeFile(join(directory, "SHA256SUMS"), hashes.join("\n") + "\n", { flag: "wx" });
-  } else {
-    const imageId = await readFile(join(directory, "image-id.txt"), "utf8");
-    assert(saved.archiveIds.has(imageId.trimEnd()), "Bundle image ID does not match the archive");
   }
-
-  const dockerImageId = await loadAndCheckImage(archive, saved, revision);
   console.log(JSON.stringify({
     sourceRevision: revision,
     configDigest: saved.configDigest,
     dockerImageId,
     platform: saved.os + "/" + saved.architecture,
     layers: saved.layers.length,
+    baseRuntimeInventoryVerified: hasBaseInventory,
   }, null, 2));
 }
 

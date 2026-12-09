@@ -201,6 +201,7 @@ try {
   const files = Object.entries({
     'image.tar.gz':'synthetic image', 'npm-runtime.cdx.json':'{}', 'npm-third-party-notices.json':'{}',
     'stylesheet-notices.txt':'synthetic notice', 'alpine-packages.txt':'synthetic package',
+    'base-runtime-inventory.json':'{}',
     'source-commit.txt':revision+'\n', 'image-id.txt':'sha256:'+'b'.repeat(64)+'\n',
   });
   const manifest = files.map(([name,body]) => `${createHash('sha256').update(body).digest('hex')}  ${name}\n`);

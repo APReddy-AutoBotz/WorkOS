@@ -10,6 +10,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Tested release bundles include verified Alpine package declarations and the shipped Node.js license with its SHA-256.
+
 - Data Quality and its audited CSV flag missing and conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each issue retains the work date, commercial owner and approved source evidence.
 
 - Production responses set content-type and frame protections and a content security policy. Browser state changes require the configured application origin when an Origin header is present.
