@@ -26,6 +26,8 @@ import {chargeCurrentFunction, contractChargeGrant, contractChargeSources} from 
 const serviceGrant=contractChargeGrant('MANAGED_SERVICE_UNIT');
 const periodIssueGrant=contractChargeGrant('MANAGED_SERVICE_PERIOD');
 const retainerGrant=contractChargeGrant('RETAINER_PERIOD');
+const fixedFeeReportGrant = 'commercial.fixed_fee_reconciliation.view';
+const fixedFeeIssueGrant = contractChargeGrant('FIXED_FEE_INSTALLMENT');
 const isContractCharge=source=>contractChargeSources.some(row=>row.source===source);
 const uuid = z.string().uuid(),
   id = z.string().trim().min(1).max(200),
@@ -137,7 +139,7 @@ export const createInvoiceDraftRouter = (o) => {
     serverDate: (await c.query("select to_char((clock_timestamp() at time zone 'UTC')::date,'YYYY-MM-DD') d"))
       .rows[0].d,
   });
-  const authorize = async (c, r, kind = 'view', extras = []) => {
+  const authorize = async (c, r, kind = 'view', extras = [], fixedFeeReport = false) => {
     const keys = [
         'commercial.contracts.view',
         'commercial.tm_billing.view',
@@ -147,6 +149,7 @@ export const createInvoiceDraftRouter = (o) => {
         ...(kind === 'view' ? [] : ['commercial.invoice_drafts.' + kind]),
         ...extras,
       ].sort(),
+      lockedKeys = [...keys, ...(fixedFeeReport ? [fixedFeeReportGrant, fixedFeeIssueGrant] : [])].sort(),
       held = await c.query(
         'select 1 from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3 and active for share',
         [r.user.sub, ...scope(r)],
@@ -154,13 +157,21 @@ export const createInvoiceDraftRouter = (o) => {
     if (!held.rowCount) throw fail(403, 'INVOICE_DRAFT_AUTHORITY', 'Current scope unavailable.');
     await c.query(
       'select permission_key from role_permissions where role_name=$1 and permission_key=any($2::text[]) order by permission_key for share',
-      [r.user.activeRole, keys],
+      [r.user.activeRole, lockedKeys],
     );
     await c.query(
       'select permission_key from user_permission_grants where user_id=$1 and permission_key=any($2::text[]) order by permission_key for share',
-      [r.user.sub, keys],
+      [r.user.sub, lockedKeys],
     );
     for (const k of keys) await assertCommercialAuthority(c, r, k);
+    if (fixedFeeReport) {
+      try {
+        await assertCommercialAuthority(c, r, fixedFeeReportGrant);
+      } catch (error) {
+        if (error.code !== 'COMMERCIAL_PERMISSION_DENIED') throw error;
+        await assertCommercialAuthority(c, r, fixedFeeIssueGrant);
+      }
+    }
   };
   const context = async (c, r, batchId, lineId = null, cancellationId = null, expectedLineCount = null, priorState = null) => {
     const { rows: [{ available }] } = await c.query(
@@ -460,10 +471,19 @@ export const createInvoiceDraftRouter = (o) => {
     };
   };
   const chargeReports = contractChargeSources.map(({path,source,model})=>[path,source,model]);
+  const authorizeReconciliation = (c, r, path, exporting = false) => {
+    const charge = chargeReports.find(([chargePath]) => chargePath === path);
+    const extras = ['commercial.invoice_export.view'];
+    if (exporting) extras.push('reports.export');
+    const fixedFee = charge?.[1] === 'FIXED_FEE_INSTALLMENT';
+    if (charge && !fixedFee) extras.push(contractChargeGrant(charge[1]));
+    if (path === 'both' || path === 'milestone') extras.push('commercial.milestone_billing.view');
+    return authorize(c, r, 'view', extras, fixedFee);
+  };
   for (const [path,source,model] of chargeReports) {
     router.get('/reconciliation/'+path, handle(false, async (c,r) => {
       const {engagementId,controls} = parse(z.object({engagementId:id,controls:z.literal('1').optional()}).strict(),r.query);
-      await authorize(c,r,'view',['commercial.invoice_export.view',contractChargeGrant(source)]);
+      await authorizeReconciliation(c, r, path);
       const rows = await readChargeBalances(c,scope(r),engagementId,source,model);
       if (!rows) throw fail(404,'BILLING_REPORT_SOURCE','Scoped billing engagement unavailable.');
       const balances = source==='FIXED_FEE_INSTALLMENT'
@@ -484,11 +504,7 @@ export const createInvoiceDraftRouter = (o) => {
       return z.string().date().safeParse(date).success && uuid.safeParse(item).success;
     }).transform(value => value.toLowerCase()).optional(),
   };
-  const portfolioPermissions = (source) => {
-    const charge=chargeReports.find(([path])=>path===source);
-    return ['commercial.invoice_export.view',...(charge ? [contractChargeGrant(charge[1])]
-      : source==='time_and_materials' ? [] : ['commercial.milestone_billing.view'])];
-  };
+
   const portfolioReport = async (c,r,filters,includeToken) => {
     const policy=await unbatchedAgingPolicy(c,o.unbatchedMaxAgeDays,filters.agingAfter);
     if (filters.agingAfter && !policy)
@@ -526,7 +542,7 @@ export const createInvoiceDraftRouter = (o) => {
           .refine((v) => v.start <= v.end),
         r.query,
       );
-      await authorize(c, r, 'view', portfolioPermissions(q.source));
+      await authorizeReconciliation(c, r, q.source);
       const value = await portfolioReport(c, r, q, Boolean(q.forExport));
       return reportResult(c, r, value, value.exceptionCount > 0
         ? { reportKind: 'portfolio', sourceType: q.source, selection: [q.start, q.end] }
@@ -560,10 +576,7 @@ export const createInvoiceDraftRouter = (o) => {
           )
         : parse(z.object({ ...command, engagementId: id }).strict(), r.body);
       fence(r, d.expectedOwnerKey);
-      await authorize(c, r, 'view', [
-        ...(portfolio ? portfolioPermissions(d.source) : ['commercial.invoice_export.view']),
-        'reports.export',
-      ]);
+      await authorizeReconciliation(c, r, portfolio ? d.source : null, true);
       const value = portfolio
         ? await portfolioReport(c, r, d, true)
         : await report(c, r, d.engagementId);

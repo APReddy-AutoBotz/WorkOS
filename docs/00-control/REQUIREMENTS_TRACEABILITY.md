@@ -1378,3 +1378,5 @@ WOS-GOV-001/002/003, WOS-CORE-005, WOS-IAM-005 and WOS-NFR-PRV-003/004. Migratio
 ## WOS-09 commercial draft onboarding
 
 WOS-CTR-001, WOS-CTR-003, WOS-ENG-002, WOS-INT-003, WOS-INT-005 and WOS-GOV-004. The Commercial Drafts CSV records scoped contract and engagement staging, deterministic term references, partial validation, exact replay, protected source lineage and rollback on a failed batch receipt. [Specification](../03-specifications/IMPORT_MIGRATION_ONBOARDING_SPEC.md#commercial-drafts-csv) · [Hosted journey source](../../tests/commercial-draft-import-journey-browser-smoke.mjs)
+
+WOS-RPT-007 and WOS-IAM-005. The fixed-fee reconciliation viewer grant allows scoped engagement and portfolio totals. The commercial drafting journey checks the same confirmed charge and credit with a reader who lacks installment approval, draft acquisition and report export authority. It also checks that reporting in an unassigned legal entity is refused. [Commercial drafting journey](../../tests/commercial-drafting-journey-browser-smoke.mjs)

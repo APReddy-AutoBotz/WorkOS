@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { billingControlFailures } from '../services/billingControlFailures';
-import { captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
+import { canReadChargeReport, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -189,7 +189,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                   setSource(e.target.value as Portfolio['source']);
                 }}
               >
-                {Object.entries(reconciliationGrants).filter(([,permission])=>hasRatePermission(permission)).map(([key])=>
+                {(Object.keys(reconciliationGrants) as ChargeReportSource[]).filter(canReadChargeReport).map(key=>
                   <option key={key} value={key}>{{'fixed-fee':'Fixed-fee installments',retainer:'Retainer periods','service-units':'Managed-service units','service-periods':'Managed-service periods'}[key]}</option>)}
                 <option value="time_and_materials">Time and materials</option>
                 {hasRatePermission('commercial.milestone_billing.view') && (
@@ -336,7 +336,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
             Load billing reconciliation
           </button>
           {message && <p role="status">{message}</p>}
-          {balances && selected?.source && hasRatePermission(reconciliationGrants[selected.source]) && <section aria-label={chargeLabel+' billing balances'}>
+          {balances && selected?.source && canReadChargeReport(selected.source) && <section aria-label={chargeLabel+' billing balances'}>
             <h3>Registered {selected.source==='fixed-fee'?'installments':'charges'} and credits</h3>
             {balances.balances.length ? <table>
               <caption>Current register balances by currency and billing state</caption>

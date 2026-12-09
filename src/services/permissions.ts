@@ -45,6 +45,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'commercial.service_units.policy', module: 'Commercial', label: 'Configure service valuation', description: 'Select an effective operational valuation policy for managed-service engagements.', optIn: true },
   { key: 'commercial.service_units.value', module: 'Commercial', label: 'Value accepted service units', description: 'Retain an operational management value for independently accepted service units.', optIn: true },
   { key: 'commercial.service_units.issue', module: 'Commercial', label: 'Register accepted service units', description: 'Record a contractual charge for independently accepted managed-service units.', optIn: true },
+  { key: 'commercial.fixed_fee_reconciliation.view', module: 'Commercial', label: 'View fixed-fee billing reconciliation', description: 'Inspect scoped installment and credit control totals by engagement or portfolio.', optIn: true },
   { key: 'commercial.fixed_fee_cost.view', module: 'Commercial', label: 'View fixed-fee worker costs', description: 'Inspect scoped approved fixed-fee work and adopted hourly costs.', optIn: true },
   { key: 'commercial.service_cost.view', module: 'Commercial', label: 'View managed-service effort cost', description: 'Inspect scoped worker costs for accepted service effort.', optIn: true },
   { key: 'commercial.service_margin.view', module: 'Commercial', label: 'View managed-service margins', description: 'Read financial period versions for managed-service engagements.', optIn: true },
