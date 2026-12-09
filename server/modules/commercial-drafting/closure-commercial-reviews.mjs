@@ -41,6 +41,36 @@ const exactApplication=`case p.entity_type
       =($1,$2,p.entity_type,p.entity_id,d.id))
 end`;
 
+// Inspect the direct amendment pins without locking lifecycle rows or running an application preview.
+const budgetSourceCurrent=`exists(
+  select 1
+  from commercial_contracts contract
+  join lateral (
+    select e.contract_id from commercial_engagements e
+    where p.entity_type='Engagement' and (e.organization_id,e.legal_entity_id,e.id)=($1,$2,p.entity_id)
+      and e.origin is distinct from 'legacy-neutral'
+    union all
+    select b.contract_id from commercial_project_bindings b
+    where p.entity_type='Project' and (b.organization_id,b.legal_entity_id,b.project_id)=($1,$2,p.entity_id)
+      and b.origin is distinct from 'legacy-neutral'
+  ) source on source.contract_id=contract.id
+  join lateral (
+    select sequence,state from commercial_lifecycle_events
+    where (organization_id,legal_entity_id,entity_type,entity_id)=($1,$2,p.entity_type,p.entity_id)
+    order by sequence desc limit 1
+  ) lifecycle on true
+  left join lateral (
+    select sequence from commercial_amendments
+    where (organization_id,legal_entity_id,entity_type,entity_id)=($1,$2,p.entity_type,p.entity_id)
+    order by sequence desc limit 1
+  ) amendment on true
+  where (contract.organization_id,contract.legal_entity_id)=($1,$2)
+    and lifecycle.state<>'Closed'
+    and lifecycle.sequence::text=d.command->>'expectedLifecycleSequence'
+    and coalesce(amendment.sequence,0)::text=d.command->>'expectedSequence'
+    and contract.latest_version::text=d.command->>'expectedContractVersion'
+)`;
+
 const currentSource=`case p.entity_type
   when 'ContractTerms' then contract_term_review_current(p,d)
   when 'PurchaseOrder' then d.owner_id=p.owner_user_id
@@ -52,6 +82,7 @@ const currentSource=`case p.entity_type
     and po_release_review_terms($1,$2,p.entity_id)=d.after_terms
   when 'TmValuationPolicy' then tm_valuation_policy_review_current(p,d)
   else d.owner_employee_id=budget_approval_owner($1,$2,p.entity_type,p.entity_id)
+    and ${budgetSourceCurrent}
 end`;
 
 const actorScope={organization:'$1',legalEntity:'$2',user:'$3::uuid',role:'$4'};
