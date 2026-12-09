@@ -31,8 +31,10 @@ export const AssignmentCreationApprovals = () => {
   const lease = useApprovalLease(() => { setOverdue(false);setRows([]); setNext(null); setReference(''); setPage(null); setReason(''); setReceipt(null); });
   const load = (after: string | null = null, overdueOnly = false) => lease.run('assignment', false, async (c, live) => { const r = await service.creations(c, after, overdueOnly); if (live()) { setOverdue(overdueOnly); setRows(v => after ? [...v, ...r.instances] : r.instances); setNext(r.nextAfter); } });
   const inspect = (id: string) => lease.run('assignment', false, async (c, live) => { const r = await service.creation(id, c); if (live()) { setPage(r); setReference(id); setReason(''); setReceipt(null); } });
-  const v = page?.instance, stage = v?.state.currentStage === null || !v ? null : v.policy.definition.stages[v.state.currentStage], c = captureWorkApprovalContext('assignment-decide');
-  const canDecide = Boolean(v?.state.status === 'Pending' && v&&canActAtStage(v.policy.definition.stages,v.delegations,v.state.currentStage,page?.actorUserId,c?.activeRole) && v.currentVersionId === null && v.currentRevision === v.sourceRevision);
+  const v = page?.instance, stage = v?.state.currentStage ?? null, c = captureWorkApprovalContext('assignment-decide');
+  const canDecide = Boolean(v?.state.status === 'Pending' && !v.reviewerUnavailable &&
+    canActAtStage(v.policy.definition.stages,v.delegations,stage,page?.actorUserId,c?.activeRole) &&
+    v.currentVersionId === null && v.currentRevision === v.sourceRevision);
   const decide = (decision: 'Approved' | 'Rejected') => { if (page) void lease.run('assignment-decide', true, async (context, live) => { const r = await service.decide(page, decision, reason, crypto.randomUUID(), context); if (live()) { setReceipt(r.receipt); setPage(null); setReason(''); } }); };
     const withdraw = (why: string) => {
         if (!page || !lease.isOwned()) return;
@@ -53,6 +55,7 @@ export const AssignmentCreationApprovals = () => {
     {lease.notice && <p role="status">{lease.notice}</p>}
     {v && <article aria-label="Current assignment creation approval"><p>Request {v.id} · {v.state.status} · Worker {v.worker.name} · Project {v.projectId}</p><p>{v.proposed.role ?? 'No role'} · {v.proposed.quantityExact}{v.proposed.quantityUnit==='hours'?'h':'%'} · {v.proposed.startsOn}–{v.proposed.endsOn} · {v.proposed.status} · {v.proposed.billable ? 'Billable within source authority' : 'Non-billable'}</p><p>{v.proposed.comment}</p><p>{v.currentVersionId ? 'Effective assignment version exists; inspect the source for current planning.' : 'No effective assignment version exists for this request.'} Reserved identity {v.assignmentId}</p><p>Request reason: {v.reason}</p>
       <StageDeadline deadline={v.stageDeadline}/><OverdueDeliveryHistory rows={v.overdueDeliveries}/><CanonicalDelegationEvidence bindings={v.delegations} transitions={v.transitions}/>
+      {stage !== null && <p>Stage {stage + 1} of {v.policy.definition.stages.length} · Named role {v.policy.definition.stages[stage].role}</p>}
       <AssignmentProposalWithdrawal key={v.id} instance={v} disabled={lease.waiting || lease.phase === 'uncertain'} onWithdraw={withdraw}/>
       {canDecide && <fieldset disabled={lease.waiting || lease.phase === 'uncertain'}><legend>Named current creation stage</legend><label>Creation decision reason<input aria-label="Creation decision reason" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} /></label><button disabled={!reason.trim()} onClick={() => decide('Approved')}>Approve assignment creation stage</button><button disabled={!reason.trim()} onClick={() => decide('Rejected')}>Reject assignment creation stage</button></fieldset>}
       <section aria-label="Immutable assignment creation stage history">{v.transitions.map(t => <p key={t.id}>Stage {t.stage + 1} · {t.decision} · {t.reason} · Outcome {t.outcome.status}</p>)}</section>{v.notificationFailures.map(f => <p key={f.sequence}>Informational completion unavailable for decision {f.sequence}; retained source outcome is unchanged.</p>)}

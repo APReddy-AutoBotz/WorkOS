@@ -133,16 +133,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }
             const {rows:[late]}=await pool.query("select id from assignment_approval_instances where reason='Synthetic late accepted material proposal'");
             assert.ok(late);
-            await r.goto(url);
-            const recovered=await readProposal(r,late.id);
-            const withdraw=recovered.getByRole('button',{name:'Withdraw assignment proposal',exact:true});
-            assert.equal(await withdraw.isDisabled(),true);
-            await recovered.getByLabel('Withdrawal reason',{exact:true}).fill('Synthetic withdraw before applying a new reviewer policy');
-            const withdrawal=r.waitForResponse(v=>new URL(v.url()).pathname===base+'/instances/'+late.id+'/withdrawals' && v.request().method()==='POST');
-            await withdraw.click();
-            assert.equal((await withdrawal).status(),201);
-            const saved=recovered.getByRole('region',{name:'Assignment withdrawal receipt'});
-            await saved.getByText('Synthetic withdraw before applying a new reviewer policy',{exact:true}).waitFor();
+            const firstStageReason='Synthetic retained material decision before reviewer access loss';
+            assert.equal((await approve(a,late.id,firstStageReason)).receipt.outcome.status,'Pending');
+            const setReviewerScope=active=>pool.query(
+                'update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+                [identities.second.id,f.organizationId,f.legalEntityId,active]);
+            assert.equal((await setReviewerScope(false)).rowCount,1);
+            try {
+                await r.goto(url);
+                const recovered=await readProposal(r,late.id);
+                await recovered.getByText('The named reviewer for the current stage no longer has decision authority.',{exact:true}).waitFor();
+                const withdraw=recovered.getByRole('button',{name:'Withdraw assignment proposal',exact:true});
+                assert.equal(await withdraw.isDisabled(),true);
+                await recovered.getByLabel('Withdrawal reason',{exact:true}).fill('Synthetic withdraw before applying a new reviewer policy');
+                const withdrawal=r.waitForResponse(v=>new URL(v.url()).pathname===base+'/instances/'+late.id+'/withdrawals' && v.request().method()==='POST');
+                await withdraw.click();
+                assert.equal((await withdrawal).status(),201);
+                const saved=recovered.getByRole('region',{name:'Assignment withdrawal receipt'});
+                await saved.getByText('Synthetic withdraw before applying a new reviewer policy',{exact:true}).waitFor();
+                await recovered.getByRole('region',{name:'Immutable material assignment stage history'}).getByText(new RegExp(firstStageReason)).waitFor();
+            } finally {
+                await setReviewerScope(true);
+            }
             await a.goto(url);
             const oldReviewer=await readProposal(a,late.id);
             await oldReviewer.getByRole('region',{name:'Assignment withdrawal receipt'}).waitFor();

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
 import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
-import { seedAssignmentApproval, assignmentApprovalDefinition, ASSIGNMENT_APPROVAL_BASE as base } from './support/assignment-approval-test.mjs';
+import { seedAssignmentApproval, assignmentApprovalDefinition, decideAssignment, ASSIGNMENT_APPROVAL_BASE as base } from './support/assignment-approval-test.mjs';
 import { actualCapacityDefinition } from './support/actual-work-test.mjs';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import { nativeCheckpoint } from '../shared/native-forecast.mjs';
@@ -87,18 +87,34 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const accepted = await result(received, 201); lateInstance=accepted.instance; assert.equal(await latePanel.getByRole('article', { name: 'Recorded assignment creation request', exact: true }).count(), 0); assert.equal(await latePanel.getByLabel('Creation request reason', { exact: true }).count(), 0);
         assert.equal((await pool.query('select count(*)::int n from assignment_approval_instances where id=$1', [accepted.instance.id])).rows[0].n, 1); assert.equal((await pool.query('select count(*)::int n from project_allocations where id=$1', [accepted.instance.assignmentId])).rows[0].n, 0);
       } finally { if (open) await blocker.query('rollback'); blocker.release(); }
-      await r.goto(url);
-      await nav(r,'Creation approvals');
-      const pendingCreation=region(r,'Governed assignment creation approvals');
-      await pendingCreation.getByLabel('Creation approval reference',{exact:true}).fill(lateInstance.id);
-      const selection=reply(r,base+'/creation-instances/'+lateInstance.id);
-      await pendingCreation.getByRole('button',{name:'Load current creation approval',exact:true}).click();
-      assert.equal((await result(selection)).instance.canWithdraw,true);
-      await pendingCreation.getByLabel('Withdrawal reason',{exact:true}).fill('Synthetic withdraw unused creation');
-      const withdrawn=reply(r,base+'/instances/'+lateInstance.id+'/withdrawals','POST');
-      await pendingCreation.getByRole('button',{name:'Withdraw assignment proposal',exact:true}).click();
-      assert.equal((await result(withdrawn,201)).instance.state.status,'Cancelled');
-      await pendingCreation.getByRole('region',{name:'Assignment withdrawal receipt'}).getByText('Synthetic withdraw unused creation',{exact:true}).waitFor();
+      const earlier=await decideAssignment(request,ids.manager,lateInstance);
+      assert.equal(earlier.status,201,JSON.stringify(earlier.body));
+      assert.equal(earlier.body.receipt.outcome.status,'Pending');
+      const setReviewerScope=active=>pool.query(
+        'update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+        [ids.second.id,f.organizationId,f.legalEntityId,active]);
+      assert.equal((await setReviewerScope(false)).rowCount,1);
+      try {
+        await r.goto(url);
+        await nav(r,'Creation approvals');
+        const pendingCreation=region(r,'Governed assignment creation approvals');
+        await pendingCreation.getByLabel('Creation approval reference',{exact:true}).fill(lateInstance.id);
+        const selection=reply(r,base+'/creation-instances/'+lateInstance.id);
+        await pendingCreation.getByRole('button',{name:'Load current creation approval',exact:true}).click();
+        const {instance:unavailable}=await result(selection);
+        assert.equal(unavailable.canWithdraw,true);
+        assert.equal(unavailable.reviewerUnavailable,true);
+        await pendingCreation.getByText('The named reviewer for the current stage no longer has decision authority.',{exact:true}).waitFor();
+        await pendingCreation.getByLabel('Withdrawal reason',{exact:true}).fill('Synthetic withdraw unused creation');
+        const withdrawn=reply(r,base+'/instances/'+lateInstance.id+'/withdrawals','POST');
+        await pendingCreation.getByRole('button',{name:'Withdraw assignment proposal',exact:true}).click();
+        const {instance:closed}=await result(withdrawn,201);
+        assert.equal(closed.state.status,'Cancelled');
+        assert.deepEqual(closed.transitions,[earlier.body.receipt]);
+        await pendingCreation.getByRole('region',{name:'Assignment withdrawal receipt'}).getByText('Synthetic withdraw unused creation',{exact:true}).waitFor();
+      } finally {
+        await setReviewerScope(true);
+      }
       assert.equal((await pool.query('select count(*)::int n from project_allocations where id=$1',[lateInstance.assignmentId])).rows[0].n,0);
       assert.deepEqual(errors, []); assert.deepEqual(external, []);
       console.log('Connected creation React/API/PostgreSQL receipt:', JSON.stringify({ today, demandId, instanceId: instance.id, assignmentId: instance.assignmentId, v1: versions[0].id, pendingNativePercent: '0', approvedNativePercent: '20', demandStatus: 'Open', canonicalWorkerRead: true }));

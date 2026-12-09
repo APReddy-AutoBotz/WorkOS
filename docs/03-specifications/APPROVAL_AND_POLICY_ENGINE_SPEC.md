@@ -190,7 +190,9 @@ The withdrawal receipt, cancelled compatibility record, correction status and be
 
 The original requester can withdraw an inspected creation or material-change proposal in the original active role and legal entity. The requester must retain assignment management and worker/project access. The command binds the retained source and current decision sequence. The withdrawal receipt, Cancelled projection and before/after audit commit together. Same-request replay returns the original receipt. A completed, rejected, withdrawn or changed stage refuses a new withdrawal.
 
-Withdrawal preserves the existing allocation, source versions, decisions and delivered notices. The retired proposal cannot receive another decision, enter project closure counts or create new stage reminders. Load the current policy before filing a new proposal after a reviewer changes.
+Inspection checks the current named reviewer against the same held role, assignment permissions, independence and worker/project scope used by the decision command. When a current reviewer loses authority, the inspected pending proposal shows a warning. An existing delegation still requires the original named reviewer to retain authority. Use the original requester’s withdrawal and submit a new proposal after the replacement policy takes effect.
+
+Withdrawal preserves the existing allocation, source versions, decisions and delivered notices. The retired proposal cannot receive another decision, enter project closure counts or create new stage reminders.
 
 ## Recover a configured leave request
 

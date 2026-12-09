@@ -1502,7 +1502,7 @@ A permission or stage refusal leaves that item unchanged. Reload and inspect the
 
 ### Withdraw a pending assignment proposal
 
-Open the retained creation or material-change proposal from the original requester account and role. Inspect the current stage, enter a reason and select **Withdraw assignment proposal**. Reload the same proposal after an uncertain response. A committed withdrawal displays a Cancelled state and a retained receipt. The corresponding **Withdraw Assignment Proposal** audit shows the before and after stage and source token. Load the effective policy before making a new proposal. The original allocation and planning history remain available.
+Open the retained creation or material-change proposal from the original requester account and role. The inspection warns if the current named reviewer has lost decision authority. Ask the policy manager to publish an effective replacement policy. Inspect the current stage, enter a reason and select **Withdraw assignment proposal**. Reload the same proposal after an uncertain response. A committed withdrawal displays a Cancelled state and a retained receipt. The corresponding **Withdraw Assignment Proposal** audit shows the before and after stage and source token. Load the effective policy before making a new proposal. The original allocation and planning history remain available.
 
 Deploy migration 220 before enabling the withdrawal command. If reverting the application, leave the migration installed. Its database guard continues to refuse decisions on withdrawn proposals. Restore the current application to display their receipt and Cancelled state.
 
