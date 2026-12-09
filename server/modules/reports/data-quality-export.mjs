@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
 import {quoteCsvCell} from '../../../shared/csv-cell.mjs';
 
-const headers = ['generatedAt','confidenceScore','issueType','entityType','entityId','entity','owner','impact','suggestedAction'];
+const rateEvidenceColumns = ['severity','workDate','rateKind','submissionId','decisionId','projectBindingId','engagementId'];
+const headers = ['generatedAt','confidenceScore','issueType','entityType','entityId','entity','owner','impact','suggestedAction',...rateEvidenceColumns];
 
 export function dataQualityExport({pool, getDataQualityPayload, audit}) {
   return async (req, res, next) => {
@@ -17,8 +18,9 @@ export function dataQualityExport({pool, getDataQualityPayload, audit}) {
       const rows = report.issues.map(issue => [
         generatedAt, score, issue.issue_type, issue.entity_type, issue.entity_id,
         issue.entity, issue.owner, issue.impact, issue.suggested_action,
+        ...rateEvidenceColumns.map(key => issue.evidence?.[key] ?? ''),
       ]);
-      if (!rows.length) rows.push([generatedAt,score,'No open issues','','','','','','']);
+      if (!rows.length) rows.push([generatedAt,score,'No open issues',...Array(headers.length - 3).fill('')]);
       const csv = [headers,...rows].map(row => row.map(quoteCsvCell).join(',')).join('\n');
       const fileName = 'data-quality-report-' + generatedAt.slice(0,10) + '.csv';
       await audit(client,req,{

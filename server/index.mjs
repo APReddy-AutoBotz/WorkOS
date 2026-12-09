@@ -135,6 +135,7 @@ import {actualUtilizationExport} from './modules/reports/actual-utilization-expo
 import {forecastUtilizationExport} from './modules/reports/forecast-utilization-export.mjs';
 import {createOperationalRegisterExport} from './modules/reports/operational-register-export.mjs';
 import {nativeCheckpoint} from '../shared/native-forecast.mjs';
+import {dataQualityRateIssues} from './modules/reports/data-quality-rate-issues.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
@@ -5414,6 +5415,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');
   const projectScopeWhere = buildProjectScopeWhere(req, params, 'p');
   const projectOnly = '$' + params.push(req.user.activeRole === 'ProjectManager');
+  const rateIssues = dataQualityRateIssues(req, params);
   const result = await db.query(`
     with scoped_employees as (
       select e.*
@@ -5432,7 +5434,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       join scoped_projects p on p.id = pa.project_id
         and p.organization_id=pa.organization_id and p.legal_entity_id=pa.legal_entity_id
     ),
-    issues as (
+    operational_issues as (
       select
         'Employee' as entity_type,
         e.id as entity_id,
@@ -5506,6 +5508,9 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       union all
 
       ${dataQualityLateSubmissionIssues(projectOnly)}
+    ), issues as (
+      select operational_issues.*, null::jsonb evidence from operational_issues
+      ${rateIssues}
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
     ), page as (
@@ -5515,7 +5520,8 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
     select (select count(*)::int from scoped_employees) as total_records,
       coalesce((select sum(count)::int from counts), 0) as issue_count,
       coalesce((select json_object_agg(issue_type, count) from counts), '{}') as by_type,
-      coalesce((select json_agg(page order by issue_type, entity, entity_type, entity_id) from page), '[]') as issues
+      coalesce((select json_agg(case when evidence is null then to_jsonb(page)-'evidence' else to_jsonb(page) end
+        order by issue_type, entity, entity_type, entity_id) from page), '[]') as issues
   `, [...params, limit, offset]);
   const {total_records: totalRecords, issue_count: issueCount, by_type: byType, issues} = result.rows[0];
   const denominator = Math.max(totalRecords * 4, 1);

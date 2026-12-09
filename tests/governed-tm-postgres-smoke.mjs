@@ -1,7 +1,8 @@
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {runMigrations} from '../server/migration-runner.mjs';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import {parseCsv} from './support/csv-output-test.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -23,6 +24,7 @@ import {
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import { assertCommercialSourceLineageAudit, withMissingCommercialSourceLineage } from './support/commercial-source-lineage-audit-test.mjs';
+const checkRateReportBrowser = process.argv.includes('--rate-report-browser');
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -51,8 +53,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
-    async ({ request }) => {
+    { databaseUrl, identities: ids, serveStatic: checkRateReportBrowser, onServerError: (s) => process.stderr.write(s) },
+    async ({ request, baseUrl, tokenFor }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
           contract: {
@@ -97,9 +99,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           'approval.rejected_or_correction_required',
           'approval.completed',
         ],
-        makeRate = async (kind, amount, priority = 1, adoptNow = true, currency = 'USD') => {
-          const bindingType = kind === 'billing' ? 'contract' : 'worker',
-            bindingId = kind === 'billing' ? roots.contract.id : f.ownerId,
+        makeRate = async (kind, amount, priority = 1, adoptNow = true, currency = 'USD',
+          {rateRoots=roots,rateWorker=f.ownerId,billingBinding='contract'} = {}) => {
+          const bindingType = kind === 'billing' ? billingBinding : 'worker',
+            bindingId = kind === 'billing' ? rateRoots[billingBinding].id : rateWorker,
             candidate = ok(
               await request(candidates + '/candidates', {
                 method: 'POST',
@@ -355,10 +358,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           reason: 'Synthetic governed calculation',
         };
       assert.equal((await request(base + '/valuations', { method: 'POST', body: cmd })).status, 409);
-      const decide = async (identity) => {
-        const v = ok(await request(work + '/instances/' + submitted.instance.id)).instance;
+      const decide = async (identity, instanceId = submitted.instance.id) => {
+        const v = ok(await request(work + '/instances/' + instanceId)).instance;
         return ok(
-          await request(work + '/instances/' + submitted.instance.id + '/decisions', {
+          await request(work + '/instances/' + instanceId + '/decisions', {
             method: 'POST',
             identity,
             body: {
@@ -448,6 +451,127 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.equal(quality.issues.some(row=>row.entity_id===entry.entryId),false);
       assert.doesNotMatch(JSON.stringify(quality.issues.filter(row=>row.entity_id===outsideEntry)),
         new RegExp(roots.contract.id+'|'+roots.engagement.id));
+
+      const qualityRoots = await createAmendmentHierarchy(request, 'SYN-TM-RATE-QUALITY', {
+        contract: {model: 'time_and_materials', startsOn: fx.today, endsOn: end, effectiveFrom: fx.today, currency: 'USD'},
+        engagement: {startsOn: fx.today, endsOn: end, currency: 'USD'},
+        project: {startsOn: fx.today, endsOn: end},
+      });
+      const worker = ids.optional;
+      ok(await request('/api/allocations', {
+        method:'POST',body:{employee_id:worker.employeeRecordId,project_id:qualityRoots.project.id,percentage:20,
+          start_date:fx.today,end_date:fx.today,billable:true,status:'Active'},
+      }));
+      const workToPrice = await submitStagedWork(request, worker, fx.today, {entries:[{
+        project_id:qualityRoots.project.id,work_type:'Project Work',category_code:'BILL',work_date:fx.today,
+        hours:'2.25',billable:true,remark:'Synthetic work for the rate exception report',
+      }]});
+      const {rows:[submittedForPricing]} = await pool.query('select entries from work_submission_evidence where id=$1',
+        [workToPrice.instance.submissionId]);
+      const rateLine = submittedForPricing.entries[0];
+      const reportPath = '/api/reports/data-quality';
+      const rateReport = async (options) => {
+        const result = ok(await request(reportPath, options));
+        return result.issues.filter(issue=>issue.entity_id===rateLine.entryId && issue.evidence?.rateKind);
+      };
+      assert.deepEqual(await rateReport(), []);
+      await decide(ids.manager, workToPrice.instance.id);
+      assert.deepEqual(await rateReport(), []);
+      await decide(ids.second, workToPrice.instance.id);
+      const {rows:[approval]} = await pool.query("select id from work_submission_decisions where submission_id=$1 and status='Approved'",
+        [workToPrice.instance.submissionId]);
+
+      const source = {rateRoots:qualityRoots,rateWorker:worker.employeeRecordId};
+      const billingReview = await makeRate('billing','72.9876',1,false,'USD',source);
+      const costReview = await makeRate('cost','37.9876',1,false,'USD',source);
+      const resolver = async kind=>ok(await request(adoptions+'/resolve?'+new URLSearchParams({
+        kind,sourceId:kind==='billing'?qualityRoots.engagement.id:worker.employeeRecordId,
+        asOf:fx.today,currency:'USD',unit:'HOUR',
+      }))).result;
+      const missing = await rateReport();
+      assert.deepEqual(missing.map(row=>row.issue_type), ['Missing billing rate','Missing cost rate']);
+      assert.equal(await resolver('billing'), 'missing');
+      assert.equal(await resolver('cost'), 'missing');
+      for (const [index, rateKind] of ['billing','cost'].entries()) {
+        assert.deepEqual(missing[index].evidence, {
+          severity:'High',workDate:fx.today,rateKind,submissionId:workToPrice.instance.submissionId,
+          decisionId:approval.id,projectBindingId:rateLine.bindingId,engagementId:qualityRoots.engagement.id,
+        });
+        assert.ok(missing[index].owner);
+        assert.match(missing[index].suggested_action,/adopt/);
+      }
+      assert.doesNotMatch(JSON.stringify(missing), /72\.9876|37\.9876|candidateId|adoptionId|priority/);
+      await pool.query("insert into user_permission_grants(user_id,permission_key) values($1,'reports.export') on conflict do nothing",[ids.manager.id]);
+      const exportResponse = await request(reportPath+'/export',{method:'POST',body:{}});
+      const exported = ok(exportResponse);
+      const [head,...rows] = parseCsv(exported.csv);
+      const priced = rows.filter(row=>row[head.indexOf('entityId')]===rateLine.entryId && row[head.indexOf('rateKind')]);
+      assert.deepEqual(priced.map(row=>row[head.indexOf('issueType')]),missing.map(row=>row.issue_type));
+      assert.ok(priced.every(row=>row[head.indexOf('workDate')]===fx.today && row[head.indexOf('decisionId')]===approval.id));
+      assert.doesNotMatch(exported.csv,/72\.9876|37\.9876/);
+      const {rows:[exportAudit]} = await pool.query(
+        "select new_value from audit_logs where operation_id=$1 and action='Export Data Quality'",
+        [exportResponse.response.headers.get('x-operation-id')]);
+      assert.equal(exportAudit.new_value.sha256,createHash('sha256').update(exported.csv).digest('hex'));
+      if (checkRateReportBrowser) {
+        const {chromium} = await import('playwright');
+        const browser = await chromium.launch();
+        try {
+          const page = await browser.newPage();
+          const identity = ok(await request('/api/auth/me'));
+          const session = {id:identity.employeeRecordId || identity.employeeId || identity.id,
+            employeeId:identity.employeeId,userName:identity.username,name:identity.name || identity.username,
+            email:identity.email,role:identity.activeRole,availableRoles:identity.roles,
+            permissions:identity.permissions,permissionRole:identity.permissionRole};
+          await page.addInitScript(({token,session,scope})=>{
+            sessionStorage.setItem('workos_api_token',token);
+            sessionStorage.setItem('workos_session',JSON.stringify(session));
+            sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+          },{token:tokenFor(ids.manager),session,scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}});
+          const reportResponse = page.waitForResponse(response=>new URL(response.url()).pathname===reportPath,{timeout:12000});
+          await page.goto(baseUrl+reportPath.replace('/api',''));
+          assert.equal((await reportResponse).status(),200);
+          const row = page.getByRole('row').filter({has:page.getByText('Missing billing rate',{exact:true})});
+          await row.getByText(missing[0].owner,{exact:true}).waitFor();
+          await row.getByText('Approved work evidence',{exact:true}).click();
+          await row.getByText('Decision '+approval.id,{exact:true}).waitFor();
+          await row.getByText('High severity · Work date '+fx.today,{exact:true}).waitFor();
+        } finally {
+          await browser.close();
+        }
+      }
+
+      const limitedKeys = ['reports.data_quality','commercial.contracts.view','commercial.rate_candidates.view','employees.view'];
+      await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',
+        [worker.id,limitedKeys]);
+      assert.deepEqual((await rateReport({identity:worker})).map(row=>row.issue_type), ['Missing billing rate']);
+      await pool.query("delete from user_permission_grants where user_id=$1 and permission_key='commercial.rate_candidates.view'",[worker.id]);
+      assert.deepEqual(await rateReport({identity:worker}), []);
+      await pool.query('insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing',
+        [ids.first.id,[...limitedKeys,'commercial.cost_candidates.view']]);
+      assert.deepEqual(await rateReport({identity:ids.first}), []);
+      assert.equal((await request(reportPath,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}})).status,403);
+
+      const adoptRate = async command => ok(await request(adoptions+'/adoptions',{method:'POST',body:command}),201).adoption;
+      await adoptRate(billingReview);
+      assert.deepEqual((await rateReport()).map(row=>row.issue_type), ['Missing cost rate']);
+      await adoptRate(costReview);
+      assert.deepEqual(await rateReport(), []);
+
+      await makeRate('billing','74.9876',1,true,'USD',{...source,billingBinding:'engagement'});
+      await makeRate('cost','39.9876',1,true,'USD',source);
+      const conflicts = await rateReport();
+      assert.deepEqual(conflicts.map(row=>row.issue_type), ['Conflicting billing rates','Conflicting cost rates']);
+      assert.equal(await resolver('billing'), 'conflict');
+      assert.equal(await resolver('cost'), 'conflict');
+      assert.doesNotMatch(JSON.stringify(conflicts), /72\.9876|74\.9876|37\.9876|39\.9876|candidateId|adoptionId|priority":/);
+      await makeRate('billing','76.9876',2,true,'USD',source);
+      await makeRate('cost','41.9876',2,true,'USD',source);
+      assert.deepEqual(await rateReport(), []);
+      assert.equal(await resolver('billing'), 'source');
+      assert.equal(await resolver('cost'), 'source');
+      console.log('Data Quality rate exceptions matched adopted source resolution and the audited CSV under current rate, worker and project scope.');
+
 
       assert.deepEqual(
         {

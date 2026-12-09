@@ -427,6 +427,10 @@ Apply migration 229 to enable system-attributed weekly submission notices. Leave
 
 An absent worker account, unavailable escalation owner or refused persistence produces a scoped `work-period-notice-scheduling-unavailable` log with the operation ID and leaves the notice uncommitted. The worker revisits candidates after the source or recipient issue is corrected. Look up the immutable **System** evaluation in deadline history. Clear the setting and restart to stop scheduled evaluation. Keep migration 229 and retained history for application recovery.
 
+### Review adopted rate exceptions
+
+Open Data Quality or download its audited CSV to see missing or conflicting adopted hourly rates for approved billable T&M work awaiting valuation. Review the exact work date and retained submission, decision and project binding with the owner shown. For a missing rate, adopt an applicable reviewed source. For a conflict, resolve the overlapping top-priority sources through the governed rate workflow, then refresh the report. Billing and cost exceptions use their own current permissions and both require visible worker and project records. The CSV appends rate evidence columns after the existing fields.
+
 ### External work-period notices
 
 Apply migration 162 before enabling external work-period notices. In Notifications, select **Work-period submission due** or **Work-period submission overdue** under **External delivery event**. An authorized settings operator can publish an independent Email or Teams policy for each event and legal entity. Enter plain subject and message text that directs recipients to the signed-in workspace. The operator's existing deadline evaluation records the in-app notice for the required relationships and queues the configured external channels in the same transaction.

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import {rateSourceReadPermissions} from './adopted-rate-source.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 
 const id = z.string().min(1).max(200),
@@ -54,10 +55,8 @@ const parse = (s, v) => {
 };
 const authorize = async (c, r, k, write = false) => {
   const keys = [
-    'commercial.contracts.view',
-    permission(k),
+    ...rateSourceReadPermissions(k),
     ...(write ? [permission(k, true)] : []),
-    ...(k === 'cost' ? ['employees.view'] : []),
   ].sort();
   const held = await c.query(
     'select 1 from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3 and active for share',

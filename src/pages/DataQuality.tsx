@@ -289,13 +289,21 @@ export const DataQuality = () => {
                 {visibleIssues.map(issue => (
                   <tr key={`${issue.entityType}-${issue.entityId}-${issue.issueType}`} className="align-top hover:bg-orange-50/40">
                     <td className="px-5 py-4">
-                      <Badge variant="warning">{issue.issueType}</Badge>
+                      <Badge variant={issue.rateEvidence ? 'danger' : 'warning'}>{issue.issueType}</Badge>
                       <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-body/40">{issue.entityType}</p>
                     </td>
                     <td className="px-5 py-4 text-xs font-bold text-heading">
                       {issue.entityType === 'Employee' ? (
                         <Link to={`/employees/${issue.entityId}`} className="hover:text-primary">{issue.entity}</Link>
                       ) : issue.entity}
+                      {issue.rateEvidence && <details className="mt-2 max-w-xs break-all font-medium text-body">
+                        <summary className="cursor-pointer">Approved work evidence</summary>
+                        <p>{issue.rateEvidence.severity} severity · Work date {issue.rateEvidence.workDate}</p>
+                        <p>Submission {issue.rateEvidence.submissionId}</p>
+                        <p>Decision {issue.rateEvidence.decisionId}</p>
+                        <p>Project binding {issue.rateEvidence.projectBindingId}</p>
+                        <p>Engagement {issue.rateEvidence.engagementId}</p>
+                      </details>}
                     </td>
                     <td className="px-5 py-4 text-xs font-medium text-body/70">{issue.owner}</td>
                     <td className="max-w-xs px-5 py-4 text-xs font-medium leading-relaxed text-body/70">{issue.impact}</td>

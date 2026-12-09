@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Adopted rate exceptions (WOS-RPT-004/005/006).** Data Quality and the audited CSV identify missing or conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each row uses the work date and the current viewer's authority for its rate kind. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
 **Production browser controls (WOS-NFR-SEC-009).** The app sets content-type and frame protections and a content security policy on production responses. Browser state-changing API calls use the configured application origin. The packaged identity test exercises the same-origin and denied-origin paths. [WOS-08 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/10)
 
 **Scheduled weekly submission notices (WOS-INT-002/003/005, WOS-TIM-007 and WOS-CORE-005).** Deployment operators can enable the existing due and overdue events from an explicit UTC start date. The worker rechecks adopted source authority and current recipients. It retains a system evaluation, the mandatory in-app receipts and configured channel decisions under the same transaction. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#scheduled-work-period-notices)
