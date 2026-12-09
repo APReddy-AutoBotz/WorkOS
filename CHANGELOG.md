@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## Permission review
 
+- Permission Settings applies committed values and recovers current permissions after an interrupted save.
+
 - Access Preview shows the effective permission keys for one assigned active role and legal entity.
 
 ## [Unreleased]
