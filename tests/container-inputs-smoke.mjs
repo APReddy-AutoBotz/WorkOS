@@ -86,7 +86,8 @@ for (const lane of [commercialPolicy,leaveDelegation,journeys,approvalBrowserJou
   assert.match(lane, /^    services: \*test_services$/m);
   assert.match(lane, /^    env: \*test_env$/m);
 }
-for (const lane of [approvalBrowserJourneys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys]) {
+assert.match(commercialPolicy, /^      - &chromium$/m);
+for (const lane of [journeys,approvalBrowserJourneys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys]) {
   assert.match(lane, /^      - \*chromium$/m);
 }
 assert.match(leaveDelegation, /^      - name: Verify calendar leave intake and decisions in PostgreSQL$/m);

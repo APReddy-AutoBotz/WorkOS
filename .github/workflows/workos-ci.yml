@@ -238,6 +238,14 @@ jobs:
       - *install
       - *build
 
+      - &chromium
+        name: Install Chromium for synthetic browser checks
+        run: |
+          npx --no-install playwright install chromium
+          if ! node --input-type=module -e "import {chromium} from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
+            npx --no-install playwright install-deps chromium
+          fi
+
       - name: Verify governed amendments PostgreSQL migration and API acceptance
         run: npm run test:commercial-amendments-postgres
 
@@ -302,13 +310,7 @@ jobs:
       - *install
       - *build
 
-      - &chromium
-        name: Install Chromium for synthetic browser checks
-        run: |
-          npx --no-install playwright install chromium
-          if ! node --input-type=module -e "import {chromium} from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
-            npx --no-install playwright install-deps chromium
-          fi
+      - *chromium
 
       - name: Verify concurrent deployment settings audit and rollback
         run: node tests/settings-audit-postgres-smoke.mjs
