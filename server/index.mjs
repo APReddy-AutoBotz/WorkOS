@@ -115,7 +115,7 @@ import {createImportHistoryRouter} from './modules/imports/import-history-router
 import {parseImportBillable} from '../shared/import-billability.mjs';
 import {createProjectImportRouter} from './modules/imports/project-import-router.mjs';
 import {createOperationalImportRouter} from './modules/imports/operational-import-router.mjs';
-import {resolveWorklogProviderMode} from './modules/imports/worklog-provider.mjs';
+import {resolveWorklogProviderMode,worklogMappingCodes} from './modules/imports/worklog-provider.mjs';
 import {createProjectCodeLockKey, createScopedIdempotencyLockKey, hashEmployeeImportRequest, hashImportRequest, normalizeEmployeeImportClientErrors, normalizeIdempotencyKey, redactCredentialEchoes} from './modules/imports/idempotency.mjs';
 import {createIntegrationHistoryRouter} from './modules/integrations/integration-history-router.mjs';
 import {createNotificationRouter} from './modules/notifications/notification-router.mjs';
@@ -4049,13 +4049,22 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
         $1::text as identity_provider,
         $2::text as teams_provider,
         $3::text as email_provider,
-        (select json_build_object('status', batch.status, 'errors', batch.error_rows, 'recordedAt', batch.created_at)
+        (select json_strip_nulls(json_build_object('status', batch.status, 'errors', batch.error_rows,
+           'recordedAt', batch.created_at, 'mappingGaps', (
+             select json_build_object('worker', count(*) filter (where issue->>'code'=any($7::text[])),
+               'project', count(*) filter (where issue->>'code'=any($8::text[])))
+             from jsonb_array_elements(case when jsonb_typeof(batch.errors)='array' then batch.errors else '[]'::jsonb end) issue
+             where issue->>'code'=any($7::text[]) or issue->>'code'=any($8::text[])
+             having count(*)>0
+           )))
          from import_export_logs batch
-         join import_export_idempotency receipt on receipt.batch_id=batch.id and receipt.channel=batch.channel
          where batch.organization_id=$4 and batch.legal_entity_id=$5
            and batch.operation='Import' and batch.channel='Timesheet Import'
            and batch.schema_version='timesheet-import/1'
            and batch.status <> 'Dry Run' and not coalesce(batch.dry_run, false)
+           and exists(select from import_export_idempotency receipt where receipt.batch_id=batch.id
+             and (receipt.organization_id,receipt.legal_entity_id,receipt.channel) =
+                 (batch.organization_id,batch.legal_entity_id,batch.channel))
          order by batch.created_at desc, batch.id desc limit 1) as latest_worklog_apply,
         (select json_build_object('status', attempt.result, 'recordedAt', attempt.attempted_at)
          from invoice_provider_exports reservation
@@ -4095,7 +4104,8 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
           select 1 from teams_user_links tul where tul.employee_id = ae.id and tul.status = 'Linked'
         )) as missing_teams_links
     `, [process.env.IDENTITY_PROVIDER || 'local', teamsProvider, emailProvider,
-      req.organizationScope.organizationId, req.organizationScope.legalEntityId, financeProvider?.destinationHash ?? null]);
+      req.organizationScope.organizationId, req.organizationScope.legalEntityId, financeProvider?.destinationHash ?? null,
+      Object.values(worklogMappingCodes.worker), Object.values(worklogMappingCodes.project)]);
     const events = await pool.query(`
       select * from integration_event_logs
       where organization_id=$1 and legal_entity_id=$2

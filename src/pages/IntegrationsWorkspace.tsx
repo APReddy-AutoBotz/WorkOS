@@ -119,6 +119,18 @@ function WorklogHealthPanel({health}: {health: IntegrationHealthReport | null}) 
       <p className="text-sm">{result
         ? `${result.status} · ${result.errors} errors · ${new Date(result.recordedAt).toLocaleString()}`
         : result === null ? 'No applied batch recorded' : 'Unknown'}</p>
+      {result?.mappingGaps && (
+        <dl className="mt-3 space-y-1 text-sm">
+          <div className="flex justify-between gap-2">
+            <dt>Unresolved worker references</dt>
+            <dd className="font-bold">{result.mappingGaps.worker}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt>Unresolved project references</dt>
+            <dd className="font-bold">{result.mappingGaps.project}</dd>
+          </div>
+        </dl>
+      )}
     </Card>
   );
 }

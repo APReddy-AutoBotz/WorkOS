@@ -384,6 +384,8 @@ For Email and Teams, Integration Health reports `mock` for simulated delivery, `
 
 The integration event log counts invoice reservation conflicts for the selected legal entity. A conflict means the register item already had a current invoice line. Use the operation and correlation references to investigate. Inspect the current reservation in the authorized invoice workspace before retrying.
 
+For a worklog mapping failure, use the worker and project counts under **Latest versioned import** in Integration Health. Open Import / Export with import access to review the affected file rows and resolve each worker or project reference in the selected legal entity. A refused ambiguous worker row also blocks replacement of any workweek it could belong to. Apply the corrected CSV as a new import. Replaying the original request returns its retained result. Earlier batches may have no mapping counts. Keep recorded import history when rolling back the application.
+
 If Integration Health is unavailable, retry it from the identity or Teams mapping page. The status distinguishes a failed read from unconfirmed access. Check the selected legal entity and your integration permissions if access cannot be confirmed. Teams event history has its own retry. Use counts and credential readiness after the health read succeeds.
 
 Run `npm run --silent ops:delivery-health` once per buyer database from the application runtime with its normal database TLS settings. Use a dedicated monitoring identity with CONNECT on the buyer database, USAGE on schema public and only these column grants (substitute the buyer's role name).

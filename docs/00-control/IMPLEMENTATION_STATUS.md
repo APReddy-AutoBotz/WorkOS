@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Worklog reference mapping (WOS-INT-001/003/004 and WOS-RPT-005).** Both worklog import routes refuse ambiguous worker and project references before saving work. Integration Health shows scoped worker and project mapping counts from the latest applied versioned import. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
 **Submitted work awaiting approval (WOS-RPT-004/005/006).** Data Quality, the audited CSV and Dashboard use the same scoped submitted-work population. The report shows the current approval owner where authorized and provides a follow-up for unavailable reviewers and legacy work. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
 
 **Adopted rate exceptions (WOS-RPT-004/005/006).** Data Quality and the audited CSV identify missing or conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each row uses the work date and the current viewer's authority for its rate kind. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)

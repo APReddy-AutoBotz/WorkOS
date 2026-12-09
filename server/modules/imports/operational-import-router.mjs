@@ -8,7 +8,7 @@ import {resolveWorkSourceIdentityAliases} from '../../../shared/work-source-iden
 import {validateWorkSourceReplacement} from '../work-capture/work-source-identity.mjs';
 import {readSubmissionTiming,assertSubmissionTiming} from '../work-capture/submission-deadline.mjs';
 import {prospectiveImportOvertimeWarnings} from '../work-capture/overtime-policy.mjs';
-import {createCsvWorklogProvider} from './worklog-provider.mjs';
+import {createCsvWorklogProvider,worklogMappingCodes} from './worklog-provider.mjs';
 import {resolveWorkEntryMetadataReplacement, readWorkEntryAudit, workEntryAudit} from '../work-capture/work-evidence.mjs';
 import {validateCapturePolicy,assertCaptureReplacementPeriods} from '../work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from '../work-capture/work-hours.mjs';
@@ -42,6 +42,18 @@ const responseFromBatch = (row, versioned) => ({
   ...(Array.isArray(row.capture_warnings)?{captureWarnings:row.capture_warnings}:{}),
   log: versioned ? row : legacyImportLog(row),
 });
+
+async function worklogCandidatesVisible(client,req,candidates,employeeId) {
+  for (const {id} of candidates) {
+    try {
+      await assertWorkActorScope(client,req,employeeId ?? id,employeeId ? id : null);
+    } catch (error) {
+      if (error instanceof WorkPolicyError && error.code === 'WORK_SCOPE_DENIED') return false;
+      throw error;
+    }
+  }
+  return true;
+}
 
 const optionalImportEnum = values => z.preprocess(
   value => typeof value === 'string' && value.trim() === '' ? undefined : value,
@@ -529,31 +541,49 @@ export const createOperationalImportRouter = ({
           rowErrors.push({rowNumber, field: 'date', message: `Entry work date ${row.date} must fall within the seven-day period ending ${row.weekEnding}.`});
         }
 
-        const employee = (await client.query(`
+        const {rows:employeeMatches} = await client.query(`
           select id, employee_id, name, status
           from employees
           where (id = $1 or employee_id = $1)
             and organization_id = $2 and legal_entity_id = $3
-
-          limit 1
-        `, [row.employeeId, scope.organizationId, scope.legalEntityId])).rows[0];
+          limit 2 for share
+        `, [row.employeeId, scope.organizationId, scope.legalEntityId]);
+        const employee = employeeMatches.length === 1 ? employeeMatches[0] : null;
         const key = employee ? weekKey(employee.id, row.weekEnding) : null;
-        if (!employee) rowErrors.push({rowNumber, field: 'employeeId', message: 'Timesheet must reference an active employee.'});
+        if (employeeMatches.length > 1) {
+          // The unresolved row may belong to either week. Do not replace either with a partial import.
+          for (const match of employeeMatches) invalidWeeks.add(weekKey(match.id, row.weekEnding));
+        }
+        if (!employee) {
+          const ambiguous = employeeMatches.length > 1 && await worklogCandidatesVisible(client,req,employeeMatches);
+          rowErrors.push({rowNumber, field:'employeeId',
+            ...((ambiguous || versioned) && {code:ambiguous ? worklogMappingCodes.worker.ambiguous : worklogMappingCodes.worker.missing}),
+            message:ambiguous ? 'The worker reference matches more than one record. Use an unambiguous worker ID or code.'
+              : 'Timesheet must reference an active employee.'});
+        }
 
         let project = null;
         if (row.workType === 'Project Work') {
-          if (!row.projectId) rowErrors.push({rowNumber, field: 'projectId', message: 'Project Work entries require a project.'});
-          else {
-            project = (await client.query(`
+          if (row.projectId) {
+            const {rows:projectMatches} = await client.query(`
               select id, name, status
               from projects
               where (id = $1 or project_code = $1)
                 and organization_id = $2 and legal_entity_id = $3
-
-              limit 1
-            `, [row.projectId, scope.organizationId, scope.legalEntityId])).rows[0];
-            if (!project) rowErrors.push({rowNumber, field: 'projectId', message: 'Project Work entries must reference active, proposed, or on-hold projects.'});
-
+              limit 2 for share
+            `, [row.projectId, scope.organizationId, scope.legalEntityId]);
+            if (projectMatches.length === 1) project = projectMatches[0];
+            else {
+              const ambiguous = projectMatches.length > 1 && employee &&
+                await worklogCandidatesVisible(client,req,projectMatches,employee.id);
+              rowErrors.push({rowNumber, field:'projectId',
+                ...((ambiguous || versioned) && {code:ambiguous ? worklogMappingCodes.project.ambiguous : worklogMappingCodes.project.missing}),
+                message:ambiguous ? 'The project reference matches more than one record. Use an unambiguous project ID or code.'
+                  : 'Project Work entries must reference active, proposed, or on-hold projects.'});
+            }
+          } else {
+            rowErrors.push({rowNumber, field:'projectId',...(versioned && {code:worklogMappingCodes.project.missing}),
+              message:'Project Work entries require a project.'});
           }
         }
         if (row.workType === 'Client Misc Task' && !row.clientName) rowErrors.push({rowNumber, field: 'clientName', message: 'Client Misc Task entries require a client name.'});
