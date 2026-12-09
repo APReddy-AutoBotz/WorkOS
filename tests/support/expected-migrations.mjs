@@ -252,6 +252,7 @@ const expected = [
   '223_wos06_commercial_review_withdrawal',
   '224_wos06_stale_budget_review_resolution',
   '225_wos03_retention_policy_versions',
+  '226_wos06_fixed_fee_forecast_work_lineage',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {

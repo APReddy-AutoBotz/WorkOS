@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- New fixed-fee completion forecasts retain their work and labor-cost references. Approval administrators can identify a forecast that used the selected approved submission.
+
 - Approval administrators can inspect reporting periods and retained commercial dependencies for current approved timesheets. The view distinguishes exact references from overlapping aggregates.
 
 - Commercial candidate reviews show when the named reviewer loses authority. A scoped manager can recover the cancellation receipt, inspect earlier decisions and submit a fresh review under an effective policy.

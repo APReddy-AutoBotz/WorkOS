@@ -112,6 +112,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='MGM02')res.status(409).json({error:{code:'MARGIN_CHANGED',message:'Inspect the current period again.'}});
       else if(error?.code==='PCE01')res.status(403).json({error:{code:'PROJECT_COST_DENIED',message:'Independent scoped finance authority is required.'}});
       else if(error?.code==='PCE02')res.status(409).json({error:{code:'PROJECT_COST_INVALID',message:'Review the project dates and current cost decision.'}});
+      else if(permission===forecastGrant && error?.code==='MEC03')res.status(409).json({error:{code:'FORECAST_SOURCE_CHANGED',message:'The retained forecast work or labor-cost evidence did not match. Inspect the current forecast again.'}});
       else if(error?.code==='MEC01')res.status(403).json({error:{code:'SERVICE_COST_DENIED',message:'Current worker cost authority is required.'}});
       else if(error?.code==='MEC02' || ([effortCostGrant,fixedCostGrant].includes(permission) && error?.code==='CTM04'))res.status(409).json({error:{code:'SERVICE_COST_CHANGED',message:'Review accepted effort, the adopted hourly cost and the financial period.'}});
       else if(error?.code==='RBE01')res.status(403).json({error:{code:'RETAINER_REGISTER_DENIED',message:'Current retainer billing authority is required.'}});
