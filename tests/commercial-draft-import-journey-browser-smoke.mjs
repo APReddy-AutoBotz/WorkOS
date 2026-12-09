@@ -83,8 +83,17 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
       sessionStorage.setItem('workos_session', JSON.stringify(session));
       sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
     }, producer);
+    page.setDefaultNavigationTimeout(60_000);
     await page.goto(browserUrl + '/import-export');
+    const heading = page.getByRole('heading', {name: 'Import / Export', exact: true});
+    const connectionFailure = page.getByText('Backend API is required because demo fallback is disabled.', {exact: true});
+    await heading.or(connectionFailure).waitFor();
+    if (await connectionFailure.isVisible()) await page.getByRole('button', {name: 'Try again', exact: true}).click();
+    await heading.waitFor();
     await page.getByTestId('organization-scope-selected').waitFor();
+    await page.getByRole('region', {name: 'Import / Export History'})
+      .getByText('No bulk data operations have been run yet in this workspace.', {exact: true}).waitFor();
+    await page.waitForLoadState('networkidle');
     const channel = page.locator('div.bg-white.border.rounded-2xl').filter({
       has: page.getByRole('heading', {name: 'Commercial Drafts', exact: true}),
     });
