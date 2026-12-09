@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Approvals can display shared records for budget amendments, purchase-order releases, contract terms and T&M valuation policy reviews. The records link existing sources, show stages and retained history, and follow the current commercial permissions.
+
 - Assignment creation and material-change proposals show when the named reviewer loses decision authority. The original requester can withdraw the proposal and submit under the replacement policy while keeping the earlier decisions in history.
 
 - Approvals administrators can reassign a pending timesheet stage after its named reviewer loses authority. The replacement keeps the original stage deadline, and the earlier approval decisions stay in history.

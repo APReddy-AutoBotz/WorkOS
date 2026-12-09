@@ -1,4 +1,5 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialApprovalRecords} from './support/commercial-approval-records-test.mjs';
 import assert from 'node:assert/strict';
 import {grantCommercialReviewDelegation,seedCommercialReviewDelegate,verifyDelegatedCommercialReviewTiming} from './support/commercial-review-delegation-test.mjs';
 import {inspectDelegatedCommercialCorrection,linkCorrectionRecipients,seedRequiredCommercialCorrectionEmail,verifyCommercialCorrectionEmails} from './support/commercial-review-corrections-test.mjs';
@@ -191,6 +192,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const retiredReminder=checked(await postReview(path+'/'+reminderDraft+'/withdrawals',{...withdraw,
       requestId:randomUUID(),reason:'Synthetic obsolete reminder review'}),201);
     assert.deepEqual(retiredReminder.stageNoticeHistory,reminded.stageNoticeHistory);
+    await assertCommercialApprovalRecords(pool,request,{path,identity:author,kind:'TmValuationPolicy',sourceId:engagement.id,
+      states:[[saved.id,'Applied'],[other.id,'Rejected'],[competing.id,'Withdrawn']]});
     await processCommercialReviewStageNotices(pool);
     assert(!checked(await get(inbox,reviewer),200).notifications.some(n=>n.id===reminder.id));
     assert.deepEqual(await blockers(author),[]);

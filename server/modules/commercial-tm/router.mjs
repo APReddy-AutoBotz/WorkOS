@@ -296,7 +296,8 @@ export const createGovernedTmRouter = (o) => {
     if (write && expectedOwnerKey!==env.ownerKey) throw fail(409,'TM_CONTEXT','Account, role or scope changed.');
     const data=parse(schema,write?body:r.query);
     if (write) await lockTmPolicyReview(c,r);
-    return {...env,...await command(c,r,data)};
+    const result=await command(c,r,data);
+    return result.contractVersion==='commercial-approval-records/1'?result:{...env,...result};
   });
   registerTmPolicyReviews(router,handlePolicyReview,o.audit,{policyCommand,publishPolicy,ownerKey:workApprovalOwner});
   registerPeriodRoutes(router, { handle, parse, authorize, engagement, scope, envelope, fail, o });

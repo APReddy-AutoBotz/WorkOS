@@ -1,3 +1,4 @@
+import {commercialApprovalRecordPage, noStoreCommercialApprovalRecords} from './commercial-approval-records.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
@@ -123,8 +124,8 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
   }
 
 
-  router.get(path,handle(commercialReviewQuery,false,async(c,r,query)=>{
-    const record=await readSource(c,r), configured=await policy(c,r), person=actor(r);
+  async function scopedPage(c,r,query) {
+    const record=await readSource(c,r), person=actor(r);
     const ownerWorker=source.ownerWorker?await source.ownerWorker(c,r):null;
     const actorScope={organization:'$1',legalEntity:'$2',user:'$4',role:'$5'};
     const participantScope=commercialReviewVisibleSql({...actorScope,stageIdentity:'$6::jsonb',reviewerPermissions:'$7',
@@ -136,6 +137,11 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
       and ${commercialReviewBefore(13,14)} ${commercialReviewPageOrder}`,[...keys(r),person.userId,person.role,JSON.stringify([person]),
         reviewerPermissions,commercialReviewApplicationPermissions(finalPermission),source.canFinalizeOtherProposals===true,
         ownerWorker,Boolean(source.ownerWorker),query.overdueOnly==='true',...(query.before??[null,null])]);
+    return {record,person,rows};
+  }
+
+  router.get(path,handle(commercialReviewQuery,false,async(c,r,query)=>{
+    const {record,person,rows}=await scopedPage(c,r,query), configured=await policy(c,r);
     const page=await commercialReviewPage(rows,row=>view(c,r,row));
     const [org,legal]=keys(r);
     const notices=configured.latest?.stage_notices && (await one(c,'select budget_approval_actor_valid($1,$2,$3,$4,$5) allowed',
@@ -145,6 +151,12 @@ export function registerStagedCommercialSourceReview(router,handle,audit,source)
       ...(notices?{latestStageNotices:configured.latest.stage_notices}:{}),
       canPropose:!record.released&&canPropose(record,r.user.sub),...page};
   }));
+
+  router.get(`${path}/approval-records`,noStoreCommercialApprovalRecords,
+    handle(commercialReviewQuery,false,async(c,r,query)=>{
+      const {rows}=await scopedPage(c,r,query);
+      return commercialApprovalRecordPage(r,kind,rows,row=>history(c,row));
+    }));
 
   router.post(`${path}/policy`,handle(policySchema,true,async(c,r,input)=>{
     await identity(c,r,actor(r),['commercial.contracts.view',configure]);

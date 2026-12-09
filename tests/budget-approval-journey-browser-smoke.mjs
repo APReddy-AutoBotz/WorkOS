@@ -118,6 +118,22 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
       await card.getByText(/In-app Required.*Read /).waitFor();
       await button(manager,'Submit budget proposal').click();
       await manager.getByText('Budget proposal submitted.',{exact:true}).waitFor();
+      if(!threshold) {
+        const recordsPage=await pageFor(identities.denied,reviewerPermissions,'commercial-approval-inbox');
+        const recordPanel=recordsPage.getByRole('region',{name:'Commercial approval records',exact:true});
+        await recordPanel.getByLabel('Commercial source reference',{exact:true}).fill(engagement.id);
+        await button(recordPanel,'Load commercial approval records').click();
+        const review=recordPanel.getByRole('article',{name:'Commercial approval record '+reviewId,exact:true});
+        await review.getByRole('heading',{name:'Pending',exact:true}).waitFor();
+        await review.getByText(/^Stage 1 of 1/).waitFor();
+        await review.getByText('Approval history',{exact:true}).click();
+        await review.getByText(/^Submitted · /).waitFor();
+        assert.equal(await review.getByText('9200.0417',{exact:true}).count(),0);
+        await recordsPage.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+        await review.waitFor({state:'detached'});
+        assert.equal(await recordPanel.getByLabel('Commercial source reference',{exact:true}).inputValue(),'');
+        await recordsPage.context().close();
+      }
       const reviewer=await pageFor(identities.denied,reviewerPermissions);
       const reviewOption=reviewer.getByLabel('Review a saved budget proposal').locator(`option[value="${reviewId}"]`);
       await reviewOption.waitFor({state:'attached'});

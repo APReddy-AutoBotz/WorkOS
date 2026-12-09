@@ -12,6 +12,12 @@ A policy defines entity type, organization/legal entity, optional engagement/pro
 
 An approval instance records source entity/version, requester, current stage, status, due date and immutable decision history.
 
+## Shared commercial approval records
+
+The Approvals workspace can retrieve one page of shared records for an exact engagement or project budget, purchase order, contract, or T&M engagement. The record links the retained proposal and policy to its source. It includes the canonical state, stage and deadline, the ordered actor and decision history, and an application or retirement reference when applicable. Applied reviews report Approved with their application reference. Withdrawn and superseded reviews report Cancelled with a separate retirement receipt and retained earlier decisions.
+
+The commercial records endpoints run the same source, legal entity and participant checks as the existing source review list and apply those checks before pagination. They project retained draft and stage rows, including proposals from earlier revisions. Purchase-order release, budget application, contract publication and T&M valuation policy publication keep their existing controlled workflows.
+
 ## States
 
 ```mermaid
