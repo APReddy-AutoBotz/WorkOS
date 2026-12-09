@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Approved-work correction inspection traces retained period valuations and billing evidence through invoice reservation, export, and confirmation. It distinguishes released reservations from retained draft history.
+
 - New fixed-fee completion forecasts retain their work and labor-cost references. Approval administrators can identify a forecast that used the selected approved submission.
 
 - Approval administrators can inspect reporting periods and retained commercial dependencies for current approved timesheets. The view distinguishes exact references from overlapping aggregates.
