@@ -134,6 +134,18 @@ export const approvedWorkReferenceLabels = {
     retainerStatement: 'Retainer statement',
     managedServiceMargin: 'Managed-service month-end margin',
     fixedFeeForecast: 'Fixed-fee forecast',
+    tmPeriodSnapshot: 'Time and materials period snapshot',
+    fixedFeeTransition: 'Fixed-fee valuation transition',
+    fixedFeeStatement: 'Fixed-fee period statement',
+    billingReview: 'Billing eligibility review',
+    billingEligibility: 'Billing eligibility event',
+    billingCorrection: 'Billing correction',
+    billingRegister: 'Billing register item',
+    invoiceDraftLine: 'Invoice draft line history',
+    invoiceReservation: 'Current invoice reservation',
+    invoiceReview: 'Invoice approval history',
+    invoiceExport: 'Invoice CSV export',
+    invoiceConfirmation: 'Billing confirmation',
 } as const;
 export const approvedWorkAggregateLabels = {
     fixedFeeForecast: 'Fixed-fee forecast',

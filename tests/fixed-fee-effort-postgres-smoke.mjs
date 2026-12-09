@@ -87,7 +87,8 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     };
     if (profile!=='elapsed') {
       await verifyFixedFeeProgress({reduction:profile==='reduction',databaseUrl,pool,request,post,baseUrl,tokenFor,identities,contract,engagement,project,today,end,grants});
-      if (profile==='progress') assert((await correction()).retainedReferences.includes('fixedFeeProgress'));
+      if (profile==='progress') assert.deepEqual((await correction()).retainedReferences,
+        ['fixedFeeProgress','fixedFeeForecast','fixedFeeTransition','fixedFeeStatement']);
       return;
     }
     await verifyRiskNoticePolicy({pool,request,identities,engagement,today});

@@ -1364,9 +1364,11 @@ To publish the effective product name, login logo, favicon and accents before au
 
 ### Inspect dependencies before correcting approved work
 
+### Inspect approved-work correction evidence
+
 In **Governed submitted-work approvals**, load the current approved submission and select **Inspect correction evidence**. Use the Admin role in the selected legal entity with settings, employee, timesheet, approval and commercial contract permissions. Inspect the reporting period result, the exact retained reference categories and any overlapping aggregates. A financial period reopened to Approval Closed still closes the timesheet correction window.
 
-An exact reference means a retained commercial record links to that submission. Trace it through the relevant valuation, statement or billing workspace under the appropriate Finance permissions. For a listed aggregate, reconcile the contributing work before considering source changes. The inspection reports the current evidence and the unconfigured reopen policy. Historical or mismatched submissions require a fresh inspection of the current source. Application rollback restores the prior inspection screen and API.
+An exact reference means a retained commercial record links to that submission, directly or through retained source records. Open the relevant valuation, statement or billing workspace under the appropriate Finance permissions to reconcile the source. Invoice draft line history remains visible in the inspection after cancellation releases the current reservation. An export or confirmation names the stage reached by a linked invoice batch. For a listed aggregate, reconcile the contributing work before considering source changes. The inspection reports the current evidence and the unconfigured reopen policy. Historical or mismatched submissions require a fresh inspection of the current source. Application rollback restores the prior inspection screen and API.
 
 ### Governed work approval deadlines
 
