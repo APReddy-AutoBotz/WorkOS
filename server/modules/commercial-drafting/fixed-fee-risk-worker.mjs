@@ -2,6 +2,7 @@ import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {randomUUID} from 'node:crypto';
 import {fixedFeeScanHours} from './fixed-fee-effort.mjs';
 import {budgetWarningStatus,warningSourceAmendments} from './fixed-fee-risk.mjs';
+import {enqueueCommercialRiskChannels} from '../notifications/protected-approval-channel-queue.mjs';
 
 async function evaluate(client,scan) {
   const scope=[scan.organization_id,scan.legal_entity_id,scan.engagement_id],through=scan.through;
@@ -75,6 +76,7 @@ export async function dispatchEngagementRisk(client,model='fixed_fee') {
     }
     await client.query(`update ${tables}_dispatch set attempts=attempts+1,policy_id=$2,delivered_at=clock_timestamp(),failure=null where event_id=$1`,
       [event.id,policy.id]);
+    await enqueueCommercialRiskChannels(client, model === 'managed_service' ? 'ServiceMarginRisk' : 'FixedFeeRisk', event);
     // The receipt-set constraint requires the final dispatch row and every recipient.
     await client.query('set constraints all immediate');
   } catch {
@@ -85,10 +87,10 @@ export async function dispatchEngagementRisk(client,model='fixed_fee') {
   return true;
 }
 
-export async function processRiskTransaction(pool,work) {
+export async function processRiskTransaction(pool,work,{readCommitted=false}={}) {
   const client=await pool.connect();
   try {
-    await client.query('begin isolation level repeatable read');
+    await client.query(readCommitted?'begin isolation level read committed':'begin isolation level repeatable read');
     const processed=await work(client);
     await client.query('commit');
     return processed;

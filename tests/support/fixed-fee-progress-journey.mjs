@@ -134,7 +134,19 @@ export async function verifyFixedFeeProgress({pool,request,post,baseUrl,tokenFor
     assert.equal((await get(1)).saved.id,results[0].saved.id);
     assert.equal((await get()).latestVersion,1);
   }});
-  const [second,replay]=await Promise.all([post(path,replacement),post(path,replacement)]);
+  const writes=await Promise.all([1,2].map(()=>request(path,{method:'POST',body:replacement})));
+  assert.deepEqual(writes.map(result=>result.status),[201,201]);
+  const [second,replay]=writes.map(result=>result.body);
+  const {rows:progressAudits}=await pool.query(`select user_id,active_role,organization_id,legal_entity_id,source,
+    operation_id,correlation_id,old_value,new_value from audit_logs where entity_id=$1 and entity_type='Fixed Fee Progress Value' and action='Recorded'`,[second.saved.id]);
+  assert.equal(progressAudits.length,1);
+  const progressReceipt=writes.find(result=>result.response.headers.get('x-operation-id')===progressAudits[0].operation_id);
+  assert.ok(progressReceipt);
+  assert.deepEqual(progressAudits,[{user_id:identities.manager.id,active_role:identities.manager.role,
+    organization_id:commercialFixture.organizationId,legal_entity_id:commercialFixture.legalEntityId,source:'Web',
+    operation_id:progressReceipt.response.headers.get('x-operation-id'),correlation_id:progressReceipt.response.headers.get('x-correlation-id'),
+    old_value:{id:results[0].saved.id,version:results[0].saved.version},
+    new_value:{engagementId:engagement.id,through:today,version:second.saved.version,sourceToken:replacement.expectedToken}}]);
   assert.equal(second.saved.version,2);
   const {scheduled,...currentRevenue}=(await live()).revenue;
   assert.deepEqual([scheduled.closingDate,scheduled.closingAmount,scheduled.residual,scheduled.amount,scheduled.snapshotId],[today,'60','10','60.33',second.saved.id]);
@@ -145,16 +157,32 @@ export async function verifyFixedFeeProgress({pool,request,post,baseUrl,tokenFor
   assert.equal(scheduled.approvalId,null);
   const approve={snapshotId:scheduled.snapshotId,policyId:scheduled.policyId,reason};
   assert.equal((await request(transitionPath,{method:'POST',body:approve,identity:identities.reader})).status,403);
-  await pool.query(`create trigger reject_transition_audit before insert on audit_logs for each row
-    when(new.entity_type='Fixed Fee Transition') execute function reject_test_progress_audit()`);
-  assert.equal((await request(transitionPath,{method:'POST',body:approve})).status,503);
+  await pool.query(`create function reject_test_transition_audit() returns trigger language plpgsql as $$begin
+    new.new_value:=new.new_value-'snapshotId';return new;end $$;
+    create trigger reject_transition_audit before insert on audit_logs for each row
+    when(new.entity_type='Fixed Fee Transition') execute function reject_test_transition_audit()`);
+  const refused=await request(transitionPath,{method:'POST',body:approve});
+  assert.equal(refused.status,409,JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code,'TRANSITION_UNAVAILABLE');
   assert.equal((await live()).revenue.scheduled.approvalId,null);
-  await pool.query('drop trigger reject_transition_audit on audit_logs');
+  await pool.query('drop trigger reject_transition_audit on audit_logs;drop function reject_test_transition_audit()');
   await withLockedFeeDate({pool,request,post,date:end,check:async()=>{
     assertFeePeriodConflict(await request(transitionPath,{method:'POST',body:approve}));
     assert.equal((await live()).revenue.scheduled.approvalId,null);
   }});
-  const responses=await Promise.all([post(transitionPath,approve),post(transitionPath,approve)]);
+  const approvals=await Promise.all([1,2].map(()=>request(transitionPath,{method:'POST',body:approve})));
+  assert.deepEqual(approvals.map(result=>result.status),[201,201]);
+  const responses=approvals.map(result=>result.body);
+  const {rows:transitionAudits}=await pool.query(`select user_id,active_role,organization_id,legal_entity_id,source,
+    operation_id,correlation_id,old_value,new_value from audit_logs where entity_id=$1 and entity_type='Fixed Fee Transition' and action='Approved'`,[responses[0].approvalId]);
+  assert.equal(transitionAudits.length,1);
+  const transitionReceipt=approvals.find(result=>result.response.headers.get('x-operation-id')===transitionAudits[0].operation_id);
+  assert.ok(transitionReceipt);
+  assert.deepEqual(transitionAudits,[{user_id:identities.manager.id,active_role:identities.manager.role,
+    organization_id:commercialFixture.organizationId,legal_entity_id:commercialFixture.legalEntityId,source:'Web',
+    operation_id:transitionReceipt.response.headers.get('x-operation-id'),correlation_id:transitionReceipt.response.headers.get('x-correlation-id'),
+    old_value:null,new_value:{approvalId:responses[0].approvalId,engagementId:engagement.id,
+      policyId:scheduled.policyId,snapshotId:scheduled.snapshotId}}]);
   assert.deepEqual(responses[0],responses[1]);
   assert.equal((await request(transitionPath,{method:'POST',body:{...approve,reason:'Different decision'}})).status,409);
   assert.equal((await live()).revenue.scheduled.approvalId,responses[0].approvalId);

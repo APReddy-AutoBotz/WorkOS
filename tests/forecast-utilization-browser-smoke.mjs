@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
@@ -79,6 +80,7 @@ const allocations = tag => [
   allocation(tag, 'zeta', 'zeta', 'steady', 110),
   allocation(tag, 'eta', 'eta', 'steady', 110.1),
   allocation(tag, 'pm', 'pm-future', 'pm', 40),
+  allocation(tag, 'pm-mapped', 'pm-mapped', 'steady', 0),
   allocation(tag, 'late', 'alpha', 'late', 500),
   allocation(tag, 'inactive-allocation', 'alpha', 'steady', 999, '2026-01-01', '2026-02-02', {status: 'Inactive'}),
   allocation(tag, 'completed-project', 'alpha', 'completed', 999),
@@ -321,7 +323,7 @@ const expectedCsv = (tag, horizon = 3, chosen = golden) => {
   return csv(chosen.map(row => {
     const person = byId.get(`${tag}-${row.suffix}`);
     return {employeeId: person.employeeId, name: person.name, department: person.department, country: person.country,
-      currentPlannedUtilization: person.plannedUtilization, averageFutureLoad: row.average[horizon],
+      currentPlannedUtilization: row.loads[0], averageFutureLoad: row.average[horizon],
       peakForecastLoad: Math.max(...row.loads.slice(0, horizon + 1)), horizonLoad: row.horizon[horizon], status: row.status,
       ...Object.fromEntries(checkpoints.slice(0, horizon + 1).map((point, index) => [point, row.loads[index]])),
       horizon: `${horizon} ${horizon === 1 ? 'Month' : 'Months'}`,sourceDate:dates[0],horizonDate:dates[horizon]};
@@ -342,8 +344,15 @@ const expectExport = async (name, tag, horizon = 3, chosen = golden, expectedCon
   assert.deepEqual(await effects(), {downloads: before.downloads + 1, writes: before.writes + 1});
   const [history] = await page.evaluate(start => window.forecastHarness.writes.slice(start), before.writes);
   const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
-  assert.deepEqual(history, {path: '/api/import-export-logs', scope, body: {
-    operation: 'Export', channel: 'Forecast Utilization', fileName, status: 'Success', totalRows: chosen.length, validRows: chosen.length, errorRows: 0,
+  const dept = await department().count() ? await department().inputValue() : 'All Departments';
+  const departmentFilter = dept === 'All Departments' ? null : dept;
+  const query = await search().count() ? await search().inputValue() : '';
+  const expectedDigest = createHash('sha256').update(JSON.stringify([
+    dates[0], horizon, departmentFilter, query, settings.utilizationThresholdHigh, settings.utilizationThresholdLow,
+    chosen.map(row => tag + '-' + row.suffix), expectedContent ?? expectedCsv(tag,horizon,chosen),
+  ])).digest('hex');
+  assert.deepEqual(history,{path:'/api/reports/forecast-utilization/export',scope,body:{
+    sourceDate:dates[0], horizonMonths:horizon, department:departmentFilter, search:query, expectedDigest,
   }});
   deliberateExports++;
 };
@@ -542,19 +551,21 @@ try {
   await expectExport('Forecast', 'omitted-report');
 
   // Seven successful zero-horizon rows retain the five-highest-current bench
-  // watch order without hiding total bench count or the zero-valued chart.
+  // watch order without hiding the total count or dated capacity chart.
   const bench = await refresh(lastId(omitted));
   const benchPeople = [10, 70, 30, 60, 20, 50, 40].map((load, index) => employee('bench', String(index), load));
-  await settle(bench, {employees: benchPeople, projects: [], allocations: [], settings,
-    forecast: {...forecastPeriod(3),rows: benchPeople.map(person => ({...person, plannedUtilization: 0}))}});
+  await settle(bench, {employees: benchPeople,
+    projects:[project('bench','ending','Active','2026-01-01','2026-02-01')],
+    allocations:benchPeople.map((person,index) => allocation('bench',String(index),String(index),'ending',person.plannedUtilization)),
+    settings, forecast:{...forecastPeriod(3),rows:benchPeople.map(person => ({...person, plannedUtilization:0}))}});
   await expectReady();
   await page.waitForFunction(() => document.querySelectorAll('table tbody tr a').length === 7);
   assert.deepEqual(await riskGroup('Future Bench Watch').getByRole('link').locator('p:first-child').allTextContents(),
     [1, 3, 5, 6, 2].map(index => `Synthetic bench-${index}`), 'bench watch uses descending current planned load and top five');
   assert.equal(await kpi('Future Bench').getByText('7', {exact: true}).count(), 1);
-  await page.getByText('0% in 2026-01-31',{exact:true}).waitFor();
+  await page.getByText('40% in 2026-01-31',{exact:true}).waitFor();
   await page.getByRole('status').getByText('No roll-offs inside this horizon', {exact: true}).waitFor();
-  assert.equal(await chart().locator(mainChartSvg).count(), 1, 'successful zero demand keeps its real chart');
+  assert.equal(await chart().locator(mainChartSvg).count(), 1, 'dated demand keeps its real chart');
 
   const pressure = await refresh(lastId(bench));
   const pressurePerson = employee('pressure', 'only', 125);
@@ -730,6 +741,15 @@ try {
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status').filter({hasText: emptyText}));
 
+  const partial = await refresh(lastId(narrowEmpty));
+  const partialData = bundle('partial');
+  partialData.forecast.unavailablePlans = [partialData.employees.find(person=>person.id==='partial-gamma')];
+  await settle(partial, partialData);
+  await page.getByRole('status').filter({hasText:'Unavailable worker plans: 1'}).waitFor();
+  const completeRows = golden.filter(row=>row.suffix!=='gamma');
+  await expectRows('partial',3,completeRows);
+  await expectExport('Forecast Report','partial',3,completeRows);
+
   const calls = await page.evaluate(() => window.forecastHarness.calls);
   assert.equal(calls.length % 5, 0);
   for (let index = 0; index < calls.length; index += 5) {
@@ -740,8 +760,21 @@ try {
   assert.equal(await page.evaluate(() => window.forecastHarness.pending.length), 0);
   assert.equal(downloads.length, deliberateExports, 'only deliberate current-ready exports produce files');
   assert.equal(await page.evaluate(() => window.forecastHarness.writes.length), deliberateExports, 'only deliberate exports produce exact scoped history and audit');
-  assert.deepEqual(await page.evaluate(() => window.forecastHarness.legacyAuditCalls), []);
-  assert((await page.evaluate(() => window.forecastHarness.healthReads.length)) > 0, 'unchanged helper performs actual cached health through the synthetic boundary');
+  await page.evaluate(() => window.forecastHarness.refuseExport());
+  await button('Forecast Report').click();
+  await page.getByRole('alert').getByText('Forecast utilization changed. Refresh the report before exporting.', {exact:true}).waitFor();
+  assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+  await page.evaluate(() => window.forecastHarness.holdExport());
+  await button('Forecast').click();
+  await page.waitForFunction(count => window.forecastHarness.writes.length === count,deliberateExports+2);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
+    window.forecastHarness.finishExport();
+  });
+  await expectLoading();
+  assert.equal(downloads.length,deliberateExports,'a scoped receipt arriving after the switch cannot download');
+  assert.deepEqual(await page.evaluate(() => window.forecastHarness.legacyAuditCalls), [], 'the browser adds no separate audit write');
+  assert.equal(await page.evaluate(() => window.forecastHarness.healthReads.length),0,'export needs no additional health or audit call');
   assert.deepEqual(await page.evaluate(() => window.forecastHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'no real API requests');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');

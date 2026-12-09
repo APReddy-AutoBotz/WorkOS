@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   commercialFixture as f,
   withCommercialDatabase,
@@ -16,6 +17,8 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {assertInvoiceActionAudit,invoiceActionAssessmentSnapshot,invoiceActionTemplateSnapshot,
+  withIncompleteInvoiceActionAudit} from './support/invoice-action-audit-test.mjs';
 const ok = (v, n = 200) => {
   assert.equal(v.status, n, JSON.stringify(v.body));
   return v.body;
@@ -26,6 +29,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     ids = fx.identities;
   await grantAmendmentPermissions(pool);
   for (const k of [
+    'settings.manage',
     'commercial.tm_billing.view',
     'commercial.invoice_drafts.view',
     'commercial.invoice_drafts.prepare',
@@ -39,7 +43,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, runBackgroundWorkers: true, onServerError: (s) => process.stderr.write(s) },
     async ({ request }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-ACTION', {
@@ -116,29 +120,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         engagement: { startsOn: fx.today, endsOn: end, currency: 'USD' },
         project: { startsOn: fx.today, endsOn: end },
       });
-      assert.equal(
-        (await request(route + '/templates?engagementId=' + fixed.engagement.id, { identity: ids.requester }))
-          .status,
-        404,
+      assert.deepEqual(
+        ok(await request(route + '/templates?engagementId=' + fixed.engagement.id, { identity: ids.requester })).templates,
+        [],
       );
-      assert.equal(
-        (
-          await request(route + '/templates', {
-            method: 'POST',
-            identity: ids.requester,
-            body: { ...templateCommand, definition: { ...definition, engagementId: fixed.engagement.id } },
-          })
-        ).status,
-        404,
-      );
-      const template = ok(
-        await request(route + '/templates', {
-          method: 'POST',
-          identity: ids.requester,
-          body: templateCommand,
-        }),
-        201,
-      ).template;
+      const fixedTemplate = ok(await request(route + '/templates', {
+        method: 'POST',
+        identity: ids.requester,
+        body: { ...templateCommand, requestId: randomUUID(), definition: { ...definition, engagementId: fixed.engagement.id } },
+      }), 201).template;
+      assert.equal(fixedTemplate.engagementId, fixed.engagement.id);
+      const saveTemplate=(body)=>request(route+'/templates',{method:'POST',identity:ids.requester,body});
+      const templateResponse=await saveTemplate(templateCommand);
+      const template=ok(templateResponse,201).template;
       assert.equal(
         ok(
           await request(route + '/templates', {
@@ -149,10 +143,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).replayed,
         true,
       );
+      await assertInvoiceActionAudit(pool,{recordId:template.id,actor:ids.requester,
+        headers:templateResponse.response.headers,kind:'template',before:null,
+        after:{...invoiceActionTemplateSnapshot(template),subjectChanged:true,bodyChanged:true}});
+
+      const revisionCommand={...templateCommand,requestId:randomUUID(),expectedLatestId:template.id,
+        effectiveFrom:shift(fx.today,1),definition:{...definition,locale:'fr-CA',subject:'Review the draft {{sourceRef}}'}};
+      const incompleteTemplate=await withIncompleteInvoiceActionAudit(pool,()=>saveTemplate(revisionCommand));
+      assert.equal(ok(incompleteTemplate,409).error.code,'INVOICE_ACTION_CONFLICT');
+      assert.equal((await request(route+'/template-receipts/'+revisionCommand.requestId,{identity:ids.requester})).status,404);
+      const revisions=await Promise.all([saveTemplate(revisionCommand),saveTemplate({...revisionCommand,requestId:randomUUID()})]);
+      assert.deepEqual(revisions.map(response=>response.status).sort(),[201,409]);
+      const revisionResponse=revisions.find(response=>response.status===201);
+      const revision=revisionResponse.body.template;
+      await assertInvoiceActionAudit(pool,{recordId:revision.id,actor:ids.requester,
+        headers:revisionResponse.response.headers,kind:'template',before:invoiceActionTemplateSnapshot(template),
+        after:{...invoiceActionTemplateSnapshot(revision),subjectChanged:true,bodyChanged:false}});
+
       const source = ok(await request(route + '/sources/' + draft.id, { identity: ids.requester })).source;
       assert.equal(source.state, 'Draft');
       assert.equal(source.lineCount, 0);
       assert.equal(source.ownerCurrent, true);
+      assert.equal(source.triggerKind, 'EMPTY_DRAFT_ASSESSMENT');
       const command = {
         expectedOwnerKey: requesterKey,
         requestId: randomUUID(),
@@ -161,6 +173,39 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         lineageHash: source.lineageHash,
         reason: 'Synthetic readiness check',
       };
+      const eventKey = 'invoice_batch.action_required';
+      const channels = '/api/notifications/invoice-action-channels/' + eventKey;
+      for (const module of ['notifications', 'teams']) {
+        ok(await request('/api/organization-setup/module-releases/' + module, {
+          method: 'PUT', body: { enabled: true, expectedRevision: 0, evidence: 'Synthetic release' },
+        }), 201);
+      }
+      const policy = {
+        expectedOrganizationId: f.organizationId, expectedLegalEntityId: f.legalEntityId,
+        expectedRevision: 0, mode: 'Required', locale: 'en-US', subject: 'Invoice draft needs attention',
+        body: 'Open the signed-in workspace to review this notice.', reason: 'Synthetic channel policy',
+      };
+      assert.equal((await request(channels + '/Email', { method: 'PUT', body: policy, identity: ids.reader })).status, 403);
+      for (const channel of ['Email', 'Teams']) ok(await request(channels + '/' + channel, {
+        method: 'PUT', body: policy,
+      }), 201);
+      const employeeId = 'synthetic-invoice-action-recipient';
+      await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,
+        primary_country_director_id,status,organization_id,legal_entity_id)
+        values($1,$1,'Synthetic invoice owner','synthetic-invoice-owner@example.test','Consultant','Delivery',
+          'US','director-commercial','Active',$2,$3)`, [employeeId, f.organizationId, f.legalEntityId]);
+      await pool.query('update users set employee_record_id=$1,employee_id=$1 where id=$2', [employeeId, ids.manager.id]);
+      await pool.query(`insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id)
+        values($1,$2,'tenant-fixture')`, [employeeId, randomUUID()]);
+      const storedPreference = ok(await request('/api/notification-preferences', {
+        method: 'POST',
+        body: { employee_id: employeeId, event_type: eventKey, in_app: false, email: false, teams: false },
+      }));
+      assert.equal(storedPreference.in_app, true);
+      const channelRows = async () => (await pool.query(`select d.event_id,d.account_id,d.channel,d.status,
+        d.operation_id,d.canonical_template_id,d.canonical_locale,d.recipient_reasons,
+        a.outcome,a.code from invoice_action_channel_deliveries d
+        left join invoice_action_channel_attempts a on a.delivery_id=d.id order by d.event_id,d.account_id,d.channel`)).rows;
       await assert.rejects(
         pool.query(
           "insert into invoice_action_events(id,organization_id,legal_entity_id,batch_id,template_id,event_key,policy_class,trigger_kind,lineage_hash,line_count,locale,title,body,actor_id,active_role,request_id,request_fingerprint,reason,operation_id) values($1,$2,$3,$4,$5,'invoice_batch.action_required','ACTION_REQUIRED','EMPTY_DRAFT_ASSESSMENT',$6,0,'en-US','Synthetic','Synthetic',$7,'Admin',$8,$9,'Synthetic bypass','synthetic-operation')",
@@ -206,7 +251,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .status,
         409,
       );
-      for (const t of ['invoice_action_events', 'invoice_action_recipients', 'invoice_action_deliveries'])
+      for (const t of ['invoice_action_events', 'invoice_action_recipients', 'invoice_action_deliveries', 'invoice_action_channel_deliveries'])
         assert.equal((await pool.query('select count(*)::int n from ' + t)).rows[0].n, 0);
       await pool.query(
         'drop trigger synthetic_invoice_action_refusal on invoice_action_recipients;drop function synthetic_invoice_action_refusal()',
@@ -227,13 +272,29 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await pool.query(
         'drop trigger synthetic_invoice_action_owner_loss on invoice_action_events;drop function synthetic_invoice_action_owner_loss()',
       );
+      const incompleteAssessment=await withIncompleteInvoiceActionAudit(pool,()=>
+        request(route+'/assessments',{method:'POST',identity:ids.requester,body:command}));
+      assert.equal(ok(incompleteAssessment,409).error.code,'INVOICE_ACTION_CONFLICT');
+      assert.equal((await request(route+'/receipts/'+command.requestId,{identity:ids.requester})).status,404);
+      for (const table of ['invoice_action_events','invoice_action_recipients','invoice_action_deliveries','invoice_action_channel_deliveries'])
+        assert.equal((await pool.query('select count(*)::int n from '+table)).rows[0].n,0);
+
       const both = await Promise.all([
         request(route + '/assessments', { method: 'POST', identity: ids.requester, body: command }),
         request(route + '/assessments', { method: 'POST', identity: ids.requester, body: command }),
       ]);
       assert.deepEqual(both.map((x) => x.status).sort(), [200, 201]);
-      const event = both.find((x) => x.status === 201).body.event;
+      const eventResponse = both.find((x) => x.status === 201);
+      const event = eventResponse.body.event;
       assert.equal(event.eventKey, 'invoice_batch.action_required');
+      const intents = (await channelRows()).filter((x) => x.event_id === event.id);
+      assert.equal(intents.length, 4);
+      assert(intents.every((x) => x.canonical_template_id === template.id && x.canonical_locale === 'en-US'));
+      assert.equal(new Set(intents.map((x) => x.operation_id)).size, 1);
+      await assertInvoiceActionAudit(pool,{recordId:event.id,actor:ids.requester,
+        headers:eventResponse.response.headers,kind:'assessment',before:null,
+        after:invoiceActionAssessmentSnapshot(event,template,
+          {requiredRecipientCount:2,inAppDeliveryCount:2,externalChannelReceiptCount:4})});
       assert.equal(
         (
           await request(route + '/assessments', {
@@ -336,6 +397,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).rows;
       assert.equal(sameRecipients.length, 1);
       assert.deepEqual(sameRecipients[0].reasons, ['finance_preparer', 'invoice_batch_owner']);
+      ok(await request(drafts + '/batches/' + sameDraft.id + '/cancellations', {
+        method: 'POST',
+        identity: ids.requester,
+        body: { expectedOwnerKey: requesterKey, requestId: randomUUID(), expectedLineCount: 0, reason: 'Synthetic cancellation before dispatch' },
+      }), 201);
       const raceDraft = ok(
           await request(drafts + '/batches', {
             method: 'POST',
@@ -412,6 +478,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       console.log(
         'Synthetic empty Draft action, second-recipient and owner-loss rollback, stale and unauthorized denial, distinct/deduplicated recipients, SQL bypass, cancellation race, concurrency, exact replay and owned inbox passed.',
       );
+      const dispatchDeadline = Date.now() + 65_000;
+      let dispatchRows;
+      do {
+        dispatchRows = await channelRows();
+        if (dispatchRows.every((x) => !['Pending','Sending'].includes(x.status))) break;
+        await delay(300);
+      } while (Date.now() < dispatchDeadline);
+      assert.deepEqual(dispatchRows.filter((x) => x.event_id === event.id && x.account_id === ids.manager.id)
+        .map((x) => [x.channel,x.outcome]), [['Email','Accepted'],['Teams','Accepted']]);
+      assert.deepEqual(dispatchRows.filter((x) => x.event_id === same.id)
+        .map((x) => [x.channel,x.outcome,x.code]), [
+        ['Email','Suppressed','RECIPIENT_NOT_AUTHORIZED'],['Teams','Suppressed','RECIPIENT_NOT_AUTHORIZED'],
+      ]);
+      const attempts = ok(await request(channels + '/attempts')).attempts;
+      assert(attempts.some((x) => x.channel === 'Teams' && x.outcome === 'Accepted'));
+      assert(!JSON.stringify(attempts).includes('synthetic-invoice-owner@example.test'));
+      console.log('Invoice remediation accepted mock Email and Teams once and suppressed a cancelled source before dispatch.');
       await pool.query(
         "update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_drafts.view'",
       );

@@ -31,18 +31,21 @@ import {fixedFeeRegister,fixedFeeGrant,installmentCommand} from './fixed-fee-eli
 import {purchaseOrderRelease,purchaseOrderBalance,purchaseOrderRisks,purchaseOrderRiskQuery,purchaseOrderRiskHistory,purchaseOrderHistoryQuery,releaseSchema} from './purchase-order-release.mjs';
 import {amendmentPreviewSchema,amendmentCommandSchema} from './amendment-contracts.mjs';
 import {getAmendmentWorkspace,previewAmendment,appendAmendment} from './amendment-service.mjs';
+import {registerBudgetAmendmentRoutes} from './budget-approvals.mjs';
+import {registerPurchaseOrderReviewRoutes} from './purchase-order-reviews.mjs';
+import {getContractReviewDetail,registerContractTermReviewRoutes} from './contract-term-reviews.mjs';
 import {commercialLifecycleLockKey,lockCommercialLifecycle} from './project-mutation.mjs';
-import {lifecycleTransitionSchema,projectBindingSchema,lifecycleQuerySchema} from './lifecycle-contracts.mjs';
-import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifecycleHistory,getClosureReadiness} from './lifecycle-service.mjs';
+import {lifecycleTransitionSchema,lifecycleCloseSchema,projectBindingSchema,lifecycleQuerySchema} from './lifecycle-contracts.mjs';
+import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifecycleHistory,getClosureReadiness,getClosurePreflight,closeLifecycle} from './lifecycle-service.mjs';
 import {Router} from 'express';
 import {CommercialDraftError,createContractSchema,appendContractSchema,createEngagementSchema,createPurchaseOrderSchema,createMilestoneSchema,workspaceQuerySchema} from './contracts.mjs';
-import {assertCommercialAuthority,getWorkspace,getContract,createContract,appendContractVersion,createEngagement,createPurchaseOrder,createMilestone} from './service.mjs';
+import {assertCommercialAuthority,getWorkspace,createContract,appendContractVersion,createEngagement,createPurchaseOrder,createMilestone} from './service.mjs';
 
-export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
+export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,isGlobalRole,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
   if(!pool?.connect || ![requireDatabase,requireAuth,audit,logError].every(value=>typeof value==='function'))throw new TypeError('Commercial drafting requires database, scope guards and transactional audit.');
   const router=Router();
   router.use(requireDatabase,requireAuth);
-  const handle=(schema,write,command,permission='commercial.contracts.manage',consistentWrite=false)=>async(req,res)=>{
+  const handle=(schema,write,command,permission='commercial.contracts.manage',lockSnapshot=false)=>async(req,res)=>{
     const parsed=schema.safeParse(write?req.body:req.query);
     if(!parsed.success){res.status(400).json({error:{code:'COMMERCIAL_INVALID_REQUEST',message:'Commercial input is invalid; check fields, decimal strings and dates.'}});return;}
     const valuationPeriodWrite=write && [progressGrant,elapsedGrant,transitionGrant,prepareCostGrant,decideCostGrant].includes(permission);
@@ -50,8 +53,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
     let client;let begun=false;let sessionKey;let discard=false;
     try{
       client=await pool.connect();
-      // Establish the repeatable-read snapshot only after prior statement writers have committed.
-      if (consistentWrite) {
+      // Establish the repeatable-read snapshot only after prior lifecycle writers have committed.
+      if (lockSnapshot) {
         sessionKey=commercialLifecycleLockKey(req.organizationScope);
         await client.query('select pg_advisory_lock(hashtextextended($1,0))',[sessionKey]);
       }
@@ -63,20 +66,41 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
           periodLocks.push(key);
         }
       }
-      await client.query(write && !consistentWrite?'begin':'begin isolation level repeatable read');begun=true;
-      if(write && !consistentWrite)await lockCommercialLifecycle(client,req.organizationScope);
+      await client.query(write && !lockSnapshot?'begin':'begin isolation level repeatable read');begun=true;
+      if(write && !lockSnapshot)await lockCommercialLifecycle(client,req.organizationScope);
       // A mutation also requires view permission, preventing write-only clients
       // from receiving confidential result DTOs through a command response.
       await assertCommercialAuthority(client,req,'commercial.contracts.view');
       if(write)await assertCommercialAuthority(client,req,permission);
       if(write && permission==='commercial.amendments.manage')await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
       const result=await command(client,req,parsed.data);
-      await client.query('commit');begun=false;res.status(write?201:200).json(result);
+      await client.query('commit');begun=false;
+      if(result.billingEligibilityConflict) return res.status(409).json(result.billingEligibilityConflict);
+      res.status(write?201:200).json(result);
     }catch(error){
       if(begun)await client.query('rollback').catch(()=>{});
+      const orderReview=req.path?.startsWith('/purchase-orders/');
+      const contractReview=req.path?.includes('/term-reviews');
       if(error instanceof CommercialDraftError || ['ORG_SCOPE_DENIED','ORG_SCOPE_UNAVAILABLE','RATE_AUTHORITY'].includes(error?.code)){
         res.status(error.statusCode||403).json({error:{code:error.code,message:error.message}});
-      }else if (['PRA01','RRA01'].includes(error?.code)) res.status(403).json({error:{code:'PO_ASSIGNMENT_DENIED',message:'Current purchase order authority is required.'}});
+      }else if (error?.code==='CLT01'){
+        res.status(409).json({error:{code:'COMMERCIAL_LIFECYCLE_CLOSED',message:'The current lifecycle does not allow this operation.'}});
+      }else if (error?.code==='CLT02'){
+        res.status(409).json({error:{code:'COMMERCIAL_CLOSURE_BLOCKED',message:'The closure decision could not be confirmed. Reload before acting.'}});
+      }else if (error?.code==='BAP01') res.status(403).json({error:orderReview?
+        {code:'PURCHASE_ORDER_REVIEW_DENIED',message:'Current scoped purchase order review authority is required.'}:
+        contractReview?{code:'CONTRACT_TERM_REVIEW_DENIED',message:'Current scoped contract term review authority is required.'}:
+        {code:'BUDGET_APPROVAL_DENIED',message:'A current scoped budget approval role is required.'}});
+      else if (error?.code==='BAP02') res.status(409).json({error:orderReview?
+        {code:'PURCHASE_ORDER_REVIEW_STALE',message:'Reload the current order terms, policy and stage before continuing.'}:
+        contractReview?{code:'CONTRACT_TERM_REVIEW_STALE',message:'Reload the current contract terms, policy and stage before continuing.'}:
+        {code:'BUDGET_APPROVAL_REQUIRED',message:'Adopt the exact approved proposal from the budget approval workspace.'}});
+      else if (error?.code==='BAP04') res.status(409).json({error:{
+        code:'BUDGET_REVIEW_RESOLUTION_STALE',message:'Reload the approved budget proposal and its current source before continuing.'}});
+      else if (error?.code==='BAP03') res.status(409).json({error:{
+        code:'BUDGET_APPROVAL_AUDIT_UNAVAILABLE',message:'Budget approval audit evidence could not be recorded. Reload the approval workspace before retrying.'}});
+      else if (error?.code==='CTR04') res.status(409).json({error:{code:'CONTRACT_TERM_REVIEW_REQUIRED',message:'Publish the exact approved revision from the contract term review workspace.'}});
+      else if (['PRA01','RRA01'].includes(error?.code)) res.status(403).json({error:{code:'PO_ASSIGNMENT_DENIED',message:'Current purchase order authority is required.'}});
       else if (['PRA02','RRA02'].includes(error?.code)) res.status(409).json({error:{code:'PO_ASSIGNMENT_INVALID',message:'Review the assignment version and the engagements on this contract.'}});
       else if (['FRN01','PRN01','RRN01'].includes(error?.code)) res.status(403).json({error:{code:'RISK_POLICY_DENIED',message:'Current scoped configuration authority is required.'}});
       else if (['FRN02','FRN03','PRN02','PRN03','RRN02','RRN03'].includes(error?.code)) res.status(409).json({error:{code:'RISK_POLICY_UNAVAILABLE',message:'Review the current recipient relationships, policy version and effective date.'}});
@@ -88,6 +112,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='MGM02')res.status(409).json({error:{code:'MARGIN_CHANGED',message:'Inspect the current period again.'}});
       else if(error?.code==='PCE01')res.status(403).json({error:{code:'PROJECT_COST_DENIED',message:'Independent scoped finance authority is required.'}});
       else if(error?.code==='PCE02')res.status(409).json({error:{code:'PROJECT_COST_INVALID',message:'Review the project dates and current cost decision.'}});
+      else if(permission===forecastGrant && error?.code==='MEC03')res.status(409).json({error:{code:'FORECAST_SOURCE_CHANGED',message:'The retained forecast work or labor-cost evidence did not match. Inspect the current forecast again.'}});
       else if(error?.code==='MEC01')res.status(403).json({error:{code:'SERVICE_COST_DENIED',message:'Current worker cost authority is required.'}});
       else if(error?.code==='MEC02' || ([effortCostGrant,fixedCostGrant].includes(permission) && error?.code==='CTM04'))res.status(409).json({error:{code:'SERVICE_COST_CHANGED',message:'Review accepted effort, the adopted hourly cost and the financial period.'}});
       else if(error?.code==='RBE01')res.status(403).json({error:{code:'RETAINER_REGISTER_DENIED',message:'Current retainer billing authority is required.'}});
@@ -105,7 +130,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='RSR01')res.status(403).json({error:{code:'RETAINER_IDENTITY_DENIED',message:'Current, distinct worker identities are required to review the statement.'}});
       else if(error?.code==='RSR02')res.status(409).json({error:{code:'RETAINER_REVIEW_STALE',message:'Reload the latest retained statement.'}});
       else if(error?.code==='RST01')res.status(403).json({error:{code:'RETAINER_STATEMENT_DENIED',message:'Current statement preparation authority is required.'}});
-      else if(error?.code==='RST02' || (consistentWrite && error?.code==='40001'))res.status(409).json({error:{code:'RETAINER_STATEMENT_STALE',message:'Reload and review current statement evidence.'}});
+      else if(error?.code==='RST02' || (write && lockSnapshot && error?.code==='40001'))res.status(409).json({error:{code:'RETAINER_STATEMENT_STALE',message:'Reload and review current statement evidence.'}});
       else if(error?.code==='23505')res.status(409).json({error:{code:'COMMERCIAL_DUPLICATE',message:'This commercial identifier or version already exists in the selected scope.'}});
       else if(error?.code==='23514' && error.constraint==='retainer_rounding_valid') res.status(422).json({error:{
         code:'COMMERCIAL_RETAINER_ROUNDING_INVALID',message:'Retainer rounding requires explicit excess-hour pricing terms.'}});
@@ -140,10 +165,20 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   router.get('/amendments/:type/:id',handle(lifecycleQuerySchema,false,(client,req)=>getAmendmentWorkspace(client,req,req.params.type,req.params.id)));
   router.post('/amendments/:type/:id/preview',handle(amendmentPreviewSchema,true,(client,req,data)=>previewAmendment(client,req,req.params.type,req.params.id,data),'commercial.amendments.manage'));
   router.post('/amendments/:type/:id',handle(amendmentCommandSchema,true,(client,req,data)=>appendAmendment(client,req,req.params.type,req.params.id,data,audit),'commercial.amendments.manage'));
+  registerBudgetAmendmentRoutes(router,handle,audit);
+  registerPurchaseOrderReviewRoutes(router,handle,audit);
+  registerContractTermReviewRoutes(router,handle,audit);
   router.get('/lifecycle/workspace',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleWorkspace(client,req)));
+  router.get('/lifecycle/:type/:id/preflight',(_req,res,next)=>{
+    res.set('Cache-Control','no-store');
+    next();
+  },handle(lifecycleQuerySchema,false,(client,req)=>getClosurePreflight(client,req,req.params.type,req.params.id,
+    {buildEmployeeScopeWhere,getEffectivePermissionsForUser,isGlobalRole}),undefined,true));
   router.get('/lifecycle/:type/:id/readiness',handle(lifecycleQuerySchema,false,(client,req)=>getClosureReadiness(client,req,req.params.type,req.params.id,{buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere})));
   router.get('/lifecycle/:type/:id/history',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleHistory(client,req,req.params.type,req.params.id)));
   router.post('/lifecycle/:type/:id/transitions',handle(lifecycleTransitionSchema,true,(client,req,data)=>transitionLifecycle(client,req,req.params.type,req.params.id,data,audit),'commercial.lifecycle.manage'));
+  router.post('/lifecycle/:type/:id/close',handle(lifecycleCloseSchema,true,(client,req,data)=>closeLifecycle(client,req,req.params.type,req.params.id,data,
+    {buildEmployeeScopeWhere,getEffectivePermissionsForUser,isGlobalRole},audit),'commercial.lifecycle.manage',true));
   router.post('/lifecycle/projects',handle(projectBindingSchema,true,(client,req,data)=>createGovernedProject(client,req,data,audit),'commercial.lifecycle.manage'));
   router.get('/workspace',handle(workspaceQuerySchema,false,(client,req,data)=>getWorkspace(client,req,data)));
   router.post('/engagements/:id/service-unit-evidence/:evidenceId/review',handle(serviceReviewCommand,true,(c,r,input)=>reviewServiceUnits(c,r,input,audit),serviceReviewGrant));
@@ -220,7 +255,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
     (client,req)=>getRetainerConsumption(client,req,buildEmployeeScopeWhere,true)));
   router.get('/contracts/:id/versions/:versionId/retainer-consumption',handle(lifecycleQuerySchema,false,
     (client,req)=>getRetainerConsumption(client,req,buildEmployeeScopeWhere)));
-  router.get('/contracts/:id',handle(workspaceQuerySchema,false,(client,req)=>getContract(client,req,req.params.id)));
+  router.get('/contracts/:id',handle(workspaceQuerySchema,false,getContractReviewDetail));
   router.post('/contracts',handle(createContractSchema,true,(client,req,data)=>createContract(client,req,data,audit)));
   router.post('/contracts/:id/versions',handle(appendContractSchema,true,(client,req,data)=>appendContractVersion(client,req,req.params.id,data,audit)));
   router.post('/engagements',handle(createEngagementSchema,true,(client,req,data)=>createEngagement(client,req,data,audit)));

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { approvalUuid } from '../../shared/work-approval.mjs';
 import { captureRateContext, invoiceBatchApprovals } from '../services/invoiceBatchApprovals';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
 import {
   executeReviewedInvoices,
   reconcileReviewedInvoice,
@@ -245,7 +246,7 @@ export const ReviewedInvoiceBatch = ({ choices }: { choices: Choice[] }) => {
                   {page.batch.lines.map((x) => (
                     <li key={x.id}>
                       Item {x.itemId} · event {x.eventId} ·{' '}
-                      {'sourceType' in x ? `milestone ${x.evidence.milestoneId}` : `snapshot ${x.snapshotId}`}{' '}
+                      {invoiceReviewLineDescription(x)}{' '}
                       · {x.currency} {x.amount}
                     </li>
                   ))}
@@ -282,6 +283,8 @@ export const ReviewedInvoiceBatch = ({ choices }: { choices: Choice[] }) => {
                     !checked ||
                     !decision ||
                     reason.trim().length < 3 ||
+                    !page.batch.current ||
+                    page.batch.state !== 'Under Review' ||
                     !page.approval.current ||
                     page.approval.state.status !== 'Pending' ||
                     items.length >= 20

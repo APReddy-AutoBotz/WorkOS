@@ -11,12 +11,16 @@ export const scopedCapacityWorker=async(client,req,id,buildEmployeeScopeWhere,lo
 export const capacityProfileView=p=>p&&({id:p.id,sequence:p.sequence,effectiveFrom:p.effectiveFrom,definition:p.definition,weeklyHoursExact:p.weeklyHoursExact,createdAt:p.createdAt,activeRole:p.activeRole,source:p.source,reason:p.reason});
 export const loadCapacityProfiles=async(client,req,id)=> (await client.query(`select id,sequence,to_char(effective_from,'YYYY-MM-DD') "effectiveFrom",definition,trim_scale(weekly_hours)::text "weeklyHoursExact",created_at "createdAt",active_role "activeRole",source,reason from worker_capacity_versions where organization_id=$1 and legal_entity_id=$2 and employee_id=$3 order by sequence limit ${maxSources+1}`,[req.organizationScope.organizationId,req.organizationScope.legalEntityId,id])).rows;
 // The caller supplies workers already selected in its employee and legal-entity scope.
-export async function loadCapacitySourceBatch(client,req,workers,startsOn,endsOn) {
+// A caller that sets a batch source cap gets null if any source query exceeds it.
+export async function loadCapacitySourceBatch(client,req,workers,startsOn,endsOn,{maxBatchSources=null}={}) {
  const {organizationId,legalEntityId}=req.organizationScope;
  const params=[organizationId,legalEntityId,workers.map(worker=>worker.id)];
+ let batchExceeded=false;
  const perWorker=async (query,sourceOrder,values=params)=>{
    const {rows}=await client.query(`select w.id as worker_key, source.* from unnest($3::text[]) w(id)
-     cross join lateral (${query} limit ${maxSources+1}) source order by w.id, ${sourceOrder}`,values);
+     cross join lateral (${query} limit ${maxSources+1}) source order by w.id, ${sourceOrder}
+     ${maxBatchSources === null ? '' : 'limit ' + (maxBatchSources + 1)}`,values);
+   batchExceeded ||= maxBatchSources !== null && rows.length>maxBatchSources;
    const groups=new Map();
    for(const {worker_key,...row} of rows){
      if(!groups.has(worker_key))groups.set(worker_key,[]);
@@ -32,6 +36,7 @@ export async function loadCapacitySourceBatch(client,req,workers,startsOn,endsOn
  const profilesByWorker=await perWorker(`select id,sequence,to_char(effective_from,'YYYY-MM-DD') "effectiveFrom",definition,trim_scale(weekly_hours)::text "weeklyHoursExact" from worker_capacity_versions where organization_id=$1 and legal_entity_id=$2 and employee_id=w.id order by sequence`,'source.sequence');
  const histories=await perWorker(`select id::text id,status,to_char(effective_from,'YYYY-MM-DD') "effectiveFrom",to_char(effective_to,'YYYY-MM-DD') "effectiveTo" from worker_history where employee_id=w.id and organization_id=$1 and legal_entity_id=$2 order by effective_from`,'source."effectiveFrom", source.id');
  const absences=await perWorker(`select lr.id,lr.employee_id "employeeId",lr.calendar_evidence_id "calendarEvidenceId",ce.quote "calendarQuote",to_char(lr.start_date,'YYYY-MM-DD') "startsOn",to_char(lr.end_date,'YYYY-MM-DD') "endsOn",trim_scale(lr.total_days)::text "totalDaysExact",to_char(lr.updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') revision from leave_requests lr left join leave_calendar_evidence ce on ce.id=lr.calendar_evidence_id and ce.request_id=lr.id and ce.employee_id=lr.employee_id where lr.employee_id=w.id and lr.status='Approved' and lr.start_date<=$5::date and lr.end_date>=$4::date and exists (select 1 from employees e where e.id=w.id and e.organization_id=$1 and e.legal_entity_id=$2) order by lr.id`,'source.id',[...params,startsOn,endsOn]);
+ if (batchExceeded) return null;
  return new Map(workers.map(worker=>{
    const allProfiles=profilesByWorker.get(worker.id)??[];
    const profiles=allProfiles.filter(p=>p.effectiveFrom<=endsOn);

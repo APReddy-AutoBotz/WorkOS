@@ -6,6 +6,7 @@ import {normalizeWorkSourceIdentity,workSourceIdentityIsValid} from '../../share
 import {SubmissionDeadlinePreview} from '../components/SubmissionTiming';
 import {WorkCaptureWarnings} from '../components/WorkCaptureWarnings';
 import {WorkSubmissionHistory} from '../components/WorkSubmissionHistory';
+import {MyTimesheetApprovalRecovery} from '../components/GovernedWorkApprovals';
 import {workReferenceIsValid,normalizeWorkReference} from '../../shared/work-reference.mjs';
 import {evidenceUrlIsValid,normalizeEvidenceUrl} from '../../shared/work-evidence.mjs';
 import {canonicalHours,sumHours,compareHours} from '../../shared/work-hours.mjs';
@@ -178,6 +179,15 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     }).catch(()=>{if(!cancelled&&request===generation.current&&ownsView())setNotice({type:'danger',message:'Work could not be loaded. Reload before editing.'});});
     return()=>{cancelled=true;};
   },[currentUserId,currentWeekKey,scopeRevision,user?.role]);
+  const reloadWork=()=>{
+    resetBackendCheck();
+    blocked.current=false;
+    ++generation.current;
+    setLoaded(false);
+    setLoadedOwner(null);
+    setActiveRemark(null);
+    setScopeRevision(value=>value+1);
+  };
   const editable=()=>ownsView()&&loaded&&!saving&&!savePending.current&&['Draft','Rejected'].includes(status)&&Boolean(mode&&loadedOwner&&isWorkCaptureContextCurrent(loadedOwner));
   const patchRow=(rowId:string,patch:Record<string,unknown>)=>{
     if(!editable()||visibleIndices.some(index=>rows.find(row=>row.id===rowId)?.sourceIdentityRecorded?.[index]))return;const next=patchVisibleCaptureRow(rows,hourDrafts,rowId,visibleIndices,patch,crypto.randomUUID());setRows(next.rows);setHourDrafts(next.drafts);
@@ -381,6 +391,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       {loaded&&<WorkCaptureWarnings warnings={captureWarnings}/>}
       {loaded&&!saving&&!['Submitted','Approved'].includes(status)&&<SubmissionDeadlinePreview dates={[getWeekEnding(currentWeek),...preservedEntries.map(entry=>entry.date),...rows.flatMap(row=>row.hours.flatMap((_,index)=>captureCellPresent(row,index,hourDrafts)?[toIsoDate(shiftDate(currentWeek,index-2))]:[]))]}/>}
       {loaded ? <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} /> : !notice && <p role="status" className="text-sm text-slate-500">Loading current work assurance...</p>}
+      {loaded&&historyHeader&&status==='Submitted'&&!saving&&
+        <MyTimesheetApprovalRecovery key={historyHeader+':'+writeToken} timesheetId={historyHeader} reloadWork={reloadWork}/>}
       {loaded&&historyHeader&&!saving&&<div key={`${historyHeader}:${writeToken}`}><WorkSubmissionHistory timesheetId={historyHeader}/></div>}
       <PageHeader
         title={user?.role === 'Admin' ? 'Admin Self-Log Test' : 'My Timesheet'}
@@ -409,7 +421,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
                   aria-label="Next week" title={currentWeek >= currentSystemWeek ? 'Future weeks are locked' : 'Next week'}
                 ><ChevronRight size={16} /></button>
              </div>
-             <button className="btn-secondary px-3 py-2" disabled={saving} onClick={()=>{resetBackendCheck();blocked.current=false;++generation.current;setLoaded(false);setLoadedOwner(null);setActiveRemark(null);setScopeRevision(value=>value+1);}}>Reload work</button>
+             <button className="btn-secondary px-3 py-2" disabled={saving} onClick={reloadWork}>Reload work</button>
              {(status === 'Draft' || status === 'Rejected') ? (
                <>
                  <button

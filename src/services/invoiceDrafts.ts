@@ -4,6 +4,7 @@ import { validInvoiceDraft, invoiceDraftTotal } from '../../shared/invoice-batch
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
+import { billingControlFailures } from './billingControlFailures';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
   id = z.string().trim().min(1).max(200),
@@ -404,11 +405,18 @@ export const reconciliationGrants={
   'service-periods':'commercial.service_periods.issue',
 } as const;
 export type ChargeReportSource=keyof typeof reconciliationGrants;
+export const canReadChargeReport = (source: ChargeReportSource) =>
+  hasRatePermission(reconciliationGrants[source]) ||
+  (source === 'fixed-fee' && hasRatePermission('commercial.fixed_fee_reconciliation.view'));
 const portfolioSource=z.enum(['both','time_and_materials','milestone','fixed-fee','retainer','service-units','service-periods']);
 type PortfolioSource=z.infer<typeof portfolioSource>;
+const agingCursor = z.string().length(47).refine(value => {
+  const [eligibleOn,itemId] = value.split('/');
+  return date.safeParse(eligibleOn).success && uuid.safeParse(itemId).success;
+});
 const canReadPortfolioSource=(source:PortfolioSource)=>{
   if (source==='both' || source==='milestone') return hasRatePermission('commercial.milestone_billing.view');
-  return source==='time_and_materials' || hasRatePermission(reconciliationGrants[source]);
+  return source==='time_and_materials' || canReadChargeReport(source);
 };
 const chargePortfolioTotals={
   controls:z.array(z.object({
@@ -420,7 +428,7 @@ const chargePortfolioTotals={
   }).strict().refine(row=>row.status.endsWith('credits') ? balanceUnits(row.amount)<0n : balanceUnits(row.amount)>0n)),
 };
 const chargeReport = async(engagementId:string,c:RateContext|null, includeControls:boolean,source:ChargeReportSource)=>{
-    const allowed=()=>hasRatePermission(reconciliationGrants[source]) && hasRatePermission('commercial.invoice_export.view');
+    const allowed=()=>canReadChargeReport(source) && hasRatePermission('commercial.invoice_export.view');
     if (!allowed() || !id.safeParse(engagementId).success) return bad();
     const raw=await call('GET','/reconciliation/'+source+'?'+new URLSearchParams(includeControls ? {engagementId,controls:'1'} : {engagementId}),c,'view');
     const report=z.object({...envelope,engagementId:id,balances:z.array(source==='fixed-fee'?fixedFeeBalance:chargeBalance),controls:z.array(chargeControl).optional()}).strict().safeParse(raw);
@@ -472,7 +480,9 @@ export const invoiceDrafts = {
     end: string,
     source: PortfolioSource,
     c: RateContext | null,
+    agingAfter?: string,
   ) => {
+    if (agingAfter !== undefined && !agingCursor.safeParse(agingAfter).success) return bad();
     const allowed = () =>
       hasRatePermission('commercial.invoice_export.view') &&
       canReadPortfolioSource(source);
@@ -480,7 +490,7 @@ export const invoiceDrafts = {
       return bad();
     const raw = await call(
       'GET',
-      '/reconciliation/portfolio?' + new URLSearchParams({ start, end, source, forExport: 'true' }),
+      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',...(agingAfter ? {agingAfter} : {})}),
       c,
       'view',
     );
@@ -494,6 +504,17 @@ export const invoiceDrafts = {
         source: portfolioSource,
         asOf: instant,
         ...(source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
+        aging: z.object({
+          asOf: date, maxAgeDays: z.number().int().nonnegative(), after: agingCursor.nullable(), next: agingCursor.nullable(),
+          signals: z.array(z.object({
+            itemId: uuid, itemVersion: z.number().int().positive(),
+            eventId: uuid, eventVersion: z.number().int().positive(),
+            engagementId: id, eligibleOn: date, sourceType: z.string().min(1),
+            currency: z.string(), amount, ageDays: z.number().int().positive(),
+            severity: z.literal('warning'), owner: z.string().min(1),
+            reason: z.string().min(1), action: z.string().min(1),
+          }).strict()).max(100),
+        }).strict().optional(),
         exceptionCount: z.number().int().nonnegative(),
       })
       .strict()
@@ -503,7 +524,8 @@ export const invoiceDrafts = {
       !allowed() ||
       parsed.data.start !== start ||
       parsed.data.end !== end ||
-      parsed.data.source !== source
+      parsed.data.source !== source ||
+      (parsed.data.aging?.after ?? null) !== (agingAfter ?? null)
     )
       return bad();
     return parsed.data;
@@ -528,8 +550,8 @@ export const invoiceDrafts = {
         eligibleOn: date,
         currency: z.string().regex(/^[A-Z]{3}$/),
         amount: balanceAmount,
-        sourceAmount: balanceAmount,
-        sourceCurrency: z.string().regex(/^[A-Z]{3}$/),
+        sourceAmount: balanceAmount.nullable(),
+        sourceCurrency: z.string().regex(/^[A-Z]{3}$/).nullable(),
         sourceMatches: z.boolean(),
         sourceCurrent: z.boolean(),
         batchId: uuid.nullable(),
@@ -610,8 +632,8 @@ export const invoiceDrafts = {
                 milestoneId: id.optional(),
                 currency: z.string().regex(/^[A-Z]{3}$/),
                 amount: balanceAmount,
-                sourceAmount: balanceAmount,
-                sourceCurrency: z.string().regex(/^[A-Z]{3}$/),
+                sourceAmount: balanceAmount.nullable(),
+                sourceCurrency: z.string().regex(/^[A-Z]{3}$/).nullable(),
               })
               .strict(),
           )
@@ -636,7 +658,7 @@ export const invoiceDrafts = {
           x.historicalLineCount !== x.history.length ||
           x.engagementId !== engagementId ||
           x.sourceMatches !==
-            (x.sourceCurrency === x.currency &&
+            (x.sourceAmount !== null && x.sourceCurrency === x.currency &&
               balanceUnits(x.sourceAmount) === balanceUnits(x.amount)) ||
           milestone !== ('milestoneId' in x && !!x.milestoneId) ||
           (x.sourceType === 'MILESTONE_ACCEPTANCE'
@@ -654,18 +676,7 @@ export const invoiceDrafts = {
           Boolean(x.batchId) !== Boolean(x.lineId) ||
           Boolean(x.batchId) !== Boolean(x.acquisitionRequestId) ||
           Boolean(x.batchId) !== Boolean(x.acquisitionOperationId) ||
-          x.controlOk !==
-            (x.sourceMatches &&
-              (!milestone || ('acceptanceMatches' in x && x.acceptanceMatches === true)) &&
-              x.lineMatches &&
-              x.artifactMatches &&
-              x.history.every((h) => h.batchState === 'Cancelled' && h.matches) &&
-              (!x.batchId ||
-                ['Draft', 'Under Review', 'Approved', 'Exported', 'Billed/Confirmed'].includes(
-                  x.batchState ?? '',
-                )) &&
-              (!['Exported', 'Billed/Confirmed'].includes(x.batchState ?? '') || !!x.artifactId) &&
-              (x.batchState !== 'Billed/Confirmed' || !!x.confirmationId)),
+          x.controlOk !== (billingControlFailures(x, milestone).length === 0),
       )
     )
       return bad();
@@ -684,7 +695,8 @@ export const invoiceDrafts = {
     }
     if (value.items.some((x) => !keys.has(x.currency + ':' + x.status))) return bad();
     const grouped = new Map<string, string[]>(),
-      add = (currency: string, boundary: string, v: string) => {
+      add = (currency: string | null, boundary: string, v: string | null) => {
+        if (currency === null || v === null) return;
         const k = currency + ':' + boundary;
         grouped.set(k, [...(grouped.get(k) ?? []), v]);
       };
@@ -729,6 +741,7 @@ export const invoiceDrafts = {
           start: string;
           end: string;
           source: PortfolioSource;
+          aging?: {after?: string | null};
           reportToken: string;
           version: 'workos.portfolio-reconciliation/1';
         },
@@ -745,7 +758,8 @@ export const invoiceDrafts = {
       return bad();
     const portfolio = 'source' in report;
     const filters = portfolio
-      ? { start: report.start, end: report.end, source: report.source }
+      ? { start: report.start, end: report.end, source: report.source,
+          ...(report.aging?.after ? {agingAfter:report.aging.after} : {}) }
       : { engagementId: report.engagementId };
     const allowedSource=()=>portfolio ? canReadPortfolioSource(report.source)
       : report.version!=='workos.milestone-reconciliation/1' || hasRatePermission('commercial.milestone_billing.view');
@@ -787,6 +801,7 @@ export const invoiceDrafts = {
             start: date,
             end: date,
             source: portfolioSource,
+            agingAfter: agingCursor.optional(),
             version: z.literal('workos.portfolio-reconciliation/1'),
           })
           .strict(),
@@ -804,7 +819,8 @@ export const invoiceDrafts = {
         !portfolio ||
         out.data.start !== report.start ||
         out.data.end !== report.end ||
-        out.data.source !== report.source
+        out.data.source !== report.source ||
+        (out.data.agingAfter ?? null) !== (report.aging?.after ?? null)
       )
         return bad();
     } else if (portfolio || out.data.engagementId !== report.engagementId) return bad();

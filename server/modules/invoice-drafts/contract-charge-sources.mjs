@@ -5,6 +5,13 @@ export const contractChargeSources = [
   {source:'MANAGED_SERVICE_PERIOD', model:'managed_service', path:'service-periods', permission:'commercial.service_periods.issue'},
 ];
 
+export const chargeCurrentFunction = source => ({
+  FIXED_FEE_INSTALLMENT: 'fixed_fee_invoice_item_current',
+  RETAINER_PERIOD: 'retainer_invoice_item_current',
+  MANAGED_SERVICE_UNIT: 'service_unit_invoice_item_current',
+  MANAGED_SERVICE_PERIOD: 'service_period_invoice_item_current',
+})[source];
+
 export const contractChargeGrant = source => {
   const definition = contractChargeSources.find(row => row.source === source);
   if (!definition) throw new Error('Unknown contract charge source');

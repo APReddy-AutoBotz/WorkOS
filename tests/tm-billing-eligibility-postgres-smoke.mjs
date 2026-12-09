@@ -1,8 +1,19 @@
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
+import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
+import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {assertReleaseGrantUpgrade, expectedMigrationsFrom, retentionPermissionKeys} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
+  commercialServerDir,
   migrateCommercialDatabase,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
@@ -19,6 +30,9 @@ import {
   createAmendmentHierarchy,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {runMigrations} from '../server/migrate.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
+import {readClosureBillingEligibilityDependencies} from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
 const base = '/api/v1/governed-tm-valuations',
   candidates = '/api/v1/rate-candidates',
   approvals = '/api/v1/commercial-candidate-approvals',
@@ -27,6 +41,24 @@ const base = '/api/v1/governed-tm-valuations',
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
+const billingRegisterLockMigration='182_wos06_billing_register_lifecycle_lock';
+await withCommercialDatabase(async ({pool}) => {
+  const logger={log(){}};
+  await withCommercialMigrationsThrough(181,rootDir=>runMigrations({pool,rootDir,logger}));
+  const counts=()=>pool.query(`select
+    (select count(*) from user_permission_grants) grants,
+    (select count(*) from billing_eligibility_events) events,
+    (select count(*) from approved_unbilled_items) items`);
+  const grants=async()=> (await pool.query('select to_jsonb(r) as grant from role_permissions r order by role_name,permission_key')).rows.map(row=>row.grant);
+  const before=(await counts()).rows;
+  const beforeGrants=await grants();
+  const run=()=>runMigrations({pool,rootDir:commercialServerDir,logger});
+  assert.deepEqual((await run()).applied,expectedMigrationsFrom(billingRegisterLockMigration));
+  assert.deepEqual((await run()).applied,[]);
+  assert.deepEqual((await counts()).rows,before);
+  assertReleaseGrantUpgrade(beforeGrants,await grants(),retentionPermissionKeys);
+});
+
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
   assert.equal(
@@ -47,6 +79,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   );
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  await seedApprovalCompletionPolicy(pool,ids.manager.id);
   await grantAmendmentPermissions(pool);
   for (const k of [
     'commercial.rate_candidates.view',
@@ -80,6 +113,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           engagement: { startsOn: fx.today, endsOn: end, currency: 'USD' },
           project: { startsOn: fx.today, endsOn: end },
         });
+      const tmReviews = async (type='Engagement',id=roots.engagement.id,identity=ids.manager) =>
+        ok(await request(`/lifecycle/${type}/${id}/readiness`,{identity})).evidence.billingEligibilityReviews.tm;
+      const eligibilityActor={organizationScope:f,user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+      const preflightReviews=async(projectId=null,client=pool)=>(await readClosureBillingEligibilityDependencies(
+        client,eligibilityActor,[roots.engagement.id],projectId)).tm;
+      const reviewCounts = (pending,needsRevalidation=0)=>({pending,needsRevalidation});
       ok(
         await request('/api/v1/work-categories/catalogs', {
           method: 'POST',
@@ -439,6 +478,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).policy;
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'TmBillingPolicy', policy: policyResult, date: fx.today, actor: ids.manager,
+        legacyAfter: { policyId: policyResult.id, engagementId: roots.engagement.id },
+      });
       const requesterKey = await readApprovalOwner(request, ids.requester),
         requestBody = {
           expectedOwnerKey: requesterKey,
@@ -454,6 +497,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         201,
       ).approval;
       assert.equal(created.state.status, 'Pending');
+      assert.deepEqual(await tmReviews(),reviewCounts(1));
+      assert.deepEqual(await tmReviews('Contract',roots.contract.id),reviewCounts(1));
+      assert.deepEqual(await tmReviews('Project',roots.project.id),reviewCounts(1));
+      assert.deepEqual(await preflightReviews(roots.project.id),['awaitingDecision']);
+      const sibling=ok(await request('/lifecycle/projects',{method:'POST',body:{
+        engagementId:roots.engagement.id,projectId:null,code:'SYN-TM-REVIEW-SIBLING',name:'Synthetic sibling project',
+        managerId:f.ownerId,startsOn:fx.today,endsOn:end,billable:true,budgetAllocation:'0',
+        reason:'Verify retained project scope for billing reviews',
+      }}),201);
+      assert.deepEqual(await tmReviews('Project',sibling.id),reviewCounts(0));
+      assert.deepEqual(await preflightReviews(sibling.id),[]);
+      const missingAttribution=await pool.connect();
+      try {
+        await missingAttribution.query('begin');
+        await missingAttribution.query(`create temporary table commercial_tm_valuations on commit drop as
+          select * from public.commercial_tm_valuations where id=$1`,[requestBody.snapshotId]);
+        await missingAttribution.query("update commercial_tm_valuations set source_evidence=source_evidence-'bindingId'");
+        assert.deepEqual(await preflightReviews(sibling.id,missingAttribution),['needsRevalidation']);
+      } finally {await missingAttribution.query('rollback');missingAttribution.release();}
       assert.equal((await pool.query('select count(*)::int n from billing_eligibility_events')).rows[0].n, 0);
       assert.equal(
         ok(await request(b + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }))
@@ -502,6 +564,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           [k],
         );
       const limited = ok(await request(b + '/sources/' + calc.id, { identity: ids.reader }));
+      assert.deepEqual(await tmReviews('Project',roots.project.id,ids.reader),reviewCounts(1));
       assert(!JSON.stringify(limited).includes('costAdoptionId'));
       assert(!JSON.stringify(limited).includes('costValue'));
       assert(!JSON.stringify(limited).includes('marginValue'));
@@ -522,6 +585,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         'A billing viewer cannot inspect a foreign worker',
       );
       assert.equal(ok(await request(b + '/register', { identity: ids.denied })).items.length, 0);
+      assert.deepEqual(await tmReviews('Project',roots.project.id,ids.denied),reviewCounts(0));
       assert.equal(
         (
           await request(b + '/requests', {
@@ -663,14 +727,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           decision: 'Approved',
           reason: 'Synthetic final decision',
         };
-      await pool.query(
-        "create function synthetic_tm_billing_audit_failure()returns trigger language plpgsql as $$begin if new.module='T&M Billing Eligibility' and new.action='Decide Review' then raise exception 'synthetic audit refusal' using errcode='TBE04';end if;return new;end$$;create trigger synthetic_tm_billing_audit_failure before insert on audit_logs for each row execute function synthetic_tm_billing_audit_failure()",
-      );
-      const auditFailure = await request(b + '/instances/' + created.id + '/decisions', {
+      const auditFailure = await withIncompleteCommercialReviewAudit(pool, () => request(b + '/instances/' + created.id + '/decisions', {
         method: 'POST',
         identity: ids.second,
         body: stage1Body,
-      });
+      }));
       assert.equal(auditFailure.status, 409);
       assert.equal(
         (
@@ -689,9 +750,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).rows[0].n,
         1,
       );
-      await pool.query(
-        'drop trigger synthetic_tm_billing_audit_failure on audit_logs;drop function synthetic_tm_billing_audit_failure()',
-      );
+      const reviewRefs = { instanceId: created.id, snapshotId: calc.id };
+      await assertCommercialReviewStates(pool, 'TmBillingEligibilityApproval', reviewRefs,
+        [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved']]);
       await pool.query(
         "create function synthetic_tm_decider_loss()returns trigger language plpgsql as $$begin if new.sequence=2 then update users set status='Inactive' where id=new.actor_id;end if;return new;end$$;create trigger synthetic_tm_decider_loss after insert on tm_billing_eligibility_transitions for each row execute function synthetic_tm_decider_loss()",
       );
@@ -720,24 +781,62 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await pool.query(
         'drop trigger synthetic_tm_decider_loss on tm_billing_eligibility_transitions;drop function synthetic_tm_decider_loss()',
       );
-      const both = await Promise.all([
-        request(b + '/instances/' + created.id + '/decisions', {
-          method: 'POST',
-          identity: ids.second,
-          body: stage1Body,
-        }),
-        request(b + '/instances/' + created.id + '/decisions', {
-          method: 'POST',
-          identity: ids.second,
-          body: stage1Body,
-        }),
-      ]);
+      const approveFinal = () => request(b + '/instances/' + created.id + '/decisions', {
+        method: 'POST',
+        identity: ids.second,
+        body: stage1Body,
+      });
+      const readRegister = client => client.query(`select ev.id, item.id as "itemId"
+        from billing_eligibility_events ev join approved_unbilled_items item on item.event_id=ev.id
+        where ev.instance_id=$1 and ev.organization_id=$2 and ev.legal_entity_id=$3`, [created.id,f.organizationId,f.legalEntityId]);
+      await pool.query(`create function synthetic_billing_register_barrier() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(hashtextextended('synthetic-billing-register-barrier',0)); return new; end $$;
+        create trigger synthetic_billing_register_barrier after insert on billing_eligibility_events
+        for each row execute function synthetic_billing_register_barrier()`);
+      const lifecycleReader=await pool.connect(), observer=await pool.connect();
+      let finalApproval, retry, nextRead, both;
+      try {
+        await lifecycleReader.query('begin');
+        await lockCommercialLifecycle(lifecycleReader,f);
+        await observer.query('begin');
+        await observer.query("select pg_advisory_xact_lock(hashtextextended('synthetic-billing-register-barrier',0))");
+        await assert.rejects(pool.query(`insert into billing_eligibility_events (organization_id,legal_entity_id) values($1,$2)`,
+          [f.organizationId,f.legalEntityId]),{code:'40001'},'direct inserts must retry rather than wait while a reader holds the lifecycle lock');
+        finalApproval=approveFinal();
+        await waitForAdvisoryWaiter(pool,lifecycleReader.processID);
+        assert.equal((await lifecycleReader.query('select id from tm_billing_eligibility_instances where id=$1 for update nowait',[created.id])).rowCount,1,
+          'the waiting writer must not hold the narrower eligibility review lock');
+        assert.deepEqual((await readRegister(lifecycleReader)).rows,[]);
+        await lifecycleReader.query('commit');
+
+        const issuingWriter=await waitForAdvisoryWaiter(pool,observer.processID);
+        await lifecycleReader.query('begin');
+        nextRead=lockCommercialLifecycle(lifecycleReader,f);
+        await waitForAdvisoryWaiter(pool,issuingWriter,lifecycleReader.processID);
+        retry=approveFinal();
+        await observer.query('commit');
+        await nextRead;
+        assert.equal((await readRegister(lifecycleReader)).rowCount,1,'the next lifecycle read sees exactly one committed register record');
+        await lifecycleReader.query('commit');
+        both=await Promise.all([finalApproval,retry]);
+      } finally {
+        await observer.query('rollback');
+        await nextRead?.catch(()=>{});
+        await lifecycleReader.query('rollback');
+        await Promise.allSettled([finalApproval,retry]);
+        lifecycleReader.release();
+        observer.release();
+        await pool.query('drop trigger synthetic_billing_register_barrier on billing_eligibility_events; drop function synthetic_billing_register_barrier()');
+      }
       assert.deepEqual(both.map((x) => x.status).sort(), [200, 201]);
       const final = ok(
         both.find((x) => x.status === 201),
         201,
       );
       assert.equal(final.approval.state.status, 'Approved');
+      await assertCommercialReviewStates(pool, 'TmBillingEligibilityApproval', reviewRefs,
+        [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved'], [ids.second, 'Approved', 'Approved']]);
+      await assertApprovalCompletionProjection(pool,'TmBilling');
       const reg = ok(await request(b + '/register'));
       assert.equal(reg.items.length, 1);
       assert.equal(reg.items[0].evidence.amount, '125.15');
@@ -771,28 +870,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const employeeReg = ok(await request(b + '/register', { identity: ids.reader }));
       assert.equal(employeeReg.items.length, 1);
       assert.doesNotMatch(JSON.stringify(employeeReg), /costValue|marginValue|costRateExact|costAdoptionId/);
-      assert.equal(
-        (
-          await request(b + '/requests', {
-            method: 'POST',
-            identity: ids.requester,
-            body: { ...requestBody, requestId: randomUUID() },
-          })
-        ).status,
-        409,
-        'A different request cannot duplicate an eligible snapshot',
-      );
-      assert.equal(
-        (
-          await request(b + '/instances/' + created.id + '/decisions', {
-            method: 'POST',
-            identity: ids.second,
-            body: { ...stage1Body, requestId: randomUUID() },
-          })
-        ).status,
-        409,
-        'A different final decision cannot duplicate the event',
-      );
+      const healthPath = '/api/integrations/health';
+      assert.equal(ok(await request(healthPath)).billingEligibilityConflicts,0);
+      const repeatedRequest = {...requestBody,requestId:randomUUID()};
+      const rejectedRequest = await assertBillingEligibilityConflict(pool,f,'TM_SNAPSHOT',()=>request(b+'/requests',{
+        method:'POST',identity:ids.requester,body:repeatedRequest,
+      }));
+      const repeatedDecision = {...stage1Body,requestId:randomUUID()};
+      await assertBillingEligibilityConflict(pool,f,'TM_SNAPSHOT',()=>request(b+'/instances/'+created.id+'/decisions',{
+        method:'POST',identity:ids.second,body:repeatedDecision,
+      }));
+      assert.equal((await request(healthPath,{identity:ids.reader})).status,403);
+      const health = ok(await request(healthPath));
+      assert.equal(health.billingEligibilityConflicts,2);
+      assert(health.events.some(event=>event.id===rejectedRequest.id));
+      await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true) on conflict do nothing',
+        [ids.manager.id,f.organizationId,f.otherLegalEntityId]);
+      const other = ok(await request(healthPath,{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}));
+      assert.equal(other.billingEligibilityConflicts,0);
+      assert(other.events.every(event=>event.id!==rejectedRequest.id));
       const rejectReq = ok(
           await request(b + '/requests', {
             method: 'POST',
@@ -818,6 +914,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).status,
         201,
       );
+      await assertCommercialReviewStates(pool, 'TmBillingEligibilityApproval', { instanceId: rejectReq.id, snapshotId: calc2.id },
+        [[ids.requester, 'Pending'], [ids.manager, 'Rejected', 'Rejected']]);
       assert.equal(
         (
           await pool.query('select count(*)::int n from billing_eligibility_events where snapshot_id=$1', [
@@ -876,7 +974,22 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval,
         scopedView = ok(await request(b + '/instances/' + scopedReq.id, { identity: ids.manager }));
-      await pool.query('update employees set reporting_manager_id=null where id=$1', [f.ownerId]);
+      const authorityClient=await pool.connect();
+      try {
+        await authorityClient.query('begin');
+        await authorityClient.query('update employees set reporting_manager_id=null where id=$1',[f.ownerId]);
+        await recordAuditEvent(authorityClient,{
+          user:{sub:ids.manager.id,username:ids.manager.username,activeRole:ids.manager.role},
+          organizationScope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId},
+          operationId:randomUUID(),correlationId:randomUUID(),
+        },{module:'Employees',action:'Save Employee',entityType:'Employee',entityId:f.otherOwnerId,
+          newValue:{status:'Active'},details:'Synthetic audit in a different legal entity'});
+        await authorityClient.query('commit');
+      } finally {
+        await authorityClient.query('rollback').catch(()=>{});
+        authorityClient.release();
+      }
+      await verifyDirectOwnerLossAudit(pool,f,'TmBillingReview',scopedReq.id,'employees');
       await pool.query("update employees set reporting_manager_id='synthetic-billing-lead' where id=$1", [
         f.ownerId,
       ]);
@@ -985,21 +1098,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval,
         staleView = ok(await request(b + '/instances/' + stale.id, { identity: ids.manager }));
-      const nextPolicy = ok(
-        await request(b + '/policies', {
-          method: 'POST',
-          body: {
-            expectedOwnerKey: initial.ownerKey,
-            requestId: randomUUID(),
-            engagementId: roots.engagement.id,
-            expectedLatestId: policyResult.id,
-            effectiveFrom: fx.today,
-            definition: approvalDefinition,
-            reason: 'Synthetic replacement policy',
-          },
-        }),
-        201,
-      ).policy;
+      const replacePolicy = {
+        expectedOwnerKey: initial.ownerKey, requestId: randomUUID(), engagementId: roots.engagement.id,
+        expectedLatestId: policyResult.id, effectiveFrom: fx.today,
+        definition: { ...approvalDefinition, completionInApp: false }, reason: 'Synthetic replacement policy',
+      };
+      const publishPolicy = (body) => request(b + '/policies', { method: 'POST', body });
+      await assertIncompletePolicyRejected(pool, 'TmBillingPolicy', replacePolicy.requestId,
+        () => publishPolicy(replacePolicy));
+      const nextPolicy = ok(await publishPolicy(replacePolicy), 201).policy;
+      assert.deepEqual(await tmReviews(),reviewCounts(0,1));
+      assert.deepEqual(await preflightReviews(),['needsRevalidation']);
+      assert.equal((await publishPolicy({ ...replacePolicy, requestId: randomUUID() })).status, 409);
+      assert.equal(ok(await publishPolicy(replacePolicy)).replayed, true);
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'TmBillingPolicy', policy: nextPolicy, date: fx.today, actor: ids.manager,
+        prior: policyResult, priorDate: fx.today, changedRules: ['completionInApp'],
+        legacyAfter: { policyId: nextPolicy.id, engagementId: roots.engagement.id },
+      });
       assert.equal(
         (
           await request(b + '/instances/' + stale.id + '/decisions', {
@@ -1043,6 +1159,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         201,
       ).approval;
       assert.equal(fresh.state.status, 'Pending');
+      assert.deepEqual(await tmReviews(),reviewCounts(1));
       const advanced = ok(await request(b + '/instances/' + fresh.id + '/decisions', {
         method: 'POST', identity: ids.manager,
         body: { expectedOwnerKey: staleView.ownerKey, requestId: randomUUID(), expectedSequence: 0,
@@ -1052,7 +1169,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         expectedSequence: advanced.state.sequence, reason: 'Synthetic inspected second stage' };
       const cancelPath = b + '/instances/' + fresh.id + '/cancellations';
       const writeCancel = (data) => request(cancelPath, { method: 'POST', identity: ids.requester, body: data });
-      const recorded = ok(await writeCancel(cancelBody), 201).approval;
+      const invalidAudit = await omitCancellationStates(pool, () => writeCancel(cancelBody));
+      assert.equal(invalidAudit.status,409,JSON.stringify(invalidAudit.body));
+      assert.equal(invalidAudit.body.error.code,'TM_BILLING_CONFLICT');
+      assert.deepEqual(await cancellationAuditRows(pool,fresh.id),[]);
+      assert.equal(ok(await request(b + '/instances/' + fresh.id,{identity:ids.requester})).approval.state.status,'Pending');
+      const cancelResponse = await writeCancel(cancelBody);
+      const recorded = ok(cancelResponse, 201).approval;
+      assert.deepEqual(await tmReviews(),reviewCounts(0));
       assert.equal(recorded.state.sequence, 1);
       assert.equal(recorded.state.status, 'Cancelled');
       assert.equal(ok(await writeCancel(cancelBody)).replayed, true);
@@ -1060,6 +1184,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const recovered = ok(await request(b + '/receipts/cancellation/' + cancelBody.requestId, { identity: ids.requester }));
       assert.equal(recovered.approval.cancellation.id, recorded.cancellation.id);
       assert.equal(recovered.eventId, null);
+      await assertCommercialCancellationAudit(pool,{approval:recorded,response:cancelResponse,actor:ids.requester,
+        entityType:'TmBillingEligibilityApproval',reason:'Protected review cancelled.'});
 
       console.log('explicit staged review and billing event path passed in disposable PostgreSQL.');
     },

@@ -1,5 +1,20 @@
 import assert from 'node:assert/strict';
+import {fixedFeeReportPermissionDefinition,retentionPermissionDefinitions,workReopenPermissionDefinition} from './expected-migrations.mjs';
+const stagedCommercialDefinitions=[
+ {permission_key:'commercial.budget_approvals.configure',module:'Commercial',label:'Configure budget approvals',description:'Opt in governed budget amendments to effective-dated stage review.',protected:false},
+ {permission_key:'commercial.budget_approvals.decide',module:'Commercial',label:'Decide budget amendments',description:'Review an exact scoped budget amendment at an assigned stage.',protected:false},
+ {permission_key:'commercial.purchase_order_reviews.configure',module:'Commercial',label:'Configure purchase order reviews',description:'Set the scoped owner and independent review stages for a purchase order release.',protected:false},
+ {permission_key:'commercial.contract_term_reviews.configure',module:'Commercial',label:'Configure contract term reviews',description:'Set the scoped owner and independent review stages for contract term publication.',protected:false},
+ {permission_key:'commercial.contract_term_reviews.decide',module:'Commercial',label:'Decide contract term reviews',description:'Review an exact contract term proposal at an assigned scoped stage.',protected:false},
+ {permission_key:'commercial.tm_policy_reviews.configure',module:'Commercial',label:'Configure T&M valuation policy reviews',description:'Set the scoped engagement owner and independent stages for valuation policy publication.',protected:false},
+ {permission_key:'commercial.tm_policy_reviews.decide',module:'Commercial',label:'Decide T&M valuation policy reviews',description:'Review an exact valuation policy proposal at an assigned scoped stage.',protected:false},
+];
+export const stagedCommercialPermissionKeys=Object.freeze(stagedCommercialDefinitions.map(definition=>definition.permission_key));
 const expected=[
+ ...stagedCommercialDefinitions,
+ ...retentionPermissionDefinitions,
+ workReopenPermissionDefinition,
+ fixedFeeReportPermissionDefinition,
  {permission_key:'releases.manage',module:'Admin',label:'Manage module releases',description:'Record activation decisions for optional modules in the current organization and environment.',protected:true},
  {permission_key:'commercial.fixed_fee_risk.configure',module:'Commercial',label:'Configure fixed-fee risk notices',description:'Set scoped mandatory recipients and the engagement notice template.',protected:false},
  {permission_key:'commercial.po_risk.configure',module:'Commercial',label:'Configure purchase-order risk notices',description:'Set scoped mandatory recipients and the purchase-order notice template.',protected:false},

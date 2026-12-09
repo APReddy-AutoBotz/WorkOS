@@ -168,31 +168,141 @@ const expected = [
   '139_wos05_open_stage_clocks',
   '140_wos05_assignment_leave_escalation',
   '141_wos05_localized_stage_escalation',
+  '142_wos03_teams_link_provenance_reference',
+  '143_wos05_invoice_review_stage_deadlines',
+  '144_wos05_invoice_stage_timed_notifications',
+  '145_wos05_commercial_candidate_stage_deadlines',
+  '146_wos05_commercial_candidate_stage_notices',
+  '147_wos05_invoice_batch_delegation',
+  '148_wos05_commercial_candidate_delegation',
+  '149_wos07_integration_provider_alerts',
+  '150_wos07_commercial_approval_prompts',
+  '151_wos06_budget_amendment_approvals',
+  '152_wos06_purchase_order_release_reviews',
+  '153_wos06_contract_term_reviews',
+  '154_wos06_tm_valuation_policy_reviews',
+  '155_wos06_budget_approval_value_thresholds',
+  '156_wos05_commercial_review_stage_deadlines',
+  '157_wos05_commercial_review_stage_notices',
+  '158_wos05_commercial_review_delegation',
+  '159_wos07_protected_approval_channels',
+  '160_wos07_protected_notification_provider_alerts',
+  '161_wos07_invoice_operational_alert_delivery',
+  '162_wos07_work_period_external_channels',
+  '163_wos07_approval_stage_external_channels',
+  '164_wos07_assignment_notice_source',
+  '165_wos07_effective_assignment_notices',
+  '166_wos07_commercial_prompt_channels',
+  '167_wos07_commercial_risk_channels',
+  '168_wos07_invoice_action_remediation',
+  '169_wos07_approval_completion_channels',
+  '170_wos07_invoice_success_channels',
+  '171_wos07_informational_digests',
+  '172_wos07_approval_completion_queue_recovery',
+  '173_wos06_invoice_review_cancellation_audit',
+  '174_wos06_commercial_review_cancellation_audits',
+  '175_wos06_milestone_review_cancellation_audit',
+  '176_wos06_commercial_review_state_audits',
+  '177_wos06_commercial_policy_publication_audits',
+  '178_wos06_commercial_source_lineage_audits',
+  '179_wos06_commercial_billing_issuance_audits',
+  '180_wos07_commercial_risk_notice_policy_audits',
+  '181_wos07_commercial_risk_routing_assignment_audits',
+  '182_wos06_billing_register_lifecycle_lock',
+  '183_wos06_invoice_settlement_lifecycle_lock',
+  '184_wos06_service_decision_lifecycle_lock',
+  '185_wos06_project_cost_lifecycle_lock',
+  '186_wos06_invoice_review_lifecycle_lock',
+  '187_wos05_work_approval_lifecycle_lock',
+  '188_wos06_rate_review_lifecycle_lock',
+  '189_wos04_terminal_lifecycle',
+  '190_wos04_closed_commercial_source_admission',
+  '191_wos07_manual_teams_action_delivery',
+  '192_wos07_legacy_notification_channel_delivery',
+  '193_wos06_invoice_reversal_decision_audit',
+  '194_wos06_invoice_confirmation_state_audit',
+  '195_wos06_invoice_notice_recovery_audit',
+  '196_wos06_invoice_csv_state_audit',
+  '197_wos07_project_contribution_evidence',
+  '198_wos06_invoice_reversal_lifecycle_audit',
+  '199_wos06_correction_draft_audit',
+  '200_wos06_po_commitment_audit',
+  '201_wos06_invoice_draft_lifecycle_audit',
+  '202_wos06_staged_source_review_audit',
+  '203_wos06_budget_amendment_review_audit',
+  '204_wos06_invoice_notice_configuration_audit',
+  '205_wos06_tm_valuation_publication_audit',
+  '206_wos07_invoice_action_notice_audit',
+  '207_wos04_workforce_evidence_audit',
+  '208_wos06_candidate_revision_audit',
+  '209_wos07_commercial_approval_prompt_audit',
+  '210_wos04_workforce_policy_audits',
+  '211_wos07_integration_alert_policy_audit',
+  '212_wos06_fixed_fee_finance_audit',
+  '213_wos06_managed_service_audit',
+  '214_wos06_retainer_statement_audits',
+  '215_wos07_notification_worker_audits',
+  '216_wos06_authority_projection_audits',
+  '217_wos05_timed_approval_delivery_audits',
+  '218_wos07_integration_alert_effective_scope',
+  '219_wos07_finance_delivery_health_index',
+  '220_wos05_assignment_proposal_withdrawal',
+  '221_wos05_work_approval_withdrawal',
+  '222_wos06_invoice_correction_review_replacement',
+  '223_wos06_commercial_review_withdrawal',
+  '224_wos06_stale_budget_review_resolution',
+  '225_wos03_retention_policy_versions',
+  '226_wos06_fixed_fee_forecast_work_lineage',
+  '227_wos05_approved_work_reopen',
+  '228_wos05_work_stage_reassignment',
+  '229_wos07_scheduled_work_period_notices',
+  '230_wos09_commercial_draft_import_lineage',
+  '231_wos07_fixed_fee_reconciliation_reader',
 ];
 
-export function expectedMigrationsFrom(first) {
-  const index = expected.indexOf(first);
-  if (index < 0) throw new Error('Unknown expected upgrade migration: ' + first);
-  return expected.slice(index);
+export function expectedMigrationsFrom(first, through = expected.at(-1)) {
+  const start = expected.indexOf(first);
+  const end = expected.indexOf(through);
+  if (start < 0 || end < start) throw new Error('Invalid expected upgrade range: ' + first + ' to ' + through);
+  return expected.slice(start, end + 1);
 }
 
-export function assertReleaseGrantUpgrade(before, after) {
-  const isNewGrant = row => row.permission_key === 'releases.manage';
+export const retentionPermissionDefinitions = [
+  {permission_key:'retention.manage', module:'Admin', label:'Manage legal entity retention',
+    description:'Record policy and holds for an authorized legal entity.', protected:false},
+  {permission_key:'retention.deployment.manage', module:'Admin', label:'Manage deployment retention',
+    description:'Record buyer-wide defaults and holds in the active Admin role.', protected:true},
+];
+export const retentionPermissionKeys = retentionPermissionDefinitions.map(row => row.permission_key);
+export const workReopenPermissionDefinition = {
+  permission_key:'timesheets.reopen_approved',module:'Approvals',label:'Reopen approved timesheets',
+  description:'Return an exact approved source to editing under the adopted legal entity policy.',protected:true,
+};
+export const fixedFeeReportPermissionDefinition = {
+  permission_key:'commercial.fixed_fee_reconciliation.view',module:'Commercial',label:'View fixed-fee billing reconciliation',
+  description:'Inspect scoped installment and credit control totals by engagement or portfolio.',protected:false,
+};
+const platformGrantKeys = ['releases.manage', ...retentionPermissionKeys];
+
+export function assertReleaseGrantUpgrade(before, after, keys = platformGrantKeys) {
+  const isNewGrant = row => keys.includes(row.permission_key);
   assert.equal(before.some(isNewGrant), false);
   const additions = after.filter(isNewGrant);
-  assert.equal(additions.length, 1);
-  const {updated_at, ...grant} = additions[0];
-  assert.ok(Number.isFinite(Date.parse(updated_at)));
-  assert.deepEqual(grant, {role_name:'Admin', permission_key:'releases.manage', enabled:true, updated_by:null});
+  assert.deepEqual(additions.map(({updated_at, ...grant}) => {
+    assert.ok(Number.isFinite(Date.parse(updated_at)));
+    return grant;
+  }).sort((a,b) => a.permission_key.localeCompare(b.permission_key)), [...keys].sort((a,b) => a.localeCompare(b))
+    .map(permission_key => ({role_name:'Admin', permission_key, enabled:true, updated_by:null})));
   assert.deepEqual(after.filter(row => !isNewGrant(row)), before);
 }
 
-/** Include migration 129's single verified addition in a historical table snapshot. */
-export async function includeReleaseGrant(pool, expectedRows) {
+/** Include the verified platform grants added across the migration range in a historical snapshot. */
+export async function includeReleaseGrant(pool, expectedRows, keys = platformGrantKeys) {
   const field = Object.keys(expectedRows[0])[0];
   const {rows} = await pool.query('select to_jsonb(r) as grant from role_permissions r order by to_jsonb(r)::text');
   const after = rows.map(row => row.grant);
-  assertReleaseGrantUpgrade(expectedRows.map(row => row[field]), after);
-  const index = after.findIndex(row => row.permission_key === 'releases.manage');
-  expectedRows.splice(index, 0, {[field]:after[index]});
+  assertReleaseGrantUpgrade(expectedRows.map(row => row[field]), after, keys);
+  for (const [index, grant] of after.entries()) {
+    if (keys.includes(grant.permission_key)) expectedRows.splice(index, 0, {[field]:grant});
+  }
 }

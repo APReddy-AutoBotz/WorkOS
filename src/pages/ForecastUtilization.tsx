@@ -1,10 +1,14 @@
 import {nativeCheckpoint} from '../../shared/native-forecast.mjs';
+import {
+  filterForecastLedger, forecastCheckpoints, forecastCurrentPlans, forecastExportSelection, forecastLedgerRows,
+  forecastUtilizationFilename,
+} from '../../shared/forecast-utilization.mjs';
 import {GovernedNativeForecast} from '../components/GovernedNativeForecast';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { KPIStrip } from '../components/ui/KPIStrip';
 import { Badge } from '../components/ui/Badge';
-import { employeeService, projectService, allocationService, adminService, utilizationReportService } from '../services/api';
+import { employeeService, projectService, allocationService, adminService, utilizationReportService, type ForecastUtilizationFilters } from '../services/api';
 import type { Allocation, Employee, Project, KPIData, SystemSettings } from '../types';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import {
@@ -35,9 +39,11 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Link } from 'react-router-dom';
-import { getAllocationLoad, isProjectAvailableForPlanning, overlapsDateRange, isUtilizationEligibleEmployee } from '../services/calculations';
+import { isProjectAvailableForPlanning, overlapsDateRange, isUtilizationEligibleEmployee } from '../services/calculations';
 import { formatPercent, roundMetric } from '../lib/format';
 import { downloadAuditedCsv } from '../lib/reportExport';
+import { downloadCsvText } from '../lib/csv';
+import { captureRateContext, hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 import { productConfig } from '../config/productConfig';
 type ForecastStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
@@ -49,11 +55,13 @@ type ForecastSnapshot = {
   sourceDate: string;
   horizonDate: string;
   forecastReportEmployees: Employee[];
+  unavailableCount: number;
+  localDemo?: true;
 };
 type ForecastResult = {
   generation: number;
   horizon: string;
-} & ({ status: 'ready'; snapshot: ForecastSnapshot } | { status: Exclude<ForecastStatus, 'ready'>; snapshot: null });
+} & ({ status: 'ready'; snapshot: ForecastSnapshot; context: RateContext | null } | { status: Exclude<ForecastStatus, 'ready'>; snapshot: null });
 
 // Preserve all five existing readers, including their nested and duplicate requests.
 export const readForecastUtilization = async (horizonMonths: number): Promise<ForecastSnapshot> => {
@@ -70,7 +78,10 @@ export const readForecastUtilization = async (horizonMonths: number): Promise<Fo
     || nativeCheckpoint(report.sourceDate, horizonMonths) !== report.asOfDate) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees, projects, allocations, settings, sourceDate: report.sourceDate, horizonDate: report.asOfDate, forecastReportEmployees: report.rows };
+  const unavailable = new Set(report.unavailablePlans?.map(worker => worker.id));
+  return { employees: employees.filter(worker => !unavailable.has(worker.id)), projects,
+    allocations: allocations.filter(row => !unavailable.has(row.employeeId)), settings, sourceDate: report.sourceDate,
+    horizonDate: report.asOfDate, forecastReportEmployees: report.rows, unavailableCount: unavailable.size, localDemo:report.localDemo };
 };
 
 export const ForecastUtilizationStatus = ({ status, retry }: { status: ForecastStatus; retry: () => void }) => {
@@ -102,6 +113,10 @@ export const ForecastUtilization = () => {
   const [horizon, setHorizon] = useState('3 Months');
   const [result, setResult] = useState<ForecastResult>({ status: 'loading', generation: 0, horizon: '3 Months', snapshot: null });
   const requestVersion = useRef(0);
+  const selectionVersion = useRef(0);
+  const exportInFlight = useRef(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const selectedHorizon = useRef('3 Months');
   const mounted = useRef(false);
   const loadReport = useCallback((nextHorizon = selectedHorizon.current) => {
@@ -110,9 +125,12 @@ export const ForecastUtilization = () => {
     const generation = ++requestVersion.current;
     selectedHorizon.current = nextHorizon;
     setResult({ status: 'loading', generation, horizon: nextHorizon, snapshot: null });
+    setExportError('');
     const current = () => mounted.current && generation === requestVersion.current && nextHorizon === selectedHorizon.current;
+    const context = captureRateContext(current);
     void Promise.resolve().then(() => current() ? readForecastUtilization(Number(nextHorizon.split(' ')[0])) : null).then(snapshot => {
-      if (current() && snapshot) setResult({ status: 'ready', generation, horizon: nextHorizon, snapshot });
+      if (current() && snapshot && (!context || isRateContextCurrent(context)))
+        setResult({ status: 'ready', generation, horizon: nextHorizon, snapshot, context });
     }).catch(error => {
       if (!current()) return;
       const status = error instanceof ApiClientError
@@ -127,46 +145,54 @@ export const ForecastUtilization = () => {
     loadReport(nextHorizon);
     setHorizon(nextHorizon);
   };
-  const canExport = result.status === 'ready' && mounted.current && result.generation === requestVersion.current
+  const ready = result.status === 'ready' && mounted.current && result.generation === requestVersion.current
     && result.horizon === horizon && result.horizon === selectedHorizon.current;
-  const status = result.status === 'ready' && !canExport ? 'loading' : result.status;
-  const snapshot = result.status === 'ready' && canExport ? result.snapshot : null;
-  const employees = snapshot?.employees || [];
+  const status = result.status === 'ready' && !ready ? 'loading' : result.status;
+  const snapshot = result.status === 'ready' && ready ? result.snapshot : null;
+  const canExport = result.status === 'ready' && ready && !exporting && (result.snapshot.localDemo
+    || Boolean(result.context && isRateContextCurrent(result.context) && hasRatePermission('reports.export')));
   const projects = snapshot?.projects || [];
   const allocations = snapshot?.allocations || [];
   const forecastReportEmployees = snapshot?.forecastReportEmployees || [];
   const settings = snapshot?.settings || { utilizationThresholdHigh: 100, utilizationThresholdLow: 70 };
-  const hasData = status === 'ready' && (employees.length > 0 || projects.length > 0 || allocations.length > 0 || forecastReportEmployees.length > 0);
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('All Departments');
+  const observedSelection = selectionVersion.current;
 
-  const horizonMonths = useMemo(() => Number(horizon.split(' ')[0]), [horizon]);
+  const horizonMonths = Number(horizon.split(' ')[0]);
   const sourceDate = snapshot?.sourceDate;
   const horizonDate = snapshot?.horizonDate;
-  const forecastPoints = useMemo(() => {
-    if (!sourceDate) return [];
-    return Array.from({ length: horizonMonths + 1 }, (_, index) => {
-      const iso = nativeCheckpoint(sourceDate, index);
-      return { index, iso, label: index === 0 ? 'Now' : '+' + index + 'M', period: iso };
-    });
-  }, [sourceDate, horizonMonths]);
-
-  const getEmployeeForecastAt = (employeeId: string, dateIso: string) => {
-    return roundMetric(getAllocationLoad(employeeId, allocations, projects, dateIso, dateIso, true));
-  };
+  const employees = useMemo(() => snapshot
+    ? snapshot.localDemo ? snapshot.employees : forecastCurrentPlans(snapshot.employees, snapshot.allocations, snapshot.projects, snapshot.sourceDate)
+    : [], [snapshot]);
+  const hasData = status === 'ready' && (employees.length > 0 || projects.length > 0 || allocations.length > 0 || forecastReportEmployees.length > 0);
+  const filters = useMemo(() => ({
+    department:hasData && deptFilter !== 'All Departments' ? deptFilter : null,
+    search:hasData ? searchQuery : '',
+  }), [hasData, deptFilter, searchQuery]);
+  const forecastPoints = useMemo(() => sourceDate ? forecastCheckpoints(sourceDate, horizonMonths) : [], [sourceDate, horizonMonths]);
 
   useEffect(() => {
     mounted.current = true;
     loadReport();
-    return () => { mounted.current = false; requestVersion.current += 1; };
+    const invalidate = () => {
+      const generation = ++requestVersion.current;
+      setResult({status:'loading',generation,horizon:selectedHorizon.current,snapshot:null});
+      setExportError('');
+    };
+    const refresh = () => loadReport();
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', refresh);
+    return () => {
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', refresh);
+      mounted.current = false;
+      requestVersion.current += 1;
+    };
   }, [loadReport]);
 
-  const forecastReportByEmployeeId = useMemo(() => {
-    return new Map(forecastReportEmployees.map(employee => [employee.id, employee]));
-  }, [forecastReportEmployees]);
-
   const supplyDemandData = useMemo(() => {
-    if (employees.length === 0) return [];
+    if (employees.length === 0 || snapshot?.unavailableCount) return [];
     return forecastPoints.map(point => {
       const eligibleIds = new Set(employees.filter(employee =>
         isUtilizationEligibleEmployee(employee, allocations, projects, point.iso, true)
@@ -188,49 +214,12 @@ export const ForecastUtilization = () => {
         projectsBelowFullAllocation: [...projectLoads.values()].filter(load => load < 100).length,
       };
     });
-  }, [employees, allocations, projects, forecastPoints]);
+  }, [employees, allocations, projects, forecastPoints, snapshot?.unavailableCount]);
 
-  const forecastRows = useMemo(() => {
-    return employees
-      .filter(emp => forecastPoints.some(point => isUtilizationEligibleEmployee(emp, allocations, projects, point.iso, true)))
-      .map(emp => {
-        const snapshots = forecastPoints.map(point => ({
-          ...point,
-          load: getEmployeeForecastAt(emp.id, point.iso),
-        }));
-        const futureSnapshots = snapshots.slice(1);
-        const horizonLoad = forecastReportByEmployeeId.get(emp.id)?.plannedUtilization ?? snapshots.at(-1)?.load ?? 0;
-        const peakLoad = Math.max(...snapshots.map(snapshot => snapshot.load), 0);
-        const averageLoad = futureSnapshots.length
-          ? futureSnapshots.reduce((sum, snapshot) => sum + snapshot.load, 0) / futureSnapshots.length
-          : snapshots[0]?.load || 0;
-
-        return {
-          employee: emp,
-          snapshots,
-          horizonLoad,
-          peakLoad,
-          averageLoad: roundMetric(averageLoad),
-          status: peakLoad > settings.utilizationThresholdHigh
-            ? 'Overload'
-            : horizonLoad === 0
-              ? 'Future Bench'
-              : averageLoad < settings.utilizationThresholdLow
-                ? 'Low Demand'
-                : 'Stable',
-        };
-      });
-  }, [employees, forecastPoints, allocations, projects, settings, forecastReportByEmployeeId]);
-
-  const filteredFuture = useMemo(() => {
-    return forecastRows.filter(row => {
-      const emp = row.employee;
-      const matchesSearch = emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                           emp.employeeId.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesDept = deptFilter === 'All Departments' || emp.department === deptFilter;
-      return matchesSearch && matchesDept;
-    });
-  }, [forecastRows, searchQuery, deptFilter]);
+  const forecastRows = useMemo(() => forecastLedgerRows(employees, allocations, projects,
+    forecastPoints, settings, forecastReportEmployees),
+  [employees, allocations, projects, forecastPoints, settings, forecastReportEmployees]);
+  const filteredFuture = useMemo(() => filterForecastLedger(forecastRows, filters), [forecastRows, filters]);
 
   const highPressureMonth = useMemo(() => supplyDemandData
     .flatMap(point => point.pressure === null ? [] : [{ ...point, pressure: point.pressure }])
@@ -244,14 +233,14 @@ export const ForecastUtilization = () => {
     const futureBench = horizonForecasts.filter(value => value === 0).length;
     const horizonPoint = supplyDemandData.at(-1);
     return [
-      { title: 'Projected Avg. Util.', value: forecastRows.length ? formatPercent(projectedAvg) : 'Unavailable', icon: 'TrendingUp' },
+      { title: 'Projected Avg. Util.', value: forecastRows.length && !snapshot?.unavailableCount ? formatPercent(projectedAvg) : 'Unavailable', icon: 'TrendingUp' },
       { title: 'Projects below 100% allocation', value: horizonPoint?.capacity ? horizonPoint.projectsBelowFullAllocation : 'Unavailable', icon: 'Users' },
       { title: 'Overload Risk', value: peakForecasts.filter(value => value > settings.utilizationThresholdHigh).length, icon: 'AlertTriangle' },
       { title: 'Future Bench', value: futureBench, icon: 'Briefcase' },
       { title: 'Demand Pressure', value: !highPressureMonth ? 'Unavailable' : highPressureMonth.pressure > 90 ? 'Above threshold' : 'Within threshold', icon: 'Activity' },
       { title: 'Active Horizon', value: horizon, icon: 'Calendar' }
     ];
-  }, [employees, horizon, horizonDate, forecastRows, supplyDemandData, settings, highPressureMonth]);
+  }, [employees, horizon, horizonDate, forecastRows, supplyDemandData, settings, highPressureMonth, snapshot?.unavailableCount]);
 
   const rollOffs = useMemo(() => {
     if (!sourceDate || !horizonDate) return [];
@@ -297,29 +286,47 @@ export const ForecastUtilization = () => {
   }, [forecastRows]);
   const futureBenchCount = useMemo(() => forecastRows.filter(row => row.horizonLoad === 0).length, [forecastRows]);
 
-  const handleExport = () => {
-    if (!canExport || !mounted.current || result.generation !== requestVersion.current
-      || result.horizon !== selectedHorizon.current || horizon !== selectedHorizon.current) return;
-    void downloadAuditedCsv('forecast-utilization-export.csv', filteredFuture.map(row => ({
-      employeeId: row.employee.employeeId,
-      name: row.employee.name,
-      department: row.employee.department,
-      country: row.employee.country,
-      currentPlannedUtilization: row.employee.plannedUtilization,
-      averageFutureLoad: row.averageLoad,
-      peakForecastLoad: row.peakLoad,
-      horizonLoad: row.horizonLoad,
-      status: row.status,
-      ...Object.fromEntries(row.snapshots.map(snapshot => [snapshot.label, snapshot.load])),
-      horizon, sourceDate, horizonDate,
-    })), 'Forecast Utilization');
+  const changeSelection = (apply: () => void) => {
+    selectionVersion.current += 1;
+    setExportError('');
+    apply();
+  };
+  const handleExport = async () => {
+    if (!canExport || result.status !== 'ready' || exportInFlight.current || !sourceDate) return;
+    const current = () => mounted.current && result.generation === requestVersion.current
+      && result.horizon === selectedHorizon.current && observedSelection === selectionVersion.current;
+    if (!current()) return;
+    const context = result.context && {...result.context, isCurrent:current};
+    if (!result.snapshot.localDemo && (!context || !isRateContextCurrent(context) || !hasRatePermission('reports.export'))) return;
+
+    exportInFlight.current = true;
+    setExporting(true);
+    setExportError('');
+    try {
+      const command: ForecastUtilizationFilters = {...filters, sourceDate, horizonMonths};
+      const selection = forecastExportSelection(forecastRows, command, settings);
+      if (result.snapshot.localDemo) {
+        await downloadAuditedCsv(forecastUtilizationFilename, selection.records, 'Forecast Utilization');
+      } else if (context) {
+        const file = await utilizationReportService.exportForecast(command, selection, context);
+        if (file && isRateContextCurrent(context)) downloadCsvText(file.fileName,file.csv);
+      }
+    } catch (error) {
+      if (context && isRateContextCurrent(context)) {
+        setExportError(error instanceof ApiClientError && error.status === 409
+          ? 'Forecast utilization changed. Refresh the report before exporting.'
+          : 'Forecast export could not be confirmed. Check export history before retrying.');
+      }
+    } finally {
+      exportInFlight.current = false;
+      if (mounted.current) setExporting(false);
+    }
   };
 
-
-  if(basis==='native')return <div><PageHeader title="Native percentage forecast" subtitle="Recorded assignments with explicit checkpoint and source authority." breadcrumb={['Reports','Forecast']}/><button onClick={()=>setBasis('compatibility')}>Use compatibility forecast</button><GovernedNativeForecast/></div>;
+  if(basis==='native')return <div><PageHeader title="Native percentage forecast" subtitle="Recorded assignments with explicit checkpoint and source authority." breadcrumb={['Reports','Forecast']}/><button onClick={() => changeSelection(() => setBasis('compatibility'))}>Use compatibility forecast</button><GovernedNativeForecast/></div>;
   return (
     <div className="animate-in fade-in duration-500 pb-12">
-      <button onClick={()=>setBasis('native')}>Use native percentage forecast</button>
+      <button onClick={() => changeSelection(() => setBasis('native'))}>Use native percentage forecast</button>
       <PageHeader
         title="Forecast Utilization"
         subtitle="Forward-looking capacity models analyzing potential demand and resource roll-off dynamics."
@@ -359,6 +366,8 @@ export const ForecastUtilization = () => {
       />
 
       <ForecastUtilizationStatus status={status} retry={() => loadReport()} />
+      {exportError && <p role="alert" className="mt-3 text-sm text-danger">{exportError}</p>}
+      {Boolean(snapshot?.unavailableCount) && <p role="status">Worker forecasts and exports cover complete project visibility across this horizon. Unavailable worker plans: {snapshot?.unavailableCount}. Portfolio pressure is unavailable.</p>}
       {status === 'ready' && !hasData && (
         <div className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           <p role="status">No forecast utilization data was returned.</p>
@@ -411,7 +420,7 @@ export const ForecastUtilization = () => {
               </BarChart>
             </ResponsiveContainer> : (
               <div role="status" className="h-full flex items-center justify-center text-center text-xs font-bold text-slate-400">
-                No capacity and demand checkpoints were returned for this horizon.
+                {snapshot?.unavailableCount ? 'Capacity and demand require complete project visibility.' : 'No capacity and demand checkpoints were returned for this horizon.'}
               </div>
             )}
           </div>
@@ -542,7 +551,7 @@ export const ForecastUtilization = () => {
                    placeholder="Search forecast..."
                    aria-label="Search forecast resources"
                    value={searchQuery}
-                   onChange={(e) => setSearchQuery(e.target.value)}
+                   onChange={(e) => changeSelection(() => setSearchQuery(e.target.value))}
                    className="bg-white border border-border-light rounded-lg py-1.5 pl-8 pr-3 text-[10px] outline-none focus:border-primary w-48 font-bold"
                  />
               </div>
@@ -551,7 +560,7 @@ export const ForecastUtilization = () => {
               {status === 'ready' && hasData && <select
                 value={deptFilter}
                 aria-label="Filter forecast department"
-                onChange={(e) => setDeptFilter(e.target.value)}
+                onChange={(e) => changeSelection(() => setDeptFilter(e.target.value))}
                 className="bg-white border border-border-light rounded-lg px-2 py-1.5 text-[10px] font-bold outline-none cursor-pointer"
               >
                 <option>All Departments</option>

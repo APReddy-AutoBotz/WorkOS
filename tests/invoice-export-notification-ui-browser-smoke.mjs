@@ -83,7 +83,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, opsAlertReceiver: true, onServerError: (s) => process.stderr.write(s) },
     async ({ request, tokenFor, baseUrl: apiUrl }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
@@ -1055,14 +1055,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           }
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Approved');
           const configUi = requester.p.getByRole('region', { name: 'Invoice notification configuration' });
+          const deliveryRoute = configUi.getByLabel('Invoice alert delivery route');
+          assert.equal(await deliveryRoute.inputValue(), 'INTERNAL_OUTBOX');
+          await deliveryRoute.selectOption('OPS_HTTPS');
           await configUi.getByLabel('Invoice alert route label').fill('Synthetic UI route');
           await configUi.getByLabel('Invoice alert route active').selectOption('yes');
           await configUi.getByLabel('Invoice alert route reason').fill('Synthetic UI route reason');
           let configWait = wait(requester.p, config + '/routes', 'POST');
           await configUi.getByRole('button', { name: 'Record invoice alert route' }).click();
           const uiRoute = (await body(configWait, 201)).route;
+          assert.equal(uiRoute.routeKind, 'OPS_HTTPS');
           await configUi
-            .getByText('Internal alert route configuration recorded. No external delivery is enabled.')
+            .getByText('Configured HTTPS receiver saved for invoice export alerts.')
             .waitFor();
           await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
           configWait = wait(requester.p, config + '/policies');
@@ -1200,7 +1204,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(recoveryWait)).recovery.id, recovered.recovery.id);
           await recoveryUi
             .getByText(
-              'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
+              'Recovery attempt recorded. Reload targets to check remaining work.',
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);

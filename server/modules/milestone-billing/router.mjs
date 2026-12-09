@@ -1,4 +1,8 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import { Router } from 'express';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
@@ -59,6 +63,7 @@ export const createMilestoneBillingRouter = (o) => {
       const result = await fn(c, r);
       await c.query('commit');
       begun = false;
+      if (result.billingEligibilityConflict) return res.status(409).json(result.billingEligibilityConflict);
       res.status(write && !result.replayed ? 201 : 200).json(result);
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
@@ -132,13 +137,13 @@ export const createMilestoneBillingRouter = (o) => {
         ...extra,
       }),
     ]);
-  const audit = async (c, r, action, eventId, instanceId, milestoneId) =>
+  const audit = async (c, r, action, eventId, values) =>
     o.audit(c, r, {
       module: 'Milestone Billing Eligibility',
       action,
       entityType: 'MilestoneBillingEligibilityApproval',
       entityId: eventId,
-      newValue: { instanceId, milestoneId },
+      ...values,
       reason: 'Protected milestone billing review.',
       details: 'No source evidence or commercial amount is included in general audit.',
     });
@@ -304,15 +309,21 @@ export const createMilestoneBillingRouter = (o) => {
                 : 'Enabled',
         inApp = ['Required', 'Enabled'].includes(channel),
         rid = randomUUID();
+      const recipientReasons = reasons.sort();
       await c.query(
         'insert into milestone_billing_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',
-        [rid, nid, userId, reasons.sort(), inApp, channel],
+        [rid, nid, userId, recipientReasons, inApp, channel],
       );
       if (inApp)
         await c.query(
           "insert into milestone_billing_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), rid],
         );
+      await enqueueApprovalNoticeChannels(c, r, {
+        eventKey:key,
+        sourceKind:'Milestone', eventId:nid, recipientId:rid, accountId:userId, operationId:r.operationId,
+        templateId:p.id, locale:p.definition.locale, reasons:recipientReasons,
+      });
     }
   };
   const body = { expectedOwnerKey: hash, requestId: uuid, reason };
@@ -419,7 +430,9 @@ export const createMilestoneBillingRouter = (o) => {
         action: 'Configure Policy',
         entityType: 'MilestoneBillingPolicy',
         entityId: policyId,
-        newValue: { policyId, engagementId: d.engagementId },
+        ...await commercialPolicyPublicationAudit(c, 'milestone', policyId, scope(r), {
+          newValue: { policyId, engagementId: d.engagementId },
+        }),
         reason: 'Prospective milestone review policy.',
         details: 'No role or account grant was created.',
       });
@@ -540,6 +553,14 @@ export const createMilestoneBillingRouter = (o) => {
           'MILESTONE_BILLING_SOURCE',
           'Current source, policy and required explicit evidence are unavailable.',
         );
+      const issued = await c.query(`select 1 from billing_eligibility_events
+        where organization_id=$1 and legal_entity_id=$2 and source_type='MILESTONE_ACCEPTANCE'
+          and billing_evidence->>'milestoneId'=$3`,[...scope(r),d.milestoneId]);
+      if (issued.rowCount) {
+        return reportBillingEligibilityConflict(c,r,'MILESTONE_ACCEPTANCE',['request',d.requestId.toLowerCase()],{
+          code:'MILESTONE_BILLING_CONFLICT', error:'Current milestone, owner, scope or approval changed. Reload.',
+        });
+      }
       const instanceId = randomUUID();
       await ctx(c, r, { instanceId });
       const i = (
@@ -570,7 +591,9 @@ export const createMilestoneBillingRouter = (o) => {
         ['milestone-billing-' + instanceId, instanceId],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Review', instanceId, instanceId, i.milestone_id);
+      await audit(c, r, 'Request Review', instanceId, await commercialReviewStateAudit(c, {
+        instanceId, milestoneId: i.milestone_id,
+      }));
       return {
         ...(await envelope(c, r)),
         approval: await view(c, i),
@@ -633,8 +656,19 @@ export const createMilestoneBillingRouter = (o) => {
           )
         ).rows,
         state = milestoneBillingState(p.definition, transitions);
-      if (state.status !== 'Pending' || state.sequence !== d.expectedSequence)
+      if (state.status !== 'Pending' || state.sequence !== d.expectedSequence) {
+        if (state.status === 'Approved' && d.decision === 'Approved') {
+          const issued = await c.query(`select 1 from billing_eligibility_events e
+            join milestone_billing_transitions t on t.id=e.milestone_decision_id
+            where e.organization_id=$1 and e.legal_entity_id=$2 and e.milestone_instance_id=$3
+              and t.actor_id=$4 and t.active_role=$5 and t.sequence=$6`,
+          [...scope(r),i.id,r.user.sub,r.user.activeRole,d.expectedSequence+1]);
+          if (issued.rowCount) return reportBillingEligibilityConflict(c,r,'MILESTONE_ACCEPTANCE',['decision',d.requestId.toLowerCase()],{
+            code:'MILESTONE_BILLING_STALE', error:'Review stage changed. Reload.',
+          });
+        }
         throw fail(409, 'MILESTONE_BILLING_STALE', 'Review stage changed. Reload.');
+      }
       const final = d.decision === 'Approved' && state.sequence + 1 === p.definition.stages.length,
         eventId = final ? randomUUID() : null,
         itemId = final ? randomUUID() : null,
@@ -672,7 +706,9 @@ export const createMilestoneBillingRouter = (o) => {
           [itemId, eventId, ...scope(r)],
         );
       }
-      await audit(c, r, 'Decide Review', transitionId, i.id, i.milestone_id);
+      await audit(c, r, 'Decide Review', transitionId, await commercialReviewStateAudit(c, {
+        instanceId: i.id, milestoneId: i.milestone_id,
+      }, { before: state, decision: d.decision, status }));
       if (!final && d.decision === 'Approved')
         await emit(c, r, i, p, state.sequence + 1, state.currentStage + 1, 'approval.action_required');
       else if (d.decision === 'Rejected')
@@ -735,7 +771,10 @@ export const createMilestoneBillingRouter = (o) => {
       if (state.status !== 'Pending' || state.sequence !== (d.expectedSequence ?? 0))
         throw fail(409, 'MILESTONE_BILLING_STAGE_CHANGED', 'Inspect the current milestone stage before cancelling.');
       const cancellationId = randomUUID();
-      await ctx(c, r, { instanceId });
+      const { rows: [{ available: statusAudit }] } = await c.query(
+        "select exists(select 1 from schema_migrations where id = '175_wos06_milestone_review_cancellation_audit') as available",
+      );
+      await ctx(c, r, { instanceId, reviewAuditVersion: statusAudit ? 'status-v1' : undefined });
       await c.query(
         'insert into milestone_billing_invalidations(id,instance_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)',
         [cancellationId, i.id, r.user.sub, r.user.activeRole, d.requestId, digest, d.reason, r.operationId],
@@ -744,7 +783,11 @@ export const createMilestoneBillingRouter = (o) => {
         "update approval_records set status='Cancelled',updated_at=now() where entity_type='MilestoneBillingEligibilityApproval' and entity_id=$1",
         [i.id],
       );
-      await audit(c, r, 'Cancel Review', cancellationId, i.id, i.milestone_id);
+      const reference = { instanceId: i.id, milestoneId: i.milestone_id };
+      await audit(c, r, 'Cancel Review', cancellationId, statusAudit ? {
+        oldValue: { ...reference, status: state.status },
+        newValue: { ...reference, cancellationId, status: 'Cancelled' },
+      } : { newValue: reference });
       return { ...(await envelope(c, r)), approval: await view(c, i), replayed: false };
     }),
   );
