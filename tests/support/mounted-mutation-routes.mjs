@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 import express from 'express';
 
 // Capture the app's real registrations with no database, listener or workers.
@@ -13,7 +14,7 @@ Object.assign(process.env, {
   ALLOW_TEST_FALLBACK: 'true',
   ENTRA_ENABLED: 'false',
   TEAMS_ENABLED: 'false',
-  API_SESSION_SECRET: 'synthetic-disposable-route-capture-fixture',
+  API_SESSION_SECRET: randomBytes(32).toString('hex'),
 });
 
 const mountPaths = new WeakMap();

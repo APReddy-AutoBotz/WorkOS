@@ -22,8 +22,12 @@ for (const [index, line] of readFileSync(review, 'utf8').split(/\r?\n/).entries(
   const links = [...line.split('|').at(-2).matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map(match => match[1]);
   const testsRoot = new URL('tests/', root);
   const evidence = links.map(link => {
-    const historical = link.match(/^https:\/\/github\.com\/APReddy-AutoBotz\/WorkOS\/blob\/[a-f0-9]{40}\/(tests\/.+)$/i);
-    return historical ? new URL(historical[1], root) : new URL(link, review);
+    const target = new URL(link, review);
+    if (target.protocol === 'https:' && target.hostname === 'github.com') {
+      const historical = target.pathname.match(/^\/APReddy-AutoBotz\/WorkOS\/blob\/[a-f0-9]{40}\/(tests\/.+)$/i);
+      if (historical) return new URL(historical[1], root);
+    }
+    return target;
   }).filter(file => file.href.startsWith(testsRoot.href));
   assert(evidence.length > 0, 'Missing executable evidence at mutation review line ' + (index + 1));
   for (const file of evidence) {
