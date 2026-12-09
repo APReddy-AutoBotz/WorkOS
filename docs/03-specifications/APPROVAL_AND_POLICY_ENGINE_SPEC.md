@@ -33,7 +33,7 @@ Generic `Approved → Reopened` is available only when the governing source-type
 
 An authorized approval administrator can inspect the current approved submission in its selected legal entity. The inspection checks each work date and the week ending against effective reporting periods. Missing weekly coverage or overlapping periods of the same frequency are reported as unverified. Any applicable non-open period closes the correction window.
 
-The inspection identifies exact submission references in retained T&M valuations, fixed-fee work costs and progress values, and retainer statements. Managed-service monthly margins and fixed-fee forecasts are shown as potentially related aggregates when their scope and dates overlap the work. The response exposes evidence categories and the submitted work's existing references. An empty reference list still requires downstream reconciliation and an adopted source-specific reopen policy.
+The inspection identifies exact submission references in retained T&M valuations, fixed-fee work costs and progress values, retainer statements, and managed-service monthly margins. Fixed-fee forecasts are shown as potentially related aggregates when their scope and dates overlap the work. The response exposes evidence categories and the submitted work's existing references. An empty reference list still requires downstream reconciliation and an adopted source-specific reopen policy.
 
 ## Delegation
 

@@ -55,13 +55,13 @@ export async function readApprovedWorkCorrectionEvidence(client, req, approval) 
         case when exists(select 1 from commercial_retainer_statements r
           where r.organization_id=$3 and r.legal_entity_id=$4 and r.evidence->'periods' @>
             jsonb_build_array(jsonb_build_object('entries',jsonb_build_array(jsonb_build_object('submissionId',$2::text)))))
-          then 'retainerStatement' end
+          then 'retainerStatement' end,
+        case when exists(select 1 from commercial_service_margin_versions m
+          where m.organization_id=$3 and m.legal_entity_id=$4
+            and jsonb_path_exists(m.report,'$.work[*] ? (@[1] == $submission)',
+              jsonb_build_object('submission',$2::text))) then 'managedServiceMargin' end
       ],null) as "retainedReferences",
       array_remove(array[
-        case when exists(select 1 from bound_work w join commercial_service_margin_versions m
-          on m.engagement_id=w.engagement_id and m.organization_id=$3 and m.legal_entity_id=$4
-          where w.model='managed_service' and date_trunc('month',w.work_date)::date=m.month_start)
-          then 'managedServiceMargin' end,
         case when exists(select 1 from bound_work w join commercial_fixed_fee_forecasts f
           on f.engagement_id=w.engagement_id and f.organization_id=$3 and f.legal_entity_id=$4
           where w.model='fixed_fee' and w.work_date<=f.through_date) then 'fixedFeeForecast' end
