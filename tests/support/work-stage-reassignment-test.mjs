@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {collectWorkStageReminders} from '../../server/modules/approvals/overdue-work.mjs';
+import {assertTimedApprovalAudits} from './timed-approval-audit-test.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
 import {commercialFixture as f,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi} from './commercial-drafting-test.mjs';
 import {expectedMigrationsFrom} from './expected-migrations.mjs';
@@ -9,11 +12,11 @@ export async function verifyWorkStageReassignment({pool,databaseUrl}) {
   await withCommercialMigrationsThrough(227,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const {today,identities:ids}=await seedWorkApproval(pool);
   const manager=ids.manager,previousReviewer=ids.second,worker=ids.first,replacement=ids.requester;
-  await withCommercialApi({databaseUrl,identities:ids},async({request})=>{
+  await withCommercialApi({databaseUrl,identities:ids,runBackgroundWorkers:true},async({request})=>{
     const expect=async(pending,status)=>{const r=await pending;assert.equal(r.status,status,JSON.stringify(r.body));return r.body;};
     await prepareStagedWork(request,ids,today);
-    const policy=await adoptStagedPolicy(request,ids,today,{...stagedDefinition(ids),stageDueMinutes:90,
-      reminderLeadMinutes:30,escalationUserId:manager.id});
+    const policy=await adoptStagedPolicy(request,ids,today,{...stagedDefinition(ids),stageDueMinutes:2,
+      reminderLeadMinutes:1,escalationUserId:manager.id});
     const {instance}=await submitStagedWork(request,worker,today);
     const path=base+'/instances/'+instance.id,action=path+'/reassignments';
     const owner=await readApprovalOwner(request,manager);
@@ -88,6 +91,60 @@ export async function verifyWorkStageReassignment({pool,databaseUrl}) {
       [previousReviewer.id,f.organizationId,f.legalEntityId]);
     await expect(decision(previousReviewer,previousOwner,1,{expectedReassignmentId:receipt.id}),403);
     await expect(decision(replacement,replacementOwner,1),409);
+
+    const deadline=before.due.getTime();
+    const reminders=async()=>(await pool.query(`select id,user_id,reasons,event_id,created_at
+      from work_approval_reminder_inbox where instance_id=$1 and transition_sequence=1`,[instance.id])).rows;
+    const overdue=async()=>(await pool.query(`select id,user_id,reasons,created_at from work_approval_overdue_inbox
+      where instance_id=$1 and stage=1 order by user_id`,[instance.id])).rows;
+    assert.equal((await reminders()).length,0);
+    assert.equal((await overdue()).length,0);
+    await delay(Math.max(0,deadline-60_000-Date.now())+30);
+    await collectWorkStageReminders(pool);
+    const reminderRows=await reminders();
+    assert.equal(reminderRows.length,1);
+    const [reminder]=reminderRows;
+    assert.equal(reminder.user_id,replacement.id);
+    assert.deepEqual(reminder.reasons,['current_stage_approver']);
+    assert.equal(reminder.event_id,handoff.eventId);
+    assert(reminder.created_at.getTime()>=deadline-60_000 && reminder.created_at.getTime()<deadline);
+    const replacementInbox=await expect(request(base+'/inbox',{identity:replacement}),200);
+    assert.equal(replacementInbox.notifications.find(n=>n.id===reminder.id)?.reminder,true);
+    const ackReminder=await expect(request(base+'/inbox/'+reminder.id+'/read',{method:'POST',identity:replacement,
+      body:{expectedOwnerKey:replacementOwner}}),200);
+    assert(ackReminder.notification.readAt);
+    await expect(request(base+'/inbox/'+reminder.id+'/read',{method:'POST',identity:previousReviewer,
+      body:{expectedOwnerKey:previousOwner}}),404);
+
+    let overdueRows=await overdue();
+    while (!overdueRows.length && Date.now()<deadline+50_000) {
+      await delay(500);
+      overdueRows=await overdue();
+    }
+    assert.equal(overdueRows.length,2);
+    const expectedRecipients=new Map([[replacement.id,['current_stage_approver']],[manager.id,['escalation_target']]]);
+    for (const row of overdueRows) {
+      assert(row.created_at.getTime()>=deadline);
+      assert.deepEqual(row.reasons,expectedRecipients.get(row.user_id));
+      const approver=row.user_id===replacement.id;
+      const identity=approver?replacement:manager;
+      const inbox=await expect(request(base+'/inbox',{identity}),200);
+      const notice=inbox.notifications.find(n=>n.id===row.id);
+      assert.equal(notice?.eventKey,'approval.overdue_or_escalated');
+      assert.equal(notice.policyClass,'CONTROL_MANDATORY');
+      const read=await expect(request(base+'/inbox/'+row.id+'/read',{method:'POST',identity,
+        body:{expectedOwnerKey:approver?replacementOwner:owner}}),200);
+      assert(read.notification.readAt);
+    }
+    const actualAudit=await assertTimedApprovalAudits(pool,f,instance.id,'Work',[
+      ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,2,'STAGE_OVERDUE'],
+    ]);
+    assert(actualAudit.every(a=>a.new_value.stage===1 && Date.parse(a.new_value.dueAt)===deadline));
+    for (const identity of [previousReviewer,worker]) {
+      const inbox=await expect(request(base+'/inbox',{identity}),200);
+      assert(!inbox.notifications.some(n=>[reminder.id,...overdueRows.map(row=>row.id)].includes(n.id)));
+    }
+
     const final=await expect(decision(replacement,replacementOwner,1,{expectedReassignmentId:receipt.id}),201);
     assert.equal(final.receipt.actorId,replacement.id);
     assert.equal(final.receipt.outcome.status,'Approved');

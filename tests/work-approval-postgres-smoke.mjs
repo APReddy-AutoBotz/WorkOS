@@ -287,4 +287,4 @@ await withCommercialDatabase(verifyWorkApprovalReopen);
 console.log('Approved work reopening passed populated upgrade, opt-in, scope, current-period, concurrent replay, audit rollback and corrected resubmission checks.');
 
 await withCommercialDatabase(verifyWorkStageReassignment);
-console.log('Pending work reviewer reassignment passed populated upgrade, loss of authority, receipt and audit, timer continuity, replay and final decision checks.');
+console.log('Pending work reviewer reassignment passed populated upgrade, loss of authority, exact replay and final decision. The real stage clock delivered the replacement reminder and overdue receipts on the original due time with scoped acknowledgements and audit.');
