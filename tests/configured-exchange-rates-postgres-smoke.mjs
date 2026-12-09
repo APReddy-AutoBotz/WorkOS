@@ -73,6 +73,14 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
     assert.deepEqual(scoped.body.versions,[second,first]);
     assert.equal(scoped.response.headers.get('cache-control'),'no-store');
 
+    const refused = {...requestBody,rateOn:'2026-04-16',requestId:randomUUID()};
+    await pool.query("alter table audit_logs add constraint reject_synthetic_exchange_audit check (entity_type<>'Exchange Rate') not valid");
+    try {
+      assert.equal((await put(refused)).status,500);
+      assert.equal((await pool.query('select id from commercial_exchange_rate_versions where request_id=$1',[refused.requestId])).rowCount,0);
+    } finally {
+      await pool.query('alter table audit_logs drop constraint reject_synthetic_exchange_audit');
+    }
     const audit = await pool.query("select entity_id,active_role,new_value from audit_logs where entity_type='Exchange Rate' order by created_at");
     assert.deepEqual(audit.rows.map(row => row.entity_id),[first.id,second.id]);
     assert.ok(audit.rows.every(row => row.active_role==='Admin'));
