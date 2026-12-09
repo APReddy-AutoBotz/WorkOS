@@ -138,6 +138,7 @@ import {nativeCheckpoint} from '../shared/native-forecast.mjs';
 import {dataQualityRateIssues} from './modules/reports/data-quality-rate-issues.mjs';
 import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dates.mjs';
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
+import {dataQualityPendingApprovalIssues, pendingApprovalIssueType} from './modules/reports/data-quality-pending-approvals.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
@@ -5416,6 +5417,8 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
   const projectScopeWhere = buildProjectScopeWhere(req, params, 'p');
   const projectOnly = '$' + params.push(req.user.activeRole === 'ProjectManager');
   const rateIssues = dataQualityRateIssues(req, params);
+  const canReadReviewers = '$' + params.push(limit !== 0 && ['approvals.view','timesheets.submit','employees.view']
+    .every(permission => req.user.permissions.includes(permission)));
   const result = await db.query(`
     with scoped_employees as (
       select e.*
@@ -5510,6 +5513,8 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       ${dataQualityLateSubmissionIssues(projectOnly)}
     ), issues as (
       select operational_issues.*, null::jsonb evidence from operational_issues
+      union all
+      ${dataQualityPendingApprovalIssues(projectOnly, canReadReviewers)}
       ${rateIssues}
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
@@ -5583,7 +5588,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
   const projectRiskParams = [];
   const projectScopeWhere = buildProjectScopeWhere(req, projectRiskParams, 'p');
   try {
-    const [settingsResult, workforceResult, projectRiskResult, pendingTimesheetsResult, quality] = await Promise.all([
+    const [settingsResult, workforceResult, projectRiskResult, quality] = await Promise.all([
       pool.query('select key, value from system_settings'),
       pool.query(`
         select
@@ -5603,12 +5608,6 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
             where pa.project_id = p.id and pa.status = 'Active'
           )
       `, projectRiskParams),
-      pool.query(`
-        select count(*)::int as pending
-        from timesheets t
-        join employees e on e.id = t.employee_id
-        where t.status = 'Submitted' and ${employeeScopeWhere}
-      `, params),
       getDataQualityPayload(req, pool, 0),
     ]);
     const settings = Object.fromEntries(settingsResult.rows.map(row => [row.key, row.value]));
@@ -5617,7 +5616,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
       settings,
       workforce: workforceResult.rows[0] || {},
       projectStaffingRisks: Number(projectRiskResult.rows[0]?.staffing_risks || 0),
-      pendingTimesheets: Number(pendingTimesheetsResult.rows[0]?.pending || 0),
+      pendingTimesheets: quality.byType[pendingApprovalIssueType] ?? 0,
       dataQuality: quality,
     });
   } catch (error) {

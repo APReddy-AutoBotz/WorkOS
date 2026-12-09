@@ -382,6 +382,15 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
     generatedAt: String(r.generatedAt ?? new Date().toISOString()),
     issues: issues.map(issue => {
       const evidence = issue.evidence as Record<string, unknown> | undefined;
+      const reviewStatus = evidence?.reviewStatus;
+      const approvalEvidence: DataQualityIssue['approvalEvidence'] = evidence?.severity === 'Warning' &&
+        (reviewStatus === 'Pending' || reviewStatus === 'Reviewer unavailable' || reviewStatus === 'Legacy routing')
+        ? {severity: 'Warning', reviewStatus,
+          ...(typeof evidence.submissionId === 'string' && {submissionId: evidence.submissionId}),
+          ...(typeof evidence.approvalInstanceId === 'string' && {approvalInstanceId: evidence.approvalInstanceId}),
+          ...(typeof evidence.approvalStage === 'number' && Number.isInteger(evidence.approvalStage) &&
+            evidence.approvalStage > 0 && {approvalStage: evidence.approvalStage})}
+        : undefined;
       const rateEvidence: DataQualityIssue['rateEvidence'] = evidence?.severity === 'High' && (evidence.rateKind === 'billing' || evidence.rateKind === 'cost') &&
         typeof evidence.workDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.workDate) &&
         typeof evidence.submissionId === 'string' && typeof evidence.decisionId === 'string' &&
@@ -399,6 +408,7 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
         impact: String(issue.impact ?? ''),
         suggestedAction: String(issue.suggested_action ?? issue.suggestedAction ?? ''),
         ...(rateEvidence && {rateEvidence}),
+        ...(approvalEvidence && {approvalEvidence}),
       };
     }),
   };

@@ -296,6 +296,14 @@ export const DataQuality = () => {
                       {issue.entityType === 'Employee' ? (
                         <Link to={`/employees/${issue.entityId}`} className="hover:text-primary">{issue.entity}</Link>
                       ) : issue.entity}
+                      {issue.approvalEvidence && <details className="mt-2 max-w-xs break-all font-medium text-body">
+                        <summary className="cursor-pointer">Approval evidence</summary>
+                        <p>{issue.approvalEvidence.severity} severity · {issue.approvalEvidence.reviewStatus}</p>
+                        <p>Timesheet {issue.entityId}</p>
+                        {issue.approvalEvidence.submissionId && <p>Submission {issue.approvalEvidence.submissionId}</p>}
+                        {issue.approvalEvidence.approvalInstanceId && <p>Approval {issue.approvalEvidence.approvalInstanceId}</p>}
+                        {issue.approvalEvidence.approvalStage && <p>Stage {issue.approvalEvidence.approvalStage}</p>}
+                      </details>}
                       {issue.rateEvidence && <details className="mt-2 max-w-xs break-all font-medium text-body">
                         <summary className="cursor-pointer">Approved work evidence</summary>
                         <p>{issue.rateEvidence.severity} severity · Work date {issue.rateEvidence.workDate}</p>

@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Submitted work awaiting approval (WOS-RPT-004/005/006).** Data Quality, the audited CSV and Dashboard use the same scoped submitted-work population. The report shows the current approval owner where authorized and provides a follow-up for unavailable reviewers and legacy work. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
 **Adopted rate exceptions (WOS-RPT-004/005/006).** Data Quality and the audited CSV identify missing or conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each row uses the work date and the current viewer's authority for its rate kind. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
 
 **Production browser controls (WOS-NFR-SEC-009).** The app sets content-type and frame protections and a content security policy on production responses. Browser state-changing API calls use the configured application origin. The packaged identity test exercises the same-origin and denied-origin paths. [WOS-08 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/10)

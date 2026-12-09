@@ -1,8 +1,9 @@
 import {createHash} from 'node:crypto';
 import {quoteCsvCell} from '../../../shared/csv-cell.mjs';
 
-const rateEvidenceColumns = ['severity','workDate','rateKind','submissionId','decisionId','projectBindingId','engagementId'];
-const headers = ['generatedAt','confidenceScore','issueType','entityType','entityId','entity','owner','impact','suggestedAction',...rateEvidenceColumns];
+const evidenceColumns = ['severity','workDate','rateKind','submissionId','decisionId','projectBindingId','engagementId',
+  'approvalInstanceId','approvalStage','reviewStatus'];
+const headers = ['generatedAt','confidenceScore','issueType','entityType','entityId','entity','owner','impact','suggestedAction',...evidenceColumns];
 
 export function dataQualityExport({pool, getDataQualityPayload, audit}) {
   return async (req, res, next) => {
@@ -18,7 +19,7 @@ export function dataQualityExport({pool, getDataQualityPayload, audit}) {
       const rows = report.issues.map(issue => [
         generatedAt, score, issue.issue_type, issue.entity_type, issue.entity_id,
         issue.entity, issue.owner, issue.impact, issue.suggested_action,
-        ...rateEvidenceColumns.map(key => issue.evidence?.[key] ?? ''),
+        ...evidenceColumns.map(key => issue.evidence?.[key] ?? ''),
       ]);
       if (!rows.length) rows.push([generatedAt,score,'No open issues',...Array(headers.length - 3).fill('')]);
       const csv = [headers,...rows].map(row => row.map(quoteCsvCell).join(',')).join('\n');

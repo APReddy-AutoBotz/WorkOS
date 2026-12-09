@@ -39,6 +39,13 @@ export async function verifyWorkStageReassignment({pool,databaseUrl}) {
     assert(before.first_decision && before.due && before.original_recipients?.length===1);
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('228_wos05_work_stage_reassignment'));
     assert.deepEqual(await pendingSource(),before);
+    const pendingQuality=async()=>(await expect(request('/api/reports/data-quality'),200)).issues
+      .find(row=>row.issue_type==='Submitted work awaiting approval' && row.entity_id===instance.timesheetId);
+    const approvalEvidence={severity:'Warning',submissionId:instance.submissionId,
+      approvalInstanceId:instance.id,approvalStage:2,reviewStatus:'Pending'};
+    const pending=await pendingQuality();
+    assert.equal(pending.owner,previousReviewer.username);
+    assert.deepEqual(pending.evidence,approvalEvidence);
     const inspect=async()=>(await expect(request(action),200)).inspection;
     assert.deepEqual(await inspect().then(x=>[x.reviewerId,x.reviewerAvailable,x.canReassign,x.candidates]),[previousReviewer.id,true,false,[]]);
     const command={expectedOwnerKey:owner,expectedSourceToken:instance.sourceToken,expectedSequence:1,expectedPriorId:null,
@@ -49,6 +56,10 @@ export async function verifyWorkStageReassignment({pool,databaseUrl}) {
       [previousReviewer.id,f.organizationId,f.legalEntityId]);
     await expect(request(action,{identity:worker}),403);
     await expect(request(action,{scope:{organizationId:f.organizationId,legalEntityId:'synthetic-unrelated'}}),403);
+    const unavailable=await pendingQuality();
+    assert.equal(unavailable.owner,'Approval administrator');
+    assert.deepEqual(unavailable.evidence,{...approvalEvidence,reviewStatus:'Reviewer unavailable'});
+    assert.match(unavailable.suggested_action,/reassign its reviewer/);
     const options=await inspect();
     assert.equal(options.reviewerRole,'Admin');
     assert(options.canReassign && options.candidates.some(c=>c.id===replacement.id));
@@ -74,6 +85,17 @@ export async function verifyWorkStageReassignment({pool,databaseUrl}) {
     assert.equal(receipt.reviewerId,replacement.id);
     assert.equal(receipt.previousReviewerId,previousReviewer.id);
     assert.equal(receipt.stage,1);
+    const reassigned=await pendingQuality();
+    assert.equal(reassigned.owner,replacement.username);
+    assert.deepEqual(reassigned.evidence,approvalEvidence);
+    await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','approvals.view',false) on conflict(role_name,permission_key) do update set enabled=false");
+    try {
+      const summary=await pendingQuality();
+      assert.equal(summary.owner,'Timesheet approver');
+      assert.deepEqual(summary.evidence,{severity:'Warning',submissionId:instance.submissionId,reviewStatus:'Pending'});
+    } finally {
+      await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='approvals.view'");
+    }
     assert.deepEqual(await pendingSource(),before);
     await expect(assign({...command,reason:'Different synthetic reassignment reason'}),409);
     const newInbox=await expect(request(base+'/inbox',{identity:replacement}),200);
@@ -148,6 +170,7 @@ export async function verifyWorkStageReassignment({pool,databaseUrl}) {
     const final=await expect(decision(replacement,replacementOwner,1,{expectedReassignmentId:receipt.id}),201);
     assert.equal(final.receipt.actorId,replacement.id);
     assert.equal(final.receipt.outcome.status,'Approved');
+    assert.equal(await pendingQuality(),undefined);
     const original=await pendingSource();
     assert.deepEqual(original.source,before.source);
     assert.deepEqual(original.first_decision,before.first_decision);

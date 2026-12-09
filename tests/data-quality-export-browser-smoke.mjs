@@ -104,6 +104,13 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     const otherQuality=await otherReport.json();
     assert.deepEqual(otherQuality.issues,[]);
     assert.deepEqual(otherQuality.byType,{});
+    const pendingIssue='Submitted work awaiting approval';
+    const pendingRows=[...first.issues,...second.issues].filter(row=>row.issue_type===pendingIssue);
+    assert.equal(pendingRows.length,1);
+    assert.deepEqual(pendingRows.map(row=>[row.entity_id,row.owner,row.evidence]),[
+      [retained.id,'Timesheet approver',{severity:'Warning',reviewStatus:'Legacy routing',submissionId:'quality-retained-work'}],
+    ]);
+    assert.equal((await (await fetch(browserUrl+'/api/reports/dashboard',{headers})).json()).pendingTimesheets,1);
     const keys = [...first.issues,...second.issues].map(row => JSON.stringify([row.entity_type,row.entity_id,row.issue_type]));
     assert.equal(keys.length,first.issueCount);
     assert.equal(new Set(keys).size,keys.length);
@@ -119,6 +126,11 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await page.getByText('Page 2',{exact:true}).waitFor();
     await page.getByRole('row').filter({hasText:'Synthetic work-date project (2023-01-06)'})
       .getByText(assignmentIssue,{exact:true}).waitFor();
+    const pendingRow=page.getByRole('row').filter({hasText:pendingIssue});
+    await pendingRow.getByText('Approval evidence',{exact:true}).click();
+    await pendingRow.getByText('Timesheet '+retained.id,{exact:true}).waitFor();
+    await pendingRow.getByText('Submission quality-retained-work',{exact:true}).waitFor();
+    await pendingRow.getByText('Warning severity · Legacy routing',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Next page'}).isDisabled(),true);
     const [previous] = await Promise.all([reportPage(1),page.getByRole('button',{name:'Previous page'}).click()]);
     assert.deepEqual((await previous.json()).issues,first.issues);
@@ -131,11 +143,50 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.match(bytes.toString('utf8'),new RegExp(outsideProjectId));
     assert.match(bytes.toString('utf8'),new RegExp(missingAssignmentId));
     assert.match(bytes.toString('utf8'),new RegExp(lateIssue + '.*' + retained.id));
+    assert.match(bytes.toString('utf8'),new RegExp(pendingIssue + '.*' + retained.id + '.*quality-retained-work.*Legacy routing'));
     assert.doesNotMatch(bytes.toString('utf8'),new RegExp(confirmedHistoricalId+'|'+validId));
     const receipts = await pool.query("select new_value from audit_logs where action='Export Data Quality' and user_id=$1",[producerId]);
     assert.equal(receipts.rowCount,1);
     assert.equal(receipts.rows[0].new_value.issueCount,first.issueCount);
     assert.equal(receipts.rows[0].new_value.sha256,createHash('sha256').update(bytes).digest('hex'));
+    await pool.query("update users set employee_record_id=$2,employee_id=$3 where id=$1",
+      [producerId,managerId,journeyFixture.managerEmployeeId]);
+    await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='ProjectManager'",[producerId]);
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+      values('ProjectManager','reports.data_quality',true),('ProjectManager','reports.export',true)
+      on conflict(role_name,permission_key) do update set enabled=true`);
+    await pool.query(`insert into project_allocations
+      (id,employee_id,project_id,percentage,start_date,end_date,status,organization_id,legal_entity_id)
+      values('quality-pending-managed-assignment','quality-2',$1,20,'2023-01-03','2023-01-05','Completed',$2,$3)`,[projectId,...scope]);
+    const hiddenProject='quality-hidden-approval-project';
+    await pool.query(`insert into projects
+      (id,project_code,name,client_id,client,manager_name,start_date,end_date,status,organization_id,legal_entity_id)
+      values($1,'SYN-QUALITY-HIDDEN','Synthetic hidden approval project',$2,$3,'Synthetic unassigned manager',
+        '2023-01-03','2023-01-20','Completed',$4,$5)`,
+    [hiddenProject,clientId,clientName,...scope]);
+    const {rows:[mixed]}=await pool.query(`insert into timesheets
+      (employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+      values('quality-2','2023-01-15','Submitted',2,0,$1,$2) returning id`,scope);
+    await pool.query(`insert into timesheet_entries(id,timesheet_id,project_id,work_type,work_date,hours)
+      values($1,$3,$4,'Project Work','2023-01-12',1),($2,$3,$5,'Project Work','2023-01-12',1)`,
+    [randomUUID(),randomUUID(),mixed.id,projectId,hiddenProject]);
+    const switched=await fetch(browserUrl+'/api/auth/switch-role',{method:'POST',
+      headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({role:'ProjectManager'})});
+    assert.equal(switched.status,200);
+    const managedHeaders={...headers,Authorization:'Bearer '+(await switched.json()).token};
+    const managed=await (await fetch(reportUrl+'1',{headers:managedHeaders})).json();
+    assert.deepEqual(managed.issues.filter(row=>row.issue_type===pendingIssue).map(row=>row.entity_id),[retained.id]);
+    const managedDashboard=await (await fetch(browserUrl+'/api/reports/dashboard',{headers:managedHeaders})).json();
+    assert.equal(managedDashboard.pendingTimesheets,1);
+    assert.equal(managedDashboard.dataQuality.byType[pendingIssue],1);
+    const managedExport=await fetch(browserUrl+'/api/reports/data-quality/export',{method:'POST',headers:managedHeaders});
+    assert.equal(managedExport.status,200);
+    const managedCsv=(await managedExport.json()).csv;
+    assert.match(managedCsv,new RegExp(pendingIssue+'.*'+retained.id));
+    assert.doesNotMatch(managedCsv,new RegExp(mixed.id));
+    assert.equal((await (await fetch(browserUrl+'/api/reports/dashboard',{headers})).json()).pendingTimesheets,2);
+    await pool.query('update users set employee_record_id=null,employee_id=null where id=$1',[producerId]);
+
     await pool.query("update role_permissions set enabled=false where role_name=$1 and permission_key='reports.export'",[producer.session.role]);
     await button.click();
     await page.getByText('The export could not be confirmed. Check your access and try again.',{exact:true}).waitFor();

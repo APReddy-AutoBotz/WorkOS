@@ -217,6 +217,13 @@ export interface DataQualityIssue {
   owner: string;
   impact: string;
   suggestedAction: string;
+  approvalEvidence?: {
+    severity: 'Warning';
+    reviewStatus: 'Pending' | 'Reviewer unavailable' | 'Legacy routing';
+    submissionId?: string;
+    approvalInstanceId?: string;
+    approvalStage?: number;
+  };
   rateEvidence?: {
     severity: 'High';
     rateKind: 'billing' | 'cost';
