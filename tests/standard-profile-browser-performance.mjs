@@ -87,12 +87,20 @@ async function measurePage({browser, baseUrl, spec, session, token}) {
         const cached = assets.filter(asset => asset.transferSize === 0 && asset.decodedBodySize > 0).length;
         const history = resources.filter(item => new URL(item.name).pathname === '/api/timesheets');
         const approvalDesk = resources.filter(item => new URL(item.name).pathname === '/api/v1/timesheets/approval-desk');
-        return {milliseconds, assets: assets.length, cached, legacyTimesheetRequests: history.length,
+        const dashboardReports = resources.filter(item => new URL(item.name).pathname === '/api/reports/dashboard')
+          .map(item => ({start: item.startTime, end: item.responseEnd})).sort((a, b) => a.start - b.start);
+        return {milliseconds, assets: assets.length, cached, dashboardReports, legacyTimesheetRequests: history.length,
           legacyTimesheetDecodedBytes: history.reduce((total, item) => total + item.decodedBodySize, 0),
           approvalDeskStatuses: approvalDesk.map(item => new URL(item.name).searchParams.get('status')),
           approvalDeskDecodedBytes: approvalDesk.reduce((total, item) => total + item.decodedBodySize, 0)};
       });
       assert.ok(result.assets > 0, spec.name + ' must load the production frontend');
+      if (spec.path === '/') {
+        assert.ok(result.dashboardReports.length > 0, 'Dashboard must load its scoped report');
+        assert.ok(result.dashboardReports.every((report, index, reports) => index === 0 || report.start >= reports[index - 1].end),
+          'Reloading organization branding must not start a concurrent Dashboard report for the same session');
+        assert.equal(result.legacyTimesheetRequests, 0, 'Dashboard must avoid the full history route on startup');
+      }
       if (spec.path === '/timesheets/approval') {
         assert.equal(result.legacyTimesheetRequests, 0, 'Approval Desk must avoid the full history route on startup');
         assert.ok(result.approvalDeskStatuses.length > 0 && result.approvalDeskStatuses.every(status => status === 'Submitted'),
