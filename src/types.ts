@@ -217,6 +217,15 @@ export interface DataQualityIssue {
   owner: string;
   impact: string;
   suggestedAction: string;
+  rateEvidence?: {
+    severity: 'High';
+    rateKind: 'billing' | 'cost';
+    workDate: string;
+    submissionId: string;
+    decisionId: string;
+    projectBindingId: string;
+    engagementId: string;
+  };
 }
 
 export interface DataQualityReport {

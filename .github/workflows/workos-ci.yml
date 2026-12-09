@@ -545,7 +545,7 @@ jobs:
           node tests/commercial-owner-loss-postgres-smoke.mjs
           node tests/commercial-owner-postgres-smoke.mjs
           node tests/commercial-owner-upgrade-postgres-smoke.mjs
-          node tests/governed-tm-postgres-smoke.mjs
+          node tests/governed-tm-postgres-smoke.mjs --rate-report-browser
           node tests/governed-tm-sql-smoke.mjs
           node tests/governed-tm-upgrade-postgres-smoke.mjs
           node tests/rate-adoption-postgres-smoke.mjs

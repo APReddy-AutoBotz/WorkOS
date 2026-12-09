@@ -14,7 +14,7 @@ import type {
   Employee, Project, Allocation, Client, CountryDirector,
   TimesheetSummary, AuditLog, SystemSettings,
   RoleDefinition, CatalogItem, UserSession, UserRole, ImportExportLog,
-  UtilizationReport, DataQualityReport, DashboardReport,
+  UtilizationReport, DataQualityIssue, DataQualityReport, DashboardReport,
   LeaveType, LeavePolicy, HolidayCalendar, Holiday, LeaveBalance, LeaveRequest,
   ApprovalRecord, ApprovalDelegation, ApprovalSlaReport,
   NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt,
@@ -380,15 +380,27 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
     issueCount: Number(r.issueCount ?? issues.length),
     byType,
     generatedAt: String(r.generatedAt ?? new Date().toISOString()),
-    issues: issues.map(issue => ({
-      entityType: String(issue.entity_type ?? issue.entityType ?? ''),
-      entityId: String(issue.entity_id ?? issue.entityId ?? ''),
-      entity: String(issue.entity ?? ''),
-      issueType: String(issue.issue_type ?? issue.issueType ?? ''),
-      owner: String(issue.owner ?? ''),
-      impact: String(issue.impact ?? ''),
-      suggestedAction: String(issue.suggested_action ?? issue.suggestedAction ?? ''),
-    })),
+    issues: issues.map(issue => {
+      const evidence = issue.evidence as Record<string, unknown> | undefined;
+      const rateEvidence: DataQualityIssue['rateEvidence'] = evidence?.severity === 'High' && (evidence.rateKind === 'billing' || evidence.rateKind === 'cost') &&
+        typeof evidence.workDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.workDate) &&
+        typeof evidence.submissionId === 'string' && typeof evidence.decisionId === 'string' &&
+        typeof evidence.projectBindingId === 'string' && typeof evidence.engagementId === 'string'
+        ? {severity: 'High' as const, rateKind: evidence.rateKind, workDate: evidence.workDate,
+          submissionId: evidence.submissionId, decisionId: evidence.decisionId,
+          projectBindingId: evidence.projectBindingId, engagementId: evidence.engagementId}
+        : undefined;
+      return {
+        entityType: String(issue.entity_type ?? issue.entityType ?? ''),
+        entityId: String(issue.entity_id ?? issue.entityId ?? ''),
+        entity: String(issue.entity ?? ''),
+        issueType: String(issue.issue_type ?? issue.issueType ?? ''),
+        owner: String(issue.owner ?? ''),
+        impact: String(issue.impact ?? ''),
+        suggestedAction: String(issue.suggested_action ?? issue.suggestedAction ?? ''),
+        ...(rateEvidence && {rateEvidence}),
+      };
+    }),
   };
 };
 

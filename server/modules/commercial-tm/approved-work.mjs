@@ -7,15 +7,21 @@ const preRegistrationAuthority = `tm_billing_actor_valid($1,$2,$5::uuid,$6,'view
   and not exists (select 1 from unnest($7::text[]) required(permission)
     where invoice_notice_actor_has($1,$2,$5::uuid,$6,required.permission) is not true)`;
 
-const retainedLineMatches = `retained.x->>'projectId'=entry.project_id
+export const retainedTmLineMatches = `retained.x->>'projectId'=entry.project_id
   and retained.x->>'workDate'=to_char(entry.work_date,'YYYY-MM-DD')
   and case when retained.x->>'hours' ~ '^[0-9]{1,6}([.][0-9]{1,4})?$'
     then (retained.x->>'hours')::numeric=entry.hours else false end
   and retained.x->>'billable'='true'`;
 
-const currentValuationMatches = `v.submission_id=s.id and v.decision_id=d.id and v.engagement_id=b.engagement_id
+export const currentTmValuationMatches = `v.submission_id=s.id and v.decision_id=d.id and v.engagement_id=b.engagement_id
   and v.source_evidence->>'bindingId'=b.id and v.source_evidence->>'projectId'=entry.project_id
   and v.result->>'currency'=b.currency and v.result->>'billableValue' ~ '^(0|[1-9][0-9]{0,15})([.][0-9]{1,4})?$'`;
+
+export const latestApprovedTmSubmission = `not exists (
+  select 1 from work_submission_evidence latest
+  where (latest.organization_id,latest.legal_entity_id,latest.timesheet_id) =
+    (s.organization_id,s.legal_entity_id,s.timesheet_id) and latest.sequence>s.sequence
+)`;
 
 const valuationRegistered = valuationId => `exists (
   select 1 from billing_eligibility_events ev
@@ -33,8 +39,10 @@ export const approvedTmWorkSources = `
     and t.organization_id=s.organization_id and t.legal_entity_id=s.legal_entity_id
   join employees worker on worker.id=t.employee_id
   join timesheet_entries entry on entry.timesheet_id=t.id and entry.billable and entry.hours>0
-  join lateral(select x from jsonb_array_elements(s.entries) x
-    where x->>'entryId'=entry.id::text and x->>'kind'='governed') retained on true
+  join lateral (
+    select min(x::text)::jsonb x from jsonb_array_elements(s.entries) x
+    where x->>'entryId'=entry.id::text having count(*)=1
+  ) retained on retained.x->>'kind'='governed'
   join commercial_project_bindings b on b.id=retained.x->>'bindingId' and b.project_id=entry.project_id
     and b.organization_id=s.organization_id and b.legal_entity_id=s.legal_entity_id and b.model='time_and_materials'
   left join commercial_tm_valuations v on v.entry_id=entry.id
@@ -51,16 +59,12 @@ export async function readTmPreRegistration(client, req, engagementIds, projectI
         ${approvedTmWorkSources}
         left join lateral (
           select v.id,v.result->>'currency' as currency,(v.result->>'billableValue')::numeric as amount
-          where ${currentValuationMatches}
+          where ${currentTmValuationMatches}
         ) current_value on true
         where s.organization_id=$1 and s.legal_entity_id=$2 and b.engagement_id=any($3::text[])
           and ($4::text is null or entry.project_id=$4) and (${visible})
-          and (${retainedLineMatches})
-          and not exists (
-            select 1 from work_submission_evidence latest
-            where latest.organization_id=s.organization_id and latest.legal_entity_id=s.legal_entity_id
-              and latest.timesheet_id=s.timesheet_id and latest.sequence>s.sequence
-          )
+          and (${retainedTmLineMatches})
+          and (${latestApprovedTmSubmission})
           and not ${valuationRegistered('current_value.id')}
       ), totals as (
         select currency,count(*) as count,trim_scale(sum(amount))::text as amount
@@ -90,7 +94,7 @@ export async function readApprovedTmWorkDependencies(client, req, engagementIds,
         select case
           when d.id is null or b.model is distinct from 'time_and_materials' or b.billable is not true
             or retained.x->>'kind' is distinct from 'governed'
-            or retained.x->>'bindingId' is distinct from b.id or (${retainedLineMatches}) is not true
+            or retained.x->>'bindingId' is distinct from b.id or (${retainedTmLineMatches}) is not true
             then 'unverifiedApprovedTmWork'
           when v.id is null then 'approvedTmWorkAwaitingValuation'
           when not ${valuationRegistered('v.id')} then 'valuedTmWorkAwaitingRegistration'
@@ -111,7 +115,7 @@ export async function readApprovedTmWorkDependencies(client, req, engagementIds,
           where x->>'entryId'=entry.id::text
         ) retained on true
         left join commercial_tm_valuations v on v.entry_id=entry.id and v.organization_id=$1 and v.legal_entity_id=$2
-          and (${currentValuationMatches})
+          and (${currentTmValuationMatches})
         where $4::text is null or entry.project_id=$4
       ) select coalesce(array_agg(distinct blocker order by blocker) filter(where blocker is not null),array[]::text[]) from evidence
     ) end as blockers`, [organizationId,legalEntityId,engagementIds,projectId,req.user.sub,req.user.activeRole,tmValuationReadPermissions]);

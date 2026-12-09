@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
 import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
+import {adoptedRateMatches, adoptedRateResult} from './adopted-rate-source.mjs';
 import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext } from './router.mjs';
 
 const uuid = z.string().uuid(),
@@ -231,45 +232,31 @@ export const createRateAdoptionRouter = (o) => {
         r.query,
       );
       await authorizeRateCandidate(c, r, q.kind);
-      let bindings;
+      let contractId = '';
       if (q.kind === 'billing') {
         const e = await scopedRateCandidateSource(c, r, 'billing', 'engagement', q.sourceId, o);
         if (q.asOf < String(e.starts_on).slice(0, 10) || q.asOf > String(e.ends_on).slice(0, 10))
           throw fail(409, 'ADOPTION_SOURCE_DATE', 'The engagement is outside its stored dates.');
-        bindings = [
-          ['engagement', e.id],
-          ['contract', e.contract_id],
-        ];
+        contractId = e.contract_id;
       } else {
         await scopedRateCandidateSource(c, r, 'cost', 'worker', q.sourceId, o);
-        bindings = [['worker', q.sourceId]];
       }
       const rows = (
         await c.query(
-          `select ${candidateProjection},a.id "adoptionId",a.owner_event_id "ownerEventId",a.approval_id "approvalId",a.policy_id "policyId",a.final_transition_id "finalTransitionId",a.created_at "adoptedAt" from commercial_rate_candidates c join commercial_rate_adoptions a on a.candidate_id=c.id and a.organization_id=c.organization_id and a.legal_entity_id=c.legal_entity_id where c.organization_id=$1 and c.legal_entity_id=$2 and c.kind=$3 and c.effective_from<=$4::date and c.effective_to>=$4::date and c.currency=$5 and c.unit=$6 and ((c.binding_type=$7 and c.binding_id=$8) or (c.binding_type=$9 and c.binding_id=$10)) order by c.priority desc,c.id limit 2`,
-          [
-            ...scope(r),
-            q.kind,
-            q.asOf,
-            q.currency,
-            q.unit,
-            bindings[0][0],
-            bindings[0][1],
-            bindings[1]?.[0] ?? '',
-            bindings[1]?.[1] ?? '',
-          ],
+          `with matched as materialized (${adoptedRateMatches({
+            organizationId:'$1',legalEntityId:'$2',rateKind:'$3',workDate:'$4',currency:'$5',unit:'$6',subjectId:'$7',contractId:'$8',
+          }, `${candidateProjection},a.id "adoptionId",a.owner_event_id "ownerEventId",a.approval_id "approvalId",
+            a.policy_id "policyId",a.final_transition_id "finalTransitionId",a.created_at "adoptedAt"`)})
+          select matched.*, (select ${adoptedRateResult} from matched) resolution from matched order by priority desc,id`,
+          [...scope(r), q.kind, q.asOf, q.currency, q.unit, q.sourceId, contractId],
         )
       ).rows;
-      const result = !rows.length
-        ? 'missing'
-        : rows[1] && rows[0].priority === rows[1].priority
-          ? 'conflict'
-          : 'source';
+      const {resolution: result = 'missing', ...source} = rows[0] ?? {};
       return {
         ...(await envelope(c, r)),
         selection: q,
         result,
-        source: result === 'source' ? rows[0] : null,
+        source: result === 'source' ? source : null,
         ...(includeConflictEvidence && result === 'conflict' && {
           conflict: { priority: rows[0].priority, candidateIds: rows.map((row) => row.id) },
         }),
