@@ -399,15 +399,14 @@ const chargeControl = z.object({
   amount:balanceAmount,exceptions:z.number().int().nonnegative(),
 }).strict().refine(row=>row.observed<=row.expected && row.exceptions<=row.expected && row.expected-row.observed<=row.exceptions);
 export const reconciliationGrants={
-  'fixed-fee':'commercial.fixed_fee_eligibility.issue',
-  retainer:'commercial.retainer_eligibility.issue',
-  'service-units':'commercial.service_units.issue',
-  'service-periods':'commercial.service_periods.issue',
+  'fixed-fee': ['commercial.fixed_fee_reconciliation.view', 'commercial.fixed_fee_eligibility.issue'],
+  retainer: ['commercial.retainer_reconciliation.view', 'commercial.retainer_eligibility.issue'],
+  'service-units': ['commercial.service_unit_reconciliation.view', 'commercial.service_units.issue'],
+  'service-periods': ['commercial.service_period_reconciliation.view', 'commercial.service_periods.issue'],
 } as const;
 export type ChargeReportSource=keyof typeof reconciliationGrants;
 export const canReadChargeReport = (source: ChargeReportSource) =>
-  hasRatePermission(reconciliationGrants[source]) ||
-  (source === 'fixed-fee' && hasRatePermission('commercial.fixed_fee_reconciliation.view'));
+  reconciliationGrants[source].some(hasRatePermission);
 const portfolioSource=z.enum(['both','time_and_materials','milestone','fixed-fee','retainer','service-units','service-periods']);
 type PortfolioSource=z.infer<typeof portfolioSource>;
 const agingCursor = z.string().length(47).refine(value => {
