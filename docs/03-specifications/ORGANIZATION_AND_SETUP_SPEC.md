@@ -42,6 +42,8 @@ Deployment notification templates use the event type and channel as their record
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
 
+The role matrix and user exceptions apply acknowledged server values. If the response is interrupted, review current settings from the server. When that read fails, Permission Settings pauses editing and offers a reload.
+
 ## API/data rules
 
 - IDs in commands are verified against session organization.

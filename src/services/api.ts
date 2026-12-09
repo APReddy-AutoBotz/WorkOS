@@ -2439,7 +2439,12 @@ export const adminService = {
   },
   getPermissionConfig: async (): Promise<PermissionConfig> => {
     if (await checkBackend()) {
-      return normalizePermissionConfig(await api.get<Record<string, unknown>>('/api/permissions/config'));
+      const raw = await api.get<Record<string, unknown>>('/api/permissions/config');
+      if (!Array.isArray(raw.role_permissions ?? raw.rolePermissions) ||
+          !Array.isArray(raw.user_grants ?? raw.userGrants) || !Array.isArray(raw.users)) {
+        throw new Error('Permission settings could not be read.');
+      }
+      return normalizePermissionConfig(raw);
     }
     requireLocalPermissionManager();
     DataStorage.ensureUserAccounts();
@@ -2479,10 +2484,13 @@ export const adminService = {
     const grantKeys = userGrants.filter(grant => grant.userId === userId).map(grant => grant.permissionKey);
     return [...new Set([...roleKeys, ...grantKeys])].filter(key => key !== 'permissions.manage' || role === 'Admin');
   },
-  setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean): Promise<void> => {
+  setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean): Promise<RolePermissionSetting> => {
     if (await checkBackend()) {
-      await api.patch(`/api/permissions/roles/${roleName}`, { permissionKey, enabled });
-      return;
+      const saved = await api.patch<Record<string, unknown>>('/api/permissions/roles/' + roleName, { permissionKey, enabled });
+      if (saved.role_name !== roleName || saved.permission_key !== permissionKey || saved.enabled !== enabled) {
+        throw new Error('The permission change receipt could not be verified.');
+      }
+      return {roleName, permissionKey, enabled, updatedAt: typeof saved.updated_at === 'string' ? saved.updated_at : undefined};
     }
     requireLocalPermissionManager();
     const permission = PERMISSION_DEFINITIONS.find(item => item.key === permissionKey);
@@ -2499,21 +2507,22 @@ export const adminService = {
       throw new Error('Admin permission management cannot be disabled.');
     }
     const settings = DataStorage.get<RolePermissionSetting[]>(STORAGE_KEYS.PERMISSION_ROLE_SETTINGS, buildDefaultRolePermissionSettings());
-    const next = settings.map(item =>
-      item.roleName === roleName && item.permissionKey === permissionKey
-        ? { ...item, enabled, updatedAt: new Date().toISOString() }
-        : item
-    );
-    DataStorage.set(STORAGE_KEYS.PERMISSION_ROLE_SETTINGS, next);
+    const updated = {roleName, permissionKey, enabled, updatedAt: new Date().toISOString()};
+    const others = settings.filter(item => item.roleName !== roleName || item.permissionKey !== permissionKey);
+    DataStorage.set(STORAGE_KEYS.PERMISSION_ROLE_SETTINGS, [...others, updated]);
     const u = actor();
     DataStorage.logAction(u.id, u.name, u.role, 'Update Role Permission', 'Permissions', `${enabled ? 'Enabled' : 'Disabled'} ${permissionKey} for ${roleName}`, { entityType: 'RolePermission', entityId: `${roleName}:${permissionKey}` });
     if (authService.getCurrentUser()?.role === roleName) {
       await authService.refreshSession();
     }
+    return updated;
   },
   grantUserPermission: async (userId: string, permissionKey: PermissionKey): Promise<UserPermissionGrant> => {
     if (await checkBackend()) {
       const raw = await api.post<Record<string, unknown>>('/api/permissions/user-grants', { userId, permissionKey });
+      if (typeof raw.id !== 'string' || !raw.id || raw.user_id !== userId || raw.permission_key !== permissionKey) {
+        throw new Error('The user grant receipt could not be verified.');
+      }
       return normalizePermissionConfig({ user_grants: [raw] }).userGrants[0];
     }
     requireLocalPermissionManager();
@@ -2555,7 +2564,8 @@ export const adminService = {
   },
   deleteUserPermissionGrant: async (grantId: string): Promise<void> => {
     if (await checkBackend()) {
-      await api.delete(`/api/permissions/user-grants/${grantId}`);
+      const receipt = await api.delete<{status?: string}>('/api/permissions/user-grants/' + encodeURIComponent(grantId));
+      if (receipt.status !== 'ok') throw new Error('The grant removal receipt could not be verified.');
       return;
     }
     requireLocalPermissionManager();

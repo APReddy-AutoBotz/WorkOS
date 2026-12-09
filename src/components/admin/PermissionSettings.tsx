@@ -6,7 +6,7 @@ import { adminService } from '../../services/api';
 import { hasPermission, PERMISSION_DEFINITIONS, PROTECTED_PERMISSION_KEYS, SYSTEM_ROLES } from '../../services/permissions';
 import { OrganizationAuditGrantConfig, PermissionConfig, PermissionKey, UserPermissionGrant, UserRole } from '../../types';
 import { authService } from '../../services/authService';
-import { getOrganizationScope } from '../../services/apiClient';
+import { ApiClientError, getOrganizationScope } from '../../services/apiClient';
 
 type NoticeState = { type: 'success' | 'warning' | 'danger' | 'info'; message: string };
 
@@ -16,10 +16,14 @@ interface PermissionSettingsProps {
 
 const moduleOptions = ['All', ...Array.from(new Set(PERMISSION_DEFINITIONS.map(permission => permission.module)))];
 
-const Toggle = ({ checked, disabled, onClick }: { checked: boolean; disabled?: boolean; onClick: () => void }) => (
+const Toggle = ({checked, disabled, onClick, label}: {
+  checked: boolean; disabled?: boolean; onClick: () => void; label: string;
+}) => (
   <button
     type="button"
     disabled={disabled}
+    aria-label={label}
+    aria-pressed={checked}
     onClick={onClick}
     className={cn(
       'relative h-5 w-10 rounded-full transition-colors',
@@ -47,14 +51,26 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     keys?: PermissionKey[]; error?: string;
   }>();
   const [selectedPermission, setSelectedPermission] = useState<PermissionKey>('dashboard.view');
-  const [savingKey, setSavingKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [configurationError, setConfigurationError] = useState('');
   const [organizationAuditConfig, setOrganizationAuditConfig] = useState<OrganizationAuditGrantConfig | null>(null);
   const [organizationAuditUserId, setOrganizationAuditUserId] = useState('');
   const [organizationAuditError, setOrganizationAuditError] = useState('');
   const canManagePermissions = hasPermission(authService.getCurrentUser(), 'permissions.manage');
 
   const load = async () => {
-    setConfig(await adminService.getPermissionConfig());
+    setLoadingConfig(true);
+    try {
+      setConfig(await adminService.getPermissionConfig());
+      setConfigurationError('');
+      return true;
+    } catch (error) {
+      setConfigurationError(error instanceof Error ? error.message : 'Permission settings could not be loaded.');
+      return false;
+    } finally {
+      setLoadingConfig(false);
+    }
   };
 
   useEffect(() => {
@@ -87,7 +103,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     preview.config === config && preview.version === previewVersion ? preview : undefined;
 
   useEffect(() => {
-    if (!config || !previewUserId || !previewRole) return;
+    if (!config || loadingConfig || configurationError || !previewUserId || !previewRole) return;
     let current = true;
     const stop = () => { current = false; setPreview(undefined); };
     window.addEventListener('workos:organization-scope-changed', stop);
@@ -101,7 +117,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
       current = false;
       window.removeEventListener('workos:organization-scope-changed', stop);
     };
-  }, [config, previewUserId, previewRole, previewVersion]);
+  }, [config, configurationError, loadingConfig, previewUserId, previewRole, previewVersion]);
 
   const isRolePermissionEnabled = (roleName: UserRole, permissionKey: PermissionKey) =>
     roleSettings.find(setting => setting.roleName === roleName && setting.permissionKey === permissionKey)?.enabled ?? false;
@@ -112,54 +128,55 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     (PROTECTED_PERMISSION_KEYS.has(permissionKey) && roleName !== 'Admin') ||
     (permissionKey === 'permissions.manage' && roleName === 'Admin');
 
-  const updateRolePermission = async (roleName: UserRole, permissionKey: PermissionKey, enabled: boolean) => {
-    const key = `${roleName}:${permissionKey}`;
-    setSavingKey(key);
+  const changePermission = async (change: () => Promise<void>, message: string) => {
+    setSaving(true);
     try {
-      await adminService.setRolePermission(roleName, permissionKey, enabled);
-      setConfig(current => current ? {
-        ...current,
-        rolePermissions: current.rolePermissions.map(setting =>
-          setting.roleName === roleName && setting.permissionKey === permissionKey
-            ? { ...setting, enabled, updatedAt: new Date().toISOString() }
-            : setting
-        ),
-      } : current);
-      onNotice({ type: 'success', message: `${permissionKey} was ${enabled ? 'enabled' : 'disabled'} for ${roleName}.` });
+      await change();
+      onNotice({type: 'success', message});
     } catch (error) {
-      onNotice({ type: 'danger', message: error instanceof Error ? error.message : 'Permission change was blocked.' });
+      if (error instanceof ApiClientError && [400, 401, 403, 422].includes(error.status)) {
+        onNotice({type: 'danger', message: error.message});
+      } else if (await load()) {
+        onNotice({type: 'warning', message: 'The change could not be confirmed. Current permissions were reloaded.'});
+      } else {
+        onNotice({type: 'warning', message: 'The change could not be confirmed. Reload Permission Settings to review current access.'});
+      }
     } finally {
-      setSavingKey('');
+      setSaving(false);
     }
   };
 
-  const grantPermission = async () => {
+  const updateRolePermission = (roleName: UserRole, permissionKey: PermissionKey, enabled: boolean) =>
+    changePermission(async () => {
+      const saved = await adminService.setRolePermission(roleName, permissionKey, enabled);
+      setConfig(current => current ? {
+        ...current,
+        rolePermissions: [
+          ...current.rolePermissions.filter(setting => setting.roleName !== roleName || setting.permissionKey !== permissionKey),
+          saved,
+        ],
+      } : current);
+    }, `${permissionKey} was ${enabled ? 'enabled' : 'disabled'} for ${roleName}.`);
+
+  const grantPermission = () => {
     if (!selectedUser || !selectedPermission) return;
-    setSavingKey(`grant:${selectedUser.id}:${selectedPermission}`);
-    try {
+    return changePermission(async () => {
       const grant = await adminService.grantUserPermission(selectedUser.id, selectedPermission);
       setConfig(current => current ? {
         ...current,
         userGrants: [grant, ...current.userGrants.filter(item => item.id !== grant.id)],
       } : current);
-      onNotice({ type: 'success', message: `${selectedPermission} was granted to ${selectedUser.displayName}.` });
-    } catch (error) {
-      onNotice({ type: 'danger', message: error instanceof Error ? error.message : 'User grant was blocked.' });
-    } finally {
-      setSavingKey('');
-    }
+    }, `${selectedPermission} was granted to ${selectedUser.displayName}.`);
   };
 
-  const revokeGrant = async (grant: UserPermissionGrant) => {
-    setSavingKey(`revoke:${grant.id}`);
-    await adminService.deleteUserPermissionGrant(grant.id);
-    setConfig(current => current ? {
-      ...current,
-      userGrants: current.userGrants.filter(item => item.id !== grant.id),
-    } : current);
-    setSavingKey('');
-    onNotice({ type: 'success', message: `${grant.permissionKey} was removed from ${grant.displayName || grant.userName || 'the user'}.` });
-  };
+  const revokeGrant = (grant: UserPermissionGrant) =>
+    changePermission(async () => {
+      await adminService.deleteUserPermissionGrant(grant.id);
+      setConfig(current => current ? {
+        ...current,
+        userGrants: current.userGrants.filter(item => item.id !== grant.id),
+      } : current);
+    }, `${grant.permissionKey} was removed from ${grant.displayName || grant.userName || 'the user'}.`);
 
   const reloadOrganizationAuditGrants = async () => {
     const config = await adminService.getOrganizationAuditGrantConfig();
@@ -172,7 +189,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
 
   const grantOrganizationAudit = async () => {
     if (!organizationAuditUserId) return;
-    setSavingKey(`organization-audit:${organizationAuditUserId}`);
+    setSaving(true);
     setOrganizationAuditError('');
     try {
       await adminService.grantOrganizationAuditAccess(organizationAuditUserId);
@@ -181,12 +198,12 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     } catch (error) {
       setOrganizationAuditError(error instanceof Error ? error.message : 'Organization audit access could not be granted.');
     } finally {
-      setSavingKey('');
+      setSaving(false);
     }
   };
 
   const revokeOrganizationAudit = async (grantId: string) => {
-    setSavingKey(`organization-audit-revoke:${grantId}`);
+    setSaving(true);
     setOrganizationAuditError('');
     try {
       await adminService.revokeOrganizationAuditAccess(grantId);
@@ -195,14 +212,21 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     } catch (error) {
       setOrganizationAuditError(error instanceof Error ? error.message : 'Organization audit access could not be revoked.');
     } finally {
-      setSavingKey('');
+      setSaving(false);
     }
   };
 
-  if (!config) {
+  if (!config || loadingConfig || configurationError) {
     return (
       <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm">
-        <p className="text-sm text-slate-500 font-medium">Loading permission settings...</p>
+        {loadingConfig ? <p role="status" className="text-sm text-slate-500 font-medium">Loading Permission Settings…</p> : (
+          <>
+            <p role="alert" className="text-sm text-danger">{configurationError}</p>
+            <button type="button" className="btn-secondary mt-3 px-3 py-2 text-xs" onClick={load}>
+              Reload Permission Settings
+            </button>
+          </>
+        )}
       </div>
     );
   }
@@ -271,7 +295,8 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                     <td key={role} className="px-3 py-4 text-center">
                       <Toggle
                         checked={checked}
-                        disabled={locked || savingKey === `${role}:${permission.key}`}
+                        label={role + ': ' + permission.key}
+                        disabled={locked || saving}
                         onClick={() => updateRolePermission(role, permission.key, !checked)}
                       />
                     </td>
@@ -315,7 +340,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                 <button
                   type="button"
                   onClick={() => void grantOrganizationAudit()}
-                  disabled={!organizationAuditUserId || Boolean(savingKey)}
+                  disabled={!organizationAuditUserId || saving}
                   className="btn-primary px-4 py-2.5 text-xs flex items-center justify-center gap-2"
                 >
                   <UserPlus size={14} /> Designate auditor
@@ -332,7 +357,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                     <button
                       type="button"
                       onClick={() => void revokeOrganizationAudit(grant.id)}
-                      disabled={Boolean(savingKey)}
+                      disabled={saving}
                       className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-danger"
                     >
                       Revoke
@@ -394,6 +419,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 min-w-[320px]">
                   <select
+                    aria-label="Extra permission to grant"
                     value={selectedPermission}
                     onChange={(event) => setSelectedPermission(event.target.value)}
                     className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
@@ -404,7 +430,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   </select>
                   <button
                     onClick={grantPermission}
-                    disabled={savingKey.startsWith('grant:')}
+                    disabled={saving}
                     className="btn-primary px-4 py-2.5 text-xs flex items-center justify-center gap-2"
                   >
                     <UserPlus size={14} /> Grant
@@ -425,7 +451,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                         </div>
                         <button
                           onClick={() => revokeGrant(grant)}
-                          disabled={savingKey === `revoke:${grant.id}`}
+                          disabled={saving}
                           className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-danger"
                         >
                           Remove
