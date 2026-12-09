@@ -164,7 +164,7 @@ The Dockerfile selects one Node/Alpine image index for both build and runtime. T
 
 ## Retrying approval browser checks
 
-In WorkOS CI, use **Verify approval and delegation browser journeys** for legacy delegation, calendar and configured leave, reviewed approval batches, and material assignment approvals. The job uses its own PostgreSQL service and runs alongside the general browser job. Both results are required before CI publishes the tested image.
+In WorkOS CI, use **Verify approval and delegation browser journeys** for staged work approvals in PostgreSQL, UTC deadline notices, delegated approvals, calendar and configured leave, reviewed approval batches, and material assignment approvals. The buyer import, audit and client-profile browser tests run in **Run application and deployment checks** before packaging. The milestone invoice lifecycle and billing PostgreSQL tests run in **Verify commercial policy and profiles in PostgreSQL**. Each job uses its own PostgreSQL service. The final gate requires every job result before it publishes the tested image.
 
 For a transient failure, rerun failed jobs on the same workflow run. Successful jobs and the staged deployment artifact can be reused. Confirm the final gate publishes the image for the same tested revision. To restore the previous scheduling, revert the workflow change and run the required checks again. Scheduling changes require no database action.
 

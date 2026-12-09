@@ -141,6 +141,27 @@ for (const name of [
   assert.ok(commercialDraftingJourneys.includes(step), name + ' must run in the independent commercial drafting job');
   assert.equal(workflow.split(step).length, 2, name + ' must run exactly once');
 }
+for (const [lane, names] of [
+  [approvalBrowserJourneys, ["Verify staged work approval PostgreSQL acceptance",
+    "Verify UTC deadline notices in PostgreSQL"]],
+  [commercialPolicy, ["Verify milestone invoice lifecycle, mixed decisions and populated upgrade",
+    "Verify milestone acceptance, staged eligibility and register journey"]],
+  [application, ["Verify import and audit history browser interactions",
+    "Verify real import-to-audit browser and PostgreSQL journey",
+    "Reconcile linked buyer imports in Chromium and PostgreSQL",
+    "Verify governed commercial draft CSV import",
+    "Verify audited Data Quality downloads in Chromium",
+    "Verify real scoped client profiles PostgreSQL browser journey"]],
+]) {
+  for (const name of names) {
+    const step = "      - name: " + name + "\n";
+    assert.ok(lane.includes(step), name + " must run in its assigned CI job");
+    assert.equal(workflow.split(step).length, 2, name + " must run exactly once");
+  }
+}
+assert.match(application, /^      - \*chromium$/m);
+assert.ok(application.indexOf("Verify real scoped client profiles PostgreSQL browser journey") <
+  application.indexOf("Package tested container and runtime inventories"));
 assert.match(application, /^    needs: scope$/m);
 assert.match(application, /^      container-artifact-id: \$\{\{ steps\.handoff\.outputs\.artifact-id \}\}$/m);
 assert.match(application, /^          name: ci-container-handoff-/m);

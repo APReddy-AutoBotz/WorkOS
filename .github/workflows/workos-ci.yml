@@ -120,12 +120,6 @@ jobs:
       - name: Native percentage forecast PostgreSQL acceptance
         run: npm run test:native-forecast-postgres
 
-      - name: Verify staged work approval PostgreSQL acceptance
-        run: npm run test:work-approval-postgres
-
-      - name: Verify UTC deadline notices in PostgreSQL
-        run: npm run test:work-period-notices-postgres
-
       - name: Verify material assignment approvals in PostgreSQL
         run: |
           npm run test:assignment-approval-postgres
@@ -264,6 +258,15 @@ jobs:
 
       - name: Verify scoped client profiles PostgreSQL migration and API acceptance
         run: npm run test:client-profiles-postgres
+
+      - name: Verify milestone invoice lifecycle, mixed decisions and populated upgrade
+        run: |
+          node tests/milestone-invoice-postgres-smoke.mjs
+          node tests/milestone-mixed-bulk-postgres-smoke.mjs
+          node tests/milestone-populated-upgrade-postgres-smoke.mjs
+
+      - name: Verify milestone acceptance, staged eligibility and register journey
+        run: node tests/milestone-billing-postgres-smoke.mjs
 
   leave-delegation:
     name: Verify calendar leave and delegation in PostgreSQL
@@ -445,63 +448,6 @@ jobs:
       - name: Verify assignment version real React API PostgreSQL journey
         run: npm run test:assignment-versions-journey
 
-      - name: Verify import and audit history browser interactions
-        env:
-          WORKOS_BROWSER_BASE_URL: http://127.0.0.1:4177
-          VITE_TERM_EMPLOYEE: employee
-        run: |
-          set -euo pipefail
-          node tests/support/serve-browser-fixtures.mjs &
-          FIXTURE_PID=$!
-          trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 40); do
-            if curl --fail --silent http://127.0.0.1:4177/tests/fixtures/import-history-panel.html > /dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          # Each browser owns its session. The shared fixture server serves static test pages.
-          xargs -n 1 -P 2 npm run <<'BROWSER_JOURNEYS'
-          test:import-history-browser
-          test:project-import-ui-browser
-          test:scoped-audit-browser
-          test:organization-audit-browser
-          test:deployment-audit-browser
-          test:utilization-overview-browser
-          test:planned-utilization-browser
-          test:planning-signals-browser
-          test:actual-utilization-browser
-          test:forecast-utilization-browser
-          test:organization-profile-browser
-          test:terminology-configuration-browser
-          test:working-calendar-browser
-          test:commercial-drafting-browser
-          test:client-profiles-browser
-          BROWSER_JOURNEYS
-
-      - name: Verify real import-to-audit browser and PostgreSQL journey
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: npm run test:import-audit-journey
-
-      - name: Reconcile linked buyer imports in Chromium and PostgreSQL
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: node tests/buyer-data-reconciliation-journey-browser-smoke.mjs
-
-      - name: Verify governed commercial draft CSV import
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: node tests/commercial-draft-import-journey-browser-smoke.mjs
-
-      - name: Verify audited Data Quality downloads in Chromium
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: node tests/data-quality-export-browser-smoke.mjs
-
-      - name: Verify real scoped client profiles PostgreSQL browser journey
-        run: npm run test:client-profiles-journey
-
   approval-browser-journeys:
     name: Verify approval and delegation browser journeys
     needs: scope
@@ -530,6 +476,12 @@ jobs:
         run: |
           npm run test:assignment-approval-journey
           npm run test:assignment-creation-journey
+
+      - name: Verify staged work approval PostgreSQL acceptance
+        run: npm run test:work-approval-postgres
+
+      - name: Verify UTC deadline notices in PostgreSQL
+        run: npm run test:work-period-notices-postgres
 
   commercial-journeys:
     name: Verify commercial and invoice journeys
@@ -571,15 +523,6 @@ jobs:
           node tests/billing-reconciliation-postgres-smoke.mjs
           node tests/billing-reconciliation-journey-browser-smoke.mjs
           node tests/billing-reconciliation-journey-browser-smoke.mjs --reject-reversal
-
-      - name: Verify milestone invoice lifecycle, mixed decisions and populated upgrade
-        run: |
-          node tests/milestone-invoice-postgres-smoke.mjs
-          node tests/milestone-mixed-bulk-postgres-smoke.mjs
-          node tests/milestone-populated-upgrade-postgres-smoke.mjs
-
-      - name: Verify milestone acceptance, staged eligibility and register journey
-        run: node tests/milestone-billing-postgres-smoke.mjs
 
       - name: Verify commercial reviewer, finance and billing browser journeys
         run: |
@@ -775,6 +718,63 @@ jobs:
             echo "Production startup failed without identifying the missing database setting."
             exit 1
           fi
+
+      - name: Verify import and audit history browser interactions
+        env:
+          WORKOS_BROWSER_BASE_URL: http://127.0.0.1:4177
+          VITE_TERM_EMPLOYEE: employee
+        run: |
+          set -euo pipefail
+          node tests/support/serve-browser-fixtures.mjs &
+          FIXTURE_PID=$!
+          trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:4177/tests/fixtures/import-history-panel.html > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          # Each browser owns its session. The shared fixture server serves static test pages.
+          xargs -n 1 -P 2 npm run <<'BROWSER_JOURNEYS'
+          test:import-history-browser
+          test:project-import-ui-browser
+          test:scoped-audit-browser
+          test:organization-audit-browser
+          test:deployment-audit-browser
+          test:utilization-overview-browser
+          test:planned-utilization-browser
+          test:planning-signals-browser
+          test:actual-utilization-browser
+          test:forecast-utilization-browser
+          test:organization-profile-browser
+          test:terminology-configuration-browser
+          test:working-calendar-browser
+          test:commercial-drafting-browser
+          test:client-profiles-browser
+          BROWSER_JOURNEYS
+
+      - name: Verify real import-to-audit browser and PostgreSQL journey
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: npm run test:import-audit-journey
+
+      - name: Reconcile linked buyer imports in Chromium and PostgreSQL
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/buyer-data-reconciliation-journey-browser-smoke.mjs
+
+      - name: Verify governed commercial draft CSV import
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/commercial-draft-import-journey-browser-smoke.mjs
+
+      - name: Verify audited Data Quality downloads in Chromium
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/data-quality-export-browser-smoke.mjs
+
+      - name: Verify real scoped client profiles PostgreSQL browser journey
+        run: npm run test:client-profiles-journey
 
       - name: Package tested container and runtime inventories
         run: bash scripts/package-tested-image.sh "workos-ci:$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/workos-image"
