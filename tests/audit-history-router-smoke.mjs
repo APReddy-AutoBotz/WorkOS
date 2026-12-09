@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import express from 'express';
 import {createRequestContextMiddleware} from '../server/api/request-context.mjs';
 import {versionedApiErrorHandler, versionedApiResponseContract} from '../server/api/v1/error-contract.mjs';
@@ -9,6 +10,7 @@ app.use('/api', createRequestContextMiddleware({idFactory: () => 'audit-history-
 app.use('/api/v1', versionedApiResponseContract);
 app.use(express.json());
 
+const historicalAction = randomUUID();
 const rows = [{
   id: 'synthetic-audit-row',
   organization_id: 'org-a',
@@ -17,6 +19,18 @@ const rows = [{
   source_identifier: 'legacy-user@example.test',
   old_value: {id: 'legacy-link-subject-a', nested: {provider_subject: 'subject-a'}},
   new_value: {nested: {id: 'legacy-user@example.test'}, provider_upn: 'user@example.test', status: 'Linked'},
+}, {
+  id: 'synthetic-audit-notification',
+  organization_id: 'org-a',
+  legal_entity_id: 'legal-a',
+  entity_id: 'synthetic-action-source',
+  module: 'Notifications',
+  action: 'Send Notification',
+  details: `Sent notification referring to ${historicalAction}`,
+  reason: `Action: https://app.example.test/teams/actions/${historicalAction}`,
+  old_value: null,
+  new_value: {event_type:'TeamsAction', title:`Review ${historicalAction}`,
+    body:`Action link: /teams/actions/${historicalAction}`, deliveryResults:[{channel:'Teams',provider:'mock',status:'Delivered'}]},
 }];
 const deploymentRows = [
   {
@@ -34,6 +48,7 @@ const deploymentRows = [
 const poolQueries = [];
 let failQuery = false;
 const pool = {
+  async connect() { throw new Error('Read-only router fixture'); },
   async query(sql, params) {
     poolQueries.push({sql, params});
     if (failQuery) throw new Error('synthetic database detail');
@@ -116,6 +131,7 @@ const router = createAuditHistoryRouter({
   requireAuth,
   requireIdentity,
   requirePermission,
+  audit: async () => {},
   logError: () => {},
 });
 app.use('/api', router);
@@ -144,6 +160,14 @@ try {
   assert.deepEqual(legacyRows[0].old_value, {nested: {}},
     'the router must use recursive redaction across nested identity values');
   assert.deepEqual(legacyRows[0].new_value, {nested: {}, status: 'Linked'});
+  const historicalRow = legacyRows[1];
+  assert.equal(historicalRow.details, 'Sent notification referring to [redacted action token]');
+  assert.equal(historicalRow.reason, 'Action: [redacted action URL]');
+  assert.equal(historicalRow.new_value.title, 'Review [redacted action token]');
+  assert.equal(historicalRow.new_value.body, 'Action link: [redacted action URL]');
+  assert.deepEqual(historicalRow.new_value.deliveryResults, [{channel:'Teams',provider:'mock',status:'Delivered'}]);
+  assert.equal(historicalRow.entity_id, 'synthetic-action-source');
+  assert.ok(rows[1].details.includes(historicalAction), 'Stored audit history must retain its original evidence');
 
   const singleScopeNoSelector = await fetch(`${baseUrl}/api/v1/audit-logs`, {
     headers: {Authorization: headers.Authorization},

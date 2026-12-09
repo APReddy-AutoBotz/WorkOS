@@ -39,6 +39,8 @@ Rollback retains additive migration059/catalogs/source references/claims/evidenc
 
 Clock-honest role evidence: governed current-work Drafts execute the real named Employee daily/weekly UI. Governed submission/rejection/correction/approval and retained inspection use the real API and approver UI with a valid short initial Weekly period/header ending today, without fake time or future denial bypass. The retained past-period named Employee UI full cycle remains separate; API transitions are never renamed as UI submissions.
 
+Run `npm run test:work-category-journey` with disposable PostgreSQL and Chromium. The journey compares the seeded Weekly date to the real catalog API's UTC date at the start and when adoption or day selection finds stale fixture state. A confirmed date rollover closes the browser and database and repeats the whole journey once with a fresh fixture. A repeated rollover or any other failure fails the check. The change affects the acceptance harness and can be reverted as a test-only change.
+
 
 ## Delivered implementation and evidence contract
 

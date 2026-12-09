@@ -1,8 +1,13 @@
 import { Router } from 'express';
+import {commercialCancellationAudit} from '../approvals/commercial-cancellation-audit.mjs';
+import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
+import { commercialPolicyPublicationAudit } from '../approvals/commercial-policy-publication-audit.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   validCommercialCandidatePolicy,
+  commercialStageNoticeFields,
   commercialApprovalState,
   commercialApprovalRecipients,
   renderCommercialApproval,
@@ -10,8 +15,12 @@ import {
 import { approvalEventIdentity } from '../../../shared/work-approval.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
-import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext } from './router.mjs';
+import { authorizeRateCandidate, scopedRateCandidateSource, rateCandidateContext, rateCandidateProjection } from './router.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
+import { commercialStageNoticeHistory } from './stage-notices.mjs';
+import { commercialDelegationEvidence, commercialStageDelegate } from './delegation.mjs';
+import { registerCommercialApprovalPrompts } from './pre-submission-prompts.mjs';
+import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
 
 const uuid = z.string().uuid(),
   hash = z.string().regex(/^[a-f0-9]{64}$/),
@@ -43,7 +52,7 @@ const policyView = (p) => ({
   requestId: p.request_id,
   createdAt: p.created_at,
 });
-const instanceView = async (c, i) => {
+const instanceView = async (c, i, includeStageAvailability = false) => {
   const p = (
     await c.query('select *,effective_from::text from commercial_candidate_approval_policies where id=$1', [
       i.policy_id,
@@ -63,12 +72,27 @@ const instanceView = async (c, i) => {
           [i.id],
         )
       ).rows[0] ?? null,
-    current = (
-      await c.query(
-        'select commercial_candidate_approval_is_current(i) current from commercial_candidate_approval_instances i where i.id=$1',
-        [i.id],
-      )
-    ).rows[0].current;
+    stage = includeStageAvailability && state.currentStage !== null ? p.definition.stages[state.currentStage] : null;
+  const {rows:[{current, reviewerAvailable}]} = await c.query(
+    `select commercial_candidate_approval_is_current(i) as current,
+      case when $2::uuid is not null then
+        commercial_candidate_decider_valid(i.organization_id,i.legal_entity_id,c,$2,$3)
+      end as "reviewerAvailable"
+    from commercial_candidate_approval_instances i
+    join commercial_rate_candidates c on c.id=i.candidate_id
+    where i.id=$1`,
+    [i.id, stage?.userId ?? null, stage?.role ?? null],
+  );
+  let stageTiming;
+  if (current && state.status === 'Pending' && Object.hasOwn(p.definition, 'stageDueMinutes')) {
+    const { rows: [timing] } = await c.query(`select due_at as "dueAt",due_at<=transaction_timestamp() as overdue
+      from commercial_candidate_approval_instances i
+      cross join lateral (select commercial_candidate_stage_due_at(i) as due_at offset 0) clock
+      where i.id=$1 and due_at is not null`, [i.id]);
+    stageTiming = timing;
+  }
+  const stageNotices = Object.hasOwn(p.definition,'stageDueMinutes') ? await commercialStageNoticeHistory(c,i.id) : [];
+  const delegations = await commercialDelegationEvidence(c,i.id,current && !cancel ? state.currentStage : null,transitions);
   return {
     id: i.id,
     candidateId: i.candidate_id,
@@ -83,6 +107,10 @@ const instanceView = async (c, i) => {
     current,
     transitions,
     cancellation: cancel,
+    ...(current && !cancel && reviewerAvailable === false ? {stageReviewerUnavailable:true} : {}),
+    ...(stageTiming ? { stageTiming } : {}),
+    ...(stageNotices.length ? { stageNotices } : {}),
+    ...(delegations.length ? { delegations } : {}),
   };
 };
 const eventId = (id, seq, key, op) =>
@@ -97,13 +125,14 @@ export const createCommercialCandidateApprovalRouter = (o) => {
     o.requireDatabase,
     o.requireAuth,
   );
-  const handle = (write, fn) => async (r, res) => {
+  const handle = (write, fn, sourceWrite=write) => async (r, res) => {
     let c,
       begun = false;
     try {
       c = await o.pool.connect();
       await c.query(write ? 'begin' : 'begin isolation level repeatable read');
       begun = true;
+      if (sourceWrite) await lockCommercialLifecycle(c,r.organizationScope);
       const out = await fn(c, r);
       await c.query('commit');
       begun = false;
@@ -165,7 +194,21 @@ export const createCommercialCandidateApprovalRouter = (o) => {
     const source = await candidate(c, r, x.candidate_id);
     return { x, source };
   };
-  const ctx = async (c, r, id = null) =>
+  const authorizeDecision = async (c, r, kind) => {
+    const decisionPermission = kind === 'billing' ? 'commercial.rate_approvals.decide' : 'commercial.cost_approvals.decide';
+    for (const key of [decisionPermission, 'approvals.view', 'notifications.view']) {
+      await c.query(
+        'select permission_key from role_permissions where role_name=$1 and permission_key=$2 for share',
+        [r.user.activeRole, key],
+      );
+      await c.query(
+        'select permission_key from user_permission_grants where user_id=$1 and permission_key=$2 for share',
+        [r.user.sub, key],
+      );
+      await assertCommercialAuthority(c, r, key);
+    }
+  };
+  const ctx = async (c, r, id = null, reviewAuditVersion) =>
     c.query("select set_config('workos.commercial_approval_context',$1,true)", [
       JSON.stringify({
         organizationId: scope(r)[0],
@@ -173,16 +216,19 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         actorId: r.user.sub,
         activeRole: r.user.activeRole,
         operationId: r.operationId,
+        correlationId: r.correlationId,
         instanceId: id,
+        reviewAuditVersion,
       }),
     ]);
-  const audit = async (c, r, action, id, instanceId) =>
+  const audit = async (c, r, action, id, { oldValue, newValue }) =>
     o.audit(c, r, {
       module: 'Commercial Approval',
       action,
       entityType: 'CommercialCandidateApproval',
       entityId: id,
-      newValue: { approvalEventId: id, instanceId },
+      oldValue,
+      newValue,
       reason: 'Protected commercial approval evidence retained.',
       details: 'No rate or cost details are included in general audit.',
     });
@@ -206,21 +252,10 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         throw err(409, 'COMMERCIAL_APPROVAL_RECIPIENT', 'Affected worker relationship is unavailable.');
       worker = rows[0].id;
     }
-    const entries =
-        key === 'approval.action_required'
-          ? [{ userId: p.definition.stages[stage].userId, reason: 'current_stage_approver' }]
-          : [
-              { userId: i.requester_user_id, reason: 'requester' },
-              ...(key === 'approval.rejected_or_correction_required'
-                ? [{ userId: owner.owner_user_id, reason: 'commercial_change_owner' }]
-                : []),
-              ...(worker ? [{ userId: worker, reason: 'affected_worker' }] : []),
-            ],
-      recipients = commercialApprovalRecipients(entries),
-      mandatory = key !== 'approval.completed',
+    const mandatory = key !== 'approval.completed',
       id = eventId(i.id, sequence, key, r.operationId);
-    await c.query(
-      'insert into commercial_candidate_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,policy_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+    const {rows:[event]} = await c.query(
+      'insert into commercial_candidate_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,policy_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning created_at',
       [
         id,
         i.id,
@@ -235,6 +270,15 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         rendered.body,
       ],
     );
+    const delegate = key === 'approval.action_required' ? await commercialStageDelegate(c,i.id,stage,event.created_at) : null;
+    const entries = key === 'approval.action_required'
+      ? [{ userId: p.definition.stages[stage].userId, reason: 'current_stage_approver' },
+          ...(delegate ? [{userId:delegate,reason:'current_stage_approver'}] : [])]
+      : [{ userId: i.requester_user_id, reason: 'requester' },
+          ...(key === 'approval.rejected_or_correction_required'
+            ? [{ userId: owner.owner_user_id, reason: 'commercial_change_owner' }] : []),
+          ...(worker ? [{ userId: worker, reason: 'affected_worker' }] : [])];
+    const recipients = commercialApprovalRecipients(entries);
     for (const item of recipients) {
       const pref = (
           await c.query(
@@ -260,9 +304,15 @@ export const createCommercialCandidateApprovalRouter = (o) => {
           "insert into commercial_candidate_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",
           [randomUUID(), rid],
         );
+      await enqueueApprovalNoticeChannels(c, r, {
+        eventKey:key,
+        sourceKind:'CommercialCandidate', eventId:id, recipientId:rid, accountId:item.userId, operationId:r.operationId,
+        templateId:p.id, locale:p.definition.locale, reasons:item.reasons,
+      });
     }
   };
   const bodyFence = { expectedOwnerKey: hash, requestId: uuid };
+  registerCommercialApprovalPrompts(router, {handle:(write,fn)=>handle(write,fn,false), parse, fence, candidate, scope, ctx, bodyFence, err, audit: o.audit});
   router.post(
     '/policies',
     handle(true, async (c, r) => {
@@ -327,7 +377,28 @@ export const createCommercialCandidateApprovalRouter = (o) => {
             ],
           )
         ).rows[0];
-      await audit(c, r, 'Configure Candidate Approval', id, id);
+      const previousDuration = prior?.definition.stageDueMinutes;
+      const duration = row.definition.stageDueMinutes;
+      const timing = previousDuration === undefined && duration === undefined ? undefined : {
+        before: prior ? { approvalEventId: prior.id, stageDueMinutes: previousDuration ?? null } : null,
+        after: duration ?? null,
+      };
+      await audit(c, r, 'Configure Candidate Approval', id, await commercialPolicyPublicationAudit(c, 'candidate', id, scope(r), {
+        oldValue: timing?.before,
+        newValue: { approvalEventId: id, instanceId: id, ...(timing ? { stageDueMinutes: timing.after } : {}) },
+      }));
+      if (commercialStageNoticeFields.some(key => Object.hasOwn(row.definition,key) || (prior && Object.hasOwn(prior.definition,key)))) {
+        const settings = (definition) => ({
+          reminderLeadMinutes:definition.reminderLeadMinutes ?? null,
+          escalationUserId:definition.escalationUserId ?? null,
+          overdueTemplateConfigured:Object.hasOwn(definition,'overdueTemplate'),
+        });
+        await o.audit(c,r,{
+          module:'Commercial Approval',action:'Configure Stage Notifications',entityType:'CommercialCandidateApproval',entityId:id,
+          oldValue:prior ? settings(prior.definition) : null,newValue:settings(row.definition),
+          reason:'Configure timed commercial in-app notices.', details:'Message content stays on the protected policy version.',
+        });
+      }
       return { ...(await rateCandidateContext(c, r)), policy: policyView(row), replayed: false };
     }),
   );
@@ -399,16 +470,35 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         ['commercial-candidate-' + id, id, source.kind === 'cost' ? source.binding_id : null],
       );
       await emit(c, r, i, p, 0, 0, 'approval.action_required');
-      await audit(c, r, 'Request Candidate Approval', id, id);
+      await audit(c, r, 'Request Candidate Approval', id, await commercialReviewStateAudit(c, {
+        approvalEventId: id, instanceId: id,
+      }));
       return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, i), replayed: false };
     }),
   );
   router.get(
     '/instances/:id',
     handle(false, async (c, r) => {
-      parse(z.object({}).strict(), r.query);
+      const {includeStageAvailability} = parse(z.object({includeStageAvailability:z.literal('true').optional()}).strict(), r.query);
       const { x } = await instance(c, r, parse(uuid, r.params.id));
-      return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, x) };
+      return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, x, includeStageAvailability === 'true') };
+    }),
+  );
+  router.get(
+    '/instances/:id/review-source',
+    handle(false, async (c, r) => {
+      const {kind,includeStageAvailability} = parse(z.object({
+        kind:z.enum(['billing','cost']),includeStageAvailability:z.literal('true').optional(),
+      }).strict(),r.query);
+      const { x, source } = await instance(c, r, parse(uuid, r.params.id));
+      if (source.kind !== kind)
+        throw err(404, 'COMMERCIAL_APPROVAL_NOT_FOUND', 'The approval is unavailable in this scope.');
+      await authorizeDecision(c,r,kind);
+      const {rows:[candidate]} = await c.query(
+        `select ${rateCandidateProjection} from commercial_rate_candidates
+          where id=$1 and organization_id=$2 and legal_entity_id=$3`,[x.candidate_id,...scope(r)],
+      );
+      return { ...(await rateCandidateContext(c, r)), approval:await instanceView(c,x,includeStageAvailability === 'true'), candidate };
     }),
   );
   router.post(
@@ -432,19 +522,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
       fence(r, d.expectedOwnerKey);
       const { x, source } = await instance(c, r, id);
       await scopedRateCandidateSource(c, r, source.kind, source.binding_type, source.binding_id, o, true);
-      const decisionPermission =
-        source.kind === 'billing' ? 'commercial.rate_approvals.decide' : 'commercial.cost_approvals.decide';
-      for (const k of [decisionPermission, 'approvals.view', 'notifications.view']) {
-        await c.query(
-          'select permission_key from role_permissions where role_name=$1 and permission_key=$2 for share',
-          [r.user.activeRole, k],
-        );
-        await c.query(
-          'select permission_key from user_permission_grants where user_id=$1 and permission_key=$2 for share',
-          [r.user.sub, k],
-        );
-        await assertCommercialAuthority(c, r, k);
-      }
+      await authorizeDecision(c,r,source.kind);
       const digest = fp(d);
       await c.query('select pg_advisory_xact_lock(hashtext($1))', [
         `commercial-approval-decision:${id}:${d.requestId}`,
@@ -507,6 +585,9 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         "update approval_records set status=$2,updated_at=now() where entity_type='CommercialCandidateApproval' and entity_id=$1",
         [id, status],
       );
+      await audit(c, r, 'Decide Candidate Approval', transitionId, await commercialReviewStateAudit(c, {
+        approvalEventId: transitionId, instanceId: id,
+      }, { before: state, decision: d.decision, status }));
       if (!final) await emit(c, r, x, p, seq, seq, 'approval.action_required');
       else if (d.decision === 'Rejected')
         await emit(c, r, x, p, seq, state.currentStage, 'approval.rejected_or_correction_required');
@@ -526,7 +607,6 @@ export const createCommercialCandidateApprovalRouter = (o) => {
           await c.query('release savepoint optional_commercial_notice');
         }
       }
-      await audit(c, r, 'Decide Candidate Approval', transitionId, id);
       return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, x), replayed: false };
     }),
   );
@@ -564,8 +644,9 @@ export const createCommercialCandidateApprovalRouter = (o) => {
       const { state } = await instanceView(c, x);
       if (state.status !== 'Pending' || state.sequence !== (d.expectedSequence ?? 0))
         throw err(409, 'COMMERCIAL_APPROVAL_STAGE_CHANGED', 'Reload the current stage before cancelling.');
-      await ctx(c, r, id);
       const cid = randomUUID();
+      const evidence = await commercialCancellationAudit(c, id, cid);
+      await ctx(c, r, id, evidence.version);
       await c.query(
         'insert into commercial_candidate_approval_invalidations(id,instance_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)',
         [cid, id, r.user.sub, r.user.activeRole, d.requestId, digest, d.reason, r.operationId],
@@ -579,7 +660,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         action: 'Cancel Request',
         entityType: 'CommercialCandidateApproval',
         entityId: cid,
-        newValue: { cancellationId: cid, instanceId: id },
+        ...evidence.values,
         reason: 'Protected commercial approval cancellation retained.',
         details: 'No rate or cost details are included in general audit.',
       });
@@ -620,18 +701,23 @@ export const createCommercialCandidateApprovalRouter = (o) => {
   router.get(
     '/requests',
     handle(false, async (c, r) => {
-      const q = parse(z.object({ candidateId: uuid }).strict(), r.query);
+      const q = parse(z.object({
+        candidateId:uuid,overdueOnly:z.literal('true').optional(),includeStageAvailability:z.literal('true').optional(),
+      }).strict(), r.query);
       await candidate(c, r, q.candidateId);
+      const overdue = q.overdueOnly ? 'and commercial_candidate_stage_due_at(i)<=transaction_timestamp()' : '';
       const rows = (
         await c.query(
-          'select * from commercial_candidate_approval_instances where organization_id=$1 and legal_entity_id=$2 and candidate_id=$3 order by created_at desc,id desc limit 11',
+          `select i.* from commercial_candidate_approval_instances i
+           where i.organization_id=$1 and i.legal_entity_id=$2 and i.candidate_id=$3 ${overdue}
+           order by i.created_at desc,i.id desc limit 11`,
           [...scope(r), q.candidateId],
         )
       ).rows;
       return {
         ...(await rateCandidateContext(c, r)),
         candidateId: q.candidateId,
-        approvals: await Promise.all(rows.slice(0, 10).map((x) => instanceView(c, x))),
+        approvals: await Promise.all(rows.slice(0, 10).map((x) => instanceView(c, x, q.includeStageAvailability === 'true'))),
         truncated: rows.length > 10,
       };
     }),
@@ -639,9 +725,10 @@ export const createCommercialCandidateApprovalRouter = (o) => {
   router.get(
     '/receipts/:type/:requestId',
     handle(false, async (c, r) => {
-      parse(z.object({}).strict(), r.query);
       const typ = parse(z.enum(['policy', 'request', 'decision', 'cancellation']), r.params.type),
         id = parse(uuid, r.params.requestId);
+      const {instanceId} = parse(typ==='decision' ? z.object({instanceId:uuid.optional()}).strict()
+        : z.object({}).strict(),r.query);
       if (typ === 'policy') {
         const p = (
           await c.query(
@@ -668,8 +755,10 @@ export const createCommercialCandidateApprovalRouter = (o) => {
             : 'commercial_candidate_approval_invalidations';
         i = (
           await c.query(
-            `select i.* from ${table} t join commercial_candidate_approval_instances i on i.id=t.instance_id where i.organization_id=$1 and i.legal_entity_id=$2 and t.actor_id=$3 and t.active_role=$4 and t.request_id=$5`,
-            [...scope(r), r.user.sub, r.user.activeRole, id],
+            `select i.* from ${table} t join commercial_candidate_approval_instances i on i.id=t.instance_id
+              where i.organization_id=$1 and i.legal_entity_id=$2 and t.actor_id=$3 and t.active_role=$4
+                and t.request_id=$5 and ($6::uuid is null or t.instance_id=$6)`,
+            [...scope(r), r.user.sub, r.user.activeRole, id, instanceId??null],
           )
         ).rows[0];
       }

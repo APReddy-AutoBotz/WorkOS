@@ -1,4 +1,17 @@
 import { validCapabilityDate, compareCapabilityIds } from './workforce-capabilities.mjs';
+export const canInspectApprovedWorkCorrection = (activeRole, permissions) => activeRole === 'Admin' &&
+  ['employees.view','settings.manage','approvals.view','timesheets.approve','commercial.contracts.view']
+    .every(permission => permissions.includes(permission));
+
+export const canManageWorkReassignment = (activeRole, permissions) => activeRole==='Admin' &&
+  ['permissions.manage','settings.manage','employees.view','approvals.view','timesheets.approve','timesheets.submit']
+    .every(permission=>permissions.includes(permission));
+export const workStageReassignmentAt=(reassignments=[],stage)=>reassignments.reduce((last,r)=>r.stage===stage?r:last,undefined);
+export const effectiveWorkReviewStages=(stages,reassignments=[])=>stages.map((stage,index)=>{
+  const change=workStageReassignmentAt(reassignments,index);
+  return change ? {userId:change.reviewerId,role:change.reviewerRole} : stage;
+});
+
 export const WORK_APPROVAL_VERSION = 'work-approval/1';
 export const APPROVAL_EVENT_KEYS = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
 export const OVERDUE_KEY='approval.overdue_or_escalated';
@@ -54,6 +67,19 @@ export const approvalState = (stages, transitions) => { let stage = 0; for (cons
 } return { status: stage === stages.length ? 'Approved' : 'Pending', sequence: transitions.length, currentStage: stage === stages.length ? null : stage }; };
 export const approvalEventIdentity = (instance, sequence, key, operationId) => { if (!approvalUuid(instance) || !Number.isInteger(sequence) || sequence < 0 || sequence > 10 || (!APPROVAL_EVENT_KEYS.includes(key) && key!==OVERDUE_KEY) || !approvalText(operationId, 200))
     throw TypeError('Invalid approval event identity.'); return `work-approval/${instance}/${sequence}/${key}/${encodeURIComponent(operationId)}`; };
+export function budgetApprovalEventIdentity(instance, sequence, key, operationId) {
+    if (key !== 'commercial.approval_required')
+        return approvalEventIdentity(instance, sequence, key, operationId).replace(/^work-approval\//, 'budget-approval/');
+    if (sequence !== null || !approvalUuid(instance) || !approvalText(operationId, 200))
+        throw TypeError('Invalid budget approval prompt identity.');
+    return `budget-approval/${instance}/draft/${key}/${encodeURIComponent(operationId)}`;
+}
+export const purchaseOrderReviewEventIdentity = (...args) =>
+    budgetApprovalEventIdentity(...args).replace(/^budget-approval\//, 'purchase-order-review/');
+export const contractTermReviewEventIdentity = (...args) =>
+    budgetApprovalEventIdentity(...args).replace(/^budget-approval\//, 'contract-term-review/');
+export const tmValuationPolicyReviewEventIdentity = (...args) =>
+    budgetApprovalEventIdentity(...args).replace(/^budget-approval\//, 'tm-valuation-policy-review/');
 export const approvalRecipients = rows => {
     const map = new Map();
     for (const r of rows) {

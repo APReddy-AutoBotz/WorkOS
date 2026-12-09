@@ -1,4 +1,5 @@
-import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, chargeReportPermissionKeys, retentionPermissionKeys, workReopenPermissionDefinition} from './support/expected-migrations.mjs';
+import {stagedCommercialPermissionKeys} from './support/rate-candidate-permission-expectations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, copyFile, readdir, rm } from 'node:fs/promises';
@@ -202,6 +203,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await includeReleaseGrant(pool, before.role_permissions);
       const upgraded = await snapshot(),
         newKeys = [
+          ...stagedCommercialPermissionKeys,
+          workReopenPermissionDefinition.permission_key,
+          ...chargeReportPermissionKeys,
           'commercial.milestone_billing.view',
           'commercial.milestone_billing.manage',
           'commercial.milestone_billing.decide', 'periods.financial_reopen','commercial.reversal_eligibility.create','commercial.purchase_orders.release','commercial.fixed_fee_eligibility.issue','commercial.service_units.policy','commercial.service_units.value','commercial.service_units.issue','commercial.service_cost.view','commercial.service_cost.record','commercial.service_margin.view','commercial.service_margin.record','commercial.fixed_fee_cost.view','commercial.fixed_fee_cost.record','commercial.fixed_fee_forecast.record','commercial.fixed_fee_elapsed.record','commercial.fixed_fee_margin.view','commercial.fixed_fee_progress.record','commercial.fixed_fee_transition.approve','commercial.fixed_fee_statement.sign','commercial.fixed_fee_risk.configure','commercial.po_risk.configure','commercial.retainer_risk.configure','commercial.project_costs.prepare','commercial.project_costs.decide','commercial.service_margin_risk.configure','commercial.service_periods.issue','commercial.service_periods.value','commercial.service_periods.decide','commercial.service_units.decide','commercial.service_units.capture','commercial.retainer_statements.prepare','commercial.retainer_statements.decide','commercial.retainer_eligibility.issue',
@@ -218,7 +222,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         added = upgraded.permission_definitions.filter((x) => newKeys.includes(x.v.permission_key));
       assert.deepEqual(added.map((x) => x.v.permission_key).sort(), [...newKeys].sort());
       assert.deepEqual(
-        upgraded.permission_definitions.filter((x) => ![...newKeys, 'releases.manage'].includes(x.v.permission_key)),
+        upgraded.permission_definitions.filter((x) => ![...newKeys, 'releases.manage', ...retentionPermissionKeys].includes(x.v.permission_key)),
         before.permission_definitions,
       );
       assert.deepEqual({ ...upgraded, permission_definitions: before.permission_definitions }, before);

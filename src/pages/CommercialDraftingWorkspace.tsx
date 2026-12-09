@@ -9,11 +9,14 @@ import {RetainerRiskRegister} from '../components/RetainerRiskRegister';
 import {MarginPortfolio} from './MarginPortfolio';
 import {PurchaseOrderRiskRegister} from '../components/PurchaseOrderRiskRegister';
 import {PurchaseOrderReleasePanel} from '../components/PurchaseOrderReleasePanel';
+import {ContractTermReviewPanel} from '../components/ContractTermReviewPanel';
 import {hasRatePermission} from '../services/rateCandidates';
+import { canReadChargeReport } from '../services/invoiceDrafts';
 import {MilestoneBillingWorkspace} from '../components/MilestoneBillingWorkspace';
 import {InvoiceActionNotice} from '../components/InvoiceActionNotice';
 import {BillingReconciliation} from '../components/BillingReconciliation';
 import {ReviewedInvoiceBatch} from '../components/ReviewedInvoiceBatch';
+import {ReviewedCommercialDecisions} from '../components/ReviewedCommercialDecisions';
 import {InvoiceBillingConfirmation} from '../components/InvoiceBillingConfirmation';
 import {InvoiceNoticeRecovery} from '../components/InvoiceNoticeRecovery';
 import {InvoiceNoticeConfiguration} from '../components/InvoiceNoticeConfiguration';
@@ -49,12 +52,14 @@ type Draft = {
   currency: string; value: string; budget: string; billingTerms: string; documents: {name: string; url: string}[];
   ownerId: string; contractVersionId: string; attributionId: string; warningThresholdPercent: string;
   engagementId: string; dueOn: string; amount: string; reason: string;
+  termReviewPolicyId?: string; hadInstallmentSchedule?: boolean;
 };
 type DetailState = {sequence: number; id: string; status: 'loading' | 'ready' | 'error'; value?: ContractDetail};
 type WorkspaceState = {
   generation: number; context: CommercialDraftingContext | null; status: 'loading' | 'ready' | 'error' | 'blocked';
   workspace?: CommercialWorkspace; detail?: DetailState; draft?: Draft; saving?: boolean; uncertain?: boolean;
   message?: string; saveError?: string;
+  termProposal?:{contractId:string;id:string};
 };
 const buttonClass = 'rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
 const inputClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-heading focus-visible:outline focus-visible:outline-2 disabled:bg-slate-100';
@@ -162,7 +167,8 @@ export const CommercialDraftingWorkspace = () => {
       const latest = detail?.versions.find(version => version.version === detail.latestVersion);
       if (!detail || !latest) return;
       draft = {...draft, ...latest, servicePeriodCharges: latest.servicePeriodCharges ?? [], serviceDimensions: latest.serviceDimensions ?? [], retainerPeriods: latest.retainerPeriods ?? [], installments: latest.installments ?? [], documents: latest.documents.map(document => ({...document})), contractId: detail.id,
-        number: detail.number, clientId: detail.clientId, expectedVersion: detail.latestVersion, effectiveFrom: ''};
+        number: detail.number, clientId: detail.clientId, expectedVersion: detail.latestVersion, effectiveFrom: '',
+        termReviewPolicyId: detail.termReviewPolicyId, hadInstallmentSchedule: Boolean(latest.installments?.length)};
     }
     publish({...owner, draft, uncertain: false, message: undefined, saveError: undefined});
   };
@@ -201,7 +207,7 @@ export const CommercialDraftingWorkspace = () => {
       || owner.status !== 'ready' || !owner.context?.canManage || discardStale(owner)) return;
     const draft = owner.draft;
     publish({...owner, saving: true, message: undefined, saveError: undefined});
-    const hadSchedule = draft.kind === 'revision' && Boolean(owner.detail?.value?.versions[0]?.installments?.length);
+    const hadSchedule = draft.kind === 'revision' && draft.hadInstallmentSchedule;
     const includeSchedule = draft.model === 'fixed_fee' && (draft.installments.length > 0 || hadSchedule);
     const terms = {name: draft.name, model: draft.model as ContractModel, startsOn: draft.startsOn, endsOn: draft.endsOn,
       effectiveFrom: draft.effectiveFrom, currency: draft.currency, value: draft.value, billingTerms: draft.billingTerms,
@@ -212,7 +218,19 @@ export const CommercialDraftingWorkspace = () => {
     try {
       let savedContract: ContractDetail | undefined;
       if (draft.kind === 'contract') savedContract = await commercialDraftingService.createContract({...terms, number: draft.number, clientId: draft.clientId} satisfies CreateContractInput, owner.context);
-      if (draft.kind === 'revision') savedContract = await commercialDraftingService.appendContractVersion(draft.contractId, {...terms, expectedVersion: draft.expectedVersion} satisfies AppendContractVersionInput, owner.context);
+      if (draft.kind === 'revision') {
+        const revision = {...terms, expectedVersion: draft.expectedVersion} satisfies AppendContractVersionInput;
+        const policyId = draft.termReviewPolicyId;
+        if (policyId) {
+          const proposal = await commercialDraftingService.saveContractTermReview(draft.contractId, revision, crypto.randomUUID(), policyId, owner.context);
+          if (discardStale(owner)) return;
+          ++draftLease.current;
+          publish({...owner, draft: undefined, saving: false, uncertain: false,
+            message: 'Contract term proposal saved. Load reviews to submit it.', termProposal: {contractId: draft.contractId, id: proposal.id}});
+          return;
+        }
+        savedContract = await commercialDraftingService.appendContractVersion(draft.contractId, revision, owner.context);
+      }
       if (draft.kind === 'engagement') {
         const internal = ['internal', 'pre_sales'].includes(draft.model);
         await commercialDraftingService.createEngagement({code: draft.code, name: draft.name, model: draft.model, ownerId: draft.ownerId,
@@ -256,11 +274,15 @@ export const CommercialDraftingWorkspace = () => {
   const draftEngagements=[...invoiceEngagements,...(workspace?.engagements.filter(e=>(e.model==='managed_service' && state.context?.canIssueServiceUnits) || (e.model==='fixed_fee' && state.context?.canIssueInstallment) || (e.model==='retainer' && hasRatePermission('commercial.retainer_eligibility.issue')))??[])];
   const periodOnlyEngagements=(workspace?.engagements??[]).filter(e=>e.model==='managed_service' && state.context?.canIssuePeriods && !state.context?.canIssueServiceUnits);
   const deliveryChoices=[...draftEngagements,...periodOnlyEngagements].map(e=>({id:e.id,label:e.name}));
-  const installmentChoices = draftEngagements.filter(e=>e.model==='fixed_fee').map(e=>({id:e.id,label:e.name,source:'fixed-fee' as const}));
-  const retainerChoices=draftEngagements.filter(e=>e.model==='retainer').map(e=>({id:e.id,label:e.name,source:'retainer' as const}));
+  const installmentChoices = canReadChargeReport('fixed-fee')
+    ? (workspace?.engagements ?? []).filter(e => e.model === 'fixed_fee').map(e => ({id:e.id,label:e.name,source:'fixed-fee' as const}))
+    : [];
+  const retainerChoices = canReadChargeReport('retainer')
+    ? (workspace?.engagements ?? []).filter(e => e.model === 'retainer').map(e => ({id:e.id,label:e.name,source:'retainer' as const}))
+    : [];
   const serviceChoices=(workspace?.engagements ?? []).filter(e=>e.model==='managed_service').flatMap(e=>[
-    ...(state.context?.canIssueServiceUnits?[{id:e.id,selectionId:'units/'+e.id,label:e.name+' (units)',source:'service-units' as const}]:[]),
-    ...(state.context?.canIssuePeriods?[{id:e.id,selectionId:'periods/'+e.id,label:e.name+' (periods)',source:'service-periods' as const}]:[]),
+    ...(canReadChargeReport('service-units')?[{id:e.id,selectionId:'units/'+e.id,label:e.name+' (units)',source:'service-units' as const}]:[]),
+    ...(canReadChargeReport('service-periods')?[{id:e.id,selectionId:'periods/'+e.id,label:e.name+' (periods)',source:'service-periods' as const}]:[]),
   ]);
   const invoiceChoices = invoiceEngagements.map(e => ({ id: e.id, label: e.name }));
   const draft = workspace && state.context?.canManage ? state.draft : undefined;
@@ -297,16 +319,17 @@ export const CommercialDraftingWorkspace = () => {
     {(!owned && state.status !== 'loading') && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Content and draft cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status" className="mb-5">{state.message || 'Loading commercial drafting…'}</p>}
     {owned && state.message && state.status !== 'loading' && <p role={state.status === 'error' ? 'alert' : 'status'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
+    <ReviewedCommercialDecisions/>
     {workspace && <>
       <GovernedTmWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceNoticeConfiguration choices={deliveryChoices}/>
       <InvoiceBillingConfirmation choices={deliveryChoices}/>
       <BillingReconciliation choices={[...invoiceChoices,...installmentChoices,...retainerChoices,...serviceChoices]}/>
       <MilestoneBillingWorkspace choices={workspace.engagements.filter(x=>x.model==='milestone').map(x=>({id:x.id,label:x.name}))}/>
-      <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
+      <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.origin==='manual' && x.billable).map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceCsvWorkspace choices={deliveryChoices}/>
       <InvoiceNoticeRecovery choices={deliveryChoices}/>
-      <ReviewedInvoiceBatch choices={invoiceChoices}/>
+      <ReviewedInvoiceBatch choices={deliveryChoices}/>
       <InvoiceBatchApprovalWorkspace choices={deliveryChoices}/>
       <InvoiceDraftWorkspace choices={[...draftEngagements.flatMap(x=>x.clientId&&x.contractId&&x.currency?[{id:x.id,label:x.name,clientId:x.clientId,contractId:x.contractId,currency:x.currency,...(x.model==='managed_service'?{sourceType:'MANAGED_SERVICE_UNIT' as const}:x.model==='retainer'?{sourceType:'RETAINER_PERIOD' as const}:x.model==='fixed_fee'?{sourceType:'FIXED_FEE_INSTALLMENT' as const}:x.model==='milestone'?{sourceType:'MILESTONE_ACCEPTANCE' as const}:{})}]:[]),...workspace.engagements.flatMap(x=>x.model==='managed_service' && state.context?.canIssuePeriods && x.clientId && x.contractId && x.currency ? [{id:x.id,label:x.name+' · fixed-period charges',clientId:x.clientId,contractId:x.contractId,currency:x.currency,sourceType:'MANAGED_SERVICE_PERIOD' as const}]:[])]}/>
       <TmBillingEligibilityWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
@@ -325,7 +348,7 @@ export const CommercialDraftingWorkspace = () => {
       {draft && <section className={`${panelClass} mb-6`} aria-label="Commercial draft editor">
         <h2 className="mb-4 text-lg font-bold">{title}</h2>
         {state.saveError && <p role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">{state.saveError}</p>}
-        {draft.kind === 'revision' && <p className="mb-4 text-sm">Appending after version {draft.expectedVersion}. Existing versions, model and currency remain immutable. The effective date must be after both the latest version and today in UTC, within the coverage dates. A concurrent change will be rejected, not overwritten.</p>}
+        {draft.kind === 'revision' && <p className="mb-4 text-sm">Source version {draft.expectedVersion}. Choose a future effective date after the latest version and within the coverage dates. {draft.termReviewPolicyId && 'Save this proposal for staged review before publication.'}</p>}
         <form onSubmit={save} aria-label={title}>
           <fieldset disabled={state.saving || state.uncertain}>
             <legend className="sr-only">Draft fields</legend>
@@ -452,7 +475,7 @@ export const CommercialDraftingWorkspace = () => {
               <div className="md:col-span-2"><Field label="Reason for creation / revision"><textarea className={inputClass} required minLength={3} maxLength={1000} value={draft.reason} onChange={event => edit({reason: event.target.value})} /></Field></div>
             </div>
             <p className="mt-4 text-xs text-slate-600">Amounts are entered and sent as decimal strings with up to 14 whole digits and 4 decimal places. No browser financial totals are calculated.</p>
-            <button className={`${buttonClass} mt-4 bg-primary text-white`} type="submit">{state.saving ? 'Saving draft…' : draft.kind === 'revision' ? 'Append contract revision' : 'Save draft'}</button>
+            <button className={`${buttonClass} mt-4 bg-primary text-white`} type="submit">{state.saving ? 'Saving draft…' : draft.kind === 'revision' ? (draft.termReviewPolicyId ? 'Save contract term proposal' : 'Append contract revision') : 'Save draft'}</button>
           </fieldset>
           <button className={`${buttonClass} mt-3 sm:ml-3`} type="button" disabled={state.saving} onClick={closeDraft}>Discard draft</button>
         </form>
@@ -475,6 +498,13 @@ export const CommercialDraftingWorkspace = () => {
           {detail?.status === 'ready' && detail.value && <>
             <h3 className="mb-3 break-words font-bold">{detail.value.number}</h3>
             {canManage && <button type="button" className={`${buttonClass} mb-4`} disabled={state.saving || state.uncertain} onClick={() => startDraft('revision')}>Append effective revision</button>}
+            {state.context && <ContractTermReviewPanel key={state.generation+'-'+detail.id} contractId={detail.id} context={state.context}
+              savedId={state.termProposal?.contractId===detail.id ? state.termProposal.id : undefined} onPublish={reload} onPolicy={id=>{
+                const owner=live.current;
+                if (current(owner) && owner.generation===state.generation && owner.detail?.id===detail.id && owner.detail.value) {
+                  publish({...owner,detail:{...owner.detail,value:{...owner.detail.value,termReviewPolicyId:id??undefined}}});
+                }
+              }}/>}
             <ol className="space-y-4">{[...detail.value.versions].sort((a, b) => b.version - a.version).map(version => <li key={state.generation+'-'+version.id} className="min-w-0 rounded-xl border border-slate-200 p-4">
               <h4 className="break-words font-bold">Version {version.version} · {version.name}</h4>
               <p className="mt-2 text-sm">Effective {version.effectiveFrom}. Coverage {version.startsOn} to {version.endsOn}. {modelLabel(version.model)}.</p>

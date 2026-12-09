@@ -155,6 +155,30 @@ raw = { ...base, approval, replayed: false };
 assert.equal((await s.run(request, candidateId, 'billing', capture())).id, approval.id);
 raw = { ...raw, approval: { ...approval, ownerEventId: randomUUID() } };
 await assert.rejects(s.run(request, candidateId, 'billing', capture()), { status: 503 });
+const pin = {
+  id:randomUUID(), delegationId:randomUUID(), stage:0, delegatorUserId:p.definition.stages[0].userId,
+  delegateUserId:randomUUID(), role:'Admin',
+  startsAt:'2026-10-27T23:00:00.000Z', endsAt:'2026-10-28T02:00:00.000Z',
+  revokedAt:'2026-10-28T01:30:00.000Z', eligible:false,
+};
+const delegatedDecision = {
+  id:randomUUID(),sequence:1,stage:0,decision:'Approved',actorId:pin.delegateUserId,activeRole:pin.role,
+  requestId:randomUUID(),reason:'Synthetic historical delegated decision',createdAt:'2026-10-28T01:00:00.000Z',
+  delegationBindingId:pin.id,
+};
+const delegatedHistory = {
+  ...approval,delegations:[pin],transitions:[delegatedDecision],
+  state:{ status:'Approved',sequence:1,currentStage:null },
+};
+raw = {...base,approval:delegatedHistory,replayed:false};
+assert.deepEqual((await s.run(request,candidateId,'billing',capture())).transitions,[delegatedDecision]);
+for(const invalid of [
+  { ...delegatedHistory,transitions:[{ ...delegatedDecision,delegationBindingId:randomUUID() }] },
+  { ...delegatedHistory,delegations:[{ ...pin,revokedAt:'2026-10-28T00:55:00.000Z' }] },
+]){
+  raw={...raw,approval:invalid};
+  await assert.rejects(s.run(request,candidateId,'billing',capture()),{status:503});
+}
 raw = { ...base, policy: p, replayed: false };
 for (const mutate of [
   () => values.set('workos_api_token', 'other-token'),

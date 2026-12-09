@@ -1,4 +1,4 @@
-import {countPendingAssignmentApprovals} from '../server/modules/commercial-drafting/closure-workforce.mjs';
+import {countPendingAssignmentApprovals,readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { commercialFixture as f, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi } from './support/commercial-drafting-test.mjs';
@@ -45,7 +45,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => withCommercialMigr
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
   const fx = await seedAssignmentApproval(pool), { identities: ids, today } = fx;
-  await withCommercialApi({ databaseUrl, identities: ids, onServerError: s => process.stderr.write(s) }, async ({ request }) => {
+  await withCommercialApi({ databaseUrl, identities: ids, timeZone:'Pacific/Kiritimati', onServerError: s => process.stderr.write(s) }, async ({ request }) => {
     const workTables = ['timesheets', 'timesheet_entries', 'work_submission_evidence', 'work_submission_decisions'], savedWork = async () => Object.fromEntries(await Promise.all(workTables.map(async t => [t, (await pool.query(`select to_jsonb(t)v from ${t} t order by to_jsonb(t)::text`)).rows]))), originalWork = await savedWork(); assert(originalWork.timesheet_entries.length > 0);
     const policy = await adoptAssignmentApproval(request, fx, { ...assignmentApprovalDefinition(ids), creationRequired: true });
     const definition = { role: 'Synthetic approved creation role', quantityUnit: 'percentage', quantityExact: '20', startsOn: today, endsOn: today, billable: true, status: 'Active', comment: 'Synthetic creation' };
@@ -58,7 +58,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     const race = await Promise.all([post(), post()]); assert.deepEqual(race.map(r => r.status).sort(), [200, 201]); assert.equal(race[0].body.instance.id, race[1].body.instance.id);
     const created = race.find(r => r.status === 201);
     let v = created.body.instance; assert.equal(v.operationKind, 'Creation'); assert.equal(v.before, null);
+    const preflightPending=async()=> (await readClosureWorkforceDependencies(pool,f,[f.projectId])).pendingAssignmentApprovals;
     assert.equal(await countPending(pool),1,'new proposal counts before an allocation exists');
+    assert.equal(await preflightPending(),true,'a proposal without an allocation blocks the workforce preflight');
     assert.equal(await countPending(pool,false),0);
     assert.equal(await countPending(pool,true,false),0);
     assert.equal(await countPending(pool,true,true,['different-project']),0);
@@ -95,12 +97,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     const finalKey = randomUUID(), finalRace = await Promise.all([decideAssignment(request, ids.second, v, 'Approved', {}, finalKey), decideAssignment(request, ids.second, v, 'Approved', {}, finalKey)]);
     assert.deepEqual(finalRace.map(r => r.status).sort(), [200, 201]); assert.deepEqual(finalRace[0].body.receipt, finalRace[1].body.receipt); decision = finalRace[0];
     assert.equal(await countPending(pool),0,'final approval removes the proposal');
+    const {rows:creationDates} = await pool.query(`select old_value, new_value->>'start_date' as applied_start,
+      new_value->>'end_date' as applied_end from audit_logs where entity_type='Allocation' and entity_id=$1
+      and operation_id=$2 and user_id=$3 and action='Apply Approved Assignment Creation'`,
+    [v.assignmentId,decision.body.receipt.operationId,ids.second.id]);
+    assert.deepEqual(creationDates, [{old_value:null, applied_start:definition.startsOn, applied_end:definition.endsOn}]);
     const source = (await pool.query('select * from project_allocations where id=$1', [v.assignmentId])).rows[0]; assert(source); assert.equal(String(source.percentage), '20');
     const versions = (await pool.query('select * from assignment_versions where assignment_id=$1', [v.assignmentId])).rows; assert.equal(versions.length, 1); assert.equal(versions[0].sequence, 1); assert.equal(versions[0].change_kind, 'Created');
+    const finalRequest = finalRace.find(r => r.status === 201);
+    assert.deepEqual((await pool.query('select operation_id, correlation_id, approval_transition_id from assignment_notice_sources where version_id=$1', [versions[0].id])).rows[0], {
+      operation_id: decision.body.receipt.operationId,
+      correlation_id: finalRequest.response.headers.get('x-correlation-id'),
+      approval_transition_id: decision.body.receipt.id,
+    });
     assert.equal((await request(base + '/instances')).body.instances.length, 0, 'creation requests do not contaminate old material-only list DTOs');
     const rejected = await create(), rejectedSource = JSON.stringify(rejected.proposed);
     assert.equal((await decideAssignment(request, ids.manager, rejected, 'Rejected')).status, 201); await noSource(rejected.assignmentId); assert.equal((await get(rejected.id)).state.status, 'Rejected'); assert.equal(JSON.stringify((await get(rejected.id)).proposed), rejectedSource);
     assert.equal(await countPending(pool),0,'rejected proposals are terminal');
+    assert.equal(await preflightPending(),false,'a terminal proposal clears the preflight approval blocker');
     const missing = await create(); await pool.query("update users set status='Inactive'where id=$1", [ids.reader.id]); const beforeMissing = await ledger();
     try { assert.equal((await decideAssignment(request, ids.manager, missing, 'Rejected')).status, 409); assert.deepEqual(await ledger(), beforeMissing); }
     finally { await pool.query("update users set status='Active'where id=$1", [ids.reader.id]); }

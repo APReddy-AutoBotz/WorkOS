@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {visibleTmInvoiceBatches} from './tm-batch-scope.mjs';
 import { reconciliationToken } from './reconciliation-csv.mjs';
+import {retainUnbatchedAgingRows, unbatchedAgingReport} from './unbatched-aging.mjs';
 import { decimalDifference, sumHours } from '../../../shared/work-hours.mjs';
 // Keep approved credits signed while reusing the decimal-safe quantity operations.
 const netAmount = (amounts) => decimalDifference(
@@ -244,7 +245,9 @@ export async function readPortfolioReconciliation(
   options,
   { start, end, source },
   includeToken = false,
+  agingPolicy = null,
 ) {
+  const aged = [];
   const fingerprint = includeToken ? createHash('sha256') : null;
   fingerprint?.update(
     JSON.stringify([
@@ -297,6 +300,7 @@ export async function readPortfolioReconciliation(
               report,
             ),
         );
+      if (agingPolicy) retainUnbatchedAgingRows(aged, report.items, agingPolicy);
       asOf = report.asOf;
       exceptionCount += report.exceptionCount;
       for (const row of report.totals) add(grouped, 'status', row);
@@ -307,9 +311,12 @@ export async function readPortfolioReconciliation(
     }
   }
   const sorted = (map) => [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row);
+  const aging = agingPolicy ? unbatchedAgingReport(agingPolicy, aged) : null;
+  if (aging) fingerprint?.update(JSON.stringify(aging));
   return {
     version: 'workos.portfolio-reconciliation/1',
     ...(fingerprint ? { reportToken: fingerprint.digest('hex') } : {}),
+    ...(aging ? {aging} : {}),
     start,
     end,
     source,

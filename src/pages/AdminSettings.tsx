@@ -310,8 +310,10 @@ export const AdminSettings = () => {
   const calendarLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/working-calendars">Inspect working calendars</Link>;
   const terminologyLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/terminology">Edit terminology</Link>;
   const profileLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/organization-profile">Edit organization profile</Link>;
-  if (loadError) return <div><p role="alert">{loadError}</p><button type="button" className="btn-primary mt-4" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading settings</button></div>;
-  if (loading || !settings) return <div>{profileLink}{terminologyLink}{calendarLink}{capturePolicyLink}{captureModesLink}<p role="status" className="mt-4">Loading governance settings…</p></div>;
+  const retentionLink = (hasPermission(currentUser,'retention.manage') || (currentUser?.role==='Admin' && hasPermission(currentUser,'retention.deployment.manage'))) &&
+    <Link className="btn-secondary" to="/admin/retention">Manage record retention</Link>;
+  if (loadError) return <div>{retentionLink}<p role="alert">{loadError}</p><button type="button" className="btn-primary mt-4" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading settings</button></div>;
+  if (loading || !settings) return <div>{retentionLink}{profileLink}{terminologyLink}{calendarLink}{capturePolicyLink}{captureModesLink}<p role="status" className="mt-4">Loading governance settings…</p></div>;
 
   const [directorMappingCounts, directorClientCounts, departmentUsage, countryUsage, industryUsage] = [
     countryDirectors.reduce<Record<string, number>>((counts, director) => {
@@ -368,6 +370,7 @@ export const AdminSettings = () => {
         onCancel={() => setConfirmAction(null)}
       />
 
+      {retentionLink}
       {hasPermission(currentUser,'releases.manage') && <Link className="btn-secondary" to="/admin/module-releases">Manage module releases</Link>}
       {hasPermission(currentUser,'settings.manage') && <FinancialPeriodControl/>}
       {canOpenPermissionSettings && <PermissionSettings onNotice={setNotice} />}

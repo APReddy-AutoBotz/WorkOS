@@ -1,11 +1,28 @@
 import {randomUUID} from 'node:crypto';
-import {validDelegationDefinition} from '../../../shared/canonical-delegation.mjs';
+import {COMMERCIAL_DELEGATION_KINDS,COMMERCIAL_REVIEW_DELEGATION_KIND,validDelegationDefinition} from '../../../shared/canonical-delegation.mjs';
 import {capacityHash} from '../planning/worker-capacity-service.mjs';
 const scope=req=>[req.organizationScope.organizationId,req.organizationScope.legalEntityId];
 const fail=(message,status=409)=>{throw Object.assign(new Error(message),{code:'CANONICAL_DELEGATION_CONFLICT',statusCode:status});};
 const iso=v=>v==null?null:new Date(v).toISOString();
 export const delegationAvailable=async c=>Boolean((await c.query("select to_regclass('public.canonical_delegations')t")).rows[0].t);
 export const delegationView=r=>({revocation:r.revocation?{id:r.revocation.id,actorId:r.revocation.actor_id,activeRole:r.revocation.active_role,requestId:r.revocation.request_id,reason:r.revocation.reason,operationId:r.revocation.operation_id,createdAt:iso(r.revocation.created_at)}:null,id:r.id,delegatorUserId:r.delegator_user_id,definition:r.definition,requestId:r.request_id,reason:r.reason,operationId:r.operation_id,createdAt:iso(r.created_at),revokedAt:iso(r.revoked_at??null)});
+function delegationAudit(view, reason, previous = null) {
+ const sourceKind=view.definition.sourceKinds[0];
+ const reviewPolicies=sourceKind===COMMERCIAL_REVIEW_DELEGATION_KIND;
+ if (!reviewPolicies && !COMMERCIAL_DELEGATION_KINDS.includes(sourceKind))
+  return {oldValue:previous,newValue:view,reason};
+ const summarize = state => ({
+  delegationId:state.id,delegatorUserId:state.delegatorUserId,delegateUserId:state.definition.delegateUserId,
+  role:state.definition.role,
+  sourceCount:(reviewPolicies?state.definition.commercialReviewPolicyIds:state.definition.commercialCandidateIds).length,
+  startsAt:state.definition.startsAt,endsAt:state.definition.endsAt,revokedAt:state.revokedAt,
+ });
+ return {
+  oldValue:previous?summarize(previous):null,
+  newValue:summarize(view),
+  reason:'Protected commercial delegation evidence retained.',
+ };
+}
 export const delegationBindings=async(c,req,kind,id)=>{
  if(!await delegationAvailable(c))return[];
  return(await c.query(`select b.id,b.delegation_id "delegationId",b.stage,d.delegator_user_id "delegatorUserId",d.definition->>'delegateUserId' "delegateUserId",d.definition->>'role'role,d.definition->>'startsAt'"startsAt",d.definition->>'endsAt'"endsAt",r.created_at "revokedAt",canonical_delegation_eligible(b,clock_timestamp())eligible from canonical_delegation_bindings b join canonical_delegations d on d.id=b.delegation_id left join canonical_delegation_revocations r on r.delegation_id=d.id where b.origin=$1 and b.instance_id=$2 and d.organization_id=$3 and d.legal_entity_id=$4 order by b.stage`,[kind,id,...scope(req)])).rows.map(r=>({...r,revokedAt:iso(r.revokedAt)}));
@@ -44,12 +61,13 @@ export const adoptCanonicalDelegation=async(c,req,input,o)=>{
  const fingerprint=capacityHash({actorId:req.user.sub,activeRole:req.user.activeRole,...input}),old=(await c.query('select d.*,r.created_at revoked_at,to_jsonb(r)revocation from canonical_delegations d left join canonical_delegation_revocations r on r.delegation_id=d.id where d.organization_id=$1 and d.legal_entity_id=$2 and d.delegator_user_id=$3 and d.request_id=$4',[...scope(req),req.user.sub,input.requestId])).rows[0];
  if(old){if(old.request_fingerprint!==fingerprint)fail('The adoption request has different content.');return{delegation:delegationView(old),replayed:true};}
  await context(c,req);const row=(await c.query('insert into canonical_delegations(id,organization_id,legal_entity_id,delegator_user_id,definition,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9)returning *',[randomUUID(),...scope(req),req.user.sub,definition,input.requestId,fingerprint,input.reason,req.operationId])).rows[0];
- await o.audit(c,req,{module:'Approvals',action:'Adopt Prospective Canonical Delegation',entityType:'CanonicalDelegation',entityId:row.id,newValue:delegationView(row),reason:input.reason,details:'Explicit future-instance UTC substitution within both existing roles and source scopes; no grant or impersonation.'});return{delegation:delegationView(row),replayed:false};
+ const view=delegationView(row);
+ await o.audit(c,req,{module:'Approvals',action:'Adopt Prospective Canonical Delegation',entityType:'CanonicalDelegation',entityId:row.id,...delegationAudit(view,input.reason),details:'Explicit future-instance UTC substitution within both existing roles and source scopes; no grant or impersonation.'});return{delegation:view,replayed:false};
 };
 export const revokeCanonicalDelegation=async(c,req,id,input,o)=>{
  const d=(await c.query('select * from canonical_delegations where id=$1 and organization_id=$2 and legal_entity_id=$3 and delegator_user_id=$4',[id,...scope(req),req.user.sub])).rows[0];if(!d)fail('Owned delegation is unavailable.',404);
  const fingerprint=capacityHash({id,actorId:req.user.sub,activeRole:req.user.activeRole,...input}),old=(await c.query('select * from canonical_delegation_revocations where delegation_id=$1',[id])).rows[0];
  if(old){if(old.request_id!==input.requestId||old.request_fingerprint!==fingerprint)fail('A different revocation already exists. Read history.');return{delegation:delegationView({...d,revoked_at:old.created_at,revocation:old}),replayed:true};}
  await context(c,req);const revoked=(await c.query('insert into canonical_delegation_revocations(id,delegation_id,actor_id,active_role,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8)returning *',[randomUUID(),id,req.user.sub,req.user.activeRole,input.requestId,fingerprint,input.reason,req.operationId])).rows[0];
- const view=delegationView({...d,revoked_at:revoked.created_at,revocation:revoked});await o.audit(c,req,{module:'Approvals',action:'Revoke Canonical Delegation',entityType:'CanonicalDelegation',entityId:id,newValue:view,reason:input.reason,details:'Future delegated decisions denied; prior source/actor/clock/receipt evidence retained.'});return{delegation:view,replayed:false};
+ const view=delegationView({...d,revoked_at:revoked.created_at,revocation:revoked});await o.audit(c,req,{module:'Approvals',action:'Revoke Canonical Delegation',entityType:'CanonicalDelegation',entityId:id,...delegationAudit(view,input.reason,delegationView(d)),details:'Future delegated decisions denied; prior source/actor/clock/receipt evidence retained.'});return{delegation:view,replayed:false};
 };

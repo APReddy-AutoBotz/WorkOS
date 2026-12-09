@@ -33,6 +33,3 @@ export const checkDuplicateEntries=entries=>{
 };
 export const duplicateCheckSummary=check=>check?{version:check.version,groupCount:check.groups.length}:null;
 export const projectTimesheetDuplicateCheck=row=>({...row,duplicate_entry_check:checkDuplicateEntries(row.entries)});
-export const readDuplicateEntryCheck=async(client,timesheetId)=>timesheetId
- ?checkDuplicateEntries((await client.query('select *,work_date::text,hours::text from timesheet_entries where timesheet_id=$1 order by id',[timesheetId])).rows)
- :null;

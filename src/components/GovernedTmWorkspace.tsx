@@ -1,13 +1,17 @@
 import {validTmEntryCap} from '../../shared/governed-tm-valuation.mjs';
 import { useEffect, useRef, useState } from 'react';
+import { TmPolicyReviewPanel } from './TmPolicyReviewPanel';
+import type {CommercialReviewPage} from '../services/commercialReviewTiming';
 import { ApiClientError } from '../services/apiClient';
 import { describeRateConflict, approvedRateSources } from '../services/approvedRateSources';
 import {
   captureRateContext,
   governedTmValuations,
+  tmPolicyReviews,
   type TmPolicy,
   type TmSource,
   type TmPolicyCommand,
+  type TmPolicyReviewWorkspace,
   type TmValuation,
   type TmValuationCommand,
   type TmRates,
@@ -16,6 +20,7 @@ import { hasRatePermission, isRateContextCurrent, type RateContext } from '../se
 type Choice = { id: string; label: string };
 type Pending =
   | { kind: 'policy'; command: TmPolicyCommand }
+  | { kind: 'policy-review'; draftId:string; policyId:string }
   | { kind: 'valuation'; command: TmValuationCommand; policy: TmPolicy; source: TmSource; rates: TmRates };
 export const GovernedTmWorkspace = ({ choices }: { choices: Choice[] }) => {
   const [selection, setSelection] = useState(''),
@@ -116,6 +121,10 @@ const TmEngagement = ({
   }, [busy, pending, onLockChange]);
   const [budgets, setBudgets] = useState<Awaited<ReturnType<typeof governedTmValuations.projectBudgets>> | null>(null);
   const [pricing, setPricing] = useState<Awaited<ReturnType<typeof governedTmValuations.periodPricing>> | null>(null);
+  const [publicationReviewPolicyId,setPublicationReviewPolicyId]=useState<string|null>(null);
+  const [reviewWorkspace,setReviewWorkspace]=useState<TmPolicyReviewWorkspace|null>(null);
+  const [reviewSelection,setReviewSelection]=useState('');
+  const [reviewPage,setReviewPage]=useState<CommercialReviewPage>({});
   const clearSummary = () => {
     setMemberPage(null);
     setSummary(null);
@@ -138,6 +147,10 @@ const TmEngagement = ({
     setPeriodVersion('');
     setSnapshot(null);
     setPending(null);
+    setPublicationReviewPolicyId(null);
+    setReviewWorkspace(null);
+    setReviewSelection('');
+    setReviewPage({});
     setEffective('');
     setCurrency('');
     setPrecision('');
@@ -206,6 +219,7 @@ const TmEngagement = ({
     void run(async (c) => {
       const v = await governedTmValuations.load(engagementId, c);
       setPolicies(v.policies);
+      setPublicationReviewPolicyId(v.publicationReviewPolicyId??null);
       setSources(v.sources);
       setMorePolicies(v.morePolicies);
       setMoreSources(v.moreSources);
@@ -215,6 +229,14 @@ const TmEngagement = ({
       setRates(null);
       setSnapshot(null);
     });
+  const refreshPolicyReviews=async(c:RateContext,request:CommercialReviewPage={})=>{
+    const reviews=await tmPolicyReviews.load(engagementId,c,request);
+    setReviewWorkspace(reviews);
+    setReviewPage(request);
+    setReviewSelection(previous=>reviews.drafts.some(row=>row.id===previous)?previous:'');
+    setPublicationReviewPolicyId(reviews.currentPolicyId);
+    return reviews;
+  };
   const loadPolicies = () =>
     void run(async (c) => {
       if (!policies?.length || !morePolicies) return;
@@ -234,21 +256,23 @@ const TmEngagement = ({
       setMoreSources(page.truncated);
     });
   const savePolicy = () => {
-    if (
-      !policies ||
-      pending ||
-      !effective ||
-      !/^[A-Z]{3}$/.test(currency) ||
-      !['0', '1', '2', '3', '4'].includes(precision) ||
-      !rounding ||
-      !aggregation ||
-      !cap || (cap === 'PER_ENTRY_VALUE' && !validTmEntryCap(capAmount,Number(precision))) ||
-      !exclusions ||
-      !approval ||
-      !unit ||
-      policyReason.trim().length < 3
-    )
+    if (!policies || pending) return;
+    const fields = [
+      !effective && 'effective date',
+      !/^[A-Z]{3}$/.test(currency) && 'currency',
+      !['0', '1', '2', '3', '4'].includes(precision) && 'currency precision',
+      !rounding && 'rounding mode',
+      !aggregation && 'aggregation',
+      (!cap || (cap === 'PER_ENTRY_VALUE' && !validTmEntryCap(capAmount,Number(precision)))) && 'billable ceiling',
+      !exclusions && 'exclusions',
+      !approval && 'approval treatment',
+      !unit && 'work unit',
+      policyReason.trim().length < 3 && 'reason',
+    ].filter(Boolean);
+    if (fields.length) {
+      setNotice('Check the policy fields before saving. ' + fields.join(', ') + '.');
       return;
+    }
     const command: TmPolicyCommand = {
       requestId: crypto.randomUUID(),
       engagementId,
@@ -269,8 +293,17 @@ const TmEngagement = ({
       reason: policyReason.trim(),
     };
     void run(async (c) => {
-      setPending({ kind: 'policy', command });
+      const draftId=publicationReviewPolicyId?crypto.randomUUID():null;
+      setPending(draftId&&publicationReviewPolicyId?{kind:'policy-review',draftId,policyId:publicationReviewPolicyId}:{kind:'policy',command});
       try {
+        if (draftId && publicationReviewPolicyId) {
+          const saved=await tmPolicyReviews.save(command,draftId,publicationReviewPolicyId,c);
+          setPending(null);
+          setPolicyReason('');
+          setReviewSelection(saved.id);
+          setNotice('Valuation policy proposal saved. Load valuation policy reviews to submit it.');
+          return;
+        }
         const p = await governedTmValuations.policy(command, c);
         setPending(null);
         setPolicies(null);
@@ -426,6 +459,15 @@ const TmEngagement = ({
       if (pending.kind === 'policy') {
         const v = await governedTmValuations.policy(pending.command, c, true);
         setNotice('Original policy ' + v.id + ' confirmed by read-only receipt.');
+      } else if (pending.kind==='policy-review') {
+        const reviews=await refreshPolicyReviews(c);
+        const original=reviews.drafts.find(row=>row.id===pending.draftId&&row.policyId===pending.policyId&&row.owns);
+        if (!original) {
+          setNotice('The original valuation policy proposal is unavailable in the current review list.');
+          return;
+        }
+        setReviewSelection(original.id);
+        setNotice('Original valuation policy proposal '+original.id+' confirmed.');
       } else {
         clearSummary();
         const v = await governedTmValuations.calculate(
@@ -471,6 +513,19 @@ const TmEngagement = ({
       <button type="button" onClick={load} disabled={busy || !!pending}>
         Load T&M policy and approved work
       </button>
+      <button type="button" disabled={busy || !!pending} onClick={()=>void run(async(c)=>{await refreshPolicyReviews(c);})}>
+        Load valuation policy reviews
+      </button>
+      {reviewWorkspace&&<TmPolicyReviewPanel engagementId={engagementId} workspace={reviewWorkspace} page={reviewPage} selection={reviewSelection}
+        setSelection={setReviewSelection} disabled={busy||!!pending} canPublish={canPolicy} run={run}
+        refresh={async(c,request)=>{await refreshPolicyReviews(c,request);}}
+        onWithdrawal={saved=>setReviewWorkspace(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)})}
+        onPublished={id=>{
+          setPolicies(null);
+          setSources([]);
+          setEffectivePolicy(null);
+          setNotice('Valuation policy '+id+' published. Reload the policy and approved work before calculating.');
+        }}/>}
       <fieldset disabled={busy || !!pending} className="space-y-2">
         <legend>Period gross margin</legend>
         <label>
@@ -863,7 +918,7 @@ const TmEngagement = ({
               </label>
               {cap === 'PER_ENTRY_VALUE' && capAmount && !validTmEntryCap(capAmount,Number(precision)) && <p role="status">Enter a positive ceiling within the selected currency precision.</p>}
               <button type="button" disabled={cap === 'PER_ENTRY_VALUE' && !validTmEntryCap(capAmount,Number(precision))} onClick={savePolicy}>
-                Record explicit T&M policy
+                {publicationReviewPolicyId?'Save valuation policy proposal':'Record explicit T&M policy'}
               </button>
             </fieldset>
           )}
@@ -971,10 +1026,12 @@ const TmEngagement = ({
       )}
       {pending && (
         <div>
-          <p>
+          {pending.kind==='policy-review'?<p>
+            Valuation policy proposal {pending.draftId} may still be saving. Read the original receipt.
+          </p>:<p>
             Original {pending.kind} request {pending.command.requestId} may still be in flight; no write is
             retried automatically.
-          </p>
+          </p>}
           <button type="button" disabled={busy} onClick={reconcile}>
             Read original T&M receipt
           </button>

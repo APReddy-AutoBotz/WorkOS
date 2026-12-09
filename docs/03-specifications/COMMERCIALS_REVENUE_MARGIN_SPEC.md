@@ -89,6 +89,8 @@ The control rejects:
 
 An identical retry with the same idempotency key and canonical request returns the existing line/membership result. Reusing that key with changed input, using a different key while occupancy exists or racing a concurrent request returns a stable conflict.
 
+A correction draft selected from multiple whole credit items acquires their occupancies in one transaction. If one item is occupied, refuse the request without persisting a new batch, line, occupancy or successful reservation audit for any selected item.
+
 Historical line/membership records are immutable and remain available for audit and reconciliation. They do not replace the current-occupancy control.
 
 ### Canonical batch states and occupancy
@@ -208,6 +210,8 @@ Retainer monetary terms may select half-up, half-even or round-down with zero to
 
 An authorized preparer may inspect current period evidence and retain a statement after its inclusive UTC end date. The statement freezes the applicable terms, capacity and pricing policy, approved entry/submission/decision references, source quantities and rate approval, plus rounded monetary components. Carry-forward statements include contributing prior service periods on that version. Each revision pins its predecessor and reviewed evidence hash. Append-only statement preparation grants no billing eligibility. Independent approval remains required.
 
+Closure preflight includes a zero-base period after its inclusive end date when reconciled approved work exceeds the allowance under an adopted hourly overage policy. Prepare and review the statement after resolving any unavailable rate or rounding policy. If an earlier approval recorded a different excess quantity, reconcile the retained evidence before proceeding. Billing registration still requires an independently approved statement and a positive approved amount.
+
 A separately authorized, entity-wide reviewer can approve or reject the latest prepared statement once, with a reason, while its current source hash matches. The reviewer and preparer must be distinct accounts with different active worker identities in the selected entity. A changed preparer link invalidates its identity witness even if restored. A reviewer who changed worker links after preparation must review a later preparation or leave the decision to another authorized reviewer. Rejected statements and statements with an obsolete preparer identity can be prepared again with a predecessor reference. A pending statement can also be renewed with a different reason to establish a fresh review window. Concurrent preparation and review serialize before the reviewer reads its version. Review decisions are immutable and audited.
 
 An authorized billing operator may issue a whole closed-period charge from the latest independently approved statement with current evidence. The operator selects a billable retainer engagement covering the period under the adopted terms. Every contributing work entry must belong to that engagement. A prior charge covering any of the same service dates blocks issuance anywhere on the contract. The eligibility event pins the period price, statement, review, contract version, engagement and lifecycle evidence. The open financial period check applies on the UTC issue date.
@@ -325,6 +329,8 @@ The labor-cost budget is optional for fixed-fee engagement amendments. Amounts u
 Fixed-fee engagement amendments may retain a decimal hours budget with their approval reference and effective date. Omitting hours on a subsequent amendment preserves the effective value. Zero is explicit. The effort variance deducts verified approved work through the report date regardless of worker cost adoption. Missing approval evidence suppresses a favorable status, while verified hours alone can establish an overrun.
 
 Fixed-fee hours and labor-cost forecasts are versioned independently for each engagement and work-through date. A scoped operator records assumptions for remaining work. For each measure the server adds the proposed remaining quantity to verified actuals only when evidence coverage is complete. Native decimal arithmetic preserves exact hours and costs without intermediate rounding. Each version records the currency, effective terms, budgets, actuals, assumptions, source fingerprint, actor, operation and estimates. Financial billing and earned-management decisions remain independent.
+
+New forecast versions retain each observed work entry with its submission, decision and verification state, along with the retained labor-cost receipts used in the forecast. A change in an observed approval identity invalidates the inspected save token. The save and audit receipt commit together, with the audit recording a fingerprint of the retained references. Historical versions keep their original reports and evidence tokens.
 
 A finance operator with forecast recording authority may enter expected total engagement revenue at completion in engagement currency. A blank value means unspecified. The operator supplies the assumption and rationale for each version. Recording it has no earned-management or invoice effect.
 

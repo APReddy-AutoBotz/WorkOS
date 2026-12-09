@@ -1,3 +1,4 @@
+import { currentReversalReviewSql } from './reversal-review.mjs';
 import { approvalEventIdentity, renderApprovalTemplate } from '../../../shared/work-approval.mjs';
 
 export async function reversalReviewInboxRows(c, r, { after = null, id = null } = {}) {
@@ -11,6 +12,7 @@ export async function reversalReviewInboxRows(c, r, { after = null, id = null } 
      left join invoice_reversal_review_reads rd on rd.recipient_id=s.id and rd.user_id=s.reviewer_id
      where s.reviewer_id=$1 and s.reviewer_role=$2 and s.organization_id=$3 and s.legal_entity_id=$4
        and ($5::uuid is null or s.id>$5) and ($6::uuid is null or s.id=$6)
+       and ($6::uuid is not null or ${currentReversalReviewSql('s')})
        and invoice_batch_approval_actor_valid($3,$4,$1,$2,'decider')
        and not exists(select 1 from invoice_draft_lines x where x.batch_id=l.batch_id and
          invoice_source_line_visible($3,$4,x.batch_id,x.item_id,$1,$2) is not true)

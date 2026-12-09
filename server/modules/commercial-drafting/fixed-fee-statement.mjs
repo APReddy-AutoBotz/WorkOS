@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {decimalDifference} from '../../../shared/work-hours.mjs';
 import {assertElapsedReadScope} from './fixed-fee-elapsed.mjs';
+import {useScopedFixedFeeAudit} from './fixed-fee-audit.mjs';
 import {policyRevenue} from './fixed-fee-earned-revenue.mjs';
 import {fail} from './contracts.mjs';
 
@@ -63,7 +64,9 @@ export async function fixedFeeStatement(client,req,input,scope,audit) {
   if (status==='explanation_required' && !input.reductionExplanation) fail(422,'REDUCTION_EXPLANATION_REQUIRED','Explain the decrease before signing.');
   if (status==='ready' && input.reductionExplanation) fail(422,'REDUCTION_NOT_APPLICABLE','A reduction explanation applies only to negative movement.');
   if (!['ready','explanation_required'].includes(status) || token!==input.expectedToken) fail(409,'STATEMENT_SOURCE_CHANGED','Inspect the locked period and both balances again.');
-  const {rows:[prior]}=await client.query(`select id,version,revision from commercial_fixed_fee_statements where ${where} and period_id=$4
+  const scopedAudit=await useScopedFixedFeeAudit(client,req);
+  const priorFields=scopedAudit?'id,version,revision,token,reduction_explanation is not null as "reductionExplained"':'id,version,revision';
+  const {rows:[prior]}=await client.query(`select ${priorFields} from commercial_fixed_fee_statements where ${where} and period_id=$4
     order by version desc limit 1`,[...args,period.id]);
   if (prior?.revision===period.revision) fail(409,'STATEMENT_ALREADY_SIGNED','This period revision already has a signed statement.');
   const id=randomUUID(),version=(prior?.version??0)+1;
@@ -72,6 +75,9 @@ export async function fixedFeeStatement(client,req,input,scope,audit) {
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning ${fields}`,
     [...args,period.id,period.revision,version,id,report,token,input.reason,req.user.sub,req.user.activeRole,req.operationId,input.reductionExplanation??null]);
   await audit(client,req,{module:'Commercial Drafting',entityType:'Fixed Fee Period Statement',entityId:id,action:'Signed',source:'Web',
-    oldValue:prior??null,newValue:{periodId:period.id,revision:period.revision,version,token,report,reason:input.reason,reductionExplanation:input.reductionExplanation??null},details:'Signed fixed-fee management valuation for the reporting period.'});
+    oldValue:scopedAudit && prior ? {...prior,engagementId:req.params.id,periodId:period.id} : prior??null,
+    newValue:scopedAudit ? {id,engagementId:req.params.id,periodId:period.id,revision:period.revision,version,token,
+      reductionExplained:input.reductionExplanation!=null}
+      : {periodId:period.id,revision:period.revision,version,token,report,reason:input.reason,reductionExplanation:input.reductionExplanation??null},details:'Signed fixed-fee management valuation for the reporting period.'});
   return {status,report,token,saved:signed};
 }
