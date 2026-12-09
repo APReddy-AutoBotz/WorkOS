@@ -1549,7 +1549,8 @@ const verifyCommercialDrafting = async reversalScenario => {
         assert.equal(creditConfirmation.sourceType,'FULL_LINE_REVERSAL');
         assert.equal(creditConfirmation.total,credit.amount);
         await checkChargeBalance('Confirmed');
-        if (currentSchema && sourceType === 'FIXED_FEE_INSTALLMENT') {
+        // The approved fixed-fee fixture upgrades to the current schema before confirming the credit.
+        if (sourceType === 'FIXED_FEE_INSTALLMENT') {
           const executive = identities.denied;
           const grantKey = 'commercial.fixed_fee_reconciliation.view';
           const prerequisites = ['commercial.contracts.view', 'commercial.tm_billing.view', 'commercial.invoice_drafts.view',
@@ -1622,6 +1623,7 @@ const verifyCommercialDrafting = async reversalScenario => {
             assert.deepEqual(audit, {user_id: executive.id, hash: exported.sha256});
             await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=$2', [executive.id, grantKey]);
             assert.equal((await read(portfolioReport)).status, 403);
+            console.log('Scoped executive fixed-fee reconciliation passed with confirmed invoice and credit.');
           } finally {
             await pool.query('delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
               [executive.id, added]);
