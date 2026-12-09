@@ -97,6 +97,8 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'audit.organization.view', module: 'Admin', label: 'Organization Audit View', description: 'Read organization-owned audit records through an explicit organization-specific designation.', protected: true },
   { key: 'periods.financial_reopen', module: 'Admin', label: 'Reopen Financial Periods', description: 'Return a financial lock to Approval Closed with a recorded reason.', optIn: true },
   { key: 'settings.manage', module: 'Admin', label: 'Governance Settings', description: 'Manage business settings and catalogs.' },
+  { key: 'retention.manage', module: 'Admin', label: 'Manage legal entity retention', description: 'Publish retention policies for the selected legal entity.' },
+  { key: 'retention.deployment.manage', module: 'Admin', label: 'Manage deployment retention', description: 'Publish retention defaults and legal holds for the deployment.', protected: true },
   { key: 'permissions.manage', module: 'Admin', label: 'Permission Settings', description: 'Manage role permissions and user-specific permission grants.', protected: true },
 ];
 

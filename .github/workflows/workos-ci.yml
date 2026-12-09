@@ -712,6 +712,9 @@ jobs:
       - name: Verify production mutation inventory and append-only audit governance
         run: npm run test:audit-governance
 
+      - name: Verify retention policy and legal holds in PostgreSQL and Chromium
+        run: npm run test:retention-policy
+
       - name: Verify audited deployment session lifetime and database permissions
         run: npm run test:session-policy
 

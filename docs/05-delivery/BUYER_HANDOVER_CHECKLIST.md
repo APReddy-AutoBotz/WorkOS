@@ -51,7 +51,7 @@ A handover is complete only when product evidence and buyer-owned environment de
 
 - [ ] Security architecture and threat model reviewed.
 - [ ] Findings are resolved, accepted or tracked with owner/date.
-- [ ] Retention, anonymization, audit export and legal-hold decisions approved.
+- [ ] Approve and publish buyer retention periods and category holds, record the policy revisions, confirm record-level holds, and name the operator for any anonymization, audit export or maintenance. [Retention settings](RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-record-retention)
 - [ ] Logging and exports reviewed for personal, cost, margin and secret exposure.
 - [ ] Buyer-specific penetration/infrastructure testing completed where required.
 

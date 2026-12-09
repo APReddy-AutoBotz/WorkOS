@@ -92,7 +92,8 @@ import { z } from 'zod';
 import {fetchBoundedJson, getGovernedAppUrls, loadEntraOpenIdConfiguration} from './identity-discovery.mjs';
 import {validateRuntimeEnvironment} from './environment.mjs';
 import {registerHealthRoutes} from './health.mjs';
-import { listAuthorizedOrganizationScopes, registerOrganizationSetupRoutes, resolveOrganizationScope } from './organization-setup.mjs';
+import { listAuthorizedOrganizationScopes, lockOrganizationScopeAuthority, registerOrganizationSetupRoutes, resolveOrganizationScope } from './organization-setup.mjs';
+import {createRetentionPolicyRouter} from './modules/retention-policy-router.mjs';
 import {createApiTrafficMetrics} from './api/traffic-metrics.mjs';
 import {createRequestContextMiddleware} from './api/request-context.mjs';
 import {versionedApiErrorHandler, versionedApiResponseContract} from './api/v1/error-contract.mjs';
@@ -306,6 +307,8 @@ const permissionDefinitions = [
   [organizationAuditPermissionKey, 'Admin', 'Organization Audit View', true],
   ['settings.manage', 'Admin', 'Governance Settings', false],
   ['releases.manage', 'Admin', 'Manage module releases', true],
+  ['retention.manage', 'Admin', 'Manage legal entity retention', false],
+  ['retention.deployment.manage', 'Admin', 'Manage deployment retention', true],
   ['periods.financial_reopen','Admin','Reopen Financial Periods',false],
   ['permissions.manage', 'Admin', 'Permission Settings', true],
 ];
@@ -6503,6 +6506,9 @@ registerOrganizationSetupRoutes({
   audit,
   mountPaths: ['/api/organization-setup', '/api/v1/organization-setup'],
 });
+
+app.use('/api/v1/retention-policies',createRetentionPolicyRouter({pool,requireDatabase,requireIdentity,
+  resolveOrganizationScope,lockOrganizationScopeAuthority,audit}));
 
 const workHistoryRouter=createWorkHistoryRouter({pool,requireDatabase,requireAuth,requirePermission});
 app.use('/api/timesheets',workHistoryRouter);

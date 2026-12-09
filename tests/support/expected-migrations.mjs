@@ -251,6 +251,7 @@ const expected = [
   '222_wos06_invoice_correction_review_replacement',
   '223_wos06_commercial_review_withdrawal',
   '224_wos06_stale_budget_review_resolution',
+  '225_wos03_retention_policy_versions',
 ];
 
 export function expectedMigrationsFrom(first) {

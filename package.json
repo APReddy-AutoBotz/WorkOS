@@ -25,6 +25,7 @@
     "test:planning": "node --import tsx tests/resource-planning-smoke.mjs",
     "test:phase7-scope": "node tests/phase7-scope-smoke.mjs",
     "test:audit-governance": "node tests/audit-governance-smoke.mjs",
+    "test:retention-policy": "node tests/retention-policy-journey.mjs",
     "test:operations-readiness": "node tests/operations-readiness-smoke.mjs",
     "test:credential-handover": "node tests/credential-handover-smoke.mjs",
     "test:real-data-cutover": "node --import tsx tests/real-data-cutover-smoke.mjs",
