@@ -1,3 +1,4 @@
+import {verifyTmBasePeriod} from './support/tm-base-period-test.mjs';
 import {verifyTmBaseCurrency} from './support/tm-base-currency-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {runMigrations} from '../server/migration-runner.mjs';
@@ -973,6 +974,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ),
         (e) => e.code === 'CTM01',
       );
+      await verifyTmBasePeriod({pool,request,valuation:created,expectedOwnerKey:cmd.expectedOwnerKey});
       assert.equal((await transition(monthly.revision, 'close')).status, 409);
       assert.equal(ok(await transition(finalOpen.revision, 'close')).period.status, 'Closed');
       await verifyClosedConversion();

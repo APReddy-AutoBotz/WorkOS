@@ -82,6 +82,8 @@ export const createGovernedTmRouter = (o) => {
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
       if (e.statusCode) res.status(e.statusCode).json({ code: e.code, error: e.message });
+      else if (e.code === 'CTM06')
+        res.status(409).json({code:'TM_BASE_PERIOD_CHANGED',error:'Inspect the current base-currency period again.'});
       else if (e.code === 'CTM05')
         res.status(409).json({code:'TM_BASE_CHANGED',error:'Inspect the current base rate and prior valuation again.'});
       else if (e.code === 'CTM04')

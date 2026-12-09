@@ -569,7 +569,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
             marginPercent: '60.05',
           },
         ]);
-        await tm.getByRole('cell', { name: '60.05%' }).waitFor();
+        await tm.getByRole('table',{name:'Retained valuations by work date'}).getByRole('cell', { name: '60.05%' }).waitFor();
         const versionPath = range.replace('/period-summary', '/period-versions');
         const periodAuditSnapshot=(period,count)=>({periodId:period.id,engagementId:roots.engagement.id,
           sequence:period.sequence,startsOn:fx.today,endsOn:fx.today,calculationVersion:'tm-period-margin/1',
@@ -588,6 +588,30 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:frozen.id,kind:'period',
           headers:new Headers((await firstWrite).headers()),before:null,after:periodAuditSnapshot(frozen,1)});
         await tm.getByRole('heading', { name: /Retained version 1/ }).waitFor();
+        const basePeriodPath=base+'/period-versions/'+frozen.id+'/base-currency';
+        const periodFx=tm.getByRole('region',{name:'Organization base currency period',exact:true});
+        await pool.query("update organization_profile_versions set base_currency='GBP' where id=$1",[fxProfile.id]);
+        try {
+          let fxReply=reply(basePeriodPath);
+          await periodFx.getByRole('button',{name:'Inspect base-currency period'}).click();
+          const translated=await body(fxReply);
+          assert.equal(translated.preview.coverage.missingConversions,0);
+          const values=periodFx.getByRole('table',{name:'Inspected base-currency totals'});
+          await values.waitFor();
+          assert.deepEqual(await values.getByRole('row',{name:/GBP/}).getByRole('cell').allTextContents(),
+            ['1','1.25','62.58','25.00','37.58','60.05%']);
+          fxReply=reply(basePeriodPath,'POST');
+          await periodFx.getByRole('button',{name:'Retain base-currency period',exact:true}).click();
+          const fxPeriod=(await body(fxReply,201)).retained;
+          assert.equal(fxPeriod.evidenceKey,translated.preview.evidenceKey);
+          await periodFx.getByRole('table',{name:'Retained base-currency report 1'}).waitFor();
+          await periodFx.getByRole('button',{name:'Show retained conversion sources'}).click();
+          const listed=periodFx.getByRole('list',{name:'Retained conversion sources'});
+          await listed.getByText('Source valuation '+accepted.valuation.id,{exact:true}).waitFor();
+          await listed.getByText(/Conversion .*Exchange-rate version/).waitFor();
+        } finally {
+          await pool.query("update organization_profile_versions set base_currency='USD' where id=$1",[fxProfile.id]);
+        }
         const firstCommand = await snapshotCommand(frozen.membershipKey);
         assert.equal(
           ok(await request(base + '/period-versions', { method: 'POST', body: firstCommand })).id,
@@ -597,7 +621,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         const opening = reply(base + '/period-versions');
         await tm.getByRole('button', { name: 'Open retained period' }).click();
         assert.equal((await body(opening)).id, frozen.id);
-        await tm.getByRole('cell', { name: '60.05%' }).waitFor();
+        await tm.getByRole('table',{name:'Retained valuations by work date'}).getByRole('cell', { name: '60.05%' }).waitFor();
         const budgetResponse = reply(base + '/period-versions/' + frozen.id + '/project-budgets');
         await tm.getByRole('button', {name:'Compare project budgets and actuals'}).click();
         const budgetRows = (await body(budgetResponse)).projects;

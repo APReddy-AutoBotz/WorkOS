@@ -367,7 +367,72 @@ export type TmBaseValuationCommand = z.infer<typeof baseValuationCommand>;
 const baseCurrencyPath=(valuation:TmValuation)=>'/valuations/'+uuid.parse(valuation.id)+'/base-currency';
 const rateMatches=(rate:z.infer<typeof baseRate>,v:TmValuation) =>
   rate.fromCurrency===v.result.currency && rate.rateOn===v.sourceEvidence.workDate && rate.fromCurrency!==rate.toCurrency;
+const unsignedPeriodAmount=z.string().regex(/^\d+(\.\d+)?$/);
+const periodTotal=z.object({
+  currency:baseCurrencyCode,entryCount:z.string().regex(/^[1-9]\d*$/),hours:unsignedPeriodAmount,
+  billable:unsignedPeriodAmount,cost:unsignedPeriodAmount,margin:z.string().regex(/^-?\d+(\.\d+)?$/),
+  marginPercent:z.string().regex(/^-?\d+\.\d{2}$/).nullable(),
+}).strict();
+export type TmPeriodTotal=z.infer<typeof periodTotal>;
+export type TmRetainedPeriodRef={id:string; engagementId:string; start:string; end:string; sequence:number};
+const basePeriodKey=z.string().regex(/^[a-f0-9]{64}$/);
+const basePeriodSummary=z.object({
+  version:z.literal('tm-base-period/1'),sourceCount:z.number().int().positive(),
+  missingBaseProfiles:z.number().int().nonnegative(),missingConversions:z.number().int().nonnegative(),
+  totals:z.array(periodTotal),
+}).strict().refine(v=>{
+  const missing=v.missingBaseProfiles+v.missingConversions;
+  return missing<=v.sourceCount && (missing>0 ? !v.totals.length :
+    v.totals.reduce((sum,row)=>sum+BigInt(row.entryCount),0n)===BigInt(v.sourceCount)
+    && new Set(v.totals.map(row=>row.currency)).size===v.totals.length
+    && v.totals.every(row=>(row.marginPercent===null)===!/[1-9]/.test(row.billable)));
+});
+const retainedBasePeriod=z.object({
+  id:uuid,revision:z.number().int().positive(),previousId:uuid.nullable(),evidenceKey:basePeriodKey,
+  summary:basePeriodSummary,actorId:uuid,activeRole:z.string().min(1),createdAt:instant,
+}).strict().refine(v=>v.summary.totals.length>0 && (v.revision===1)===(v.previousId===null));
+const basePeriodEndpoint=(p:TmRetainedPeriodRef)=>{
+  const {id,engagementId,start,end,sequence}=p;
+  const query=new URLSearchParams({engagementId,start,end,sequence:String(sequence)});
+  return {path:'/period-versions/'+uuid.parse(id)+'/base-currency',query};
+};
 export const governedTmValuations = {
+  inspectBasePeriod:async (p:TmRetainedPeriodRef,c:RateContext,revision?:number)=>{
+    const {path,query}=basePeriodEndpoint(p);
+    if(revision!==undefined) query.set('revision',String(revision));
+    const raw=await call('GET',path+'?'+query,c);
+    const parsed=z.object({...envelope,periodId:uuid,
+      preview:z.object({coverage:basePeriodSummary,evidenceKey:basePeriodKey.nullable()}).strict(),
+      retained:retainedBasePeriod.nullable(),
+    }).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.periodId!==p.id ||
+      Boolean(parsed.data.preview.evidenceKey)!==Boolean(parsed.data.preview.coverage.totals.length) ||
+      (revision!==undefined && parsed.data.retained?.revision!==revision)) return bad();
+    return parsed.data;
+  },
+  retainBasePeriod:async (p:TmRetainedPeriodRef,key:string,c:RateContext)=>{
+    const {path,query}=basePeriodEndpoint(p);
+    const raw=await call('POST',path+'?'+query,c,true,false,{evidenceKey:basePeriodKey.parse(key)});
+    const parsed=z.object({...envelope,periodId:uuid,retained:retainedBasePeriod,replayed:z.boolean()}).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.periodId!==p.id || parsed.data.retained.evidenceKey!==key) return bad();
+    return parsed.data;
+  },
+  basePeriodMembers:async (p:TmRetainedPeriodRef,snapshotId:string,offset:number,c:RateContext)=>{
+    const {path,query}=basePeriodEndpoint(p);
+    query.set('offset',String(offset));
+    const raw=await call('GET',path+'/'+uuid.parse(snapshotId)+'/members?'+query,c);
+    const model=z.object({
+      valuationId:uuid, workDate:date, baseProfileId:uuid, baseCurrency:baseCurrencyCode,
+      baseValuationId:uuid.nullable(),rateId:uuid.nullable(),
+      hours:unsignedPeriodAmount,billable:unsignedPeriodAmount,cost:unsignedPeriodAmount,
+    }).strict().refine(x=>Boolean(x.baseValuationId)===Boolean(x.rateId));
+    const parsed=z.object({...envelope,periodId:uuid,snapshotId:uuid,offset:z.number().int().nonnegative(),
+      count:z.number().int().positive(),members:z.array(model).max(25)}).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.periodId!==p.id || parsed.data.snapshotId!==snapshotId || parsed.data.offset!==offset ||
+      parsed.data.members.length!==Math.min(25,Math.max(0,parsed.data.count-offset)) ||
+      parsed.data.members.some(m=>m.workDate<p.start || m.workDate>p.end)) return bad();
+    return parsed.data;
+  },
   baseCurrency:async (v:TmValuation,c:RateContext,before?:number)=>{
     const raw=await call('GET', baseCurrencyPath(v)+(before===undefined?'':'?before='+String(before)),c);
     const parsed=z.object({...envelope, valuationId:uuid,
@@ -509,21 +574,6 @@ export const governedTmValuations = {
       query.set('includeMembershipKey', 'true');
       raw = await call('GET', '/period-summary?' + query, c);
     }
-    const unsigned = z.string().regex(/^\d+(?:\.\d+)?$/);
-    const row = z
-      .object({
-        currency: z.string().regex(/^[A-Z]{3}$/),
-        entryCount: z.string().regex(/^[1-9]\d*$/),
-        hours: unsigned,
-        billable: unsigned,
-        cost: unsigned,
-        margin: z.string().regex(/^-?\d+(?:\.\d+)?$/),
-        marginPercent: z
-          .string()
-          .regex(/^-?\d+\.\d{2}$/)
-          .nullable(),
-      })
-      .strict();
     const schema = z
       .object({
         ...envelope,
@@ -531,7 +581,7 @@ export const governedTmValuations = {
         engagementId: id,
         start: date,
         end: date,
-        totals: z.array(row),
+        totals: z.array(periodTotal),
         membershipKey: z.string().regex(/^[0-9a-f]{64}$/),
         id: uuid.optional(),
         sequence: z.number().int().positive().optional(),
