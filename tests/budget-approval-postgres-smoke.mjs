@@ -431,6 +431,53 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(audit.new_value.stageDueMinutes,null);
     assert.match(audit.old_value.stageNotices.overdueTemplateDigest,/^[a-f0-9]{64}$/);
     assert.equal(audit.new_value.stageNotices,null);
+    for (const type of ['Engagement','Project']) {
+      const candidate=await createAmendmentHierarchy(request,'SYN-BUDGET-STALE-'+type.toUpperCase());
+      const reviewedVersion=await seedApplicableAmendmentVersion(pool,applicant,candidate.contract,today);
+      const contractScope=await amendmentWorkspace(request,'Contract',candidate.contract.id);
+      await amendmentApply(request,'Contract',candidate.contract.id,amendmentInput(contractScope,reviewedVersion,{effectiveOn}));
+      if (type==='Project') {
+        const parent=await amendmentWorkspace(request,'Engagement',candidate.engagement.id);
+        await amendmentApply(request,'Engagement',candidate.engagement.id,amendmentInput(parent,reviewedVersion,{effectiveOn}));
+      }
+      const sourceId=(type==='Project'?candidate.project:candidate.engagement).id;
+      const path=route(type,sourceId);
+      const configured=expect(await post(path+'/budget-policy',config([first])),201);
+      const workspace=await amendmentWorkspace(request,type,sourceId);
+      const terms=amendmentInput(workspace,reviewedVersion,{effectiveOn,budget:type==='Project'?'4200.0004':'9000.0123',approvalReference:staged});
+      const preview=await amendmentPreview(request,type,sourceId,terms);
+      const proposed=expect(await post(path+'/budget-drafts',{draftId:randomUUID(),expectedPolicyId:configured.id,
+        amendment:{...terms,previewToken:preview.previewToken}}),201);
+      const reviewPath=path+'/budget-drafts/'+proposed.id;
+      expect(await post(reviewPath+'/submit',{requestId:randomUUID()}),201);
+      const decision={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic pinned budget review'};
+      const inspect=closureReviewBlockers(pool,type,type==='Project'?{projectIds:[sourceId]}:{engagementIds:[sourceId]});
+      assert.deepEqual(await inspect(applicant),['awaitingDecision']);
+      if (type==='Engagement') {
+        assert.equal(expect(await post(reviewPath+'/decide',decision,first),201).status,'Approved');
+        assert.deepEqual(await inspect(applicant),['approvedAwaitingApplication']);
+      }
+      const latest=expect(await request('/contracts/'+candidate.contract.id),200);
+      await seedApplicableAmendmentVersion(pool,applicant,latest,addUtcDays(today,1));
+      assert.equal((await scoped(path)).currentPolicyId,configured.id);
+      const stale=type==='Project'
+        ? await post(reviewPath+'/decide',decision,first)
+        : await post(reviewPath+'/adopt',{});
+      assert.equal(expect(stale,409).error.code,'COMMERCIAL_AMENDMENT_CONFLICT');
+      assert.deepEqual(await inspect(applicant),['needsRevalidation'],type+' budget source version changed');
+      const preflight=expect(await request(`/lifecycle/${type}/${sourceId}/preflight`,{identity:applicant}),200);
+      assert.equal(preflight.available,false);
+      assert(preflight.terminalBlockers.includes('needsRevalidation'));
+      const withdrawn=await post(reviewPath+'/withdrawals',{requestId:randomUUID(),expectedPolicyId:configured.id,
+        expectedStage:0,reason:'Synthetic retired stale budget proposal'});
+      if (type==='Project') {
+        assert.equal(expect(withdrawn,201).status,'Withdrawn');
+        assert.deepEqual(await inspect(applicant),[]);
+      } else {
+        expect(withdrawn,409);
+        assert.deepEqual(await inspect(applicant),['needsRevalidation']);
+      }
+    }
     await assertApprovalCompletionProjection(pool,'Budget');
   });
 });
