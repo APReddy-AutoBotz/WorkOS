@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {runMigrations} from '../server/migration-runner.mjs';
 import {retentionCategories,retentionReview} from '../shared/retention-policy.mjs';
+import {assertReleaseGrantUpgrade,retentionPermissionDefinitions,retentionPermissionKeys} from './support/expected-migrations.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f,migrateCommercialDatabase,seedCommercialIdentities,seedCommercialReferences,
   withCommercialApi,withCommercialDatabase,withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
@@ -26,8 +27,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await pool.query("insert into audit_logs(id,user_id,user_name,user_role,source,module,action,details) values($1,'system','system','system','System','Platform','Synthetic retained audit','Retained before retention migration')",[legacyId]);
   await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)',
     [manager.id,f.organizationId,f.otherLegalEntityId]);
+  const snapshot = async table => (await pool.query('select to_jsonb(t) as row from '+table+' t order by to_jsonb(t)::text'))
+    .rows.map(({row}) => row);
+  const beforeGrants = await snapshot('role_permissions');
+  const beforeDefinitions = await snapshot('permission_definitions');
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['225_wos03_retention_policy_versions']);
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+  assertReleaseGrantUpgrade(beforeGrants,await snapshot('role_permissions'),retentionPermissionKeys);
+  const definitions = await snapshot('permission_definitions');
+  const isRetention = row => retentionPermissionKeys.includes(row.permission_key);
+  assert.deepEqual(definitions.filter(row => !isRetention(row)),beforeDefinitions);
+  assert.deepEqual(definitions.filter(isRetention).map(({created_at,...definition}) => {
+    assert.ok(Number.isFinite(Date.parse(created_at)));
+    return definition;
+  }).sort((a,b) => a.permission_key.localeCompare(b.permission_key)),
+  [...retentionPermissionDefinitions].sort((a,b) => a.permission_key.localeCompare(b.permission_key)));
   await pool.query("insert into user_permission_grants(user_id,permission_key) values($1,'retention.manage')",[reader.id]);
   const entityB={organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId};
   await withCommercialApi({databaseUrl,identities,timeZone:'America/Los_Angeles',onServerError:s=>process.stderr.write(s)},async({request,baseUrl,tokenFor})=>{

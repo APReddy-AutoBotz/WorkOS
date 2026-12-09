@@ -1,4 +1,4 @@
-import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, retentionPermissionKeys} from './support/expected-migrations.mjs';
 import {stagedCommercialPermissionKeys} from './support/rate-candidate-permission-expectations.mjs';
 import { mkdtemp, mkdir, copyFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -315,7 +315,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           [...newKeys].sort(),
         );
         assert.deepEqual(
-          after.permission_definitions.filter((x) => ![...newKeys, 'releases.manage'].includes(x.v.permission_key)),
+          after.permission_definitions.filter((x) => ![...newKeys, 'releases.manage', ...retentionPermissionKeys].includes(x.v.permission_key)),
           before.permission_definitions,
         );
         assert.deepEqual({ ...after, permission_definitions: before.permission_definitions }, before);

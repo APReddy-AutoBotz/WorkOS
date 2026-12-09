@@ -1,4 +1,4 @@
-import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, retentionPermissionKeys} from './support/expected-migrations.mjs';
 import {stagedCommercialPermissionKeys} from './support/rate-candidate-permission-expectations.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -220,7 +220,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         added = upgraded.permission_definitions.filter((x) => newKeys.includes(x.v.permission_key));
       assert.deepEqual(added.map((x) => x.v.permission_key).sort(), [...newKeys].sort());
       assert.deepEqual(
-        upgraded.permission_definitions.filter((x) => ![...newKeys, 'releases.manage'].includes(x.v.permission_key)),
+        upgraded.permission_definitions.filter((x) => ![...newKeys, 'releases.manage', ...retentionPermissionKeys].includes(x.v.permission_key)),
         before.permission_definitions,
       );
       assert.deepEqual({ ...upgraded, permission_definitions: before.permission_definitions }, before);

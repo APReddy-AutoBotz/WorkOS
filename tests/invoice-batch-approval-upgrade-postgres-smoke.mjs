@@ -1,4 +1,4 @@
-import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, retentionPermissionKeys} from './support/expected-migrations.mjs';
 import {stagedCommercialPermissionKeys} from './support/rate-candidate-permission-expectations.mjs';
 import {expectedMilestoneUpgradeSnapshot} from './support/milestone-upgrade-expectations.mjs';
 import { mkdtemp, mkdir, copyFile, readdir, rm } from 'node:fs/promises';
@@ -848,7 +848,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await pool.query('select to_jsonb(x)v from permission_definitions x order by to_jsonb(x)::text')
         ).rows;
         assert.deepEqual(
-          after.filter((x) => ![...keys, 'releases.manage'].includes(x.v.permission_key)),
+          after.filter((x) => ![...keys, 'releases.manage', ...retentionPermissionKeys].includes(x.v.permission_key)),
           defs,
         );
         assert.deepEqual(

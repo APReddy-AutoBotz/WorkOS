@@ -1,4 +1,4 @@
-import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, retentionPermissionKeys} from './support/expected-migrations.mjs';
 import {expectedMilestoneUpgradeSnapshot} from './support/milestone-upgrade-expectations.mjs';
 import { mkdtemp, mkdir, copyFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -174,7 +174,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             expectedMigrationsFrom('065l_wos06_invoice_action_required')
               .filter(version => version <= '167_wos07_commercial_risk_channels'));
         });
-        await includeReleaseGrant(pool, before.role_permissions);
+        await includeReleaseGrant(pool, before.role_permissions, ['releases.manage']);
         assert.deepEqual(await snapshot(), expectedMilestoneUpgradeSnapshot(before));
         const legacyTables = [
           'invoice_action_templates',
@@ -190,6 +190,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(prior.invoice_action_events.length,1);
         assert.equal(prior.invoice_action_deliveries.length,2);
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('168_wos07_invoice_action_remediation'));
+        await includeReleaseGrant(pool, prior.role_permissions, retentionPermissionKeys);
         assert.deepEqual(await snapshot([...tables,...legacyTables]),prior);
         for (const t of ['invoice_action_channel_policies','invoice_action_channel_deliveries','invoice_action_channel_attempts'])
           assert.equal((await pool.query('select count(*)::int n from ' + t)).rows[0].n, 0);

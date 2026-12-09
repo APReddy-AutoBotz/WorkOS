@@ -38,7 +38,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const resolutionMigration='224_wos06_stale_budget_review_resolution';
     const prior='223_wos06_commercial_review_withdrawal';
     const upgrade=await withCommercialMigrationsThrough(prior,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
-    assert.deepEqual(upgrade.applied,expectedMigrationsFrom(id151).slice(1,-1));
+    assert.deepEqual(upgrade.applied,expectedMigrationsFrom(id151,prior).slice(1));
     assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;
     await seedRequiredApprovalStageChannels(pool,applicant.id);
@@ -489,7 +489,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           assert.equal(previous.status,'Approved');
           assert.equal(previous.resolutionPins,undefined);
           expect(await post(resolutionPath,resolutionCommand,first),409);
-          assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[resolutionMigration]);
+          assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(resolutionMigration));
           assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
           assert.deepEqual((await review(first)).history,previous.history);
         }
