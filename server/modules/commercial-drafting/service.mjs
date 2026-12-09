@@ -42,18 +42,20 @@ export const getContract = async (client,req,id,{lock=false}={}) => {
 const auditCommand = async (audit,client,req,type,id,before,after,reason,importEvidence) => {
   const eventId=`commercial-event-${randomUUID()}`;
   const action=before?'Append Version':'Create Draft';
+  const source=importEvidence?.source ?? 'Web';
+  const values=[eventId,...scopeValues(req),req.user.sub,req.user.activeRole,source,type,id,action,
+    before?JSON.stringify(before):null,JSON.stringify(after),reason,req.correlationId,req.operationId];
+  // Historical Web commands remain usable on the earlier audit schema during upgrade.
+  if (importEvidence) values.push(importEvidence.batchId,importEvidence.sourceIdentifier);
   await client.query(`insert into commercial_draft_events
-    (id,organization_id,legal_entity_id,actor_id,active_role,source,entity_type,entity_id,action,before_value,after_value,reason,correlation_id,operation_id,import_batch_id,source_identifier)
-    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15,$16)`,
-  [eventId,...scopeValues(req),req.user.sub,req.user.activeRole,importEvidence?.source ?? 'Web',type,id,action,
-    before?JSON.stringify(before):null,JSON.stringify(after),reason,req.correlationId,req.operationId,
-    importEvidence?.batchId ?? null,importEvidence?.sourceIdentifier ?? null]);
+    (id,organization_id,legal_entity_id,actor_id,active_role,source,entity_type,entity_id,action,before_value,after_value,reason,correlation_id,operation_id${importEvidence?',import_batch_id,source_identifier':''})
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14${importEvidence?',$15,$16':''})`,values);
   // Existing general audit readers intentionally receive no confidential values,
   // descriptions, document URLs or user-entered reasons from this module.
   await audit(client,req,{module:'Commercial Drafting',action,entityType:type,entityId:id,
     oldValue:before?{commercialEventId:eventId,snapshot:'before'}:null,
     newValue:{commercialEventId:eventId,snapshot:'after'},reason:'Commercial operation; protected material evidence retained.',
-    source:importEvidence?.source ?? 'Web',details:'Draft only; no acceptance or billing eligibility. Material evidence requires commercial access.',
+    source,details:'Draft only; no acceptance or billing eligibility. Material evidence requires commercial access.',
     ...(importEvidence && {importBatchId:importEvidence.batchId,importProcessingResult:'Success'})});
 };
 const insertTerms = async (client,req,id,version,data,reviewId=null) => {

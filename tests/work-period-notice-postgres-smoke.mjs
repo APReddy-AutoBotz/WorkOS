@@ -385,7 +385,7 @@ await Promise.all(['due','overdue'].map(mode => withCommercialDatabase(async ({p
         assert.equal(previous.length, 1);
         assert.equal(previous[0].v.actor_id, identities.manager.id);
     });
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['229_wos07_scheduled_work_period_notices']);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('229_wos07_scheduled_work_period_notices'));
     assert.deepEqual(await table(pool, 'work_period_notice_runs'), previous);
     assert.equal(await processScheduledPeriodNotices(pool, {}, '2999-12-31'), null);
     assert.equal(await processScheduledPeriodNotices(pool, {}, '2026-02-30'), null);

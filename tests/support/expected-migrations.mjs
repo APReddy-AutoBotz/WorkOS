@@ -256,6 +256,7 @@ const expected = [
   '227_wos05_approved_work_reopen',
   '228_wos05_work_stage_reassignment',
   '229_wos07_scheduled_work_period_notices',
+  '230_wos09_commercial_draft_import_lineage',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {
