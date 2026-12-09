@@ -153,6 +153,21 @@ const isProduction = runtimeEnvironment.nodeEnv === 'production';
 const sessionSecret = process.env.API_SESSION_SECRET || 'dev-only-change-me';
 
 const app = express();
+if (isProduction) {
+  const contentSecurityPolicy = [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:", "connect-src 'self'",
+    "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'",
+  ].join('; ');
+  app.use((_req, res, next) => {
+    res.set({
+      'Content-Security-Policy': contentSecurityPolicy,
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+    });
+    next();
+  });
+}
 const port = runtimeEnvironment.port;
 const databaseOptions = databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
   sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert});
@@ -171,14 +186,26 @@ const round1 = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 10)
 const trafficMetrics = isProduction ? createApiTrafficMetrics() : null;
 if (trafficMetrics) app.use('/api', trafficMetrics.observe);
 
+const browserOrigin = isProduction ? new URL(process.env.APP_URL.trim()).origin : process.env.APP_URL || 'http://localhost:3000';
 app.set('trust proxy', runtimeEnvironment.trustedProxies);
 app.use(cors({
-  origin: process.env.APP_URL || 'http://localhost:3000',
+  origin: browserOrigin,
   credentials: true,
   exposedHeaders: ['X-Correlation-ID', 'X-Operation-ID'],
 }));
 app.use('/api', createRequestContextMiddleware());
 app.use('/api/v1', versionedApiResponseContract);
+if (isProduction) {
+  const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+  app.use('/api', (req, res, next) => {
+    const origin = req.get('origin');
+    if (origin !== undefined && origin !== browserOrigin && !safeMethods.has(req.method)) {
+      res.set('Cache-Control', 'no-store');
+      return res.status(403).json({code: 'ORIGIN_FORBIDDEN', error: 'Request origin is unavailable for this operation.'});
+    }
+    return next();
+  });
+}
 app.use(express.json({ limit: '1mb' }));
 
 const signToken = (payload) => {

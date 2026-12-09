@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Production responses set content-type and frame protections and a content security policy. Browser state changes require the configured application origin when an Origin header is present.
+
 - Adopted weekly submission policies can now issue scheduled due and overdue notices from an explicitly configured UTC start date. Scheduled evaluations retain a system audit and use the existing inbox and channel policies.
 
 - Approvals can display shared records for budget amendments, purchase-order releases, contract terms and T&M valuation policy reviews. The records link existing sources, show stages and retained history, and follow the current commercial permissions.

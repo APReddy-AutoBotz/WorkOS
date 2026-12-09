@@ -442,8 +442,21 @@ try {
   assert.equal(health.status, 'ok');
   assert.equal(health.database, 'connected');
 
+  const assertBrowserHeaders = response => {
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    const policy = response.headers.get('content-security-policy') || '';
+    const directives = policy.split('; ').map(entry => [entry.split(' ')[0], entry.split(' ').slice(1)]);
+    assert.deepEqual(Object.fromEntries(directives), {
+      'default-src': ["'self'"], 'script-src': ["'self'"], 'style-src': ["'self'", "'unsafe-inline'"],
+      'img-src': ["'self'", 'data:', 'blob:', 'https:'], 'connect-src': ["'self'"],
+      'object-src': ["'none'"], 'base-uri': ["'self'"], 'frame-ancestors': ["'none'"], 'form-action': ["'self'"],
+    });
+  };
+
   const initialReadiness = await fetchWithTimeout(`${serviceOrigin}/api/health/ready`, {}, 1000);
   assert.equal(initialReadiness.status, 200);
+  assertBrowserHeaders(initialReadiness);
   assert.equal((await initialReadiness.json()).identityProvider, 'available');
   if (process.env.WORKOS_TEST_PRODUCTION_IMAGE) {
     const build = await fetchWithTimeout(`${serviceOrigin}/api/health/build`, {}, 1000);
@@ -453,6 +466,7 @@ try {
     assert.ok(migrationLevel,'running image must report an installed migration');
     const page = await fetchWithTimeout(serviceOrigin, {}, 1000);
     assert.equal(page.status,200);
+    assertBrowserHeaders(page);
     const asset = (await page.text()).match(/<script[^>]*\bsrc="(\/assets\/[^"]+\.js)"/)?.[1];
     assert.ok(asset,'packaged HTML must point to its compiled application');
     const script = await fetchWithTimeout(serviceOrigin+asset, {}, 1000);
@@ -476,6 +490,22 @@ try {
 
   const protectedApi = await fetchWithTimeout(`${serviceOrigin}/api/employees`);
   assert.equal(protectedApi.status, 401, 'anonymous protected API access must remain closed');
+  assertBrowserHeaders(protectedApi);
+
+  const preflight = await fetchWithTimeout(serviceOrigin + '/api/auth/logout', {method: 'OPTIONS',
+    headers: {origin: rootOrigin, 'access-control-request-method': 'POST'}}, 1000);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), rootOrigin);
+  assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+  const outside = await fetchWithTimeout(serviceOrigin + '/api/auth/logout', {
+    method: 'POST', headers: {origin: 'https://other.example.test'},
+  }, 1000);
+  assert.equal(outside.status, 403);
+  assertBrowserHeaders(outside);
+  assert.equal(outside.headers.get('access-control-allow-origin'), rootOrigin);
+  assert.equal(outside.headers.get('cache-control'), 'no-store');
+  assert.equal((await outside.json()).code, 'ORIGIN_FORBIDDEN');
+  results.push({name: 'production-browser-security-headers-and-origin'});
 
   const afterUsers = Number((await pool.query('select count(*)::int as count from users')).rows[0].count);
   const afterEmployees = Number((await pool.query('select count(*)::int as count from employees')).rows[0].count);
@@ -786,7 +816,7 @@ try {
   if (process.env.WORKOS_TEST_PRODUCTION_IMAGE || process.argv.includes('--rehearse-module-releases')) {
     const {verifyProductionModuleReleases} = await import('./support/production-module-release-journey.mjs');
     const decisions = await verifyProductionModuleReleases({
-      serviceOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
+      serviceOrigin, origin:rootOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
       issuedSession, ownerId:syntheticUser.rows[0].id, pool,
     });
     results.push({name:'production-module-release-browser', decisions});
@@ -834,7 +864,7 @@ try {
       'A stale callback must not recreate a cleared legacy link');
   } finally { await unlinkClient.query('rollback'); unlinkClient.release(); }
   // Complete all retained binding-administration checks before revoking their actor.
-  assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/auth/logout`, {method: 'POST', headers: {cookie: productionSessionCookie}})).status, 200);
+  assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/auth/logout`, {method: 'POST', headers: {cookie: productionSessionCookie, origin: rootOrigin}})).status, 200);
   assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/auth/me`, {headers: {cookie: productionSessionCookie}})).status, 401,
     'the copied signed-provider cookie must be rejected after logout');
   assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/auth/me`, {headers: {authorization: `Bearer ${providerSessionBody.token}`}})).status, 401,

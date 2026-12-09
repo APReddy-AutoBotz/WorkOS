@@ -12,7 +12,7 @@ const modules = [
   {key:'entra', label:'Entra administration', heading:'Identity Mapping', path:'/integrations/identity', api:'/api/integrations/entra-role-mappings'},
 ];
 
-export async function verifyProductionModuleReleases({serviceOrigin, tls, issuedSession, ownerId, pool}) {
+export async function verifyProductionModuleReleases({serviceOrigin, origin, tls, issuedSession, ownerId, pool}) {
   // An existing staging release must neither activate planning in production
   // nor become the predecessor of a production decision.
   const staging = (await pool.query(`insert into module_release_decisions
@@ -27,10 +27,14 @@ export async function verifyProductionModuleReleases({serviceOrigin, tls, issued
   });
   ingress.listen(0, '127.0.0.1');
   await once(ingress, 'listening');
-  const origin = 'https://127.0.0.1:' + ingress.address().port;
+  const ingressPort = ingress.address().port;
+  const localOrigin = 'https://127.0.0.1:' + ingressPort;
+  const hostname = new URL(origin).hostname;
   let browser;
   try {
-    browser = await chromium.launch();
+    // Keep the production-configured origin in Chromium while resolving it to this replay's TLS ingress.
+    browser = await chromium.launch({args:['--no-proxy-server',
+      '--host-resolver-rules=MAP ' + hostname + ' 127.0.0.1:' + ingressPort]});
     const context = await browser.newContext({ignoreHTTPSErrors:true});
     // Carry the actual callback receipt into the browser. The normal completion
     // page loads the signed-in account and selects its sole authorized scope.
@@ -38,7 +42,8 @@ export async function verifyProductionModuleReleases({serviceOrigin, tls, issued
     assert.ok(issuedSession.startsWith(cookieName + '='));
     await context.addCookies([{name:cookieName, value:issuedSession.slice(cookieName.length + 1),
       url:origin, httpOnly:true, secure:true, sameSite:'Lax'}]);
-    const signedIn = await context.request.get(origin + '/api/auth/me');
+    const read = path => context.request.get(localOrigin + path, {headers:{cookie:issuedSession}});
+    const signedIn = await read('/api/auth/me');
     assert.equal(signedIn.status(), 200, 'Callback cookie must identify the administrator in the browser context');
     await context.route('**/*', route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
@@ -49,7 +54,7 @@ export async function verifyProductionModuleReleases({serviceOrigin, tls, issued
     assert.equal(await selectedScope.getAttribute('data-organization-id'), 'org-default');
     assert.equal(await selectedScope.getAttribute('data-legal-entity-id'), 'legal-default');
     const releases = '/api/v1/organization-setup/module-releases';
-    const inspected = await context.request.get(origin + releases);
+    const inspected = await read(releases);
     assert.equal(inspected.status(), 200);
     const {environment, decisions} = await inspected.json();
     assert.equal(environment, 'production');
@@ -77,7 +82,7 @@ export async function verifyProductionModuleReleases({serviceOrigin, tls, issued
         await page.getByRole('status').filter({hasText:'Release decision saved.'}).waitFor();
         await page.getByText(evidence, {exact:false}).waitFor();
 
-        const access = await context.request.get(origin + api);
+        const access = await read(api);
         assert.equal(access.status(), enabled ? 200 : 403, key + ' API access');
         if (enabled) {
           await page.locator(`a[href="${path}"]`).filter({hasText:/^Open /}).click();
@@ -101,7 +106,7 @@ export async function verifyProductionModuleReleases({serviceOrigin, tls, issued
         receipts.push({module:key, enabled, revision:decision.revision});
       }
     }
-    const restored = await context.request.get(origin + releases + '/effective');
+    const restored = await read(releases + '/effective');
     assert.equal(restored.status(), 200);
     assert.deepEqual(await restored.json(), {teams:false, planning:false, notifications:false, leave:false, entra:true});
     assert.deepEqual((await pool.query(`select * from module_release_decisions
