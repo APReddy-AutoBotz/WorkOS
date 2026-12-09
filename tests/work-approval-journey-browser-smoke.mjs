@@ -289,6 +289,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                     page.setDefaultTimeout(20000);
                     page.on('pageerror',e=>errors.push(e.stack??e.message));
                     await page.goto(url);
+                    await page.getByText('Active delegation rows',{exact:true}).waitFor();
                     const inbox=panel(page);
                     await inbox.getByLabel('Approval instance reference',{exact:true}).fill(stalled.id);
                     await inbox.getByRole('button',{name:'Load current work approval',exact:true}).click();
