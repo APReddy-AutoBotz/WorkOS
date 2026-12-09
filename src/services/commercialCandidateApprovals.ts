@@ -71,6 +71,7 @@ const approval = z
       })
       .strict(),
     current: z.boolean(),
+    stageReviewerUnavailable: z.literal(true).optional(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
     delegations: z.array(delegationBindingSchema).max(10).optional(),
@@ -100,6 +101,7 @@ const approval = z
         d.candidateId === v.candidateId &&
         v.policy.candidateId === v.candidateId &&
         v.state.sequence === base.sequence &&
+        (!v.stageReviewerUnavailable || (v.current && v.state.status === 'Pending')) &&
         Boolean(v.stageTiming) === (v.current && base.status === 'Pending' && d.stageDueMinutes !== undefined) &&
         (!v.stageNotices || (d.stageDueMinutes !== undefined && v.stageNotices.every(n => n.stage < d.stages.length) &&
           new Set(v.stageNotices.map(n => n.stage + ':' + n.kind)).size === v.stageNotices.length)) &&
@@ -302,7 +304,7 @@ export { captureRateContext };
 export const commercialCandidateApprovals = {
   inspectReviewSource: async (id: string, k: RateKind, c: RateContext | null) => {
     if (!uuid.safeParse(id).success) return bad();
-    const value = await call('GET', '/instances/' + id + '/review-source?' + new URLSearchParams({kind:k}), c, k, 'decide');
+    const value = await call('GET', '/instances/' + id + '/review-source?' + new URLSearchParams({kind:k,includeStageAvailability:'true'}), c, k, 'decide');
     const parsed = z.object({...envelope, approval, candidate:rateCandidateSchema}).strict().safeParse(value);
     if (!parsed.success || parsed.data.approval.id !== id || parsed.data.candidate.kind !== k) return bad();
     checked(parsed.data.approval,parsed.data.candidate.id,k);
@@ -313,7 +315,7 @@ export const commercialCandidateApprovals = {
     const q = '?' + new URLSearchParams({ candidateId });
     const [a, b] = await Promise.all([
       call('GET', '/policies' + q + '&includeEffective=true', c, k, 'read'),
-      call('GET', '/requests' + q + (overdueOnly ? '&overdueOnly=true' : ''), c, k, 'read'),
+      call('GET', '/requests' + q + '&includeStageAvailability=true' + (overdueOnly ? '&overdueOnly=true' : ''), c, k, 'read'),
     ]);
     const p = z
         .object({

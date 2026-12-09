@@ -52,7 +52,7 @@ const policyView = (p) => ({
   requestId: p.request_id,
   createdAt: p.created_at,
 });
-const instanceView = async (c, i) => {
+const instanceView = async (c, i, includeStageAvailability = false) => {
   const p = (
     await c.query('select *,effective_from::text from commercial_candidate_approval_policies where id=$1', [
       i.policy_id,
@@ -72,12 +72,17 @@ const instanceView = async (c, i) => {
           [i.id],
         )
       ).rows[0] ?? null,
-    current = (
-      await c.query(
-        'select commercial_candidate_approval_is_current(i) current from commercial_candidate_approval_instances i where i.id=$1',
-        [i.id],
-      )
-    ).rows[0].current;
+    stage = includeStageAvailability && state.currentStage !== null ? p.definition.stages[state.currentStage] : null;
+  const {rows:[{current, reviewerAvailable}]} = await c.query(
+    `select commercial_candidate_approval_is_current(i) as current,
+      case when $2::uuid is not null then
+        commercial_candidate_decider_valid(i.organization_id,i.legal_entity_id,c,$2,$3)
+      end as "reviewerAvailable"
+    from commercial_candidate_approval_instances i
+    join commercial_rate_candidates c on c.id=i.candidate_id
+    where i.id=$1`,
+    [i.id, stage?.userId ?? null, stage?.role ?? null],
+  );
   let stageTiming;
   if (current && state.status === 'Pending' && Object.hasOwn(p.definition, 'stageDueMinutes')) {
     const { rows: [timing] } = await c.query(`select due_at as "dueAt",due_at<=transaction_timestamp() as overdue
@@ -102,6 +107,7 @@ const instanceView = async (c, i) => {
     current,
     transitions,
     cancellation: cancel,
+    ...(current && !cancel && reviewerAvailable === false ? {stageReviewerUnavailable:true} : {}),
     ...(stageTiming ? { stageTiming } : {}),
     ...(stageNotices.length ? { stageNotices } : {}),
     ...(delegations.length ? { delegations } : {}),
@@ -473,15 +479,17 @@ export const createCommercialCandidateApprovalRouter = (o) => {
   router.get(
     '/instances/:id',
     handle(false, async (c, r) => {
-      parse(z.object({}).strict(), r.query);
+      const {includeStageAvailability} = parse(z.object({includeStageAvailability:z.literal('true').optional()}).strict(), r.query);
       const { x } = await instance(c, r, parse(uuid, r.params.id));
-      return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, x) };
+      return { ...(await rateCandidateContext(c, r)), approval: await instanceView(c, x, includeStageAvailability === 'true') };
     }),
   );
   router.get(
     '/instances/:id/review-source',
     handle(false, async (c, r) => {
-      const { kind } = parse(z.object({kind:z.enum(['billing','cost'])}).strict(),r.query);
+      const {kind,includeStageAvailability} = parse(z.object({
+        kind:z.enum(['billing','cost']),includeStageAvailability:z.literal('true').optional(),
+      }).strict(),r.query);
       const { x, source } = await instance(c, r, parse(uuid, r.params.id));
       if (source.kind !== kind)
         throw err(404, 'COMMERCIAL_APPROVAL_NOT_FOUND', 'The approval is unavailable in this scope.');
@@ -490,7 +498,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
         `select ${rateCandidateProjection} from commercial_rate_candidates
           where id=$1 and organization_id=$2 and legal_entity_id=$3`,[x.candidate_id,...scope(r)],
       );
-      return { ...(await rateCandidateContext(c, r)), approval:await instanceView(c,x), candidate };
+      return { ...(await rateCandidateContext(c, r)), approval:await instanceView(c,x,includeStageAvailability === 'true'), candidate };
     }),
   );
   router.post(
@@ -693,7 +701,9 @@ export const createCommercialCandidateApprovalRouter = (o) => {
   router.get(
     '/requests',
     handle(false, async (c, r) => {
-      const q = parse(z.object({ candidateId: uuid, overdueOnly: z.literal('true').optional() }).strict(), r.query);
+      const q = parse(z.object({
+        candidateId:uuid,overdueOnly:z.literal('true').optional(),includeStageAvailability:z.literal('true').optional(),
+      }).strict(), r.query);
       await candidate(c, r, q.candidateId);
       const overdue = q.overdueOnly ? 'and commercial_candidate_stage_due_at(i)<=transaction_timestamp()' : '';
       const rows = (
@@ -707,7 +717,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
       return {
         ...(await rateCandidateContext(c, r)),
         candidateId: q.candidateId,
-        approvals: await Promise.all(rows.slice(0, 10).map((x) => instanceView(c, x))),
+        approvals: await Promise.all(rows.slice(0, 10).map((x) => instanceView(c, x, q.includeStageAvailability === 'true'))),
         truncated: rows.length > 10,
       };
     }),

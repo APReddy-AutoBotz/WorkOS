@@ -1119,9 +1119,13 @@ For an adopted rate conflict, inspect the two candidate version IDs shown at the
 
 After a billing stage changes, reload the engagement, inspect the current review and enter a new reason if cancellation is still intended. API clients send the inspected expectedSequence. Older callers omitting it can cancel at sequence zero or replay their original accepted command. Deploy the API before the web client and roll both back together if needed.
 
-### Rate approval cancellation
+### Recover a commercial candidate review
 
-After a stage-change refusal, reload the rate approval, select the request and review its decisions before cancelling. API clients send expectedSequence from the inspected approval. Older clients can initiate cancellations at sequence zero and replay prior accepted commands. Deploy the API first and roll back both API and web together if necessary.
+In the billing-rate or confidential-cost candidate workspace, load approval and owner and select the pending review. When the named reviewer loses authority, inspect the earlier decisions. A candidate manager with current source access can record a cancellation reason. After an interrupted save, choose **Read original approval receipt** with the original account, role and legal entity. Reload and select the cancelled review to see its reason and earlier decisions.
+
+An authorized manager publishes a policy with eligible named reviewers. When it is effective, select that policy and submit a fresh request for the same eligible candidate and owner. The new review starts at stage one so each decision refers to its own policy version.
+
+API clients can opt into the stage availability field on the request list or single review inspection with `includeStageAvailability=true`. Cancellation clients send `expectedSequence` from the inspected review. Older clients can initiate cancellations at sequence zero and replay prior accepted commands. Deploy the API ahead of the web client and roll back both together if required. Existing policies and receipts remain readable after rollback.
 
 ### Milestone acceptance cancellation
 
