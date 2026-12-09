@@ -2,6 +2,7 @@ import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-mi
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { processScheduledPeriodNotices } from '../server/modules/notifications/work-period-notice-worker.mjs';
 import { runMigrations } from '../server/migrate.mjs';
 import { commercialFixture as f, withCommercialDatabase, migrateCommercialDatabase, withCommercialApi,
     withCommercialMigrationsThrough } from './support/commercial-drafting-test.mjs';
@@ -358,4 +359,97 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
     });
 });
+
+async function waitForSchedule(check, logs = []) {
+    const end = Date.now() + 46_000;
+    while (Date.now() < end) {
+        const value = await check();
+        if (value) return value;
+        await wait(150);
+    }
+    assert.fail('Scheduled work-period notice was not observed before the polling deadline. ' +
+        logs.join('').split('\n').filter(line => line.includes('work-period-notice-scheduling-')).slice(-5).join('\n'));
+}
+
+await Promise.all(['due','overdue'].map(mode => withCommercialDatabase(async ({pool, databaseUrl}) => {
+    await withCommercialMigrationsThrough(228, rootDir => runMigrations({pool, rootDir, logger:{log(){}}}));
+    const fx = await seedPeriodNotices(pool, mode), {identities} = fx;
+    let previous;
+    await withCommercialApi({databaseUrl, identities}, async ({request}) => {
+        await configurePeriodNotices(request, fx, {...noticeDefinition(identities, mode),
+            workerIds: [fx.workerId, workers.correction].sort()});
+        const other = {...fx, workerId: workers.correction};
+        const preview = (await previewPeriodNotice(request, other)).body.preview;
+        assert.equal((await evaluatePeriodNotice(request, other, preview)).status, 201);
+        previous = await table(pool, 'work_period_notice_runs');
+        assert.equal(previous.length, 1);
+        assert.equal(previous[0].v.actor_id, identities.manager.id);
+    });
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied, ['229_wos07_scheduled_work_period_notices']);
+    assert.deepEqual(await table(pool, 'work_period_notice_runs'), previous);
+    assert.equal(await processScheduledPeriodNotices(pool, {}, '2999-12-31'), null);
+    assert.equal(await processScheduledPeriodNotices(pool, {}, '2026-02-30'), null);
+    assert.deepEqual(await table(pool, 'work_period_notice_runs'), previous);
+    const sourceTables = ['timesheets','timesheet_entries','work_submission_evidence','work_approval_instances','approval_records'];
+    const sourceState = () => Promise.all(sourceTables.map(t => table(pool, t)));
+    const before = await sourceState(), logs = [];
+    if (mode === 'overdue') await pool.query('update user_organization_scopes set active=false where user_id=$1', [identities.second.id]);
+    const options = {databaseUrl, identities, runBackgroundWorkers: true, workPeriodNoticesFrom: fx.today,
+        onServerError: chunk => logs.push(chunk)};
+    await withCommercialApi(options, async ({request}) => {
+        if (mode === 'overdue') {
+            await waitForSchedule(() => logs.join('\n').includes('work-period-notice-scheduling-unavailable'));
+            assert.deepEqual(await table(pool, 'work_period_notice_runs'), previous);
+            assert.equal((await table(pool, 'work_period_notice_events')).length, 1);
+            await pool.query('update user_organization_scopes set active=true where user_id=$1', [identities.second.id]);
+        }
+        const race = async () => {
+            const event = await waitForSchedule(async () => (await pool.query(
+                'select * from work_period_notice_events where employee_id=$1', [fx.workerId])).rows[0], logs);
+            assert.equal(event.event_key, 'work_period.submission_' + mode);
+            assert.equal(event.policy_class, mode === 'overdue' ? 'CONTROL_MANDATORY' : 'ACTION_REQUIRED');
+            assert.equal(event.organization_id, f.organizationId);
+            assert.equal(event.legal_entity_id, f.legalEntityId);
+            const {rows: [run]} = await pool.query('select * from work_period_notice_runs where id=$1', [event.run_id]);
+            assert.equal(run.actor_id, null);
+            assert.equal(run.active_role, 'System');
+            assert.equal(run.outcome.disposition, 'Emitted');
+            const {rows: [audit]} = await pool.query(`
+                select user_id,active_role,source,operation_id,correlation_id,organization_id,legal_entity_id
+                from audit_logs where entity_type='WorkPeriodNoticeRun' and entity_id=$1`, [run.id]);
+            assert.deepEqual(audit, {user_id:'system', active_role:'System', source:'System', operation_id:event.operation_id,
+                correlation_id:event.correlation_id, organization_id:f.organizationId, legal_entity_id:f.legalEntityId});
+            const {rows: recipients} = await pool.query(`
+                select n.user_id,n.reasons,n.channel_decision,d.status
+                from work_period_notice_recipients n join work_period_notice_deliveries d on d.recipient_id=n.id
+                where n.event_id=$1 order by n.reasons[1]`, [event.id]);
+            assert.deepEqual(recipients, [
+                {user_id:identities.first.id, reasons:['affected_worker'], channel_decision:'Required', status:'Delivered'},
+                ...(mode === 'overdue' ? [{user_id:identities.second.id, reasons:['configured_escalation_owner'],
+                    channel_decision:'Required', status:'Delivered'}] : []),
+            ]);
+            const history = await request(base+'/history?'+new URLSearchParams({employeeId:fx.workerId,periodId:fx.periodId}));
+            assert.equal(history.status, 200, JSON.stringify(history.body));
+            assert.equal(history.body.receipts[0].actorId, null);
+            const inbox = await request('/api/v1/work-approvals/inbox', {identity:identities.first});
+            const notice = inbox.body.notifications.find(item => item.eventId === event.id);
+            assert.ok(notice);
+            assert.equal((await request('/api/v1/work-approvals/inbox/'+notice.id+'/read', {method:'POST',
+                identity:identities.first,body:{expectedOwnerKey:inbox.body.ownerKey}})).status, 200);
+            assert.equal((await request(base+'/history?'+new URLSearchParams({employeeId:fx.workerId,periodId:fx.periodId}), {
+                scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}})).status, 403);
+            const seen = (await previewPeriodNotice(request, fx)).body.preview;
+            assert.equal(seen.existingEvent, event.id);
+            const manual = await evaluatePeriodNotice(request, fx, seen);
+            assert.equal(manual.status, 201);
+            assert.equal(manual.body.receipt.outcome.disposition, 'Existing');
+            assert.equal((await table(pool, 'work_period_notice_events')).length, 2);
+            assert.deepEqual(await sourceState(), before);
+        };
+        if (mode === 'due') await withCommercialApi(options, race);
+        else await race();
+    });
+})));
+console.log('Running submission schedulers verified due and overdue delivery, older manual history, recipient loss and retry, replica and manual deduplication, scope, acknowledgements and source neutrality.');
+
 console.log('Work-period notice PostgreSQL fresh/063 upgrade/replay, real UTC due/overdue, protected atomic recipient failure/recovery/concurrency/dedup, source neutrality, owned canonical inbox/read and accepted pending-stage suppression passed.');

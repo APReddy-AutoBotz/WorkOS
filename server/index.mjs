@@ -37,6 +37,7 @@ import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-del
 import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
 import {recordLegacyNotification, renderNotificationText} from './modules/notifications/legacy-channel-delivery.mjs';
 import {startNotificationChannelWorkers} from './modules/notifications/protected-approval-channel-worker.mjs';
+import {startWorkPeriodNoticeWorker} from './modules/notifications/work-period-notice-worker.mjs';
 import {startAssignmentEffectiveNoticeWorker} from './modules/notifications/assignment-effective-service.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {createSessionLogoutHandler} from './modules/identity-access/session-lifecycle.mjs';
@@ -6610,6 +6611,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startInvoiceOperationalAlertWorker(pool,server,{route:operationalAlertRoute,audit}),
   startNotificationChannelWorkers(pool,server,notificationProviders,workApprovalOptions),
   startAssignmentEffectiveNoticeWorker(pool,server,notificationProviders,workApprovalOptions),
+  startWorkPeriodNoticeWorker(pool,server,workApprovalOptions),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {
