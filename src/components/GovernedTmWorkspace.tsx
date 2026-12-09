@@ -1,3 +1,4 @@
+import {TmBasePeriodPanel} from './TmBasePeriodPanel';
 import {TmBaseCurrencyPanel} from './TmBaseCurrencyPanel';
 import {validTmEntryCap} from '../../shared/governed-tm-valuation.mjs';
 import { useEffect, useRef, useState } from 'react';
@@ -669,6 +670,9 @@ const TmEngagement = ({
               </div>
             </>
           )}
+          {summary.id && summary.sequence && <TmBasePeriodPanel key={summary.id}
+            period={{id:summary.id,engagementId,start:summary.start,end:summary.end,sequence:summary.sequence}}
+            disabled={busy||!!pending} canCreate={canCreate} run={run} />}
           {summary.id && (
             <fieldset disabled={busy || !!pending}>
               <legend>Contributing valuations</legend>
