@@ -1,3 +1,4 @@
+import {TmBaseCurrencyPanel} from './TmBaseCurrencyPanel';
 import {validTmEntryCap} from '../../shared/governed-tm-valuation.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { TmPolicyReviewPanel } from './TmPolicyReviewPanel';
@@ -1098,6 +1099,7 @@ const TmEngagement = ({
               {shown.result.version}.
             </p>
           </section>
+          <TmBaseCurrencyPanel key={shown.id} valuation={shown} disabled={busy||!!pending} canCreate={canCreate} run={run} />
           {snapshot.rates && (
             <section aria-label="Historical rate selection">
               <h4>Rate selection for {shown.sourceEvidence.workDate}</h4>

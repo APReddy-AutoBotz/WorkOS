@@ -1,3 +1,4 @@
+import {verifyTmBaseCurrency} from './support/tm-base-currency-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {runMigrations} from '../server/migration-runner.mjs';
 import assert from 'node:assert/strict';
@@ -421,6 +422,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const readCorrection=async()=>ok(await request(correctionPath)).correctionEvidence;
       await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','settings.manage',true)
         on conflict(role_name,permission_key) do update set enabled=true`);
+      const verifyClosedConversion=await verifyTmBaseCurrency({
+        pool,request,base,source:created,expectedOwnerKey:cmd.expectedOwnerKey,reader:ids.reader,
+      });
       const protectedWorkState=async()=> (await pool.query(`
         select (select to_jsonb(t) from timesheets t where id=$1) timesheet,
           (select jsonb_agg(to_jsonb(d) order by d.id) from work_submission_decisions d where d.submission_id=$2) decisions,
@@ -971,6 +975,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       );
       assert.equal((await transition(monthly.revision, 'close')).status, 409);
       assert.equal(ok(await transition(finalOpen.revision, 'close')).period.status, 'Closed');
+      await verifyClosedConversion();
       assert.equal((await transition(finalOpen.revision + 1)).status, 409);
       assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_id=$1 and action='Close Financial Period' and reason='Synthetic finance review'", [monthly.id])).rows[0].n, 1);
       assert(tied.id);

@@ -519,6 +519,38 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.ok(!JSON.stringify(denied.body).includes(cost.id));
         await result.getByText(/billable 125.15, cost 50.00, margin 75.15/).waitFor();
         await verifyCalculation();
+        const basePath=base+'/valuations/'+accepted.valuation.id+'/base-currency';
+        const exchange=result.getByRole('region',{name:'Organization base currency'});
+        let exchangeReply=reply(basePath);
+        await exchange.getByRole('button',{name:'Inspect base currency'}).click();
+        assert.deepEqual((await body(exchangeReply)).offer,{baseCurrency:'USD',rate:null});
+        await exchange.getByText('The original valuation is already in the organization base currency.').waitFor();
+        const {rows:[fxProfile]}=await pool.query("update organization_profile_versions set base_currency='GBP' "
+          +"where organization_id=$1 and $2::date between effective_from and coalesce(effective_to,'infinity') returning id",
+        [f.organizationId,fx.today]);
+        try {
+          const configured=ok(await request('/api/organization-setup/exchange-rates',{method:'PUT',body:{
+            fromCurrency:'USD',rateOn:fx.today,expectedId:null,requestId:randomUUID(),rate:'0.5',
+            sourceReference:'Synthetic FX source',reason:'Configure a browser-test rate',
+          }}),201).rate;
+          exchangeReply=reply(basePath);
+          await exchange.getByRole('button',{name:'Inspect base currency'}).click();
+          assert.equal((await body(exchangeReply)).offer.rate.id,configured.id);
+          await exchange.getByText(/1 USD = 0.5 GBP/).waitFor();
+          await exchange.getByLabel('Base-currency decimal places',{exact:true}).selectOption('2');
+          await exchange.getByLabel('Base-currency rounding',{exact:true}).selectOption('HALF_EVEN');
+          await exchange.getByLabel('Reason for retaining this conversion').fill('Retain the reporting amount');
+          exchangeReply=reply(basePath,'POST');
+          await exchange.getByRole('button',{name:'Retain base-currency valuation',exact:true}).click();
+          const savedFx=(await body(exchangeReply,201)).baseValuation;
+          assert.equal(savedFx.valuationId,accepted.valuation.id);
+          assert.equal(savedFx.rateId,configured.id);
+          await exchange.getByText('Revision 1 in GBP',{exact:true}).waitFor();
+          await exchange.getByText('Billable 62.58 · Cost 25.00 · Margin 37.58',{exact:true}).waitFor();
+          await result.getByText(/billable 125.15, cost 50.00, margin 75.15/).waitFor();
+        } finally {
+          await pool.query("update organization_profile_versions set base_currency='USD' where id=$1",[fxProfile.id]);
+        }
         const periodPath = (start, end) =>
           base + '/period-summary?' + new URLSearchParams({ engagementId: roots.engagement.id, start, end });
         const range = periodPath(fx.today, fx.today);

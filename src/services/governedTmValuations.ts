@@ -344,7 +344,53 @@ const sourcePage = async (engagementId: string, c: RateContext | null, after?: T
     return bad();
   return p.data;
 };
+const baseCurrencyCode=z.string().regex(/^[A-Z]{3}$/);
+const basePrecision=z.number().int().min(0).max(4);
+const baseRounding=z.enum(['HALF_UP','HALF_EVEN','DOWN']);
+const baseRate=z.object({
+  id:uuid, revision:z.number().int().positive(), rate:z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/),
+  rateOn:date, fromCurrency:baseCurrencyCode, toCurrency:baseCurrencyCode, sourceReference:z.string().min(1),
+}).strict();
+const baseValuation=z.object({
+  id:uuid, valuationId:uuid, rateId:uuid, revision:z.number().int().positive(), previousId:uuid.nullable(),
+  precision:basePrecision, rounding:baseRounding, rateEvidence:baseRate,
+  result:z.object({version:z.literal('tm-base-valuation/1'), currency:baseCurrencyCode,
+    billable:z.string().regex(/^\d+(\.\d{1,4})?$/), cost:z.string().regex(/^\d+(\.\d{1,4})?$/),
+    margin:z.string().regex(/^-?\d+(\.\d{1,4})?$/)}).strict(),
+  actorId:uuid, activeRole:z.string().min(1), requestId:uuid, reason, createdAt:instant,
+}).strict().refine(v => v.rateEvidence.id===v.rateId && v.result.currency===v.rateEvidence.toCurrency);
+const baseValuationCommand=z.object({
+  requestId:uuid,rateId:uuid,previousId:uuid.nullable(),precision:basePrecision,rounding:baseRounding,reason,
+}).strict();
+export type TmBaseValuation = z.infer<typeof baseValuation>;
+export type TmBaseValuationCommand = z.infer<typeof baseValuationCommand>;
+const baseCurrencyPath=(valuation:TmValuation)=>'/valuations/'+uuid.parse(valuation.id)+'/base-currency';
+const rateMatches=(rate:z.infer<typeof baseRate>,v:TmValuation) =>
+  rate.fromCurrency===v.result.currency && rate.rateOn===v.sourceEvidence.workDate && rate.fromCurrency!==rate.toCurrency;
 export const governedTmValuations = {
+  baseCurrency:async (v:TmValuation,c:RateContext,before?:number)=>{
+    const raw=await call('GET', baseCurrencyPath(v)+(before===undefined?'':'?before='+String(before)),c);
+    const parsed=z.object({...envelope, valuationId:uuid,
+      offer:z.object({baseCurrency:baseCurrencyCode,rate:baseRate.nullable()}).strict().nullable(),
+      versions:z.array(baseValuation).max(20),nextBefore:z.number().int().positive().nullable(),
+    }).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.valuationId!==v.id ||
+      (parsed.data.offer?.rate && (!rateMatches(parsed.data.offer.rate,v) || parsed.data.offer.rate.toCurrency!==parsed.data.offer.baseCurrency)) ||
+      parsed.data.versions.some(row=>row.valuationId!==v.id || !rateMatches(row.rateEvidence,v))) return bad();
+    return parsed.data;
+  },
+  retainBaseCurrency:async (v:TmValuation,input:TmBaseValuationCommand,c:RateContext)=>{
+    const command=baseValuationCommand.parse(input);
+    const raw=await call('POST',baseCurrencyPath(v),c,true,false,command);
+    const parsed=z.object({...envelope,baseValuation,replayed:z.boolean()}).strict().safeParse(raw);
+    if(!parsed.success) return bad();
+    const {baseValuation:row,replayed}=parsed.data;
+    if(row.valuationId!==v.id || !rateMatches(row.rateEvidence,v) || row.requestId!==command.requestId ||
+      row.rateId!==command.rateId || row.previousId!==command.previousId || row.precision!==command.precision ||
+      row.rounding!==command.rounding || row.reason!==command.reason || row.actorId!==parsed.data.actorUserId ||
+      row.activeRole!==c.activeRole) return bad();
+    return {row,replayed};
+  },
   projectBudgets: async (periodId:string, engagementId:string, start:string, end:string, sequence:number, c:RateContext) => {
     const query = new URLSearchParams({engagementId, start, end, sequence:String(sequence)});
     const raw = await call('GET', '/period-versions/'+periodId+'/project-budgets?'+query, c);

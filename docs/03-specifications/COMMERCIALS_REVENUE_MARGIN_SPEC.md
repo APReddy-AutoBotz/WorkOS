@@ -37,7 +37,9 @@ Both the owner and preparer require fixed-fee access in addition to their invoic
 
 Organization Profile lets a settings administrator record a directed rate for the selected legal entity, source currency and date. One unit of source currency converts to the stated number of organization base currency units. WorkOS resolves the organization base currency for that date, retains the source reference and reason, and appends any correction as a new revision. A matching request retry retrieves its original revision.
 
-The settings preview uses the selected revision and exact decimal operands. The user chooses zero to four output decimal places and half-up, half-even or toward-zero rounding. A stale revision, a changed target currency or a missing rate prevents conversion. Each date requires its own configured input. This preview does not write to commercial valuations or invoices.
+The settings preview uses the selected revision and exact decimal operands. The user chooses zero to four output decimal places and half-up, half-even or toward-zero rounding. A stale revision, a changed target currency or a missing rate prevents conversion. Each date requires its own configured input. The settings preview is read-only.
+
+In the T&M workspace, a preparer can retain an organization-base revision for an inspected native valuation. The source work date identifies the directed rate and organization base currency. The preparer selects precision and rounding for the translated billable value and cost. The calculation subtracts the two rounded amounts to determine organization-base margin. Each immutable revision retains the source valuation and sourced exchange-rate revision, precision, rounding, reason and actor. Current worker scope and financial-period authority govern new revisions. Billing continues to use the original engagement-currency snapshot.
 
 ## Operational earned-management revenue
 

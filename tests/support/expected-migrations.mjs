@@ -260,6 +260,7 @@ const expected = [
   '231_wos07_fixed_fee_reconciliation_reader',
   '232_wos07_contract_charge_reconciliation_readers',
   '233_wos06_configured_exchange_rates',
+  '234_wos06_tm_base_currency_valuations',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {

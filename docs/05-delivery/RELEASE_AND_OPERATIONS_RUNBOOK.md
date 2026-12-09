@@ -1897,3 +1897,10 @@ For application rollback, keep migration 154, its guard and review history. Use 
 Open Organization Profile, select the legal entity and inspect the source currency and rate date. Record the directed rate, its source reference and the reason. Inspect Rate history for earlier revisions. Specify decimal places and a rounding rule before previewing an amount. After an uncertain save, retry with the same inputs. After a conflict, inspect the date again before revising.
 
 Migration 233 adds exchange-rate history and requires no data backfill. To roll back the application, keep the table and its audit records. Restore the previous application using its matching package and database recovery procedure if its migration manifest cannot accept a later ledger.
+
+
+### Retain an organization-base T&M valuation
+
+Inspect a retained T&M calculation, select Inspect base currency, then review the rate effective on its work date. Select decimal places and rounding and record the reason. WorkOS rounds billable value and cost independently after translation and subtracts the two rounded results to obtain margin. Each revision retains its source valuation and the exchange-rate revision. If rate settings or the valuation history change before save, inspect again. After a save with an unconfirmed outcome, Retry original save retrieves the original receipt when the save committed.
+
+A new revision requires the financial periods covering the work date to allow valuation. Previously retained evidence remains available to users with current access. Migration 234 adds the linked reporting history. To roll back, use the previous compatible application and database recovery procedure. Preserve existing snapshots and their audit records.
