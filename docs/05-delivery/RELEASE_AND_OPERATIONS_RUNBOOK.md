@@ -431,6 +431,10 @@ An absent worker account, unavailable escalation owner or refused persistence pr
 
 Open Data Quality or download its audited CSV to see missing or conflicting adopted hourly rates for approved billable T&M work awaiting valuation. Review the exact work date and retained submission, decision and project binding with the owner shown. For a missing rate, adopt an applicable reviewed source. For a conflict, resolve the overlapping top-priority sources through the governed rate workflow, then refresh the report. Billing and cost exceptions use their own current permissions and both require visible worker and project records. The CSV appends rate evidence columns after the existing fields.
 
+### Review submitted work awaiting approval
+
+Compare the Dashboard count with **Submitted work awaiting approval** in Data Quality. Expand **Approval evidence** or use the audited CSV for the timesheet, available submission and authorized stage reference. Follow up with the current reviewer in the Approval Desk. If the reviewer is unavailable, inspect the stage and use the governed reassignment process. For legacy routing, use the timesheet reference to confirm the approval route. The report keeps the scope to visible workers and whole timesheets. An application rollback restores the earlier report and dashboard queries and preserves existing export and approval history.
+
 ### External work-period notices
 
 Apply migration 162 before enabling external work-period notices. In Notifications, select **Work-period submission due** or **Work-period submission overdue** under **External delivery event**. An authorized settings operator can publish an independent Email or Teams policy for each event and legal entity. Enter plain subject and message text that directs recipients to the signed-in workspace. The operator's existing deadline evaluation records the in-app notice for the required relationships and queues the configured external channels in the same transaction.
