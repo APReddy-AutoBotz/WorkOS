@@ -34,6 +34,10 @@ A handover is complete only when product evidence and buyer-owned environment de
 - [ ] Commercial terms, rates, costs, budgets and POs approved by authorized owners.
 - [ ] Golden vectors and representative revenue/margin/invoice-ready totals reconciled.
 
+For each legal entity, record the source control totals, batch IDs, schema versions, accepted and rejected counts, and operation IDs. Resolve mapping errors with the source owner. Resubmit a corrected timesheet as a complete worker/week under a new import key. If the outcome of an unchanged apply is uncertain, replay it with the original key. Compare worker, client, project and assignment relationships, approved worklog hours, and the utilization and Data Quality reports for the selected entity. Include the dated source and report totals in the handover evidence.
+
+The WorkOS CI buyer reconciliation journey exercises this sequence with synthetic worker, client, project, assignment and worklog rows in disposable PostgreSQL. It checks a mapping correction, retained batch receipts, utilization and the Data Quality page in Chromium. Record the actual buyer reconciliation results on the candidate selected for pilot use.
+
 ## 5. Role UAT
 
 - [ ] Organization administrator.
