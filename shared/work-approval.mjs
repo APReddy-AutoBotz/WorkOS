@@ -1,4 +1,8 @@
 import { validCapabilityDate, compareCapabilityIds } from './workforce-capabilities.mjs';
+export const canInspectApprovedWorkCorrection = (activeRole, permissions) => activeRole === 'Admin' &&
+  ['employees.view','settings.manage','approvals.view','timesheets.approve','commercial.contracts.view']
+    .every(permission => permissions.includes(permission));
+
 export const WORK_APPROVAL_VERSION = 'work-approval/1';
 export const APPROVAL_EVENT_KEYS = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
 export const OVERDUE_KEY='approval.overdue_or_escalated';

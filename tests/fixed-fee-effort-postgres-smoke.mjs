@@ -79,7 +79,16 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
       'commercial.cost_candidates.view','commercial.cost_approvals.decide','employees.view','approvals.view'];
     await pool.query(`insert into role_permissions(role_name,permission_key,enabled) select 'Admin',k,true from unnest($1::text[]) k
       on conflict(role_name,permission_key) do update set enabled=true`,[grants]);
-    if (profile!=='elapsed') return verifyFixedFeeProgress({reduction:profile==='reduction',databaseUrl,pool,request,post,baseUrl,tokenFor,identities,contract,engagement,project,today,end,grants});
+    const correction=async()=>{
+      const summary=await request(WORK_APPROVAL_BASE+'/instances/'+instance.id+'/correction-evidence');
+      assert.equal(summary.status,200,JSON.stringify(summary.body));
+      return summary.body.correctionEvidence;
+    };
+    if (profile!=='elapsed') {
+      await verifyFixedFeeProgress({reduction:profile==='reduction',databaseUrl,pool,request,post,baseUrl,tokenFor,identities,contract,engagement,project,today,end,grants});
+      if (profile==='progress') assert((await correction()).retainedReferences.includes('fixedFeeProgress'));
+      return;
+    }
     await verifyRiskNoticePolicy({pool,request,identities,engagement,today});
     const riskPath='/engagements/'+engagement.id+'/fixed-fee-risk?through=';
     const warnings=()=>request(riskPath+today+'&view=budget_warnings');
@@ -218,6 +227,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const saved=(await costs()).find(r=>r.entryId===entry.entryId);
     assert(saved.snapshotId);
     assert.deepEqual((await post(costPath,command)).entries,[saved]);
+    assert.deepEqual((await correction()).retainedReferences,['fixedFeeCost']);
     await adopt('20',2);
     assert.deepEqual((await costs()).find(r=>r.entryId===entry.entryId),saved);
     await adopt('25',2);
@@ -328,6 +338,7 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     for (const r of [one,two]) assert.equal(r.status,201,JSON.stringify(r.body));
     assert.deepEqual(one.body.saved,two.body.saved);
     assert.equal(one.body.saved.report.expectedTotalRevenue,'0');
+    assert.deepEqual((await correction()).overlappingAggregates,['fixedFeeForecast']);
     const comparison=async version=>{
       const r=await request(forecastPath+'?through='+today+'&view=budget_comparison&version='+version);
       assert.equal(r.status,200); return r.body.budgetVariance;

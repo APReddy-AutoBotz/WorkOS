@@ -4,6 +4,8 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 ## [Unreleased]
 
+- Approval administrators can inspect reporting periods and retained commercial dependencies for current approved timesheets. The view distinguishes exact references from overlapping aggregates.
+
 - Commercial candidate reviews show when the named reviewer loses authority. A scoped manager can recover the cancellation receipt, inspect earlier decisions and submit a fresh review under an effective policy.
 
 - Governance Settings can publish deployment and legal entity retention rules. Review cutoffs reflect the longest configured minimum and active legal holds. Each publication retains its policy and audit history.

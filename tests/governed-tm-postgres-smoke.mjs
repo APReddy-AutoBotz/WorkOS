@@ -414,6 +414,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       const created = sameA.body.valuation;
       const beforeCapUpgrade=(await pool.query('select to_jsonb(v) value from commercial_tm_valuations v where id=$1',[created.id])).rows[0].value;
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('073_wos06_tm_entry_value_cap'));
+      const correctionPath=work+'/instances/'+submitted.instance.id+'/correction-evidence';
+      const readCorrection=async()=>ok(await request(correctionPath)).correctionEvidence;
+      await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','settings.manage',true)
+        on conflict(role_name,permission_key) do update set enabled=true`);
+      const protectedWorkState=async()=> (await pool.query(`
+        select (select to_jsonb(t) from timesheets t where id=$1) timesheet,
+          (select jsonb_agg(to_jsonb(d) order by d.id) from work_submission_decisions d where d.submission_id=$2) decisions,
+          (select count(*) from audit_logs) audit_count`,[submitted.instance.timesheetId,evidence.id])).rows[0];
+      const priorInspection=await protectedWorkState();
+      const correction={
+        instanceId:submitted.instance.id,sourceToken:submitted.instance.sourceToken,periods:'open',
+        retainedReferences:['tmValuation'],overlappingAggregates:[],policyAuthority:'unconfigured',
+      };
+      assert.deepEqual(await readCorrection(),correction);
+      assert.equal((await request(correctionPath,{identity:ids.reader})).status,403);
+      assert.equal((await request(correctionPath,{scope:{organizationId:f.organizationId,legalEntityId:'synthetic-foreign'}})).status,403);
+      assert.equal((await request(correctionPath+'?submissionId='+evidence.id)).status,400);
+      assert.deepEqual(await protectedWorkState(),priorInspection);
       assert.deepEqual((await pool.query('select to_jsonb(v) value from commercial_tm_valuations v where id=$1',[created.id])).rows[0].value,beforeCapUpgrade);
       assert.equal(ok(await request(base+'/valuations/'+created.id)).valuation.result.version,'governed-tm/1');
       const outsideDay=shift(fx.today,-1);
@@ -569,9 +587,6 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         0,
       );
       const periodApi = '/api/v1/organization-setup/financial-periods';
-      await pool.query(
-        "insert into role_permissions(role_name,permission_key,enabled) values('Admin','settings.manage',true) on conflict(role_name,permission_key) do update set enabled=true",
-      );
       const observed = ok(await request(periodApi + '?date=' + fx.today));
       const monthly = observed.periods.find((p) => p.id === 'synthetic-financial-lock');
       assert.equal(
@@ -631,6 +646,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert.deepEqual(attempts.map((x) => x.status).sort(), [200, 409], JSON.stringify(attempts));
       const reopened = attempts.find((x) => x.status === 200).body.period;
       assert.equal(reopened.status, 'Approval Closed');
+      assert.deepEqual(await readCorrection(),{...correction,periods:'closed'});
       const setup = (status, code = monthly.code) => request('/api/v1/organization-setup/reporting-periods', {
         method: 'POST',
         body: { code, name: monthly.name, frequency: monthly.frequency, startsOn: monthly.startsOn, endsOn: monthly.endsOn, status },

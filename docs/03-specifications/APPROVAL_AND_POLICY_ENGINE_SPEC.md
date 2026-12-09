@@ -29,6 +29,12 @@ Only the current pending stage can be decided. Bulk operations independently val
 
 Generic `Approved → Reopened` is available only when the governing source-type state machine defines a valid atomic transition back to a correctable state. **Invoice-ready batches are excluded:** once an invoice batch reaches `Approved`, its approval instance is final for that batch version and cannot be generically reopened. A stale, concurrent or replayed reopen attempt for an `Approved`, `Exported`, `Billed/Confirmed` or `Cancelled` invoice batch returns a stable conflict without changing approval, batch, occupancy or export state.
 
+### Inspect approved-work correction evidence
+
+An authorized approval administrator can inspect the current approved submission in its selected legal entity. The inspection checks each work date and the week ending against effective reporting periods. Missing weekly coverage or overlapping periods of the same frequency are reported as unverified. Any applicable non-open period closes the correction window.
+
+The inspection identifies exact submission references in retained T&M valuations, fixed-fee work costs and progress values, retainer statements, and managed-service monthly margins. Fixed-fee forecasts are shown as potentially related aggregates when their scope and dates overlap the work. The response exposes evidence categories and the submitted work's existing references. An empty reference list still requires downstream reconciliation and an adopted source-specific reopen policy.
+
 ## Delegation
 
 Delegations are time-bound, role/entity scoped and cannot exceed the delegator's current permission or data scope. Revocation and leaver changes invalidate future use. Under WOS-APR-004 a new grant applies only to approval instances created after the grant. A pending instance stays outside that grant across stage changes. Changing the delegate, role, effective dates or active status starts a new grant boundary. Editing the reason preserves the boundary.
