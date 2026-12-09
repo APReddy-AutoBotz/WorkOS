@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Base runtime release evidence (WOS-OPS-008/010).** Release packaging records the installed Alpine package declarations and shipped Node.js license in the checksummed archive. The verifier regenerates the inventory from the saved image before accepting it. The legacy archive verifier and tamper regression passed locally on the direct-main candidate package. [Release runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container)
+
 **Governed import batch outcomes (WOS-CORE-005 and WOS-GOV-002/004).** Both API versions record an audit for each applied Employee Master, Client Master, Project Master, Allocation Control and Timesheet Import batch, including rejected-only results. The audit, batch history, accepted changes and versioned replay receipt commit together. The scoped review uses the same verified revision for [WOS-03](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md), [WOS-04](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) and [WOS-05](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md).
 
 **Worklog reference mapping (WOS-INT-001/003/004 and WOS-RPT-005).** Both worklog import routes refuse ambiguous worker and project references before saving work. Integration Health shows scoped worker and project mapping counts from the latest applied versioned import. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
