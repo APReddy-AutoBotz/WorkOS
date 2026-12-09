@@ -39,6 +39,8 @@ Billing-rate and confidential-cost delegation grants each select exact candidate
 
 Budget, purchase-order release, contract-term and T&M valuation review delegations select exact review policy IDs and one shared held role. The delegating account must be a named reviewer on every policy. Both accounts must hold the review authority for each source in the selected legal entity. A review saved during the grant window records its stage binding and both worker-link generations. The delegate must have an independent active worker identity. A review created earlier or pinned to another policy stays outside the grant. A delegated decision retains the actual actor and binding. Revocation, expiry or loss of authority closes delegated review access and leaves protected decision evidence available to authorized source reviewers. The original named approver remains eligible under the ordinary stage rules.
 
+A billing-rate or confidential-cost review reports when the named reviewer on its current stage loses scoped decision authority. The review and earlier decisions remain visible through the existing candidate permissions. A scoped candidate manager can cancel the inspected pending review, recover the original cancellation receipt, and submit a fresh review under the effective policy. Earlier stage decisions and notices remain attached to the cancelled review. The fresh review starts at stage one and the server validates every named reviewer before it issues new stage notices.
+
 ## Period policy
 
 Periods progress through Open, Submission Closed, Approval Closed and Financially Locked. Protected reopen requires reason, authority and audit; it does not erase prior decisions or snapshots and remains subject to the source-type state machine.

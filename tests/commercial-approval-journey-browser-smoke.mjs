@@ -6,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
+import { cancellationAuditRows } from './support/commercial-cancellation-audit-test.mjs';
 import { assertCommercialPolicyPublication } from './support/commercial-policy-publication-audit-test.mjs';
 import {
   commercialFixture as f,
@@ -760,6 +761,111 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(ok(await request(approvalRoot+'/instances/'+delegatedBilling.id,{identity:delegate}),200)
           .approval.transitions[1].delegationBindingId,billingPin.id);
         await fc.close();
+
+        const originalReview = ok(await request(approvalRoot+'/requests',{method:'POST',body:{
+          ...sentRequest,requestId:randomUUID(),reason:'Synthetic pending review before reviewer scope loss',
+        }})).approval;
+        const retainedFirstStage = ok(await assertDecision(originalReview,ids.denied,'Approved','Synthetic first stage retained')).approval;
+        const originalPath = approvalRoot+'/instances/'+originalReview.id;
+        const setReviewerScope = active => pool.query(
+          'update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+          [ids.reader.id,f.organizationId,f.legalEntityId,active]);
+        await setReviewerScope(false);
+        try {
+          const lookup = ok(await request(originalPath+'?includeStageAvailability=true'),200);
+          assert.equal(lookup.approval.current,true);
+          assert.equal(lookup.approval.stageReviewerUnavailable,true);
+          assert.equal(ok(await request(originalPath),200).approval.stageReviewerUnavailable,undefined);
+          const bulkInspection = ok(await request(originalPath+'/review-source?kind=billing&includeStageAvailability=true',
+            {identity:ids.denied}),200);
+          assert.equal(bulkInspection.approval.stageReviewerUnavailable,true);
+          const decideBlocked = await request(originalPath+'/decisions',{method:'POST',identity:ids.reader,body:{
+            expectedOwnerKey:lookup.ownerKey,requestId:randomUUID(),expectedCandidateId:originalReview.candidateId,
+            expectedOwnerEventId:originalReview.ownerEventId,expectedPolicyId:configured.policy.id,
+            expectedSequence:1,decision:'Approved',reason:'Synthetic former reviewer decision',
+          }});
+          assert.equal(decideBlocked.status,403);
+          const cancellationPath = originalPath+'/cancellations';
+          const cancelReason = 'Synthetic scoped reviewer recovery';
+          const cancelBody = {
+            expectedOwnerKey:lookup.ownerKey,requestId:randomUUID(),expectedSequence:1,reason:cancelReason,
+          };
+          const reviewerContext = ok(await request(originalPath,{identity:ids.denied}),200);
+          assert.equal((await request(cancellationPath,{method:'POST',identity:ids.denied,body:{
+            ...cancelBody,expectedOwnerKey:reviewerContext.ownerKey,
+          }})).status,403);
+          assert.deepEqual(await cancellationAuditRows(pool,originalReview.id),[]);
+          assert.deepEqual(ok(await request(originalPath),200).approval.transitions,retainedFirstStage.transitions);
+
+          const loadReviews = async () => {
+            const pendingLoad = reply(approvalRoot+'/requests');
+            await review.getByRole('button',{name:'Load approval and owner',exact:true}).click();
+            return body(pendingLoad);
+          };
+          await billing.getByRole('button',{name:'Review approval for version 1',exact:true}).click();
+          await loadReviews();
+          await review.getByLabel('Approval request',{exact:true}).selectOption(originalReview.id);
+          await review.getByText(/The named reviewer has lost decision authority/).waitFor();
+          await review.getByLabel('Commercial cancellation reason',{exact:true}).fill(cancelReason);
+          let cancelled, cancellationOperation;
+          await p.route('**'+cancellationPath,async route=>{
+            const response=await route.fetch();
+            assert.equal(response.status(),201,await response.text());
+            ({approval:cancelled}=await response.json());
+            cancellationOperation=response.headers()['x-operation-id'];
+            await route.abort('failed');
+          },{times:1});
+          await review.getByRole('button',{name:'Cancel commercial review',exact:true}).click();
+          await review.getByText(/Original cancellation request .* may still be in flight/).waitFor();
+          await review.getByText(/The operation could not be confirmed/).waitFor();
+          assert(cancelled?.cancellation);
+          const receiptWait=reply(approvalRoot+'/receipts/cancellation/'+cancelled.cancellation.requestId);
+          await review.getByRole('button',{name:'Read original approval receipt',exact:true}).click();
+          const recoveredCancellation=(await body(receiptWait)).approval;
+          assert.deepEqual(recoveredCancellation.cancellation,cancelled.cancellation);
+          assert.deepEqual(recoveredCancellation.transitions,retainedFirstStage.transitions);
+          assert.equal(recoveredCancellation.state.status,'Cancelled');
+          const [audit]=await cancellationAuditRows(pool,originalReview.id);
+          assert.deepEqual([audit.operation_id,audit.user_id,audit.active_role,audit.legal_entity_id,audit.old_value,audit.new_value],
+            [cancellationOperation,ids.manager.id,'Admin',f.legalEntityId,
+              {instanceId:originalReview.id,status:'Pending'},
+              {instanceId:originalReview.id,cancellationId:cancelled.cancellation.id,status:'Cancelled'}]);
+
+          const policies = ok(await request(approvalRoot+'/policies?'+new URLSearchParams({
+            candidateId:originalReview.candidateId,includeEffective:'true',
+          })),200);
+          const replacementPolicy = ok(await request(approvalRoot+'/policies',{method:'POST',body:{
+            expectedOwnerKey:policies.ownerKey,requestId:randomUUID(),expectedLatestId:policies.policies[0].id,
+            effectiveFrom:fx.today,definition:{...configured.policy.definition,
+              stages:[configured.policy.definition.stages[0],{userId:delegate.id,role:'Employee'}],
+              escalationUserId:delegate.id},
+            reason:'Synthetic replacement reviewer policy',
+          }})).policy;
+          await review.getByText('The original request was confirmed by read-only receipt. Reload.',{exact:true}).waitFor();
+          await loadReviews();
+          await review.getByLabel('Approval request',{exact:true}).selectOption(originalReview.id);
+          await review.getByText(/Cancellation recorded by .* Synthetic scoped reviewer recovery/).waitFor();
+          await review.getByLabel('Approval policy',{exact:true}).selectOption(replacementPolicy.id);
+          await review.getByLabel('Approval request reason',{exact:true}).fill('Synthetic review under the replacement policy');
+          const submittedWait=reply(approvalRoot+'/requests','POST');
+          await review.getByRole('button',{name:'Request candidate approval',exact:true}).click();
+          const fresh=(await body(submittedWait,201)).approval;
+          assert.equal(fresh.policy.id,replacementPolicy.id);
+          assert.notEqual(fresh.id,originalReview.id);
+          assert.equal(fresh.state.sequence,0);
+          const freshAdvanced=ok(await assertDecision(fresh,ids.denied,'Approved','Synthetic replacement first stage')).approval;
+          assert.equal(ok(await request(approvalRoot+'/instances/'+fresh.id+'?includeStageAvailability=true'),200)
+            .approval.stageReviewerUnavailable,undefined);
+          const freshFinal=ok(await assertDecision(freshAdvanced,delegate,'Approved','Synthetic replacement reviewer decision')).approval;
+          assert.equal(freshFinal.state.status,'Approved');
+          assert.equal(freshFinal.transitions[1].actorId,delegate.id);
+          assert.equal((await assertDecision(cancelled,delegate,'Approved','Synthetic cancelled review finality')).status,409);
+          assert.deepEqual(ok(await request(originalPath),200).approval,recoveredCancellation);
+        } finally {
+          await setReviewerScope(true);
+        }
+        await review.getByRole('button',{name:'Close commercial approval',exact:true}).click();
+
         await billing.getByLabel('Engagement for preview', { exact: true }).selectOption(engagement.id);
         await billing.getByLabel('Preview as-of UTC', { exact: true }).fill(fx.today);
         w = reply(base + '/preview');
@@ -1210,6 +1316,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             scopeChangeClears: true,
             acceptedLateOwnerSuppressed: true,
             priorEvidenceRetained: true,
+            unavailableReviewerRecovery: true,
             confidentialDelegateTimingAndRoleLoss: true,
             noExternalRequests: true,
           }),

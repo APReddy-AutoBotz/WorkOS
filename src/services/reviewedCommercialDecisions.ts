@@ -34,7 +34,7 @@ export const commercialReviewStages = (review: CommercialApproval) =>
 
 export function canReviewCommercialSource(page: CommercialReviewSource) {
   const {approval,candidate,actorUserId,activeRole}=page;
-  return approval.current && approval.state.status==='Pending' && approval.candidateId===candidate.id &&
+  return approval.current && !approval.stageReviewerUnavailable && approval.state.status==='Pending' && approval.candidateId===candidate.id &&
     approval.requesterUserId!==actorUserId && canReviewCommercialKind(candidate.kind) &&
     canActAtStage(commercialReviewStages(approval),approval.delegations,approval.state.currentStage,actorUserId,activeRole);
 }

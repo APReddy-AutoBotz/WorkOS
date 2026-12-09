@@ -297,6 +297,7 @@ export const CommercialCandidateApproval = ({
     if (
       !chosen ||
       !chosen.current ||
+      chosen.stageReviewerUnavailable ||
       chosen.state.status !== 'Pending' ||
       !['Approved', 'Rejected'].includes(decision) ||
       decisionReason.trim().length < 3
@@ -590,6 +591,15 @@ export const CommercialCandidateApproval = ({
                 Request {chosen.id} · {chosen.state.status} · stage sequence {chosen.state.sequence} · owner
                 version {chosen.ownerEventId} · {chosen.current ? 'current' : 'stale or closed'}
               </p>
+              {chosen.stageReviewerUnavailable && (
+                <p role="status">
+                  The named reviewer has lost decision authority.
+                  {canManage && ' Cancel this review and submit a fresh request under an effective policy with an eligible reviewer.'}
+                </p>
+              )}
+              {chosen.cancellation && (
+                <p>Cancellation recorded by {chosen.cancellation.actorId} as {chosen.cancellation.activeRole} · {chosen.cancellation.reason}</p>
+              )}
               {chosen.stageTiming && (
                 <p>
                   Stage due{' '}
@@ -614,7 +624,7 @@ export const CommercialCandidateApproval = ({
                 ))}
               </ul>
               {canDecide && chosen.state.status === 'Pending' && (
-                <fieldset disabled={busy || !!pending || !chosen.current}>
+                <fieldset disabled={busy || !!pending || !chosen.current || chosen.stageReviewerUnavailable}>
                   <legend>Current stage decision</legend>
                   <label>
                     Decision
