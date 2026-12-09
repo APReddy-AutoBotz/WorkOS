@@ -27,9 +27,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(result.rows[0].valid,false,field);
   }
   assert.equal((await adoptDelegation(request,ids.manager,{...definition,workerIds:[f.ownerId]},key)).status,409);
-  assert.equal((await adoptDelegation(request,ids.manager,{...definition,delegateUserId:ids.second.id})).status,409);
-  for(const change of [{delegateUserId:ids.manager.id},{role:'TeamLead'},{clockBasis:'Local'},{cohort:'ExistingInstances'}])assert([400,422].includes((await adoptDelegation(request,ids.manager,{...definition,...change})).status));
-  assert.equal((await adoptDelegation(request,ids.manager,{...definition,delegateUserId:ids.denied.id})).status,422);
+  // Keep new commands in the future without changing the original grant's live window.
+  const futureDefinition={...definition,startsAt:new Date(Date.now()+30000).toISOString()};
+  assert.equal((await adoptDelegation(request,ids.manager,{...futureDefinition,delegateUserId:ids.second.id})).status,409);
+  for(const change of [{delegateUserId:ids.manager.id},{role:'TeamLead'},{clockBasis:'Local'},{cohort:'ExistingInstances'}])assert([400,422].includes((await adoptDelegation(request,ids.manager,{...futureDefinition,...change})).status));
+  assert.equal((await adoptDelegation(request,ids.manager,{...futureDefinition,delegateUserId:ids.denied.id})).status,422);
   assert.equal((await request(delegationBase+'/request/'+key,{identity:ids.delegate})).body.delegation,null,'Only actual adoption owner reads exact request history');
   await waitForDelegationStart(definition);assert.equal((await decideDelegationInstance(request,ids.delegate,'Work',old)).status,403);
   const create=async(identity=ids.requester,requestId=randomUUID())=>{const r=await request(ab+'/creations',{method:'POST',identity,body:{expectedOwnerKey:await readApprovalOwner(request,identity),expectedPolicyId:inputs.assignmentPolicy.id,employeeId:f.ownerId,projectId:f.projectId,definition:{role:null,quantityUnit:'percentage',quantityExact:'20',startsOn:fx.today,endsOn:fx.today,billable:false,status:'Active',comment:'Synthetic delegation negative request'},reason:'Synthetic inspected creation',requestId}});return r;};
