@@ -140,7 +140,13 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.equal(project.legal_entity_id, f.legalEntityId);
     assert.equal(appliedState.batches.length, 2);
     assert.equal(appliedState.operations.length, 2);
-    assert.equal(appliedState.audits.length, 2);
+    assert.equal(appliedState.audits.length, 3);
+    const batchAudit = appliedState.audits.find(row => row.action === 'Record Import Batch Outcome');
+    assert.ok(batchAudit);
+    assert.equal(batchAudit.entity_id, applied.log.id);
+    assert.equal(batchAudit.old_value, null);
+    assert.deepEqual(batchAudit.new_value,{channel:'Project Master',schemaVersion:'project-master/1',
+      status:'Success',totalRows:1,validRows:1,errorRows:0});
     const projectAudit = appliedState.audits.find(row => row.entity_type === 'Project');
     assert.ok(projectAudit, 'successful apply must persist a real project audit');
     assert.equal(projectAudit.entity_id, project.id);
@@ -196,7 +202,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     await reviewerPage.getByRole('heading', {name: 'Audit Trail', exact: true}).waitFor();
     await reviewerPage.waitForLoadState('networkidle');
     const auditRows = await auditRead.json();
-    assert.equal(auditRows.length, 2);
+    assert.equal(auditRows.length, 3);
     const readReferences = references(auditRead);
     assert.ok(readReferences.correlationId, 'later GET has its own request trace');
     assert.equal(readReferences.operationId, undefined, 'a later read must not invent a mutation operation reference');
@@ -228,6 +234,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
       await reviewerPage.getByRole('heading', {name: 'Governance Review'}).waitFor({state: 'hidden'});
     };
     await inspectAudit(projectAudit, applyReferences, applied.log.id, f.projectCode, 'Success');
+    await inspectAudit(batchAudit, applyReferences, applied.log.id, null, 'Success');
     await inspectAudit(dryState.audits[0], dryRunReferences, dryRun.log.id, null, 'Dry Run');
     await reviewerPage.reload();
     await reviewerPage.waitForLoadState('networkidle');

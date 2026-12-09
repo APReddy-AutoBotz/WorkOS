@@ -405,6 +405,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
 
   // Exercise the real route as a signed user with an explicit organization scope and imports.manage grant.
   await withImportApi(databaseUrl, actorId, async ({baseUrl, token, tokenFor}) => {
+    const importLogsBefore = (await pool.query('select id from import_export_logs')).rows.map(row => row.id);
     const scopedHeaders = (authToken, organizationId = 'org-default', legalEntityId = 'legal-default', extra = {}) => ({
       Authorization: `Bearer ${authToken}`,
       'X-Organization-ID': organizationId,
@@ -931,7 +932,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const initialState = await readEmployeeImportState();
     assert.deepEqual({employee_rows: initialState.employee_rows, user_rows: initialState.user_rows,
       audit_actions: initialState.audit_actions, batch_rows: initialState.batch_rows, idempotency_rows: initialState.idempotency_rows},
-    {employee_rows: 1, user_rows: 1, audit_actions: ['Assign User Roles', 'Import Create Employee', 'Synchronize Worker Account Access'], batch_rows: 1, idempotency_rows: 1},
+    {employee_rows: 1, user_rows: 1, audit_actions: ['Assign User Roles', 'Import Create Employee', 'Record Import Batch Outcome', 'Synchronize Worker Account Access'], batch_rows: 1, idempotency_rows: 1},
     'the worker, account, default role, their audit events, import batch and replay key commit atomically');
     assert.equal(typeof initialState.password_hash, 'string');
     const employeeV1Idempotency = await pool.query(`select request_hash from import_export_idempotency where batch_id=$1`,
@@ -1041,7 +1042,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     }], 'the real employee apply route must preserve its existing row-error shape');
     const partialLog = (await pool.query(`select * from import_export_logs where id=$1`, [partialBody.log.id])).rows[0];
     const partialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details,organization_id,legal_entity_id
-      from audit_logs where import_batch_id=$1 order by action`, [partialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by action`, [partialBody.log.id]);
     assert.equal(partialLog.status, 'Partial');
     assert.equal(partialLog.total_rows, 3);
     assert.equal(partialLog.valid_rows, 1);
@@ -1095,7 +1096,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(failedBody.validRows, 0);
     assert.equal(failedBody.errorRows, 1);
     const failedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [failedBody.log.id]);
     assert.deepEqual(failedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a validation-failed batch must retain its result without success audit events');
@@ -1164,7 +1165,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(clientPartialLog.errors, clientPartialBody.errors,
       'client rejection identifier must match between HTTP response and persisted history');
     const clientPartialAudit = await pool.query(`select source,source_identifier,import_batch_id,import_processing_result,details
-      from audit_logs where import_batch_id=$1 order by source_identifier nulls last`, [clientPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by source_identifier nulls last`, [clientPartialBody.log.id]);
     assert.equal(clientPartialAudit.rowCount, 2, 'a partial client batch must audit only the successful rows');
     assert.deepEqual(clientPartialAudit.rows, [
       {
@@ -1211,7 +1212,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(clientFailedLog.errors, clientFailedBody.errors,
       'failed client import history must preserve its null source-ID response shape');
     const clientFailedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [clientFailedBody.log.id]);
     assert.deepEqual(clientFailedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a client batch with no saved rows must retain its failed result without success audit events');
@@ -1408,7 +1409,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
         (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows,
         (select count(*)::int from import_export_idempotency where batch_id=$1) as idempotency_rows`,
     [clientV1ConcurrentResults[0].log.id]);
-    assert.deepEqual(clientV1ConcurrentState.rows, [{client_rows: 1, batch_rows: 1, audit_rows: 1, idempotency_rows: 1}],
+    assert.deepEqual(clientV1ConcurrentState.rows, [{client_rows: 1, batch_rows: 1, audit_rows: 2, idempotency_rows: 1}],
       'concurrent client retries must write one client, one audit, one batch and one idempotency record');
 
     const clientV1MissingKeyResponse = await applyClientsV1({schemaVersion: 'client-master/1', fileName: 'missing-key.csv', rows: []});
@@ -1566,7 +1567,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(projectPartialLog.errors, projectPartialBody.errors,
       'project rejection identifier must match between HTTP response and persisted history');
     const projectPartialAudit = await pool.query(`select source,source_identifier,import_batch_id,import_processing_result,details
-      from audit_logs where import_batch_id=$1`, [projectPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [projectPartialBody.log.id]);
     assert.deepEqual(projectPartialAudit.rows, [{
       source: 'Project Master CSV',
       source_identifier: 'PROJECT-IMPORT-SOURCE-1',
@@ -1618,7 +1619,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       legal_entity_id: 'legal-default',
     }], 'same-legal-entity project reimports must update the existing scoped project');
     const projectUpdateAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result
-      from audit_logs where import_batch_id=$1`, [projectUpdateBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [projectUpdateBody.log.id]);
     assert.deepEqual(projectUpdateAudit.rows, [{
       action: 'Import Update Project',
       source: 'Project Master CSV',
@@ -1680,7 +1681,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(projectV1Persisted.rows, [{
       project_rows: 1,
       batch_rows: 1,
-      audit_rows: 1,
+      audit_rows: 2,
       idempotency_rows: 1,
     }], 'concurrent retries must apply one project, audit and batch and bind the key to actor and scope');
 
@@ -1702,7 +1703,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(projectV1ConflictState.rows, [{
       name: 'Synthetic Project Idempotent Apply',
       batch_rows: 1,
-      audit_rows: 1,
+      audit_rows: 2,
     }], 'a changed-payload conflict must leave the original project, batch and audit untouched');
 
     const projectRaceCode = 'PROJECT-IMPORT-V1-DIFFERENT-KEY-RACE';
@@ -1802,7 +1803,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       "select (select count(*)::int from projects where project_code=any(array['PROJECT-IMPORT-V1-LOCK-ORDER-A','PROJECT-IMPORT-V1-LOCK-ORDER-B']) and organization_id='org-default' and legal_entity_id='legal-default') as project_rows, (select count(*)::int from audit_logs where import_batch_id=any($1::uuid[])) as audit_rows, (select count(*)::int from audit_logs where import_batch_id=any($1::uuid[]) and action='Import Create Project') as create_audits, (select count(*)::int from audit_logs where import_batch_id=any($1::uuid[]) and action='Import Update Project' and old_value is not null) as update_audits",
       [[projectLockOrderResult1.log.id, projectLockOrderResult2.log.id]],
     );
-    assert.deepEqual(projectLockOrderState.rows, [{project_rows: 2, audit_rows: 4, create_audits: 2, update_audits: 2}],
+    assert.deepEqual(projectLockOrderState.rows, [{project_rows: 2, audit_rows: 6, create_audits: 2, update_audits: 2}],
       'sorted project-code locks must allow both concurrent batches to commit one create and one update per project');
 
     const crossRouteProjectCode = 'PROJECT-IMPORT-V1-CROSS-ROUTE-LOCK';
@@ -2168,7 +2169,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(projectFailedBody.validRows, 0);
     assert.equal(projectFailedBody.errorRows, 2);
     const projectFailedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [projectFailedBody.log.id]);
     assert.deepEqual(projectFailedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a project batch with no saved rows must retain its failed result without success audit events');
@@ -2297,7 +2298,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       assert.equal(committedProject.manager_id, 'e-project-race-other');
     }
     const projectRaceFailureAudit = await pool.query(`select count(*)::int as audit_rows
-      from audit_logs where import_batch_id=$1`, [projectRaceFailure.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [projectRaceFailure.log.id]);
     assert.deepEqual(projectRaceFailureAudit.rows, [{audit_rows: 0}],
       'a rejected race-loser batch must not contain row audit events');
 
@@ -2409,7 +2410,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(allocationPartialLog.errors, allocationPartialBody.errors,
       'allocation rejection identifier must match between HTTP response and persisted history');
     const allocationPartialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details
-      from audit_logs where import_batch_id=$1 order by source_identifier nulls last`, [allocationPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by source_identifier nulls last`, [allocationPartialBody.log.id]);
     assert.deepEqual(allocationPartialAudit.rows, [
       {
         action: 'Import Create Allocation',
@@ -2471,7 +2472,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       legal_entity_id: 'legal-default',
     }], 'same-scope allocation reimports must retain their existing update behavior');
     const allocationUpdateAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result
-      from audit_logs where import_batch_id=$1`, [allocationUpdateBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [allocationUpdateBody.log.id]);
     assert.deepEqual(allocationUpdateAudit.rows, [{
       action: 'Import Update Allocation',
       source: 'Allocation Control CSV',
@@ -2497,7 +2498,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(allocationFailedBody.validRows, 0);
     assert.equal(allocationFailedBody.errorRows, 1);
     const allocationFailedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [allocationFailedBody.log.id]);
     assert.deepEqual(allocationFailedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a validation-failed allocation batch must retain its result without success audit events');
@@ -2529,7 +2530,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       sourceIdentifier: 'allocation-import-over-limit',
     }], 'the real allocation apply route must preserve its scoped over-allocation guard');
     const allocationOverLimitAudit = await pool.query(`select count(*)::int as audit_rows
-      from audit_logs where import_batch_id=$1`, [allocationOverLimitBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [allocationOverLimitBody.log.id]);
     assert.deepEqual(allocationOverLimitAudit.rows, [{audit_rows: 0}],
       'an over-allocation rejection must not write a success audit');
     await pool.query(`update system_settings set value='false'::jsonb,updated_at=now()
@@ -2853,7 +2854,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'timesheet import history must not retain a client-forged source identifier');
     const timesheetForgedIdentifierState = await pool.query(`select
         (select count(*)::int from timesheets where employee_id='e-project-race-other' and week_ending=date '2026-02-06') as rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows`,
+        (select count(*)::int from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch') as audit_rows`,
     [timesheetForgedIdentifierBody.log.id]);
     assert.deepEqual(timesheetForgedIdentifierState.rows, [{rows:0,audit_rows:0}],
       'the invalid timesheet batch must not mutate a cross-legal employee or create success audits');
@@ -2935,7 +2936,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(timesheetPartialLog.errors, timesheetPartialBody.errors,
       'timesheet rejection must preserve null upstream ID in HTTP response and persisted history');
     const timesheetPartialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details,entity_id
-      from audit_logs where import_batch_id=$1 order by details`, [timesheetPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by details`, [timesheetPartialBody.log.id]);
     assert.equal(timesheetPartialAudit.rowCount, 2,
       'the import must write one audit event per persisted employee/week group, not one per CSV row');
     assert.deepEqual(timesheetPartialAudit.rows.map(row => ({
@@ -3018,7 +3019,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       entries: 1,
     }], 'editable Draft-to-Submitted upsert preserves the group ID while replacing its entries');
     const timesheetUpdateAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result
-      from audit_logs where import_batch_id=$1`, [timesheetUpdateBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [timesheetUpdateBody.log.id]);
     assert.deepEqual(timesheetUpdateAudit.rows, [{
       action: 'Import Update Timesheet',
       source: 'Timesheet Import CSV',
@@ -3073,7 +3074,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       sourceIdentifier: null,
     }], 'future timesheet rows must retain their pre-existing rejection and error shape');
     const timesheetFutureAudit = await pool.query(`select count(*)::int as audit_rows
-      from audit_logs where import_batch_id=$1`, [timesheetFutureBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [timesheetFutureBody.log.id]);
     assert.deepEqual(timesheetFutureAudit.rows, [{audit_rows:0}],
       'a future-dated failed batch must not write a group audit event');
 
@@ -3103,7 +3104,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const timesheetClosedPeriodState = await pool.query(`select
         (select count(*)::int from timesheets t join employees e on e.id=t.employee_id
           where e.employee_id='EMP-IMPORT-SUCCESS' and t.week_ending=date '2026-02-20') as rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows`,
+        (select count(*)::int from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch') as audit_rows`,
     [timesheetClosedPeriodBody.log.id]);
     assert.deepEqual(timesheetClosedPeriodState.rows, [{rows:0,audit_rows:0}],
       'a closed reporting period must not persist a timesheet or success audit');
@@ -3312,6 +3313,65 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(timesheetScopeOtherBody.status,'Dry Run');
     assert.ok(timesheetScopeOtherBody.errorRows > 0,
       'out-of-scope timesheet employees are reported as unavailable and are never replayed from another legal entity');
+
+    const rejectedAuditKey = 'synthetic-timesheet-batch-audit-rollback';
+    const rejectedAuditImport = {...timesheetReplacementBody, fileName:'synthetic-timesheet-batch-audit.csv',
+      rows:[{...timesheetReplacementBody.rows[0],hours:9}]};
+    await pool.query(`alter table audit_logs add constraint reject_synthetic_import_batch_audit
+      check (action<>'Record Import Batch Outcome' or source<>'Timesheet Import CSV') not valid`);
+    try {
+      const refusal = await applyOperationalImportV1('timesheets',rejectedAuditImport,rejectedAuditKey);
+      assert.equal(refusal.status,500,'refusing the batch audit must refuse the entire apply');
+      assert.equal((await refusal.json()).error.code,'TIMESHEET_IMPORT_FAILED');
+      const rejectedAuditState = (await pool.query(`select
+        (select count(*)::int from import_export_logs where file_name=$1) as batches,
+        (select count(*)::int from import_export_idempotency where idempotency_key=$2) as keys,
+        (select t.total_hours::int from timesheets t join employees e on e.id=t.employee_id
+          where e.employee_id='EMP-IMPORT-SUCCESS' and t.week_ending=date '2026-02-27') as hours`,
+      [rejectedAuditImport.fileName,rejectedAuditKey])).rows[0];
+      assert.deepEqual(rejectedAuditState,{batches:0,keys:0,hours:4});
+    } finally {
+      await pool.query('alter table audit_logs drop constraint reject_synthetic_import_batch_audit');
+    }
+    const acceptedAuditImport = await applyOperationalImportV1('timesheets',rejectedAuditImport,rejectedAuditKey);
+    assert.equal(acceptedAuditImport.status,200);
+    const acceptedAuditResult = await acceptedAuditImport.json();
+    assert.equal(acceptedAuditResult.validRows,1);
+    assert.deepEqual(await (await applyOperationalImportV1('timesheets',rejectedAuditImport,rejectedAuditKey)).json(),
+      acceptedAuditResult,'replaying a committed import must not create a second batch audit');
+
+    const {rows:appliedBatchAudits} = await pool.query(`select
+      l.id,l.channel,l.schema_version,l.status,l.total_rows,l.valid_rows,l.error_rows,
+      l.user_name,l.organization_id,l.legal_entity_id,i.actor_id as receipt_actor_id,
+      coalesce(a.rows,'[]'::jsonb) as audits
+      from import_export_logs l
+      left join import_export_idempotency i on i.batch_id=l.id
+      left join lateral (select jsonb_agg(to_jsonb(e)) rows
+        from audit_logs e where e.import_batch_id=l.id and e.action='Record Import Batch Outcome') a on true
+      where l.operation='Import' and not coalesce(l.dry_run,false) and not (l.id=any($1::uuid[]))`,[importLogsBefore]);
+    const importSources = new Map([
+      ['Employee Master','Employee Master CSV'],['Client Master','Client Master CSV'],
+      ['Project Master','Project Master CSV'],['Allocation Control','Allocation Control CSV'],['Timesheet Import','Timesheet Import CSV'],
+    ]);
+    for (const [channel] of importSources) {
+      assert(appliedBatchAudits.some(batch=>batch.channel===channel && batch.schema_version===null),`legacy ${channel} apply`);
+      assert(appliedBatchAudits.some(batch=>batch.channel===channel && batch.schema_version!==null),`versioned ${channel} apply`);
+      assert(appliedBatchAudits.some(batch=>batch.channel===channel && batch.status==='Failed'),`rejected ${channel} apply`);
+    }
+    for (const batch of appliedBatchAudits) {
+      assert.equal(batch.audits.length,1,`${batch.channel} ${batch.status} must retain exactly one outcome audit`);
+      const [audit] = batch.audits;
+      assert.deepEqual([audit.entity_type,audit.entity_id,audit.source_identifier,audit.import_processing_result,audit.source],
+        ['ImportBatch',batch.id,null,batch.status,importSources.get(batch.channel)]);
+      assert.deepEqual([audit.user_name,audit.organization_id,audit.legal_entity_id],
+        [batch.user_name,batch.organization_id,batch.legal_entity_id]);
+      assert(audit.user_id && audit.active_role && audit.operation_id && audit.correlation_id && audit.created_at);
+      assert.equal(audit.import_batch_id,batch.id);
+      if (batch.receipt_actor_id) assert.equal(audit.user_id,batch.receipt_actor_id);
+      assert.equal(audit.old_value,null);
+      assert.deepEqual(audit.new_value,{channel:batch.channel,schemaVersion:batch.schema_version,status:batch.status,
+        totalRows:batch.total_rows,validRows:batch.valid_rows,errorRows:batch.error_rows});
+    }
 
     const multiScopeToken = tokenFor(multiScopeActorId, 'synthetic-multi-scope-admin');
     const employeeTokenWithoutAdminPermissions = tokenFor(auditDeniedActorId, 'synthetic-no-audit', 'Employee');

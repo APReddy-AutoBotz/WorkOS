@@ -116,6 +116,7 @@ import {parseImportBillable} from '../shared/import-billability.mjs';
 import {createProjectImportRouter} from './modules/imports/project-import-router.mjs';
 import {createOperationalImportRouter} from './modules/imports/operational-import-router.mjs';
 import {resolveWorklogProviderMode,worklogMappingCodes} from './modules/imports/worklog-provider.mjs';
+import {recordAppliedImportBatch} from './modules/imports/import-batch-audit.mjs';
 import {createProjectCodeLockKey, createScopedIdempotencyLockKey, hashEmployeeImportRequest, hashImportRequest, normalizeEmployeeImportClientErrors, normalizeIdempotencyKey, redactCredentialEchoes} from './modules/imports/idempotency.mjs';
 import {createIntegrationHistoryRouter} from './modules/integrations/integration-history-router.mjs';
 import {createNotificationRouter} from './modules/notifications/notification-router.mjs';
@@ -6166,6 +6167,7 @@ app.post(['/api/imports/employees/apply', '/api/v1/imports/employees/apply'], re
       req.organizationScope.legalEntityId,
       versioned ? 'employee-master/1' : null,
     ]);
+    await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Employee Master CSV');
     if (versioned) {
       await client.query(
         'insert into import_export_idempotency (organization_id, legal_entity_id, actor_id, channel, idempotency_key, request_hash, batch_id) values ($1,$2,$3,$4,$5,$6,$7)',
@@ -6489,6 +6491,7 @@ app.post(['/api/imports/clients/apply', '/api/v1/imports/clients/apply'], requir
       versioned ? parsed.data.schemaVersion : null,
       dryRun,
     ]);
+    if (!dryRun) await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Client Master CSV');
     if (versioned) {
       await client.query(
         'insert into import_export_idempotency (organization_id, legal_entity_id, actor_id, channel, idempotency_key, request_hash, batch_id) values ($1,$2,$3,\'Client Master\',$4,$5,$6)',
