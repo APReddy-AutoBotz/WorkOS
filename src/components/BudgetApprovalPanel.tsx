@@ -1,7 +1,7 @@
 import {CommercialReviewWithdrawal} from './CommercialReviewWithdrawal';
 import {CommercialReviewPageButtons} from './CommercialReviewPageButtons';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {budgetApprovalRequest,budgetApprovals,withdrawBudgetReview,type BudgetSource,type BudgetApprovalWorkspace,type BudgetProposal} from '../services/budgetApprovals';
+import {budgetApprovalRequest,budgetApprovals,resolveBudgetApproval,withdrawBudgetReview,type BudgetSource,type BudgetApprovalWorkspace,type BudgetProposal} from '../services/budgetApprovals';
 import {isCommercialAmendmentContextCurrent,type AmendmentTerms,type CommercialAmendmentContext} from '../services/commercialAmendments';
 import {authService} from '../services/authService';
 import {commercialReviewPageQuery,type CommercialReviewPage} from '../services/commercialReviewTiming';
@@ -39,6 +39,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
   const [duration,setDuration]=useState('');
   const [stages,setStages]=useState([{userId:'',role:''}]);
   const [selected,setSelected]=useState(''), [comment,setComment]=useState('');
+  const [resolutionReason,setResolutionReason]=useState('');
   const active=record?.drafts.find(row=>row.id===selected);
   const user=authService.getCurrentUser();
   const canConfigure=Boolean(user && getEffectivePermissions(user).includes('commercial.budget_approvals.configure'));
@@ -117,6 +118,20 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
       if (current()) onAdopt();
     });
   };
+  const resolve=()=>{
+    const pins=active?.resolutionPins, approval=active?.history.at(-1);
+    if (!active || !pins || approval?.outcome!=='Approved' || resolutionReason.trim().length<3) return;
+    void execute(async()=>{
+      const saved=await resolveBudgetApproval(context,type,id,active.id,{
+        requestId:crypto.randomUUID(),expectedPolicyId:active.policyId,expectedApprovalSequence:approval.sequence,
+        expectedSourcePins:pins,reason:resolutionReason.trim(),
+      });
+      if (current()) {
+        setRecord(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)});
+        setResolutionReason('');
+      }
+    });
+  };
   return <section aria-label="Budget amendment approvals" className="mt-5 space-y-3 rounded border p-4">
     <h3 className="font-semibold">Budget amendment approvals</h3>
     <button type="button" disabled={busy} onClick={()=>void execute(load)}>{record?'Reload budget approvals':'Load budget approvals'}</button>
@@ -154,7 +169,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
         </form>
       </details>}
       {canManage && record.currentPolicyId && <button type="button" disabled={busy||!proposal} onClick={saveDraft}>Save preview as budget proposal</button>}
-      <label className="block">Review a saved budget proposal <select value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);setComment('');}}>
+      <label className="block">Review a saved budget proposal <select value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);setComment('');setResolutionReason('');}}>
         <option value="">Select a proposal</option>
         {record.drafts.map(item=><option key={item.id} value={item.id}>{item.effectiveOn} · {item.status} · {item.id}</option>)}
       </select></label>
@@ -168,6 +183,19 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
             const saved=await withdrawBudgetReview(context,type,id,active.id,command);
             if (current()) setRecord(previous=>previous&&{...previous,drafts:previous.drafts.map(row=>row.id===saved.id?saved:row)});
           })}/>
+        {active.sourceChanged && <p>A newer source revision prevents this approved amendment from being applied.</p>}
+        {active.resolutionPins && <fieldset disabled={busy} className="space-y-2">
+          <legend>Resolve stale approved budget proposal</legend>
+          <p>Current source revisions · Amendment {active.resolutionPins.amendmentSequence} · Lifecycle {active.resolutionPins.lifecycleSequence} · Contract {active.resolutionPins.contractVersion}</p>
+          <label>Budget resolution reason
+            <input maxLength={1000} value={resolutionReason} onChange={event=>setResolutionReason(event.target.value)}/>
+          </label>
+          <button type="button" disabled={resolutionReason.trim().length<3} onClick={resolve}>Resolve stale budget approval</button>
+        </fieldset>}
+        {active.resolution && <section aria-label="Budget resolution receipt">
+          <p>Resolved by {active.resolution.activeRole} · {active.resolution.createdAt}</p>
+          <p>{active.resolution.reason}</p>
+        </section>}
         <p>{active.reason}</p>
         <table className="w-full text-left text-sm"><thead><tr><th>Terms</th><th>Before</th><th>Proposed</th></tr></thead>
           <tbody>{fields.filter(([key])=>active.before[key]!==undefined||active.after[key]!==undefined).map(([key,label])=><tr key={key}>
@@ -180,7 +208,7 @@ export function BudgetApprovalPanel({type,id,context,today,currency,canManage,on
           <button type="button" disabled={busy||comment.trim().length<3} onClick={()=>changeStage('Approved')}>Approve budget stage</button>
           <button type="button" disabled={busy||comment.trim().length<3} onClick={()=>changeStage('Rejected')}>Reject budget proposal</button>
         </div>}
-        {active.owns && active.status==='Approved' && active.policyId===record.currentPolicyId && <button type="button" disabled={busy} onClick={adopt}>Adopt approved budget amendment</button>}
+        {active.owns && active.status==='Approved' && !active.sourceChanged && active.policyId===record.currentPolicyId && <button type="button" disabled={busy} onClick={adopt}>Adopt approved budget amendment</button>}
       </div>}
     </>}
   </section>;

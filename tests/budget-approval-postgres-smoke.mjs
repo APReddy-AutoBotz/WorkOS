@@ -35,8 +35,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const roots=await createAmendmentHierarchy(request,'SYN-BUDGET-APPROVAL');
     const before=await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id]);
     assert.deepEqual((await withCommercialMigrationsThrough(id151,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,[id151]);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom(id151).slice(1));
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const resolutionMigration='224_wos06_stale_budget_review_resolution';
+    const prior='223_wos06_commercial_review_withdrawal';
+    const upgrade=await withCommercialMigrationsThrough(prior,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+    assert.deepEqual(upgrade.applied,expectedMigrationsFrom(id151).slice(1,-1));
     assert.deepEqual((await pool.query('select to_jsonb(e) as evidence from commercial_engagements e where id=$1',[roots.engagement.id])).rows,before.rows);
     const applicant=identities.manager, owner=identities.reader, first=identities.denied;
     await seedRequiredApprovalStageChannels(pool,applicant.id);
@@ -431,8 +433,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(audit.new_value.stageDueMinutes,null);
     assert.match(audit.old_value.stageNotices.overdueTemplateDigest,/^[a-f0-9]{64}$/);
     assert.equal(audit.new_value.stageNotices,null);
-    for (const type of ['Engagement','Project']) {
-      const candidate=await createAmendmentHierarchy(request,'SYN-BUDGET-STALE-'+type.toUpperCase());
+    for (const {type,approved} of [{type:'Engagement',approved:true},{type:'Project',approved:false},{type:'Project',approved:true}]) {
+      const candidate=await createAmendmentHierarchy(request,`SYN-BUDGET-STALE-${type.toUpperCase()}-${approved?'APPROVED':'PENDING'}`);
       const reviewedVersion=await seedApplicableAmendmentVersion(pool,applicant,candidate.contract,today);
       const contractScope=await amendmentWorkspace(request,'Contract',candidate.contract.id);
       await amendmentApply(request,'Contract',candidate.contract.id,amendmentInput(contractScope,reviewedVersion,{effectiveOn}));
@@ -453,16 +455,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const decision={requestId:randomUUID(),expectedStage:0,outcome:'Approved',reason:'Synthetic pinned budget review'};
       const inspect=closureReviewBlockers(pool,type,type==='Project'?{projectIds:[sourceId]}:{engagementIds:[sourceId]});
       assert.deepEqual(await inspect(applicant),['awaitingDecision']);
-      if (type==='Engagement') {
+      const resolutionPath=reviewPath+'/resolutions';
+      const sourcePins={amendmentSequence:workspace.sequence,lifecycleSequence:workspace.lifecycle.sequence,contractVersion:reviewedVersion.version+1};
+      const resolutionCommand={requestId:randomUUID(),expectedPolicyId:configured.id,expectedApprovalSequence:1,
+        expectedSourcePins:sourcePins,reason:'Synthetic stale approval resolved after replacement terms'};
+      if (approved) {
         assert.equal(expect(await post(reviewPath+'/decide',decision,first),201).status,'Approved');
+        if (type==='Project') expect(await post(resolutionPath,resolutionCommand,first),409);
         assert.deepEqual(await inspect(applicant),['approvedAwaitingApplication']);
       }
       const latest=expect(await request('/contracts/'+candidate.contract.id),200);
       await seedApplicableAmendmentVersion(pool,applicant,latest,addUtcDays(today,1));
       assert.equal((await scoped(path)).currentPolicyId,configured.id);
-      const stale=type==='Project'
-        ? await post(reviewPath+'/decide',decision,first)
-        : await post(reviewPath+'/adopt',{});
+      const stale=approved?await post(reviewPath+'/adopt',{}):await post(reviewPath+'/decide',decision,first);
       assert.equal(expect(stale,409).error.code,'COMMERCIAL_AMENDMENT_CONFLICT');
       assert.deepEqual(await inspect(applicant),['needsRevalidation'],type+' budget source version changed');
       const preflight=expect(await request(`/lifecycle/${type}/${sourceId}/preflight`,{identity:applicant}),200);
@@ -470,12 +475,75 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert(preflight.terminalBlockers.includes('needsRevalidation'));
       const withdrawn=await post(reviewPath+'/withdrawals',{requestId:randomUUID(),expectedPolicyId:configured.id,
         expectedStage:0,reason:'Synthetic retired stale budget proposal'});
-      if (type==='Project') {
+      if (!approved) {
+        expect(await post(resolutionPath,resolutionCommand,first),409);
         assert.equal(expect(withdrawn,201).status,'Withdrawn');
         assert.deepEqual(await inspect(applicant),[]);
       } else {
+
         expect(withdrawn,409);
         assert.deepEqual(await inspect(applicant),['needsRevalidation']);
+        const review=async actor=>(await scoped(path,actor)).drafts.find(item=>item.id===proposed.id);
+        if(type==='Engagement') {
+          const previous=await review(first);
+          assert.equal(previous.status,'Approved');
+          assert.equal(previous.resolutionPins,undefined);
+          expect(await post(resolutionPath,resolutionCommand,first),409);
+          assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[resolutionMigration]);
+          assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+          assert.deepEqual((await review(first)).history,previous.history);
+        }
+        assert.deepEqual((await review(first)).resolutionPins,sourcePins);
+        assert.equal((await review(applicant)).sourceChanged,true);
+        assert.equal((await review(applicant)).resolutionPins,undefined);
+        assert.equal(await review(second),undefined);
+        expect(await post(resolutionPath,resolutionCommand,applicant),403);
+        expect(await post(resolutionPath,resolutionCommand,second),403);
+        expect(await post(resolutionPath,{...resolutionCommand,expectedApprovalSequence:2},first),409);
+        expect(await post(resolutionPath,{...resolutionCommand,expectedSourcePins:{...sourcePins,contractVersion:reviewedVersion.version}},first),409);
+        expect(await request(resolutionPath,{method:'POST',identity:first,body:resolutionCommand,
+          scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}}),403);
+        let resolver=first;
+        if (type==='Project') {
+          const replacement=expect(await post(path+'/budget-policy',{...config([second]),expectedPolicyId:configured.id}),201);
+          assert.equal((await scoped(path)).currentPolicyId,replacement.id);
+          assert.deepEqual((await review(second)).resolutionPins,sourcePins);
+          await pool.query('update user_organization_scopes set active=false where user_id=$1 and legal_entity_id=$2',[first.id,f.legalEntityId]);
+          try {
+            expect(await post(resolutionPath,resolutionCommand,first),403);
+          } finally {
+            await pool.query('update user_organization_scopes set active=true where user_id=$1 and legal_entity_id=$2',[first.id,f.legalEntityId]);
+          }
+          resolver=second;
+        }
+        const auditUnavailable=await withMissingStagedReviewWitness(pool,()=>post(resolutionPath,resolutionCommand,resolver));
+        assert.equal(expect(auditUnavailable,409).error.code,'BUDGET_APPROVAL_AUDIT_UNAVAILABLE');
+        assert.deepEqual(await inspect(applicant),['needsRevalidation']);
+        assert.equal((await review(resolver)).status,'Approved');
+        const history=(await review(resolver)).history;
+        const [left,right]=await Promise.all([
+          post(resolutionPath,resolutionCommand,resolver),post(resolutionPath,resolutionCommand,resolver),
+        ]);
+        const resolved=expect(left,201),replayed=expect(right,201);
+        assert.equal(resolved.status,'Superseded');
+        assert.deepEqual(resolved.resolution,replayed.resolution);
+        assert.deepEqual(resolved.history,history);
+        assert.equal(resolved.amendmentId,null);
+        assert.deepEqual(await inspect(applicant),[]);
+        const preflightAfter=expect(await request(`/lifecycle/${type}/${sourceId}/preflight`,{identity:applicant}),200);
+        assert(!preflightAfter.terminalBlockers.includes('needsRevalidation'));
+        assert.equal((await closureReviewCounts(request,type,sourceId,type)(applicant))?.awaitingApplication??0,0);
+        assert.deepEqual((await review(applicant)).resolution,resolved.resolution);
+        expect(await post(resolutionPath,{...resolutionCommand,reason:'Different resolution reason'},resolver),409);
+        expect(await post(reviewPath+'/adopt',{}),409);
+        const {rows:audits}=await pool.query(`select user_id,active_role,organization_id,legal_entity_id,old_value,new_value
+          from audit_logs where action='Resolve Stale Budget Approval' and entity_id=$1`,[proposed.id]);
+        assert.equal(audits.length,1);
+        assert.deepEqual([audits[0].user_id,audits[0].active_role,audits[0].organization_id,audits[0].legal_entity_id],
+          [resolver.id,resolver.role,f.organizationId,f.legalEntityId]);
+        assert.equal(audits[0].old_value.status,'Approved');
+        assert.equal(audits[0].new_value.resolutionId,resolved.resolution.id);
+        assert.deepEqual(audits[0].new_value.observedPins,sourcePins);
       }
     }
     await assertApprovalCompletionProjection(pool,'Budget');
