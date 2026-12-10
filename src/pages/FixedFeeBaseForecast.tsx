@@ -1,7 +1,7 @@
 import {useRef,useState,type FormEvent} from 'react';
 import {ApiClientError} from '../services/apiClient';
 import {commercialDraftingService,isCommercialDraftingContextCurrent,type CommercialDraftingContext,
-  type FixedFeeBaseForecastCommand,type FixedFeeBaseForecastSource} from '../services/commercialDrafting';
+  type BaseCurrencyRevisionCommand,type FixedFeeBaseForecastSource} from '../services/commercialDrafting';
 
 type Inspection=Awaited<ReturnType<typeof commercialDraftingService.fixedFeeBaseForecast>>;
 type Props={key?:string;context:CommercialDraftingContext;engagement:string;source:FixedFeeBaseForecastSource};
@@ -10,7 +10,7 @@ const field='block w-full rounded border p-2';
 
 export function FixedFeeBaseForecast({context,engagement,source}:Props) {
   const [data,setData]=useState<Inspection>();
-  const [pending,setPending]=useState<FixedFeeBaseForecastCommand>();
+  const [pending,setPending]=useState<BaseCurrencyRevisionCommand>();
   const [busy,setBusy]=useState(false);
   const [feedback,setFeedback]=useState<{message:string;error?:boolean}>();
   const locked=useRef(false);
@@ -39,7 +39,7 @@ export function FixedFeeBaseForecast({context,engagement,source}:Props) {
     const next=await commercialDraftingService.fixedFeeBaseForecast(engagement,source,context,revision);
     if(isCommercialDraftingContextCurrent(context)){setData(next);setPending(undefined);}
   });
-  const retain=(command:FixedFeeBaseForecastCommand)=>void run(async ()=>{
+  const retain=(command:BaseCurrencyRevisionCommand)=>void run(async ()=>{
     setPending(command);
     const value=await commercialDraftingService.retainFixedFeeBaseForecast(engagement,source,context,command);
     if(!isCommercialDraftingContextCurrent(context)) return;
@@ -52,7 +52,7 @@ export function FixedFeeBaseForecast({context,engagement,source}:Props) {
     if(!rate || !ready || pending || !context.canRecordFixedFeeForecast) return;
     const form=new FormData(event.currentTarget);
     retain({rateId:rate.id,previousId:data?.saved?.id ?? null,requestId:crypto.randomUUID(),
-      precision:Number(form.get('precision')),rounding:form.get('rounding') as FixedFeeBaseForecastCommand['rounding'],
+      precision:Number(form.get('precision')),rounding:form.get('rounding') as BaseCurrencyRevisionCommand['rounding'],
       reason:String(form.get('reason')).trim()});
   };
   const saved=data?.saved;

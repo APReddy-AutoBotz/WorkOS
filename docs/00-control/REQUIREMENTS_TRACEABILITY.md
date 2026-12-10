@@ -1387,4 +1387,6 @@ WOS-COM-004, WOS-COM-011 and WOS-NFR-DAT. Migration 234 retains organization-bas
 
 WOS-COM-004 and WOS-COM-011. Migration 235 adds retained organization-base T&M period reports. The real PostgreSQL journey verifies native and converted coverage, suppression of incomplete totals, exact source revision links, historical reads, simultaneous replay and audit rollback. Chromium verifies organization-base totals and the source drill-down.
 
-WOS-COM-004 and WOS-COM-012. Migration 236 retains base-currency estimates for fixed-fee forecasts at completion. The financial PostgreSQL and Chromium journeys verify dated rates, explicit rounding, margin, incomplete inputs, zero revenue, permission, history, retries and rollback. Cross-model currency reporting remains open beyond the verified T&M and fixed-fee forecast cases.
+WOS-COM-004 and WOS-COM-012. Migration 236 retains base-currency estimates for fixed-fee forecasts at completion. The financial PostgreSQL and Chromium journeys verify dated rates, explicit rounding, margin, incomplete inputs, zero revenue, permission, history, retries and rollback.
+
+WOS-COM-004 and WOS-COM-009. Migration 237 retains organization-base reports for independently approved retainer statements. The current-schema PostgreSQL and Chromium journey covers end-date selection, exact rounded components and total, approval and scope requirements, matching replay, competing revisions and audit rollback. Currency reporting beyond the verified T&M, fixed-fee forecast and approved retainer workflows remains open.
