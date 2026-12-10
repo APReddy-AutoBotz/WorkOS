@@ -523,13 +523,6 @@ jobs:
           node tests/tm-billing-eligibility-postgres-smoke.mjs
           node tests/tm-billing-eligibility-upgrade-postgres-smoke.mjs
 
-      - name: Verify scoped T&M reconciliation, control totals and CSV export
-        run: |
-          node tests/billing-reconciliation-boundaries-smoke.mjs
-          node tests/billing-reconciliation-postgres-smoke.mjs
-          node tests/billing-reconciliation-journey-browser-smoke.mjs
-          node tests/billing-reconciliation-journey-browser-smoke.mjs --reject-reversal
-
       - name: Verify commercial reviewer, finance and billing browser journeys
         run: |
           node tests/commercial-approval-journey-browser-smoke.mjs
@@ -621,17 +614,38 @@ jobs:
           node tests/invoice-export-operational-failure-postgres-smoke.mjs
           node tests/invoice-export-recipient-recovery-postgres-smoke.mjs
 
+      - name: Verify invoice draft reservations, cancellation, upgrades and browser journeys
+        run: |
+          node tests/invoice-draft-postgres-smoke.mjs
+          node tests/invoice-draft-upgrade-postgres-smoke.mjs
+          node tests/invoice-draft-journey-browser-smoke.mjs
+
+  invoice-reconciliation-journeys:
+    name: Verify invoice batch approval and billing reconciliation
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+      - *chromium
+
       - name: Verify invoice batch approval, upgrades and browser decisions
         run: |
           node tests/invoice-batch-approval-postgres-smoke.mjs
           node tests/invoice-batch-approval-upgrade-postgres-smoke.mjs
           node tests/invoice-batch-approval-journey-browser-smoke.mjs
 
-      - name: Verify invoice draft reservations, cancellation, upgrades and browser journeys
+      - name: Verify scoped T&M reconciliation, control totals and CSV export
         run: |
-          node tests/invoice-draft-postgres-smoke.mjs
-          node tests/invoice-draft-upgrade-postgres-smoke.mjs
-          node tests/invoice-draft-journey-browser-smoke.mjs
+          node tests/billing-reconciliation-boundaries-smoke.mjs
+          node tests/billing-reconciliation-postgres-smoke.mjs
+          node tests/billing-reconciliation-journey-browser-smoke.mjs
+          node tests/billing-reconciliation-journey-browser-smoke.mjs --reject-reversal
 
   application:
     name: Run application and deployment checks
@@ -803,7 +817,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, commercial-policy, leave-delegation, journeys, approval-browser-journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan]
+    needs: [scope, database, commercial-policy, leave-delegation, journeys, approval-browser-journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, invoice-reconciliation-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -819,6 +833,7 @@ jobs:
           COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
           COMMERCIAL_DRAFTING_JOURNEYS: ${{ needs.commercial-drafting-journeys.result }}
           INVOICE_JOURNEYS: ${{ needs.invoice-journeys.result }}
+          INVOICE_RECONCILIATION_JOURNEYS: ${{ needs.invoice-reconciliation-journeys.result }}
           APPLICATION: ${{ needs.application.result }}
           SECRETS: ${{ needs.secret-scan.result }}
           CONTAINER_ARTIFACT_ID: ${{ needs.application.outputs.container-artifact-id }}
@@ -832,12 +847,12 @@ jobs:
             [[ "$DATABASE" == skipped && "$COMMERCIAL_POLICY" == skipped && "$LEAVE_DELEGATION" == skipped &&
                "$JOURNEYS" == skipped && "$APPROVAL_BROWSER_JOURNEYS" == skipped &&
                "$COMMERCIAL_JOURNEYS" == skipped && "$COMMERCIAL_DRAFTING_JOURNEYS" == skipped &&
-               "$INVOICE_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
+               "$INVOICE_JOURNEYS" == skipped && "$INVOICE_RECONCILIATION_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
           else
             [[ "$DATABASE" == success && "$COMMERCIAL_POLICY" == success && "$LEAVE_DELEGATION" == success &&
                "$JOURNEYS" == success && "$APPROVAL_BROWSER_JOURNEYS" == success &&
                "$COMMERCIAL_JOURNEYS" == success && "$COMMERCIAL_DRAFTING_JOURNEYS" == success &&
-               "$INVOICE_JOURNEYS" == success && "$APPLICATION" == success ]]
+               "$INVOICE_JOURNEYS" == success && "$INVOICE_RECONCILIATION_JOURNEYS" == success && "$APPLICATION" == success ]]
             [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           fi
 
