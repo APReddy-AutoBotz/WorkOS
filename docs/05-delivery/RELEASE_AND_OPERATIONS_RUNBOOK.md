@@ -1680,6 +1680,12 @@ Open **Billing by retained contract version** in closure inspection to trace vis
 
 Review visibility follows the source workflow's proposer, owner, named reviewer, delegated stage and purchase-order release rules. Check the retained source terms and current policy before applying an approved change. Rejection and recorded application remove the review from the outstanding counts. Application rollback restores the prior closure view.
 
+### Reconcile the billing portfolio across models
+
+In Billing reconciliation, choose All billing sources and enter the eligible date range. The option requires the existing report access for all six sources. Review each source and currency in the control totals and register states. The aging list pages the same sources using the current buyer aging policy.
+
+Resolve any control exception using its source-specific report, then reload the combined report. The audited portfolio CSV identifies each billing source and retains the filters, observed time and digest in the export audit. Export requires the separate report export permission.
+
 ### Approved periods needing registration reconciliation
 
 Open closure inspection to see approved retainer and managed-service fixed periods that overlap a different registration or lack a matching responsible engagement and terms. The table shows the retained amounts for affected records. Use the existing billing workspace to reconcile terms, evidence and any overlap before registration. Registration still checks current source evidence and the issue period. If approved retainer statements overlap one another, inspect that date conflict before using an aggregate. Application rollback restores the prior closure view.

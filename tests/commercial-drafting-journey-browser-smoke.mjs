@@ -1,4 +1,5 @@
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
+import {verifyCrossModelReconciliation} from './support/cross-model-reconciliation.mjs';
 import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
@@ -2732,6 +2733,8 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual(auditTerms.rows[0].before_value.versions[0].serviceDimensions,repricedUnits);
       assert.equal(auditTerms.rows[0].after_value.versions[0].serviceDimensions,undefined);
     }
+    if (reversalScenario==='approved credit') await verifyCrossModelReconciliation({pool,apiRequest,executive:identities.denied,createContext,
+      fixtureUrl:baseUrl + '/tests/fixtures/commercial-drafting.html?live=1',today});
     await reader.context.close();await denied.context.close();await context.close();assert.deepEqual(errors, []);assert.deepEqual(external, []);
     console.log('Retainer reversal scenario passed:',reversalScenario);
     console.log('Commercial drafting real React -> API -> disposable PostgreSQL journey passed: exact commands, persisted contract/engagement/PO/milestone, immutable future revision and pinned old terms, approved retainer invoice export and downstream billing attestation, independent retainer reversal review, completion notices, rollback and replay, protected full audit/general redaction, reload persistence, unchanged legacy work, read-only and no-access behavior.');

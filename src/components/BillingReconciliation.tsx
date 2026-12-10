@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { billingControlFailures } from '../services/billingControlFailures';
-import { canReadChargeReport, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
+import { canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
 type Choice = { id: string; label: string; source?: ChargeReportSource; selectionId?: string };
+const billingSourceLabel = {
+  time_and_materials:'Time and materials', milestone:'Accepted milestones', 'fixed-fee':'Fixed-fee installments',
+  retainer:'Retainer periods', 'service-units':'Managed-service units', 'service-periods':'Managed-service periods',
+};
 
 export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
   const [engagement, setEngagement] = useState('');
@@ -189,8 +193,9 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                   setSource(e.target.value as Portfolio['source']);
                 }}
               >
+                {canReadPortfolioSource('all') && <option value="all">All billing sources</option>}
                 {(Object.keys(reconciliationGrants) as ChargeReportSource[]).filter(canReadChargeReport).map(key=>
-                  <option key={key} value={key}>{{'fixed-fee':'Fixed-fee installments',retainer:'Retainer periods','service-units':'Managed-service units','service-periods':'Managed-service periods'}[key]}</option>)}
+                  <option key={key} value={key}>{billingSourceLabel[key]}</option>)}
                 <option value="time_and_materials">Time and materials</option>
                 {hasRatePermission('commercial.milestone_billing.view') && (
                   <>
@@ -216,6 +221,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
               <p>
                 As of {portfolio.asOf}. Control exceptions: {portfolio.exceptionCount}.
               </p>
+              {portfolio.source==='all' && <p>All six billing sources. Control totals are grouped by source and currency.</p>}
               <section aria-label="Unbatched billing aging">
                 <h4>Unbatched billing aging</h4>
                 {portfolio.aging ? (
@@ -256,34 +262,38 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                     <caption>Portfolio billing control totals</caption>
                     <thead>
                       <tr>
+                        {portfolio.source==='all' && <th>Billing source</th>}
                         <th>Currency</th>
                         <th>Boundary</th>
-                        {portfolio.source in reconciliationGrants && <th>Expected records</th>}
+                        {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Expected records</th>}
                         <th>Observed records</th>
                         <th>Amount</th>
-                        {portfolio.source in reconciliationGrants && <th>Exceptions</th>}
+                        {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Exceptions</th>}
                       </tr>
                     </thead>
                     <tbody>
-                      {portfolio.controls.map((x) => (
-                        <tr key={x.currency + x.boundary}>
+                      {portfolio.controls.map((x) => {
+                        const billingSource = 'billingSource' in x ? x.billingSource : null;
+                        return <tr key={`${billingSource}/${x.currency}/${x.boundary}`}>
+                          {billingSource && <td>{billingSourceLabel[billingSource]}</td>}
                           <td>{x.currency}</td>
                           <th scope="row">{x.boundary.replaceAll('_', ' ').toLowerCase()}</th>
-                          {'expected' in x && <td>{x.expected}</td>}
+                          {'expected' in x ? <td>{x.expected}</td> : billingSource && <td>—</td>}
                           <td>{x.lineCount}</td>
                           <td>{x.amount}</td>
-                          {'exceptions' in x && <td>{x.exceptions}</td>}
-                        </tr>
-                      ))}
+                          {'exceptions' in x ? <td>{x.exceptions}</td> : billingSource && <td>—</td>}
+                        </tr>;
+                      })}
                     </tbody>
                   </table>
                   {portfolio.totals.length > 0 && (
                     <ul aria-label="Portfolio register states">
-                      {portfolio.totals.map((x) => (
-                        <li key={x.currency + x.status}>
-                          {x.currency} {x.status}: {x.lineCount} items, {x.amount}
-                        </li>
-                      ))}
+                      {portfolio.totals.map((x) => {
+                        const billingSource = 'billingSource' in x ? x.billingSource : null;
+                        return <li key={`${billingSource}/${x.currency}/${x.status}`}>
+                          {billingSource && `${billingSourceLabel[billingSource]} · `}{x.currency} {x.status}: {x.lineCount} items, {x.amount}
+                        </li>;
+                      })}
                     </ul>
                   )}
                 </>

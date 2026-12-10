@@ -2,7 +2,7 @@ import {milestoneAmendmentEvidenceAvailable} from '../milestone-billing/source-t
 import { createHash } from 'node:crypto';
 import {visibleTmInvoiceBatches} from './tm-batch-scope.mjs';
 import { reconciliationToken } from './reconciliation-csv.mjs';
-import {retainUnbatchedAgingRows, unbatchedAgingReport} from './unbatched-aging.mjs';
+import {combineUnbatchedAgingReports, retainUnbatchedAgingRows, unbatchedAgingReport} from './unbatched-aging.mjs';
 import { decimalDifference, sumHours } from '../../../shared/work-hours.mjs';
 // Keep approved credits signed while reusing the decimal-safe quantity operations.
 const netAmount = (amounts) => decimalDifference(
@@ -244,6 +244,18 @@ export const readBillingReconciliation = async (
     exceptionCount: rows.filter((row) => !row.controlOk).length + missing.length,
   };
 };
+
+export function combinePortfolioReconciliation(reports, includeToken) {
+  const [{version, start, end, asOf}] = reports;
+  const controls = reports.flatMap(report => report.controls.map(row => ({...row, billingSource:report.source})));
+  const totals = reports.flatMap(report => report.totals.map(row => ({...row, billingSource:report.source})));
+  const exceptionCount = reports.reduce((count, report) => count + report.exceptionCount, 0);
+  const aging = reports[0].aging ? combineUnbatchedAgingReports(reports.map(report => report.aging)) : null;
+  const token = includeToken ? createHash('sha256')
+    .update(JSON.stringify(['all', ...reports.map(report => report.reportToken)])).digest('hex') : null;
+  return {version, start, end, source:'all', asOf, controls, totals, exceptionCount,
+    ...(aging ? {aging} : {}), ...(token ? {reportToken:token} : {})};
+}
 
 export async function readPortfolioReconciliation(
   client,
