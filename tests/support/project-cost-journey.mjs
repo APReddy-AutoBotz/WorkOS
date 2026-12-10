@@ -52,6 +52,17 @@ export async function verifyProjectCostJourney({baseUrl,tokenFor,identities,gran
     await reviewer.getByLabel('Forecast assumptions').fill('Reviewed approved project costs');
     await reviewer.getByRole('button',{name:'Record completion forecast'}).click();
     await reviewer.getByText(/retained GBP 12\.346 in approved non-labor costs.*GBP -80\.92 /).waitFor();
+    const base = reviewer.getByRole('region',{name:'Fixed-fee base-currency forecast'});
+    await base.getByRole('button',{name:'Inspect base-currency forecast'}).click();
+    await base.getByText(/1 GBP = 1.25 USD/).waitFor();
+    await base.getByLabel('Forecast conversion decimal places',{exact:true}).selectOption('2');
+    await base.getByLabel('Forecast conversion rounding',{exact:true}).selectOption('HALF_EVEN');
+    await base.getByLabel('Forecast conversion reason',{exact:true}).fill('Retain a fixed-fee reporting comparison');
+    await base.getByRole('button',{name:'Retain base-currency forecast',exact:true}).click();
+    await base.getByRole('heading',{name:'Retained base-currency forecast revision 1'}).waitFor();
+    await base.getByText('USD expected revenue 162.65 · Estimated labor cost 126.30',{exact:true}).waitFor();
+    await base.getByText('Forecast labor margin 36.35 · 22.35%',{exact:true}).waitFor();
+    await reviewer.getByText('Expected total revenue at completion: GBP 130.1234',{exact:true}).waitFor();
   } finally {
     try {await browser?.close();} finally {await fixture.close();}
   }

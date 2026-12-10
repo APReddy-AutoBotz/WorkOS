@@ -1,3 +1,4 @@
+import {verifyFixedFeeBaseForecast} from './support/fixed-fee-base-forecast-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {verifyProjectCostJourney} from './support/project-cost-journey.mjs';
 import {verifyRiskDelivery} from './support/fixed-fee-risk-delivery-journey.mjs';
@@ -395,6 +396,8 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.equal(positive.status,201);
     assert.deepEqual(positive.body.laborMargin,{amount:'29.0869',percent:'22.35'});
     assert.deepEqual(await marginAt(3),positive.body.laborMargin);
+    await verifyFixedFeeBaseForecast({pool,request,forecastPath,source:positive.body.saved,zero:one.body.saved,
+      missing:(await forecast(1)).saved,reader:identities.reader});
     const split=async version=>(await request(comparisonPath+'&version='+version)).body.marginComparison;
     const aligned=await split(3);
     assert.equal(aligned.forecastCurrent,true);

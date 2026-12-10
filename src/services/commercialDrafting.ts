@@ -449,6 +449,32 @@ const effortReconciliationLabels:Record<string,string>={
 };
 const serviceEngPath=(id:string)=>'/engagements/'+encodeURIComponent(id);
 const serviceValuePath=(eng:string,id:string)=>serviceEngPath(eng)+'/service-unit-evidence/'+encodeURIComponent(id)+'/valuation';
+const forecastBaseCurrency=z.string().regex(/^[A-Z]{3}$/);
+const forecastBasePrecision=z.number().int().min(0).max(4);
+const forecastBaseRounding=z.enum(['HALF_UP','HALF_EVEN','DOWN']);
+const forecastBaseRate=z.object({
+  id:z.string().uuid(),revision:z.number().int().positive(),rate:z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/),
+  rateOn:z.string().date(),fromCurrency:forecastBaseCurrency,toCurrency:forecastBaseCurrency,sourceReference:z.string().min(1),
+}).strict();
+const forecastBaseSaved=z.object({
+  id:z.string().uuid(),forecastId:z.string().uuid(),rateId:z.string().uuid(),revision:z.number().int().positive(),
+  previousId:z.string().uuid().nullable(),precision:forecastBasePrecision,rounding:forecastBaseRounding,
+  rateEvidence:forecastBaseRate,result:z.object({version:z.literal('fixed-fee-base-forecast/1'),currency:forecastBaseCurrency,
+    expectedRevenue:z.string().regex(/^\d+(\.\d{1,4})?$/),estimatedLaborCost:z.string().regex(/^\d+(\.\d{1,4})?$/),
+    laborMargin:z.string().regex(/^-?\d+(\.\d{1,4})?$/),marginPercent:z.string().regex(/^-?\d+\.\d{2}$/).nullable()}).strict(),
+  actorId:z.string().uuid(),activeRole:z.string().min(1),requestId:z.string().uuid(),reason:z.string().min(3),createdAt:z.string().datetime(),
+}).strict().refine(v=>v.rateEvidence.id===v.rateId && v.result.currency===v.rateEvidence.toCurrency &&
+  (v.revision===1)===(v.previousId===null) && (v.result.marginPercent===null)===!/[1-9]/.test(v.result.expectedRevenue));
+const forecastBaseCommand=z.object({
+  requestId:z.string().uuid(),rateId:z.string().uuid(),previousId:z.string().uuid().nullable(),
+  precision:forecastBasePrecision,rounding:forecastBaseRounding,reason:z.string().trim().min(3).max(1000),
+}).strict();
+export type FixedFeeBaseForecastCommand=z.infer<typeof forecastBaseCommand>;
+export type FixedFeeBaseForecastSource={id:string;version:number;through:string;currency:string};
+const fixedFeeBasePath=(eng:string,source:FixedFeeBaseForecastSource)=>
+  serviceEngPath(eng)+'/fixed-fee-forecast/'+z.string().uuid().parse(source.id)+'/base-currency';
+const forecastRateMatches=(rate:z.infer<typeof forecastBaseRate>,source:FixedFeeBaseForecastSource)=>
+  rate.rateOn===source.through && rate.fromCurrency===source.currency && rate.fromCurrency!==rate.toCurrency;
 export const commercialDraftingService = {
   serviceRegister(eng:string,id:string,reviewId:string,context:CommercialDraftingContext,command?:{reason:string},source:'unit'|'period'='unit') {
     if(source==='period' && !assertCommercialDraftingContext(context).canIssuePeriods) throw invalid();
@@ -635,6 +661,35 @@ export const commercialDraftingService = {
     if(!current.canViewFixedFeeMargin || !(deciding?current.canDecideProjectCost:current.canPrepareProjectCost))throw invalid();
     return request(context,'POST',serviceEngPath(eng)+'/project-costs'+(deciding?'/decisions':''),command,
       value=>z.object({id:z.literal(command.id)}).strict().parse(value),false);
+  },
+  fixedFeeBaseForecast(eng:string,source:FixedFeeBaseForecastSource,context:CommercialDraftingContext,revision?:number) {
+    if(!assertCommercialDraftingContext(context).canViewFixedFeeMargin) throw invalid();
+    const query=revision===undefined ? '' : '?'+new URLSearchParams({revision:String(revision)});
+    return request(context,'GET',fixedFeeBasePath(eng,source)+query,undefined,value=>{
+      const response=z.object({forecastId:z.literal(source.id),engagementId:z.literal(eng),through:z.literal(source.through),
+        version:z.literal(source.version),nativeCurrency:z.literal(source.currency),
+        offer:z.object({baseCurrency:forecastBaseCurrency,rate:forecastBaseRate.nullable()}).strict().nullable(),
+        availability:z.object({expectedRevenue:z.boolean(),estimatedLaborCost:z.boolean()}).strict(),
+        saved:forecastBaseSaved.nullable()}).strict().parse(value);
+      const {offer,saved}=response;
+      if((offer?.rate && (!forecastRateMatches(offer.rate,source) || offer.baseCurrency!==offer.rate.toCurrency)) ||
+        (saved && (saved.forecastId!==source.id || !forecastRateMatches(saved.rateEvidence,source))) ||
+        (revision!==undefined && saved?.revision!==revision)) throw invalid();
+      return response;
+    },false);
+  },
+  retainFixedFeeBaseForecast(eng:string,source:FixedFeeBaseForecastSource,context:CommercialDraftingContext,input:FixedFeeBaseForecastCommand) {
+    const current=assertCommercialDraftingContext(context);
+    if(!current.canViewFixedFeeMargin || !current.canRecordFixedFeeForecast) throw invalid();
+    const body=forecastBaseCommand.parse(input);
+    return request(context,'POST',fixedFeeBasePath(eng,source),body,value=>{
+      const response=z.object({forecastId:z.literal(source.id),saved:forecastBaseSaved,replayed:z.boolean()}).strict().parse(value);
+      const row=response.saved;
+      if(row.forecastId!==source.id || !forecastRateMatches(row.rateEvidence,source) ||
+        row.requestId!==body.requestId || row.rateId!==body.rateId || row.previousId!==body.previousId ||
+        row.precision!==body.precision || row.rounding!==body.rounding || row.reason!==body.reason) throw invalid();
+      return response;
+    },false);
   },
   fixedFeeForecast(eng:string,through:string,context:CommercialDraftingContext,options:{version?:number;command?:{
     remainingHours:string;remainingCost:string;expectedTotalRevenue?:string;reason:string;expectedToken:string;expectedVersion:number;requestId:string}}={}) {

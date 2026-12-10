@@ -262,6 +262,7 @@ const expected = [
   '233_wos06_configured_exchange_rates',
   '234_wos06_tm_base_currency_valuations',
   '235_wos06_tm_base_period_reports',
+  '236_wos06_fixed_fee_base_forecasts',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {
