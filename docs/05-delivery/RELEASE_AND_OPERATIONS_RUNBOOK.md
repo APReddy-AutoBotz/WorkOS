@@ -1906,3 +1906,8 @@ Inspect a retained T&M calculation, select Inspect base currency, then review th
 A new revision requires the financial periods covering the work date to allow valuation. Previously retained evidence remains available to users with current access. Migration 234 adds the linked reporting history. To roll back, use the previous compatible application and database recovery procedure. Preserve existing snapshots and their audit records.
 
 To retain period totals in organization base currency, open a retained T&M period and select Inspect base-currency period. Add any missing entry conversions in the valuation workspace, then inspect again. Retain base-currency period saves the complete version. Show retained conversion sources lists each member and its applicable rate. Open previous base-currency report retrieves the preceding revision of that same period. Migration 235 adds a separate period history and requires no backfill.
+
+
+### Retain a base-currency fixed-fee forecast
+
+Inspect the fixed-fee completion forecast and open Inspect base-currency forecast on the selected version. Check the directed rate for the retained work-through date, choose decimal places and rounding, then record the conversion reason. Both expected revenue and a complete labor cost estimate are required. After an uncertain outcome, retry the original conversion. After a conflict, inspect the dated rate and latest revision again. Migration 236 adds append-only reporting history. Preserve this history along with the original forecast and audit records during application recovery.

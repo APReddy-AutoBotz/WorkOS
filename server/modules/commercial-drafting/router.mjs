@@ -1,3 +1,4 @@
+import {fixedFeeBaseForecast,baseForecastQuery,baseForecastCommand} from './fixed-fee-base-forecast.mjs';
 import {assignmentCommand as poRiskAssignments,orderAssignments} from './purchase-order-assignments.mjs';
 import {fixedFeeStatement,fixedFeeStatementCommand,fixedFeeStatementGrant,fixedFeeStatementQuery} from './fixed-fee-statement.mjs';
 import {fixedFeeProgress,progressCommand,progressGrant,progressQuery} from './fixed-fee-progress.mjs';
@@ -113,6 +114,9 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='PCE01')res.status(403).json({error:{code:'PROJECT_COST_DENIED',message:'Independent scoped finance authority is required.'}});
       else if(error?.code==='PCE02')res.status(409).json({error:{code:'PROJECT_COST_INVALID',message:'Review the project dates and current cost decision.'}});
       else if(permission===forecastGrant && error?.code==='MEC03')res.status(409).json({error:{code:'FORECAST_SOURCE_CHANGED',message:'The retained forecast work or labor-cost evidence did not match. Inspect the current forecast again.'}});
+      else if(error?.code==='FFC01')res.status(403).json({error:{code:'BASE_FORECAST_DENIED',message:'Current forecast and margin access are required.'}});
+      else if(error?.code==='FFC02')res.status(409).json({error:{code:'BASE_FORECAST_CHANGED',message:'Inspect the dated rate and latest conversion again.'}});
+      else if(error?.code==='FFC03')res.status(409).json({error:{code:'BASE_FORECAST_AUDIT_UNAVAILABLE',message:'The forecast conversion could not be retained with its audit evidence.'}});
       else if(error?.code==='MEC01')res.status(403).json({error:{code:'SERVICE_COST_DENIED',message:'Current worker cost authority is required.'}});
       else if(error?.code==='MEC02' || ([effortCostGrant,fixedCostGrant].includes(permission) && error?.code==='CTM04'))res.status(409).json({error:{code:'SERVICE_COST_CHANGED',message:'Review accepted effort, the adopted hourly cost and the financial period.'}});
       else if(error?.code==='RBE01')res.status(403).json({error:{code:'RETAINER_REGISTER_DENIED',message:'Current retainer billing authority is required.'}});
@@ -224,6 +228,10 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   const forecastPath='/engagements/:id/fixed-fee-forecast';
   router.get(forecastPath,handle(forecastQuery,false,(c,r,i)=>fixedFeeForecast(c,r,i,buildEmployeeScopeWhere)));
   router.post(forecastPath,handle(forecastCommand,true,(c,r,i)=>fixedFeeForecast(c,r,i,buildEmployeeScopeWhere,audit),forecastGrant,true));
+  const baseForecastPath=forecastPath+'/:forecastId/base-currency';
+  router.all(baseForecastPath,(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+  router.get(baseForecastPath,handle(baseForecastQuery,false,(c,r,i)=>fixedFeeBaseForecast(c,r,i,buildEmployeeScopeWhere)));
+  router.post(baseForecastPath,handle(baseForecastCommand,true,(c,r,i)=>fixedFeeBaseForecast(c,r,i,buildEmployeeScopeWhere,audit),forecastGrant));
   const fixedCostPath='/engagements/:id/fixed-fee-costs';
   router.get(fixedCostPath,handle(effortMonth,false,(c,r,i)=>fixedFeeCosts(c,r,i,buildEmployeeScopeWhere)));
   router.post(fixedCostPath,handle(fixedCostCommand,true,(c,r,i)=>fixedFeeCosts(c,r,i,buildEmployeeScopeWhere,audit),fixedCostGrant));
