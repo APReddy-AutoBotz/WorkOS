@@ -1932,3 +1932,11 @@ To suspend new valuations, publish a disabled policy for the appropriate effecti
 Apply migration 240. Open milestone billing and select the delivery milestone. The workspace shows the contract version and applicable contract and engagement amendments for that milestone's due date. If the source is unavailable, check that both entities have active lifecycles and that their approved terms for that date agree on the contract version and currency.
 
 If the applicable terms change while a review is pending, cancel that review and submit again against the displayed terms. After approval, inspect the retained review or the invoice line to confirm the original version, amendment references, native amount and decision. For invoice period selection use the eligibility date in the event. For rollback, suspend new milestone billing requests and keep a source-aware application and migration 240 available for existing amended invoice evidence.
+
+### Managed-service base-currency margin
+
+In **Commercial drafting**, select a managed-service engagement, inspect the reporting month and retain the native evidence. Open **Managed-service base-currency margin** on that retained version. The inspection shows the native retention day, rate date, base profile and configured rate. For a month retained after month-end, the rate date is the last calendar day of the month. Otherwise it is the UTC day the native evidence was retained.
+
+Select precision and rounding, enter a reason and retain the base-currency margin. Current engagement-wide worker visibility and managed-service margin recording authority are required. Incomplete native coverage leaves the translated margin and percentage unavailable. A stale rate or revision requires another inspection. Recover an interrupted request with the original command or inspect the latest saved revision before submitting again.
+
+To suspend new conversion writes while preserving reading access, withdraw the managed-service margin recording grant from the affected role. Retain migration 241, the native month versions, the dated rate settings, and the conversion and audit ledgers for historical inspection.

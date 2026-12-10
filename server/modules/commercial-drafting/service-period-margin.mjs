@@ -15,13 +15,22 @@ export const marginQuery=z.object({monthStart,version:z.coerce.number().int().po
 export const portfolioQuery=z.object({monthStart,thresholdPercent,after:z.string().min(1).max(250).optional()}).strict();
 export const marginCommand=z.object({monthStart,expectedToken:z.string().regex(/^[0-9a-f]{64}$/)}).strict();
 export const marginRecordGrant='commercial.service_margin.record';
-async function assertMarginScope(client,req,buildEmployeeScopeWhere) {
+export async function assertMarginScope(client,req,buildEmployeeScopeWhere) {
   for (const grant of ['employees.view','reports.view_utilization','commercial.service_cost.view','commercial.cost_candidates.view','commercial.service_margin.view'])
     await assertCommercialAuthority(client,req,grant);
   const coverage={entityWide:false};
   buildEmployeeScopeWhere(req,[],'worker',coverage);
   if (!coverage.entityWide) fail(403,'MARGIN_DENIED','Engagement-wide worker visibility is required.');
 }
+export async function assertMarginWorkerVisibility(client,req,workers) {
+  const {organizationId,legalEntityId}=req.organizationScope;
+  const ctx={organizationId,legalEntityId,actorId:req.user.sub,activeRole:req.user.activeRole};
+  const {rows:[scope]}=await client.query(
+    'select not exists(select from unnest($1::text[]) w where rate_candidate_worker_visible($2::jsonb,w) is not true) visible',
+    [workers,JSON.stringify(ctx)]);
+  if (!scope.visible) fail(403,'MARGIN_DENIED','Current access to all contributing workers is required.');
+}
+
 export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhere,audit) {
   await assertMarginScope(client,req,buildEmployeeScopeWhere);
   const {organizationId,legalEntityId}=req.organizationScope;
@@ -33,10 +42,7 @@ export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhe
   const report=input.version?saved.report:(await client.query(`select service_margin_report($1,$2,$3,$4::date) report
     where $4::date<=(now() at time zone 'UTC')::date`,args)).rows[0]?.report;
   if (!report) fail(404,'MARGIN_UNAVAILABLE','The selected financial period is unavailable.');
-  const ctx={organizationId,legalEntityId,actorId:req.user.sub,activeRole:req.user.activeRole};
-  const {rows:[scope]}=await client.query(`select not exists(select from unnest($1::text[]) w
-    where not rate_candidate_worker_visible($2::jsonb,w)) visible`,[report.workers,JSON.stringify(ctx)]);
-  if (!scope.visible) fail(403,'MARGIN_DENIED','Current access to all contributing workers is required.');
+  await assertMarginWorkerVisibility(client,req,report.workers);
   const token=createHash('sha256').update(JSON.stringify([...args,report])).digest('hex');
   const data={engagementId:req.params.id,monthStart:input.monthStart,report,token};
   if (input.monthEnd) {

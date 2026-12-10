@@ -470,6 +470,26 @@ const baseCurrencyRevisionCommand=z.object({
   precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,reason:z.string().trim().min(3).max(1000),
 }).strict();
 export type BaseCurrencyRevisionCommand=z.infer<typeof baseCurrencyRevisionCommand>;
+const serviceMarginBaseCommand=baseCurrencyRevisionCommand.extend({rateId:z.string().uuid().nullable(),profileId:z.string().uuid()});
+export type ServiceMarginBaseCommand=z.infer<typeof serviceMarginBaseCommand>;
+export type ServiceMarginBaseSource={engagementId:string;monthStart:string;version:number;currency:string};
+const serviceMarginAmount=z.string().regex(/^-?\d+(\.\d{1,4})?$/);
+const serviceMarginBaseRevision=z.object({
+  id:z.string().uuid(),marginId:z.string().uuid(),profileId:z.string().uuid(),rateId:z.string().uuid().nullable(),
+  rateDate:z.string().date(),revision:z.number().int().positive(),previousId:z.string().uuid().nullable(),
+  precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,rateEvidence:datedBaseRate.nullable(),
+  result:z.object({version:z.literal('managed-service-base-month/1'),currency:baseCurrencyCode,billable:serviceMarginAmount,
+    retainedCost:serviceMarginAmount,margin:serviceMarginAmount.nullable(),marginPercent:z.string().regex(/^-?\d+\.\d{2}$/).nullable()}).strict(),
+  actorId:z.string().uuid(),activeRole:z.string().min(1),reason:z.string().min(3),requestId:z.string().uuid(),createdAt:z.string().datetime(),
+}).strict().refine(v=>(v.revision===1)===(v.previousId===null) && (v.rateEvidence?.id ?? null)===v.rateId &&
+  (!v.rateEvidence || (v.rateEvidence.rateOn===v.rateDate && v.rateEvidence.toCurrency===v.result.currency)));
+const serviceMarginBasePath=(selection:ServiceMarginBaseSource)=>
+  serviceEngPath(selection.engagementId)+'/service-period-margin/'+encodeURIComponent(z.string().date().regex(/-01$/).parse(selection.monthStart))
+  +'/versions/'+z.number().int().min(1).max(2147483647).parse(selection.version)+'/base-currency';
+const serviceMarginBaseSelection=(selection:ServiceMarginBaseSource)=>({
+  engagementId:z.literal(selection.engagementId),monthStart:z.literal(selection.monthStart),sourceVersion:z.literal(selection.version),
+  marginId:z.string().uuid(),
+});
 export type FixedFeeBaseForecastSource={id:string;version:number;through:string;currency:string};
 const fixedFeeBasePath=(eng:string,source:FixedFeeBaseForecastSource)=>
   serviceEngPath(eng)+'/fixed-fee-forecast/'+z.string().uuid().parse(source.id)+'/base-currency';
@@ -825,6 +845,36 @@ export const commercialDraftingService = {
         version:z.number().int().positive().nullable(),percent:z.string().regex(/^-?\d+\.\d{2}$/).nullable(),
         status:z.enum(['Unretained','Unavailable','Below','AtOrAbove'])}).strict()).max(50)
     }).strict().parse(value),false);
+  },
+  serviceMarginBase(selection:ServiceMarginBaseSource,context:CommercialDraftingContext,revision?:number) {
+    if(!assertCommercialDraftingContext(context).canViewServiceMargin) throw invalid();
+    const query=revision===undefined?'':'?'+new URLSearchParams({revision:String(revision)});
+    return request(context,'GET',serviceMarginBasePath(selection)+query,undefined,value=>{
+      const result=z.object({...serviceMarginBaseSelection(selection),nativeCurrency:z.literal(selection.currency),
+        retainedAt:z.string().datetime(),rateDate:z.string().date(),
+        offer:z.object({profileId:z.string().uuid(),baseCurrency:baseCurrencyCode,rate:datedBaseRate.nullable()}).strict().nullable(),
+        saved:serviceMarginBaseRevision.nullable(),latestRevision:z.number().int().nonnegative(),
+      }).strict().parse(value);
+      const rate=result.offer?.rate,saved=result.saved;
+      if((rate && (rate.rateOn!==result.rateDate || rate.fromCurrency!==selection.currency || rate.toCurrency!==result.offer?.baseCurrency))
+        || (saved && (saved.marginId!==result.marginId || saved.rateDate!==result.rateDate || saved.revision>result.latestRevision
+          || (saved.rateEvidence ? saved.rateEvidence.fromCurrency!==selection.currency : saved.result.currency!==selection.currency)))
+        || (revision!==undefined && saved?.revision!==revision) || (revision===undefined && (saved?.revision??0)!==result.latestRevision)) throw invalid();
+      return result;
+    },false);
+  },
+  retainServiceMarginBase(selection:ServiceMarginBaseSource,context:CommercialDraftingContext,marginId:string,command:ServiceMarginBaseCommand) {
+    const current=assertCommercialDraftingContext(context);
+    if(!current.canViewServiceMargin || !current.canRetainServiceMargin) throw invalid();
+    return request(context,'POST',serviceMarginBasePath(selection),serviceMarginBaseCommand.parse(command),value=>{
+      const result=z.object({...serviceMarginBaseSelection(selection),saved:serviceMarginBaseRevision,replayed:z.boolean()}).strict().parse(value);
+      const saved=result.saved;
+      if(result.marginId!==marginId || saved.marginId!==marginId || saved.requestId!==command.requestId
+        || saved.rateId!==command.rateId || saved.profileId!==command.profileId || saved.previousId!==command.previousId
+        || saved.precision!==command.precision || saved.rounding!==command.rounding || saved.reason!==command.reason
+        || (saved.rateEvidence ? saved.rateEvidence.fromCurrency!==selection.currency : saved.result.currency!==selection.currency)) throw invalid();
+      return result;
+    },false);
   },
   serviceMargin(eng:string,monthStart:string,context:CommercialDraftingContext,options:{version?:number;expectedToken?:string;thresholdPercent?:string;monthEnd?:boolean}={}) {
     if (!assertCommercialDraftingContext(context).canViewServiceMargin || (options.expectedToken && !context.canRetainServiceMargin)) throw invalid();

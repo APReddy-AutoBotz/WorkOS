@@ -2394,6 +2394,22 @@ const verifyCommercialDrafting = async reversalScenario => {
         await margin.getByText(/Retained worker cost 7.7160625/).waitFor();
         await margin.getByRole('button',{name:'Retain month'}).click();
         await margin.getByText(/Retained version 1/).waitFor();
+        const baseMarginPath='/engagements/'+serviceEng.body.id+'/service-period-margin/'+today.slice(0,7)+'-01/versions/1/base-currency';
+        const baseSource=await apiRequest(baseMarginPath);
+        assert.equal(baseSource.status,200,JSON.stringify(baseSource.body));
+        await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','settings.manage',true) on conflict(role_name,permission_key) do update set enabled=true");
+        const baseRate=await apiRequest('/api/organization-setup/exchange-rates',{method:'PUT',body:{
+          fromCurrency:'GBP',rateOn:baseSource.body.rateDate,expectedId:baseSource.body.offer?.rate?.id ?? null,rate:'2',
+          requestId:crypto.randomUUID(),sourceReference:'Synthetic service margin exchange-rate bulletin',reason:'Synthetic month translation rate',
+        }});
+        assert.equal(baseRate.status,201,JSON.stringify(baseRate.body));
+        const marginBase=margin.getByRole('region',{name:'Managed-service base-currency margin'});
+        await marginBase.getByRole('button',{name:'Inspect base-currency margin'}).click();
+        await marginBase.getByText(/1 GBP = 2 USD/).waitFor();
+        await marginBase.getByLabel('Margin conversion reason').fill('Retain synthetic managed-service base figures');
+        await marginBase.getByRole('button',{name:'Retain base-currency margin',exact:true}).click();
+        await marginBase.getByText('Retained base-currency margin revision 1',{exact:true}).waitFor();
+        await marginBase.getByText(/15\.43 retained worker cost/).waitFor();
         await margin.getByLabel('Comparison threshold (%)').fill('10');
         await margin.getByRole('button',{name:'Compare retained margin'}).click();
         await margin.getByRole('status').filter({hasText:/10%/}).waitFor();
