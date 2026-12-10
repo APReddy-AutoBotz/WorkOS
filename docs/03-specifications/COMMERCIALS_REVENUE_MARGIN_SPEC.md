@@ -314,6 +314,14 @@ A gross margin requires accepted evidence, retained cost for every accepted rece
 
 Month retention requires current engagement-wide worker visibility and dedicated financial viewing and recording grants. A preview token binds the submitted command to the inspected sources and amounts. Repeated retention of the same current evidence returns the existing version. Later evidence can produce another immutable version. Each version retains charge and credit IDs, receipt, review and cost IDs, and timesheet entry, submission and decision IDs.
 
+#### Organization-base reporting for retained managed-service months
+
+A scoped finance user may retain a base-currency revision of an exact native month version. The rate date is the UTC date the native version was retained or the last calendar day of the reporting month, whichever is earlier. WorkOS resolves the organization profile and exact directed rate for that date. When the native currency already equals the organization base currency, the conversion uses an identity factor.
+
+The preparer selects precision and rounding. WorkOS rounds the translated signed net billable value and retained worker cost separately. When native coverage supports a gross margin, the translated margin subtracts the rounded cost from the rounded net billable value. The percentage uses the rounded translated amounts and is unavailable when translated billable value is zero or negative. Incomplete native coverage leaves both translated margin fields unavailable.
+
+Each revision retains the native month version, dated base profile, exchange-rate revision where applicable, precision, rounding, actor and reason. Changed rates require a new revision. Reports retain current worker visibility requirements and the native values continue to govern billing and period thresholds.
+
 ### Fixed-fee installment approval identities
 
 At issuance, the schedule author and approver must be separate active accounts linked to distinct active workers in the selected organization and legal entity. The author’s link must be continuous since the contract version was written. Retain the accounts, workers and link generations against the immutable eligibility event. Recheck that evidence on approval retries, invoice item discovery, reservation and reservation retries. Relinking an account away and back invalidates continuity. The register retains the original amount, event and item when verification fails.

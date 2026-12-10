@@ -1,5 +1,7 @@
 import {verifyRiskNoticePolicy} from './fixed-fee-risk-policy-journey.mjs';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {addUtcDays} from './commercial-amendments-test.mjs';
 import {adoptHourlyRate} from './adopt-hourly-rate.mjs';
 import {commercialFixture} from './commercial-drafting-test.mjs';
 import {assertManagedServiceAudit,refuseManagedServiceAudit} from './managed-service-audit-test.mjs';
@@ -97,8 +99,106 @@ export async function verifyServiceMargin({pool,request,post,capture,review,rece
   assert.deepEqual([row.version,row.percent,row.status],[2,'44.44','Below']);
   assert.ok(!(await request(portfolio+'&after='+encodeURIComponent(row.id))).body.items.some(item=>item.id===row.id));
   assert.equal((await pool.query('select count(*)::int n from commercial_service_margin_versions')).rows[0].n,2);
+  await verifyServiceMarginBase({pool,request,engagement,monthStart,identities,native:p});
   await assert.rejects(pool.query('delete from commercial_service_margin_versions'));
   await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.cost_candidates.view'");
   assert.equal((await request(portfolio)).status,403);
   assert.equal((await request(query+'&version=1&thresholdPercent=50')).status,403);
+}
+
+
+async function verifyServiceMarginBase({pool,request,engagement,monthStart,identities,native}) {
+  const base='/engagements/'+engagement.id+'/service-period-margin/'+monthStart+'/versions/';
+  const path=version=>base+version+'/base-currency';
+  const inspect=async (version,revision)=> {
+    const response=await request(path(version)+(revision?'?revision='+revision:''));
+    assert.equal(response.status,200,JSON.stringify(response.body));
+    return response.body;
+  };
+  const write=(version,body)=>request(path(version),{method:'POST',body});
+  const initial=await inspect(2);
+  assert.equal(initial.latestRevision,0);
+  assert.equal(initial.nativeCurrency,'GBP');
+  const sourceDate=initial.retainedAt.slice(0,10);
+  const [year,month]=monthStart.split('-').map(Number);
+  const monthEnd=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+  assert.equal(initial.rateDate,sourceDate < monthEnd ? sourceDate : monthEnd);
+  assert.equal(initial.offer.baseCurrency,'USD');
+  assert.equal(initial.offer.rate,null);
+  assert.equal((await request(path(2),{identity:identities.reader})).status,403);
+  assert.equal((await request(path(3))).status,404);
+  assert.equal((await request(path(2),{scope:{...commercialFixture,legalEntityId:'synthetic-foreign'}})).status,403);
+  await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','settings.manage',true) on conflict(role_name,permission_key) do update set enabled=true");
+  const setRate=async(rate,rateOn,expectedId=null)=>{
+    const r=await request('/api/organization-setup/exchange-rates',{method:'PUT',body:{fromCurrency:'GBP',rateOn,expectedId,rate,
+      requestId:randomUUID(),sourceReference:'Synthetic managed-service rate bulletin',reason:'Synthetic finance translation rate'}});
+    assert.equal(r.status,201,JSON.stringify(r.body));
+    return r.body.rate;
+  };
+  const wrong=await setRate('0.9',addUtcDays(initial.rateDate,-1));
+  const command={requestId:randomUUID(),profileId:initial.offer.profileId,rateId:wrong.id,previousId:null,precision:2,rounding:'HALF_EVEN',
+    reason:'Retain synthetic base figures'};
+  assert.equal((await write(2,command)).status,409);
+  assert.equal((await write(2,{...command,rateId:null})).status,409);
+  const exact=await setRate('1.25',initial.rateDate);
+  const save={...command,rateId:exact.id};
+  assert.equal((await write(2,{...save,profileId:randomUUID()})).status,409);
+  await pool.query("create function omit_service_base_audit() returns trigger language plpgsql as $$begin return null;end$$;"
+    +"create trigger omit_service_base_audit before insert on audit_logs for each row when (new.entity_type='Service Base Margin') execute function omit_service_base_audit()");
+  try {
+    const failure=await write(2,save);
+    assert.equal(failure.status,409);
+    assert.equal(failure.body.error.code,'SERVICE_MARGIN_BASE_AUDIT_UNAVAILABLE');
+    assert.equal((await inspect(2)).saved,null);
+  } finally {
+    await pool.query('drop trigger omit_service_base_audit on audit_logs; drop function omit_service_base_audit()');
+  }
+  const concurrent=await Promise.all([write(2,save),write(2,save)]);
+  for(const r of concurrent) assert.equal(r.status,201,JSON.stringify(r.body));
+  assert.equal(concurrent.filter(r=>r.body.replayed).length,1);
+  const first=concurrent[0].body.saved;
+  assert.deepEqual(concurrent[1].body.saved,first);
+  assert.deepEqual(first.result,{version:'managed-service-base-month/1',currency:'USD',
+    billable:'125.00',retainedCost:'69.44',margin:'55.56',marginPercent:'44.45'});
+  assert.equal(first.marginId,initial.marginId);
+  assert.equal(first.rateDate,initial.rateDate);
+  assert.equal(first.rateEvidence.id,exact.id);
+  assert.equal(first.profileId,initial.offer.profileId);
+  assert.equal((await write(2,{...save,reason:'Different reuse of synthetic request'})).status,409);
+  const changed=await setRate('0.50',initial.rateDate,exact.id);
+  assert.equal((await write(2,{...save,requestId:randomUUID(),previousId:first.id})).status,409);
+  const revised=await write(2,{...save,requestId:randomUUID(),rateId:changed.id,previousId:first.id});
+  assert.equal(revised.status,201,JSON.stringify(revised.body));
+  const second=revised.body.saved;
+  assert.deepEqual(second.result,{version:'managed-service-base-month/1',currency:'USD',
+    billable:'50.00',retainedCost:'27.78',margin:'22.22',marginPercent:'44.44'});
+  assert.deepEqual((await inspect(2,1)).saved,first);
+  assert.deepEqual((await inspect(2)).saved,second);
+  assert.equal((await write(1,save)).status,409);
+  const oldSource=await inspect(1);
+  const oldRate=oldSource.offer.rate ?? await setRate('0.5',oldSource.rateDate);
+  const incomplete=await write(1,{...save,requestId:randomUUID(),rateId:oldRate.id,profileId:oldSource.offer.profileId});
+  assert.equal(incomplete.status,201,JSON.stringify(incomplete.body));
+  assert.equal(incomplete.body.saved.result.margin,null);
+  assert.equal(incomplete.body.saved.result.marginPercent,null);
+  const {rows:[negative]}=await pool.query("select service_margin_base_result($1,'USD',1.25,2,'HALF_EVEN') result",
+    [{billable:'-4',retainedCost:'2',margin:'-6'}]);
+  assert.deepEqual(negative.result,{version:'managed-service-base-month/1',currency:'USD',billable:'-5.00',
+    retainedCost:'2.50',margin:'-7.50',marginPercent:null});
+  const {rows:[cap]}=await pool.query("select service_margin_base_rate_date(jsonb_populate_record(null::commercial_service_margin_versions,$1))::text as cap_date",
+    [{month_start:'2020-02-01',created_at:'2020-03-02T00:00:00Z'}]);
+  assert.equal(cap.cap_date,'2020-02-29');
+  const {rows:[unchanged]}=await pool.query('select report from commercial_service_margin_versions where id=$1',[initial.marginId]);
+  assert.deepEqual(unchanged.report,native);
+  await assert.rejects(pool.query('delete from commercial_service_margin_base_versions where id=$1',[first.id]));
+  const {rows:[audit]}=await pool.query("select old_value,new_value from audit_logs where entity_type='Service Base Margin' and entity_id=$1",[second.id]);
+  assert.deepEqual(audit,{old_value:{id:first.id},new_value:{id:second.id,marginId:initial.marginId,profileId:second.profileId,
+    rateId:changed.id,rateDate:initial.rateDate,revision:2}});
+  await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.service_margin.record'");
+  try {
+    assert.deepEqual((await inspect(2)).saved,second);
+    assert.equal((await write(2,save)).status,403);
+  } finally {
+    await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.service_margin.record'");
+  }
 }

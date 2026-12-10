@@ -2,6 +2,7 @@ import {registerMilestoneEarnedRoutes} from './milestone-earned.mjs';
 import {fixedFeeBaseForecast} from './fixed-fee-base-forecast.mjs';
 import {baseCurrencyRevisionQuery,baseCurrencyRevisionCommand} from './base-currency-revision.mjs';
 import {retainerBaseStatement} from './retainer-base-statement.mjs';
+import {serviceMarginBase,serviceMarginBaseCommand} from './service-margin-base.mjs';
 import {assignmentCommand as poRiskAssignments,orderAssignments} from './purchase-order-assignments.mjs';
 import {fixedFeeStatement,fixedFeeStatementCommand,fixedFeeStatementGrant,fixedFeeStatementQuery} from './fixed-fee-statement.mjs';
 import {fixedFeeProgress,progressCommand,progressGrant,progressQuery} from './fixed-fee-progress.mjs';
@@ -114,6 +115,9 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='MFT01')res.status(409).json({error:{code:'TRANSITION_UNAVAILABLE',message:'Inspect the current transition evidence.'}});
       else if(error?.code==='MGM01')res.status(403).json({error:{code:'MARGIN_DENIED',message:'Current reporting authority is required.'}});
       else if(error?.code==='MGM02')res.status(409).json({error:{code:'MARGIN_CHANGED',message:'Inspect the current period again.'}});
+      else if(error?.code==='SMB01')res.status(403).json({error:{code:'MARGIN_DENIED',message:'Current managed-service reporting and worker access are required.'}});
+      else if(error?.code==='SMB02')res.status(409).json({error:{code:'SERVICE_MARGIN_BASE_CHANGED',message:'Inspect the retained month, dated rate and latest conversion again.'}});
+      else if(error?.code==='SMB03')res.status(409).json({error:{code:'SERVICE_MARGIN_BASE_AUDIT_UNAVAILABLE',message:'The conversion could not be retained with its audit evidence.'}});
       else if(error?.code==='PCE01')res.status(403).json({error:{code:'PROJECT_COST_DENIED',message:'Independent scoped finance authority is required.'}});
       else if(error?.code==='PCE02')res.status(409).json({error:{code:'PROJECT_COST_INVALID',message:'Review the project dates and current cost decision.'}});
       else if(permission===forecastGrant && error?.code==='MEC03')res.status(409).json({error:{code:'FORECAST_SOURCE_CHANGED',message:'The retained forecast work or labor-cost evidence did not match. Inspect the current forecast again.'}});
@@ -250,6 +254,10 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   const marginPath='/engagements/:id/service-period-margin';
   router.get(marginPath,handle(marginQuery,false,(c,r,input)=>servicePeriodMargin(c,r,input,buildEmployeeScopeWhere)));
   router.post(marginPath,handle(marginCommand,true,(c,r,input)=>servicePeriodMargin(c,r,input,buildEmployeeScopeWhere,audit),marginRecordGrant,true));
+  const baseMarginPath=marginPath+'/:monthStart/versions/:version/base-currency';
+  router.all(baseMarginPath,(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+  router.get(baseMarginPath,handle(baseCurrencyRevisionQuery,false,(c,r,i)=>serviceMarginBase(c,r,i,buildEmployeeScopeWhere)));
+  router.post(baseMarginPath,handle(serviceMarginBaseCommand,true,(c,r,i)=>serviceMarginBase(c,r,i,buildEmployeeScopeWhere,audit),marginRecordGrant));
   const effortCostPath='/engagements/:id/service-unit-evidence/:evidenceId/effort-cost';
   router.get(effortCostPath,handle(workspaceQuerySchema,false,(c,r)=>serviceEffortCost(c,r)));
   router.post(effortCostPath,handle(effortCostCommand,true,(c,r,input)=>serviceEffortCost(c,r,input,audit),effortCostGrant));
