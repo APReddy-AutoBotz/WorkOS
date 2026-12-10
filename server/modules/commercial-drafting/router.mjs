@@ -123,7 +123,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='MEV01')res.status(403).json({error:{code:'MILESTONE_EARNED_DENIED',message:'Current independent milestone valuation authority is required.'}});
       else if(error?.code==='MEV02')res.status(409).json({error:{code:'MILESTONE_EARNED_CHANGED',message:'Inspect the dated policy, scoped acceptance and currency evidence again.'}});
       else if(error?.code==='MEV03')res.status(409).json({error:{code:'MILESTONE_EARNED_AUDIT_UNAVAILABLE',message:'The milestone valuation requires its audit receipt.'}});
-      else if(req.path.includes('/milestone-earned/') && error?.code==='CTM04')res.status(409).json({error:{code:'MILESTONE_EARNED_PERIOD_CLOSED',message:'The acceptance date requires open financial period coverage.'}});
+      else if(error?.code==='CTM04' && req.path?.includes('/milestone-earned/'))res.status(409).json({error:{code:'MILESTONE_EARNED_PERIOD_CLOSED',message:'The acceptance date requires open financial period coverage.'}});
       else if(error?.code==='FFC01')res.status(403).json({error:{code:'BASE_FORECAST_DENIED',message:'Current forecast and margin access are required.'}});
       else if(error?.code==='FFC02')res.status(409).json({error:{code:'BASE_FORECAST_CHANGED',message:'Inspect the dated rate and latest conversion again.'}});
       else if(error?.code==='FFC03')res.status(409).json({error:{code:'BASE_FORECAST_AUDIT_UNAVAILABLE',message:'The forecast conversion could not be retained with its audit evidence.'}});
