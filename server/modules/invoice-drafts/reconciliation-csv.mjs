@@ -162,5 +162,19 @@ export const portfolioReconciliationCsv = (scope, report) => {
         signal.owner, signal.reason, signal.action]);
     }
   }
+  if (report.baseCurrency) {
+    const {fxRateOn,fxPrecision,fxRounding,target,profileId,rates,controls,totals}=report.baseCurrency;
+    const byCurrency=new Map(rates.map(rate=>[rate.currency,rate]));
+    columns.push('base_currency','base_profile_id','fx_rate_date','fx_precision','fx_rounding','fx_rate_id',
+      'fx_rate_revision','fx_rate_source','fx_units_per_source','base_amount');
+    const currencyColumn=columns.indexOf('currency');
+    let control=0, total=0;
+    for (const row of rows.slice(1)) {
+      const amount=row[0]==='CONTROL' ? controls[control++] : row[0]==='REGISTER_STATE' ? totals[total++] : null;
+      const rate=amount===null ? null : byCurrency.get(row[currencyColumn]);
+      row.push(target??'',profileId??'',fxRateOn,fxPrecision,fxRounding,rate?.rateId??'',rate?.revision??'',
+        rate?.sourceReference??'',rate?.rate??'',amount??'');
+    }
+  }
   return rows.map((cells) => cells.map(quoteCsvCell).join(',')).join('\r\n') + '\r\n';
 };

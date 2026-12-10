@@ -10,6 +10,7 @@ import {
 } from './reconciliation-csv.mjs';
 import { readChargeBalances, readChargeControls, readChargeUnbatchedAging } from './charge-reconciliation.mjs';
 import {unbatchedAgingPolicy} from './unbatched-aging.mjs';
+import {addPortfolioBaseCurrency, portfolioCurrencyInput, validPortfolioCurrencyInput} from './reconciliation-base-currency.mjs';
 import { combinePortfolioReconciliation, readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
 import { milestoneBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { Router } from 'express';
@@ -470,9 +471,10 @@ export const createInvoiceDraftRouter = (o) => {
     };
   };
   const chargeReportFromPath = path => contractChargeSources.find(charge => charge.path === path);
-  const authorizeReconciliation = (c, r, path, exporting = false) => {
+  const authorizeReconciliation = (c, r, path, exporting = false, baseCurrency = false) => {
     const extras = ['commercial.invoice_export.view'];
     if (exporting) extras.push('reports.export');
+    if (baseCurrency) extras.push('settings.manage');
     if (path === 'all' || path === 'both' || path === 'milestone') extras.push('commercial.milestone_billing.view');
     const charge = chargeReportFromPath(path);
     const reports = path === 'all' ? contractChargeSources : charge ? [charge] : [];
@@ -497,6 +499,7 @@ export const createInvoiceDraftRouter = (o) => {
     start: z.string().date(),
     end: z.string().date(),
     source: z.enum(['all', 'both', ...portfolioSources]),
+    ...portfolioCurrencyInput,
     agingAfter: z.string().length(47).refine(value => {
       const [date, item] = value.split('/');
       return z.string().date().safeParse(date).success && uuid.safeParse(item).success;
@@ -533,7 +536,8 @@ export const createInvoiceDraftRouter = (o) => {
     for (const source of portfolioSources) {
       reports.push(await readPortfolioSource(c,r,{...filters,source},includeToken,policy));
     }
-    return combinePortfolioReconciliation(reports,includeToken);
+    const report=combinePortfolioReconciliation(reports,includeToken);
+    return filters.fxRateOn ? addPortfolioBaseCurrency(c,reportScope(r),report,filters) : report;
   };
   router.get(
     '/reconciliation/portfolio',
@@ -545,10 +549,10 @@ export const createInvoiceDraftRouter = (o) => {
             forExport: z.literal('true').optional(),
           })
           .strict()
-          .refine((v) => v.start <= v.end),
+          .refine((v) => v.start <= v.end && validPortfolioCurrencyInput(v)),
         r.query,
       );
-      await authorizeReconciliation(c, r, q.source);
+      await authorizeReconciliation(c, r, q.source, false, Boolean(q.fxRateOn));
       const value = await portfolioReport(c, r, q, Boolean(q.forExport));
       return reportResult(c, r, value, value.exceptionCount > 0
         ? { reportKind: 'portfolio', sourceType: q.source, selection: [q.start, q.end] }
@@ -577,17 +581,18 @@ export const createInvoiceDraftRouter = (o) => {
             z
               .object({ ...command, ...portfolioFilters })
               .strict()
-              .refine((v) => v.start <= v.end),
+              .refine((v) => v.start <= v.end && validPortfolioCurrencyInput(v)),
             r.body,
           )
         : parse(z.object({ ...command, engagementId: id }).strict(), r.body);
       fence(r, d.expectedOwnerKey);
-      await authorizeReconciliation(c, r, portfolio ? d.source : null, true);
+      await authorizeReconciliation(c, r, portfolio ? d.source : null, true, Boolean(d.fxRateOn));
       const value = portfolio
         ? await portfolioReport(c, r, d, true)
         : await report(c, r, d.engagementId);
       const filters = portfolio
-        ? { start: d.start, end: d.end, source: d.source, ...(d.agingAfter ? {agingAfter: d.agingAfter} : {}) }
+        ? { start: d.start, end: d.end, source: d.source, ...(d.agingAfter ? {agingAfter: d.agingAfter} : {}),
+            ...(d.fxRateOn ? {fxRateOn:d.fxRateOn,fxPrecision:d.fxPrecision,fxRounding:d.fxRounding} : {}) }
         : { engagementId: d.engagementId };
       const prior = (
         await c.query(
@@ -605,6 +610,8 @@ export const createInvoiceDraftRouter = (o) => {
         throw fail(409, 'BILLING_REPORT_STALE', 'The report changed. Reload before exporting.');
       if (value.exceptionCount)
         throw fail(409, 'BILLING_REPORT_EXCEPTION', 'Resolve reconciliation exceptions before exporting.');
+      if (value.baseCurrency && !value.baseCurrency.available)
+        throw fail(409, 'BILLING_FX_INCOMPLETE', 'Configure the base currency and all required exchange rates before exporting this view.');
       const csv = portfolio
           ? portfolioReconciliationCsv(reportScope(r), value)
           : reconciliationCsv(reportScope(r), value, value.reportToken),
@@ -633,6 +640,8 @@ export const createInvoiceDraftRouter = (o) => {
           artifactBytes: bytes,
           ...(portfolio
             ? { controlCount: value.controls.length, registerStateCount: value.totals.length,
+                ...(value.baseCurrency ? {baseCurrency:{target:value.baseCurrency.target,profileId:value.baseCurrency.profileId,
+                  rates:value.baseCurrency.rates}} : {}),
                 ...(value.aging ? {aging: {asOf: value.aging.asOf, maxAgeDays: value.aging.maxAgeDays,
                   signalCount: value.aging.signals.length, next: value.aging.next}} : {}) }
             : { itemCount: value.items.length }),

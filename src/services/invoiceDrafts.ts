@@ -443,6 +443,41 @@ const combinedPortfolioTotals = {
     chargePortfolioTotals.totals.element.safeExtend({billingSource:chargeSources}),
   ])),
 };
+const portfolioCurrencyFields = {
+  fxRateOn: date,
+  fxPrecision: z.enum(['0', '1', '2', '3', '4']),
+  fxRounding: z.enum(['HALF_UP', 'HALF_EVEN', 'DOWN']),
+};
+const portfolioCurrencyInput = z.object(portfolioCurrencyFields).strict();
+export type PortfolioCurrencyInput = z.infer<typeof portfolioCurrencyInput>;
+
+const currencyCode = z.string().regex(/^[A-Z]{3}$/);
+const baseAmount = z.string().max(60).regex(/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/).nullable();
+const portfolioBaseCurrency = z.object({
+  ...portfolioCurrencyFields,
+  target: currencyCode.nullable(),
+  profileId: uuid.nullable(),
+  available: z.boolean(),
+  missingCurrencies: z.array(currencyCode),
+  rates: z.array(z.object({
+    currency: currencyCode,
+    rate: z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d{1,12})?$/).refine(value => /[1-9]/.test(value)),
+    rateId: uuid.nullable(),
+    revision: z.number().int().positive().nullable(),
+    sourceReference: z.string().nullable(),
+  }).strict()),
+  controls: z.array(baseAmount),
+  totals: z.array(baseAmount),
+}).strict();
+
+const matchesCurrencySelection = (
+  actual?: Partial<PortfolioCurrencyInput>,
+  expected?: PortfolioCurrencyInput,
+) =>
+  actual?.fxRateOn === expected?.fxRateOn &&
+  actual?.fxPrecision === expected?.fxPrecision &&
+  actual?.fxRounding === expected?.fxRounding;
+
 const chargeReport = async(engagementId:string,c:RateContext|null, includeControls:boolean,source:ChargeReportSource)=>{
     const allowed=()=>canReadChargeReport(source) && hasRatePermission('commercial.invoice_export.view');
     if (!allowed() || !id.safeParse(engagementId).success) return bad();
@@ -497,16 +532,19 @@ export const invoiceDrafts = {
     source: PortfolioSource,
     c: RateContext | null,
     agingAfter?: string,
+    fx?: PortfolioCurrencyInput,
   ) => {
     if (agingAfter !== undefined && !agingCursor.safeParse(agingAfter).success) return bad();
+    if (fx && !portfolioCurrencyInput.safeParse(fx).success) return bad();
     const allowed = () =>
       hasRatePermission('commercial.invoice_export.view') &&
-      canReadPortfolioSource(source);
+      canReadPortfolioSource(source) &&
+      (!fx || (source === 'all' && hasRatePermission('settings.manage')));
     if (!date.safeParse(start).success || !date.safeParse(end).success || start > end || !allowed())
       return bad();
     const raw = await call(
       'GET',
-      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',...(agingAfter ? {agingAfter} : {})}),
+      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',...(agingAfter ? {agingAfter} : {}),...fx}),
       c,
       'view',
     );
@@ -520,6 +558,7 @@ export const invoiceDrafts = {
         source: portfolioSource,
         asOf: instant,
         ...(source==='all' ? combinedPortfolioTotals : source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
+        baseCurrency: portfolioBaseCurrency.optional(),
         aging: z.object({
           asOf: date, maxAgeDays: z.number().int().nonnegative(), after: agingCursor.nullable(), next: agingCursor.nullable(),
           signals: z.array(z.object({
@@ -541,9 +580,32 @@ export const invoiceDrafts = {
       parsed.data.start !== start ||
       parsed.data.end !== end ||
       parsed.data.source !== source ||
-      (parsed.data.aging?.after ?? null) !== (agingAfter ?? null)
+      (parsed.data.aging?.after ?? null) !== (agingAfter ?? null) ||
+      !matchesCurrencySelection(parsed.data.baseCurrency, fx)
     )
       return bad();
+    const {baseCurrency, controls, totals} = parsed.data;
+    if (baseCurrency) {
+      const {available, target, profileId, rates, missingCurrencies} = baseCurrency;
+      const nativeCurrencies = new Set([...controls, ...totals].map(row => row.currency));
+      const covered = [...rates.map(rate => rate.currency), ...missingCurrencies];
+      if (
+        Boolean(target) !== Boolean(profileId) ||
+        available !== Boolean(profileId && missingCurrencies.length === 0) ||
+        covered.length !== nativeCurrencies.size ||
+        new Set(covered).size !== nativeCurrencies.size ||
+        covered.some(currency => !nativeCurrencies.has(currency)) ||
+        (!profileId && rates.length > 0) ||
+        rates.some(rate => rate.currency === target
+          ? rate.rate !== '1' || rate.rateId !== null || rate.revision !== null || rate.sourceReference !== null
+          : rate.rateId === null || rate.revision === null || rate.sourceReference === null) ||
+        baseCurrency.controls.length !== controls.length ||
+        baseCurrency.totals.length !== totals.length ||
+        [...baseCurrency.controls, ...baseCurrency.totals].some(value =>
+          available !== (value !== null) ||
+          (value !== null && (value.split('.')[1]?.length ?? 0) !== Number(baseCurrency.fxPrecision)))
+      ) return bad();
+    }
     return parsed.data;
   },
 
@@ -758,6 +820,7 @@ export const invoiceDrafts = {
           end: string;
           source: PortfolioSource;
           aging?: {after?: string | null};
+          baseCurrency?: PortfolioCurrencyInput;
           reportToken: string;
           version: 'workos.portfolio-reconciliation/1';
         },
@@ -773,11 +836,17 @@ export const invoiceDrafts = {
     )
       return bad();
     const portfolio = 'source' in report;
+    const fx = portfolio && report.baseCurrency
+      ? {fxRateOn: report.baseCurrency.fxRateOn, fxPrecision: report.baseCurrency.fxPrecision,
+          fxRounding: report.baseCurrency.fxRounding}
+      : undefined;
+    if (fx && !portfolioCurrencyInput.safeParse(fx).success) return bad();
     const filters = portfolio
       ? { start: report.start, end: report.end, source: report.source,
-          ...(report.aging?.after ? {agingAfter:report.aging.after} : {}) }
+          ...(report.aging?.after ? {agingAfter:report.aging.after} : {}), ...fx }
       : { engagementId: report.engagementId };
-    const allowedSource=()=>portfolio ? canReadPortfolioSource(report.source)
+    const allowedSource=()=>portfolio ? canReadPortfolioSource(report.source) &&
+      (!fx || (report.source === 'all' && hasRatePermission('settings.manage')))
       : report.version!=='workos.milestone-reconciliation/1' || hasRatePermission('commercial.milestone_billing.view');
     if (!allowedSource()) return bad();
     const raw = await call(
@@ -818,6 +887,9 @@ export const invoiceDrafts = {
             end: date,
             source: portfolioSource,
             agingAfter: agingCursor.optional(),
+            fxRateOn: portfolioCurrencyFields.fxRateOn.optional(),
+            fxPrecision: portfolioCurrencyFields.fxPrecision.optional(),
+            fxRounding: portfolioCurrencyFields.fxRounding.optional(),
             version: z.literal('workos.portfolio-reconciliation/1'),
           })
           .strict(),
@@ -836,7 +908,8 @@ export const invoiceDrafts = {
         out.data.start !== report.start ||
         out.data.end !== report.end ||
         out.data.source !== report.source ||
-        (out.data.agingAfter ?? null) !== (report.aging?.after ?? null)
+        (out.data.agingAfter ?? null) !== (report.aging?.after ?? null) ||
+        !matchesCurrencySelection(out.data, fx)
       )
         return bad();
     } else if (portfolio || out.data.engagementId !== report.engagementId) return bad();

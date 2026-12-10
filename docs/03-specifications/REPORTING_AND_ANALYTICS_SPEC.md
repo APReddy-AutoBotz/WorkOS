@@ -98,6 +98,8 @@ Materialized views/jobs may improve performance but retain refresh time/version 
 
 The All billing sources portfolio runs T&M, accepted milestone, fixed-fee installment, retainer period, managed-service unit and managed-service period reconciliation in one scoped database snapshot. The viewer needs the existing report access for all six sources. Control totals and register states carry their billing source and currency, and the aging list pages the combined eligible records by date and register ID. The audited CSV uses the inspected report token, including the component report evidence. A control exception or lost permission prevents export.
 
+Viewers with Settings management permission can compare the combined control totals and register states in the organization base currency. They select one rate date, decimal precision and rounding method. The report uses the organization profile effective on the selected date and the current directed rate revision for that exact date in the active legal entity. It uses a factor of one when the native and base currencies match. The comparison preserves the native rows and applies decimal rounding to each displayed total. Missing profile or rate coverage withholds all base amounts and blocks export of the comparison. The export audit retains the profile, selected inputs and rate revisions, and any revision change requires a fresh inspection.
+
 ## Scope and exports
 
 Server-side permission and organization/entity scope apply before aggregation and drilldown. Report export uses the same scoped query, records filters/as-of/version, output hash/reference and audit event. Cost/margin columns require separate permissions.
