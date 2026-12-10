@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-OPS-001/003/008/010. The release Compose profile resolves the migration and app services to the same verified local image and fails when the selected image is unavailable. The hosted regression checks the created container image IDs and the database readiness and migration-success dependencies. [Release Compose regression](../../tests/release-image-compose-smoke.mjs) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container)
+
 WOS-IAM-007 and WOS-NFR-REL-003. Permission Settings applies committed role and grant values and reloads current permissions after an interrupted response. The Chromium regression checks sparse role settings, a refused removal, an interrupted acknowledgement and eventual read recovery. [Chromium and PostgreSQL regression](../../tests/permission-preview-journey-browser-smoke.mjs)
 
 WOS-IAM-003/005/007. Access Preview uses the server's effective permission set for one directly assigned role and checks account status and legal-entity membership. The PostgreSQL case compares both roles of one account with their session permission lists and verifies grant revocation and scope refusal. [Regression](../../tests/protected-identity-administration-postgres-smoke.mjs) · [Access review](../03-specifications/ORGANIZATION_AND_SETUP_SPEC.md#access-review)
