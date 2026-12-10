@@ -2,6 +2,7 @@ import {canonicalHours} from '../../../shared/work-hours.mjs';
 import {z} from 'zod';
 import {decimalAmount,fail} from './contracts.mjs';
 import {assertCommercialAuthority} from './service.mjs';
+import {useScopedFixedFeeAudit} from './fixed-fee-audit.mjs';
 import {assertElapsedReadScope} from './fixed-fee-elapsed.mjs';
 
 export const prepareCostGrant='commercial.project_costs.prepare';
@@ -68,7 +69,12 @@ export async function projectCosts(client,req,input,workerScope,audit) {
       returning ${auditRow} source`,[...args,input.id,input.day,input.reference,input.amount,actor,input.projectId]));
     if(!saved)fail(404,'PROJECT_COST_UNAVAILABLE','Project unavailable for this engagement.');
   }
+  const scopedAudit=await useScopedFixedFeeAudit(client,req);
+  const auditState=row=>row ? {id:row.id,bindingId:row.binding_id,incurredOn:row.incurred_on,
+    currency:row.currency,status:row.decision??'Pending'} : null;
   await audit(client,req,{module:'Commercial Drafting',entityType:'Project Cost',entityId:input.id,action:input.decision??'Prepared',
-    oldValue:prior?.source??null,newValue:saved.source,source:'Web',details:input.reason??input.reference});
+    oldValue:scopedAudit?auditState(prior?.source):prior?.source??null,
+    newValue:scopedAudit?auditState(saved.source):saved.source,source:'Web',
+    details:scopedAudit?'Project cost evidence retained in the scoped ledger.':input.reason??input.reference});
   return {id:input.id};
 }

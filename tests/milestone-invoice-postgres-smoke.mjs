@@ -1,7 +1,15 @@
+import {verifyCorrectionReviewReplacement} from './support/invoice-correction-replacement-test.mjs';
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {waitForAdvisoryWaiter} from './support/lifecycle-lock-test.mjs';
+import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/project-mutation.mjs';
+import {assertReviewCancellationAudit,reviewCancellationAudit,withLegacyReviewAudit} from './support/invoice-review-audit-test.mjs';
 import { runMigrations } from '../server/migration-runner.mjs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {assertInvoiceCorrectionDecisionAudit} from './support/invoice-correction-decision-audit.mjs';
+import {assertPoCommitmentAudit} from './support/invoice-po-commitment-audit-test.mjs';
+import {assertReversalLifecycleAudit,withIncompleteReversalAudit} from './support/invoice-reversal-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -19,6 +27,12 @@ import { shiftCapacityDate } from '../shared/worker-capacity.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
+import { readApprovedCreditsAwaitingRegistration, readClosureApprovedCreditDependencies } from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
+import { readMilestoneSettlement, readClosureMilestoneDependencies } from '../server/modules/commercial-drafting/closure-milestone-settlement.mjs';
+import { readClosureBillingCounts } from '../server/modules/commercial-drafting/closure-billing.mjs';
+import { readClosureBillingRegisterDependencies } from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
+import { readBillingEligibilityReviews, readClosureBillingEligibilityDependencies } from '../server/modules/commercial-drafting/closure-eligibility-reviews.mjs';
+import { readClosurePurchaseOrders, readClosurePurchaseOrderDependencies } from '../server/modules/commercial-drafting/closure-purchase-orders.mjs';
 import { chromium } from 'playwright';
 
 const ok = (r, status = 200) => {
@@ -26,6 +40,12 @@ const ok = (r, status = 200) => {
   return r.body;
 };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
+await withCommercialDatabase(async ({pool})=>{
+  await withCommercialMigrationsThrough(182,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('183_wos06_invoice_settlement_lifecycle_lock'));
+  assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+});
+
 for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await withCommercialMigrationsThrough(verifyPurchaseOrder ? 81 : 67,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const fx = await seedWorkApproval(pool),
@@ -53,6 +73,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
     'integrations.invoice_alert_routes.manage',
     'commercial.invoice_batch.confirm',
     'employees.view',
+    'projects.view',
+    'allocations.view',
+    'timesheets.submit',
     'notifications.view',
   ];
   for (const permission of permissions)
@@ -61,7 +84,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       [permission],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, unbatchedMaxAgeDays: 0, onServerError: (s) => process.stderr.write(s) },
     async ({ request, baseUrl: apiUrl, tokenFor }) => {
       const end = shiftCapacityDate(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-MILESTONE', {
@@ -116,6 +139,29 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         }),
         201,
       );
+      const closurePath = `/lifecycle/Engagement/${roots.engagement.id}/readiness`;
+      const reviewCounts = (pending,needsRevalidation=0)=>({pending,needsRevalidation});
+      const settlementActor={organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},
+        user:{sub:ids.manager.id,activeRole:ids.manager.role}};
+      // This part runs before upgrade, when the full readiness endpoint needs
+      // workforce schema that the historical fixture intentionally lacks.
+      const milestoneReviews=async (actor=settlementActor)=>(await readBillingEligibilityReviews(
+        pool,actor,[roots.engagement.id],null,()=>'true',
+      )).milestone;
+      const readSettlement=(client=pool)=>readMilestoneSettlement(client,settlementActor,[roots.engagement.id]);
+      const readMilestoneBlockers=(client=pool)=>readClosureMilestoneDependencies(client,settlementActor,[roots.engagement.id]);
+      const readCreditBlockers=(client=pool)=>readClosureApprovedCreditDependencies(client,settlementActor,[roots.engagement.id],null);
+      const readLedger=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingLedger.MILESTONE_ACCEPTANCE;
+      const readRegisterBlockers=client=>readClosureBillingRegisterDependencies(client,settlementActor,[roots.engagement.id],null);
+      const readTerms=async client=>(await readClosureBillingCounts(client,settlementActor,[roots.engagement.id],null,()=>'true')).billingByContractVersion.MILESTONE_ACCEPTANCE;
+      const ledgerCharge=(state,confirmationExceptions=0)=>({currency:'USD',state,count:1,gross:'125.15',credits:'0',net:'125.15',confirmationExceptions});
+      const confirmedCredit={currency:'USD',state:'confirmed',count:1,gross:'0',credits:'-125.15',net:'-125.15',confirmationExceptions:0};
+      const expectedSettlement=(changes={},reconciled=false)=>({
+        acceptedCount:1,reconciledCount:reconciled?1:0,unverifiedCount:0,truncated:false,
+        milestones:[{milestoneId:milestone.id,engagementId:roots.engagement.id,engagementCode:roots.engagement.code,
+          code:'SYN-MILESTONE-1',reconciled,evidence:{currency:'USD',charge:'125.15',registeredCredits:'0',confirmedNet:null,
+            missingRegistration:0,pendingConfirmation:1,pendingCorrections:0,correctionsAwaitingRegistration:0,...changes}}],
+      });
       const route = '/api/v1/milestone-billing',
         initial = ok(await request(route + '/policies?engagementId=' + roots.engagement.id)),
         definition = {
@@ -215,6 +261,12 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         201,
       ).approval;
       assert.equal(created.state.status, 'Pending');
+      assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      assert.deepEqual(await readClosureBillingEligibilityDependencies(pool,settlementActor,[roots.engagement.id],roots.project.id),
+        {milestone:['awaitingDecision'],tm:[]});
+      assert.equal(await milestoneReviews({...settlementActor,organizationScope:{
+        ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
+      }}),null);
       assert.equal(
         ok(await request(route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }))
           .replayed,
@@ -254,6 +306,18 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         first = ok(await decision(ids.manager, 0, 'Approved', firstKey), 201);
       assert.equal(first.approval.state.status, 'Pending');
       assert.equal(first.eventId, null);
+      assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      if (verifyPurchaseOrder) {
+        await pool.query("update users set status='Inactive' where id=$1",[ids.second.id]);
+        try {
+          assert.deepEqual(await milestoneReviews(),reviewCounts(0,1));
+        } finally {
+          await pool.query("update users set status='Active' where id=$1",[ids.second.id]);
+        }
+        assert.deepEqual(await milestoneReviews(),reviewCounts(1));
+      }
+      assert.deepEqual(await readSettlement(),{acceptedCount:0,reconciledCount:0,unverifiedCount:0,truncated:false,milestones:[]});
+      assert.deepEqual(await readMilestoneBlockers(),['milestonesAwaitingAcceptance']);
       assert.equal(ok(await decision(ids.manager, 0, 'Approved', firstKey)).replayed, true);
       assert.equal(
         (
@@ -266,6 +330,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       const finalKey = randomUUID(),
         final = ok(await decision(ids.second, 1, 'Approved', finalKey), 201);
       assert.equal(final.approval.state.status, 'Approved');
+      assert.deepEqual(await milestoneReviews(),reviewCounts(0));
       assert(final.eventId && final.itemId);
       assert.equal(ok(await decision(ids.second, 1, 'Approved', finalKey)).itemId, final.itemId);
       const register = ok(await request(route + '/register'));
@@ -274,6 +339,38 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       assert.equal(register.items[0].id, final.itemId);
       assert.equal(register.items[0].evidence.milestoneId, milestone.id);
       assert.equal(register.items[0].currency, 'USD');
+      assert.deepEqual(await readSettlement(),expectedSettlement());
+      assert.deepEqual(await readMilestoneBlockers(),['milestoneChargesAwaitingSettlement']);
+      assert.deepEqual(await readRegisterBlockers(pool),['awaitingBillingConfirmation']);
+      assert.equal(await readMilestoneSettlement(pool,{...settlementActor,organizationScope:{
+        ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
+      }},[roots.engagement.id]),null);
+      const unchecked=await pool.connect();
+      try {
+        await unchecked.query('begin');
+        await unchecked.query(`create temporary table approved_unbilled_items on commit drop as
+          select * from public.approved_unbilled_items where id<>$1`,[final.itemId]);
+        assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
+        assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
+        assert.deepEqual(await readTerms(unchecked),[{...ledgerCharge('missingRegistration'),contractVersionId:roots.pin,contractVersion:1}]);
+        assert.deepEqual(await readRegisterBlockers(unchecked),['missingRegisterItem']);
+        await unchecked.query(`insert into approved_unbilled_items
+          select * from public.approved_unbilled_items where id=$1`,[final.itemId]);
+        await unchecked.query('update approved_unbilled_items set version=version+1 where id=$1',[final.itemId]);
+        assert.deepEqual(await readSettlement(unchecked),expectedSettlement({missingRegistration:1,pendingConfirmation:0}));
+        assert.deepEqual(await readLedger(unchecked),[ledgerCharge('missingRegistration')]);
+        assert.deepEqual(await readRegisterBlockers(unchecked),['missingRegisterItem']);
+        await unchecked.query('drop table pg_temp.approved_unbilled_items');
+        await unchecked.query(`create temporary table billing_eligibility_events on commit drop as
+          select * from public.billing_eligibility_events where id=$1`,[final.eventId]);
+        await unchecked.query(`update billing_eligibility_events set billing_evidence=billing_evidence-'contractVersionId'`);
+        assert.deepEqual(await readTerms(unchecked),[{...ledgerCharge('awaitingConfirmation'),contractVersionId:null,contractVersion:null}]);
+        assert.deepEqual(await readRegisterBlockers(unchecked),['awaitingBillingConfirmation','unverifiedBillingSource']);
+        await unchecked.query('update billing_eligibility_events set milestone_decision_id=null');
+        assert.deepEqual(await readMilestoneBlockers(unchecked),['unverifiedMilestoneSettlement','milestoneChargesAwaitingSettlement']);
+      } finally {
+        try {await unchecked.query('rollback');} finally {unchecked.release();}
+      }
       assert.equal(
         (
           await pool.query(
@@ -344,13 +441,16 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
       const uiDraft = ok(await request(drafts + '/batches', { method: 'POST', body: create }), 201);
       const vite = await startFixtureServer({
         root: fileURLToPath(new URL('../', import.meta.url)),
-        fixtures: ['milestone-invoice-draft', 'milestone-invoice-confirmation', 'invoice-csv'],
+        fixtures: ['milestone-invoice-draft', 'milestone-invoice-confirmation', 'invoice-csv', 'commercial-lifecycle'],
         apiUrl,
       });
       let browser, context;
       try {
         const origin = vite.url;
-        browser = await chromium.launch({ headless: true });
+        browser = await chromium.launch({
+          headless: true,
+          ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath: process.env.WORKOS_CHROMIUM_PATH} : {}),
+        });
         context = await browser.newContext({ viewport: { width: 1600, height: 1200 }, timezoneId: 'UTC' });
         await context.addInitScript(
           ({ user, scope, token }) => {
@@ -524,8 +624,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           true,
         );
         if (verifyPurchaseOrder) {
-          const upgrade=await migrateCommercialDatabase(pool);
-          assert.deepEqual(upgrade.applied,expectedMigrationsFrom('082_wos06_invoice_review_identity'));
+          const upgrade=await withCommercialMigrationsThrough(221,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+          const recoveryUpgrade=expectedMigrationsFrom('222_wos06_invoice_correction_review_replacement');
+          assert.deepEqual(upgrade.applied,expectedMigrationsFrom('082_wos06_invoice_review_identity').slice(0,-recoveryUpgrade.length));
           const instancePath=invoiceApproval+'/instances/'+firstReview.id;
           const actorView=()=>request(instancePath,{identity:ids.manager});
           assert.equal(ok(await actorView()).approval.current,true);
@@ -546,18 +647,28 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           assert.equal(blocked.status,409,JSON.stringify(blocked.body));
           assert.equal((await pool.query('select 1 from invoice_batch_approval_transitions where instance_id=$1',[firstReview.id])).rowCount,0);
         }
-        const withdrawn = ok(
-          await request(invoiceApproval + '/instances/' + firstReview.id + '/withdrawals', {
-            method: 'POST',
-            identity: ids.requester,
-            body: {
-              expectedOwnerKey: requesterInvoiceKey,
-              requestId: randomUUID(),
-              reason: 'Synthetic review withdrawal',
-            },
-          }),
-          201,
-        );
+        const withdraw = () => request(invoiceApproval + '/instances/' + firstReview.id + '/withdrawals', {
+          method: 'POST',
+          identity: ids.requester,
+          body: {
+            expectedOwnerKey: requesterInvoiceKey,
+            requestId: randomUUID(),
+            reason: 'Synthetic review withdrawal',
+          },
+        });
+        const withdrawalResponse = verifyPurchaseOrder
+          ? await withdraw() : await withLegacyReviewAudit(pool,true,withdraw);
+        const withdrawn = ok(withdrawalResponse,201);
+        if (verifyPurchaseOrder) {
+          await assertReviewCancellationAudit(pool,{instanceId:firstReview.id,batchId:draft.batch.id,
+            actor:ids.requester,headers:withdrawalResponse.response.headers,reason:'Scoped review withdrawal.'});
+        } else {
+          const historicalAudit = await reviewCancellationAudit(pool,firstReview.id);
+          assert.equal(historicalAudit.length,1);
+          assert.equal(historicalAudit[0].old_value,null);
+          assert.deepEqual(historicalAudit[0].new_value,{batchId:draft.batch.id,instanceId:firstReview.id,
+            invalidationId:historicalAudit[0].entity_id});
+        }
         assert.equal(withdrawn.approval.state.status, 'Cancelled');
         assert.equal(ok(await request(drafts + '/batches/' + draft.batch.id)).batch.state, 'Draft');
         assert.equal(
@@ -723,6 +834,13 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(csvSource.sourceCurrent, true);
         const poLine = csvSource.lines[0];
         const orderPath = csv + '/batches/' + draft.batch.id + '/lines/' + poLine.lineId + '/purchase-order';
+        const orderTotals=(committed,consumed,count=0,amount='0',remaining='24.8500')=>({
+          currency:'USD',committed,consumed,remaining,confirmationExceptions:{count,amount},
+        });
+        const committedOrder=orderTotals('125.1500','0');
+        const confirmedOrder=orderTotals('0','125.1500');
+        const closureOrders=async()=>ok(await request(closurePath)).evidence;
+        const orderPreflight=(client=pool)=>readClosurePurchaseOrderDependencies(client,settlementActor,roots.contract.id);
         if (verifyPurchaseOrder) {
           await page.goto(origin+'/tests/fixtures/invoice-csv.html?'+query);
           const orderUi=page.getByRole('region',{name:'Invoice CSV export'});
@@ -733,8 +851,36 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await orderUi.getByRole('button',{name:'Inspect order allocation'}).click();
           await orderUi.getByLabel('Released order number').fill(poNumber);
           await orderUi.getByLabel('Allocation reason').fill('Reserve independently accepted charge');
-          await orderUi.getByRole('button',{name:'Commit invoice line'}).click();
+          const committedResponse=page.waitForResponse(r=>r.url().endsWith(orderPath) && r.request().method()==='POST');
+          const firstCheck=await pool.connect();
+          try {
+            await firstCheck.query('begin');
+            await lockCommercialLifecycle(firstCheck,f);
+            for (const relation of ['commercial_po_line_commitments','invoice_batch_confirmations']) {
+              await assert.rejects(pool.query(`insert into ${relation}(organization_id,legal_entity_id) values($1,$2)`,
+                [f.organizationId,f.legalEntityId]),{code:'40001'},'direct writes use the lifecycle retry guard');
+            }
+            await orderUi.getByRole('button',{name:'Commit invoice line'}).click();
+            await waitForAdvisoryWaiter(pool,firstCheck.processID);
+            assert.equal((await firstCheck.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id])).rowCount,1);
+            assert.deepEqual(await orderPreflight(firstCheck),{blockers:[],hasUnusedAuthority:true});
+            await firstCheck.query('commit');
+          } finally {await firstCheck.query('rollback');firstCheck.release();}
+          const committed=await committedResponse;
+          assert.equal(committed.status(),201,await committed.text());
           await orderUi.getByText(/Order committed 125.1500.*Gross consumed 0.*Available 24.8500.*Warning threshold reached/).waitFor();
+          const replay=ok(await request(orderPath,{method:'POST',body:{expectedOwnerKey:inspection.ownerKey,
+            number:poNumber,reason:'Reserve independently accepted charge'}}));
+          assert.equal(replay.replayed,true);
+          const {rows:[releasedOrder]}=await pool.query('select id from commercial_purchase_orders where contract_id=$1 and number=$2',
+            [roots.contract.id,poNumber]);
+          await assertPoCommitmentAudit(pool,{scope:f,actor:ids.manager,lineId:poLine.lineId,batchId:draft.batch.id,
+            orderId:releasedOrder.id,sourceType:'MILESTONE_ACCEPTANCE',reason:'Reserve independently accepted charge',
+            headers:new Headers(await committed.allHeaders()),balances:['150','24.85']});
+          const evidence=await closureOrders();
+          assert.deepEqual(evidence.purchaseOrderBalances,[committedOrder]);
+          assert.equal(evidence.ordersWithCommittedBalance,1);
+          assert.deepEqual(await orderPreflight(),{blockers:['purchaseOrderCommitmentsAwaitingConfirmation'],hasUnusedAuthority:true});
         }
         const exportCommand = {
           expectedOwnerKey: inspection.ownerKey,
@@ -808,17 +954,120 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           409,
         );
         const confirmOriginal = async () => {
-          const confirmations = await Promise.all([
-            request(csv + '/confirmations', { method: 'POST', body: confirm }),
-            request(csv + '/confirmations', { method: 'POST', body: confirm }),
+          const requestConfirmation=()=>request(csv + '/confirmations', { method: 'POST', body: confirm });
+          const confirmations = verifyPurchaseOrder ? await confirmWithLifecycleReads(requestConfirmation) : await Promise.all([
+            requestConfirmation(),requestConfirmation(),
           ]);
           assert.deepEqual(confirmations.map(x => x.status).sort(), [200, 201]);
-          assert.equal(ok(confirmations.find(x => x.status === 201),201).confirmation.method,'MANUAL_ATTESTATION');
+          const saved=ok(confirmations.find(x => x.status === 201),201).confirmation;
+          assert.equal(saved.method,'MANUAL_ATTESTATION');
+          return saved;
         };
+        async function confirmWithLifecycleReads(requestConfirmation) {
+          await pool.query(`create function synthetic_confirmation_barrier() returns trigger language plpgsql as $$
+            begin perform pg_advisory_xact_lock(hashtextextended('synthetic-invoice-confirmation-barrier',0)); return new; end $$;
+            create trigger synthetic_confirmation_barrier after insert on invoice_batch_confirmations
+            for each row execute function synthetic_confirmation_barrier()`);
+          const lifecycleReader=await pool.connect(), observer=await pool.connect();
+          let writing, waiting, retrying;
+          try {
+            await lifecycleReader.query('begin');
+            await lockCommercialLifecycle(lifecycleReader,f);
+            await observer.query('begin');
+            await observer.query("select pg_advisory_xact_lock(hashtextextended('synthetic-invoice-confirmation-barrier',0))");
+            writing=requestConfirmation();
+            await waitForAdvisoryWaiter(pool,lifecycleReader.processID);
+            assert.equal((await lifecycleReader.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id])).rowCount,1);
+            assert.deepEqual(await orderPreflight(lifecycleReader),{blockers:['purchaseOrderCommitmentsAwaitingConfirmation'],hasUnusedAuthority:true});
+            await lifecycleReader.query('commit');
+
+            const confirmingWriter=await waitForAdvisoryWaiter(pool,observer.processID);
+            await lifecycleReader.query('begin');
+            waiting=lockCommercialLifecycle(lifecycleReader,f);
+            await waitForAdvisoryWaiter(pool,confirmingWriter,lifecycleReader.processID);
+            retrying=requestConfirmation();
+            await observer.query('commit');
+            await waiting;
+            assert.deepEqual(await orderPreflight(lifecycleReader),{blockers:[],hasUnusedAuthority:true});
+            await lifecycleReader.query('commit');
+            return await Promise.all([writing,retrying]);
+          } finally {
+            await observer.query('rollback');
+            await waiting?.catch(()=>{});
+            await lifecycleReader.query('rollback');
+            await Promise.allSettled([writing,retrying]);
+            lifecycleReader.release();
+            observer.release();
+            await pool.query('drop trigger synthetic_confirmation_barrier on invoice_batch_confirmations; drop function synthetic_confirmation_barrier()');
+          }
+        }
         if (verifyPurchaseOrder) {
-          await confirmOriginal();
+          assert.deepEqual((await closureOrders()).purchaseOrderBalances,[committedOrder],'export keeps the amount committed');
+          const receipt=await confirmOriginal();
+          assert.deepEqual(ok(await request(closurePath)).evidence.milestoneSettlement,
+            expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15'},true));
           const poBalance=ok(await request(orderPath)).commitment;
           assert.deepEqual([poBalance.committed,poBalance.consumed,poBalance.remaining],['0','125.1500','24.8500']);
+          const closureTypePaths=[['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]];
+          for (const [type,id] of closureTypePaths) {
+            const evidence=ok(await request(`/lifecycle/${type}/${id}/readiness`)).evidence;
+            assert.deepEqual(evidence.purchaseOrderBalances,[confirmedOrder]);
+            assert.equal(evidence.ordersWithCommittedBalance,0);
+            const preflight=ok(await request(`/lifecycle/${type}/${id}/preflight`));
+            assert.deepEqual(preflight.purchaseOrderDependencies,{blockers:[],hasUnusedAuthority:true});
+            assert.ok(preflight.terminalBlockers.includes('unusedPurchaseOrderAuthority'));
+            assert.equal(preflight.available,false);
+            assert.deepEqual(preflight.ownershipBlockers,[]);
+          }
+          const orderEvidence=await pool.connect();
+          let mismatch;
+          try {
+            await orderEvidence.query('begin');
+            const readOrder=()=>readClosurePurchaseOrders(orderEvidence,settlementActor,roots.contract.id);
+            await orderEvidence.query(`create temporary table invoice_batch_confirmations on commit drop as
+              select * from public.invoice_batch_confirmations where batch_id=$1`,[draft.batch.id]);
+            await orderEvidence.query(`update invoice_batch_confirmations set artifact_sha256=repeat('0',64)`);
+            mismatch=await readOrder();
+            assert.deepEqual(mismatch,{committedOrders:1,balances:[orderTotals('125.1500','0',1,'125.1500')]});
+            assert.deepEqual(await orderPreflight(orderEvidence),{blockers:['purchaseOrderConfirmationMismatch'],hasUnusedAuthority:true});
+            await orderEvidence.query(`update invoice_batch_confirmations set artifact_sha256=$1`,[artifact.sha256]);
+            assert.deepEqual(await readOrder(),{committedOrders:0,balances:[confirmedOrder]});
+            await orderEvidence.query(`create temporary table invoice_draft_occupancies on commit drop as
+              select * from public.invoice_draft_occupancies where line_id=$1`,[poLine.lineId]);
+            await orderEvidence.query('update invoice_draft_occupancies set item_version=item_version+1');
+            assert.deepEqual(await readOrder(),mismatch);
+            assert.deepEqual(await orderPreflight(orderEvidence),{blockers:['unverifiedPurchaseOrderCommitments'],hasUnusedAuthority:false});
+            await orderEvidence.query('delete from invoice_batch_confirmations');
+            await orderEvidence.query(`create temporary table invoice_draft_cancellations on commit drop as
+              select batch_id,organization_id,legal_entity_id from public.invoice_draft_cancellations with no data`);
+            await orderEvidence.query('insert into invoice_draft_cancellations values($1,$2,$3)',[draft.batch.id,f.organizationId,f.legalEntityId]);
+            assert.deepEqual(await readOrder(),{committedOrders:0,balances:[orderTotals('0','0',0,'0','150.0000')]});
+            assert.deepEqual(await orderPreflight(orderEvidence),{blockers:[],hasUnusedAuthority:true});
+          } finally {
+            try {await orderEvidence.query('rollback');} finally {orderEvidence.release();}
+          }
+          assert.equal(await readClosurePurchaseOrders(pool,{...settlementActor,organizationScope:{
+            ...settlementActor.organizationScope,legalEntityId:'synthetic-unassigned-entity',
+          }},roots.contract.id),null);
+          const orderDesk=await context.newPage();
+          await orderDesk.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
+          const inspectOrder=()=>orderDesk.getByRole('button',{name:'Inspect closure dependencies for '+roots.engagement.code,exact:true}).click();
+          const orderRow=orderDesk.getByRole('region',{name:'Released purchase order balances for the contract'})
+            .getByRole('row').filter({has:orderDesk.getByRole('rowheader',{name:'USD',exact:true})});
+          await inspectOrder();
+          await orderRow.getByRole('cell',{name:'None',exact:true}).waitFor();
+          assert.deepEqual(await orderRow.getByRole('cell').allTextContents(),['0','125.1500','24.8500','None']);
+          await orderDesk.route('**'+closurePath,async route=>{
+            const response=await route.fetch();
+            const readiness=await response.json();
+            readiness.evidence.purchaseOrderBalances=mismatch.balances;
+            readiness.evidence.ordersWithCommittedBalance=mismatch.committedOrders;
+            await route.fulfill({response,json:readiness});
+          });
+          await inspectOrder();
+          await orderRow.getByRole('cell',{name:'1 · 125.1500 held',exact:true}).waitFor();
+          assert.deepEqual(await orderRow.getByRole('cell').allTextContents(),['125.1500','0','24.8500','1 · 125.1500 held']);
+          await orderDesk.close();
           await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.milestone_billing.view'");
           assert.equal((await request(orderPath)).status, 403);
           assert.equal((await request(orderPath, {
@@ -830,6 +1079,104 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
             },
           })).status, 403);
           await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.milestone_billing.view'");
+          const adjustmentId=randomUUID();
+          const adjustmentPath=csv+'/batches/'+draft.batch.id+'/lines/'+csvSource.lines[0].lineId+'/adjustments/'+adjustmentId;
+          const adjustmentPolicy=ok(await request(invoiceApproval+'/policies',{
+            method:'POST',identity:ids.requester,body:{expectedOwnerKey:requesterInvoiceKey,requestId:randomUUID(),
+              engagementId:roots.engagement.id,expectedLatestId:invoicePolicy.id,effectiveFrom:fx.today,
+              definition:{...invoicePolicyDefinition,stages:[{userId:ids.second.id,role:'Admin'}],namedChargeAdjustments:true},
+              reason:'Synthetic milestone discount review policy'},
+          }),201).policy;
+          const currentOwner=await readApprovalOwner(request,ids.manager);
+          const postAdjustment=(suffix,body)=>request(adjustmentPath+suffix,{method:'POST',body});
+          const adjustment={expectedOwnerKey:currentOwner,artifactId:artifact.id,sha256:artifact.sha256,
+            inspectedState:'Billed/Confirmed',kind:'Discount',amount:'25.15',reason:'Synthetic milestone discount'};
+          const requestAdjustment=()=>postAdjustment('',adjustment);
+          await withIncompleteReversalAudit(pool,requestAdjustment);
+          assert.equal((await pool.query('select id from invoice_line_reversal_requests where id=$1',[adjustmentId])).rowCount,0);
+          const adjustmentWrite=await requestAdjustment();
+          const discount=ok(adjustmentWrite,201).request;
+          assert.equal(ok(await requestAdjustment()).replayed,true);
+          const discountAudit={scope:f,actor:ids.manager,reason:adjustment.reason};
+          await assertReversalLifecycleAudit(pool,{...discountAudit,entityType:'Invoice Line Reversal Request',
+            id:discount.id,action:'Request Charge Adjustment',headers:adjustmentWrite.response.headers,
+            before:{requestId:null},after:{requestId:discount.id,lineId:csvSource.lines[0].lineId,artifactId:artifact.id,
+              confirmationId:receipt.id,batchId:draft.batch.id,sha256:artifact.sha256,kind:'Discount',
+              amount:'25.15',currency:artifact.currency,inspectedState:'Billed/Confirmed'}});
+          assert.deepEqual(await readSettlement(),expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15',pendingCorrections:1}));
+          assert.deepEqual(await readMilestoneBlockers(),['milestoneCorrectionsAwaitingApproval']);
+          const submitDiscount=()=>postAdjustment('/review',{expectedOwnerKey:currentOwner,requestId:adjustmentId,
+            policyId:adjustmentPolicy.id,inspectedState:'Billed/Confirmed'});
+          await withIncompleteReversalAudit(pool,submitDiscount);
+          assert.equal(ok(await request(adjustmentPath+'/review')).review,null);
+          const reviewWrite=await submitDiscount();
+          const original=ok(reviewWrite,201).review;
+          assert.equal(ok(await submitDiscount()).replayed,true);
+          const {rows:[{delivery_id:deliveryId}]}=await pool.query('select delivery_id from invoice_reversal_reviews where id=$1',[original.id]);
+          await assertReversalLifecycleAudit(pool,{...discountAudit,entityType:'Invoice Reversal Review',
+            id:original.id,action:'Submit Charge Adjustment',headers:reviewWrite.response.headers,
+            before:{requestId:adjustmentId,reviewId:null},
+            after:{reviewId:original.id,requestId:adjustmentId,lineId:discount.lineId,batchId:draft.batch.id,
+              policyId:adjustmentPolicy.id,confirmationId:receipt.id,reviewerId:ids.second.id,reviewerRole:ids.second.role,
+              deliveryId,state:'Pending'}});
+          const {review,replace:replaceApproved}=await verifyCorrectionReviewReplacement({pool,request,path:adjustmentPath,
+            scope:f,requester:ids.manager,reviewer:ids.second,original,ownerKey:currentOwner,batchId:draft.batch.id,lineId:discount.lineId});
+          assert.deepEqual(await readSettlement(),expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15',pendingCorrections:1}));
+          assert.deepEqual(await readMilestoneBlockers(),['milestoneCorrectionsAwaitingApproval']);
+          const decisionPath='/api/v1/work-approvals/reversal-reviews/'+review.id;
+          const beforeDiscount=ok(await request(decisionPath,{identity:ids.second})).review;
+          const discountReason='Approve synthetic milestone discount';
+          const discountWrite=await request(decisionPath+'/decisions',{
+            method:'POST',identity:ids.second,body:{expectedOwnerKey:await readApprovalOwner(request,ids.second),expectedSequence:0,
+              policyId:adjustmentPolicy.id,confirmationId:receipt.id,decision:'Approved',reason:discountReason},
+          });
+          const decision=ok(discountWrite,201).review;
+          assert.equal(decision.status,'Approved');
+          assert.equal((await replaceApproved({expectedSequence:1})).status,409);
+          await assertInvoiceCorrectionDecisionAudit(pool,{before:beforeDiscount,after:decision,actor:ids.second,
+            reason:discountReason,headers:discountWrite.response.headers});
+          assert.deepEqual(await readSettlement(),
+            expectedSettlement({pendingConfirmation:0,confirmedNet:'125.15',correctionsAwaitingRegistration:1}));
+          assert.deepEqual(await readMilestoneBlockers(),['milestoneCreditsAwaitingRegistration']);
+          assert.deepEqual(await readCreditBlockers(),['approvedCreditsAwaitingRegistration']);
+          const malformed=await pool.connect();
+          try {
+            await malformed.query('begin');
+            await malformed.query(`create temporary table invoice_reversal_reviews on commit drop as
+              select * from public.invoice_reversal_reviews where id=$1`,[review.id]);
+            await malformed.query('update invoice_reversal_reviews set policy_id=$1',[randomUUID()]);
+            assert.deepEqual(await readCreditBlockers(malformed),['unverifiedApprovedCreditSource']);
+          } finally {await malformed.query('rollback');malformed.release();}
+          await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Admin','commercial.reversal_eligibility.create',true) on conflict(role_name,permission_key) do update set enabled=true");
+          const eligible=ok(await request(adjustmentPath+'/eligibility'));
+          const issuanceReason='Register synthetic milestone discount';
+          const issueDiscount=(reason=issuanceReason)=>postAdjustment('/eligibility',{expectedOwnerKey:currentOwner,reviewId:review.id,
+            decisionId:eligible.source.decisionId,confirmationId:receipt.id,eligibleOn:eligible.serverDate,reason});
+          await withIncompleteReversalAudit(pool,issueDiscount);
+          assert.equal(ok(await request(adjustmentPath+'/eligibility')).receipt,null);
+          assert.equal((await pool.query('select id from billing_eligibility_events where reversal_decision_id=$1',[eligible.source.decisionId])).rowCount,0);
+          const issueWrite=await issueDiscount();
+          const registered=ok(issueWrite,201).receipt;
+          assert.equal(ok(await issueDiscount()).replayed,true);
+          await assertBillingEligibilityConflict(pool,f,'CHARGE_ADJUSTMENT',()=>
+            issueDiscount('Repeat the registered milestone discount with a different reason'));
+          await assertReversalLifecycleAudit(pool,{...discountAudit,reason:issuanceReason,entityType:'Billing Eligibility Event',
+            id:registered.eventId,action:'Issue Charge Adjustment',headers:issueWrite.response.headers,
+            before:{decisionId:eligible.source.decisionId,eventId:null},
+            after:{eventId:registered.eventId,itemId:registered.itemId,reviewId:review.id,requestId:adjustmentId,
+              decisionId:eligible.source.decisionId,originalEventId:eligible.source.originalEventId,confirmationId:receipt.id,
+              currency:eligible.source.currency,amount:'-25.15',eligibleOn:eligible.serverDate}});
+          assert.equal(registered.amount,'-25.15');
+          assert.deepEqual(await readCreditBlockers(),[]);
+          const missingCreditItem=await pool.connect();
+          try {
+            await missingCreditItem.query('begin');
+            await missingCreditItem.query(`create temporary table approved_unbilled_items on commit drop as
+              select * from public.approved_unbilled_items where event_id<>$1`,[registered.eventId]);
+            assert.deepEqual(await readCreditBlockers(missingCreditItem),['approvedCreditsAwaitingRegistration']);
+          } finally {await missingCreditItem.query('rollback');missingCreditItem.release();}
+          assert.deepEqual((await closureOrders()).purchaseOrderBalances,[confirmedOrder],'a credit does not replenish purchase authority');
+          assert.deepEqual(await readSettlement(),expectedSettlement({registeredCredits:'-25.15',confirmedNet:'125.15'}));
           return;
         }
         assert.deepEqual(
@@ -863,6 +1210,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(requests.map(x => x.status).sort(), [200, 201]);
         const retainedReversal = ok(await request(reversalPath)).request;
         assert.equal(retainedReversal.reason, command.reason);
+        assert.deepEqual(await readSettlement(),expectedSettlement({pendingCorrections:1}));
         assert.deepEqual(ok(await request(reversalPath + '/review-route')).route, { status: 'NO_REVERSAL_POLICY' });
         const noPolicyReview = await request(reversalPath + '/review', {
           method: 'POST', body: { expectedOwnerKey: inspection.ownerKey, requestId: retainedReversal.id, policyId: invoicePolicy.id, inspectedState: 'Exported' },
@@ -882,25 +1230,59 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const correctionSource = ok(await request(correctionPath,{identity:ids.second})).review;
         assert.equal(correctionSource.sourceType,'MILESTONE_ACCEPTANCE');
         assert.equal(correctionSource.confirmationId,null);
+        const readMilestoneCredits=(projectId=null)=>readApprovedCreditsAwaitingRegistration(pool,{
+          organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},
+          user:{sub:ids.manager.id,activeRole:ids.manager.role},
+        },[roots.engagement.id],projectId);
+        assert.deepEqual(await readMilestoneCredits(),[],'pending review is not an approved credit');
+        assert.deepEqual(await readSettlement(),expectedSettlement({pendingCorrections:1}));
         const acceptedCorrection = ok(await request(correctionPath+'/decisions',{
           method:'POST',identity:ids.second,body:{expectedOwnerKey:await readApprovalOwner(request,ids.second),expectedSequence:0,
             policyId:enabledPolicy.id,confirmationId:correctionSource.confirmationId,decision:'Approved',reason:'Synthetic milestone reversal approval'},
         }),201).review;
         assert.equal(acceptedCorrection.status,'Approved');
+        assert.deepEqual(await readSettlement(),expectedSettlement({correctionsAwaitingRegistration:1}));
         const creditPath = reversalPath + '/eligibility';
         const credit = ok(await request(creditPath));
         assert.equal(credit.source.amount,'-'+correctionSource.amount);
         assert.equal(credit.source.confirmationId,correctionSource.confirmationId);
-        const issue = () => request(creditPath,{method:'POST',body:{
+        const expectedCredit=[{currency:credit.source.currency,count:1,amount:credit.source.amount}];
+        assert.deepEqual(await readMilestoneCredits(),expectedCredit);
+        assert.deepEqual(await readMilestoneCredits(roots.project.id),expectedCredit);
+        await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
+        assert.equal(await readMilestoneCredits(),null);
+        assert.equal(await readSettlement(),null);
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_drafts.prepare'");
+        const issue = (reason='Synthetic milestone credit') => request(creditPath,{method:'POST',body:{
           expectedOwnerKey:inspection.ownerKey, reviewId:milestoneReview.id, decisionId:credit.source.decisionId,
-          confirmationId:credit.source.confirmationId,eligibleOn:credit.serverDate,reason:'Synthetic milestone credit',
+          confirmationId:credit.source.confirmationId,eligibleOn:credit.serverDate,reason,
         }});
         assert.equal((await issue()).status,403);
         await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('Admin','commercial.reversal_eligibility.create',true) on conflict(role_name,permission_key) do update set enabled=true");
-        const issues = await Promise.all([issue(),issue()]);
+        const lifecycleReader=await pool.connect();
+        let issuing;
+        try {
+          await lifecycleReader.query('begin');
+          await lockCommercialLifecycle(lifecycleReader,f);
+          issuing=Promise.all([issue(),issue()]);
+          await waitForAdvisoryWaiter(pool,lifecycleReader.processID);
+          assert.equal((await lifecycleReader.query('select id from invoice_draft_batches where id=$1 for update nowait',[draft.batch.id])).rowCount,1,
+            'correction issuance waits for the lifecycle reader before locking the invoice batch');
+          assert.equal((await lifecycleReader.query('select id from billing_eligibility_events where reversal_decision_id=$1',[credit.source.decisionId])).rowCount,0);
+          await lifecycleReader.query('commit');
+        } finally {
+          await lifecycleReader.query('rollback');
+          lifecycleReader.release();
+          await issuing?.catch(()=>{});
+        }
+        const issues=await issuing;
         assert.deepEqual(issues.map(x=>x.status).sort(),[200,201],JSON.stringify(issues));
         const issued = ok(await request(creditPath)).receipt;
         assert.equal(issued.amount,credit.source.amount);
+        await assertBillingEligibilityConflict(pool,f,'FULL_LINE_REVERSAL',()=>
+          issue('Repeat the registered full reversal with a different reason'));
+        assert.deepEqual(await readMilestoneCredits(),[],'registration moves the obligation out of the pre-registration count');
+        assert.deepEqual(await readSettlement(),expectedSettlement({registeredCredits:'-125.15',pendingConfirmation:2}));
         const correctionDraftPath='/api/v1/invoice-csv/batches/'+artifact.batchId+'/correction-drafts';
         const prepare={expectedOwnerKey:inspection.ownerKey,requestId:randomUUID(),reason:'Synthetic correction reserve',itemIds:[issued.itemId]};
         const reserve=(overrides={})=>request(correctionDraftPath,{method:'POST',body:{...prepare,...overrides}});
@@ -917,6 +1299,23 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(reservations.map(v=>v.status).sort(),[200,201],JSON.stringify(reservations));
         const reserved=reservations[0].body.receipt;
         assert.equal(reserved.total,issued.amount);
+        const conflictEvents=async()=>(await pool.query(`select entity_id,request_payload,response_payload
+          from integration_event_logs where organization_id=$1 and legal_entity_id=$2
+            and event_type='InvoiceDraftOccupancyConflict'`,[f.organizationId,f.legalEntityId])).rows;
+        const beforeConflicts=await conflictEvents();
+        const conflictRequestId=randomUUID();
+        const duplicate=await reserve({requestId:conflictRequestId});
+        assert.equal(duplicate.status,409);
+        assert.equal(duplicate.body.error.code,'CORRECTION_DRAFT');
+        assert.equal((await reserve({requestId:conflictRequestId})).status,409);
+        const afterConflicts=await conflictEvents();
+        assert.equal(afterConflicts.length,beforeConflicts.length+1);
+        const correctionEvents=afterConflicts.filter(event=>event.response_payload.operationId===duplicate.response.headers.get('x-operation-id'));
+        assert.deepEqual(correctionEvents,[{entity_id:null,request_payload:null,response_payload:{
+          operationId:duplicate.response.headers.get('x-operation-id'),
+          correlationId:duplicate.response.headers.get('x-correlation-id'),
+        }}]);
+        assert.equal((await pool.query('select count(*)::int n from invoice_draft_occupancies where item_id=$1',[issued.itemId])).rows[0].n,1);
         const beforeEvidence=await pool.query('select to_jsonb(l) as line from invoice_draft_lines l where batch_id=$1',[reserved.batchId]);
         assert.deepEqual((await withCommercialMigrationsThrough(69,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}))).applied,['068_wos06_correction_review_evidence', '069_wos06_correction_batch_approval']);
         assert.deepEqual((await pool.query('select to_jsonb(l) as line from invoice_draft_lines l where batch_id=$1',[reserved.batchId])).rows,beforeEvidence.rows);
@@ -1006,14 +1405,31 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(acceptedCredit.total,issued.amount);
         assert.equal(acceptedCredit.schemaVersion,'workos.invoice-credit-csv/1');
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('071_wos06_credit_billing_confirmation'));
+        const preflight=async (type='Engagement',id=roots.engagement.id)=>ok(await request(`/lifecycle/${type}/${id}/preflight`));
+        for(const [type,id] of [['Contract',roots.contract.id],['Engagement',roots.engagement.id],['Project',roots.project.id]]) {
+          const result=await preflight(type,id);
+          assert.deepEqual(result.billingRegisterBlockers,['awaitingBillingConfirmation']);
+          assert.deepEqual(result.milestoneBlockers,['milestoneChargesAwaitingSettlement']);
+          assert.deepEqual(result.approvedCreditBlockers,[]);
+        }
         const creditSource=ok(await request(csv+'/confirmation-sources/'+finalBatch)).source;
-        const closurePath = `/lifecycle/Engagement/${roots.engagement.id}/readiness`;
-        const outstanding = async () => ok(await request(closurePath)).evidence.unconfirmedMilestoneItems;
-        assert.equal(await outstanding(),2,'exported charge and exported credit each await confirmation');
-        assert.equal(ok(await request(`/lifecycle/Contract/${roots.contract.id}/readiness`)).evidence.unconfirmedMilestoneItems,2);
-        assert.equal(ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`)).evidence.unconfirmedMilestoneItems,2);
+        assert.deepEqual(ok(await request(closurePath)).evidence.unregisteredApprovedCredits,[]);
+        const outstanding = async () => ok(await request(closurePath)).evidence;
+        const outstandingAmounts=[{currency:artifact.currency,count:2,gross:artifact.total,credits:issued.amount,net:'0'}];
+        const twoUnconfirmed=expectedSettlement({registeredCredits:'-125.15',pendingConfirmation:2});
+        for(const path of [closurePath,`/lifecycle/Contract/${roots.contract.id}/readiness`,`/lifecycle/Project/${roots.project.id}/readiness`]) {
+          const evidence=ok(await request(path)).evidence;
+          assert.equal(evidence.unconfirmedMilestoneItems,2,'each exported line awaits confirmation even when the net is zero');
+          assert.deepEqual(evidence.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,outstandingAmounts);
+          assert.deepEqual(evidence.milestoneSettlement,twoUnconfirmed);
+        }
         await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.invoice_export.view'");
-        assert.equal(await outstanding(),null,'losing invoice reconciliation access hides the count immediately');
+        const hidden=await outstanding();
+        assert.equal(hidden.unconfirmedMilestoneItems,null,'losing invoice reconciliation access hides the count immediately');
+        assert.equal(hidden.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,null);
+        assert.equal(hidden.billingLedger.MILESTONE_ACCEPTANCE,null);
+        assert.equal(hidden.billingByContractVersion.MILESTONE_ACCEPTANCE,null);
+        assert.equal(hidden.milestoneSettlement,null);
         await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.invoice_export.view'");
         assert.equal(creditSource.sourceType,'FULL_LINE_REVERSAL');
         const creditAttestation={...confirm,requestId:randomUUID(),batchId:finalBatch,artifactId:acceptedCredit.id,
@@ -1026,6 +1442,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         await pool.query("create trigger synthetic_refuse_credit_receipt before insert on audit_logs for each row when(new.action='Record Manual Attestation') execute function synthetic_refuse_credit_export()");
         assert.equal((await applyCredit()).status,503);
         assert.equal(ok(await request(csv+'/confirmation-sources/'+finalBatch)).source.state,'Exported');
+        assert.deepEqual((await outstanding()).unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,outstandingAmounts);
+        assert.deepEqual((await outstanding()).milestoneSettlement,twoUnconfirmed);
         assert.equal(ok(await request(linkPath)).lines[0].applicationAttested,false);
         await pool.query('drop trigger synthetic_refuse_credit_receipt on audit_logs');
         const receipts=await Promise.all([applyCredit(),applyCredit()]);
@@ -1034,12 +1452,62 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         const closure=ok(await request(`/lifecycle/Engagement/${roots.engagement.id}/readiness`));
         assert.equal(closure.evidence.unacceptedMilestones,0,'billing confirmation and credit leave the original milestone accepted');
         assert.equal(closure.evidence.unconfirmedMilestoneItems,1,'only the original charge remains after confirming the credit');
+        assert.deepEqual(closure.evidence.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,
+          [{currency:artifact.currency,count:1,gross:artifact.total,credits:'0',net:artifact.total}]);
+        assert.deepEqual(closure.evidence.billingLedger.MILESTONE_ACCEPTANCE,[ledgerCharge('awaitingConfirmation'),confirmedCredit]);
+        assert.deepEqual(closure.evidence.milestoneSettlement,expectedSettlement({registeredCredits:'-125.15',confirmedNet:'-125.15'}));
         assert.equal(closure.available,false);
         assert.equal(recovered.total,issued.amount);
         assert.equal(recovered.reference,creditAttestation.reference);
         assert.equal(ok(await request(csv+'/confirmation-sources/'+finalBatch)).source.state,'Billed/Confirmed');
         await confirmOriginal();
-        assert.equal(await outstanding(),0,'each issued register item has a matching confirmed artifact');
+        const confirmed=await outstanding();
+        assert.equal(confirmed.unconfirmedMilestoneItems,0,'each issued register item has a matching confirmed artifact');
+        assert.deepEqual(confirmed.unconfirmedBillingBalances.MILESTONE_ACCEPTANCE,[]);
+        assert.deepEqual(confirmed.billingLedger.MILESTONE_ACCEPTANCE,
+          [{...ledgerCharge('confirmed'),count:2,credits:'-125.15',net:'0'}]);
+        assert.deepEqual(confirmed.billingByContractVersion.MILESTONE_ACCEPTANCE,
+          confirmed.billingLedger.MILESTONE_ACCEPTANCE.map(row=>({...row,contractVersionId:roots.pin,contractVersion:1})));
+        assert.deepEqual(confirmed.milestoneSettlement,
+          expectedSettlement({registeredCredits:'-125.15',confirmedNet:'0',pendingConfirmation:0},true));
+        const confirmedPreflight=await preflight();
+        assert.deepEqual(confirmedPreflight.billingRegisterBlockers,[],'each positive and signed register item requires its own exact confirmation');
+        assert.deepEqual(confirmedPreflight.milestoneBlockers,[]);
+        assert.deepEqual(confirmedPreflight.approvedCreditBlockers,[]);
+        if (!verifyPurchaseOrder) assert.ok(confirmedPreflight.unresolvedChecks.includes('purchaseOrders'));
+        assert.equal(confirmedPreflight.available,false);
+        const mismatched=await pool.connect();
+        try {
+          await mismatched.query('begin');
+          await mismatched.query(`create temporary table invoice_batch_confirmations on commit drop as
+            select * from public.invoice_batch_confirmations where batch_id=any($1::uuid[])`,[[draft.batch.id,finalBatch]]);
+          await mismatched.query("update invoice_batch_confirmations set artifact_sha256=repeat('0',64) where batch_id=$1",[draft.batch.id]);
+          assert.deepEqual(await readSettlement(mismatched),
+            expectedSettlement({registeredCredits:'-125.15',confirmedNet:'-125.15'}));
+          assert.deepEqual(await readLedger(mismatched),[ledgerCharge('awaitingConfirmation',1),confirmedCredit]);
+          assert.deepEqual(await readRegisterBlockers(mismatched),['billingConfirmationMismatch']);
+        } finally {
+          try {await mismatched.query('rollback');} finally {mismatched.release();}
+        }
+        const settlementDesk=await context.newPage();
+        await settlementDesk.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
+        await settlementDesk.getByRole('button',{name:'Inspect closure dependencies for '+roots.engagement.code,exact:true}).click();
+        const reviewSummary=settlementDesk.getByRole('region',{name:'Billing eligibility reviews'});
+        await reviewSummary.getByText('Milestone acceptance reviews',{exact:true}).waitFor();
+        assert.equal(await reviewSummary.locator('dd').first().textContent(),'0 pending · 0 need revalidation');
+        const settlementRow=settlementDesk.getByRole('table',{name:'Milestone billing settlement'})
+          .getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'SYN-MILESTONE-1',exact:true})});
+        await settlementRow.getByRole('cell',{name:'Reconciled',exact:true}).waitFor();
+        assert.deepEqual(await settlementRow.getByRole('cell').allTextContents(),['USD','125.15','-125.15','0','Reconciled']);
+        const ledger=settlementDesk.getByRole('table',{name:'Confirmed billing and register exceptions'});
+        const ledgerRow=ledger.getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'Milestones',exact:true})});
+        await ledgerRow.getByRole('cell',{name:'Confirmed',exact:true}).waitFor();
+        assert.deepEqual(await ledgerRow.getByRole('cell').allTextContents(),['USD','Confirmed','2','125.15','-125.15','0']);
+        await settlementDesk.getByText('Billing by retained contract version',{exact:true}).click();
+        const termRow=settlementDesk.getByRole('table',{name:'Billing by retained contract version'})
+          .getByRole('row').filter({has:settlementDesk.getByRole('rowheader',{name:'Milestones',exact:true})});
+        assert.deepEqual(await termRow.getByRole('cell').allTextContents(),['Version 1','USD','Confirmed','2','125.15','-125.15','0']);
+        await settlementDesk.close();
         assert.equal(ok(await request(csv+'/confirmation-sources/'+draft.batch.id)).confirmation.reference,confirm.reference);
         const reverse=ok(await request(linkPath)).lines;
         assert.equal(reverse.length,1);
@@ -1206,6 +1674,18 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           }),
           201,
         ).approval;
+        for (const [type,id] of [['Contract',secondRoots.contract.id],['Engagement',engagementId],['Project',secondRoots.project.id]]) {
+          const readiness=ok(await request(`/lifecycle/${type}/${id}/readiness`));
+          assert.deepEqual(readiness.evidence.billingEligibilityReviews.milestone,reviewCounts(1));
+        }
+        assert.deepEqual(ok(await request(closurePath)).evidence.billingEligibilityReviews.milestone,reviewCounts(0));
+        const reviewDesk=await context.newPage();
+        await reviewDesk.goto(origin+'/tests/fixtures/commercial-lifecycle.html');
+        await reviewDesk.getByRole('button',{name:'Inspect closure dependencies for '+secondRoots.project.code,exact:true}).click();
+        const pendingSummary=reviewDesk.getByRole('region',{name:'Billing eligibility reviews'});
+        await pendingSummary.getByText('Milestone acceptance reviews in the engagement',{exact:true}).waitFor();
+        assert.equal(await pendingSummary.locator('dd').first().textContent(),'1 pending · 0 need revalidation');
+        await reviewDesk.close();
         for (const [expectedSequence, identity] of [ids.manager, ids.second].entries()) {
           ok(
             await request(route + '/instances/' + secondReview.id + '/decisions', {
@@ -1228,6 +1708,8 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           }),
         );
         assert.equal(combined.exceptionCount, 0);
+        assert.equal(combined.aging.maxAgeDays, 0);
+        assert.deepEqual(combined.aging.signals, []);
         assert.deepEqual(
           combined.controls.find((x) => x.boundary === 'REGISTER_ITEM'),
           credit.serverDate === eligibleDate
@@ -1255,6 +1737,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         );
         assert.deepEqual(race.map((x) => x.status).sort(), [201, 409]);
         const combinedCsv = race.find((x) => x.status === 201).body.csv;
+        assert.match(combinedCsv, /AGING_POLICY/);
         for (const boundary of ['REGISTER_ITEM','MANUALLY_CONFIRMED_LINE']) {
           const control = combined.controls.find(x => x.boundary === boundary && x.currency === 'USD');
           assert.ok(combinedCsv.includes(`"USD","${boundary}","${control.lineCount}","${control.amount}"`));

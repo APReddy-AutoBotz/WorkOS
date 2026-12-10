@@ -3,10 +3,12 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {brandingContentRules, brandingPathRules, decodeTextEscapes, verifyFrontendBranding} from './frontend-branding.mjs';
+import assert from 'node:assert/strict';
 
 const selfTest = process.argv.includes('--self-test');
 const root = path.resolve(selfTest ? process.cwd() : (process.argv[2] || process.cwd()));
-const scanRoots = ['src', 'server', 'templates', 'public', 'tests'];
+const scanRoots = ['src', 'server', 'shared', 'templates', 'public', 'tests'];
 const rootFiles = [
   '.env.example',
   '.gitignore',
@@ -38,17 +40,12 @@ for (const item of rootFiles) {
 }
 
 const forbiddenPathRules = [
-  ['reference-company path', /boundaryless/i],
-  ['RUT path token', /(^|[._/\-])rut([._/\-]|$)/i],
-  ['old logo or wordmark path', /(?:boundaryless|rut|legacy|old)[-_]?(?:logo|mark|wordmark)|workos-(?:logo|wordmark)(?:-mini)?/i],
+  ...brandingPathRules,
   ['credential-bearing filename', /(^|[._/\-])(?:credentials?|secrets?|private[-_]?key)([._/\-]|$)/i],
   ['private key extension', /\.(?:pem|p12|pfx|key)$/i],
 ];
 const contentRules = [
-  ['reference brand/domain', /Boundaryless|boundaryless\.com/i],
-  ['RUT runtime token', /(^|[^A-Za-z0-9])rut(?=$|[^A-Za-z0-9])/i],
-  ['old logo/wordmark reference', /boundaryless[-_ ]?(?:logo|mark|wordmark)|workos-(?:logo|wordmark)(?:-mini)?/i],
-  ['company-only access copy', /Authorized Internal Access|Internal workforce planning workspace|Boundaryless-WorkOS Workforce Operations Core/i],
+  ...brandingContentRules,
   ['shared demo password', /demo123/i],
   ['private key', /-----BEGIN (?:PGP PRIVATE KEY BLOCK|(?:[A-Z0-9][A-Z0-9 -]* )?PRIVATE KEY)-----/i],
   ['GitHub token', /(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}/],
@@ -79,10 +76,6 @@ const isRetainedTestPath = (relative) => {
   const normalized = normalizeRepoRelative(relative);
   return normalized === 'tests' || normalized.startsWith('tests/');
 };
-const decodeCredentialEscapes = (text) => text
-  .replace(/\\u\{([0-9a-f]{1,6})\}/gi, (_, value) => String.fromCodePoint(Number.parseInt(value, 16)))
-  .replace(/\\u([0-9a-f]{4})/gi, (_, value) => String.fromCharCode(Number.parseInt(value, 16)))
-  .replace(/\\x([0-9a-f]{2})/gi, (_, value) => String.fromCharCode(Number.parseInt(value, 16)));
 const explicitPlaceholder = /^(?:<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|(?:your|replace[-_ ]?with|example|placeholder)[-_ ].+)$/i;
 const isSafeCredentialDeclaration = (value, relative) => {
   const trimmed = value.trim();
@@ -171,7 +164,7 @@ for (const file of [...new Set(files)].sort()) {
 
   let text;
   try { text = await readFile(file, 'utf8'); } catch { continue; }
-  const credentialText = decodeCredentialEscapes(text);
+  const credentialText = decodeTextEscapes(text);
   if (!isRetainedTestPath(relative) && credentialText.includes(TEST_ONLY_PASSWORD)) {
     failures.push(`test-only plaintext outside retained tests: ${relative}`);
   }
@@ -188,7 +181,7 @@ for (const file of [...new Set(files)].sort()) {
       if (!isSafeCredentialDeclaration(value, relative)) failures.push(`unquoted config credential (${match[1]}): ${relative}`);
     }
   }
-  if (/^(?:src|server|templates)\//.test(relative) &&
+  if (/^(?:src|server|shared|templates)\//.test(relative) &&
       relative !== 'src/config/productConfig.ts' && /\bWorkOS\b/.test(text)) {
     failures.push(`hardcoded runtime product brand: ${relative}`);
   }
@@ -199,7 +192,7 @@ for (const file of [...new Set(files)].sort()) {
   const urlSourceText = isRetainedTestPath(relative)
     ? text.replace(/\/https?:\\\/\\\/[^/\r\n]+\/[dgimsuvy]*/g, '')
     : text;
-  const urlScanText = decodeCredentialEscapes(urlSourceText).replaceAll('\\/', '/').replace(
+  const urlScanText = decodeTextEscapes(urlSourceText).replaceAll('\\/', '/').replace(
     /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\$\{[^}\r\n]+\}/gi,
     rawUrl => normalizeLocalTemplateUrl(rawUrl),
   );
@@ -297,6 +290,15 @@ if (selfTest) {
     await runFixture('pgp-private-key', { 'src/key.txt': '-----BEGIN PGP PRIVATE KEY BLOCK-----\nnot-a-real-key\n' }, false);
     await runFixture('forbidden-path', { 'src/rut_session.ts': 'export const value = 1;\n' }, false);
     await runFixture('forbidden-brand', { 'src/bad.ts': "export const label = 'Boundaryless';\n" }, false);
+    await runFixture('shared-legacy-copy', { 'shared/caption.mjs': "export const label = 'Authorized Internal Access';" }, false);
+    await runFixture('shared-runtime-brand', { 'shared/caption.mjs': "export const label = 'WorkOS';" }, false);
+    const output = path.join(fixtureRoot, 'compiled');
+    await mkdir(path.join(output, 'assets'), {recursive: true});
+    const chunk = path.join(output, 'assets', 'caption.js');
+    await writeFile(chunk, 'console.log("Buyer workspace")');
+    assert.equal(await verifyFrontendBranding(output), 1);
+    await writeFile(chunk, String.raw`console.log("Authorized Internal Acc\u0065ss")`);
+    await assert.rejects(verifyFrontendBranding(output), /company-only access copy: assets\/caption\.js/);
     for (const lookalike of ['tests-old/auth.mjs', 'contest/auth.mjs', 'src/tests/auth.mjs']) {
       if (isRetainedTestPath(lookalike)) throw new Error(`Lookalike path entered retained-test boundary: ${lookalike}`);
     }

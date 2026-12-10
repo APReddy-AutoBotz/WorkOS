@@ -1,3 +1,4 @@
+import {FixedFeeBaseForecast} from './FixedFeeBaseForecast';
 import {ProjectCosts} from './ProjectCosts';
 import {useState} from 'react';
 import {fixedFeeWriteMessage,commercialDraftingService,isCommercialDraftingContextCurrent,type CommercialDraftingContext} from '../services/commercialDrafting';
@@ -83,6 +84,8 @@ export function FixedFeeForecast({context,engagement,through}:{context:Commercia
             {!data.marginComparison.forecastCurrent && <p>Record a forecast against current evidence to compare remaining margin.</p>}
             <p>Forecast margin after labor cost: {marginText(data.laborMargin,saved.report.currency)}</p>
           </>}
+          {context.canViewFixedFeeMargin && <FixedFeeBaseForecast key={saved.id} context={context} engagement={engagement}
+            source={{id:saved.id,version:saved.version,through:saved.report.through,currency:saved.report.currency}} />}
           {saved.version>1 && <button type="button" onClick={()=>void inspect(saved.version-1)}>Previous forecast version</button>}
         </div>}
         {context.canRecordFixedFeeForecast && (!saved || saved.version===data.latestVersion) &&

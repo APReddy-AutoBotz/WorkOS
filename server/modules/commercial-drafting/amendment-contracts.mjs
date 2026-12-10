@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {decimalAmount} from './contracts.mjs';
+export const stagedBudgetReference='Staged budget review';
 const precision=z.enum(['disabled','0','1','2','3','4']).optional();
 const fields={expectedSequence:z.number().int().min(0).max(199),expectedLifecycleSequence:z.number().int().min(1).max(200),
   expectedContractVersion:z.number().int().min(1).max(200),contractVersionId:z.string().trim().min(1).max(200),

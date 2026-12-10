@@ -1,8 +1,130 @@
 # WorkOS Release and Operations Runbook
 
+## Reconcile a catalogue export
+
+Download Employee Master, Project Master or Allocation Matrix in Reports Center or the Data Exports tab of Import / Export. Match the filename, scope, UTC source date, row count and SHA-256 to the corresponding history entry and audit receipt. A blank Employee Master total can indicate incomplete row scope. If a scope switch interrupts delivery, check the original scope for its history before retrying. An audit failure rolls back export history. The catalogue routes require no migration.
+
+## Reconcile a Worklog Audit export
+
+Download **Worklog Audit Export** in Reports Center or the **Data Exports** tab of Import / Export. The export requires report export, timesheet and employee viewing permissions. Check the coverage column before reconciling weekly figures. A complete timesheet carries its saved week totals and available approval evidence. A partial row reports the totals for the visible entries.
+
+Find the Worklog Audit history row and its linked checksum receipt in the selected legal entity. If the server refuses the export, inspect that history before retrying. An audit refusal rolls back the history entry. This change requires no migration.
+
+## Reconcile a Client Master export
+
+Download **Client Master Export** from Reports Center or the **Data Exports** tab of Import / Export. Access requires client viewing and report export permissions. Use Import History in the selected legal entity to find the export. The linked audit entry records its UTC source date, row count and SHA-256.
+
+If the export fails to return a file, inspect that scope's history before retrying. A refused audit transaction leaves no successful export receipt. This change requires no migration.
+
+## Recover employee workspace work records
+
+If the Employee Hub reports that some work records could not be loaded, check the selected organization and legal entity and use **Retry employee workspace**. The profile remains available when only assignments or timesheet history fail. Check the **Work & Utilization** tab for the affected list. If retrying after access is restored still fails, use the corresponding scoped API response to investigate.
+
+This change requires no migration.
+
+## Reconcile a notification channel policy change
+
+Use the operation ID to find the Notifications audit receipt for the selected organization and legal entity. The receipt identifies the acting account, active role, channel, reason and saved policy ID. For an event-specific policy, compare the event key and the previous and saved revision IDs with the scoped policy ledger. Initial adoption has an empty prior snapshot. A concurrent save against an older revision returns a conflict. Reload the current policy before submitting a further change.
+
+After an audit write refusal, the previously committed policy remains in force. If a historical prior snapshot omits its event key, look up its retained policy ID in the same family and scope. This correction needs no migration. On application rollback, preserve the policy and audit ledgers and use that lookup for changes recorded by the older writer.
+
+## Reconcile an allocation change
+
+Find the allocation ID in the scoped assignment version history. Compare the effective start and end dates of consecutive versions with the audit event for the operation. An allocation approval receipt records the previous and saved allocation. A configured final-stage decision links the change to the deciding user and operation. For a CSV change, use the import batch ID and source row identifier to locate its audit event.
+
+When a file moves an assignment, preview the entire batch before applying it. A later row can reuse capacity on the day the earlier row vacated. An adjacent day retains its own assignments. For a historical audit that contains a timestamp in a date field, use the retained assignment version for the corresponding change when available. Preserve the original receipt.
+
+This change needs no migration. If reverting the application, pause the affected allocation writes, imports and final-stage decisions or keep them on a compatible writer. Before resuming, verify a move off an occupied day, an over-limit row on the adjacent day, and the resulting dated audit. Keep earlier assignment versions, audit events, approval records and work evidence.
+
+## Approval and allocation channel preferences
+
+In Notification Center, open **Notification Preferences** for the scoped employee. `ApprovalRequested`, `ApprovalDecided` and `AllocationChangeApproved` each have a required inbox receipt and separate Email and Teams choices. The allocation choice is available before an administrator adds a template. The dispatch worker checks current preferences, releases and the recipient’s destination before sending.
+
+The preference API reports required in-app delivery even when an older row stored `false`. Reading the preference preserves that row. An authorized channel save records its actual prior values and the new settings. Canonical informational completion and invoice-success events retain their own in-app and digest choices.
+
+For application rollback, retain preference records and audit history. On an older build, the allocation controls may be absent and a displayed in-app opt-out can disagree with the committed inbox receipt. Verify delivery against the receipt and attempt history.
+
+## Operational alert preferences
+
+For an invoice export failure or degraded integration, check the designated recipients, configured alert route and delivery history. Notification Center shows the mandatory in-app policy for `invoice_batch.export_failed` and `integration.delivery_failed_or_degraded`. An authorized personal preference write for either event returns HTTP 409 with `OPERATIONAL_ALERT_POLICY_MANAGED`. An existing preference row reports `in_app: true` and `external_delivery_policy: ConfiguredAlertRoute`. Its historical Email and Teams flags describe prior personal choices. The configured operational route governs external delivery.
+
+Application rollback requires no migration. Preserve preference rows, audit history and alert receipts. Older applications can display or save a personal opt-out for these alerts. Verify their actual delivery through the operational route and receipt history.
+
+## Trace a corrected timesheet approval
+
+Find the timesheet in the approval desk for its legal entity. A corrected submission returns to **Pending**. The reviewer, decision time and rejection reason from the previous review remain available in its retained history. The original approval ID and its creation time stay stable. Use the submission sequence to distinguish reviews.
+
+For new corrections, find **Resubmit Timesheet Approval** in the scoped audit trail using the approval ID. Its old and new values show the previous decision and the pending state. The operation ID links the receipt to the source submission. A CSV correction also records the import batch ID. A failed receipt write rolls back the correction. For historical pending rows saved by an older application, the approval desk and SLA report omit stale decision fields while preserving the stored row.
+
+To roll back, deploy the previous application and keep the approval records, audit trail and submission history. No migration is required. On the previous build, check the latest submission and its decision history before interpreting a reviewer or decision time on a pending row.
+
+## Trace a timesheet entry replacement
+
+For a saved governed CSV apply, find **Record Import Batch Outcome** by the import batch ID in the scoped Audit Trail. It records the actor, active role, source, operation, correlation, status and counts for successful, partial and rejected-only batches. Use Import / Export for authorized row diagnostics. After an unconfirmed versioned apply, resend the original request with its original key to retrieve the retained result. An audit write failure rolls back the batch and all accepted rows. Rollback to an earlier application preserves existing receipts. Earlier applications omit this batch-level event on new imports.
+
+In the selected legal entity, use an account with `audit.view` to read `GET /api/audit-logs`. Find the `Timesheet` record for the timesheet ID and operation ID. Web saves record **Create Timesheet** or **Update Timesheet**. Timesheet Import records **Import Create Timesheet** or **Import Update Timesheet** and includes the import batch ID.
+
+Compare the two `entryEvidence` lists by date, project or client, work type and category. Each row carries its physical entry ID, exact saved hours and billability. Replacing a week assigns new physical IDs. A change can move work between dates or projects even when the totals match. The general audit retains the existing evidence and source references. Authorized work reviewers can consult the submission history for submitted remarks.
+
+To roll back, redeploy the preceding application and retain the audit and work records. This change requires no schema migration. Earlier audit rows and new writes made on the older build may contain only entry IDs and evidence references. Use contemporaneous submission evidence where available. Treat missing historical entry detail as unknown.
+
+## Trace a timesheet decision
+
+Use an account with `audit.view` in the selected legal entity to read `GET /api/audit-logs`. Find the **Timesheet** entry for the source ID and decision operation ID. The old and new header values show the status, who approved or rejected the timesheet, the decision time and any rejection reason. The approval desk records an **ApprovalRecord** entry for the same operation. A configured stage records a **WorkApprovalInstance** entry. An intermediate stage leaves the timesheet submitted. A legacy approval desk cancellation records the approval as cancelled and the timesheet as rejected.
+
+If an audit write fails, check the request and approval history before resubmitting. Retry a configured decision with its original request ID. To roll back the application, deploy the previous tested revision and retain existing audit rows. This change requires no migration.
+
+## Trace a leave decision from the approval workspace
+
+Use an account with `audit.view` in the selected legal entity to read `GET /api/audit-logs`. Find the **LeaveRequest** entry by leave request ID. Its operation ID links the saved leave status to the approval record or configured stage that decided it. Check the prior and new status, approver reference, decision time and recorded decision reason. An intermediate stage that leaves the request submitted has a stage entry only.
+
+If the transaction fails, inspect the request status and approval history before retrying. For a configured stage, retry the original decision identity. To roll back, revert the application revision and retain the audit log. Earlier decisions keep their original evidence, and this change requires no database migration.
+
+## Legacy approval and allocation notices
+
+If the organization selector cannot confirm access after an outage, use **Try again** once the API is available. In Notification Center, **Retry notification reads** reloads the current inbox and settings. A delivery-history error leaves the failed-attempt count unavailable. A preference read error hides its edit controls. The retry issues reads only. Resume any separate delivery investigation from its existing receipt.
+
+In Notification Center, open **Delivery Monitoring** for the selected legal entity. A legacy Email or Teams attempt marked **Held for reconciliation** shows its provider request ID. Match that ID against provider history to resolve an uncertain send or an expired claim. WorkOS holds that delivery during investigation. A plain **Pending** row has no verified hold displayed.
+
+A **Failed** attempt with **Automatic retry scheduled** records a confirmed refusal. The time shown is the earliest time the worker can try that channel again. Refresh Delivery Monitoring to see whether the next attempt has run. A later attempt keeps its own receipt, and the previous attempt keeps its original outcome. Rolling back this display change restores the previous history view. Retain migration 192 and the queued retries.
+
+Apply migration 192 before enabling the updated producers. Historical inbox items retain their original delivery history. New approval requests, decisions and allocation changes commit an inbox receipt and the selected external channels in the source transaction. The notification worker uses the committed message and checks current source ownership, employee and account scope, preferences, releases and destination before dispatch.
+
+For a scoped notification, match its ID to `legacy_notification_channel_deliveries.notification_id` and its delivery ID to `legacy_notification_channel_attempts.delivery_id`. The attempt ID is the provider request correlation ID. An accepted send is terminal. Confirmed refusals retry after one minute with exponential backoff, up to eight attempts, honoring longer provider delays. A revoked preference, release, account or destination suppresses that delivery. Investigate an unconfirmed or expired attempt against the provider history using its attempt ID. Preserve the receipt and leave it out of automatic replay.
+
+For rollback, suspend affected source writes and stop the dispatch workers before switching application versions. Account for pending, sending and unconfirmed deliveries and retain migration 192 and both ledgers. Resume processing with a compatible worker. If the rollback build sends inline, disable the notifications module release for the affected organizations before resuming writes and keep optional delivery disabled until the compatible producer and worker are restored. Coordinate the wider notification-release impact with the deployment owner.
+
+## Tracing a Teams mapping change
+
+Use the `teams-link-ref-` value to match a Teams mapping audit entry to its integration event in the selected legal entity. The audit entry shows the prior and resulting status. The three change indicators show whether the provider identifier, account address or tenant changed. Authorized operators can inspect current values in Teams Mapping.
+
+Apply migration 142 before starting the updated application. It assigns references to existing mappings and preserves their current values and historical evidence. When rolling back the application, use a revision compatible with the migrated ledger and retain the additive database change. Preserve existing history under the buyer's retention policy.
+
+## Tracing a Teams action
+
+Find the action's non-bearer reference in Teams creation, delivery and execution history for the selected legal entity. Match each integration event to its audit by operation ID. The delivery audit records the recipient, notification and channel result. The recipient's message carries the action link. The execution audit shows when the action was consumed and, for a decision, links the pending and resulting approval states. The decision stores the same credential-redacted reason in approval history and the audit. If execution audit persistence fails, the token stays unused and any affected approval stays pending. Retry the original action after the audit store recovers.
+
+Apply migration 191 before enabling manual Teams action sends. WorkOS commits the notification, send intent and reservation audit before contacting the provider. If the selected scope, operator authority or Teams release no longer allows delivery after reservation, WorkOS records a failed attempt and retains the notification. Once authority is restored, use that attempt to retry the original notification. Use **Recover original send** to check the retained receipt after a lost response. A confirmed refusal allows **Retry Teams delivery** against that specific attempt. The original notification stays linked and successful companion channels are preserved. An unconfirmed result stays available for reconciliation with provider history. Historical sends with matching scoped audit receipts are recovered from those receipts. Audit and integration history and audit CSV exports mask old action links and standalone action credentials identified from a link in the same record.
+
+Run `node tests/manual-teams-action-send-postgres-smoke.mjs` and `npm run test:notification-diagnostics-browser` against disposable PostgreSQL and Chromium for the send, recovery and replay checks. Use a rollback build that understands the retained send intent and attempt records. If the rollback build predates migration 191, suspend Teams sending until a compatible build is available. Retain migration 191, existing tokens and delivery audit history.
+
+## Checking commercial evidence awaiting billing registration
+
+Open the managed-service contract's closure inspection with commercial view and service-period registration access. Check the count and retained amount for each currency. After issuing a review through the governed billing workflow, reopen closure inspection and follow the charge in the billing-confirmation counts. Separate eligibility and terminal-closure decisions continue to use their own controls. Application rollback restores the prior closure view without a database migration.
+
+For accepted unit receipts, open closure inspection for the contract or a single engagement with commercial view and service-unit registration access. Compare the currency total with the registration preview. The receipt count reflects charge records. Inspect the original receipts for delivered quantities.
+
+For an approved retainer statement, open the contract's closure inspection with commercial view, retainer registration, billing-rate and utilization access, and contract-wide worker visibility. Compare the retained amount with the latest approved statement. If the view reports overlapping periods, reconcile the approved statements before using a total. Open retainer billing registration to verify current work and the responsible engagement before issuing.
+
 ### Rejecting a request
 
 In the shared approval inbox or team leave calendar, select Reject and enter the reason for the requester. Cancel the prompt to leave the request pending. The recorded reason appears alongside the rejected status in Approval History and on the worker’s leave request. For generic approvals opened through a Teams link, enter a decision comment before selecting Execute Action. A missing reason leaves the link available for retry.
+
+## Reconciling notification setting changes
+
+Use deployment audit history for notification templates and the selected legal entity's audit history for worker preferences. Match the saved row ID and compare the before and after values. A repeated save against the same event and channel can update a template even when the request omitted the row ID. If a save fails, reload the setting before retrying. Reverting this application change requires no migration and preserves retained audit history.
+
+Run `npm run test:notification-diagnostics-browser` against disposable PostgreSQL and Chromium for release verification. The journey checks the diagnostics request for each selected legal entity after navigation, then verifies its returned rows, redaction and corresponding table display.
 
 ## Interpreting forecast allocation pressure
 
@@ -20,28 +142,57 @@ Select the reporting month, then open **Review workers without logs**. Each list
 
 For an approved timesheet, compare billable hours with the configured expected weekly hours. A measured zero is valid. For an unavailable result, check approval status and weekly capacity before using the value in a comparison. The global CSV preserves the same distinction. Weekly reconciliation requires a comparable plan for every approved worker before displaying a gap. Use the governed report when effective available capacity is required. Reverting the presentation change requires no data migration.
 
+## Configure record retention
+
+Apply migration 225. Open **Governance Settings → Manage record retention**. The deployment administrator sets the minimum for each record category. A legal entity operator may extend the minimum in the selected entity. A blank duration represents indefinite retention. Enter a hold reference when a hold applies and include the approved decision reference or reason when publishing. A hold in either scope suppresses review. The selected entity shows the effective cutoff, which uses the server’s UTC date.
+
+For an interrupted response, choose **Retry the same publication** or reload the policy and inspect its latest revision. Review candidate records using the published cutoff, recorded holds and buyer approvals. Use the archive or maintenance procedure approved for those records. Retain audit, contract, invoice and financial evidence required by policy. A release rollback retains migration 225 and the policy ledger. Record policy approval and the operational owner in buyer handover. [Policy specification](../03-specifications/RETENTION_POLICY_SPEC.md) · [Buyer checklist](BUYER_HANDOVER_CHECKLIST.md)
+
+## Verify production mutation and audit evidence
+
+Run `npm run test:audit-governance` against a disposable local PostgreSQL 16 instance configured through `WORKOS_TEST_DATABASE_URL`. The command creates and removes its own randomized database. It captures the test-mode application's mounted write routes before the listener starts and compares them with the production mutation review. Add a cited regression case when a new write route changes the inventory. Use the same candidate's packaged readiness and restore receipts for the release checkpoint. [Production mutation review](../04-quality/PRODUCTION_MUTATION_REVIEW.md) · [WOS-03 acceptance evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md)
+
+## Exporting selected audit history
+
+In Audit Trail, select the legal entity and filter its history. **Export Logs** exports the visible selection, and **Report** exports the open entry. Both actions require audit and report export access. If the export could not be confirmed, look for an **Export Audit History** entry before retrying. The receipt records UTC generation time, selected row IDs, file bytes and SHA-256. Reload if any entry has aged out of the latest 500 records. Application rollback requires no migration and preserves the export receipts.
+
+Use **Full Traceability Audit** in Reports Center or Import / Export for the latest 500 records in that legal entity, including their provenance columns. The downloadable file name appears on the retained import/export history row.
+
 ## Updating deployment image pins
 
 The Dockerfile selects one Node/Alpine image index for both build and runtime. The Compose database and CI service select the same PostgreSQL image index. Record the official multi-platform digest and supported buyer architectures when refreshing a pin. Apply a PostgreSQL digest update to both files in one PR and retain the successful migration, restore, startup and container checks. For a major PostgreSQL upgrade, follow a separate data conversion and recovery plan. Reverting a Git pin alone does not downgrade an existing database.
 
+## Retrying approval browser checks
+
+In WorkOS CI, use **Verify approval and delegation browser journeys** for staged work approvals in PostgreSQL, UTC deadline notices, delegated approvals, calendar and configured leave, reviewed approval batches, and material assignment approvals. The buyer import, audit and client-profile browser tests run in **Run application and deployment checks** before packaging. The milestone invoice lifecycle and billing PostgreSQL tests run in **Verify commercial policy and profiles in PostgreSQL**. **Verify invoice batch approval and billing reconciliation** runs the invoice batch approval, upgrade and browser checks alongside scoped T&M control-total and CSV checks. Retry that job for a transient failure in either group. Each job uses its own PostgreSQL service. The final gate requires every job result before it publishes the tested image.
+
+For a transient failure, rerun failed jobs on the same workflow run. Successful jobs and the staged deployment artifact can be reused. Confirm the final gate publishes the image for the same tested revision. To restore the previous scheduling, revert the workflow change and run the required checks again. Scheduling changes require no database action.
+
 ## Verifying the tested container
 
-Download the `tested-image-<commit>-<attempt>` artifact from a successful WorkOS CI run and unpack it in an empty directory. For buyer handover select the accepted main or release commit. A pull request build identifies the tested merge revision, which can differ from the branch head. Compare `source-commit.txt` with the selected revision.
+Download the `tested-image-<commit>-<attempt>` artifact from a successful WorkOS CI run, compare the ZIP SHA-256 with the digest published by GitHub Actions, and unpack it in an empty directory. For buyer handover select the accepted main or release commit. For a pull request select the tested merge revision recorded by Actions, which can differ from the branch head.
 
-On a host with Docker and GNU coreutils, run the following commands in the extracted directory. Stop if any verification fails.
+From a trusted WorkOS source checkout containing the verifier, run this command on a host with Node.js, Docker and tar. Supply the full tested revision from Actions. The command works in Bash and PowerShell.
 
 ```bash
-set -e
-sha256sum --check SHA256SUMS
-docker load --input image.tar.gz
-image_id=$(cat image-id.txt)
-test "$(docker image inspect --format '{{.Id}}' "$image_id")" = "$image_id"
-test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")" = "$(cat source-commit.txt)"
+node scripts/verify-tested-image.mjs "<extracted-directory>" "<expected-tested-commit>"
 ```
 
-The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the previously accepted image ID for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
+The verifier checks all payload checksums, the saved image configuration and the revision label before loading the archive. It then checks the imported revision, platform and ordered layer digests. Stop if it exits unsuccessfully. Record the JSON receipt with the artifact digest. New bundles record the configuration digest in `image-id.txt`. Docker may use a different local image ID, depending on the image store. Use the reported `dockerImageId` for commands against the loaded image.
 
-The frontend build records the installed Tailwind versions and their licence texts in `dist/stylesheet-notices.txt`. Release packaging extracts that file from the tested image and includes it in `SHA256SUMS` alongside the runtime npm notices.
+New bundles include the checksummed base-runtime-inventory.json. It records the installed Alpine package origins, versions and declared licenses from the image’s package database, and preserves the shipped Node.js license text with its SHA-256. The verifier regenerates this file from the imported image with networking disabled. Older seven-payload archives remain verifiable and report that the base runtime inventory check is unavailable.
+
+The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the image ID reported after verifying the previously accepted bundle for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
+
+For an integration PR, record the base SHA, head SHA and GitHub test merge from the successful run. Match the archive’s `source-commit.txt` to that merge. When reporting that the PR head itself was tested, compare the Git trees of the merge and head. If they differ, identify the tested tree explicitly. Retain the ZIP with its SHA-256 and image ID so that the same package can be checked after Actions retention expires.
+
+Build locally labeled release images from the exact Git tree. In Bash, pipe `git -c core.autocrlf=false -c core.eol=lf archive "$revision"` into `docker build --build-arg "BUILD_SHA=$revision" -t "workos-release:$revision" -` from the repository. The packager compares the paths and exact bytes for `server`, `shared`, `package.json` and `package-lock.json` and checks the migration runner’s manifest before it creates the bundle. If verification reports a difference, rebuild from the committed tree with line-ending conversion disabled.
+
+To reproduce the packaged frontend independently, use the pinned source with its original Git line endings, install the pinned dependencies in that source tree and supply the same public build settings as the Docker build. Compare the paths and SHA-256 digests of all files in `dist` with the image’s `/app/dist`. A Windows checkout that converts static assets to CRLF changes their bytes.
+
+The frontend build records the installed Tailwind versions and their licence texts in `dist/stylesheet-notices.txt`. Release packaging extracts that file from the tested image and includes it in `SHA256SUMS` alongside the runtime npm notices. The build stage creates the CycloneDX inventory offline from the installed production dependencies. Packaging extracts it from the tested image and matches every listed package path, name and version against the live notice inventory. The runtime ships Node for service startup and migrations. Build-stage npm, Corepack and Yarn are absent from the shipped image layers. The archive verifier accepts a single runnable image either directly or in an OCI index with its associated BuildKit attestations.
+
+Run `node tests/production-frontend-browser.mjs` with Chromium available to exercise the compiled preview. The test also stops its synthetic upstream and checks for HTTP 502 over a new client connection.
 
 ## Maintaining a standing margin threshold
 
@@ -53,9 +204,41 @@ In Commercial Drafting, open the engagement list and select the portfolio month 
 
 This read-only report adds no migration. Reverting its application release preserves the individual engagement snapshots.
 
+## Cached browser performance
+
+Run `npm run test:standard-profile-browser` with the locked Chromium available and `WORKOS_TEST_DATABASE_URL` pointing at a disposable local PostgreSQL service. The command builds the release frontend and uses the API's existing static serving and cache rules. The database starts with 250 synthetic worker accounts and 10,000 work entries. Choose an isolated checkout for the build and run the measurement while the host is otherwise idle.
+
+The rehearsal uses a 1440 × 900 viewport, 40 ms configured network latency, 50 Mbps download, 10 Mbps upload and Chromium CPU throttling at twice the host's normal execution time. Each page loads once in a new context, then reloads five times with the same authenticated session and browser cache. The dashboard must show the report from the server, and the timesheet workspaces must have Save Draft or Ops Export available. Each warm load must finish in 3,000 ms. The command returns a failure when a required timing, cache or page check fails. The result reports each load, cached production assets and decoded bytes from the legacy timesheet and Approval Desk routes. Keep the timing output with the exact source revision, hardware and deployment conditions when recording evidence.
+
+The Approval Desk opens on Pending Review. Status and week selection scope the server read, and the week selector uses the complete set of weeks the active role can see. Each work page includes at most 100 timesheets. The browser gathers pages within the selected status and week to preserve consultant and project filtering, bulk selection and CSV totals. Broad history selections can take longer than opening the desk. Reconciliation after a bulk decision reads only the selected records under current server permissions. If rollback is needed, restore the previous application image. This change has no database migration.
+
+Buyer acceptance uses the chosen buyer infrastructure, laptop and access configuration. The local rehearsal uses an emulated connection and synthetic sessions.
+
 ## WOS03 integration verification
 
+The WorkOS CI job **Verify commercial drafting, lifecycle and notices** runs the drafting, governed lifecycle and notification checks on its own PostgreSQL service, alongside the remaining commercial, browser and database jobs. **Validate application, migrations, and container** requires every verification job to pass before publishing the tested image on code changes. On prose-only changes, the final job checks that every application verification job was skipped and the full-history secret scan passed. Run `node tests/container-inputs-smoke.mjs` with Bash available to verify these outcomes and the artifact handoff. Reverting the scheduling change restores the previous serial placement of the same checks.
+
+The job **Verify commercial policy and profiles in PostgreSQL** runs seven checks alongside the application contract job. It covers governed amendments, budget stages and thresholds, purchase order release, contract terms, T&M valuation policy and scoped client profiles. The job uses the shared locked install and build on a separate PostgreSQL service. On code changes, a failure, cancellation or skip blocks final image publication. On prose-only changes the job must skip. To roll back this schedule, revert the workflow change to return the same commands to the application contract job.
+
 Run `node scripts/scan-bootstrap.mjs --self-test` as a required gate. It scans the candidate and checks adversarial fixtures; passing dependency audit alone does not satisfy it. Test credentials must remain ephemeral or explicitly approved placeholders. Keep the validation runner on Ubuntu24.04 while using the current Playwright lock; Ubuntu26.04 browser installation failed before tests in run43557067008. Changing the runner or browser version requires fresh browser acceptance.
+
+When a setup operator publishes a new organization catalog version that ends its predecessor, check **Close Superseded Catalog Version** and **Create Catalog Item** in the selected legal entity's audit history. Both rows share one operation ID. The closure record retains the old and new end dates. An audit failure rolls back both catalog writes. Application rollback requires no migration and preserves the catalog history and recorded audit.
+
+When a working calendar or holiday revision ends its predecessor, check **Close Superseded Calendar Version** or **Close Superseded Calendar Holiday Version** in the selected legal entity's audit history. Match its operation ID to the new version's audit record and verify that the preceding version ends the day before the successor takes effect. An audit failure rolls back both versions and their audit writes. Application rollback requires no migration and preserves the retained versions and audit.
+
+Use designated organization audit access to inspect **Close Superseded Organization Profile** and **Close Superseded Terminology Version**. The publication and predecessor closure share an operation ID. In the profile publication payload, `name` identifies the profile version and `organizationName` shows the live organization name at that point in the transaction. An audit failure rolls back publication and its associated writes. Reverting the application preserves the versions and audit records already stored.
+
+Use the selected legal entity's audit history to inspect **Close Superseded Legal Entity Profile** and **Update Legal Entity**. Match the shared operation ID. Compare the predecessor ID and its inclusive end date in the closure receipt with the successor's first effective date. An audit failure rolls back the version changes. Application rollback preserves the retained profiles and audit records.
+
+In the selected legal entity, match **Close Superseded Worker History** and **Worker Lifecycle Transition** by operation ID. Compare the predecessor ID, status and inclusive end date with the successor history record. The setup transition and its replay require the active role's worker relationship. A failed audit write rolls back both history and status changes. Preserve the history and written audit when reverting the application.
+
+For worker exits and reactivations through employee save, deactivation or Employee Master import, match **Close Superseded Worker History** to the employee mutation by operation ID and employee ID. For imports, match the batch and source record as well. An audit failure rolls back the history and related worker and identity changes. Preserve retained history and audit records when reverting the application.
+
+In the selected legal entity's Audit Trail, use **Synchronize Worker Account Access** for employee save, Employee Master import, deactivation and governed worker transitions. Match the operation ID to the worker change and, for imports, the batch and source employee code. A new account has an empty prior value. For an existing account, a prior `scope_active` of `null` means it had no membership row in that legal entity. Compare the new account status and membership flag to see the access granted. Unchanged access produces no additional entry.
+
+If the account audit fails, the worker, account and membership changes roll back together. Retry a versioned import with its original idempotency key. To roll back the application, redeploy the prior tested revision and preserve audit rows. This change requires no migration and adds evidence prospectively.
+
+For employee save and Employee Master import, use the employee audit entry to compare `mapped_country_director_ids` before and after a change. These IDs are the mapping rows saved for the worker, including the primary director. Import entries retain the batch and source record references. A failed audit write rolls back the mapping with the employee transaction. An application revert requires no migration. Preserve existing audit entries.
 
 Before accepting PR41 against updated main, run its existing browser, migration, identity and API checks plus `npm run test:import-audit-journey` with a disposable local PostgreSQL service and installed Chromium. The journey uses two synthetic named accounts and the actual UI/API/database; it must not reach external providers. See [integration acceptance](../tasks/WOS-03-INTEGRATION-ACCEPTANCE.md). This increment adds no migration. A code rollback must preserve existing audit/import evidence and migration history; do not erase evidence to restore an older UI. Passing this journey does not establish retention-policy or buyer OIDC acceptance.
 
@@ -107,6 +290,14 @@ maintenance/readiness gate
 - Commercial snapshots and invoice-ready control totals reconcile when affected.
 - No secret or sensitive-value leakage appears in logs/errors.
 
+## Verify employee current planned load
+
+Open the Employee Workspace as the named worker in the selected legal entity. Refresh Planned Load and compare the server UTC date, planned hours and eligible capacity with the planning calculation for the same date. Check that a fixed assignment shows total hours on its card. A capacity or project source that the role cannot confirm leaves the combined load unavailable. Refresh after approved leave or a capacity correction. Application rollback uses a compatible binary and keeps assignment, capacity and leave history.
+
+### Production browser policy
+
+Use the configured HTTPS `APP_URL` for the browser and forward its Origin header unchanged through the ingress. Verify the content security, content-type and frame protections on both static and API responses after packaging and through buyer ingress. Confirm Entra sign-in and a same-origin authenticated operation on the selected browser. [Browser policy](../02-architecture/SECURITY_ARCHITECTURE.md#production-browser-controls)
+
 ## Rollback and roll-forward
 
 Prefer roll-forward for migrations that have accepted production data. Application rollback must declare compatible schema versions. If database restore is required, isolate writes, restore buyer-approved backup, verify ledger/control totals and record the incident/change evidence.
@@ -119,7 +310,21 @@ Monitor startup/readiness, authentication failures, authorization denials, datab
 
 Set `WORKOS_TEST_DATABASE_URL` to a disposable loopback PostgreSQL service with database creation rights and run `npm run test:standard-profile`. The test creates and removes its own database. It seeds 250 workforce accounts, 25 clients, 50 projects, 250 assignments, eight weeks of approved work (10,000 entries), 2,000 submission audit rows and 50 commercial milestones.
 
-Each of the four direct-manager phases runs six rounds of 75 simultaneous requests. Throughout, 55 employees read their own histories and five administrators read the planned utilization report. In the first phase 15 employees save drafts. The same employees submit those drafts with their retained write tokens in the second phase. In the third, 15 team leads retrieve their current direct reports’ submitted versions under the 2,000 ms read target. In the fourth, they approve using the exact tokens returned to their own reviewer sessions. The fixture checks that employees cannot open the review list, team leads cannot see draft work there, and revoking approval access closes that route. The test verifies the 90 hours and 90 timesheets at each transition, then checks retained submitter and reviewer identities. Times include local HTTP transport, authorization, database access and response decoding. The first round counts. The nearest-rank 95th percentile must stay within 2,000 ms for reads and 3,000 ms for each mutation type. Each report must complete within 5,000 ms. The job summary records sample counts, p95 and maximum durations. Migration 082c indexes entry lookups by timesheet and work date. The rehearsal checks the PostgreSQL execution plan after analyzing the populated database. Schedule the index build in the migration window because PostgreSQL can block entry writes while building it. For application rollback, retain the index and migration ledger. Repeat on buyer-equivalent infrastructure and record the machine, PostgreSQL version and release commit for deployment sign-off.
+Each of the four direct-manager phases runs six rounds of 75 simultaneous requests. Throughout, 55 employees read their own histories and five administrators read the planned utilization report. In the first phase 15 employees save drafts. The same employees submit those drafts with their retained write tokens in the second phase. In the third, 15 team leads retrieve their current direct reports’ submitted versions under the 2,000 ms read target. In the fourth, they approve using the exact tokens returned to their own reviewer sessions. The fixture checks that employees cannot open the review list, team leads cannot see draft work there, and revoking approval access closes that route. The test verifies the 90 hours and 90 timesheets at each transition, then checks retained submitter and reviewer identities. Times include local HTTP transport, authorization, database access and response decoding. The first round counts. The nearest-rank 95th percentile must stay within 2,000 ms for reads and 3,000 ms for each mutation type. Each report must complete within 5,000 ms. The job summary records sample counts, p95 and maximum durations. Six separate waves each include five project contribution reports and 70 ordinary history reads. The report covers an eight-week period on upgraded historical data and verifies that unresolved approved work stays distinguishable from an authoritative percentage. Migration 082c indexes entry lookups by timesheet and work date. The rehearsal checks the PostgreSQL execution plan after analyzing the populated database. Schedule the index build in the migration window because PostgreSQL can block entry writes while building it. For application rollback, retain the index and migration ledger. Repeat on buyer-equivalent infrastructure and record the machine, PostgreSQL version and release commit for deployment sign-off.
+
+### Dashboard startup
+
+Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scoped submitted count and at most one latest approved billable-hours row per visible worker. The endpoint uses the timesheet permission and row scope. When the dashboard report is unavailable, the overview count supplies **Pending Logs**. Check the dashboard with a cached production frontend, confirm the overview request succeeds, and measure until the server-backed report is visible. The startup trace should contain no full timesheet history request. During a terminology refresh, overlapping dashboard report reads from the same authenticated user, role and organization scope share the pending response. A subsequent refresh starts a fresh scoped read. The work-date checks read the latest submission evidence once per scoped sheet and reuse those entries for reporting and export. Rehearse with representative buyer hardware and network conditions for final acceptance. No migration is required. Roll back by deploying the previous application image.
+
+### Workspace header search
+
+Open the search control for permitted page shortcuts. When a search term is entered, `GET /api/v1/workspace-search` resolves the active role, legal entity, permissions and relevant worker, project and client relationships. Each response contains at most eight records with display fields and identifiers. Worker email can match an authorized record, while its address stays out of the response. An unavailable request keeps page shortcuts usable and shows the search error. The frontend cancels stale searches when the query changes or the role or legal entity switches.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` with the disposable PostgreSQL test service and pinned Chromium. Check the idle header request trace, entity scope, permission revocation, result cap and late responses. The schema requires no migration. Roll back by deploying the previous application image.
+
+### Report export isolation
+
+Audit, Data Quality and project contribution CSV transactions share a dedicated pool of up to two PostgreSQL connections per application process. Include those connections in deployment sizing. The pool uses the application's validated database transport and closes during application shutdown. Additional exports wait for an export connection while interactive queries use the regular pool. Audit receipts must commit before a CSV is returned. Run `npm run test:standard-profile` against disposable PostgreSQL to check mixed exports during an audit-write lock and match every file digest to its receipt. Measure representative buyer export volumes separately. Application rollback requires no migration. Preserve completed receipts and allow in-flight exports to finish during a planned cutover.
 
 The staged workload then adopts a two-stage policy through the API for 90 additional workers. It measures submission, first-stage approval and final approval separately. Each wave issues 15 commands alongside 55 personal-history reads and five utilization reports. Decision traffic is concentrated on the named reviewer for each stage. Reviewer source reads happen before the timed decision. The first stage must leave every sheet submitted with no final decision. The final stage must retain the approved state, both independent reviewers’ decisions and all three in-app handoffs. The same latency thresholds apply.
 
@@ -153,7 +358,7 @@ Run `npm run test:timesheet-export-browser` with the locked Chromium version and
 2. Use the matching PostgreSQL client tools. Supply connection details via a protected service file and password file. Run `pg_dump --format=custom --no-password --file=workos.dump --dbname=service=workos_backup` into a restricted directory. Verify the stored archive checksum against the digest recorded at backup time.
 3. Provision a fresh isolated recovery database with the expected owners. Verify the target service points to it, then run `pg_restore --single-transaction --exit-on-error --no-password --dbname=service=workos_recovery workos.dump`. Keep outbound integrations disabled. If restoration fails, investigate before retrying in a new recovery database.
 4. Start the matching release in isolation. Check the ledger, audit continuity, financial totals, authorized and denied role journeys, and an audited write. Record elapsed recovery time and the latest recovered transaction against the buyer’s RTO and RPO before authorizing cutover.
-5. For synthetic release evidence, point `WORKOS_TEST_DATABASE_URL` at a disposable loopback PostgreSQL instance with database creation rights and run `npm run test:restore`. The test creates two temporary databases and compares row counts and fingerprints for every public table before starting the recovered API.
+5. For synthetic release evidence, point `WORKOS_TEST_DATABASE_URL` at a disposable loopback PostgreSQL instance with database creation rights and run `npm run test:restore`. The test uses disposable source and recovery databases and compares row counts and fingerprints for every public table before starting the recovered API. It checks the original audit rows and verifies that an audited write after recovery retains the actor, scope, operation and protected snapshot. The same rehearsal checks scoped history and CSV export after restoring both the current and historical 082p archives.
 
 Migration 082q sets a fixed function lookup path for the CHECK validators that call other WorkOS functions. This lets PostgreSQL validate populated policies during archive restoration with its empty session search path. Apply 082q before taking the release backup, then rehearse that archive on a fresh database. Archives made before 082q retain their original validator definitions. Where the source is still available, migrate it and take a new verified archive. Retain the validator settings on application rollback.
 
@@ -173,21 +378,172 @@ The CI step summary records the public table count, migration count, archive sna
 
 Buyer policy defines frequency, retention, encryption and RPO/RTO. Restore rehearsal verifies application version, schema, organization/configuration, users/roles, critical counts, audit continuity, commercial control totals and representative role journeys.
 
+## Review account permissions
+
+In Permission Settings, select the legal entity, the account and an active role under **Access Preview**. Compare the listed permission keys with the role template and extra grants. For an account whose roles come solely from Entra groups, review its configured group-role mappings and confirm the active role in a named sign-in. After an account or role change, refresh Permission Settings and review the updated keys. Application rollback requires no migration.
+
+If the permission change response is interrupted, use the refreshed role matrix and account preview to review the current state. If Permission Settings cannot load current access, use **Reload Permission Settings** before making changes.
+
 ## Delivery monitoring
+
+Use **Test Send** in Notification Center to check the chosen recipient. Read the result for each attempted channel, including channels enabled by the recipient's preferences. A Graph acceptance confirms the provider accepted the request. Mock delivery is simulated. If the request is refused, check the current scope and module releases. If the reply is lost, inspect delivery history and provider evidence before sending again. The application submits each test once.
+
+For rollback, redeploy the preceding application image and preserve delivery attempts. On an older image, use the channel rows in delivery history to verify the result of Test Send. This receipt change requires no database migration.
+
+For Email and Teams, Integration Health reports `mock` for simulated delivery, `graph` for Microsoft Graph, and `unknown` for unsupported configuration. Graph readiness checks the configured tenant and client credentials, plus a sender mailbox for Email or an app ID for Teams. Verify the route with an authorized test notification before activation. The token and delivery requests each have a ten-second timeout. When delivery cannot be confirmed, check the provider and the persisted attempt before retrying. `NOTIFICATION_DELIVERY_FAILED` is the safe receipt for an external failure. The retained in-app notice remains available. Application rollback uses the prior compatible image and preserves delivery history.
+
+The integration event log counts invoice reservation conflicts for the selected legal entity. A conflict means the register item already had a current invoice line. Use the operation and correlation references to investigate. Inspect the current reservation in the authorized invoice workspace before retrying.
+
+For a worklog mapping failure, use the worker and project counts under **Latest versioned import** in Integration Health. Open Import / Export with import access to review the affected file rows and resolve each worker or project reference in the selected legal entity. A refused ambiguous worker row also blocks replacement of any workweek it could belong to. Apply the corrected CSV as a new import. Replaying the original request returns its retained result. Earlier batches may have no mapping counts. Keep recorded import history when rolling back the application.
+
+If Integration Health is unavailable, retry it from the identity or Teams mapping page. The status distinguishes a failed read from unconfirmed access. Check the selected legal entity and your integration permissions if access cannot be confirmed. Teams event history has its own retry. Use counts and credential readiness after the health read succeeds.
 
 Run `npm run --silent ops:delivery-health` once per buyer database from the application runtime with its normal database TLS settings. Use a dedicated monitoring identity with CONNECT on the buyer database, USAGE on schema public and only these column grants (substitute the buyer's role name).
 
 ```sql
-GRANT SELECT (status, created_at) ON public.invoice_export_alert_outbox TO delivery_monitor;
+GRANT SELECT (id, status, created_at) ON public.invoice_export_alert_outbox TO delivery_monitor;
+GRANT SELECT (outbox_id, result) ON public.invoice_export_operational_alert_attempts TO delivery_monitor;
 GRANT SELECT (status, created_at) ON public.integration_event_logs TO delivery_monitor;
 GRANT SELECT (status, attempted_at) ON public.notification_delivery_attempts TO delivery_monitor;
 GRANT SELECT (created_at) ON public.invoice_export_notice_producer_failures TO delivery_monitor;
 GRANT SELECT (created_at) ON public.invoice_export_notice_failures TO delivery_monitor;
 ```
 
-Each invocation returns one JSON sample. `sampledAt` uses database time. `pendingInvoiceAlerts` counts persisted pending alerts. `oldestPendingSeconds` measures the oldest one's age and is null for an empty queue. External alert dispatch is pending implementation. The four failure counts cover occurrences in the preceding 15 minutes, including failures subsequently recovered. Some signals can describe the same incident. Compare consecutive samples individually because their windows overlap.
+Each invocation returns one JSON sample. `sampledAt` uses database time. `pendingInvoiceAlerts` counts outbox entries awaiting a receiver acceptance, including routes configured for the internal outbox. `oldestPendingSeconds` measures the oldest one's age and is null for an empty queue. The four failure counts cover occurrences in the preceding 15 minutes, including failures subsequently recovered. Some signals can describe the same incident. Compare consecutive samples individually because their windows overlap.
+
+The Finance export card on the integration mapping pages shows whether the deployment has a configured HTTPS adapter or offers CSV export only. For the configured HTTPS destination, the card shows the latest recorded attempt and its time for the selected legal entity. Use the invoice workspace to inspect the invoice and recover a missing receipt. Changing destinations starts the view with the selected destination history. Migration 219 adds an index for this read and preserves recorded delivery evidence.
+
+Utilization Analysis exports the scoped report roster from Reports Center and Import / Export. The audit names the source date, expected weekly hours, format version and SHA-256. Use its history reference to locate the matching export, and compare the checksum to the downloaded file. Unknown actual percentages and unavailable planned totals are blank.
+
+Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. If the report changed, refresh and verify the filters before exporting. The audit records the selected date, worker IDs, report token, file format version and file checksum.
+
+Actual Utilization Global Report takes the selected month and review status. Audit Trail adds the current worker search and work entry details. If a stale-report message appears, refresh the report and check the selections before downloading. The scoped audit records the matching import/export history, timesheet IDs, report date, expected weekly hours and file checksum.
+
+Forecast Report and Forecast download the same compatibility ledger selection. The audit records the source and horizon dates, intermediate checkpoints, threshold values, department, search, worker IDs and CSV checksum. Incomplete project visibility excludes the affected workers. When the report changed, refresh it and check the selections before trying again. For an unconfirmed export, check export history first. This change requires no database rollback.
+
+Timesheet Approval Ops Export records the selected week, status, consultant and project or client searches, timesheet IDs and the exact CSV checksum. The date in the filename is the UTC date of generation. If the selection changed, reload approvals and confirm the filters. If the connection or scope changed while exporting, check Import History in the original scope before retrying. No database rollback is required.
+
+Employee Master, Project Registry and Allocation Control export the filtered rows in their displayed order. The export receipt records the selected UTC date, filters, ordered IDs and file checksum. If the register changed, reload the page and check the selection. If an export could not be confirmed, look for its receipt in Import History under the original organization and legal entity before retrying. Roll back by restoring the prior application build and retaining audit and export history.
+
+In Teams Mapping, Recent failures counts the failed entries in the displayed health sample of up to 25 events for the active organization and legal entity. Use Integration event history to investigate earlier retained failures. Refresh Health to reload the sample.
+
+Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
+
+### Invoice export operational alerts
+
+For invoice export failures, deploy the release migrations through 218 and configure the deployment HTTPS receiver. An authorized invoice alert route manager chooses **Configured HTTPS receiver** and publishes the route version. The invoice notification policy must select that exact route. Previously queued entries retain their original route version and destination binding.
+
+The receiver accepts `workos-invoice-export-alert/1` with the event key, policy class, scope, observation time, operation ID and correlation ID. It must durably deduplicate by `Idempotency-Key` and acknowledge the same operation ID using the operational alert receipt format below. The worker retries uncertain responses with bounded backoff and reports acceptance through the original export's notification status. The worker checks the legal-entity profile effective today in UTC. An inactive profile holds the existing alert as `route_unavailable` until a scheduled retry has active scope and the original route is valid. Replacing the receiver or deactivating the route prevents automatic rerouting of existing alerts. Retain the original routes, outbox entries and attempt evidence during application rollback.
+
+### Scheduled work-period notices
+
+Apply migration 229 to enable system-attributed weekly submission notices. Leave `WORKOS_WORK_PERIOD_NOTICE_AUTOMATION_FROM` empty to use operator evaluation. After all application replicas run the compatible release, set an explicit UTC date in `YYYY-MM-DD` format and restart to evaluate open Weekly reporting periods starting on or after that date. Each period uses its already adopted notice policy, selected workers and applicable capture deadline. The worker records due and overdue notices once in the existing inbox and queues channels according to their existing legal-entity settings.
+
+An absent worker account, unavailable escalation owner or refused persistence produces a scoped `work-period-notice-scheduling-unavailable` log with the operation ID and leaves the notice uncommitted. The worker revisits candidates after the source or recipient issue is corrected. Look up the immutable **System** evaluation in deadline history. Clear the setting and restart to stop scheduled evaluation. Keep migration 229 and retained history for application recovery.
+
+### Review adopted rate exceptions
+
+Open Data Quality or download its audited CSV to see missing or conflicting adopted hourly rates for approved billable T&M work awaiting valuation. Review the exact work date and retained submission, decision and project binding with the owner shown. For a missing rate, adopt an applicable reviewed source. For a conflict, resolve the overlapping top-priority sources through the governed rate workflow, then refresh the report. Billing and cost exceptions use their own current permissions and both require visible worker and project records. The CSV appends rate evidence columns after the existing fields.
+
+### Filter Data Quality exceptions
+
+Under Open Exceptions, choose the issue type to investigate. The row count and page controls reflect that type. The headline issue count and confidence score still describe the full active scope. Select All issue types to clear the filter.
+
+Export CSV reads all current matches in the active organization and legal entity. Compare `filterIssueType` and `generatedAt` in a filtered file with the Export Data Quality audit receipt. The receipt records the filter, exported row count and SHA-256 digest.
+
+### Review overdue missing timesheets
+
+In Data Quality, find Missing timesheet submission and open Submission deadline evidence. Check the reporting week, configured UTC deadline and grace end. The report and audited CSV use the same scoped worker and period evidence. Follow up with the worker from Dashboard’s Weekly missing timesheets review. Scheduler and recipient configuration govern reminder delivery. Resolve work in the authorized capture or correction route.
+
+### Review submitted work awaiting approval
+
+Compare the Dashboard count with **Submitted work awaiting approval** in Data Quality. Expand **Approval evidence** or use the audited CSV for the timesheet, available submission and authorized stage reference. Follow up with the current reviewer in the Approval Desk. If the reviewer is unavailable, inspect the stage and use the governed reassignment process. For legacy routing, use the timesheet reference to confirm the approval route. The report keeps the scope to visible workers and whole timesheets. An application rollback restores the earlier report and dashboard queries and preserves existing export and approval history.
+
+### External work-period notices
+
+Apply migration 162 before enabling external work-period notices. In Notifications, select **Work-period submission due** or **Work-period submission overdue** under **External delivery event**. An authorized settings operator can publish an independent Email or Teams policy for each event and legal entity. Enter plain subject and message text that directs recipients to the signed-in workspace. The operator's existing deadline evaluation records the in-app notice for the required relationships and queues the configured external channels in the same transaction.
+
+Recipients manage optional Email and Teams delivery under Notification Preferences. In-app delivery stays required for both work-period events. The worker verifies the current recipient role, linked account, entity, release and originally pinned destination. Confirmed provider refusals retry with bounded backoff. Indeterminate or expired attempts remain held for provider reconciliation. Switch to the affected event and refresh delivery status to inspect scoped attempts. For rollback, disable the affected channels and retain the migration, channel policies, queue and attempts with the canonical in-app evidence.
+
+### External approval stage notices
+
+Apply migration 163. In Notifications, select **Current-stage approval requested** or **Approval overdue or escalated** under **External delivery event**. Authorized settings operators publish independent Email and Teams versions for each event in the selected legal entity. Use plain external text directing recipients to the signed-in workspace. The canonical in-app receipt remains required. Optional channels use recipient preferences and required channels use the buyer policy.
+
+The stage opening uses the current named or eligible delegated approver. The overdue notice uses the recorded approver and escalation relationships and may retain read authority after the stage closes. Dispatch rechecks the scoped inbox receipt, account link, channel version and destination. The event selector exposes sanitized attempt history. To roll back, disable the affected channels and retain the canonical notices, policies and attempts. Reconcile indeterminate provider acceptance against the retained attempt before resending.
 
 Buyer operations owns the sampling schedule and thresholds. Route growing queue age or invoice-notice failures to the billing integration owner and other integration failures to the relevant provider owner. A nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` means the reading failed. Alert operations on a missing reading. To roll back monitoring, stop the scheduled command and revoke the reader grants.
+
+### Effective assignment notices
+
+Apply migrations 164 and 165. The scheduler records new active assignments at the effective business date, or immediately for a version already effective. It uses the organization time zone for the start date. Final approved material changes use the saved assignment version and final decision. A prospective creation or change that is superseded before it takes effect is evaluated against the later saved version. Versions written before migration 165 do not create a schedule.
+
+The affected worker and the distinct scoped project manager can read and acknowledge the mandatory in-app notice in Notifications. The in-app template uses the versioned English copy. In **External delivery event**, select **Assignment or approved change takes effect**. Authorized settings operators can publish localized plain-text Email and Teams copy for the selected legal entity. Required channels override recipient preferences, and optional channels follow them. The worker rechecks the recipient, project scope, release, channel policy and pinned destination before dispatch.
+
+For a pending source, an authorized operations reader can join `assignment_notice_schedule.version_id` to `assignment_versions.id` and filter on organization and legal entity. A `RECIPIENT_UNAVAILABLE` issue calls for checking the existing worker or manager account link, active role and scoped permissions. The scheduler retries a due source after five minutes. Inspect external attempts through the event selector. Disable the affected external channel policies for rollback and retain source, schedule, in-app and attempt evidence. Reconcile uncertain provider acceptance before taking another delivery action.
+
+### Commercial pre-submission notices
+
+Apply migration 166. Under **External delivery event**, select **Commercial draft requires approval submission**. An authorized settings operator can independently publish localized plain-text Email and Teams policies for the selected legal entity. An optional channel follows recipient preference. A required channel overrides the channel preference. Both use the same scoped requester and change-owner receipts as the mandatory in-app notice.
+
+The dispatcher uses the retained rate or cost candidate prompt, budget draft, purchase-order release draft, contract-term draft, or T&M valuation-policy draft. It rechecks the exact effective policy, ownership and draft action before dispatch. A generic submission, supersession, changed owner or lost access can suppress a queued pre-submission attempt while its in-app history remains available to the authorized account. The generic stage continues to use its own canonical approval event.
+
+Inspect sanitized attempts in the same event selector. Disable the affected channels for rollback. Preserve the migration, policy versions, canonical receipts and delivery attempts. Reconcile an indeterminate provider result against its retained attempt before sending again.
+
+### External commercial risk notices
+
+Apply migration 167. Under **External delivery event**, select **Commercial threshold breached**. Authorized settings operators can publish localized plain-text Email and Teams policies for the selected legal entity. The applicable risk source must first record its complete mandatory in-app receipts for the engagement owner, scoped commercial manager and finance or billing owner. One account retains all of its recipient reasons. The event uses the external policy effective when the in-app receipts were recorded.
+
+The worker rechecks the current receipt access, linked account, channel preference where applicable, release, policy and destination. Review sanitized attempts in the event selector. Confirmed provider refusals retry with bounded backoff. Reconcile indeterminate attempts before sending again. For rollback, disable the external channel policies and retain the in-app receipts and all delivery attempts.
+
+Check the required Email receipts in the purchase-order, retainer expiry and overconsumption, and month-end margin journeys before recording transport acceptance. Compare the retained threshold and zero-balance exhaustion evidence from the same verified purchase-order commitment. For an unused order, verify expiry starts on the next UTC day and references the released order. For retainer overconsumption, compare the retained approved hours and exact excess with the original event before and after recipient configuration. The source, scope and operation must match the in-app event. For purchase-order threshold and exhaustion and retainer expiry notices, remove one engagement assignment after queueing and verify the worker records suppression for the former owner. [Synthetic acceptance commands](../tasks/WOS-07-COMMERCIAL-RISK-DISPATCH-ACCEPTANCE.md)
+
+### Pre-submission invoice remediation
+
+Apply migration 168 before starting the application. In the commercial workspace, a scoped preparer can inspect a retained invoice Draft for missing lines or a current billing evidence, reconciliation, reservation validation or CSV preparation blocker. Current review state and the exact retained source determine eligibility. Generic pending and rejection decisions retain their own approval notices. Invoice remediation records the effective in-app template and sends the required in-app receipt to the retained owner and finance preparer. One account that holds both relationships receives one receipt with both reasons.
+
+Under **External delivery event**, select **Invoice draft needs remediation**. A settings operator can publish localized plain-text Email and Teams policies for the selected legal entity. Required channels override the recipient's channel preference. Optional channels follow it. Use generic external copy that directs recipients to the signed-in workspace. The dispatcher rechecks the same Draft blocker, lineage, template, recipient scope, policy, release and destination. An assessment that has been resolved, cancelled or moved into review is suppressed before dispatch.
+
+Inspect sanitized attempts in the event selector. Confirmed provider refusal follows bounded retry rules. Reconcile unconfirmed acceptance against the retained attempt before sending again. Disable the affected policies to stop external delivery. Keep the migration, assessments, required in-app receipts and attempt records. If an application rollback is needed, compare the image's migration manifest with the applied ledger and use a compatible image or a forward correction.
+
+### External approval completion notices
+
+Apply migration 169 before starting the application. Under **External delivery event**, select **Approval completed**. A settings operator can publish localized plain-text Email and Teams policies for the current legal entity. Select Optional to send only to recipients who selected the channel. Each recipient can turn In-app, Email and Teams on or off independently. To turn off an external channel for new completion notices and suppress its outstanding attempts, publish a Disabled version. Policies apply prospectively.
+
+The completion notification uses the retained final approval and its canonical recipient reasons. Eligible sources include work, assignments, leave, rate and cost candidates, budgets, purchase-order release, contract terms, T&M valuation policy, T&M and milestone eligibility, invoice batches and line reversal reviews. The worker checks current scope, channel preference, policy, release and destination before each attempt. Use external copy that directs recipients to the signed-in workspace.
+
+Inspect sanitized attempts and the scoped enqueue-failure count in the event selector. A queue failure preserves the recorded decision and its canonical recipient history. Confirmed provider refusals retry with bounded backoff. Reconcile an unconfirmed attempt before sending again. Disable the external policies for rollback and retain the migration, scope-specific policy versions, recipient records and attempt history. Use a rollback image that supports the applied migration ledger.
+
+Migration 172 enables automatic recovery of recorded queue failures. The worker uses the original final receipt and its effective channel policy. Each failed recovery waits at least 60 seconds, doubling the delay before the next attempt, up to eight recovery attempts. **Approval completed** settings reports pending, recovered and exhausted counts for the selected legal entity. A recovered projection can result in a suppressed channel if the recipient withdrew the preference or lost authority. Investigate exhausted entries using the retained operation and scoped failure evidence. On rollback, keep the original failure and recovery receipts and apply the usual channel disablement instructions.
+
+### Invoice export and billing success notices
+
+Apply migration 170. Under **External delivery event**, select **Invoice exported or billing confirmed**. Publish Optional Email and Teams policies for the selected legal entity. Each channel follows the recipient's preference independently of In-app. The retained batch owner and the finance/billing owner are the recipients. One account that holds both relationships retains both reasons.
+
+An accepted CSV artifact, an accepted finance-provider receipt with its exact artifact, or a downstream billing confirmation can queue the success notice. Reservation, pending delivery and rejection leave the success queue empty. The worker checks the retained result, current recipient role and scope, linked destination, release, policy and preference. Use external copy that directs the recipient to the signed-in workspace.
+
+Inspect sanitized attempts and the scoped enqueue-failure count in the event selector. If a queue write failed, an authorized invoice notice operator can use **Invoice notification recovery** on the original batch. Recovery uses the policy effective when the original result was accepted. Recheck the target list after recovery and inspect the external attempt history. Confirmed transport refusals retry with backoff. Reconcile unconfirmed acceptance against the original provider attempt before sending again.
+
+Disable the channel policies to stop new sends and retain the original invoice, notification and delivery evidence. Use an application rollback image compatible with the applied migration ledger.
+
+### Informational notification digests
+
+Apply migration 171 before starting the application. A recipient can enable Email or Teams and select **Daily digest (UTC)** for approval completion or invoice success in Notification Center. The choice applies prospectively to each channel. In-app delivery remains independent. The scope's Optional channel policy and verified destination are required.
+
+At 00:00 UTC the previous day's items become eligible for delivery. Items recovered after their original window join the next eligible UTC window using the preference effective at their original event. Each message holds up to 12 items from one recipient, legal entity, channel and locale. It contains approved notification titles and the signed-in Notification Center link. The worker validates each item again before sending. A changed channel choice, policy, destination or recipient authority can remove an item from a scheduled digest.
+
+Use the selected event's attempt history to find the digest attempt and the status of its individual items. Confirmed refusals retry with backoff. Reconcile ambiguous acceptance by the retained attempt ID. The worker keeps the included-item count and payload checksum, and records only sanitized status and reason codes in diagnostics.
+
+For rollback, publish Disabled external policies for the affected event and channel, then use an application image compatible with the migration ledger. Retain the preference versions, source receipts, digests and attempts. Older immediate workers cannot claim the scheduled items.
+
+### Provider degradation alerts
+
+Set `OPS_ALERT_ENDPOINT` to the buyer's fixed HTTPS receiver and inject `OPS_ALERT_TOKEN` from its secret store. Deploy migration 149 before starting the updated app. The route uses HTTPS with a ten-second timeout. It posts `workos-integration-alert/1` with the legal entity, provider, policy class, correlation ID, operation ID, failure count and sample window. The receiver must durably deduplicate by `Idempotency-Key` before acknowledging and return HTTP success with JSON `{"status":"accepted","operationId":"<same operation ID>"}`. Reconcile an unconfirmed delivery against the same key and receiver.
+
+In the selected legal entity, an administrator with `integrations.identity` and `settings.manage` uses `PUT /api/v1/integration-alerts/policies/{provider}`. Supported providers are `graph_email`, `graph_teams` and `finance_https`. Supply a new `requestId`, the `expectedPolicyId` from `GET /api/v1/integration-alerts/policies` (or null for first adoption), `enabled: true`, `failureLimit`, `windowMinutes`, `integrationAdministrator` and `operationsOwner` as named `{userId, role}` assignments, `locale`, `subject`, `message`, and `reason`. Both recipients need `notifications.view`, and the integration administrator also needs `integrations.identity`. Message templates accept `{{provider}}`, `{{failureCount}}` and `{{windowMinutes}}`. Approval of an explicit configuration is a buyer operation. No policies, recipients, or routes are seeded.
+
+The worker samples committed failed attempts from the rolling window. Graph transport errors qualify, while missing local recipient links, mock results and historic logs without provider evidence stay outside the threshold. HTTPS finance uses unconfirmed and permanently rejected attempts at the currently configured destination. Worklog CSV is local intake, and pre-authentication OIDC faults remain deployment readiness and monitoring signals. A continuing breach keeps its original event and recipients. A later sample below the threshold records recovery and allows a new incident on the next breach. An unavailable mandatory recipient blocks the whole new event until both roles and scope are current. Named recipients can read and acknowledge the in-app alert in Notifications.
+
+Inspect `GET /api/v1/integration-alerts/policies` for current sampling, recipient failures and route state. Use `GET /api/v1/integration-alerts/incidents` to inspect the latest 50 incidents, their recovery, and the last route result. For route status `route_unavailable`, check the active organization and the legal-entity profile effective today in UTC. Confirm that the original receiver is configured. Migration 218 applies the same profile authority to named recipients and alert acknowledgement. A queued alert keeps its operation ID and waits for an authorized scope and the original route. Reconcile the existing operation before rotating destinations. The worker retries unconfirmed operations with the same identity and caps its backoff at 15 minutes. Disabling a policy records a new version using `enabled: false`, the current `expectedPolicyId`, a new `requestId` and a reason. This stops sampling for that policy while previously queued alerts retain their pinned route. To isolate a route, remove both route variables together and restart the worker. For application rollback, use an image that recognizes migration 218. If the previous image requires the earlier ledger, restore the pre-upgrade backup in isolation and reconcile incident, acknowledgement and outbox evidence before returning it to service.
 
 ### Commercial notice monitoring
 
@@ -260,21 +616,22 @@ The production profile reads the following values from `.env.production`. Secret
 | `VITE_APP_MODE` | Selects browser build mode | Public | No; Docker build defaults to `production` | `production` for this image |
 | `APP_VERSION` | Safe application version in health metadata | Public | No; defaults to package version | Semantic version; invalid values report as `unknown` |
 | `BUILD_SHA` | Safe source commit in health metadata | Public | No; defaults to `GITHUB_SHA` or `unknown` | 7–40 hexadecimal commit characters; invalid values report as `unknown` |
+| `WORKOS_RELEASE_IMAGE` | Verified local image used by both release services | Public | Yes with `compose.release.yaml` | Use `dockerImageId` from the tested-image verification receipt |
 
-Validate the Compose configuration and build the image before running it:
+Verify and load the selected CI release archive as described in [Verifying the tested container](#verifying-the-tested-container). Set `WORKOS_RELEASE_IMAGE` to `dockerImageId` from the successful JSON receipt on the deployment host. Use both Compose files for the approved release. The release overlay uses that image for the migration and app services and leaves the PostgreSQL image pinned. The local image must be available before deployment. [Compose merge rules](https://docs.docker.com/reference/compose-file/merge/) · [Image pull policy](https://docs.docker.com/reference/compose-file/services/#pull_policy)
 
 ```sh
-docker compose --env-file .env.production config --quiet
-docker compose --env-file .env.production build
+docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml config --quiet
 ```
 
 For a first install or schema upgrade, take and verify the buyer-owned database backup first. The `migrate` service waits for PostgreSQL, takes the advisory migration lock, applies ordered migrations and records checksums for newly applied files. The app starts only after that service succeeds, then performs an idempotent migration check before accepting requests.
 
 ```sh
-docker compose --env-file .env.production run --rm migrate
-docker compose --env-file .env.production up -d app
-docker compose --env-file .env.production ps
+docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml up --no-build -d app
+docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml ps --all
 ```
+
+Record the app and migration container image IDs alongside the verifier receipt. Inspect each service container with `docker container inspect --format '{{.Image}}' <container-id>` and compare its result with `WORKOS_RELEASE_IMAGE`. Confirm the migration service exited successfully, then check app readiness and the tested revision.
 
 The default application and PostgreSQL host bindings use loopback. Put a buyer-managed HTTPS reverse proxy in front of the application when external access is required. Check process and schema status without exposing configuration values:
 
@@ -340,6 +697,14 @@ Reload terminology reads the currently effective version. Same-date saves replac
 Actor/role/permission/token/scope changes clear draft ownership. An already submitted save can complete in its original scope but cannot restore a stale draft or report success in a replacement context. Access/validation/conflict/unavailable/unknown outcomes use safe messages; unknown mutation outcomes require reload, not automatic retry. The [bounded task](../tasks/TERMINOLOGY-CONFIGURATION-EDITOR.md) records production-service/browser/runtime/date evidence and local limits. Roll back by reverting the isolated increment; no migrations or authoritative record conversion. Branding, production-email, whole guided setup and release acceptance remain separate.
 
 
+## Reconcile organization setup dates
+
+Use the stored calendar dates when reviewing catalog versions, working calendars, holidays and reporting periods. Each setup API returns effective dates, holiday dates and period boundaries as `YYYY-MM-DD`. Audit creation times and other timestamps still identify instants. Compare the effective dates in a new audit entry with the setup receipt. Older entries can show a timestamp for a date field. Reconcile those with the source record or corresponding version and preserve the original entry.
+
+To close approvals after submissions have closed, submit the period’s original name, start and end dates with the new status. A protected change of dates is refused. Financial locking continues through the separately authorized financial-period review. If an older instance refuses the original boundaries, retry on a corrected writer after checking the saved state.
+
+This is an application-only change. During rollback, keep setup writes for these catalogs, calendars, holidays and periods on a compatible version, or pause them across instances. Retain definitions, version history, period state and audit rows. Verify both setup API aliases read the stored dates before resuming writes.
+
 ## Working calendar inspector (bounded Draft increment)
 
 With settings-management access and an authorized selected organization/legal entity, use Admin → Working Calendars or Governance Settings → Inspect working calendars. These entry points do not wait for unrelated catalog loads. The inspector captures the current UTC calendar date once per reload and passes it to both existing GET readers. It shows effective saved calendar versions and lazily loads selected-calendar holiday versions. Active/inactive flags are persisted metadata. A holiday's saved date can be outside the current year; the effective bounds govern inclusion. Worker groups are displayed only as saved version-row IDs. No winning worker calendar, assignment, capacity or legacy utilization integration is implied.
@@ -387,6 +752,12 @@ Explicit Proposed promotion additionally requires one scoped creation event from
 Inspect closure dependencies for actual existing assignment/work/pending-approval/milestone/PO/owner evidence. Missing approved-unbilled/balance/PO-consumption/acceptance modules are labelled unavailable, never zero; closure stays unavailable even when existing counts are zero. Reconcile unknown network outcomes by reload and history before any repeat. Changing identity/role/permission/token/scope clears confidential view/draft ownership; an in-flight old-scope command may finish there but must not restore stale UI state.
 
 Migration041 adds immutable lifecycle/bindings/guards and retains040 untouched. Roll forward preferred; any rollback binary must be validated with040/041 manifest and all evidence/guards retained. Never drop bindings/ledger, erase migration history or re-enable unrestricted legacy writes as rollback. All prior unit/browser/PostgreSQL/identity/scan/container gates remain required, with new lifecycle strict-service, real PostgreSQL and real React/API/PostgreSQL tests additive. Local browser/DB absence is NOT RUN; require exact-head hosted evidence. No credentials, providers, production/customer data, denied repair/diagnostic, Ready/merge/deploy or formal release acceptance is involved.
+
+## Review work-date exceptions
+
+Open Data Quality in the selected legal entity. Find the project and work date in each work-entry issue. Verify the original submission's assignment or commercial term evidence before correcting any source. A historical entry without a pin uses available dated records and may require finding the original supporting evidence. The audited CSV uses the same scope as the report. The report reads existing work and invoice states. Application rollback restores the earlier report query and leaves completed export receipts intact.
+
+Data Quality also lists late timesheets by worker and week end. Review the latest retained submission timing to see which configured deadline and grace period elapsed. Drafts, rejected submissions, and historical sheets without saved timing do not produce this signal. Project access must cover the whole sheet because any project entry may have affected the saved timing. The scoped dashboard continues to list missing submissions. The same late rows appear in the audited CSV.
 
 ## Assignment and work-date authority (PR-008A)
 
@@ -521,6 +892,8 @@ Rollback must retain migrations056/056a, exact validation, immutable profiles/re
 
 ## Assignment version tracking and rollback (PR-008P)
 
+Run `npm run test:assignment-versions-postgres` with disposable PostgreSQL to verify project completion evidence. Inspect the Project status audit for the actor, scope, reason and before and after values. Match its operation and correlation IDs to the resulting assignment versions. The test forces an audit failure to verify that the project and assignments stay in their previous state.
+
 Migration057 adds an empty immutable assignment_versions ledger and a source trigger; no allocation/worker/work/demand/financial row, setting or grant is backfilled. Future actual Web/manual/CSV/soft-end writes capture the stored exact percentage snapshot/revision with server writer/source/batch metadata. Direct SQL has explicit Database/session-user provenance. An older source's first change retains an ObservedBaseline at observation time; original writer/decision/treatment history stays unknown. This is not an approved effective-date conversion. Both import aliases retain old validation/coercion/partial outcomes; dry run and exact replay append no versions.
 
 Use Allocation Control's Versions / exact edit to load current source/history. Guarded updates require exact percentage fields, full source+ledger CAS and reason. Read back after409/uncertainty; no automatic retry or overwrite. Current/older worker/project scope applies independently; withheld history is not missing history. Chosen-period R6 hours remain separate from percentages, with unavailable authority preserved. New submitted work pins the current assignment version; later source edits/end do not rewrite it. Observed binding/model and old allocation-change approval records do not establish effective rates or configurable assignment approval. No buyer values, conversion, exception or protected reopen is installed.
@@ -557,6 +930,24 @@ See [current selected-role authority](../tasks/WOS-04-CURRENT-ROLE-AUTHORITY.md)
 See [protected identity administration](../tasks/WOS-04-PROTECTED-IDENTITY-ADMINISTRATION.md). Workforce operators retain ordinary profile maintenance and unbound Employee resets. Current Admin plus permissions.manage is required for protected role/credential operations; identity bindings/mappings also require integrations.identity. Existing-account initial passwords are rejected. Login-name collisions return 409 LOGIN_BINDING_CONFLICT with transactional rollback: resolve the conflicting account mapping through authorized administration; do not retry using credential replacement. Explicit Disabled/Pending Entra links cannot bootstrap through legacy subjects. No migration; rollback reopens the security boundaries, so prefer a tested forward correction or unavailable affected administration.
 
 Legacy identity unlink correction: clearing an explicitly supplied binding revokes employee/user fallback subjects and persists a Disabled link, with safe audit state. Omitting the field preserves identity. A callback revalidates current legacy state after its worker lock. Preserve Disabled records on rollback/recovery; do not delete them as cleanup, because their absence can restore legacy bootstrap semantics. The initial protected-identity candidate was blocked by review despite passing CI; require the separately corrected exact head.
+
+### Employee Master role assignment audit
+
+For an imported role change, find `Assign User Roles` in the selected legal entity's Audit Trail. Match its batch ID, employee code and operation ID to the accepted Employee Master import. The entry identifies the affected account, acting user and active role, and shows the previous and saved role lists. A new worker's default Employee grant also appears in the batch. A preview, a rejected change and a repeat of an existing assignment add no role entry.
+
+If audit persistence fails, the transaction rolls back the assignment. After restoring audit writes, retry a versioned import with the same key. To roll back the application, deploy the preceding worker identity-link build and retain audit, role, import-batch and replay records. The schema is compatible. During rollback, use the recorded operation ID to correlate new role changes with their employee import.
+
+### Employee save and import binding audit
+
+Use the operation ID to match `Set Worker Identity Binding` to the employee save or import in Audit Trail. The identity entry identifies the acting user, role, selected legal entity and opaque identity-link reference. It records link status, presence of the worker and account identifiers, and whether the provider identifier changed. Employee Master imports also record the batch ID and employee code. Employee profile snapshots from save, import and deactivation retain the presence of an Entra identifier. Existing history stays intact.
+
+If the identity audit write fails, the transaction rolls back the worker, account and link changes. Restore database writes before retrying. Use the same idempotency key for a versioned import. To roll back this application change, redeploy the preceding worker-access build and retain identity links, disabled revocation records and audit rows. The schema is compatible. Pause employee binding edits and imports containing Entra identifiers while the older build is active if continuous binding audit evidence is required.
+
+### Entra sign-in binding audit
+
+Match `Synchronize Entra Login Binding` to the `Entra Login` audit using the operation ID. The binding record shows the authenticated actor, active role and legal-entity scope, along with the opaque link reference, status and account or identifier change indicators. Repeated sign-in with the same binding still records its sign-in outcome. When the binding audit fails, PostgreSQL rolls back the binding change and integration outcome, and the callback returns without a session cookie. Start a fresh sign-in after restoring database writes because the original OAuth state was already consumed.
+
+The change requires no migration. Application rollback keeps the stored binding and audit history and stops recording the dedicated binding event for new sign-ins. Rehearse the callback with `npm run test:production-identity` and a disposable PostgreSQL database. The fixture uses a signed synthetic OIDC provider.
 
 
 ## Verified PostgreSQL transport
@@ -655,6 +1046,26 @@ Migration `057c_wos04_shared_auth_throttle` stores expiring login counters in th
 
 Delivery history uses current recipient organization/entity and worker visibility; events without a recipient cannot establish scoped ownership and remain hidden. Metadata is an allowlist of typed mode, deterministic flag, valid HTTP status code and fixed failure code. Provider response bodies, arbitrary nested errors and recipient addresses are not public diagnostic fields. Historical notification integration/audit copies are projected safely without rewriting evidence. Use NOTIFICATION_DELIVERY_FAILED plus channel/provider/time/status for triage. No migration is required. Preserve history and prefer forward correction; older readers can disclose retained raw metadata.
 
+## Legacy notification acknowledgements
+
+In Notification Center, **Mark read** records the first read timestamp and a `Mark Notification Read` audit entry together. Use the response operation ID to locate the actor, active role, legal entity and before/after read timestamps. Concurrent and repeated acknowledgements return the stored timestamp. If audit persistence fails, the notification stays unread and the operator can retry after recovery. Existing read timestamps remain valid. Rollback requires only the application version. Preserve the audit history and recognize that an older build can record new read timestamps without audit entries.
+
+## Canonical delegation revocation audit
+
+Use the revocation operation ID to find the grant snapshot before and after revocation. Protected commercial grant snapshots contain the source count, actor identifiers, role, window, and revocation timestamp. Exact candidate and policy identifiers and free-text reasons stay in protected grant history. Audit failure rolls back the revocation. Exact replay returns the retained revocation without a second audit entry. Application rollback preserves grants and receipts. Restore the fixed build to resume before snapshots for new revocations.
+
+## Invoice correction decision audit
+
+Apply migration 193 before enabling review snapshots for invoice correction decisions. Use the decision operation ID to locate the full-line reversal or charge-adjustment audit entry. Compare the review, policy, confirmation, stage count and the review status before and after the decision with the retained review and decision. An intermediate approval leaves the review pending. A duplicate request keeps the original decision and audit entry. If the audit write fails, the decision and its notices roll back together. Keep migration 193 during application rollback. The previous application revision can still save its original reference receipt. Existing decisions and audits are retained. Restore the fixed build to resume complete snapshots.
+
+## Approval policy effective dates in audit history
+
+When reviewing a replacement for a work, leave, assignment or submission-deadline policy, compare both audit snapshots with the corresponding saved calendar dates. Use the publication operation ID to locate the authorized actor and scope. Existing audit entries are retained. Application rollback requires no schema change. Older builds can render the previous date as a timestamp in new audit records, so verify historical dates against the retained policy versions.
+
+## Governed inbox acknowledgements
+
+In the governed work inbox, **Mark read** records the first read timestamp with the scoped audit entry. Look up the response operation ID in audit history and compare the recipient, event ID and saved read time with the acknowledgement. Repeated and concurrent requests retain the original timestamp and one audit entry. If the audit write fails, the notice remains unread and the recipient can retry after recovery. An application rollback keeps existing receipts and audit history. Apply a corrected build to restore before and after timestamps for future acknowledgements.
+
 ## Legacy approval delegation boundary
 
 Legacy delegation IDs cannot transfer ownership, including under administrative edits. Both retained and submitted participants must belong to the selected entity. Active delegation requires current participant account/assigned-role/membership/approval authority; reads revalidate the delegator's current relationship. On Leave remains supported; scoped revocation is permitted after authority or lifecycle loss. Historical orphan/cross-entity rows remain stored and unavailable. Malformed calendar dates return400, unauthorized ownership403, invalid activation/overlap422; failed audit leaves no mutation. No migration is required. Prefer a forward fix because older code restores the disclosure/takeover path.
@@ -682,6 +1093,38 @@ Apply migration 061 before serving calendar-backed full-day leave. Retain the im
 ## Native percentage forecasts
 
 Run migration 062 before enabling the updated Forecast page. The migration creates an empty forecast evidence table. To recover from an application regression, keep the migration and retained exports and roll forward with a corrected application. Older applications can reject the newer migration ledger.
+
+## Recover a configured leave request
+
+Publish a prospective leave policy with the eligible replacement reviewer and confirm its effective UTC date. In **My Leave**, the affected worker selects **Cancel** on the submitted request. If the status changed, inspect the current request before trying again. The self-service command checks ownership and active-role worker scope.
+
+After an interrupted response, check the refreshed request list for **Cancelled**. Use **Configured leave approvals** to inspect the earlier review and read its cancellation receipt and retained decisions. Submit a fresh request once the replacement policy is effective. Confirm that the new request shows the replacement policy and that used days change only after final approval.
+
+Application rollback can restore the previous leave frontend and API against the existing configured leave migrations. Keep the retained cancellation and decision records with the source requests.
+
+## Withdraw a pending commercial review
+
+Apply migration 223 through the standard database upgrade. From closure preflight, identify the pending budget, release, term or valuation policy review that needs revalidation. Open the source workspace in the original requester's role, select the retained proposal, enter a reason and choose **Withdraw commercial proposal**. The same account and role must still have proposal authority in the legal entity. An approved proposal follows its existing application workflow.
+
+Use **Load older reviews** in the source workspace to find a proposal outside the latest page. After an interrupted response on an older page, use the page's **Reload this page** control and reopen the proposal if needed. Use the full source review list to find a withdrawn proposal that has left the overdue queue. Read the withdrawal receipt and earlier stage history. Rerun closure preflight. When the change is still required, inspect the current source and prepare a fresh proposal under the effective policy before requesting another decision.
+
+Keep migration 223 and the backend that recognizes its receipts during recovery so closure and overdue notices continue to account for the disposition. Verify that the withdrawn review is available in history and that other pending and approved obligations still appear in closure preflight.
+
+## Replace a pending invoice correction review
+
+Apply migration 222 through the regular database upgrade. In **Invoice CSV export**, open the original retained invoice, select its line and load the reversal or adjustment. Choose **Check reversal reviewers** or **Check adjustment reviewers**. After reviewing the effective policy, enter a reason and select **Replace pending review**. The account and role that requested the correction must retain submission authority for the entire invoice.
+
+If the response is interrupted, check the reviewers again. The new review shows the prior review reference and replacement reason. Use **Inspect earlier correction review** to retrieve its retained stage decisions. Compare the confirmation and invoice line before issuing a corrective eligibility item from the final approved review.
+
+Keep migration 222 and a backend that selects the current review during a rollback. Earlier applications assume one review per request. Use a frontend rollback only with the compatible history reader and confirm the original export, occupancy and correction balance during the rehearsal.
+
+## Withdraw a pending timesheet approval
+
+Apply migration 221 through the standard database upgrade. In **My Timesheet**, use **Check timesheet approval** on the submitted period. Enter a reason and choose **Withdraw timesheet approval**. Select **Reload timesheet to edit** after the receipt appears. A requester with access to the governed approvals workspace can also inspect the pending review and withdraw it there. The same account, active role and legal entity used for submission must still have access, and all applicable reporting periods must permit content changes.
+
+After an uncertain response, use **Check timesheet approval** again before retrying. Review the cancellation in **Submission and correction history**. Resubmission loads the effective policy and keeps the earlier events and receipt. Record the previous review reference, cancellation receipt and replacement submission reference when supporting a reviewer change.
+
+Keep migration 221, its immutable receipt table and all retained evidence. A frontend rollback can remove the withdrawal control. Keep the backend release that understands withdrawn reviews so the overdue worker can continue processing other stages. Verify the old review refuses further decisions before restoring traffic. Use the standard reporting-period controls for closed periods.
 
 ## Staged timesheet approvals
 
@@ -719,9 +1162,13 @@ For an adopted rate conflict, inspect the two candidate version IDs shown at the
 
 After a billing stage changes, reload the engagement, inspect the current review and enter a new reason if cancellation is still intended. API clients send the inspected expectedSequence. Older callers omitting it can cancel at sequence zero or replay their original accepted command. Deploy the API before the web client and roll both back together if needed.
 
-### Rate approval cancellation
+### Recover a commercial candidate review
 
-After a stage-change refusal, reload the rate approval, select the request and review its decisions before cancelling. API clients send expectedSequence from the inspected approval. Older clients can initiate cancellations at sequence zero and replay prior accepted commands. Deploy the API first and roll back both API and web together if necessary.
+In the billing-rate or confidential-cost candidate workspace, load approval and owner and select the pending review. When the named reviewer loses authority, inspect the earlier decisions. A candidate manager with current source access can record a cancellation reason. After an interrupted save, choose **Read original approval receipt** with the original account, role and legal entity. Reload and select the cancelled review to see its reason and earlier decisions.
+
+An authorized manager publishes a policy with eligible named reviewers. When it is effective, select that policy and submit a fresh request for the same eligible candidate and owner. The new review starts at stage one so each decision refers to its own policy version.
+
+API clients can opt into the stage availability field on the request list or single review inspection with `includeStageAvailability=true`. Cancellation clients send `expectedSequence` from the inspected review. Older clients can initiate cancellations at sequence zero and replay prior accepted commands. Deploy the API ahead of the web client and roll back both together if required. Existing policies and receipts remain readable after rollback.
 
 ### Milestone acceptance cancellation
 
@@ -810,6 +1257,14 @@ Revoke `commercial.service_periods.issue` to suspend period-charge registration.
 
 Inspect its reservation and use authorized cancellation to release the register item for rebatching. If rolling back the application, reconcile occupied period items before removing access to cancellation. Preserve migration 088, draft lines, cancellation and audit receipts.
 
+## Inspect overdue invoice reviews
+
+In Commercial Drafting, choose the engagement in **Invoice batch approvals**. On a prospective policy version, set **Invoice review stage duration in minutes** to a positive whole number, or leave it empty to omit the deadline. Use **Show overdue invoice reviews** to list current stages past the server-observed due time. Inspect a review to see its stage number, UTC deadline and observation time. Existing reviews use the policy version pinned at submission. Migration 144 lets an administrator add a reminder lead, a scoped escalation account and an optional overdue title and body. The configured due time is a reporting clock. The reminder repeats the original in-app action before the deadline. Overdue messages use the policy locale when a title and body are supplied and English otherwise. Use `{{sourceRef}}` and `{{stageNumber}}` in the custom text.
+
+Inspect **Invoice stage delivery history** when an alert is missing. If it reports **Recipient unavailable**, check the named reviewer's authority and the escalation account's access to the source and every applicable worker in the batch. Correct the role or scope through the normal administration path. The worker keeps the failed attempt and retries after an increasing delay, up to 64 minutes. The event's recipients can acknowledge only their own receipt. An unread escalation is separate from the review decision.
+
+When rolling back, retain migrations 143 and 144, policy versions, transitions, attempts, receipts and audit evidence. Use a compatible binary for engagements with timed policies. A prospective untimed policy omits deadlines and notifications for new reviews.
+
 ## Recover a fixed-period invoice review
 
 Inspect the latest batch state and review receipt before retrying a decision. If an identity or source permission changes, inspect the policy and use the authorized withdrawal or cancellation workflow. A rollback requires a compatible application that preserves migration 089, approval history, occupancy and audit evidence.
@@ -871,6 +1326,12 @@ Before confirming a fixed-fee labor-cost budget, verify the engagement currency,
 Check the budget approval reference, effective amendment and selected through date when reconciling fixed-fee effort variance. Investigate unresolved work in the approved effort report. For application rollback, suspend affected engagement amendments until the writer preserves both hours and labor-cost budgets.
 
 Apply migration 100 and assign the opt-in fixed-fee forecast recording permission to authorized finance operators with engagement-wide worker and cost visibility. Investigate missing approval or cost evidence when a completion estimate is unavailable. Inspect again if the actuals or latest version changed. On rollback, withdraw recording access and retain the forecast table, versions and audit records.
+
+### Fixed-fee forecast source evidence
+
+Apply migration 226 with the updated forecast writer. New forecast versions retain their observed work and cost references. Their existing save audit contains a fingerprint of those references. If a save returns a source or version conflict, inspect the forecast again and reconcile the approval and cost evidence before retrying.
+
+In correction evidence, trace an exact fixed-fee forecast reference to its retained version. For an overlapping aggregate, check its engagement and through date and reconcile contributing work. Historical forecast reports remain available with their original evidence. During an application rollback, withdraw forecast recording access until the migration-compatible writer is restored and preserve the forecast and audit rows.
 
 To suspend fixed-fee revenue outlook recording, withdraw the forecast recording grant. Retain the updated forecast reader when reverting the writing path so operators can inspect versions containing the optional revenue amount. Preserve the immutable forecast reports and their audit records.
 
@@ -938,21 +1399,57 @@ For an approved fixed-fee installment, inspect the line in the invoice CSV works
 
 ## Buyer branding (WOS-ORG-005)
 
+Run `node scripts/scan-bootstrap.mjs --self-test` and `npm run build` before packaging a buyer release. The build reports how many frontend files it checked. On a branding failure, use the reported rule and relative filename to locate the source, public asset or deployment branding value. Correct the input and rebuild. A rejected branding check preserves the previous local `dist`. For deployment rollback, redeploy the last verified image by digest with its matching configuration. This build check requires no database migration.
+
 Open **Governance Settings → Customize Branding** with settings-management authority. Supply image paths served by the buyer's frontend, review the preview, select the effective date and save the organization profile. Both accent colors need at least 4.5:1 contrast against white. Empty asset and color fields use deployment defaults. The report label prefixes report export filenames and the email label prefixes Graph notification subjects.
 
 To publish the effective product name, login logo, favicon and accents before authentication, set `PUBLIC_BRANDING_ORGANIZATION_ID` to the deployment's buyer organization. An unset selector leaves the deployment login brand in use. A profile without a favicon uses the deployment logo configured by `VITE_PRODUCT_LOGO_URL`. The login endpoint takes no organization selector from the browser. For rollback, restore the prior values through the profile editor and retain the profile versions and audit records.
+
+### Inspect dependencies before correcting approved work
+
+### Inspect approved-work correction evidence
+
+In **Governed submitted-work approvals**, load the current approved submission and select **Inspect correction evidence**. Use the Admin role in the selected legal entity with settings, employee, timesheet, approval and commercial contract permissions. Inspect the reporting period result, the exact retained reference categories and any overlapping aggregates. A financial period reopened to Approval Closed still closes the timesheet correction window.
+
+An exact reference means a retained commercial record links to that submission, directly or through retained source records. Open the relevant valuation, statement or billing workspace under the appropriate Finance permissions to reconcile the source. Invoice draft line history remains visible in the inspection after cancellation releases the current reservation. An export or confirmation names the stage reached by a linked invoice batch. For a listed aggregate, reconcile the contributing work before considering source changes. The inspection reports current evidence and the adopted policy where the actor can reopen. Historical or mismatched submissions require a fresh inspection of the current source. Application rollback restores the prior inspection screen and API.
+
+### Reassign a pending timesheet reviewer
+
+Apply migration 228 with the approvals API and client. In **Governed submitted-work approvals**, load the pending instance and select **Inspect pending stage reviewer**. If the named reviewer has lost authority, a scoped Admin with permission-management authority selects an eligible replacement in the same role and records a reason. The replacement receives a required in-app notice, reads the current stage, and decides against the inspected assignment. Review **Work stage reassignment history** for the prior reviewer and operation ID. An interrupted response can be reconciled by loading the current approval and reading its retained reassignment. Keep the assigned reviewer checks and migration in place when preparing an application rollback for instances with recorded reassignment.
+
+### Reopen an approved timesheet
+
+Apply migration 227 with the approval API and client. An administrator with permission-management authority can record the legal entity policy in **Approved timesheet reopen policy**. Grant `timesheets.reopen_approved` explicitly to authorized Admin accounts. An independent administrator opens the current approved instance, selects **Inspect correction evidence**, supplies a reason and selects **Reopen approved timesheet**. The eligible source becomes an editable Draft, with its original decisions and separate reopen receipt in Approvals. The first policy covers verified internal work and governed T&M work with exact terms and resolved downstream evidence.
+
+If the response is interrupted, select **Read timesheet reopen receipt** on the original approval. If the receipt is absent, retry the same request after checking the current policy and periods. For application rollback, disable the legal entity policy before restoring the previous API and client. Preserve the policy versions, approvals and receipts.
 
 ### Governed work approval deadlines
 
 For governed timesheets, set the optional time allowed per stage in the approval policy editor. Each pending stage gets its own UTC deadline. Leaving the field blank keeps the stage untimed. Migration 119 accepts the optional field on work policies. Preserve the migration and retained policies during rollback. An older application cannot read a policy containing this field, so verify reader compatibility before reverting after adoption.
 
+For material assignment, assignment creation and leave reminders, open **My governed work notifications** under the assigned account and legal entity. Acknowledging the reminder records the read on that receipt. Inspect the original action separately. For an isolated rollout check with Chromium available, run `npm run test:assignment-leave-deadlines -- --browser` against disposable PostgreSQL.
+
+The same check follows an eligible delegate through both assignment deadlines. Match each reminder to the original action and compare the overdue event shown to the named approver and the delegate. When the delegate is also the escalation account, confirm one overdue receipt retains both reasons and one required Email attempt preserves the event identity. The test uses the mock adapter. Record live provider evidence in the buyer pilot.
+
 ### Scoped bulk timesheet approval
 
 Timesheet bulk approval uses the same scoped decision API as individual review. Admins, Country Directors, Project Managers and Team Leads with approval permission can preview submitted rows. If a reporting relationship changes before confirmation, inspect the per-item outcomes. A denied row that has left the reviewer’s scope appears without its worker name. Reload current records before retrying an unacknowledged decision.
 
+## Purchase order release reviews
+
+In the purchase order list, inspect an unreleased order and load its release reviews. A scoped operator with `commercial.purchase_order_reviews.configure` can select the effective date, active change owner and independent reviewers. The order creator needs commercial management and notification access. Reviewers need purchase-order release, approval and notification access. The final release uses the existing independent release permission and commercial management check.
+
+When a policy is active, the creator saves and submits the exact order proposal. Verify its retained contract version, amount, currency and dates before deciding. If the contract or owner changes, inspect the source and start a current proposal. Rejected proposals remain in review history. A correctable notification failure rolls back the decision so the reviewer can retry after the cause is cleared.
+
+For rollback, retain migration 152 and the linked reviews. If a preceding release path is required, use a compatible application to disable the affected policies before switching versions. Verify readiness and the legacy release path against a populated upgrade while retaining the release and review receipts.
+
 ## CI for progress updates
 
-On a full run, **Verify application contracts and PostgreSQL** and **Verify browser and integration journeys** each start with a clean checkout, locked Node dependencies and their own PostgreSQL service. **Run application and deployment checks** waits for both, then builds the frontend, exercises the container, migrations and recovery, and uploads the tested image. A failed, cancelled or skipped prerequisite on a full run prevents packaging and fails the final validation gate. The full-history secret scan remains a separate required result.
+On a full run, application contracts, calendar leave and delegation, general browser journeys, commercial journeys, invoice approval and delivery, and deployment verification can start in parallel. Each job uses its own checkout, locked Node dependencies and PostgreSQL service. The deployment job builds and tests the container, migrations and recovery, then uploads `ci-container-handoff-<commit>-<attempt>` for transfer within the workflow. Runner availability determines actual start times.
+
+The final validation job waits for all six verification jobs and the full-history secret scan. It downloads the exact handoff by its artifact ID, verifies the tested revision and all eight payload checksums, then uploads `tested-image-<commit>-<attempt>`. Use this artifact from a successful workflow for release evidence. A failed, cancelled or skipped prerequisite on a full run prevents that publication. A partial rerun can reuse the successful deployment job's handoff. Rerun the deployment job if the handoff has expired. Documentation-only runs require the scope check and full-history secret scan, with all six verification jobs skipped.
+
+Revert the leave and invoice scheduling change and its verification checks together to return those commands to the database and commercial jobs. The image format, checkout revision and migration procedure are shared across both schedules.
 
 PRs targeting main that only modify existing text in the changelog, implementation status, or enterprise delivery roadmap run a whitespace check and the full-history secret scan. Other PR changes, main pushes and manual runs select the application and deployment suite. The secret job checks for a complete clone and runs the checksum-pinned Gitleaks release against all fetched refs, including merge changes. Earlier green PR scans from the Gitleaks action covered the PR commit range. Use a manual run to obtain full evidence for a release revision. Revert the workflow change to restore full application validation on every eligible progress PR.
 
@@ -970,8 +1467,501 @@ Enable creation approval in the scoped assignment policy and select the workers 
 
 In Approvals, adopt an effective leave policy for the selected workers and name the stage reviewers. Reviewers open the current request revision. Only the final approval changes the leave balance and availability. An edit restarts review on a new revision. For rollback, retain migration 128 and the application version capable of resolving pending stages. Disable prospective routing using a new policy with an empty worker selection.
 
+When a submitted paid-leave amendment reports insufficient balance, check the employee’s opening, accrued and adjusted days for the requested type and year. Deduct approved leave and other submitted requests in that balance. A move into another year or type needs enough entitlement there. If an entitlement reduction left an existing reservation underfunded, the employee can shorten the request to the funded amount, or the leave administrator can verify and correct the entitlement through the normal adjustment process.
+
+This balance check has no migration. Before rolling the application back to a version with the earlier amendment behavior, suspend leave submissions and edits using the organization’s leave release control. Retain reservations and audit history. Verify an unfunded cross-year edit is refused on the replacement version before re-enabling writes.
+
+### Reconcile leave dates across application instances
+
+Use the request’s start and end dates to reconcile an approval or cancellation. The decision timestamp identifies when the action took place. Older decision receipts and audit entries can contain a timestamp for a date field, which can display the preceding day. Compare those entries with the locked request’s dates recorded in the same event, or its retained calendar revision. Preserve the original audit entries.
+
+During rollout, a previously issued legacy quote that includes a holiday can ask the worker to recalculate. Refresh the quote through **Calculate leave dates**, review it, then submit. A move of a holiday can require a fresh quote even when the number of leave days is unchanged.
+
+This change has no migration. Before reverting, route legacy leave quotes and submissions to a consistent application version and keep direct approval, rejection and cancellation on writers that return business dates. If those writers are unavailable, pause the affected actions until a compatible version is restored. Retain all leave, balance and audit records.
+
+### Check a leave balance adjustment
+
+From the employee’s organization and legal entity, compare the saved `LeaveBalance` audit event with the adjustment response. Both report the entitlement, approved usage, pending reservations and resulting availability for the employee, leave type and year. A later leave decision can change the current balance. When reconciling an older audit entry, use the requests and decisions in effect at the time of that save. In older releases the receipt could omit existing absences when it showed a newly created balance.
+
+This change has no migration. Before reverting to an older build, pause administrator balance saves across application instances and retain balances, leave requests and audit history. Resume those saves on a compatible build after checking that the response and audit entry match the recalculated balance.
+
+### Trace shared leave configuration changes
+
+Use a deployment audit reviewer and filter Leave events by the definition ID and entity type (`LeaveType`, `LeavePolicy` or `HolidayCalendar`). Each save records the acting administrator, active role, operation ID and the previous and saved definitions. These definitions are shared across the deployment, so their organization and legal-entity fields are empty. For a policy, compare its allowance and linked type IDs. For a calendar, compare the holiday IDs, names, dates and types under `holidays`. Earlier calendar events can lack the details of replaced holidays. Preserve those events as recorded.
+
+This change has no migration. During a rolling upgrade, route all three configuration writes to upgraded instances or pause the writes across replicas. Before reverting to an older application, pause these three administrator saves and retain the definition, holiday and audit rows. Resume writes when all writers can retain the committed predecessor and the stored holiday details.
+
 ### Optional module release history
+
+For an engineering rehearsal, use the hosted deployment job's packaged identity and module release check. Its `production-module-release-browser` result lists the two accepted revisions for each module. In an isolated local test environment with Chromium, a production frontend build and a disposable PostgreSQL database, run `npm run test:production-identity -- --rehearse-module-releases` to exercise the same journey.
+
+During buyer acceptance, record the tested image digest, selected organization and environment, module, initial state and decision revision. After activation, open the module's workspace with an authorized user. To restore the prior state, enter the rollback evidence and save a new decision from the latest revision. Check the workspace and its API again and retain both decisions and their audits. The designated buyer reviewer records the outcome against that deployment.
 
 In Governance Settings, open **Manage module releases**. Select Teams, Entra administration, Planning workspace, Notification center or Leave, check the organization, environment and latest decision, enter the evidence, and enable or disable the module. The server records the acting administrator and activation time. Migration 129 assigns the protected `releases.manage` permission to Admin. Set `WORKOS_RELEASE_ENVIRONMENT` to a stable lowercase name when staging and production share the same `APP_MODE`.
 
 Disabling Teams closes mapping and action APIs and optional Teams delivery. Required in-app notices retain their routing. Disabling Entra administration closes the identity-mapping workspace and its identity-link and group-role mapping APIs. Employee edits and imports that change an Entra binding also require activation. Existing bindings, sign-in, role resolution and shared integration health remain available. Disabling Planning workspace closes the dedicated planning report and its workspace. Allocation Control remains available at `/allocations` for resource demand and assignment work. The operational dashboard continues to report scoped workforce metrics. Disabling Notification center closes delivery diagnostics, test delivery, preference and template administration. Preference-driven channels and templates stop applying. Approvals, required in-app notices, scoped inbox reads and explicit workflow delivery remain available. Disabling Leave suspends new requests, edits, policy changes and approval decisions. Pending requests can resume after reactivation. Previously approved leave continues to count in capacity reports. Authorized calendar evidence, shared holiday calendars and mandatory receipts remain readable. A group-role mapping still requires the deployment's security administrator. Preserve decision and audit rows on rollback. When reverting to an older binary, restrict affected administration routes and Teams delivery until enforcement is restored.
+
+## Commercial candidate review deadlines
+
+After migration `145_wos05_commercial_candidate_stage_deadlines.sql`, a policy manager can enter **Minutes allowed per stage** when recording a candidate approval policy. A blank duration leaves the new policy version untimed. Reviewers can select **Load overdue approvals** on the candidate. The list includes current pending stages for that candidate whose pinned UTC deadline has elapsed. Billing and confidential-cost source permissions still apply. The audit record retains the policy version and before/after duration. Rate, cost and decision details remain in their protected records.
+
+Keep migration 145 and the immutable policy, event, decision and audit history during rollback. Use a candidate-approval build that can decode timed policies. Adopt an untimed version prospectively to end the timing requirement for future reviews.
+
+Migration `146_wos05_commercial_candidate_stage_notices.sql` uses the approval worker and governed inbox for timed commercial reviews. A policy manager can enter a reminder lead, an escalation account that already has source access and a title and body in the policy locale. The built-in overdue message is English. In the candidate workspace, review **Stage delivery history** to find delivery attempts and recipient access failures. Correct the underlying scope to allow a retry. During rollback, retain migrations 145 and 146, policy audit and delivery receipts. Use a compatible worker and inbox for existing timed policies.
+
+## Invoice batch delegation
+
+Open **Prospective canonical approval delegation**, select **Invoice batches**, enter the scoped batch IDs, and choose an existing account with your held review role. Enter the prospective UTC window and reason. A grant binds when a new review opens on a selected batch. An older request keeps its original reviewer authority. The invoice review shows the retained delegation, held role and actual deciding account. Revoke the grant to end future delegated decisions.
+
+For a timed delegated stage, check the overdue event in the review's delivery history. Confirm the named approver, eligible delegate and configured escalation account received the applicable in-app receipt and channel decision under the original event and operation. After revocation, verify the recorded delegated decision identifies the original binding. Historical acknowledgements require the held role and current invoice source scope. [Invoice acceptance procedure](../tasks/WOS-06-INVOICE-BATCH-APPROVAL.md#delegated-invoice-stage-deadline-acceptance)
+
+For a delegated rejection, match the retained decision and binding to the correction operation. Verify the requester and affected worker receipts where applicable. One receipt carries both owner and finance preparer reasons when the same account fills both roles. With required Email configured, match the transport attempt to each original recipient and event. Run `node tests/invoice-batch-approval-postgres-smoke.mjs` against disposable PostgreSQL to rehearse this flow with the mock adapter.
+
+Retain migration 147 and all grants, bindings, decisions and audit history on rollback. Use an application that can validate delegated receipts for retained reviews.
+
+### Commercial candidate delegation
+
+In **Prospective canonical delegation**, select **Billing rate candidates** or **Confidential cost candidates** and enter the exact candidate version IDs from the candidate workspace. Choose the delegate, shared role, future UTC window and reason. Only reviews opened in that window can retain the grant. The two accounts must already have commercial decision and source access for every selected candidate.
+
+Inspect the named reviewer, delegate and binding on the retained candidate review. The server revalidates both accounts and the current source at each delegated decision. When an account leaves the role or loses source scope, new decisions and applicable delegated notices are unavailable. Revoking a grant stops further delegated decisions and preserves earlier reviewer receipts. Review or adopt a new candidate through its existing commercial controls.
+
+For a confidential-cost deadline rehearsal, check the named reviewer and delegate in the governed inbox under the shared role. Match their reminder and overdue event references and check that no cost amount appears in either message. Compare the required overdue Email intent when required Email is configured. After removing the delegate's shared role on a separate disposable review, check that the named review and escalation receipts still arrive and that timing creates no receipt or intent for the former delegate.
+
+During rollback, retain migration 148 and the original grants, bindings, audit and candidate decision receipts. Use a compatible application to inspect retained delegated decisions. Revoke active grants to stop new delegated work during the rollback.
+
+### Reviewed commercial decisions
+
+In Commercial drafting, open **Reviewed commercial decisions**. Choose the candidate type and paste the approval request reference from the candidate review. Inspect the retained amount, binding, effective dates and current stage. Choose and confirm a decision and reason for each item. The page holds up to twenty distinct selections.
+
+The decision API checks each item independently. A definite denial requires a new inspection before choosing a new decision. After an uncertain response, return to the original account, role and scope and use **Read original commercial decision receipt** before resuming. The queue is held on the current page. If the page has closed, inspect the candidate's retained approval history before sending another decision.
+
+Application rollback removes the reviewed queue. The single-review workflow and retained decisions stay available. This change adds no migration.
+
+### Reviewed invoice decisions across billing models
+
+In Commercial drafting, use **Reviewed invoice bulk decisions** to choose a scoped engagement and inspect the review reference. Read the source evidence and signed total, then confirm a separate decision and reason for each review. Fixed-fee, retainer and managed-service sources require their existing billing permission. Correction batches require access to the original invoice lines.
+
+A permission or stage refusal leaves that item unchanged. Reload and inspect the source before adding a fresh decision. After an uncertain write, read the original receipt in the original account, role and entity before resuming. Application rollback can restore the prior queue source coverage while retaining the original decisions and data. This change adds no migration.
+
+### Inspect a shared commercial approval record
+
+In **Approvals**, select the commercial review source and enter the reference from the relevant budget, purchase order, contract or T&M engagement workspace. Load the approval records. Use **Approval history** to inspect the submitted and decided stages, and use **Older commercial approval records** to read the next page. Reviewers and proposers see the records allowed by their active role and source relationship. Open the original commercial workspace to decide, withdraw, release, apply or publish a review.
+
+### Withdraw a pending assignment proposal
+
+Open the retained creation or material-change proposal from the original requester account and role. The inspection warns if the current named reviewer has lost decision authority. Ask the policy manager to publish an effective replacement policy. Inspect the current stage, enter a reason and select **Withdraw assignment proposal**. Reload the same proposal after an uncertain response. A committed withdrawal displays a Cancelled state and a retained receipt. The corresponding **Withdraw Assignment Proposal** audit shows the before and after stage and source token. Load the effective policy before making a new proposal. The original allocation and planning history remain available.
+
+Deploy migration 220 before enabling the withdrawal command. If reverting the application, leave the migration installed. Its database guard continues to refuse decisions on withdrawn proposals. Restore the current application to display their receipt and Cancelled state.
+
+### Recover a stale invoice review
+
+In **Invoice batch approvals**, inspect the pending review. The original requester uses their original role, enters a reason and selects **Withdraw invoice review**. If the acknowledgement is lost, read the original receipt from the workspace. A confirmed withdrawal unlocks **Inspect withdrawn invoice draft**. Inspect the reserved lines and total, select the currently effective approval policy, confirm the retained lineage and submit the Draft for review. The fresh review starts at its first stage. Check the original review and its withdrawal receipt in retained history.
+
+### Invoice review cancellation audit
+
+On migration 173, inspect the **Cancel Review** event in the authorized legal entity after a requester withdraws a review or an operator cancels a batch under review. The entry records the review moving from Pending to Cancelled, the linked batch and invalidation IDs, the acting account and role, and the operation and correlation IDs. The original reason remains in the protected review receipt. The general event uses a fixed reason and limits the before and after values to status and identifiers.
+
+Withdrawal returns the batch to Draft and keeps its occupied items. Cancelling a batch under review releases its occupancy and retains its prior line history. The review invalidation and its audit must commit together on either path. Apply migration 173 before activating this application revision. Application rollback can use the previous writer against the migrated database. Earlier receipts and their original audit format are preserved.
+
+### Commercial review cancellation audits
+
+After migration 174, inspect **Cancel Request** for a rate or cost approval and **Cancel Review** for T&M billing eligibility in the selected legal entity's audit history. Both record the Pending to Cancelled transition, the review and cancellation IDs, the actor, the active role and the operation. The general audit uses fixed explanatory text and limits the before and after values to status and identifiers. Read the protected cancellation receipt for the original reason.
+
+The review invalidation, compatibility state and audit commit together. If the audit is rejected, inspect the pending review before retrying. Apply migration 174 to enable state capture. Older schemas and the previous application writer use the reference receipt format. Application rollback preserves migration 174 and both formats of historical evidence.
+
+### Milestone billing review cancellation audit
+
+Apply migration 175 before activating status capture for milestone billing eligibility. In the authorized legal entity's audit history, find **Cancel Review** using the review or milestone identifier. The audit records Pending and Cancelled values, the linked cancellation, the actor and active role, and the operation and correlation IDs. The reason provided by the actor remains in the protected cancellation receipt. The general audit uses fixed explanatory text and limits the before and after values to status and identifiers.
+
+The cancellation, the compatibility approval and the audit commit together. After an uncertain response, read the original scoped receipt before retrying. A cancelled review leaves the milestone awaiting acceptance. Application rollback can use the previous writer with migration 175 installed. Preserve the migration and existing audit rows in either format.
+
+### Commercial review opening and decision audits
+
+Apply migration 176 before activating state capture for rate and cost candidate review, T&M or milestone eligibility review, and invoice batch review. In the authorized legal entity's audit history, follow the review identifier from its request through its decisions. The request records Pending at the opening stage. A decision records the prior and resulting status and stage, including a Pending-to-Pending move to the next stage. Invoice records also capture the underlying batch moving among Draft, Under Review and Approved.
+
+The audit retains the acting account, active role and request identifiers. Financial values and the reason entered by the reviewer remain in the protected records. An incomplete current audit rolls back the review or decision and its effects. After an uncertain response, read the original scoped receipt before retrying. Roll back the application with migration 176 installed and retain the existing audit rows. Earlier writers continue to use their original receipt format.
+
+### Commercial policy publication audits
+
+Apply migration 177 before activating policy publication audit snapshots for rate and cost candidate approval, T&M and milestone eligibility, and invoice batch approval. In the authorized legal entity's audit history, find **Configure Candidate Approval** or **Configure Policy** using the published policy identifier. Compare the previous and published sequence, predecessor, effective date, and redacted review rules. The changed-rule list identifies reviewer assignment or template changes without including account identifiers or template text. Existing timing and notification audit details remain available, and the publication reason is retained with its protected policy.
+
+An incomplete current audit rolls back the policy publication. If a response was lost, resend the same request identifier and fields to recover the retained result. Application rollback can use the previous writer with migration 177 installed. Preserve the migration and existing audit rows in either format.
+
+### Commercial source lineage audits
+
+Apply migration 178 before activating expanded commercial source evidence. Look for **Adopt Approved Source** to find the approved candidate version, effective period, policy, owner event and final decision. Look for **Calculate Work** to find the resulting snapshot's source work date, decision, policy version and billing adoption. The general valuation audit records whether it used a protected cost source. Open the scoped valuation to inspect that source or any calculation amounts.
+
+Incomplete current evidence rolls back the adoption or calculation. Use the original scoped receipt to reconcile an uncertain request. Earlier application versions can continue to write their reference receipts with migration 178 installed. Retain the migration and both audit formats on application rollback.
+
+### Non-T&M billing issuance audits
+
+Apply migration 179 before activating expanded audit evidence for fixed-fee installments, retainer periods, managed-service units and managed-service periods. In the authorized legal entity's **Commercial Drafting** audit, find **Approve Installment**, **Issue Retainer Charge**, **Issue Service Unit Charge** or **Issue Service Period Charge** using the billing eligibility event identifier. The audit records the source, contract version and approved-unbilled item. Open the scoped billing receipt to inspect financial values and the decision reason.
+
+The billing event, approved-unbilled item and audit commit together. If the response is uncertain, inspect the register under the original legal entity and replay the original command with the same actor, active role and source if needed. An earlier application version can write its original ID-only receipt with migration 179 installed. Keep the migration and audit history on application rollback.
+
+### Commercial risk-notice policy audits
+
+Apply migration 180 before activating expanded audit history for fixed-fee risk, managed-service margin, purchase-order risk and retainer risk notice policies. Look for the corresponding **Configure** action under **Commercial Notifications** in the authorized legal entity. Compare the source, policy revision, effective date and locale. The audit marks changes to the commercial manager, finance owner and template. Open the authorized policy to inspect account assignments, the template or the reason for the change.
+
+An incomplete current audit rolls back the policy revision. Retry the original configuration to recover a committed version after an uncertain response. Keep migration 180 and existing audit receipts when rolling back the application. The earlier application can continue to publish with its original audit format.
+
+### Commercial risk-routing assignment audits
+
+Apply migration 181 before activating expanded assignment audit history. In the authorized legal entity's **Commercial Notifications** audit, find **Assign PO Risk Engagements** for the released purchase order or **Assign Retainer Risk Engagements** for the retainer contract version. The before and after values show the source, assignment revision and engagement identifiers. An empty engagement list records an explicit clearing. The authorized assignment ledger retains the buyer's reason, and delivery history shows each recipient outcome.
+
+An incomplete current audit rolls back the assignment revision. After an uncertain response, inspect the current assignment and retry the original command in the same scope with the original actor and active role. Keep migration 181 and existing receipts on application rollback. The earlier application can continue to record assignment revisions with its original audit format.
+
+### Approved credits awaiting registration
+
+In Commercial Lifecycle, inspect the closure dependencies for the contract, engagement or project. With invoice reversal preview access, **Visible approved credits awaiting registration** totals final full-line reversals and partial adjustments by currency. The original invoice must be visible in full. A project inspection includes its retained T&M project source and the other credit sources in its parent engagement. Amounts are signed credits. After registration, reconcile the resulting register item in **Registered charges and credits awaiting billing confirmation**. Terminal closure still requires reconciliation of outstanding dependencies, balances and settlement.
+
+Earlier database revisions can report their supported full-line reversals. Application rollback restores the earlier closure view. This read-only change requires no migration and preserves the correction, register and billing receipts.
+
+### Pending invoice and credit reviews
+
+In Commercial Lifecycle, the closure view counts visible invoice batches in **Under Review** and credit requests with pending reviews. The reader must have access to the complete invoice. Credit reviews also require reversal preview access. Project inspection uses the retained T&M project and shows other sources in their engagement context. A zero counts the reviews visible in that scope. Missing access displays an access message. A review stays open through intermediate decisions and leaves the count at its terminal state. Inspect individual reviews in their approval workspace. This read-only change requires no migration. Application rollback restores the previous closure view.
+
+### Registered charges and credits awaiting billing confirmation
+
+In Commercial Lifecycle, compare **Registered charges and credits awaiting billing confirmation** with the invoice reconciliation report for the same source and engagement. Each currency shows the number of registered items, gross charges, signed credits, and net using the retained register amounts. Available, reserved and exported items stay in the balance until definitive downstream confirmation matches the current invoice artifact. An offsetting credit can bring the net to zero while both items remain outstanding.
+
+Invoice reconciliation access and the source-specific permission govern each row. In a project inspection, T&M follows retained project attribution and its worker and invoice scope. Other sources cover the parent engagement. A source with no visible outstanding items displays an empty result. A source the reader cannot review displays an access message. Terminal closure continues to require complete registration, commercial balance and milestone settlement evidence. Application rollback restores the previous view and requires no database migration.
+
+### T&M valuations before billing registration
+
+In Commercial Lifecycle, **Visible unregistered T&M valuations** reports the count and retained billable amount by currency for the current approved work. It uses the rounding, cap and exclusions already applied to each snapshot. Review work without a current valuation using the separate count. A zero-value valuation remains visible as retained evidence. The inspection uses current valuation and billing access plus retained worker, project and legal-entity scope.
+
+After the matching eligibility event and register item commit, follow the item under **Registered charges and credits awaiting billing confirmation**. An intermediate or rolled-back decision leaves the valuation visible. Use billing eligibility review to approve registration. Application rollback restores the previous closure view and requires no migration.
+
+### Milestone billing settlement
+
+In Commercial Lifecycle, open **Milestone billing settlement** to reconcile accepted milestones in the selected contract or engagement. Project inspection shows the parent engagement. The table shows the accepted charge, signed registered credits and net amount confirmed downstream. It lists missing register items, unconfirmed items, open correction requests and approved corrections awaiting registration. A milestone reconciles after every current retained line has a matching invoice confirmation and every open correction has been resolved.
+
+Current milestone, invoice and correction-preview access is required. When the reader lacks access to a linked invoice, its milestone shows unavailable billing evidence. Use the underlying invoice workspace to inspect detailed receipts. The table reports billing confirmation and supports closure inspection. Terminal closure remains subject to complete registration and commercial balance evidence. Application rollback restores the previous view without a database migration.
+
+### Registration evidence in engagement and project closure inspection
+
+Open closure dependencies for a fixed-fee, retainer or managed-service engagement or project. The associated installment schedule, approved retainer statements or approved fixed-period reviews appear as parent-contract evidence. For managed-service projects, accepted unit receipts use the parent engagement. Compare each count and currency total with its corresponding registration workspace. Source permissions still govern the read, including contract-wide worker visibility for retainer statements. An unavailable scope has no reported amount. Application rollback restores the prior inspection view without a database migration.
+
+### Confirmed billing and register exceptions
+
+When **Billing reconciliation** shows **Retained billing source unavailable**, use the displayed eligibility event and approval to find the independently retained source. The report retains the scoped item and its recorded amount but excludes the unavailable amount from the source boundary total. Audited export stays blocked until the evidence reconciles. Refresh the report after recovery. This presentation change requires no migration.
+
+Open **Confirmed billing and register exceptions** in closure inspection to compare confirmed gross charges, signed credits and net by source and recorded currency. The retained confirmation must match the current occupancy, invoice line, artifact version, checksum, currency and total. A confirmation mismatch stays in the outstanding population until the underlying records reconcile.
+
+When a visible eligibility event lacks its exact source-scoped register item, the inspection shows the retained event amount under **Missing register item**. Use the source register and invoice evidence to investigate before relying on the balance. The same billing source permissions and retained T&M worker, invoice and project scope govern all populations. Application rollback restores the previous view without a database migration.
+
+In Billing Reconciliation, select the engagement and load the report. Read the failed checks beside each affected item. Compare the named source, invoice line, prior release, export or confirmation evidence with the finance owner. Refresh after reconciling the evidence. Export becomes available when the report checks pass and an authorized user supplies a reason. For fixed-fee installments, retainers and managed-service portfolio reports, refresh the report if its source evidence changed before export. This includes changes that leave the currency totals unchanged.
+
+### Follow-up before billing registration
+
+Open **Closure dependencies** for the contract, engagement or project. Use the record heading, UTC check date and billing source when following up. A warning identifies visible approved work awaiting valuation, due installments or approved evidence awaiting registration. Follow the action beside its count. Route missing T&M valuations to the commercial valuation team and registration checks to Finance / billing. Future installments remain visible in the schedule with their separate due-later total.
+
+Finance / billing should investigate exceptions against the retained source and register before relying on the total. Start with the named source for overlapping approved periods, unavailable matching registration evidence or an eligibility event missing its register item. Contract period counts and installments follow the parent contract, so review a shared contract only once when inspecting several engagements. Source permissions determine which checks are visible. Refresh closure dependencies after resolving evidence. This inspection is read-only. Application rollback requires no database migration.
+
+### Aging of approved-unbilled items
+
+After Finance approves an allowed age, set WORKOS_UNBATCHED_MAX_AGE_DAYS to that whole number of UTC calendar days in the buyer environment. An empty setting leaves aging unconfigured. Load Portfolio reconciliation using the applicable sources and eligibility date range. A warning appears once the difference between the observation date and the item's retained eligibility date is greater than the allowed age. Current invoice occupancy excludes an item from the check. Released items are measured from their original eligibility date. The report identifies the retained register item and eligibility event and assigns follow-up to Finance / billing.
+
+The report and audited CSV include the current page of up to 100 warnings in eligibility-date and register-ID order. Select Next aging page to continue, including when more than 100 items share an eligibility date. Reopen the report if the policy, observation date or scoped evidence changes before export. The signal requires inspection and does not write to the billing register or invoice state.
+
+### Billing eligibility reviews
+
+In closure inspection, the **Billing eligibility reviews** section distinguishes pending decisions from reviews whose retained source, policy, owner or named reviewer needs revalidation. Use the milestone acceptance or T&M billing workspace to inspect the review history and follow its cancellation or reissue controls. The latest review for each visible milestone or valuation contributes at most once. Final approvals, rejections and explicit cancellations clear the review count. Project inspection uses the project retained on T&M valuations and the parent engagement's milestones. Review counts require the corresponding source permissions. Application rollback restores the prior inspection view without a database migration.
+
+### Released purchase order confirmation
+
+In closure inspection, compare **Committed**, **Consumed** and **Remaining** for the released contract orders. Consumption requires the commitment's exact retained invoice line, register version, current occupancy and matching artifact receipt. **Confirmation mismatch** shows how many affected commitments are still held and their amount in the order currency. Investigate the retained occupancy and receipt in the invoice workflow before relying on the consumption figure. Amounts stay held during reconciliation. The balanced view requires the existing contract management and purchase-order release permissions. Application rollback restores the prior closure view.
+
+### Billing by retained contract version
+
+Open **Billing by retained contract version** in closure inspection to trace visible amounts and their settlement state to the revision on the original charge. A later version leaves earlier billing and signed corrections on their retained revision. **Version unavailable** keeps the amount visible and calls for a review of the original billing event and contract history. Use the existing billing-source and worker scopes to inspect the underlying records. Application rollback restores the previous view.
+
+### Commercial reviews in closure inspection
+
+**Visible commercial reviews** shows submitted reviews pending a decision and approved reviews awaiting publication, release or adoption. Use the contract workspace for term and order reviews, the applicable engagement or project budget workspace for amendments, and the T&M valuation workspace for policy reviews. Contract and engagement inspection include their governed project budgets. A project inspection uses its own budget, its linked engagement and its linked contract and orders.
+
+Review visibility follows the source workflow's proposer, owner, named reviewer, delegated stage and purchase-order release rules. Check the retained source terms and current policy before applying an approved change. Rejection and recorded application remove the review from the outstanding counts. Application rollback restores the prior closure view.
+
+### Reconcile the billing portfolio across models
+
+In Billing reconciliation, choose All billing sources and enter the eligible date range. The option requires the existing report access for all six sources. Review each source and currency in the control totals and register states. The aging list pages the same sources using the current buyer aging policy.
+
+Resolve any control exception using its source-specific report, then reload the combined report. The audited portfolio CSV identifies each billing source and retains the filters, observed time and digest in the export audit. Export requires the separate report export permission.
+
+For a base-currency comparison, use a role with Settings management permission. Choose Compare in organization base currency, enter the FX rate date, and select decimal places and rounding. The report shows the native amounts alongside the comparison and lists the directed rates, revisions and sources. If coverage is incomplete, configure the effective organization profile and required rates for the exact selected date, then reload. Reload again if a rate changes before export. The CSV and audit retain the selected date, rounding and rate evidence. The comparison applies to the control totals and register states. Existing billing evidence and unbatched aging retain native currency.
+
+### Approved periods needing registration reconciliation
+
+Open closure inspection to see approved retainer and managed-service fixed periods that overlap a different registration or lack a matching responsible engagement and terms. The table shows the retained amounts for affected records. Use the existing billing workspace to reconcile terms, evidence and any overlap before registration. Registration still checks current source evidence and the issue period. If approved retainer statements overlap one another, inspect that date conflict before using an aggregate. Application rollback restores the prior closure view.
+
+### Workforce preflight for commercial closure
+
+`GET /api/v1/commercial-drafting/lifecycle/{type}/{id}/preflight` checks assignments, draft and submitted timesheet work, pending timesheet approvals and pending assignment proposals. Select a specific organization and legal entity through the normal scope headers. The caller needs contract view and lifecycle management permissions, entity-wide worker and project scope, and the existing employee, project, allocation, timesheet and approval permissions. The response lists blocker categories without counts or worker data. Consult the source workflows for record details.
+
+The API takes the legal entity's lifecycle lock before opening its read snapshot. Existing allocation, timesheet and work-approval paths use that lock through their transactions. Releasing the preflight lets queued writers proceed. The close command starts a fresh snapshot under the same lock and holds it until the decision and audit commit.
+
+Check both the retained staged review and the timesheet approval list when a project reports pending timesheet approvals. Preflight uses the retained work and named-stage decisions even when the compatibility list entry is unavailable. Ordinary allocation, work submission, imports and decisions are checked on committed evidence. Preserve the retained work and decision history during recovery.
+
+`descendantLifecycleBlockers` shows draft engagements awaiting disposition and active or held governed children awaiting closure. Inspect the child history or reconcile missing project evidence from the scope reported by the preflight. Holding a child pauses that lifecycle and leaves it open for closure purposes.
+
+### Closing a governed commercial record
+
+Apply migrations 189 and 190. Open **Commercial lifecycle** and select **Check closure** on the governed record. The operator needs `commercial.contracts.view`, `commercial.lifecycle.manage`, legal-entity-wide worker and project coverage, and the source permissions needed to verify the checks for that scope. Resolve the listed dependencies in their source workflows. Close projects before their engagement and engagements before their contract. Draft children, scheduled amendments, open service obligations and missing evidence keep the affected scope open. Unused released purchase-order authority and unused or carried retainer capacity also keep it open until authorized treatment is defined and retained.
+
+After the check passes, enter the reason and select **Confirm permanent closure**. The API accepts the current sequence, a request UUID and the reason. It reruns the preflight and records `Closed`, the protected dependency decision and an audit pointer together. A closed project's operational status is `Completed` and its original terms, work and allocation history remain available. Work entries and assignments are refused for the closed scope, including entries dated before the closure. The transaction guards also refuse new contract terms, purchase orders, milestones, staged commercial source proposals and scoped billing-rate writes. If the result is uncertain, reload the lifecycle history. An API caller may replay the original request with the same actor, active role, scope, sequence, reason and request UUID to retrieve the committed event.
+
+Before rolling back after any closure, verify the rollback build can read `Closed` lifecycle records and include migrations 189 and 190 unchanged in that build's migration directory. Keep the terminal writer guards, decision history and audit pointers in place. Use a compatible forward build if an earlier build cannot read terminal events. Escalate any incorrectly closed record through controlled recovery with the retained decision and audit identifiers.
+
+### Billing register writes and the lifecycle lock
+
+Apply migration `182_wos06_billing_register_lifecycle_lock.sql` with the application revision. The T&M decision and invoice correction issuance paths take the existing organization and legal-entity lifecycle lock before narrower billing review and batch locks. The register trigger covers all billing sources. A caller that reaches the trigger while a lifecycle check owns the lock receives a retryable conflict. Reinspect current evidence and use the original request details for a retry. The guard leaves invoice ownership, amount, reporting-period and approval rules in force.
+
+For application rollback, retain migration 182 and all existing register evidence. The trigger keeps the same lock for an older writer that reaches the register. Under contention the older writer can return a retryable conflict and leave its transaction uncommitted. Application rollback and migration replay leave the existing register rows and grants intact.
+
+### Registered billing in the closure preflight
+
+The preflight field `billingRegisterBlockers` reports a missing register item, an item awaiting billing confirmation, a mismatched confirmation or an unverified retained source. Invoice view access and every billing source permission applicable to the scoped engagements are required. If any permission is unavailable, the field is `null` and `registeredBilling` appears in `unresolvedChecks`. An empty array means every event in this register check has its exact registered item and confirmation. Work and charges awaiting eligibility, other commercial dependencies and ownership still require separate checks.
+
+Recover a lost finance-provider receipt using its original reservation. A send or provider receipt lookup waits for any in-flight change to the organization or legal-entity authority. If the scope becomes inactive, WorkOS denies provider contact and retains the reservation. Once the scope and operator are authorized again, resume using the original reservation. The register stays outstanding while the operation is in flight and after recovery of an accepted export. Match the existing artifact and its control totals when recording downstream billing confirmation. A permanent provider rejection allows governed cancellation and releases the occupancy, while the source item continues to await billing.
+
+Check each reported category in the billing register and invoice workflows. A charge and its credit each need their own confirmed line, even when their amounts offset. T&M uses the project retained on the original valuation. A project check includes non-T&M charges in its parent engagement and reports unverified attribution if a T&M source cannot be reliably assigned. Application rollback restores the workforce-only preflight and requires no schema change.
+
+### Approved T&M work before billing registration
+
+`approvedTmWorkBlockers` lists approved billable work awaiting valuation, valued work awaiting an exact register item, and work whose latest submission, decision or retained line cannot be verified. An empty array clears this check for the selected projects. A missing required valuation or billing permission returns `null` and adds `approvedTmWorkBeforeRegistration` to `unresolvedChecks`. Use the work approval record, valuation and register to resolve a blocker. Follow the ordinary correction workflow for missing or conflicting approval evidence. The registered billing check separately verifies subsequent confirmation.
+
+The endpoint reports categories without exposing hours, amounts or worker details. Milestone settlement, approved credits and additional commercial dependencies require separate checks. Application rollback removes the T&M pre-registration field without a migration.
+
+### Contract charges before registration
+
+`contractRegistrationBlockers` checks due and future fixed-fee installments, approved retainer and service periods, and accepted service units with a current charge. Project and engagement preflight use the parent contract for installments and periods. Project preflight uses the parent engagement for units. The endpoint uses the original source workflows' billing permissions. Missing permissions and unusable retained schedules appear in `unresolvedChecks` even when the blocker array is empty.
+
+Use the billing workflow to inspect an outstanding category. A period with overlapping evidence or an unavailable responsible billing source needs reconciliation before it can be registered. The register and confirmation checks apply after issuance. Application rollback removes this preflight field and requires no schema change.
+
+### Milestone settlement and approved credits in closure preflight
+
+`milestoneBlockers` reports milestones awaiting acceptance, settlement or a correction decision or registration. Accepted milestones require the retained final approval and exact billing confirmation. The preflight covers every milestone in the selected scope. Use the milestone and invoice workflows to inspect the individual evidence.
+
+`approvedCreditBlockers` checks final approved credits independently of the current invoice balance. An issued credit clears this check when it has the exact retained register item. A missing original line, approval source or reliable T&M project attribution requires reconciliation. Project T&M credits use the original valuation's project, while milestone and other credits use the parent engagement. Missing permissions return `null` and add the corresponding unresolved check. Application rollback removes these preflight fields with zero migrations.
+
+### Purchase orders and ownership in closure preflight
+
+`purchaseOrderDependencies` uses the parent contract for all three lifecycle levels. Contract management and purchase-order release access are required. The check identifies unreleased orders, commitments awaiting billing confirmation, mismatched confirmations and unverified commitment evidence. It excludes properly cancelled batches. The separate `hasUnusedAuthority` finding indicates a verified released order with remaining authority. Inspect the order and invoice workflows before making a disposition decision.
+
+`ownershipBlockers` verifies the contract customer and current scoped responsibility for the selected engagement and governed projects. The retained manager must match the project record. Effective amendments supply the applicable dates for an owner or manager, and internal and pre-sales ownership uses a scoped business unit or cost centre covering those dates. Correct a discrepancy in the source workspace. The API returns categories without names, owner IDs or order amounts. Application rollback removes these fields with zero migrations.
+
+### Invoice settlement writes and the lifecycle lock
+
+Apply migration `183_wos06_invoice_settlement_lifecycle_lock.sql` with the application revision. Purchase-order commitments and manual invoice confirmation take the legal entity's lifecycle lock before invoice or order row locks. The database guard makes a contending older or direct writer retry the entire transaction. Reinspect the current source before retrying and reuse the original request details when applicable. The lock covers database writes and audit evidence. Downstream delivery uses its existing workflow.
+
+For application rollback, retain migration 183 and settlement history. Under contention an older writer can return a retryable conflict and roll back. Migration replay preserves existing confirmations and order commitments. Terminal closure and the remaining writer protections require additional checks.
+
+### Pending finance approvals in closure preflight
+
+`financeApprovalBlockers` reports invoice batches under review and unresolved correction requests. It checks complete invoice source coverage. `billingEligibilityApprovalBlockers` reports outstanding milestone and T&M decisions or reviews requiring revalidation. They use the latest retained review, policy and source. Ambiguous T&M attribution stays visible as a source problem for project closure. Use the relevant invoice or billing approval workflow to review the details.
+
+The API returns categories without counts, worker records or amounts. Missing invoice or source permissions return `null` for the affected check and add its key to `unresolvedChecks`. Application rollback removes these fields without a migration.
+
+### Pending commercial changes in closure preflight
+
+`commercialChangeApprovalBlockers` reports submitted contract term revisions, purchase-order releases, engagement and project budgets, and T&M valuation policies across the selected scope. The parent contract supplies contract and PO reviews. The parent engagement supplies its own budget and valuation reviews. Each selected project supplies its own budget reviews. An exact retained version, release or amendment clears the related approval. Rejected and unsubmitted proposals are excluded.
+
+Use the source workflow to inspect each open stage or approved change. `needsRevalidation` identifies an unapplied review whose effective policy, ownership or retained source pin has changed. Retain the review and follow the existing authorized commercial workflow for disposition. For budget reviews, preflight checks the latest amendment sequence, lifecycle sequence and parent contract version against the proposal’s retained pins. The original requester can withdraw a pending review under the existing scoped workflow. An approved stale review remains a closure blocker until a named independent budget reviewer records its resolution. The route verifies the final approval and current source revisions before committing the receipt and audit. [Resolve an approved stale budget review](#resolve-an-approved-stale-budget-review) The API returns categories without proposal IDs, participant identities, terms or amounts. An applicable source without current access returns `null` and adds `commercialChangeApprovals` to `unresolvedChecks`. Application rollback removes this field without a migration.
+
+### Resolve an approved stale budget review
+
+Apply migration 224. Open the budget approval workspace in the active role of a named reviewer on the retained or effective source policy. Select the approved proposal after the source revision advances. Review the current amendment, lifecycle and contract revisions, enter the reason, and choose **Resolve stale budget approval**. The proposal shows Superseded with the reason and the earlier approval history. Reload the proposal if the response was interrupted. Closure still checks each other dependency.
+
+A requester or source owner cannot resolve their own proposal. If all retained reviewers are unavailable, an independent reviewer named on a new effective budget policy can act with current scoped authority. Prepare any revised budget through the normal preview and review workflow. Keep migration 224 and the retained receipts on application rollback. The preceding application reports the stale obligation in closure again until the resolution-aware version is restored.
+
+### Retainer capacity balances in closure preflight
+
+`retainerCapacityFindings` reports unused, carried and expired capacity and distinguishes hourly, waived and unspecified overage using each activated or adopted retainer version. Contract, engagement and project preflight inspect the full parent-contract pool. Commercial view, workforce and utilization access are required. Missing permissions return `null` and add `retainerCapacity` to `unresolvedChecks`.
+
+Inspect `capacityNeedsReconciliation` in the retainer capacity and approval workflows. Interrupted terms and incomplete retained work can withhold balance categories. Review monetary overage and any invoice obligation through the separate statement, registration and invoice workflows. Capacity observations identify remaining hours under the adopted policy. Application rollback removes the field without a migration.
+
+### Retainer and managed-service decisions in closure preflight
+
+`serviceDecisionBlockers` identifies retained retainer statements and captured managed-service units awaiting a decision. It also identifies closed, adopted fixed-period charges awaiting review and closed retainer periods with a positive base fee awaiting preparation. Contract and child preflight use the parent contract for pooled periods. Unit decisions use the selected engagement or the contract's engagements. A future period remains outside the review queue.
+
+Follow the category in its source workflow. A superseded or invalid preparer or recorder identity needs revalidation. An interruption within the applicable terms needs reconciliation. Approved source decisions proceed through the existing separate charge registration and settlement checks. Each category requires the corresponding review permission. Retainer statements also require workforce, utilization and rate visibility. An unavailable category returns `null` and adds `serviceDecisions` to `unresolvedChecks`.
+
+Apply migration `184_wos06_service_decision_lifecycle_lock.sql` with the application revision. Retainer statement and review writes and managed-service period and unit writes acquire the legal entity's lifecycle lock. Under contention a direct or older writer must retry the complete transaction and recheck the source. Application rollback retains migration 184 and the recorded decisions.
+
+### Fixed-fee project costs and expense balances in closure preflight
+
+`fixedFeeExpenses` identifies undecided project costs and reports unused or exceeded expense budgets and approved spend against an unset budget. It uses only independently approved non-labor costs in the retained currency and expense budgets effective on the checked UTC day. Project preflight covers that project's expenses. Engagement and contract preflight include their scoped fixed-fee projects and engagement budgets. Finance source access is required. Missing permissions leave the relevant check unresolved.
+
+Review pending entries in the project cost workspace. Investigate an expense balance that needs reconciliation before relying on its amount. The preflight exposes categories without exact amounts or worker details. Its budget observations identify residuals for disposition. Apply migration `185_wos06_project_cost_lifecycle_lock.sql` with the application. Direct and older project cost writers under contention must retry the complete transaction. Application rollback retains migration 185, cost entries and decisions.
+
+### Invoice reservation and approval writes during closure
+
+Apply migration `186_wos06_invoice_review_lifecycle_lock.sql` with the application. Normal invoice draft reservation, cancellation, approval and charge-adjustment review commands acquire the legal entity's lifecycle lock before taking narrower batch or stage locks. Reservation and review child records use their retained parent to resolve the lock's legal entity. Corrections and reversals retain their existing independent authorization and transactional audit.
+
+A contending direct or older writer returns a retryable conflict. Reload the current receipt and retry the complete operation with its original request identity where the workflow supports replay. Application rollback retains migration 186, reservations and review history.
+
+### Work approval snapshots during closure
+
+Apply migration `187_wos05_work_approval_lifecycle_lock.sql` with the application. Governed work approval commands acquire the lifecycle lock before establishing the repeatable-read snapshot, so queued reviewers see source and identity changes committed during the wait. The same legal-entity lock covers work submission and assignment approval evidence, named-stage decisions and timesheet approval compatibility writes.
+
+A contending older or direct writer receives a retryable conflict. Read the current scoped receipt before retrying the full transaction. Application rollback retains migration 187 and the existing immutable work and decision history.
+
+### Rate approval and adoption during closure
+
+Apply migration `188_wos06_rate_review_lifecycle_lock.sql` with the application. Inspect scoped rate approvals that are pending, ready for adoption or in need of revalidation before closing their contract, engagement or project. Resolve the billing review or adoption in its governed workspace. The preflight exposes only the categories under the existing billing rate and approval read permissions.
+
+Candidate, ownership, review, decision, cancellation and adoption writes coordinate with the legal-entity lifecycle lock. Older writers that encounter a conflict must retry the complete transaction using the original request identity where supported. An owner losing authority can require revalidation of an already outstanding review. That change preserves the outstanding blocker and does not delay revocation. Application rollback retains migration 188 and all recorded rates, reviews and adoptions.
+
+### Credential change audit
+
+Use deployment audit history for **Change Password** and the worker's legal-entity audit history for **Reset Password**. The before and after values show whether a password change was required. Each receipt shares the credential update's transaction. If audit persistence fails, the existing credential and flag remain in force. Application rollback requires no migration and preserves receipts and credentials already written.
+
+In an approved environment with local authentication, the password-change form submits the values currently in the fields, including a current password supplied by autofill. The API verifies that credential and applies the existing password policy before committing the change.
+
+Run `npm run test:session-logout-browser` to verify the mandatory change and durable sign-out. The browser fixture closes its warmup page before opening the foreground test tab. It models password-manager entry and sends Space to the submit control. It checks native form submission, the committed audit receipt, sign-in with the revised credential and both confirmed and unconfirmed logout outcomes. Its failure diagnostics record only event and response metadata.
+
+### Personal timesheet actions
+
+Open **Personal Actions** on the employee hub to resume the current Friday draft or correct a rejected saved Friday week. Select **Older timesheet corrections** to find earlier work. An unavailable list invites an explicit reload in the current scope. Earlier non-Friday records remain in work history. Work capture continues to enforce the current period and submission policy. Reverting the application restores the prior hub links and preserves all work and decisions. This change requires zero migrations.
+
+### Employee actual utilization
+
+The employee overview and **Work & Utilization** show the latest approved week's date range, approved included hours and effective eligible available hours. Choose **Refresh actual utilization** after an approval or capacity correction. Use the selected-period panel to inspect another range. An unavailable result needs complete dated capacity and approved category evidence. A code revert restores the previous employee display and preserves all source, approval and retained report evidence. This change requires zero migrations.
+
+### Project contribution and retained exports
+
+Open **Project contribution** on Project Detail and select a reporting period. The percentage divides approved, included work for the selected project by the eligible capacity of each visible worker across the period. Each worker counts once. Use the work controls to inspect excluded and unresolved approval evidence. An unavailable result needs complete source and capacity evidence.
+
+View access uses the current project and employee scope. Export access also requires the report export permission. Enter a reason to retain the report and download its CSV. If the save result is uncertain, check the original request from the same account, role and legal entity. Obtain a fresh report if its source token has changed. History and artifact retrieval recheck the current project and each retained worker before returning evidence.
+
+Apply migration 197 before starting the new application. A rollback to the previous application removes access to the new screens and endpoints. Keep migration 197, retained CSV artifacts, and the related audit records when rolling back.
+
+### Commercial approval prompts before submission
+
+In a billing-rate or confidential-cost candidate, open **Review approval for version**, load approval and owner, and select the effective policy. The proposer or assigned change owner with current management access can select **Send pre-submission approval prompt**. Resolve any stale owner, version or policy by reloading. If the write could have committed, use **Read original approval receipt** from the same account, role and legal entity.
+
+For a worker-linked proposer or change owner, verify the prompt from the signed-in account holding the management role. In a delegated rejection, compare the original operation across the scoped decision, redacted in-app receipt and required Email attempt. Rate and cost amounts stay in the protected review. Use `node tests/commercial-approval-journey-browser-smoke.mjs` with Chromium and disposable PostgreSQL to rehearse both sources.
+
+The scoped governed inbox delivers one mandatory in-app item per recipient and retains both reasons when the proposer and owner share an account. Version 1 resolves English, Spanish and French copy by policy language and falls back to English. The notice contains the proposal reference and generic copy. An acknowledgement affects only its recipient. After review starts, check the current approval record for the pending stage or decision. This path delivers in-app only.
+
+For rollback, retain migration `150_wos07_commercial_approval_prompts.sql` and all prompt, delivery and read evidence. Build the prior application with the exact migration 150 file present so its migration manifest recognizes the upgraded database. Verify readiness and the existing approval journey before switching traffic. The reverted application no longer exposes the prompt action or inbox item.
+
+### Engagement and project budget amendment review
+
+To set a deadline on a new budget, purchase-order release, contract-term or T&M valuation review policy, enter **Time allowed per stage** when saving the version. Leave the field blank for an untimed version. Open a submitted review for its server-calculated deadline and observation time. Use the workspace's overdue load action to inspect overdue stages for that source before paging. A changed policy can supersede an open review under the existing review rules.
+
+Migration 156 adds an optional duration to each immutable commercial review policy version. To enable in-app notifications under migration 157, set a duration and select **Send overdue notifications to the work inbox** when saving a prospective policy. The reminder lead must be shorter than the duration. If escalation is required, enter the account ID and held role and confirm that the account has current source access in the selected legal entity. Fill the overdue title and body together to use custom text in the policy locale. Leave both blank for the standard English message.
+
+Inspect **Stage notification history** on the review when delivery is uncertain. A failed recipient check produces zero receipts for that attempt. Restore authorized source access in the correct account and role. The first retry is after one minute, with later intervals up to 64 minutes. If a reminder window closes, the reminder expires. Each accepted receipt has an independent read acknowledgement in the work inbox.
+
+To end notifications for future reviews, adopt a prospective policy with the notification option cleared. To end timing as well, leave the duration blank for that version. For rollback, retain the exact migration 156 and 157 files, policy versions, attempts and receipts. Keep a compatible worker and reader available for outstanding deliveries and acknowledgements. Before switching application traffic, verify readiness and rehearse a pending review, an overdue delivery and a scoped acknowledgement.
+
+To delegate a stage after applying migration 158, copy the current **Review policy ID** from the applicable source. In **Prospective canonical approval delegation**, select **Commercial review policies**, the existing delegate and your held role. Reviewers without directory access enter the known delegate account ID. Enter the exact policy IDs and UTC start and end. A named reviewer can delegate only the stage assigned on each selected policy. The delegate must already have decision and source access. Confirm eligibility in the saved review and inspect the actual actor and binding after the decision.
+
+For purchase-order release, contract-term publication and T&M valuation policy publication, compare the named reviewer and delegate's governed inbox receipts while the grant and source access are current. Each person has a separate receipt under the same reminder and the same overdue operation. Check one accepted in-app attempt per operation and the required overdue Email intent when Email is configured. If the stage has an escalation account, match its overdue receipt and escalation reason to the original overdue event.
+
+Run `node tests/budget-approval-postgres-smoke.mjs` against disposable PostgreSQL to verify engagement-budget timing, required overdue Email intents and retained delegated decisions after revocation. Check the named approver's single overdue receipt for both the approval and escalation reasons when those roles overlap. Add `--delegated-timing` to exercise the project budget's actual reminder window and deadline and confirm the two reviewer receipts.
+
+For delegated commercial review corrections, reconcile the deciding account and binding with the original operation. Confirm a required in-app receipt for each distinct requester and change owner, then match the configured Email attempts to the same operation. The budget, purchase-order release, contract-term and T&M valuation PostgreSQL suites exercise the real review routes and the mock Email adapter.
+
+When rehearsing the integrated delegation candidate, record the migration 158 and delegated approval evidence against its exact tested image. Include `npm run test:session-logout-browser` for the mandatory temporary-password change and sign-out used by a newly provisioned reviewer. The verified integration draft provides that workflow and the inherited password form. [Integration draft](https://github.com/APReddy-AutoBotz/WorkOS/pull/510)
+
+For application rollback, retain migration 158 with the grant, binding and decision records. Revoke active grants through a compatible application when ending delegation coverage. Keep a compatible reader for protected history and check named approval and pending notice delivery before switching traffic.
+
+#### Protected approval correction channels
+
+After applying migration 159, enable Notifications for the deployment environment. Enable the Teams module before enabling collaboration delivery. Open **Notifications** and refresh **External delivery for approval corrections**. A user with `notifications.manage` and `settings.manage` may publish a policy for the selected legal entity. Set the channel mode, locale, approved plain-text subject and message, and change reason. Ask recipients to open the signed-in workspace for the actual decision. Keep the external text free of protected work and financial details.
+
+Optional mode follows the recipient's preference at creation and dispatch. Required mode overrides channel opt-out. The worker verifies the retained in-app receipt and current recipient scope, account identity and destination. Apply migrations through 218 for external dispatch. The worker suppresses any queued Email or Teams send whose organization or effective legal-entity profile is inactive or expired. The required in-app history remains available under its existing access controls. Pending intents are also suppressed when their channel policy is replaced. A Teams Graph delivery requires a current tenant-matched link. Production requires a real provider for external delivery.
+
+Inspect channel, provider, outcome, retry time and failure code in the delivery status. A provider acceptance is the transport receipt. After a confirmed refusal, automatic retries begin at one minute, double to 64 minutes and finish after eight attempts. A longer Graph Retry-After delay applies when supplied. An unconfirmed send or expired claim is held for reconciliation with the provider using the attempt ID. Keep the mandatory in-app receipt available throughout recovery.
+
+Run `node tests/protected-approval-channel-postgres-smoke.mjs` with disposable PostgreSQL to prove policy scope, atomic in-app and intent rollback, exact replay, real worker retries and unconfirmed-send containment. For rollback, publish a Disabled revision and retain migration 159, policy versions, channel intents and attempt records. Use a compatible worker and admin reader to reconcile outstanding attempts.
+
+For a delegated submitted-work correction, match the recorded actor and binding to the rejection's operation. Confirm one required in-app receipt for the requester and one for the affected worker under the same event. For configured channels, follow the original operation through the worker attempts. The test uses provider fixtures for Email retry and Teams reconciliation.
+
+For assignment and leave corrections, use `node tests/canonical-delegation-postgres-smoke.mjs` with disposable PostgreSQL. Compare the decision, in-app receipts and required Email attempts under the original operation. Assignment creation and material changes exercise separate requester and worker receipts. The self-service leave case exercises one receipt with both reasons. The test uses the mock Email adapter.
+
+Migration 160 makes the Email and Teams degradation policies sample observed Graph failures from these attempts. Counts combine the protected and existing provider ledgers in the selected legal entity and time window. Scope or destination refusals, missing local configuration, mock sends and expired worker claims are excluded. For application rollback, retain migrations 159 and 160 and their attempt evidence. An earlier monitor uses its existing provider ledger until the compatible observer resumes.
+
+In the commercial amendment workspace, select an engagement or project and load **Budget amendment approvals**. Grant `commercial.budget_approvals.configure` to the scoped policy operator and `commercial.budget_approvals.decide` to the named reviewers, along with the corresponding commercial, approval and notification access. Migration 151 adds the permission definitions and starts with no configured policy. An effective policy covers budget, budget hours, expense budget and labor-cost budget changes supported by the selected source.
+
+For budget, purchase-order, contract-term and T&M valuation review configuration, use the general audit record to compare the previous and saved policy versions, effective dates, enablement and stage counts. Use the protected policy ID to inspect the exact assigned reviewers and operator reason under the existing source permissions. If saving fails while the audit is unavailable, reload the policy before retrying. Application rollback requires no schema change. Keep the existing audit records available for reconciliation.
+
+Migration 155 lets an operator enter a **Minimum resulting total budget for review** in the source currency. For a total-budget-only change, the preview routes the amendment to staged review at or above that amount. Below the threshold, enter the direct approval reference and confirm a fresh preview. Changes to hours, expenses or labor cost still use staged review. Leave the threshold blank to review every budget change under the policy.
+
+When rolling back to an application that predates threshold routing, use the compatible build to make a policy without a threshold effective before reverting. Preserve migration 155, the policy versions and the review receipts. Rehearse a pending proposal, a direct amendment and a reviewed adoption on the rollback candidate.
+
+Save the exact server preview as a proposal, then submit it. Saving prompts the proposer and the assigned source owner or project manager. Submission alerts the first assigned reviewer. The proposer and owner receive any rejection with its protected decision reference. The notice receipt retains the event identity, transition sequence and message template version. Recipients of the same event share its identity. The proposer separately adopts the approved amendment from the same workspace. Scope, current ownership, policy version and source checks run before decisions and adoption. A revised source or policy requires a new preview and proposal.
+
+For rollback, retain migration `151_wos06_budget_amendment_approvals.sql`, its policy, draft, decision and notification evidence, and the amendment approval links. Before returning to an earlier application, use a compatible version to record an authorized disabling policy for each affected source. Include the exact migration file in the older build, verify readiness and rehearse direct amendment behavior for opted-out sources. Keep a compatible reader available for protected approval evidence during the rollback window.
+
+## Contract term publication reviews
+
+Apply migration 153 with the usual backup and migration gates. Open **Commercial drafting**, inspect the contract, then choose **Load contract term reviews**. Grant `commercial.contract_term_reviews.configure` explicitly to a scoped policy operator. Grant `commercial.contract_term_reviews.decide`, approval view, commercial view and notification access to each named reviewer. Choose a current, worker-linked change owner in the legal entity. Publishing requires the proposing account and role to retain commercial manage, commercial view and notifications access. Existing contracts start with direct publication unless a policy is configured. Policies use UTC dates.
+
+Use the proposal and notice IDs to investigate delivery or replay. Ask proposers to reload after a conflict, role change or uncertain response. A source revision, an expired proposed effective date or a superseded policy requires a fresh proposal. Check the published version ID before starting the separate lifecycle adoption.
+
+For application rollback, keep migration 153, its guard and all history. A previous build cannot publish revisions governed by an active policy. Use the compatible build to resume reviews. If the authorized policy owner approves resuming direct publication, record an effective disabled policy through that build before reverting. Escalate a scheduled policy whose effective date prevents immediate disablement. Preserve pending proposals, decisions, notices, acknowledgement records and published-version links.
+
+## T&M valuation policy publication reviews
+
+Apply migration 154 and open **Load valuation policy reviews** for the governed T&M engagement. A scoped policy operator needs `commercial.tm_policy_reviews.configure`. The configured change owner must hold a current role on an account linked to the engagement's worker owner. Each named reviewer needs existing valuation read access, approvals, notifications and `commercial.tm_policy_reviews.decide`. A proposer keeps the existing publication permissions and notification access.
+
+Compare the proposed currency, rounding, exclusions, ceiling and effective date with the review receipt and prior policy. Check the policy ID selected for the affected work date after publication. Historical valuation records retain their original policy IDs. Resolve uncertain commands by reading the proposal and decision history.
+
+For application rollback, keep migration 154, its guard and review history. Use the compatible build to finish pending approvals. With authorization, record a disabled policy that takes effect before reverting to resume direct publication. The database blocks direct changes while the policy is active. Retain versions, links, notices and read receipts for reconciliation.
+
+### Configure dated exchange rates
+
+Open Organization Profile, select the legal entity and inspect the source currency and rate date. Record the directed rate, its source reference and the reason. Inspect Rate history for earlier revisions. Specify decimal places and a rounding rule before previewing an amount. After an uncertain save, retry with the same inputs. After a conflict, inspect the date again before revising.
+
+Migration 233 adds exchange-rate history and requires no data backfill. To roll back the application, keep the table and its audit records. Restore the previous application using its matching package and database recovery procedure if its migration manifest cannot accept a later ledger.
+
+
+### Retain an organization-base T&M valuation
+
+Inspect a retained T&M calculation, select Inspect base currency, then review the rate effective on its work date. Select decimal places and rounding and record the reason. WorkOS rounds billable value and cost independently after translation and subtracts the two rounded results to obtain margin. Each revision retains its source valuation and the exchange-rate revision. If rate settings or the valuation history change before save, inspect again. After a save with an unconfirmed outcome, Retry original save retrieves the original receipt when the save committed.
+
+A new revision requires the financial periods covering the work date to allow valuation. Previously retained evidence remains available to users with current access. Migration 234 adds the linked reporting history. To roll back, use the previous compatible application and database recovery procedure. Preserve existing snapshots and their audit records.
+
+To retain period totals in organization base currency, open a retained T&M period and select Inspect base-currency period. Add any missing entry conversions in the valuation workspace, then inspect again. Retain base-currency period saves the complete version. Show retained conversion sources lists each member and its applicable rate. Open previous base-currency report retrieves the preceding revision of that same period. Migration 235 adds a separate period history and requires no backfill.
+
+
+### Retain a base-currency fixed-fee forecast
+
+Inspect the fixed-fee completion forecast and open Inspect base-currency forecast on the selected version. Check the directed rate for the retained work-through date, choose decimal places and rounding, then record the conversion reason. Both expected revenue and a complete labor cost estimate are required. After an uncertain outcome, retry the original conversion. After a conflict, inspect the dated rate and latest revision again. Migration 236 adds append-only reporting history. Preserve this history along with the original forecast and audit records during application recovery.
+
+If the retained forecast includes approved non-labor costs, the saved base-currency revision shows those costs separately and the margin after estimated labor and retained project costs. Use the work-through date to interpret the approved cost total. The measure excludes future and unapproved costs. Inspect the prior revision to read its original figures. Migration 242 adds this detail to new conversions when the native source has retained approved-cost evidence, with no backfill of existing conversions.
+
+### Retain a base-currency retainer statement
+
+Open the retained statement with retainer review access and inspect its independent approval. Select Inspect base-currency statement to view the rate for the inclusive service-period end. Select decimal places and rounding and record the reporting reason. Recover an uncertain save by retrying the original command. Reopen earlier revisions from the same statement. Migration 237 adds the reporting history and requires no backfill. Keep the statements, approvals, rate revisions and audit records together when restoring from backup.
+
+### Milestone earned value
+
+In **Commercial drafting**, open **Milestone earned value** and select the engagement. Grant **View milestone earned value** to authorized commercial readers. The policy publisher and preparer also need commercial contract management, and the named reviewer needs **Decide milestone earned value** and an active linked worker. Publish a dated policy with currency, evidence and rounding rules. Use a separate worker to submit the acceptance and have the assigned reviewer record a decision. Base-currency policy needs the selected legal entity's exact organization exchange rate for the UTC approval date when currencies differ.
+
+If a pending request has incorrect evidence, reject it with a reason and submit a replacement. If terms or the active policy changed, reload the current policy and submit against the new evidence. A changed worker link also requires a fresh submission. If a lock or missing rate blocks approval, verify the financial period and rate for the decision date before retrying. Confirm the retained decision or reload valuation after an interrupted response. The same request returns its existing receipt.
+
+To correct approved value, select **Reverse valuation** to withdraw the milestone from current totals or **Replace valuation** to calculate it again under the effective policy. Enter a correction reason and evidence reference. The assigned reviewer checks the prior amount and date in **Correction reference** before deciding. If another correction already took effect, reload and submit against the current receipt. A rejected request leaves the current amount available. A duplicate retry retrieves its original receipt.
+
+To suspend new valuations, publish a disabled policy for the appropriate effective date or withdraw the opt-in grants. Retain migrations 238 and 239 and their policy, submission, decision and audit ledgers for historical inspection. Billing eligibility and invoice records follow their existing workflows.
+
+
+### Billing milestones under amended terms
+
+Apply migration 240. Open milestone billing and select the delivery milestone. The workspace shows the contract version and applicable contract and engagement amendments for that milestone's due date. If the source is unavailable, check that both entities have active lifecycles and that their approved terms for that date agree on the contract version and currency.
+
+If the applicable terms change while a review is pending, cancel that review and submit again against the displayed terms. After approval, inspect the retained review or the invoice line to confirm the original version, amendment references, native amount and decision. For invoice period selection use the eligibility date in the event. For rollback, suspend new milestone billing requests and keep a source-aware application and migration 240 available for existing amended invoice evidence.
+
+### Managed-service base-currency margin
+
+In **Commercial drafting**, select a managed-service engagement, inspect the reporting month and retain the native evidence. Open **Managed-service base-currency margin** on that retained version. The inspection shows the native retention day, rate date, base profile and configured rate. For a month retained after month-end, the rate date is the last calendar day of the month. Otherwise it is the UTC day the native evidence was retained.
+
+Select precision and rounding, enter a reason and retain the base-currency margin. Current engagement-wide worker visibility and managed-service margin recording authority are required. Incomplete native coverage leaves the translated margin and percentage unavailable. A stale rate or revision requires another inspection. Recover an interrupted request with the original command or inspect the latest saved revision before submitting again.
+
+To suspend new conversion writes while preserving reading access, withdraw the managed-service margin recording grant from the affected role. Retain migration 241, the native month versions, the dated rate settings, and the conversion and audit ledgers for historical inspection.
+
+In the managed-service margin portfolio, select the month and choose Show organization-base currency. Inspect the retained conversion and rate revision beside each engagement. The coverage figures span every visible engagement, including rows on later pages. Resolve missing native months, missing conversions or incomplete source evidence to see totals. Each retained base currency has its own total, and thresholds continue to use native margins.

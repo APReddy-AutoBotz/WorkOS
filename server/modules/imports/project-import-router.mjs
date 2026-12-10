@@ -2,6 +2,7 @@ import {InvalidImportBillability, validateImportBillability} from '../../../shar
 import {assertLegacyProjectMutationAllowed,lockCommercialLifecycle,sendGovernedProjectConflict} from '../commercial-drafting/project-mutation.mjs';
 import {randomUUID} from 'node:crypto';
 import {Router} from 'express';
+import {recordAppliedImportBatch} from './import-batch-audit.mjs';
 import {z} from 'zod';
 import {
   createProjectCodeLockKey,
@@ -355,6 +356,7 @@ export const createProjectImportRouter = ({
           dryRun,
         ],
       );
+      if (!dryRun) await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Project Master CSV');
       if (versioned) {
         await client.query(
           'insert into import_export_idempotency (organization_id, legal_entity_id, actor_id, channel, idempotency_key, request_hash, batch_id) values ($1,$2,$3,\'Project Master\',$4,$5,$6)',

@@ -52,7 +52,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
     for (const source of ['(status,created_at) on public.integration_event_logs',
       '(status,attempted_at) on public.notification_delivery_attempts',
-      '(status,created_at) on public.invoice_export_alert_outbox',
+      '(id,status,created_at) on public.invoice_export_alert_outbox',
+      '(outbox_id,result) on public.invoice_export_operational_alert_attempts',
       '(created_at) on public.invoice_export_notice_producer_failures',
       '(created_at) on public.invoice_export_notice_failures']) {
       await client.query('grant select ' + source + ' to ' + role);
@@ -64,6 +65,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(health.notificationFailures15m, 2);
     await client.query('savepoint check_monitor_permissions');
     await assert.rejects(client.query('select event_id from public.po_risk_dispatch'), {code: '42501'});
+    await client.query('rollback to savepoint check_monitor_permissions');
+    await assert.rejects(client.query('select attempted_at from public.invoice_export_operational_alert_attempts'), {code: '42501'});
     await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(client.query('select request_payload from public.integration_event_logs'), {code: '42501'});
   } finally {

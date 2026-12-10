@@ -1,3 +1,5 @@
+import {matchesEmployeeRegister,operationalRegisterCsv,operationalRegisterData} from '../../shared/operational-registers.mjs';
+import {useOperationalRegisterExport} from '../services/operationalRegisterExport';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import { employeeService, adminService, allocationService, projectService } from '../services/api';
@@ -24,7 +26,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { EmployeeForm } from '../components/forms/EmployeeForm';
 import { AllocationForm } from '../components/forms/AllocationForm';
 import { cn } from '../lib/utils';
-import { downloadCsv } from '../lib/csv';
+
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { DataTable } from '../components/ui/DataTable';
@@ -80,6 +82,7 @@ export const EmployeeMaster = () => {
   const [sortConfig, setSortConfig] = useState<SortConfig<EmployeeSortKey> | null>({ key: 'employee', direction: 'asc' });
 
   const fetchData = async () => {
+    const markExportReady = beginRead();
     setLoading(true);
     try {
       const [empData, cdData, allocData, projectData, depts, countries, setts] = await Promise.all([
@@ -104,6 +107,7 @@ export const EmployeeMaster = () => {
         ...countries.map(item => item.name),
         ...empData.map(employee => employee.country),
       ])).sort((a, b) => a.localeCompare(b)));
+      markExportReady();
     } catch (error) {
       console.error('Failed to fetch data', error);
     } finally {
@@ -144,34 +148,15 @@ export const EmployeeMaster = () => {
     projects,
   }), [currentUser, employees, allocations, projects]);
 
+  const exportDate = new Date().toISOString().slice(0,10);
+  const exportFilters = useMemo(() => ({
+    search:searchQuery,department:deptFilter === 'All Departments' ? null : deptFilter,
+    country:countryFilter === 'All Countries' ? null : countryFilter,status:statusFilter === 'All Statuses' ? null : statusFilter,
+    director:cdFilter === 'All Directors' ? null : cdFilter, assignment:assignFilter === 'All Assignments' ? 'Any' : assignFilter,
+    utilization:utilFilter,
+  }), [searchQuery,deptFilter,countryFilter,statusFilter,cdFilter,assignFilter,utilFilter]);
   const filteredEmployees = useMemo(() => {
-    const filtered = visibleEmployees.filter(emp => {
-      const matchesSearch =
-        emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        emp.employeeId.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        emp.designation.toLowerCase().includes(searchQuery.toLowerCase());
-
-      const matchesDept = deptFilter === 'All Departments' || emp.department === deptFilter;
-      const matchesCountry = countryFilter === 'All Countries' || emp.country === countryFilter;
-      const matchesStatus = statusFilter === 'All Statuses' || emp.status === statusFilter;
-
-      let matchesAssign = true;
-      const utilizationEligible = isUtilizationEligibleEmployee(emp, allocations);
-      if (assignFilter === 'Assigned') matchesAssign = utilizationEligible && emp.activeProjectCount > 0;
-      else if (assignFilter === 'Bench') matchesAssign = utilizationEligible && emp.activeProjectCount === 0;
-
-      const matchesCd = cdFilter === 'All Directors' ||
-        emp.primaryCountryDirectorId === cdFilter ||
-        emp.mappedCountryDirectorIds.includes(cdFilter);
-
-      let matchesUtil = true;
-      if (utilFilter === 'Over 100%') matchesUtil = utilizationEligible && emp.plannedUtilization > 100;
-      else if (utilFilter === '80-100%') matchesUtil = utilizationEligible && emp.plannedUtilization >= 80 && emp.plannedUtilization <= 100;
-      else if (utilFilter === 'Under 80%') matchesUtil = utilizationEligible && emp.plannedUtilization < 80;
-      else if (utilFilter === 'Excluded') matchesUtil = !utilizationEligible;
-
-      return matchesSearch && matchesDept && matchesCountry && matchesStatus && matchesAssign && matchesCd && matchesUtil;
-    });
+    const filtered = visibleEmployees.filter(employee => matchesEmployeeRegister(employee,exportFilters));
     return sortByConfig<Employee, EmployeeSortKey>(filtered, sortConfig, {
       employee: emp => emp.name,
       designation: emp => `${emp.designation} ${emp.department}`,
@@ -180,7 +165,7 @@ export const EmployeeMaster = () => {
       projects: emp => emp.activeProjectCount,
       status: emp => emp.status,
     });
-  }, [visibleEmployees, allocations, searchQuery, deptFilter, countryFilter, statusFilter, assignFilter, utilFilter, cdFilter, sortConfig, cds]);
+  }, [visibleEmployees, allocations, exportFilters, sortConfig, cds]);
 
   const orgDirectorScopedEmployees = useMemo(() => {
     if (cdFilter === 'All Directors') return visibleEmployees;
@@ -226,24 +211,10 @@ export const EmployeeMaster = () => {
     fetchData();
   };
 
-  const handleExport = () => {
-    downloadCsv('employee-master-export.csv', filteredEmployees.map(emp => ({
-      employeeId: emp.employeeId,
-      name: emp.name,
-      email: emp.email,
-      designation: emp.designation,
-      department: emp.department,
-      country: emp.country,
-      primaryCountryDirector: getCDName(emp.primaryCountryDirectorId),
-      mappedCountryDirectors: emp.mappedCountryDirectorIds.map(getCDName).join(' | '),
-      status: emp.status,
-      utilizationEligible: isUtilizationEligibleEmployee(emp, allocations) ? 'Yes' : 'No',
-      plannedUtilization: emp.plannedUtilization,
-      actualUtilization: emp.actualUtilization,
-      activeProjectCount: emp.activeProjectCount,
-    })));
-    adminService.logAction('Export', 'Employee Master', `Exported ${filteredEmployees.length} employee rows from current filter scope`);
-  };
+  const {beginRead,runExport,canExport,exportNotice} = useOperationalRegisterExport(
+    'employee-master',exportDate,exportFilters,filteredEmployees.map(employee => employee.id));
+  const handleExport = () => void runExport(() => operationalRegisterCsv('employee-master',filteredEmployees,
+    operationalRegisterData({employees,projects,allocations,directors:cds,date:exportDate})));
 
   if (loading) {
     return (
@@ -355,9 +326,10 @@ export const EmployeeMaster = () => {
             >
               <Filter size={14} /> Filters
             </button>
-            <button onClick={handleExport} className="btn-secondary py-2 px-4 flex items-center gap-2 font-bold text-[11px]">
+            <button onClick={handleExport} disabled={!canExport} className="btn-secondary py-2 px-4 flex items-center gap-2 font-bold text-[11px]">
                <Download size={14} /> Export
             </button>
+            {exportNotice && <p role="alert" className="text-sm text-danger">{exportNotice}</p>}
             {canEditEmployee && (
               <button
                 onClick={handleAdd}

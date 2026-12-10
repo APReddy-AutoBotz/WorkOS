@@ -79,7 +79,7 @@ export type PeriodNoticeReceipt = {
     periodId: string;
     policyId: string | null;
     requestId: string;
-    actorId: string;
+    actorId: string | null;
     activeRole: string;
     reason: string;
     operationId: string;
@@ -160,7 +160,7 @@ export const decodePeriodPreview = (v: unknown, employeeId: string, periodId: st
         return fail();
     return p;
 };
-export const decodePeriodNoticeReceipt = (v: unknown): PeriodNoticeReceipt => { if (!obj(v) || !keys(v, ['id', 'sequence', 'employeeId', 'periodId', 'policyId', 'requestId', 'actorId', 'activeRole', 'reason', 'operationId', 'correlationId', 'sourceToken', 'sourceVersion', 'outcome', 'createdAt']) || !uuid(v.id) || !integer(v.sequence, 1) || !text(v.employeeId) || !text(v.periodId) || v.policyId !== null && !uuid(v.policyId) || !uuid(v.requestId) || !uuid(v.actorId) || !text(v.activeRole, 100) || !text(v.reason, 1000) || !text(v.operationId) || !text(v.correlationId) || !hash(v.sourceToken) || !hash(v.sourceVersion) || !instant(v.createdAt) || !obj(v.outcome) || !keys(v.outcome, ['state', 'disposition', 'eventKey', 'eventId', 'checkedAt', 'sourceToken', 'sourceVersion']) || !['unconfigured', 'not_due', 'due', 'overdue', 'accepted'].includes(String(v.outcome.state)) || !['Emitted', 'Existing', 'NoEvent'].includes(String(v.outcome.disposition)) || !instant(v.outcome.checkedAt) || v.outcome.sourceToken !== v.sourceToken || v.outcome.sourceVersion !== v.sourceVersion)
+export const decodePeriodNoticeReceipt = (v: unknown): PeriodNoticeReceipt => { if (!obj(v) || !keys(v, ['id', 'sequence', 'employeeId', 'periodId', 'policyId', 'requestId', 'actorId', 'activeRole', 'reason', 'operationId', 'correlationId', 'sourceToken', 'sourceVersion', 'outcome', 'createdAt']) || !uuid(v.id) || !integer(v.sequence, 1) || !text(v.employeeId) || !text(v.periodId) || v.policyId !== null && !uuid(v.policyId) || !uuid(v.requestId) || (v.activeRole === 'System' ? v.actorId !== null : !uuid(v.actorId)) || !text(v.activeRole, 100) || !text(v.reason, 1000) || !text(v.operationId) || !text(v.correlationId) || !hash(v.sourceToken) || !hash(v.sourceVersion) || !instant(v.createdAt) || !obj(v.outcome) || !keys(v.outcome, ['state', 'disposition', 'eventKey', 'eventId', 'checkedAt', 'sourceToken', 'sourceVersion']) || !['unconfigured', 'not_due', 'due', 'overdue', 'accepted'].includes(String(v.outcome.state)) || !['Emitted', 'Existing', 'NoEvent'].includes(String(v.outcome.disposition)) || !instant(v.outcome.checkedAt) || v.outcome.sourceToken !== v.sourceToken || v.outcome.sourceVersion !== v.sourceVersion)
     return fail(); const o = v.outcome; if (o.disposition === 'NoEvent') {
     if (o.eventId !== null || o.eventKey !== null || ['due', 'overdue'].includes(String(o.state)))
         return fail();

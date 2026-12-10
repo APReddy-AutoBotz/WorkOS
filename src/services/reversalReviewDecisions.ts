@@ -11,7 +11,7 @@ const schema = z.object({
   kind:z.enum(['Discount','Write-off']).nullable().optional(),
   currency:z.string().regex(/^[A-Z]{3}$/),amount:z.string().regex(/^(0|[1-9]\d*)(\.\d{1,4})?$/),requestReason:z.string().min(3).max(1000),
   artifactId:uuid,sha256:z.string().regex(/^[a-f0-9]{64}$/),confirmationId:uuid.nullable(),externalReference:z.string().nullable(),
-  decisions:z.array(record).max(10),status:z.enum(['Pending','Approved','Rejected']),canDecide:z.boolean(),stageCount:z.number().int().min(1).max(10),
+  decisions:z.array(record).max(10),status:z.enum(['Pending','Approved','Rejected','Superseded']),canDecide:z.boolean(),stageCount:z.number().int().min(1).max(10),
 }).strict();
 export type ReversalInspection = z.infer<typeof schema>;
 type Call = (method:'GET'|'POST',path:string,c:WorkApprovalContext|null,body?:Record<string,unknown>) => Promise<Record<string,unknown>>;
@@ -29,7 +29,7 @@ export function reversalDecisionClient(call:Call) {
     const expectedStatus=rejected?'Rejected':review.decisions.length===review.stageCount?'Approved':'Pending';
     if(review.id!==id || review.batchId!==batchId || (review.confirmationId===null)!==(review.externalReference===null) ||
       review.decisions.length>review.stageCount || review.decisions.some((d,i)=>d.sequence!==i+1) ||
-      (rejected && rejected.sequence!==review.decisions.length) || review.status!==expectedStatus || (review.canDecide && review.status!=='Pending'))
+      (rejected && rejected.sequence!==review.decisions.length) || (review.status!==expectedStatus && !(review.status==='Superseded' && expectedStatus==='Pending')) || (review.canDecide && review.status!=='Pending'))
       throw Error('Review evidence changed.');
     if(write){
       const saved=review.decisions[write.source.decisions.length];

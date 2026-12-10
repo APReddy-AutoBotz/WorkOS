@@ -35,6 +35,12 @@ Every protected action combines identity, active role, permission, organization/
 - Sensitive DTO/log filtering for personal, cost and margin data.
 - Secure defaults and fail-closed production configuration.
 
+## Production browser controls
+
+Production CORS allows credentialed browser access from the canonical `APP_URL` origin. When a request that changes API state includes an Origin header, the server rejects an origin outside that allowlist before reading the body. The secure, HTTP-only application session cookie uses SameSite Lax. Requests from programmatic clients without an Origin header still use the existing session, permission and row-scope checks.
+
+The application serves HTML and API responses with content-type sniffing disabled and prohibits framing. Its content security policy allows scripts and API connections from the application origin and allows inline styles for the existing React presentation. Images can use the application origin, HTTPS, data and blob URLs. The policy prohibits objects and keeps document base URLs and form submissions on the application origin.
+
 ## Data protection
 
 Encryption in transit is mandatory. Managed database/storage encryption at rest is expected from the buyer platform. Secrets remain outside source and normal database configuration. Retention, anonymization and exports are governed and audited.
@@ -50,11 +56,11 @@ Ordinary organization/legal-entity audit reads remain restricted to the exact se
 Each protected module includes positive and negative authorization tests, cross-organization scope tests, direct API tests and browser journeys. Production-mode tests prove that missing, invalid or unavailable required OIDC configuration fails closed and never enables local authentication. Security review and vulnerability disposition are release gates; buyer-specific penetration testing remains part of deployment acceptance.
 
 
-## Bounded process-local authentication protection
+## Historical process-local authentication protection
 
-The current implementation uses fixed monotonic 15-minute windows, at most 10,000 live hashed entries, per-IP aggregate protection and per-input local-login or fixed callback buckets. Expired entries are reclaimed; capacity exhaustion fails closed without evicting active protections. Local login is rejected before limiter/database work when disabled or in production. Rate configuration must be a positive integer within the documented range.
+The earlier bounded implementation used fixed monotonic 15-minute windows, at most 10,000 live hashed entries, per-IP aggregate protection and per-input local-login or fixed callback buckets. Expired entries are reclaimed; capacity exhaustion fails closed without evicting active protections. Local login is rejected before limiter/database work when disabled or in production. Rate configuration must be a positive integer within the documented range.
 
-Express trusts forwarded addresses only through explicitly configured IP/CIDR peers; default direct socket identity ignores forwarded headers. The same resolved address supplies throttle and audit context. Buyer ingress must sanitize forwarding headers and restrict direct access. Process restarts reset counters and replicas do not share them: the persistent/distributed production strategy above remains required and is not accepted by this incremental fix.
+Express trusts forwarded addresses only through explicitly configured IP/CIDR peers; default direct socket identity ignores forwarded headers. The same resolved address supplies throttle and audit context. Buyer ingress must sanitize forwarding headers and restrict direct access. Production authentication now uses expiring PostgreSQL counters shared by replicas. A restart preserves the current attempt budget. Counters retain hashed keys, attempt counts and expiry. If shared storage is unavailable, the authentication request remains unavailable. [Shared limiter](../../server/modules/identity-access/persistent-login-rate-limit.mjs) · [Replica and restart regression](../../tests/persistent-login-rate-limit-postgres-smoke.mjs)
 
 
 ## Durable current-session revocation

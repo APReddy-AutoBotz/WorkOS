@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {timesheetListQuery} from '../server/modules/work-capture/timesheet-approval-desk.mjs';
 
 const server = readFileSync('server/index.mjs', 'utf8');
 const projectSaveRoute = server.slice(
@@ -18,10 +19,13 @@ const projectImportRouter = readFileSync('server/modules/imports/project-import-
 const operationalImportRouter = readFileSync('server/modules/imports/operational-import-router.mjs', 'utf8');
 const worklogProvider = readFileSync('server/modules/imports/worklog-provider.mjs', 'utf8');
 const notificationRouter = readFileSync('server/modules/notifications/notification-router.mjs', 'utf8');
+const notificationProviders = readFileSync('server/modules/notifications/notification-providers.mjs', 'utf8');
 const leaveRouter = readFileSync('server/modules/leave/leave-router.mjs', 'utf8');
 const availabilityReportRouter = readFileSync('server/modules/reports/availability-report-router.mjs', 'utf8');
 const importIdempotency = readFileSync('server/modules/imports/idempotency.mjs', 'utf8');
 const importOperationMigration = readFileSync('server/migrations/039_wos03_import_operation_contract.sql', 'utf8');
+const timesheetReadQuery = timesheetListQuery({user:{activeRole:'Admin'},
+  organizationScope:{organizationId:'synthetic-organization',legalEntityId:'synthetic-entity'}}).sql;
 const allocationImportRoute = operationalImportRouter.slice(
   operationalImportRouter.indexOf("router.post('/imports/allocations/apply'"),
   operationalImportRouter.indexOf("router.post('/imports/timesheets/apply'"),
@@ -134,7 +138,7 @@ assert.match(importHistoryRouter, /where organization_id=\$1 and legal_entity_id
   'import history must filter by the verified selected scope');
 assert.match(server, /const integrationHistoryRouter = createIntegrationHistoryRouter\([\s\S]*app\.use\('\/api', integrationHistoryRouter\)[\s\S]*app\.use\('\/api\/v1', integrationHistoryRouter\)/,
   'legacy and versioned integration history must mount one shared module router');
-assert.match(integrationHistoryRouter, /const integrationHistoryQuery = `select \* from integration_event_logs[\s\S]*where organization_id=\$1 and legal_entity_id=\$2[\s\S]*order by created_at desc limit 300/,
+assert.match(integrationHistoryRouter, /const integrationHistoryQuery = `select \* from integration_event_logs[\s\S]*where organization_id=\$1 and legal_entity_id=\$2[\s\S]*order by created_at desc, id desc limit 300/,
   'integration event history must preserve its exact selected-scope query, ordering and limit');
 assert.match(integrationHistoryRouter, /router\.get\('\/integrations\/events', requireDatabase, requireAuth, requirePermission\('integrations\.identity'\)[\s\S]*redactIntegrationHistoryRows/,
   'both integration-history paths must preserve the identity permission and redacted DTO');
@@ -311,7 +315,10 @@ assert.match(server, /duplicateImportRows\.duplicateRowNumbers\.has\(rowNumber\)
 assert.match(server, /action: previous \? 'Update Client' : 'Create Client'/, 'client master changes must be audited with create/update actions');
 assert.match(server, /action: 'Deactivate Blocked'[\s\S]*active project\(s\) remain/, 'blocked client deactivation must be audited with dependency reason');
 assert.match(server, /action: 'Deactivate Client'[\s\S]*oldValue: previous[\s\S]*newValue: result\.rows\[0\]/, 'client deactivation must be audited with old and new values');
-assert.match(server, /json_agg\(\(?jsonb?_build_object/, 'timesheet API must include entries');
+assert.match(server, /app\.get\('\/api\/timesheets', requireDatabase, requireAuth, requirePermission\('timesheets\.submit'\),\s+authorizeDirectReportReview, createTimesheetListHandler\(run\)\)/,
+  'legacy timesheet reads must use the scoped list handler');
+assert.match(timesheetReadQuery, /json_agg\(\(?jsonb?_build_object[\s\S]*?filter \(where te\.id is not null\), '\[\]'\) as entries/,
+  'the shared timesheet projection must include entries, with an empty array when absent');
 assert.match(server, /app\.get\('\/api\/reports\/planned-utilization'/, 'planned utilization report route must exist');
 assert.match(server, /app\.get\('\/api\/reports\/actual-utilization'/, 'actual utilization report route must exist');
 assert.match(server, /app\.get\('\/api\/reports\/forecast-utilization'/, 'forecast utilization report route must exist');
@@ -340,10 +347,11 @@ assert.match(notificationRouter, /router\.get\('\/notification-templates'/, 'not
 assert.match(notificationRouter, /router\.get\('\/notification-preferences'/, 'notification preference route must exist');
 assert.match(notificationRouter, /router\.get\('\/notification-delivery-attempts'/, 'notification delivery monitoring route must exist');
 assert.match(notificationRouter, /router\.post\('\/notifications\/test-delivery'/, 'notification test delivery route must exist');
-assert.match(server, /https:\/\/graph\.microsoft\.com\/\.default/, 'Graph adapters must use Microsoft identity client credentials scope');
-assert.match(server, /\/users\/\$\{encodeURIComponent\(sender\)\}\/sendMail/, 'email adapter must use Microsoft Graph sendMail');
-assert.match(server, /\/teamwork\/sendActivityNotification/, 'Teams adapter must use Microsoft Graph activity notifications');
-assert.match(server, /TEAMS_ACTIVITY_TYPE/, 'Teams activity type must be environment-configurable');
+assert.match(server, /const notificationProviders = createNotificationProviders\(\)/, 'the application must use the notification adapters');
+assert.match(notificationProviders, /https:\/\/graph\.microsoft\.com\/\.default/, 'Graph adapters must use Microsoft identity client credentials scope');
+assert.match(notificationProviders, /users\/\$\{encodeURIComponent\(sender\)\}\/sendMail/, 'email adapter must use Microsoft Graph sendMail');
+assert.match(notificationProviders, /\/teamwork\/sendActivityNotification/, 'Teams adapter must use Microsoft Graph activity notifications');
+assert.match(notificationProviders, /TEAMS_ACTIVITY_TYPE/, 'Teams activity type must be environment-configurable');
 assert.match(notificationMigration, /create table if not exists notification_events/, 'notification migration must create events');
 assert.match(notificationMigration, /create table if not exists notification_delivery_attempts/, 'notification migration must create delivery attempts');
 assert.match(server, /app\.get\('\/api\/integrations\/identity-links'/, 'identity provider link route must exist');

@@ -259,6 +259,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await pool.query("select * from audit_logs where module='Rate Candidate' order by created_at")
       ).rows;
       assert.equal(audit.length, 5);
+      const created = [x, y].find(response => response.status === 201);
+      const revised = audit.find(entry => entry.entity_id === created.body.candidate.id);
+      assert.deepEqual(
+        [revised.organization_id, revised.legal_entity_id, revised.user_id, revised.active_role,
+          revised.source, revised.entity_type, revised.operation_id, revised.correlation_id],
+        [f.organizationId, f.legalEntityId, fx.identities.manager.id, 'Admin', 'Web', 'RateCandidate',
+          created.response.headers.get('x-operation-id'), created.response.headers.get('x-correlation-id')],
+      );
+      assert.deepEqual(revised.old_value, {
+        candidateId: h.id, kind: 'billing', streamId: higher.streamId, sequence: 1, previousId: null,
+      });
+      assert.deepEqual(revised.new_value, {
+        candidateId: created.body.candidate.id, kind: 'billing', streamId: higher.streamId,
+        sequence: 2, previousId: h.id, effectiveWindowChanged: true, amountChanged: true,
+        currencyChanged: false, unitChanged: false, priorityChanged: false, reasonChanged: false,
+      });
+      const initialCost = audit.find(entry => entry.entity_id === c.id);
+      assert.equal(initialCost.old_value, null);
+      assert.deepEqual(initialCost.new_value, {
+        candidateId: c.id, kind: 'cost', streamId: cost.streamId, sequence: 1, previousId: null,
+        effectiveWindowChanged: false, amountChanged: false, currencyChanged: false,
+        unitChanged: false, priorityChanged: false, reasonChanged: false,
+      });
+      assert(!JSON.stringify(audit.map(({ old_value, new_value }) => [old_value, new_value])).includes(f.ownerId));
       assert(!JSON.stringify(audit).includes('200.0002'));
       assert(!JSON.stringify(audit).includes('Synthetic candidate only'));
       await assert.rejects(
@@ -342,6 +366,32 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await pool.query(
         'drop trigger synthetic_rate_audit_failure on audit_logs;drop function synthetic_rate_audit_failure()',
       );
+      const third = {
+        ...v2, requestId: randomUUID(), expectedLatestId: created.body.candidate.id,
+        effectiveFrom: shift(last, 1), effectiveTo: shift(last, 2),
+      };
+      await pool.query(`
+        create function synthetic_rate_audit_mismatch() returns trigger language plpgsql as $$
+        begin
+          if new.module='Rate Candidate' then new.old_value:=null; end if;
+          return new;
+        end $$;
+        create trigger synthetic_rate_audit_mismatch before insert on audit_logs
+        for each row execute function synthetic_rate_audit_mismatch()
+      `);
+      try {
+        const rejected = await request(base + '/candidates', { method: 'POST', body: third });
+        assert.equal(rejected.status, 409);
+        assert.equal(rejected.body.error.code, 'RATE_CONFLICT');
+        assert.equal((await request(base + '/receipts/' + third.requestId)).status, 404);
+        assert.equal((await pool.query(
+          'select count(*)::int n from commercial_rate_candidates where stream_id=$1', [third.streamId],
+        )).rows[0].n, 2);
+        assert.equal((await pool.query("select count(*)::int n from audit_logs where module='Rate Candidate'")).rows[0].n, 6);
+      } finally {
+        await pool.query('drop trigger synthetic_rate_audit_mismatch on audit_logs; drop function synthetic_rate_audit_mismatch()');
+      }
+      assert.equal((await saved(third)).sequence, 3);
       assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
       console.log(
         'Rate candidate PostgreSQL/API receipt:',

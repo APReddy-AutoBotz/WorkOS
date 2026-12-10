@@ -4,10 +4,10 @@ A handover is complete only when product evidence and buyer-owned environment de
 
 ## 1. Commercial and source package
 
-- [ ] Exact release tag, source commit and artifact checksums recorded.
+- [ ] Exact release tag, source commit, artifact checksums and verified local image ID recorded for both migration and app.
 - [ ] Match the candidate archive to the CI run that served the compiled app and verified production readiness, build revision, identity outage and recovery from that image.
 - [ ] Licence/assignment scope and excluded third-party components documented separately from technical evidence.
-- [ ] Provenance, dependency inventory, third-party notices and SBOM supplied.
+- [ ] Provenance, dependency inventory, third-party notices and SBOM supplied, including the shipped Node.js license and installed Alpine package declarations.
 - [ ] Changelog, release notes, known limitations and deferred scope supplied.
 
 ## 2. Deployment and credentials
@@ -34,6 +34,12 @@ A handover is complete only when product evidence and buyer-owned environment de
 - [ ] Commercial terms, rates, costs, budgets and POs approved by authorized owners.
 - [ ] Golden vectors and representative revenue/margin/invoice-ready totals reconciled.
 
+Use [Commercial Drafts CSV](../03-specifications/IMPORT_MIGRATION_ONBOARDING_SPEC.md#commercial-drafts-csv) to stage contract terms and engagements. Reconcile saved drafts against the source and record the separate lifecycle decisions and project bindings.
+
+For each legal entity, record the source control totals, batch IDs, schema versions, accepted and rejected counts, and operation IDs. Resolve mapping errors with the source owner. Resubmit a corrected timesheet as a complete worker/week under a new import key. If the outcome of an unchanged apply is uncertain, replay it with the original key. Compare worker, client, project and assignment relationships, approved worklog hours, and the utilization and Data Quality reports for the selected entity. Include the dated source and report totals in the handover evidence.
+
+The WorkOS CI buyer reconciliation journey exercises this sequence with synthetic worker, client, project, assignment and worklog rows in disposable PostgreSQL. It checks a mapping correction, retained batch receipts, utilization and the Data Quality page in Chromium. Record the actual buyer reconciliation results on the candidate selected for pilot use.
+
 ## 5. Role UAT
 
 - [ ] Organization administrator.
@@ -47,11 +53,13 @@ A handover is complete only when product evidence and buyer-owned environment de
 - [ ] Executive reader and auditor.
 - [ ] Protected deep links and negative cross-scope cases.
 
+For the portfolio walkthrough, grant the executive reader the billing reconciliation view permission for each applicable source. The Commercial permission catalog has separate entries for fixed-fee, retainer, managed-service units and managed-service periods. The reader also needs scoped commercial, T&M billing, invoice draft, invoice CSV, employee and notifications view permissions. Compare confirmed charge and credit totals with Finance for each selected source. Grant report export separately when the walkthrough calls for a downloaded report.
+
 ## 6. Security and privacy
 
 - [ ] Security architecture and threat model reviewed.
 - [ ] Findings are resolved, accepted or tracked with owner/date.
-- [ ] Retention, anonymization, audit export and legal-hold decisions approved.
+- [ ] Approve and publish buyer retention periods and category holds, record the policy revisions, confirm record-level holds, and name the operator for any anonymization, audit export or maintenance. [Retention settings](RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-record-retention)
 - [ ] Logging and exports reviewed for personal, cost, margin and secret exposure.
 - [ ] Buyer-specific penetration/infrastructure testing completed where required.
 

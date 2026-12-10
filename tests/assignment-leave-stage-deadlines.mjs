@@ -1,7 +1,10 @@
 import {collectAssignmentLeaveBreaches,dispatchAssignmentLeaveOverdue} from '../server/modules/approvals/assignment-leave-escalation.mjs';
+import {assertApprovalStageIntent,seedRequiredApprovalStageChannels} from './support/approval-stage-channels-test.mjs';
 import {collectAssignmentLeaveReminders} from '../server/modules/approvals/overdue-work.mjs';
 import {adoptActualInputs} from './support/actual-work-test.mjs';
 import assert from 'node:assert/strict';
+import {assertTimedApprovalAudits} from './support/timed-approval-audit-test.mjs';
+import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
 import {commercialFixture,withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
@@ -11,8 +14,44 @@ import {createApprovalAssignment,assignmentApprovalDefinition,adoptAssignmentApp
 import {adoptLeavePolicy,leaveDefinition} from './support/leave-approval-test.mjs';
 import {validStageDeadline} from '../shared/approval-stage-deadline.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {verifyEligibleAssignmentDelegateTiming} from './support/assignment-delegated-timing.mjs';
 
-await withCommercialDatabase(async ({pool,databaseUrl})=>{
+async function verifyReminderInbox({apiUrl,identity,token,notices}) {
+  const {chromium}=await import('playwright');
+  const {startFixtureServer}=await import('./support/compiled-fixture-server.mjs');
+  const root=fileURLToPath(new URL('../',import.meta.url));
+  const fixture=await startFixtureServer({root,fixtures:['commercial-approval-inbox'],apiUrl});
+  let browser;
+  try {
+    browser=await chromium.launch({headless:true,executablePath:process.env.WORKOS_CHROMIUM_PATH||undefined});
+    const context=await browser.newContext();
+    await context.addInitScript(({user,scope,token})=>{
+      sessionStorage.setItem('workos_session',JSON.stringify(user));
+      sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+      sessionStorage.setItem('workos_api_token',token);
+    },{user:{id:identity.employeeRecordId??identity.employeeId??identity.id,employeeId:identity.employeeId??identity.id,
+      userName:identity.username,name:'Synthetic reminder recipient',role:identity.role,permissionRole:identity.role,
+      permissions:['notifications.view']},scope:{organizationId:commercialFixture.organizationId,
+      legalEntityId:commercialFixture.legalEntityId},token});
+    const page=await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(fixture.url+'/tests/fixtures/commercial-approval-inbox.html');
+    const inbox=page.getByRole('region',{name:'Canonical work approval notifications'});
+    await inbox.getByRole('button',{name:'Load my governed notifications',exact:true}).click();
+    for (const notice of notices) {
+      const card=inbox.getByRole('article',{name:'Governed notification '+notice.id,exact:true});
+      await card.getByRole('heading',{name:'Reminder - '+notice.title,exact:true}).waitFor();
+      await card.getByRole('button',{name:'Mark governed notification read '+notice.id,exact:true}).click();
+      await card.getByText(/In-app Required.*Read /).waitFor();
+    }
+    console.log('Chromium rendered and acknowledged the real material assignment, assignment creation and leave reminders.');
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+}
+
+await Promise.all([verifyEligibleAssignmentDelegateTiming(),withCommercialDatabase(async ({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(136,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const fx=await seedDelegationFixture(pool);
   const ids=fx.identities;
@@ -24,6 +63,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
   }
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('137_wos05_assignment_leave_stage_deadlines'));
   assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+  await seedRequiredApprovalStageChannels(pool,ids.manager.id);
   for(const [domain,definition] of Object.entries(definitions)){
     assert(await check(domain,definition));
     assert(await check(domain,{...definition,stageDueMinutes:2,reminderLeadMinutes:1}));
@@ -47,7 +87,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(await check(domain,{...definition,stageDueMinutes:invalid}),false);
     }
   }
-  await withCommercialApi({databaseUrl,identities:ids,enableLeave:true},async({request})=>{
+  await withCommercialApi({databaseUrl,identities:ids,enableLeave:true},async({request,baseUrl:apiUrl,tokenFor})=>{
     await prepareStagedWork(request,ids,fx.today);
     await adoptActualInputs(request,fx.today);
     await adoptStagedPolicy(request,ids,fx.today);
@@ -87,6 +127,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const managerInbox=await inbox(ids.manager);
     const notices=managerInbox.notifications.filter(n=>n.reminder && sources.some(([,i])=>i.id===n.instanceId));
     assert.deepEqual(notices.map(n=>n.kind).sort(),['assignment-approval','assignment-creation-approval','leave-approval']);
+    if (process.argv.includes('--browser')) await verifyReminderInbox({apiUrl,identity:ids.manager,token:tokenFor(ids.manager),notices});
     const otherInbox=await inbox(ids.second);
     for (const n of notices) {
       const original=managerInbox.notifications.find(x=>x.eventId===n.eventId && !x.reminder);
@@ -186,6 +227,16 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       const retained=await readDelegationInstance(request,kind,instance.id);
       assert.equal(retained.overdueDeliveries[0].status,'Delivered');
       assert.equal(retained.overdueDeliveries[0].attempts,kind==='Leave'?1:2);
+      const audits=await assertTimedApprovalAudits(pool,commercialFixture,instance.id,'AssignmentLeave',
+        kind==='Leave' ? [
+          ['Reminder',1,1,'REMINDER_WINDOW'],['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,2,'STAGE_OVERDUE'],
+        ] : [
+          ['Reminder',1,1,'REMINDER_WINDOW'],['Overdue',1,0,'RECIPIENT_UNAVAILABLE'],['Overdue',2,2,'STAGE_OVERDUE'],
+        ]);
+      for(const audit of audits){
+        assert.equal(audit.new_value.sourceType,kind);
+        assert.equal(Date.parse(audit.new_value.dueAt),Date.parse(instance.stageDeadline.dueAt));
+      }
     }
     const named=await visible(ids.manager),target=await visible(ids.delegate);
     const eligibleDelegate=await visible(ids.requester);
@@ -206,6 +257,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(notice.policyClass,'CONTROL_MANDATORY');
       const origin=notice.kind==='leave-approval'?'leave-approval':'assignment-approval';
       assert.equal(notice.eventId,origin+'/'+notice.instanceId+'/0/approval.overdue_or_escalated/deadline');
+      await assertApprovalStageIntent(pool,notice,ids.manager.id,notice.kind==='leave-approval'?'Leave':'Assignment');
       const foreignRead=await request(WORK_APPROVAL_BASE+'/inbox/'+notice.id+'/read',{method:'POST',identity:ids.second,
         body:{expectedOwnerKey:otherInbox.ownerKey}});
       assert.equal(foreignRead.status,404);
@@ -216,7 +268,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     }
     assert.ok((await visible(ids.delegate)).every(n=>n.readAt===null));
   });
-});
+})]);
 console.log('Pinned assignment change, creation and leave stage clocks, real UTC expiry, next-stage reset, terminal suppression and migration replay passed.');
 await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(136,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));

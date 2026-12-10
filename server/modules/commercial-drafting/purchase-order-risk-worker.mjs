@@ -1,6 +1,7 @@
 import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {processRiskTransaction} from './fixed-fee-risk-worker.mjs';
 import {randomUUID} from 'node:crypto';
+import {enqueueCommercialRiskChannels} from '../notifications/protected-approval-channel-queue.mjs';
 
 // Discover verified order events independently of invoice processing. Concurrent
 // workers may observe the same source. The database admits one event per source.
@@ -34,6 +35,7 @@ async function dispatchNext(client) {
     }
     await client.query('update po_risk_dispatch set attempts=attempts+1,policy_id=$2,delivered_at=clock_timestamp(),failure=null where event_id=$1',
       [event.id,policy.id]);
+    await enqueueCommercialRiskChannels(client, 'PurchaseOrderRisk', event);
     // The receipt-set constraint requires the final dispatch row and every recipient.
     await client.query('set constraints all immediate');
   } catch {

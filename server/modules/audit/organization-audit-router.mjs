@@ -2,6 +2,14 @@ import {Router} from 'express';
 import {redactAuditHistoryRows} from './scoped-history-view.mjs';
 
 const organizationAuditPermission = 'audit.organization.view';
+const organizationGrantAuditSnapshot = (grant) => ({
+  grantId: grant.id,
+  organizationId: grant.organization_id,
+  userId: grant.user_id,
+  grantedBy: grant.granted_by,
+  grantedByActiveRole: grant.granted_by_active_role,
+  createdAt: grant.created_at,
+});
 const maxAuditRows = 500;
 
 export const createOrganizationAuditRouter = ({
@@ -187,7 +195,7 @@ export const createOrganizationAuditRouter = ({
           action: 'Grant Organization Audit Access',
           entityType: 'OrganizationAuditGrant',
           entityId: grant.id,
-          newValue: {organizationId, userId: target.id, grantedByActiveRole: grant.granted_by_active_role},
+          newValue: organizationGrantAuditSnapshot(grant),
           details: `Designated ${target.username} as an auditor for organization ${organizationId}`,
           organizationScope: {organizationId, legalEntityId: null},
         });
@@ -240,7 +248,7 @@ export const createOrganizationAuditRouter = ({
           action: 'Revoke Organization Audit Access',
           entityType: 'OrganizationAuditGrant',
           entityId: previous.id,
-          oldValue: {organizationId, userId: previous.user_id, grantedByActiveRole: previous.granted_by_active_role},
+          oldValue: organizationGrantAuditSnapshot(previous),
           details: `Revoked organization audit access for user ${previous.user_id}`,
           organizationScope: {organizationId, legalEntityId: null},
         });
