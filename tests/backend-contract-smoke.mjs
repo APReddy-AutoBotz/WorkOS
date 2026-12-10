@@ -138,7 +138,7 @@ assert.match(importHistoryRouter, /where organization_id=\$1 and legal_entity_id
   'import history must filter by the verified selected scope');
 assert.match(server, /const integrationHistoryRouter = createIntegrationHistoryRouter\([\s\S]*app\.use\('\/api', integrationHistoryRouter\)[\s\S]*app\.use\('\/api\/v1', integrationHistoryRouter\)/,
   'legacy and versioned integration history must mount one shared module router');
-assert.match(integrationHistoryRouter, /const integrationHistoryQuery = `select \* from integration_event_logs[\s\S]*where organization_id=\$1 and legal_entity_id=\$2[\s\S]*order by created_at desc limit 300/,
+assert.match(integrationHistoryRouter, /const integrationHistoryQuery = `select \* from integration_event_logs[\s\S]*where organization_id=\$1 and legal_entity_id=\$2[\s\S]*order by created_at desc, id desc limit 300/,
   'integration event history must preserve its exact selected-scope query, ordering and limit');
 assert.match(integrationHistoryRouter, /router\.get\('\/integrations\/events', requireDatabase, requireAuth, requirePermission\('integrations\.identity'\)[\s\S]*redactIntegrationHistoryRows/,
   'both integration-history paths must preserve the identity permission and redacted DTO');

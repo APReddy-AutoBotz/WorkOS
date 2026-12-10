@@ -112,6 +112,8 @@ Versioned worklog-import and finance-export adapters use idempotency, mapping ev
 
 The versioned worklog importer and its compatibility route require worker and project references to map to one record in the active legal entity. A duplicate match refuses that row and protects affected worker-week replacements from partial work. Integration Health counts server-recorded worker and project mapping errors for the latest applied versioned batch. The counts exclude client preflight errors and expose no CSV values, filename, row details or candidate records.
 
+Teams Mapping counts failed entries among the latest 25 integration events in the active organization and legal entity and labels the displayed sample size. Integration Health and the scoped event history order events by recorded time and then event ID. The existing API aggregate continues to count all retained failures in that scope.
+
 ## Acceptance cases
 
 Positive cases include:

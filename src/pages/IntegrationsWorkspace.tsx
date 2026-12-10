@@ -347,6 +347,7 @@ export const TeamsIntegration = () => {
   const eventRead = useAuditRead(true, key, integrationService.getIntegrationEvents, integrationReadKey);
   const {employees = [], links = []} = setup.data ?? {};
   const health = healthRead.data;
+  const recentFailures = health?.events.filter(event => event.status === 'Failed').length ?? 0;
   const [lastToken, setLastToken] = useState<TeamsActionToken | null>(null);
   const [notice, setNotice] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
@@ -491,7 +492,13 @@ export const TeamsIntegration = () => {
                 <span>Teams activity</span><Badge variant={health.teamsCredentialReady ? 'success' : 'warning'}>{health.teamsActivityType || 'systemDefault'}</Badge>
               </div>
               <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm font-bold">
-                <span>Recent failures</span><Badge variant={health.recentFailures ? 'danger' : 'success'}>{health.recentFailures}</Badge>
+                <div>
+                  <span>Recent failures</span>
+                  <small className="block font-normal">
+                    Latest {health.events.length} {health.events.length === 1 ? 'event' : 'events'}
+                  </small>
+                </div>
+                <Badge variant={recentFailures ? 'danger' : 'success'}>{recentFailures}</Badge>
               </div>
               <button type="button" onClick={() => { healthRead.refresh(); eventRead.refresh(); }} className="btn-secondary flex w-full items-center justify-center gap-2 px-4 py-2 text-sm">
                 <RefreshCw size={16} /> Refresh Health

@@ -83,6 +83,8 @@ WOS-CORE-005, WOS-GOV-002 and WOS-NFR-REL-003. A leave decision from the approva
 
 WOS-INT-004 and WOS-NFR-UX-001/005. The organization selector and Notification Center can recover from a failed backend check. Delivery history, templates and preferences report their own read errors. An unavailable history has no failed-attempt count, and failed preference reads disable editing. The [notification browser journey](../../tests/notification-diagnostics-browser-smoke.mjs) verifies recovery through the scope selector, a refused preference read, an unavailable delivery history, and a read-only retry against the database-backed API.
 
+WOS-INT-004 and WOS-IAM-005. The Teams Mapping failure badge counts failed events in the latest scoped health sample. Browser and PostgreSQL verification covers an older retained failure, a newer failure in another legal entity, and matching sample order at the 25-event boundary. [Browser regression](../../tests/legacy-approval-scope-browser-smoke.mjs)
+
 WOS-INT-004 and WOS-NFR-UX-005. Identity Mapping and Teams Mapping retry Integration Health independently of mapping reads. The unavailable and access states suppress unverified modes and counts. Teams event history can be retried independently. [Browser regression](../../tests/legacy-approval-scope-browser-smoke.mjs)
 
 WOS-INT-004 and WOS-INT-006. Integration Health reports whether Finance export uses a configured HTTPS adapter or CSV-only deployment. The invoice notice journey checks both settings and verifies that the response exposes no destination or credential. The mapping browser journey verifies CSV-only status after recovery. [Invoice delivery evidence](../../tests/invoice-export-notification-journey-postgres-smoke.mjs)

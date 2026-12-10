@@ -425,6 +425,8 @@ Timesheet Approval Ops Export records the selected week, status, consultant and 
 
 Employee Master, Project Registry and Allocation Control export the filtered rows in their displayed order. The export receipt records the selected UTC date, filters, ordered IDs and file checksum. If the register changed, reload the page and check the selection. If an export could not be confirmed, look for its receipt in Import History under the original organization and legal entity before retrying. Roll back by restoring the prior application build and retaining audit and export history.
 
+In Teams Mapping, Recent failures counts the failed entries in the displayed health sample of up to 25 events for the active organization and legal entity. Use Integration event history to investigate earlier retained failures. Refresh Health to reload the sample.
+
 Integration Health reports billing eligibility conflicts separately from invoice reservation conflicts. A billing eligibility conflict means the source already has an eligibility event. Use the retained operation and correlation references to identify the attempted issuance, then check the source in the authorized billing workspace. Billing reconciliation control failures record the first observed exception per selected engagement or portfolio source and date range each UTC day. The event retains the report kind, source type, operation and correlation. Finance can use those references to investigate the protected report.
 
 ### Invoice export operational alerts
