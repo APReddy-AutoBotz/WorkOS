@@ -29,7 +29,7 @@ export async function verifyFixedFeeBaseForecast({pool,request,forecastPath,sour
   const command={rateId:rate.id,previousId:null,requestId:randomUUID(),precision:2,rounding:'HALF_EVEN',
     reason:'Retain the organization-base forecast'};
   const unavailable=ok(await request(pathFor(missing)));
-  assert.equal(unavailable.availability.expectedRevenue,false);
+  assert.deepEqual(unavailable.availability,{expectedRevenue:true,estimatedLaborCost:false});
   assert.equal((await retain({...command,requestId:randomUUID()},pathFor(missing))).status,409);
   assert.equal((await retain({...command,precision:5})).status,400);
 
