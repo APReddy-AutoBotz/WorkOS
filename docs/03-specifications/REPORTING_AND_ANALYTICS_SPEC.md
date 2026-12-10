@@ -96,6 +96,8 @@ WorkOS v1 does not split one approved-unbilled-item version across multiple invo
 
 Materialized views/jobs may improve performance but retain refresh time/version and cannot become an untraceable alternative source of truth.
 
+The All billing sources portfolio runs T&M, accepted milestone, fixed-fee installment, retainer period, managed-service unit and managed-service period reconciliation in one scoped database snapshot. The viewer needs the existing report access for all six sources. Control totals and register states carry their billing source and currency, and the aging list pages the combined eligible records by date and register ID. The audited CSV uses the inspected report token, including the component report evidence. A control exception or lost permission prevents export.
+
 ## Scope and exports
 
 Server-side permission and organization/entity scope apply before aggregation and drilldown. Report export uses the same scoped query, records filters/as-of/version, output hash/reference and audit event. Cost/margin columns require separate permissions.

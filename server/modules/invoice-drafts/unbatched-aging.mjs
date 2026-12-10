@@ -26,6 +26,14 @@ export function retainUnbatchedAgingRows(retained, items, policy) {
   retained.splice(unbatchedAgingLimit + 1);
 }
 
+export function combineUnbatchedAgingReports(reports) {
+  const [{asOf,maxAgeDays,after}] = reports;
+  const ordered = reports.flatMap(report => report.signals).sort(byDueDate);
+  const signals = ordered.slice(0,unbatchedAgingLimit);
+  const last = (ordered.length > unbatchedAgingLimit || reports.some(report => report.next)) ? signals.at(-1) : null;
+  return {asOf,maxAgeDays,after,signals,next:last ? last.eligibleOn + '/' + last.itemId : null};
+}
+
 export function unbatchedAgingReport(policy, rows) {
   const last = rows.length > unbatchedAgingLimit ? rows[unbatchedAgingLimit - 1] : null;
   return {

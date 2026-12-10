@@ -135,12 +135,17 @@ export const portfolioReconciliationCsv = (scope, report) => {
     report.reportToken,
   ];
   const charges=!['both','time_and_materials','milestone'].includes(report.source);
+  const combined=report.source==='all';
   if (charges) columns.push('expected_records','exceptions');
-  const rows = [columns, ['REPORT', ...metadata, '', '', '', '',...(charges?['','']:[])]];
+  if (combined) columns.push('billing_source');
+  const extras = [...(charges ? ['', ''] : []), ...(combined ? [''] : [])];
+  const rows = [columns, ['REPORT', ...metadata, '', '', '', '', ...extras]];
   for (const row of report.controls)
-    rows.push(['CONTROL', ...metadata, row.currency, row.boundary, row.lineCount, row.amount,...(charges?[row.expected,row.exceptions]:[])]);
+    rows.push(['CONTROL', ...metadata, row.currency, row.boundary, row.lineCount, row.amount,
+      ...(charges ? [row.expected ?? '', row.exceptions ?? ''] : []), ...(combined ? [row.billingSource] : [])]);
   for (const row of report.totals)
-    rows.push(['REGISTER_STATE', ...metadata, row.currency, row.status, row.lineCount, row.amount,...(charges?['','']:[])]);
+    rows.push(['REGISTER_STATE', ...metadata, row.currency, row.status, row.lineCount, row.amount,
+      ...(charges ? ['', ''] : []), ...(combined ? [row.billingSource] : [])]);
   if (report.aging) {
     const {asOf, maxAgeDays, after, next, signals} = report.aging;
     const agingColumns = ['aging_as_of_date','max_age_days','aging_after','next_aging_cursor','engagement_id',
@@ -148,7 +153,6 @@ export const portfolioReconciliationCsv = (scope, report) => {
       'eligibility_source_type','eligible_on','age_days','severity','owner','reason','suggested_action'];
     columns.push(...agingColumns);
     for (const row of rows.slice(1)) row.push(...Array(agingColumns.length).fill(''));
-    const extras = charges ? ['', ''] : [];
     rows.push(['AGING_POLICY', ...metadata, '', '', signals.length, '', ...extras,
       asOf, maxAgeDays, after ?? '', next ?? '', ...Array(agingColumns.length - 4).fill('')]);
     for (const signal of signals) {

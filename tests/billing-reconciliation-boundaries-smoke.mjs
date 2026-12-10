@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  combinePortfolioReconciliation,
   readBillingReconciliation,
   readPortfolioReconciliation,
 } from '../server/modules/invoice-drafts/reconciliation.mjs';
@@ -8,6 +9,8 @@ import {
   portfolioReconciliationCsv,
   reconciliationToken,
 } from '../server/modules/invoice-drafts/reconciliation-csv.mjs';
+
+import {combineUnbatchedAgingReports} from '../server/modules/invoice-drafts/unbatched-aging.mjs';
 
 const scope = { organizationId: 'synthetic-org', legalEntityId: 'synthetic-legal' };
 const req = { organizationScope: scope };
@@ -217,3 +220,25 @@ assert.equal(agingNext.aging.next, null);
 assert.notEqual(agingNext.reportToken,boundedAge.reportToken);
 assert.match(portfolioReconciliationCsv(scope,agingNext),/2026-01-02\/item-98/);
 console.log('Unbatched portfolio aging policy, SQL-date boundary, evidence token, CSV and result limit passed.');
+
+
+const mergedAging = combineUnbatchedAgingReports([
+  {asOf:'2026-01-31',maxAgeDays:5,after:null,next:'2026-01-01/item-100',
+    signals:Array.from({length:100},(_,n)=>({itemId:'item-'+String(n).padStart(3,'0'),eligibleOn:'2026-01-01'}))},
+  {asOf:'2026-01-31',maxAgeDays:5,after:null,next:null,signals:[{itemId:'item-before',eligibleOn:'2025-12-31'}]},
+]);
+assert.equal(mergedAging.signals.length,100);
+assert.equal(mergedAging.signals[0].itemId,'item-before');
+assert.equal(mergedAging.next,'2026-01-01/item-098');
+const sources = [
+  {...inspected, controls:[{currency:'USD',boundary:'REGISTER_ITEM',lineCount:1,amount:'10'}]},
+  {...inspected, source:'retainer',reportToken:'retained-report-token',
+    controls:[{currency:'EUR',boundary:'Register item',lineCount:2,amount:'-5',expected:2,exceptions:0}]},
+];
+const combined = combinePortfolioReconciliation(sources,true);
+assert.deepEqual(combined.controls.map(row=>[row.billingSource,row.currency,row.amount]),
+  [['time_and_materials','USD','10'],['retainer','EUR','-5']]);
+assert.notEqual(combined.reportToken,combinePortfolioReconciliation(
+  [sources[0],{...sources[1],reportToken:'changed-retained-report-token'}],true).reportToken);
+assert.match(portfolioReconciliationCsv(scope,combined),/"billing_source"/);
+console.log('Combined portfolio controls preserve source and currency and page the union of aging signals.');

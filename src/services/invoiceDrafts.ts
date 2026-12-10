@@ -407,13 +407,16 @@ export const reconciliationGrants={
 export type ChargeReportSource=keyof typeof reconciliationGrants;
 export const canReadChargeReport = (source: ChargeReportSource) =>
   reconciliationGrants[source].some(hasRatePermission);
-const portfolioSource=z.enum(['both','time_and_materials','milestone','fixed-fee','retainer','service-units','service-periods']);
+const ledgerSources=z.enum(['time_and_materials','milestone']);
+const chargeSources=z.enum(['fixed-fee','retainer','service-units','service-periods']);
+const portfolioSource=z.enum(['all','both',...ledgerSources.options,...chargeSources.options]);
 type PortfolioSource=z.infer<typeof portfolioSource>;
 const agingCursor = z.string().length(47).refine(value => {
   const [eligibleOn,itemId] = value.split('/');
   return date.safeParse(eligibleOn).success && uuid.safeParse(itemId).success;
 });
-const canReadPortfolioSource=(source:PortfolioSource)=>{
+export const canReadPortfolioSource=(source:PortfolioSource)=>{
+  if (source==='all') return hasRatePermission('commercial.milestone_billing.view') && chargeSources.options.every(canReadChargeReport);
   if (source==='both' || source==='milestone') return hasRatePermission('commercial.milestone_billing.view');
   return source==='time_and_materials' || canReadChargeReport(source);
 };
@@ -425,6 +428,16 @@ const chargePortfolioTotals={
     currency:z.string().regex(/^[A-Z]{3}$/),status:z.string().regex(/^(Available|Reserved|Exported|Confirmed) (charges|credits)$/),
     lineCount:z.number().int().positive(),amount:balanceAmount,
   }).strict().refine(row=>row.status.endsWith('credits') ? balanceUnits(row.amount)<0n : balanceUnits(row.amount)>0n)),
+};
+const combinedPortfolioTotals = {
+  controls: z.array(z.union([
+    reconciliationTotals.controls.element.extend({billingSource:ledgerSources}),
+    chargePortfolioTotals.controls.element.safeExtend({billingSource:chargeSources}),
+  ])),
+  totals: z.array(z.union([
+    reconciliationTotals.totals.element.extend({billingSource:ledgerSources}),
+    chargePortfolioTotals.totals.element.safeExtend({billingSource:chargeSources}),
+  ])),
 };
 const chargeReport = async(engagementId:string,c:RateContext|null, includeControls:boolean,source:ChargeReportSource)=>{
     const allowed=()=>canReadChargeReport(source) && hasRatePermission('commercial.invoice_export.view');
@@ -502,7 +515,7 @@ export const invoiceDrafts = {
         end: date,
         source: portfolioSource,
         asOf: instant,
-        ...(source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
+        ...(source==='all' ? combinedPortfolioTotals : source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
         aging: z.object({
           asOf: date, maxAgeDays: z.number().int().nonnegative(), after: agingCursor.nullable(), next: agingCursor.nullable(),
           signals: z.array(z.object({
