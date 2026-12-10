@@ -232,13 +232,13 @@ assert.equal(mergedAging.signals[0].itemId,'item-before');
 assert.equal(mergedAging.next,'2026-01-01/item-098');
 const sources = [
   {...inspected, controls:[{currency:'USD',boundary:'REGISTER_ITEM',lineCount:1,amount:'10'}]},
-  {...inspected, source:'retainer',reportToken:'retained-report-token',
+  {...inspected, source:'retainer',reportToken:inspected.reportToken,
     controls:[{currency:'EUR',boundary:'Register item',lineCount:2,amount:'-5',expected:2,exceptions:0}]},
 ];
 const combined = combinePortfolioReconciliation(sources,true);
 assert.deepEqual(combined.controls.map(row=>[row.billingSource,row.currency,row.amount]),
   [['time_and_materials','USD','10'],['retainer','EUR','-5']]);
 assert.notEqual(combined.reportToken,combinePortfolioReconciliation(
-  [sources[0],{...sources[1],reportToken:'changed-retained-report-token'}],true).reportToken);
+  [sources[0],{...sources[1],reportToken:replaced.reportToken}],true).reportToken);
 assert.match(portfolioReconciliationCsv(scope,combined),/"billing_source"/);
 console.log('Combined portfolio controls preserve source and currency and page the union of aging signals.');
