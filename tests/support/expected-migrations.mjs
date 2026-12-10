@@ -264,6 +264,8 @@ const expected = [
   '235_wos06_tm_base_period_reports',
   '236_wos06_fixed_fee_base_forecasts',
   '237_wos06_retainer_base_statements',
+  '238_wos06_milestone_earned_management',
+  '239_wos06_milestone_earned_corrections',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {
@@ -327,3 +329,9 @@ export async function includeReleaseGrant(pool, expectedRows, keys = platformGra
     if (keys.includes(grant.permission_key)) expectedRows.splice(index, 0, {[field]:grant});
   }
 }
+
+export const milestoneEarnedPermissionDefinitions = [
+ {permission_key:'commercial.milestone_earned.view',module:'Commercial',label:'View milestone earned value',description:'Inspect scoped milestone earned-management policies, acceptance evidence and valuations.',protected:false},
+ {permission_key:'commercial.milestone_earned.decide',module:'Commercial',label:'Decide milestone earned value',description:'Independently review milestone acceptance and retain the governed management valuation.',protected:false},
+];
+export const milestoneEarnedPermissionKeys = milestoneEarnedPermissionDefinitions.map(row => row.permission_key);

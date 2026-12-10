@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chargeReportPermissionDefinitions,retentionPermissionDefinitions,workReopenPermissionDefinition} from './expected-migrations.mjs';
+import {chargeReportPermissionDefinitions,milestoneEarnedPermissionDefinitions,retentionPermissionDefinitions,workReopenPermissionDefinition} from './expected-migrations.mjs';
 const stagedCommercialDefinitions=[
  {permission_key:'commercial.budget_approvals.configure',module:'Commercial',label:'Configure budget approvals',description:'Opt in governed budget amendments to effective-dated stage review.',protected:false},
  {permission_key:'commercial.budget_approvals.decide',module:'Commercial',label:'Decide budget amendments',description:'Review an exact scoped budget amendment at an assigned stage.',protected:false},
@@ -15,6 +15,7 @@ const expected=[
  ...retentionPermissionDefinitions,
  workReopenPermissionDefinition,
  ...chargeReportPermissionDefinitions,
+ ...milestoneEarnedPermissionDefinitions,
  {permission_key:'releases.manage',module:'Admin',label:'Manage module releases',description:'Record activation decisions for optional modules in the current organization and environment.',protected:true},
  {permission_key:'commercial.fixed_fee_risk.configure',module:'Commercial',label:'Configure fixed-fee risk notices',description:'Set scoped mandatory recipients and the engagement notice template.',protected:false},
  {permission_key:'commercial.po_risk.configure',module:'Commercial',label:'Configure purchase-order risk notices',description:'Set scoped mandatory recipients and the purchase-order notice template.',protected:false},

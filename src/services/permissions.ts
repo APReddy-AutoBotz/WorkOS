@@ -4,6 +4,8 @@ import { productConfig } from '../config/productConfig';
 export const SYSTEM_ROLES: UserRole[] = ['Admin', 'HR', 'CountryDirector', 'ProjectManager', 'TeamLead', 'Employee'];
 
 export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
+  {key:'commercial.milestone_earned.view',module:'Commercial',label:'View milestone earned value',description:'Inspect scoped milestone earned-management policies, acceptance evidence and valuations.',optIn:true},
+  {key:'commercial.milestone_earned.decide',module:'Commercial',label:'Decide milestone earned value',description:'Independently review milestone acceptance and retain the governed management valuation.',optIn:true},
   { key: 'dashboard.view', module: 'Home', label: 'Overview Dashboard', description: 'Open the executive operations dashboard.' },
   { key: 'employee_workspace.view', module: 'Workforce', label: `My ${productConfig.productName} Hub`, description: 'Open the unified employee self-service workspace.' },
   { key: 'pm_workspace.view', module: 'Delivery', label: 'PM Workspace', description: 'Open the project manager workspace.' },

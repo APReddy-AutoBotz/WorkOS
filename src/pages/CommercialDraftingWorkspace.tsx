@@ -13,6 +13,7 @@ import {ContractTermReviewPanel} from '../components/ContractTermReviewPanel';
 import {hasRatePermission} from '../services/rateCandidates';
 import { canReadChargeReport } from '../services/invoiceDrafts';
 import {MilestoneBillingWorkspace} from '../components/MilestoneBillingWorkspace';
+import {MilestoneEarnedWorkspace} from '../components/MilestoneEarnedWorkspace';
 import {InvoiceActionNotice} from '../components/InvoiceActionNotice';
 import {BillingReconciliation} from '../components/BillingReconciliation';
 import {ReviewedInvoiceBatch} from '../components/ReviewedInvoiceBatch';
@@ -313,7 +314,7 @@ export const CommercialDraftingWorkspace = () => {
   return <div className="mx-auto max-w-7xl pb-12">
     <PageHeader title="Commercial drafting" subtitle={`Confidential contract terms, ${engagementPlural.toLowerCase()}, purchase orders and draft milestones.`} breadcrumb={['Delivery', 'Commercial drafting']} />
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <p className="max-w-3xl text-sm text-slate-600">Drafting only. No acceptance, closure, invoice readiness, consumption, cost or margin calculations are performed here. The server validates every saved record.</p>
+      <p className="max-w-3xl text-sm text-slate-600">Draft contract terms here, and use the review panels to inspect and manage governed commercial records.</p>
       <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && (state.saving || state.status === 'loading'))}>{state.status === 'error' ? 'Retry workspace' : 'Reload workspace'}</button>
     </div>
     {(!owned && state.status !== 'loading') && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Content and draft cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted save may still complete in its original scope.</p>}
@@ -326,6 +327,9 @@ export const CommercialDraftingWorkspace = () => {
       <InvoiceBillingConfirmation choices={deliveryChoices}/>
       <BillingReconciliation choices={[...invoiceChoices,...installmentChoices,...retainerChoices,...serviceChoices]}/>
       <MilestoneBillingWorkspace choices={workspace.engagements.filter(x=>x.model==='milestone').map(x=>({id:x.id,label:x.name}))}/>
+      {state.context && hasRatePermission('commercial.milestone_earned.view') &&
+        <MilestoneEarnedWorkspace context={state.context} choices={workspace.engagements.filter(x=>x.origin==='manual' && x.model==='milestone').map(x=>({id:x.id,label:x.name}))}
+          milestones={workspace.milestones}/>}
       <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.origin==='manual' && x.billable).map(x=>({id:x.id,label:x.name}))}/>
       <InvoiceCsvWorkspace choices={deliveryChoices}/>
       <InvoiceNoticeRecovery choices={deliveryChoices}/>
