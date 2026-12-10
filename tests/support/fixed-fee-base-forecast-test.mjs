@@ -33,13 +33,16 @@ export async function verifyFixedFeeBaseForecast({pool,request,forecastPath,sour
   assert.equal((await retain({...command,requestId:randomUUID()},pathFor(missing))).status,409);
   assert.equal((await retain({...command,precision:5})).status,400);
 
-  await pool.query("alter table audit_logs add constraint refuse_fx_forecast_audit check (entity_type<>'Fixed Fee Base Forecast') not valid");
+  await pool.query("create function omit_synthetic_base_forecast_audit() returns trigger language plpgsql as "
+    +"$$begin return null;end$$; create trigger omit_synthetic_base_forecast before insert on audit_logs "
+    +"for each row when (new.entity_type='Fixed Fee Base Forecast') execute function omit_synthetic_base_forecast_audit()");
   try {
     const blocked=await retain(command);
-    assert([409,503].includes(blocked.status),JSON.stringify(blocked.body));
+    assert.equal(blocked.status,409,JSON.stringify(blocked.body));
+    assert.equal(blocked.body.error.code,'BASE_FORECAST_AUDIT_UNAVAILABLE');
     assert.equal((await inspect()).saved,null);
   } finally {
-    await pool.query('alter table audit_logs drop constraint refuse_fx_forecast_audit');
+    await pool.query('drop trigger omit_synthetic_base_forecast on audit_logs; drop function omit_synthetic_base_forecast_audit()');
   }
   const result=await retain(command);
   const first=ok(result,201).saved;
