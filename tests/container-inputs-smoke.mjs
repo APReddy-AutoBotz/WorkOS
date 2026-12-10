@@ -77,17 +77,18 @@ const journeys = workflow.split('\n  journeys:\n')[1].split('\n  approval-browse
 const approvalBrowserJourneys = workflow.split('\n  approval-browser-journeys:\n')[1].split('\n  commercial-journeys:\n')[0];
 const commercialJourneys = workflow.split('\n  commercial-journeys:\n')[1].split('\n  commercial-drafting-journeys:\n')[0];
 const commercialDraftingJourneys = workflow.split('\n  commercial-drafting-journeys:\n')[1].split('\n  invoice-journeys:\n')[0];
-const invoiceJourneys = workflow.split('\n  invoice-journeys:\n')[1].split('\n  application:\n')[0];
+const invoiceJourneys = workflow.split('\n  invoice-journeys:\n')[1].split('\n  invoice-reconciliation-journeys:\n')[0];
+const invoiceReconciliationJourneys = workflow.split('\n  invoice-reconciliation-journeys:\n')[1].split('\n  application:\n')[0];
 const application = workflow.split('\n  application:\n')[1].split('\n  validate:\n')[0];
 const validate = workflow.split('\n  validate:\n')[1].split('\n  secret-scan:\n')[0];
-for (const lane of [commercialPolicy,leaveDelegation,journeys,approvalBrowserJourneys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys]) {
+for (const lane of [commercialPolicy,leaveDelegation,journeys,approvalBrowserJourneys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys,invoiceReconciliationJourneys]) {
   assert.match(lane, /^    needs: scope$/m);
   assert.match(lane, /^    if: needs\.scope\.outputs\.prose != 'true'$/m);
   assert.match(lane, /^    services: \*test_services$/m);
   assert.match(lane, /^    env: \*test_env$/m);
 }
 assert.match(commercialPolicy, /^      - &chromium$/m);
-for (const lane of [journeys,approvalBrowserJourneys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys]) {
+for (const lane of [journeys,approvalBrowserJourneys,commercialJourneys,commercialDraftingJourneys,invoiceJourneys,invoiceReconciliationJourneys]) {
   assert.match(lane, /^      - \*chromium$/m);
 }
 assert.match(leaveDelegation, /^      - name: Verify calendar leave intake and decisions in PostgreSQL$/m);
@@ -124,10 +125,30 @@ for (const [name, command] of Object.entries({
   assert.ok(commercialPolicy.includes(step + '        run: ' + command + '\n'), name + ' must retain its test command');
   assert.equal(workflow.split(step).length, 2, name + ' must run exactly once');
 }
-for (const group of ['invoice action notices','manual billing confirmation','approved invoice export','invoice batch approval','invoice draft reservations']) {
+for (const group of ['invoice action notices','manual billing confirmation','approved invoice export','invoice draft reservations']) {
   const step = new RegExp(`^      - name: Verify ${group}`, 'm');
   assert.match(invoiceJourneys,step);
   assert.doesNotMatch(commercialJourneys,step);
+}
+for (const [name, scripts] of Object.entries({
+  'Verify invoice batch approval, upgrades and browser decisions': [
+    'invoice-batch-approval-postgres-smoke.mjs',
+    'invoice-batch-approval-upgrade-postgres-smoke.mjs',
+    'invoice-batch-approval-journey-browser-smoke.mjs',
+  ],
+  'Verify scoped T&M reconciliation, control totals and CSV export': [
+    'billing-reconciliation-boundaries-smoke.mjs',
+    'billing-reconciliation-postgres-smoke.mjs',
+    'billing-reconciliation-journey-browser-smoke.mjs',
+    'billing-reconciliation-journey-browser-smoke.mjs --reject-reversal',
+  ],
+})) {
+  const step = '      - name: ' + name + '\n';
+  const commands = scripts.map(script => '          node tests/' + script + '\n');
+  assert.ok(invoiceReconciliationJourneys.includes(step + '        run: |\n' + commands.join('')),
+    name + ' must keep its test commands in the parallel invoice reconciliation job');
+  assert.equal(workflow.split(step).length, 2, name + ' must run exactly once');
+  for (const command of commands) assert.equal(workflow.split(command).length, 2, command.trim() + ' must run exactly once');
 }
 for (const name of [
   'Verify commercial drafting PostgreSQL migration and API acceptance',
@@ -167,12 +188,13 @@ assert.match(application, /^    needs: scope$/m);
 assert.match(application, /^      container-artifact-id: \$\{\{ steps\.handoff\.outputs\.artifact-id \}\}$/m);
 assert.match(application, /^          name: ci-container-handoff-/m);
 assert.doesNotMatch(application, /^          name: tested-image-/m);
-assert.match(validate, /^    needs: \[scope, database, commercial-policy, leave-delegation, journeys, approval-browser-journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan\]$/m);
+assert.match(validate, /^    needs: \[scope, database, commercial-policy, leave-delegation, journeys, approval-browser-journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, invoice-reconciliation-journeys, application, secret-scan\]$/m);
 const verificationJobs = {
   DATABASE:'database', COMMERCIAL_POLICY:'commercial-policy', LEAVE_DELEGATION:'leave-delegation', JOURNEYS:'journeys',
   APPROVAL_BROWSER_JOURNEYS:'approval-browser-journeys',
   COMMERCIAL_JOURNEYS:'commercial-journeys', COMMERCIAL_DRAFTING_JOURNEYS:'commercial-drafting-journeys',
-  INVOICE_JOURNEYS:'invoice-journeys', APPLICATION:'application',
+  INVOICE_JOURNEYS:'invoice-journeys', INVOICE_RECONCILIATION_JOURNEYS:'invoice-reconciliation-journeys',
+  APPLICATION:'application',
 };
 for (const [variable,job] of Object.entries(verificationJobs)) {
   assert.ok(validate.includes(`\n          ${variable}: \${{ needs.${job}.result }}\n`));

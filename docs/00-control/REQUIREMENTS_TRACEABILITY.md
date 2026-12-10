@@ -1269,6 +1269,8 @@ WOS-APR-005. Migration 121 and the overdue worker retain elapsed stage deadlines
 
 WOS-OPS-007 covers the progress-document CI path in `.github/workflows/workos-ci.yml`. The pinned Gitleaks CLI scans all fetched refs for every event. The release runbook describes the scope and full-validation fallback.
 
+WOS-OPS-007 and WOS-NFR-RELSE-001/002. Invoice batch approval and scoped T&M reconciliation run on a parallel PostgreSQL and Chromium runner. The [container workflow contract](../../tests/container-inputs-smoke.mjs) verifies that each moved command runs once, requires successful verification for image publication, and checks the documentation-only skip path. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#retrying-approval-browser-checks)
+
 WOS-OPS-007 and WOS-NFR-RELSE-001/002 cover concurrent deployment, application verification and publication of the tested container. Calendar leave and delegation and invoice approval and delivery run in separate jobs with the same test commands and isolated PostgreSQL services. The [container checks](../../tests/container-inputs-smoke.mjs) exercise successful, failed, cancelled and skipped job results, the documentation-only path, and verification of the scoped artifact ID, exact source revision and complete payload checksums before publication.
 
 ### Discounts and write-offs against an original charge
