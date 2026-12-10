@@ -1,5 +1,12 @@
 import { approvalKeys, approvalText, approvalUuid } from './work-approval.mjs';
 export const INVOICE_ACTION_REQUIRED = 'invoice_batch.action_required';
+export const INVOICE_ACTION_TRIGGERS = Object.freeze(/** @type {const} */ ([
+  'EMPTY_DRAFT_ASSESSMENT',
+  'EVIDENCE_REQUIRED',
+  'RECONCILIATION_REQUIRED',
+  'VALIDATION_REQUIRED',
+  'EXPORT_PREPARATION_REQUIRED',
+]));
 const named = (x) =>
   approvalKeys(x, ['userId', 'role']) && approvalUuid(x.userId) && approvalText(x.role, 100);
 // This validates the explicit template shape; the database remains the authority

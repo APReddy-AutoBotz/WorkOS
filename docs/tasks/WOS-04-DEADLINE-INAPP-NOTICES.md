@@ -10,6 +10,8 @@ PR65 already supplies explicit prospective legal-entity Weekly capture deadline/
 
 ## Coherent selected boundary
 
+The original package recorded operator evaluations. The later [WOS-07 scheduling work](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#scheduled-work-period-notices) adds explicitly enabled automatic evaluations while using the retained source, event and recipient rules.
+
 Implement an explicit authorized evaluation action: configured selected worker + authoritative Weekly period + effective capture deadline + explicitly adopted notice timing/owner/templates -> real server clock and current accepted source check -> atomic once-only canonical due/overdue in-app event and complete protected recipients/delivery evidence -> existing canonical inbox/read/reload/history. No scheduler/service principal/default cadence or automatic external delivery is installed. This closes the bounded configured UTC producer and in-app handoff; unattended scheduling, wider zones/groups, all thirteen event families, broad PR013/PR008/E2/E3/UAT/release remain open.
 
 1. Empty additive migration064. Append-only prospective legal-entity notice policy versions align with an authoritative Weekly start. Explicit selected worker IDs (empty retires future matching), reminder minutes before the existing deadline, overdue boundary `deadline` or `grace-end`, one existing escalation account/held role, explicit locale and separately versioned two plain-text templates. No defaults, grants, source/capture-rule inheritance changes or backfill. Existing governance permissions protect configuration/evaluation; source and recipient data scope is server authoritative. Existing work-read/inbox permission and held scope qualify an escalation recipient, never approval authority.

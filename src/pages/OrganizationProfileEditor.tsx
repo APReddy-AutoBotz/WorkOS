@@ -1,3 +1,4 @@
+import {ExchangeRatesPanel} from './ExchangeRatesPanel';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
 import {PageHeader} from '../components/ui/PageHeader';
@@ -205,6 +206,7 @@ export const OrganizationProfileEditor = () => {
         <button className={`${buttonClass} mt-5 bg-primary text-white`} type="submit">{state.status === 'saving' ? 'Saving profile…' : 'Save profile'}</button>
       </fieldset>
     </form>}
+    {owned && state.context && <div key={state.generation}><ExchangeRatesPanel context={state.context} current={() => current(state)} /></div>}
     {owned && <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" aria-labelledby="profile-readiness-title">
       <h2 id="profile-readiness-title" className="text-lg font-bold">Organization setup readiness</h2>
       <p className="mt-1 text-sm text-slate-600">Separate server-derived checks for the selected organization and legal entity. Saving a profile does not mark other sections complete.</p>

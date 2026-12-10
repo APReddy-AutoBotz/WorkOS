@@ -6,6 +6,7 @@ import {
 } from '../../shared/milestone-billing-eligibility.mjs';
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
+import {milestoneInvoiceEvidence,milestoneSourceTerms} from './milestoneInvoiceContracts';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 
@@ -81,6 +82,7 @@ const approval = z
     requestId: uuid,
     reason,
     evidence,
+    sourceTerms: milestoneSourceTerms.optional(),
     engagementLifecycleId: id,
     contractLifecycleId: id,
     createdAt: instant,
@@ -138,30 +140,15 @@ const source = z
     clientId: id,
     contractId: id,
     contractVersionId: id,
+    sourceTerms: milestoneSourceTerms.optional(),
     engagementLifecycleId: id.nullable(),
     contractLifecycleId: id.nullable(),
     current: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine(v=>!v.sourceTerms || v.sourceTerms.contractVersionId===v.contractVersionId);
 const outcome = { eventId: uuid.nullable(), itemId: uuid.nullable() };
-const eventEvidence = z
-  .object({
-    milestoneId: id,
-    sourceVersion: z.literal(1),
-    engagementId: id,
-    contractVersionId: id,
-    engagementLifecycleId: id,
-    contractLifecycleId: id,
-    dueOn: date,
-    evidence,
-    ownerUserId: uuid,
-    ownerRole: id,
-    policyId: uuid,
-    decisionId: uuid,
-    currency: z.string().regex(/^[A-Z]{3}$/),
-    amount: money,
-  })
-  .strict();
+const eventEvidence = milestoneInvoiceEvidence;
 export type MilestonePolicy = z.infer<typeof policy>;
 export type MilestoneApproval = z.infer<typeof approval>;
 export type MilestoneSource = z.infer<typeof source>;
@@ -183,6 +170,7 @@ export type MilestoneOperation =
         requestId: string;
         milestoneId: string;
         expectedPolicyId: string;
+        expectedSourceTerms?: z.infer<typeof milestoneSourceTerms>;
         ownerUserId: string;
         ownerRole: string;
         evidence: unknown;
@@ -224,6 +212,7 @@ const operation = z.discriminatedUnion('type', [
           requestId: uuid,
           milestoneId: id,
           expectedPolicyId: uuid,
+          expectedSourceTerms: milestoneSourceTerms.optional(),
           ownerUserId: uuid,
           ownerRole: id,
           evidence,
@@ -508,6 +497,7 @@ export const milestoneBilling = {
       (a.requestId !== op.data.requestId ||
         a.milestoneId !== op.data.milestoneId ||
         a.policy.id !== op.data.expectedPolicyId ||
+        canonical(a.sourceTerms ?? null) !== canonical(op.data.expectedSourceTerms ?? null) ||
         a.ownerUserId !== op.data.ownerUserId ||
         a.ownerRole !== op.data.ownerRole ||
         a.requesterUserId !== out.data.actorUserId ||

@@ -1,6 +1,8 @@
+import {milestoneAmendmentEvidenceAvailable} from '../milestone-billing/source-terms.mjs';
 import { createHash } from 'node:crypto';
 import {visibleTmInvoiceBatches} from './tm-batch-scope.mjs';
 import { reconciliationToken } from './reconciliation-csv.mjs';
+import {retainUnbatchedAgingRows, unbatchedAgingReport} from './unbatched-aging.mjs';
 import { decimalDifference, sumHours } from '../../../shared/work-hours.mjs';
 // Keep approved credits signed while reusing the decimal-safe quantity operations.
 const netAmount = (amounts) => decimalDifference(
@@ -60,8 +62,11 @@ export const readBillingReconciliation = async (
   const sourceAmount = milestone ? 'm.amount::text' : "v.result->>'billableValue'";
   const sourceCurrency = milestone ? 'm.currency' : "v.result->>'currency'";
   const sourceType = milestone ? 'MILESTONE_ACCEPTANCE' : 'TM_SNAPSHOT';
+  const amendedMilestoneEvidence = milestone && await milestoneAmendmentEvidenceAvailable(client);
   const sourceCurrent = milestone
-    ? 'milestone_billing_source_valid(review.organization_id,review.legal_entity_id,review.engagement_id,review.milestone_id,review.engagement_lifecycle_id,review.contract_lifecycle_id)'
+    ? (amendedMilestoneEvidence
+      ? 'milestone_billing_review_source_current(review)'
+      : 'milestone_billing_source_valid(review.organization_id,review.legal_entity_id,review.engagement_id,review.milestone_id,review.engagement_lifecycle_id,review.contract_lifecycle_id)')
     : 'tm_billing_source_valid(ev.organization_id,ev.legal_entity_id,ev.engagement_id,ev.snapshot_id)';
   const milestoneChecks = milestone
     ? `coalesce(case when ev.reverses_event_id is not null then (
@@ -76,7 +81,9 @@ export const readBillingReconciliation = async (
     and ev.billing_evidence->'evidence'=review.evidence
     and ev.billing_evidence->>'policyId'=policy.id::text
     and ev.billing_evidence->>'engagementLifecycleId'=review.engagement_lifecycle_id
-    and ev.billing_evidence->>'contractLifecycleId'=review.contract_lifecycle_id end,false) as "acceptanceMatches",`
+    and ev.billing_evidence->>'contractLifecycleId'=review.contract_lifecycle_id
+    ${amendedMilestoneEvidence ? 'and ev.billing_evidence=milestone_billing_event_evidence(review,decision.id)' : ''}
+    end,false) as "acceptanceMatches",`
     : '';
   // Historical upgrade runs can read reports before named adjustments are installed.
   const creditSchema = await client.query("select to_regprocedure('invoice_credit_source(uuid)') is not null as named");
@@ -244,7 +251,9 @@ export async function readPortfolioReconciliation(
   options,
   { start, end, source },
   includeToken = false,
+  agingPolicy = null,
 ) {
+  const aged = [];
   const fingerprint = includeToken ? createHash('sha256') : null;
   fingerprint?.update(
     JSON.stringify([
@@ -297,6 +306,7 @@ export async function readPortfolioReconciliation(
               report,
             ),
         );
+      if (agingPolicy) retainUnbatchedAgingRows(aged, report.items, agingPolicy);
       asOf = report.asOf;
       exceptionCount += report.exceptionCount;
       for (const row of report.totals) add(grouped, 'status', row);
@@ -307,9 +317,12 @@ export async function readPortfolioReconciliation(
     }
   }
   const sorted = (map) => [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row);
+  const aging = agingPolicy ? unbatchedAgingReport(agingPolicy, aged) : null;
+  if (aging) fingerprint?.update(JSON.stringify(aging));
   return {
     version: 'workos.portfolio-reconciliation/1',
     ...(fingerprint ? { reportToken: fingerprint.digest('hex') } : {}),
+    ...(aging ? {aging} : {}),
     start,
     end,
     source,

@@ -39,21 +39,26 @@ export const getContract = async (client,req,id,{lock=false}={}) => {
   const versions=(await client.query(`select *,effective_from::text,starts_on::text,ends_on::text,value::text from commercial_contract_versions where ${scopeWhere} and contract_id=$3 order by version desc limit 200`,[...scopeValues(req),id])).rows.map(termsDto);
   return {id:root.id,number:root.number,clientId:root.client_id,latestVersion:root.latest_version,status:root.status,versions};
 };
-const auditCommand = async (audit,client,req,type,id,before,after,reason) => {
+const auditCommand = async (audit,client,req,type,id,before,after,reason,importEvidence) => {
   const eventId=`commercial-event-${randomUUID()}`;
   const action=before?'Append Version':'Create Draft';
+  const source=importEvidence?.source ?? 'Web';
+  const values=[eventId,...scopeValues(req),req.user.sub,req.user.activeRole,source,type,id,action,
+    before?JSON.stringify(before):null,JSON.stringify(after),reason,req.correlationId,req.operationId];
+  // Historical Web commands remain usable on the earlier audit schema during upgrade.
+  if (importEvidence) values.push(importEvidence.batchId,importEvidence.sourceIdentifier);
   await client.query(`insert into commercial_draft_events
-    (id,organization_id,legal_entity_id,actor_id,active_role,source,entity_type,entity_id,action,before_value,after_value,reason,correlation_id,operation_id)
-    values($1,$2,$3,$4,$5,'Web',$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13)`,
-  [eventId,...scopeValues(req),req.user.sub,req.user.activeRole,type,id,action,before?JSON.stringify(before):null,JSON.stringify(after),reason,req.correlationId,req.operationId]);
+    (id,organization_id,legal_entity_id,actor_id,active_role,source,entity_type,entity_id,action,before_value,after_value,reason,correlation_id,operation_id${importEvidence?',import_batch_id,source_identifier':''})
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14${importEvidence?',$15,$16':''})`,values);
   // Existing general audit readers intentionally receive no confidential values,
   // descriptions, document URLs or user-entered reasons from this module.
   await audit(client,req,{module:'Commercial Drafting',action,entityType:type,entityId:id,
     oldValue:before?{commercialEventId:eventId,snapshot:'before'}:null,
     newValue:{commercialEventId:eventId,snapshot:'after'},reason:'Commercial operation; protected material evidence retained.',
-    source:'Web',details:'Draft only; no acceptance or billing eligibility. Material evidence requires commercial access.'});
+    source,details:'Draft only; no acceptance or billing eligibility. Material evidence requires commercial access.',
+    ...(importEvidence && {importBatchId:importEvidence.batchId,importProcessingResult:'Success'})});
 };
-const insertTerms = async (client,req,id,version,data) => {
+const insertTerms = async (client,req,id,version,data,reviewId=null) => {
   const columns = [], extraValues = [];
   for (const [column, rows] of [['service_period_charges', data.servicePeriodCharges], ['service_dimensions', data.serviceDimensions], ['installments', data.installments], ['retainer_periods', data.retainerPeriods]]) {
     if (rows?.length) {
@@ -73,8 +78,13 @@ const insertTerms = async (client,req,id,version,data) => {
     columns.push('retainer_capacity_policy');
     extraValues.push(data.retainerCapacityPolicy);
   }
+  if (reviewId) {
+    columns.push('term_review_id');
+    extraValues.push(reviewId);
+  }
   const extraColumns = columns.map(column => ',' + column).join('');
-  const extraParameters = columns.map((column, index) => ',$' + (16 + index) + (column.endsWith('_policy') ? '::text' : '::jsonb')).join('');
+  const extraParameters = columns.map((column, index) => ',$' + (16 + index) +
+    (column==='term_review_id'?'::uuid':column.endsWith('_policy')?'::text':'::jsonb')).join('');
   const result=await client.query(`insert into commercial_contract_versions
     (organization_id,legal_entity_id,contract_id,version,effective_from,name,model,starts_on,ends_on,currency,value,billing_terms,documents,reason,created_by${extraColumns})
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15${extraParameters}) returning ${termsProjection}`,
@@ -85,31 +95,37 @@ const scopedClient = async (client,req,id) => {
   const result=await client.query(`select id from clients where ${scopeWhere} and id=$3 and status='Active' for share`,[...scopeValues(req),id]);
   if(result.rowCount!==1)fail(404,'COMMERCIAL_REFERENCE_NOT_FOUND','An active client in the selected scope is required.');
 };
-export const createContract = async (client,req,data,audit) => {
+export const createContract = async (client,req,data,audit,importEvidence) => {
   await scopedClient(client,req,data.clientId);
   const id=`contract-${randomUUID()}`;
   await client.query(`insert into commercial_contracts(id,organization_id,legal_entity_id,client_id,number,created_by) values($1,$2,$3,$4,$5,$6)`,[id,...scopeValues(req),data.clientId,data.number,req.user.sub]);
   await insertTerms(client,req,id,1,data);
   const result=await getContract(client,req,id);
-  await auditCommand(audit,client,req,'Contract',id,null,result,data.reason);
+  if (!importEvidence?.dryRun) await auditCommand(audit,client,req,'Contract',id,null,result,data.reason,importEvidence);
   return result;
 };
-export const appendContractVersion = async (client,req,id,data,audit) => {
-  const before=await getContract(client,req,id,{lock:true});
+export const prepareContractRevision = async (client,req,id,data,{lock=false}={}) => {
+  const before=await getContract(client,req,id,{lock});
   if(before.latestVersion!==data.expectedVersion)fail(409,'COMMERCIAL_VERSION_CONFLICT','Contract terms changed. Reload the latest version before revising.');
   const latest=before.versions[0];
   if(data.effectiveFrom<=latest.effectiveFrom || data.effectiveFrom<=await utcToday(client))
     fail(409,'COMMERCIAL_EFFECTIVE_DATE_CONFLICT','A revision must start after both the latest version and the current UTC date.');
   if(data.model!==latest.model || data.currency!==latest.currency)
     fail(409,'COMMERCIAL_IDENTITY_CONFLICT','Changing a contract model or currency requires a separate contract, not a draft revision.');
-  const installments = data.installments ?? before.versions[0].installments;
-  await insertTerms(client,req,id,before.latestVersion+1,{...data,installments,
+  const terms={...data,installments:data.installments ?? latest.installments,
     retainerRounding:data.retainerRounding === undefined ? latest.retainerRounding : data.retainerRounding,
     retainerOveragePolicy:data.retainerOveragePolicy === undefined ? latest.retainerOveragePolicy : data.retainerOveragePolicy,
     retainerCapacityPolicy:data.retainerCapacityPolicy === undefined ? latest.retainerCapacityPolicy : data.retainerCapacityPolicy,
     servicePeriodCharges:data.servicePeriodCharges ?? latest.servicePeriodCharges,
     serviceDimensions:data.serviceDimensions ?? latest.serviceDimensions,
-    retainerPeriods:data.retainerPeriods ?? latest.retainerPeriods});
+    retainerPeriods:data.retainerPeriods ?? latest.retainerPeriods};
+  return {before,terms};
+};
+export const appendContractVersion = async (client,req,id,data,audit,reviewId=null) => {
+  const {before,terms}=await prepareContractRevision(client,req,id,data,{lock:true});
+  if (reviewId) await client.query("select set_config('workos.contract_term_review_context',$1,true)",
+    [JSON.stringify({reviewId,actorId:req.user.sub,role:req.user.activeRole,operationId:req.operationId})]);
+  await insertTerms(client,req,id,before.latestVersion+1,terms,reviewId);
   await client.query(`update commercial_contracts set latest_version=latest_version+1 where ${scopeWhere} and id=$3`,[...scopeValues(req),id]);
   const result=await getContract(client,req,id);
   await auditCommand(audit,client,req,'Contract',id,before,result,data.reason);
@@ -147,14 +163,16 @@ export const validateEngagementReferences = async (client,req,data,options) => {
       fail(422,'COMMERCIAL_TERMS_MISMATCH','Engagement client and model must match the pinned contract.');
   }
 };
-export const createEngagement = async (client,req,data,audit) => {
+export const createEngagement = async (client,req,data,audit,importEvidence) => {
   await validateEngagementReferences(client,req,data);
   const internal=['internal','pre_sales'].includes(data.model);
   const row=(await client.query(`insert into commercial_engagements
     (organization_id,legal_entity_id,code,name,model,client_id,contract_id,contract_version_id,owner_id,attribution_id,starts_on,ends_on,currency,budget,billable,reason,created_by)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning ${engagementProjection}`,
   [...scopeValues(req),data.code,data.name,data.model,data.clientId,data.contractId,data.contractVersionId,data.ownerId,data.attributionId,data.startsOn,data.endsOn,data.currency,data.budget,!internal,data.reason,req.user.sub])).rows[0];
-  const result=engagementDto(row);await auditCommand(audit,client,req,'Engagement',row.id,null,result,data.reason);return result;
+  const result=engagementDto(row);
+  if (!importEvidence?.dryRun) await auditCommand(audit,client,req,'Engagement',row.id,null,result,data.reason,importEvidence);
+  return result;
 };
 export const createPurchaseOrder = async (client,req,data,audit) => {
   await contractTerms(client,req,data);

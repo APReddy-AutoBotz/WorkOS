@@ -66,20 +66,32 @@ export async function retainerRiskRegister(client,req,buildEmployeeScopeWhere,{a
   return {asOf:clock.today,scannedVersions:versions.length,findings,nextAfter:rows.length>10?versions[9].id:null};
 }
 
-export async function evaluateRetainerRisks(client,scope,v,today,includeEvidence=false) {
-  const source={contractId:v.contract_id,number:v.number,versionId:v.id,version:v.version};
-  const findings=[];
+export async function assessRetainerCapacity(client,scope,v,today) {
   const {rows}=await approvedRetainerRows(client,[...scope,v.contract_id,v.id,JSON.stringify(v.retainer_periods)],
     'worker.organization_id=$1 and worker.legal_entity_id=$2',false,true);
   const periods=retainerBalances(v.retainer_periods,rows,v.retainer_capacity_policy,today,v.effective_from);
   const coverage=await periodCoverage(client,scope,v,today);
+  const assessments=[];
   let carryVerified=true;
   for (const p of periods) {
     if (!p.capacity) continue;
     const period=coverage.get(p.startsOn);
     if (!period?.applicable || !period.covered || !carryVerified) {
-      if (period?.applicable) findings.push({...source,kind:'review_terms',startsOn:p.startsOn,endsOn:p.endsOn});
+      if (period?.applicable) assessments.push({startsOn:p.startsOn,endsOn:p.endsOn,capacity:null});
       if (v.retainer_capacity_policy.endsWith('_rollover')) carryVerified=false;
+      continue;
+    }
+    assessments.push(p);
+  }
+  return assessments;
+}
+
+export async function evaluateRetainerRisks(client,scope,v,today,includeEvidence=false) {
+  const source={contractId:v.contract_id,number:v.number,versionId:v.id,version:v.version};
+  const findings=[];
+  for (const p of await assessRetainerCapacity(client,scope,v,today)) {
+    if (!p.capacity) {
+      findings.push({...source,kind:'review_terms',startsOn:p.startsOn,endsOn:p.endsOn});
       continue;
     }
     if (includeEvidence) findings.push({kind:'assessed',startsOn:p.startsOn});

@@ -111,9 +111,23 @@ if (!process.env.WORKOS_PROFILE_DATE_CHILD) {
       assert.equal(current.organization_name,'Synthetic same-day edit','future date does not replace current version early');
       const expectedEnd = new Date(`${future}T00:00:00.000Z`);expectedEnd.setUTCDate(expectedEnd.getUTCDate()-1);
       assert.equal(current.profile_effective_to,expectedEnd.toISOString().slice(0,10));
+      assert.equal(audits.length,3);
+      assert.equal(audits[1].action,'Close Superseded Organization Profile');
+      assert.equal(audits[1].oldValue.name,'Synthetic same-day edit');
+      assert.equal(audits[1].oldValue.effective_to,null);
+      assert.deepEqual(audits[1].newValue,{...audits[1].oldValue,effective_to:current.profile_effective_to});
+      assert.equal(audits[2].newValue.name,'Synthetic scheduled name');
+      assert.equal(audits[2].newValue.organizationName,'Synthetic same-day edit');
       response = await fetch(`${endpoint}?asOf=${future}`);
       assert.equal((await response.json()).profile_effective_from,future);
-      assert.equal(guardChecks,6,'three reads and three writes enforce settings permission');
+      response = await send({...profile,name:'Synthetic edited scheduled name',effectiveFrom:future});
+      assert.equal(response.status,200);
+      assert.equal(audits.length,4);
+      assert.equal(audits[3].oldValue.name,'Synthetic scheduled name');
+      assert.equal(audits[3].oldValue.organizationName,'Synthetic same-day edit');
+      assert.equal(audits[3].newValue.name,'Synthetic edited scheduled name');
+      assert.equal(audits[3].newValue.organizationName,'Synthetic same-day edit');
+      assert.equal(guardChecks,7,'three reads and four writes enforce settings permission');
       console.log(`Profile actual PostgreSQL GET/same-date PUT/earlier409/future/current/asOf/audit acceptance passed in ${process.env.TZ}.`);
     } finally {
       if (server) await new Promise(resolve => server.close(resolve));

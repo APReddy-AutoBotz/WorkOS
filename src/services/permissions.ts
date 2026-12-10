@@ -4,6 +4,8 @@ import { productConfig } from '../config/productConfig';
 export const SYSTEM_ROLES: UserRole[] = ['Admin', 'HR', 'CountryDirector', 'ProjectManager', 'TeamLead', 'Employee'];
 
 export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
+  {key:'commercial.milestone_earned.view',module:'Commercial',label:'View milestone earned value',description:'Inspect scoped milestone earned-management policies, acceptance evidence and valuations.',optIn:true},
+  {key:'commercial.milestone_earned.decide',module:'Commercial',label:'Decide milestone earned value',description:'Independently review milestone acceptance and retain the governed management valuation.',optIn:true},
   { key: 'dashboard.view', module: 'Home', label: 'Overview Dashboard', description: 'Open the executive operations dashboard.' },
   { key: 'employee_workspace.view', module: 'Workforce', label: `My ${productConfig.productName} Hub`, description: 'Open the unified employee self-service workspace.' },
   { key: 'pm_workspace.view', module: 'Delivery', label: 'PM Workspace', description: 'Open the project manager workspace.' },
@@ -45,6 +47,10 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'commercial.service_units.policy', module: 'Commercial', label: 'Configure service valuation', description: 'Select an effective operational valuation policy for managed-service engagements.', optIn: true },
   { key: 'commercial.service_units.value', module: 'Commercial', label: 'Value accepted service units', description: 'Retain an operational management value for independently accepted service units.', optIn: true },
   { key: 'commercial.service_units.issue', module: 'Commercial', label: 'Register accepted service units', description: 'Record a contractual charge for independently accepted managed-service units.', optIn: true },
+  { key: 'commercial.fixed_fee_reconciliation.view', module: 'Commercial', label: 'View fixed-fee billing reconciliation', description: 'Inspect scoped installment and credit control totals by engagement or portfolio.', optIn: true },
+  { key: 'commercial.retainer_reconciliation.view', module: 'Commercial', label: 'View retainer billing reconciliation', description: 'Inspect scoped retainer charge and credit control totals by engagement or portfolio.', optIn: true },
+  { key: 'commercial.service_unit_reconciliation.view', module: 'Commercial', label: 'View managed-service unit billing reconciliation', description: 'Inspect scoped managed-service unit and credit control totals by engagement or portfolio.', optIn: true },
+  { key: 'commercial.service_period_reconciliation.view', module: 'Commercial', label: 'View managed-service period billing reconciliation', description: 'Inspect scoped managed-service period and credit control totals by engagement or portfolio.', optIn: true },
   { key: 'commercial.fixed_fee_cost.view', module: 'Commercial', label: 'View fixed-fee worker costs', description: 'Inspect scoped approved fixed-fee work and adopted hourly costs.', optIn: true },
   { key: 'commercial.service_cost.view', module: 'Commercial', label: 'View managed-service effort cost', description: 'Inspect scoped worker costs for accepted service effort.', optIn: true },
   { key: 'commercial.service_margin.view', module: 'Commercial', label: 'View managed-service margins', description: 'Read financial period versions for managed-service engagements.', optIn: true },
@@ -96,7 +102,10 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'audit.deployment.view', module: 'Admin', label: 'Deployment Audit View', description: 'Read null-scope deployment audit records through an explicit individual user grant.', protected: true },
   { key: 'audit.organization.view', module: 'Admin', label: 'Organization Audit View', description: 'Read organization-owned audit records through an explicit organization-specific designation.', protected: true },
   { key: 'periods.financial_reopen', module: 'Admin', label: 'Reopen Financial Periods', description: 'Return a financial lock to Approval Closed with a recorded reason.', optIn: true },
+  { key: 'timesheets.reopen_approved', module: 'Approvals', label: 'Reopen approved timesheets', description: 'Return an exact approved source to editing under the adopted legal entity policy.', protected: true, optIn: true },
   { key: 'settings.manage', module: 'Admin', label: 'Governance Settings', description: 'Manage business settings and catalogs.' },
+  { key: 'retention.manage', module: 'Admin', label: 'Manage legal entity retention', description: 'Publish retention policies for the selected legal entity.' },
+  { key: 'retention.deployment.manage', module: 'Admin', label: 'Manage deployment retention', description: 'Publish retention defaults and legal holds for the deployment.', protected: true },
   { key: 'permissions.manage', module: 'Admin', label: 'Permission Settings', description: 'Manage role permissions and user-specific permission grants.', protected: true },
 ];
 

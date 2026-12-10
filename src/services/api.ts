@@ -1,14 +1,21 @@
+import {commercialDraftImportSchema} from '../../shared/commercial-draft-csv.mjs';
 import {readOverlapAssessment,overlapWarningNotice,readOverlapImportWarnings} from '../../shared/assignment-overlap-policy.mjs';
+import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
 import {sourceIdentityCommandRequiresAcknowledgement,readSourceIdentityCheck} from '../../shared/work-source-identity.mjs';
 import {normalizeImportSubmissionTiming,type ImportSubmissionTiming} from './submissionDeadline';
 import {normalizeImportOvertimeWarnings,type ImportOvertimeWarnings} from './overtimeCapture';
 import {canonicalHours,sumHours} from '../../shared/work-hours.mjs';
+import {actualWorklogFilename} from '../../shared/actual-worklog-report.mjs';
+import {forecastUtilizationFilename} from '../../shared/forecast-utilization.mjs';
+import {timesheetApprovalCsvFilename, timesheetApprovalObservation} from '../../shared/timesheet-approval-csv.mjs';
+import {operationalRegisterFilename,operationalRegisterTokenInput} from '../../shared/operational-registers.mjs';
+import {isRateContextCurrent,type RateContext} from './rateCandidates';
 /**
  * api.ts — Dual-mode service layer.
  * AUTO-DETECTS backend: if /api/health returns database:connected → uses REST API.
  * Otherwise → falls back to localStorage (demo mode). Zero code change needed to switch.
  */
-import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
+import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserRole, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
 import { DataStorage, STORAGE_KEYS } from './storage';
 import { authService } from './authService';
 import {
@@ -26,12 +33,12 @@ import {
   normalizeTeamsActionToken, normalizeIntegrationEventLog, normalizeIntegrationHealthReport,
   normalizeResourcePlanningReport, normalizeWorkforceCommandCenterReport,
 } from './apiClient';
-import type { OrganizationScope } from './apiClient';
+import type { ApiRequestContext, OrganizationScope } from './apiClient';
 import {canFetchScopedAuditHistory} from './accessControl';
 import { buildResourcePlanningReport, countAssignedProjects, getAllocationLoad, getLatestApprovedActualUtilization, getActiveAllocationsForEmployee, getDefaultUtilizationEligible, getUtilizationEligibleEmployees } from './calculations';
 import { roundMetric } from '../lib/format';
 import { validateDeactivateManager, validateEmployeeHierarchy } from './orgChart';
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, hasPermission } from './permissions';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, getEffectivePermissions, hasPermission } from './permissions';
 
 import {normalizeTerminologyConfiguration, rememberTerminologySave, TERMINOLOGY_KEYS, type TerminologyConfiguration} from './terminologyConfiguration';
 import {captureOrganizationProfileContext, assertOrganizationProfileContext, isOrganizationProfileContextCurrent, type OrganizationProfileContext} from './organizationProfileScope';
@@ -39,8 +46,8 @@ import {captureOrganizationProfileContext, assertOrganizationProfileContext, isO
 import { productConfig } from '../config/productConfig';
 import { displayEntityType } from '../config/terminology';
 const todayIso = () => new Date().toISOString().split('T')[0];
-const sha256 = async (value: string) => {
-  const data = new TextEncoder().encode(value);
+const sha256 = async (value: string | ArrayBuffer) => {
+  const data = typeof value === 'string' ? new TextEncoder().encode(value) : value;
   const digest = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
 };
@@ -142,13 +149,13 @@ const normalizePermissionConfig = (raw: Record<string, unknown>): PermissionConf
       displayName: String(row.display_name || row.displayName || row.username || ''),
       email: String(row.email || ''),
       roles: Array.isArray(row.roles) ? row.roles as PermissionUserSummary['roles'] : [],
-      status: row.status === 'Disabled' ? 'Disabled' : 'Active',
+      status: row.status && row.status !== 'Active' ? 'Disabled' : 'Active',
     }))
     : [],
 });
 
 // ── Computed utilization (used in both modes) ────────────────────────────────
-function enrichEmployees(employees: Employee[], allocations: Allocation[], projects: Project[], timesheets: TimesheetSummary[], settings: SystemSettings): Employee[] {
+function enrichEmployees(employees: Employee[], allocations: Allocation[], projects: Project[], timesheets: Parameters<typeof getLatestApprovedActualUtilization>[1], settings: SystemSettings): Employee[] {
   const today = todayIso();
   return employees.map(emp => ({
     ...emp,
@@ -160,6 +167,12 @@ function enrichEmployees(employees: Employee[], allocations: Allocation[], proje
 
 const getLocalApprovalRecords = () => DataStorage.get<ApprovalRecord[]>(STORAGE_KEYS.APPROVAL_RECORDS, []);
 
+const clearedDecision = {approverId: undefined, approverName: undefined, approverRole: undefined, decidedAt: undefined, comments: undefined};
+const currentLocalApproval = (record: ApprovalRecord): ApprovalRecord =>
+  record.entityType === 'Timesheet' && record.status === 'Pending' && record.decidedAt
+    ? {...record, ...clearedDecision}
+    : record;
+
 const saveLocalApprovalRecord = (record: ApprovalRecord) => {
   const records = getLocalApprovalRecords();
   DataStorage.set(STORAGE_KEYS.APPROVAL_RECORDS, [record, ...records.filter(item => item.id !== record.id)]);
@@ -167,14 +180,22 @@ const saveLocalApprovalRecord = (record: ApprovalRecord) => {
 
 const ensureLocalApprovalRecord = (record: Omit<ApprovalRecord, 'id' | 'createdAt'> & { id?: string; createdAt?: string }) => {
   const existing = getLocalApprovalRecords().find(item => item.entityType === record.entityType && item.entityId === record.entityId);
+  const resubmitted = existing && record.entityType === 'Timesheet' && record.status === 'Pending'
+    && (existing.status !== 'Pending' || existing.decidedAt);
   const next: ApprovalRecord = {
     ...existing,
+    ...(resubmitted ? clearedDecision : {}),
     ...record,
     id: existing?.id || record.id || crypto.randomUUID(),
     createdAt: existing?.createdAt || record.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
   saveLocalApprovalRecord(next);
+  if (resubmitted) {
+    const u = actor();
+    DataStorage.logAction(u.id, u.name, u.role, 'Resubmit Timesheet Approval', 'Approvals',
+      'Submitted corrected work for a new decision.', {entityType: 'ApprovalRecord', entityId: next.id, oldValue: existing, newValue: next});
+  }
   if (next.status === 'Pending') {
     const displayType = displayEntityType(next.entityType);
     createLocalNotification({
@@ -278,6 +299,13 @@ const createLocalNotification = (notification: Omit<NotificationEvent, 'id' | 'c
 
 // ── Employee Service ─────────────────────────────────────────────────────────
 export const employeeService = {
+  getDirectory: async (): Promise<Employee[]> => {
+    if (await checkBackend()) {
+      const employees = await api.get<Record<string, unknown>[]>('/api/employees');
+      return employees.map(normalizeEmployee);
+    }
+    return DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []);
+  },
   getAll: async (): Promise<Employee[]> => {
     if (await checkBackend()) {
       const [rawEmps, rawAllocs, rawProjects, rawTS, rawSettings] = await Promise.all([
@@ -627,7 +655,84 @@ async function decideTimesheet(timesheetId: string, status: 'Approved' | 'Reject
   decideLocalApprovalRecord('Timesheet', timesheetId, status, reason);
 }
 
+export type ApprovalDeskStatus = 'All' | 'Submitted' | 'Approved' | 'Rejected';
+export type ApprovalDeskExportFilters = {
+  status:ApprovalDeskStatus; week:string|null; workerSearch:string; projectSearch:string; timesheetIds:string[];
+};
+const approvalDeskPath = '/api/v1/timesheets/approval-desk';
+type ApprovalDeskResponse = {rows: Record<string, unknown>[]; weeks: string[]; nextCursor: string | null};
+
 export const timesheetService = {
+  getApprovalDesk: async (status: ApprovalDeskStatus, week?: string, signal?: AbortSignal) => {
+    const scope = getOrganizationScope();
+    const token = getToken();
+    const backend = await checkBackend();
+    signal?.throwIfAborted();
+    if (!backend) {
+      const rows = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
+      return {rows: rows.filter(row => (status === 'All' || row.status === status) && (!week || row.weekEnding === week)),
+        weeks: Array.from(new Set(rows.map(row => row.weekEnding))).sort().reverse(), localDemo:true as const};
+    }
+    if (!scope) throw new ApiClientError('Select an organization scope before reviewing approvals.', {status: 403});
+    const rows: TimesheetSummary[] = [];
+    const employeeMap = new Map<string, Employee>();
+    const query = new URLSearchParams({status});
+    if (week) query.set('week', week);
+    let weeks: string[] = [];
+    while (!signal?.aborted) {
+      const page = await api.requestWithContext<ApprovalDeskResponse>('GET',
+        approvalDeskPath + '?' + query, undefined, {scope, token}, signal);
+      rows.push(...page.rows.map(row => normalizeTimesheetSummary(row, employeeMap)));
+      if (!query.has('after')) weeks = page.weeks;
+      if (!page.nextCursor) break;
+      query.set('after', page.nextCursor);
+    }
+    signal?.throwIfAborted();
+    rows.sort((a, b) => b.weekEnding.localeCompare(a.weekEnding) ||
+      (b.updatedAt || '').localeCompare(a.updatedAt || '') || (a.id || '').localeCompare(b.id || ''));
+    return {rows, weeks};
+  },
+  exportApprovalDesk: async (filters: ApprovalDeskExportFilters, inspected: {blob:Blob; rowCount:number},
+    context: ApiRequestContext, signal: AbortSignal) => {
+    const checksum = await sha256(await inspected.blob.arrayBuffer());
+    const expectedDigest = await sha256(timesheetApprovalObservation(filters,checksum));
+    signal.throwIfAborted();
+    const result = await api.requestWithContext<ScopedCsvExportResponse>(
+      'POST', approvalDeskPath + '/export', {...filters,expectedDigest}, context, signal);
+    signal.throwIfAborted();
+    if (result?.formatVersion !== 'workos.timesheet-approval/1'
+      || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+      || result.fileName !== timesheetApprovalCsvFilename(result.sourceDate)
+      || !Number.isFinite(Date.parse(result.generatedAt)) || result.generatedAt.slice(0,10) !== result.sourceDate
+      || result.recordCount !== inspected.rowCount || result.sha256 !== checksum
+      || typeof result.csv !== 'string' || await sha256(result.csv) !== checksum) {
+      throw new ApiClientError('Timesheet approval export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    signal.throwIfAborted();
+    return result;
+  },
+  getReviewedApprovalRows: async (keys: string[], current: () => boolean): Promise<TimesheetSummary[]> => {
+    const scope = getOrganizationScope();
+    const token = getToken();
+    const backend = await checkBackend();
+    if (!current()) return [];
+    if (!backend) {
+      const requested = new Set(keys);
+      return DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, [])
+        .filter(row => requested.has(row.id || row.employeeId + ':' + row.weekEnding));
+    }
+    if (!scope) throw new ApiClientError('Select an organization scope before refreshing decisions.', {status: 403});
+    const rows: TimesheetSummary[] = [];
+    const employeeMap = new Map<string, Employee>();
+    for (let offset = 0; offset < keys.length; offset += 25) {
+      if (!current()) return [];
+      const ids = keys.slice(offset, offset + 25).join(',');
+      const response = await api.requestWithContext<ApprovalDeskResponse>('GET',
+        approvalDeskPath + '?' + new URLSearchParams({ids}), undefined, {scope, token});
+      rows.push(...response.rows.map(row => normalizeTimesheetSummary(row, employeeMap)));
+    }
+    return rows;
+  },
   getAll: async (view?: 'approval'): Promise<TimesheetSummary[]> => {
     if (await checkBackend()) {
       const directReportReview = view === 'approval' && authService.getCurrentUser()?.role === 'TeamLead';
@@ -738,7 +843,19 @@ const findLocalLeavePolicyForEmployee = (employee: Employee) => {
     || policies.find(policy => policy.status === 'Active' && policy.country.toLowerCase() === 'global');
 };
 
-const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: string, year: number, asOfDate: string) => {
+const localLeaveUsage = (balance: LeaveBalance, requests: LeaveRequest[]) => {
+  const matching = requests.filter(request => request.employeeId === balance.employeeId &&
+    request.leaveTypeId === balance.leaveTypeId && leaveYear(request.startDate) === balance.year);
+  const days = (status: LeaveRequest['status']) => matching.filter(request => request.status === status)
+    .reduce((sum, request) => sum + request.totalDays, 0);
+  const usedDays = days('Approved');
+  const pendingDays = days('Submitted');
+  const availableDays = Math.max(0, balance.openingDays + balance.accruedDays + balance.adjustedDays - usedDays - pendingDays);
+  return {usedDays, pendingDays, availableDays};
+};
+
+const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: string, asOfDate: string, requestedDays: number, otherRequests: LeaveRequest[]) => {
+  const year = leaveYear(asOfDate);
   const leaveTypes = DataStorage.get<LeaveType[]>(STORAGE_KEYS.LEAVE_TYPES, []);
   const leaveType = leaveTypes.find(type => type.id === leaveTypeId && type.active);
   if (!leaveType) throw new Error('Leave request must reference an active leave type.');
@@ -749,7 +866,7 @@ const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: stri
     throw new Error('Selected leave type is not enabled in the employee leave policy.');
   }
 
-  if (!leaveType.paid) return { leaveType, policy, balance: undefined };
+  if (!leaveType.paid) return;
 
   const accruedDays = calculateLocalAccruedLeaveDays(policy, asOfDate);
   const balances = DataStorage.get<LeaveBalance[]>(STORAGE_KEYS.LEAVE_BALANCES, []);
@@ -759,38 +876,32 @@ const ensureLocalLeaveBalanceForRequest = (employee: Employee, leaveTypeId: stri
     balance.year === year
   );
 
-  if (!existing) {
-    const nextBalance: LeaveBalance = {
-      id: crypto.randomUUID(),
-      employeeId: employee.id,
-      employeeName: employee.name,
-      leaveTypeId,
-      leaveTypeName: leaveType.name,
-      policyId: policy?.id,
-      year,
-      openingDays: 0,
-      accruedDays,
-      usedDays: 0,
-      adjustedDays: 0,
-      pendingDays: 0,
-      availableDays: accruedDays,
-      updatedAt: new Date().toISOString(),
-    };
-    DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, [nextBalance, ...balances]);
-  } else if ((policy?.id && existing.policyId !== policy.id) || accruedDays > existing.accruedDays) {
-    DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, balances.map(balance =>
-      balance.id === existing.id
-        ? { ...balance, policyId: policy?.id || balance.policyId, accruedDays: Math.max(balance.accruedDays, accruedDays), updatedAt: new Date().toISOString() }
-        : balance
-    ));
-  }
-
-  const refreshed = refreshLocalLeaveBalances();
-  return {
-    leaveType,
-    policy,
-    balance: refreshed.find(balance => balance.employeeId === employee.id && balance.leaveTypeId === leaveTypeId && balance.year === year),
+  const target: LeaveBalance = existing ? {
+    ...existing,
+    policyId: policy?.id || existing.policyId,
+    accruedDays: Math.max(existing.accruedDays, accruedDays),
+  } : {
+    id: crypto.randomUUID(),
+    employeeId: employee.id,
+    employeeName: employee.name,
+    leaveTypeId,
+    leaveTypeName: leaveType.name,
+    policyId: policy?.id,
+    year,
+    openingDays: 0,
+    accruedDays,
+    usedDays: 0,
+    adjustedDays: 0,
+    pendingDays: 0,
+    availableDays: accruedDays,
+    updatedAt: new Date().toISOString(),
   };
+  const {availableDays} = localLeaveUsage(target, otherRequests);
+  if (availableDays < requestedDays) {
+    throw new Error(`Insufficient leave balance. Available: ${availableDays} day(s), requested: ${requestedDays} day(s).`);
+  }
+  DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, existing ?
+    balances.map(balance => balance.id === existing.id ? target : balance) : [target, ...balances]);
 };
 
 const refreshLocalLeaveBalances = () => {
@@ -801,25 +912,11 @@ const refreshLocalLeaveBalances = () => {
   const employeesById = new Map(employees.map(employee => [employee.id, employee]));
   const leaveTypeById = new Map(leaveTypes.map(type => [type.id, type]));
   const next = balances.map(balance => {
-    const matchingRequests = requests.filter(request =>
-      request.employeeId === balance.employeeId &&
-      request.leaveTypeId === balance.leaveTypeId &&
-      new Date(`${request.startDate}T00:00:00`).getFullYear() === balance.year
-    );
-    const usedDays = matchingRequests
-      .filter(request => request.status === 'Approved')
-      .reduce((sum, request) => sum + request.totalDays, 0);
-    const pendingDays = matchingRequests
-      .filter(request => request.status === 'Submitted')
-      .reduce((sum, request) => sum + request.totalDays, 0);
-    const availableDays = Math.max(0, balance.openingDays + balance.accruedDays + balance.adjustedDays - usedDays - pendingDays);
     return {
       ...balance,
       employeeName: balance.employeeName || employeesById.get(balance.employeeId)?.name,
       leaveTypeName: balance.leaveTypeName || leaveTypeById.get(balance.leaveTypeId)?.name,
-      usedDays,
-      pendingDays,
-      availableDays,
+      ...localLeaveUsage(balance, requests),
       updatedAt: new Date().toISOString(),
     };
   });
@@ -1016,10 +1113,7 @@ export const leaveService = {
       item.id !== request.id
     );
     if (overlapping) throw new Error('Leave request overlaps an existing draft, submitted, or approved request.');
-    const { leaveType, balance } = ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, leaveYear(request.startDate), request.startDate);
-    if (leaveType.paid && balance && balance.availableDays < totalDays) {
-      throw new Error(`Insufficient leave balance. Available: ${balance.availableDays} day(s), requested: ${totalDays} day(s).`);
-    }
+    ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, request.startDate, totalDays, existingRequests);
     const types = DataStorage.get<LeaveType[]>(STORAGE_KEYS.LEAVE_TYPES, []);
     const next: LeaveRequest = {
       ...request,
@@ -1079,10 +1173,7 @@ export const leaveService = {
     const employees = DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []);
     const employee = employees.find(item => item.id === previous.employeeId);
     if (!employee) throw new Error('Leave request employee was not found.');
-    const { leaveType, balance } = ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, leaveYear(request.startDate), request.startDate);
-    if (leaveType.paid && balance && balance.availableDays + previous.totalDays < totalDays) {
-      throw new Error(`Insufficient leave balance. Available: ${balance.availableDays} day(s), requested: ${totalDays} day(s).`);
-    }
+    ensureLocalLeaveBalanceForRequest(employee, request.leaveTypeId, request.startDate, totalDays, existingRequests);
     const types = DataStorage.get<LeaveType[]>(STORAGE_KEYS.LEAVE_TYPES, []);
     const next: LeaveRequest = {
       ...previous,
@@ -1100,16 +1191,24 @@ export const leaveService = {
     DataStorage.logAction(u.id, u.name, u.role, 'Update Leave', 'Leave', `Updated leave request for ${next.employeeName || next.employeeId}`, { entityType: 'LeaveRequest', entityId: next.id, oldValue: previous, newValue: next });
     return next;
   },
-  updateRequestStatus: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string): Promise<LeaveRequest> => {
+  updateRequestStatus: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string,
+    expectedOwnStatus?: 'Submitted' | 'Approved'): Promise<LeaveRequest> => {
+    const ownCancellation = status === 'Cancelled' && expectedOwnStatus !== undefined;
     if (await checkBackend()) {
       const user = authService.getCurrentUser();
       const canApproveLeave = user?.permissions?.includes('leave.approve') || ['Admin', 'HR', 'CountryDirector', 'ProjectManager', 'TeamLead'].includes(user?.role || '');
-      const path = status === 'Cancelled' && !canApproveLeave ? `/api/leave/requests/${id}/cancel` : `/api/leave/requests/${id}/status`;
-      return normalizeLeaveRequest(await api.patch<Record<string, unknown>>(path, { status, comments }));
+      const requestPath = `/api/leave/requests/${encodeURIComponent(id)}`;
+      const selfService = status === 'Cancelled' && (ownCancellation || !canApproveLeave);
+      const path = requestPath + (selfService ? '/cancel' : '/status');
+      const body = ownCancellation ? { comments, expectedStatus: expectedOwnStatus } : { status, comments };
+      return normalizeLeaveRequest(await api.patch<Record<string, unknown>>(path, body));
     }
     const list = DataStorage.get<LeaveRequest[]>(STORAGE_KEYS.LEAVE_REQUESTS, []);
     const previous = list.find(item => item.id === id);
     if (!previous) throw new Error('Leave request was not found.');
+    if (ownCancellation && previous.status !== expectedOwnStatus) {
+      throw new Error('Leave request status changed. Review its current status before cancelling.');
+    }
     if (status === 'Cancelled' && !['Submitted', 'Approved'].includes(previous.status)) {
       throw new Error('Only submitted or approved leave requests can be cancelled.');
     }
@@ -1181,7 +1280,7 @@ export const approvalService = {
       const raw = await api.get<Record<string, unknown>[]>('/api/approvals');
       return raw.map(normalizeApprovalRecord);
     }
-    return getLocalApprovalRecords().filter(canViewLocalApprovalRecord);
+    return getLocalApprovalRecords().map(currentLocalApproval).filter(canViewLocalApprovalRecord);
   },
   decide: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string): Promise<ApprovalRecord> => {
     if (await checkBackend()) {
@@ -1300,7 +1399,7 @@ export const approvalService = {
     if (await checkBackend()) {
       return normalizeApprovalSlaReport(await api.get<Record<string, unknown>>('/api/reports/approval-sla'));
     }
-    const rows = getLocalApprovalRecords();
+    const rows = getLocalApprovalRecords().map(currentLocalApproval);
     const now = Date.now();
     const pending = rows.filter(row => row.status === 'Pending');
     const ages = pending.map(row => Math.max(0, (now - new Date(row.createdAt).getTime()) / 36e5));
@@ -1314,7 +1413,76 @@ export const approvalService = {
   },
 };
 
+type ApprovalDeliveryChannel = 'Email' | 'Teams';
+type ApprovalDeliveryMode = 'Disabled' | 'Optional' | 'Required';
+export type RetainedChannelEvent = 'work_period.submission_due' | 'work_period.submission_overdue'
+  | 'approval.action_required' | 'approval.overdue_or_escalated' | 'approval.completed' | 'assignment.created_or_materially_changed'
+  | 'commercial.approval_required' | 'commercial.risk_threshold_breached' | 'invoice_batch.action_required'
+  | 'invoice_batch.exported_or_billed_confirmed';
+export type ProtectedApprovalChannelPolicy = {
+  id: string;
+  channel: ApprovalDeliveryChannel;
+  revision: number;
+  mode: ApprovalDeliveryMode;
+  locale: string;
+  subject: string;
+  body: string;
+  reason: string;
+  effectiveAt: string;
+};
+export type ProtectedApprovalChannelSettings = {
+  organizationId: string;
+  legalEntityId: string;
+  policies: ProtectedApprovalChannelPolicy[];
+  unroutableAttempts: number;
+  enqueueFailures?: number;
+  enqueueRecovery?: {pending: number; recovered: number; exhausted: number};
+  providers: Record<ApprovalDeliveryChannel, {mode: string; ready: boolean}>;
+};
+export type ProtectedApprovalChannelAttempt = {
+  attemptId: string;
+  deliveryId: string;
+  digestId?: string | null;
+  channel: ApprovalDeliveryChannel;
+  provider: string;
+  status: string;
+  attempt: number;
+  outcome: string | null;
+  code: string | null;
+  statusCode: number | null;
+  attemptedAt: string;
+  nextAttemptAt: string | null;
+};
+const protectedApprovalChannelsPath = '/api/notifications/protected-approval-channels';
+const retainedChannelPath = (event?: RetainedChannelEvent) => {
+  if (!event) return protectedApprovalChannelsPath;
+  const path = event.startsWith('work_period.') ? 'work-period-channels' :
+    event.startsWith('assignment.') ? 'assignment-channels' :
+    event === 'commercial.approval_required' ? 'commercial-prompt-channels' :
+    event === 'commercial.risk_threshold_breached' ? 'commercial-risk-channels' :
+    event === 'invoice_batch.action_required' ? 'invoice-action-channels' :
+    event === 'approval.completed' ? 'approval-completion-channels' :
+    event === 'invoice_batch.exported_or_billed_confirmed' ? 'invoice-success-channels' : 'approval-stage-channels';
+  return `/api/notifications/${path}/${encodeURIComponent(event)}`;
+};
+
+export type NotificationTestOutcome = Pick<NotificationDeliveryAttempt, 'channel' | 'provider' | 'status'>;
+
 export const notificationService = {
+  getProtectedApprovalChannels: (event?: RetainedChannelEvent) =>
+    api.get<ProtectedApprovalChannelSettings>(retainedChannelPath(event)),
+  saveProtectedApprovalChannel: (channel: ApprovalDeliveryChannel, command: {
+    expectedOrganizationId: string;
+    expectedLegalEntityId: string;
+    expectedRevision: number;
+    mode: ApprovalDeliveryMode;
+    locale: string;
+    subject: string;
+    body: string;
+    reason: string;
+  }, event?: RetainedChannelEvent) => api.put<ProtectedApprovalChannelPolicy>(`${retainedChannelPath(event)}/${channel}`, command),
+  getProtectedApprovalAttempts: (event?: RetainedChannelEvent) =>
+    api.get<{attempts: ProtectedApprovalChannelAttempt[]}>(`${retainedChannelPath(event)}/attempts`),
   getAll: async (): Promise<NotificationEvent[]> => {
     if (await checkBackend()) {
       const raw = await api.get<Record<string, unknown>[]>('/api/notifications');
@@ -1359,9 +1527,11 @@ export const notificationService = {
       const raw = await api.get<Record<string, unknown>[]>('/api/notification-preferences');
       return raw.map(normalizeNotificationPreference);
     }
-    return DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
+    return DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, [])
+      .map(row => requiresInAppReceipt(row.eventType) ? {...row, inApp:true} : row);
   },
-  savePreference: async (preference: NotificationPreference): Promise<void> => {
+  savePreference: async (preference: NotificationPreference,
+    frequency?: Pick<NotificationPreference, 'emailFrequency' | 'teamsFrequency'>): Promise<void> => {
     if (await checkBackend()) {
       await api.post('/api/notification-preferences', {
         id: preference.id,
@@ -1370,12 +1540,17 @@ export const notificationService = {
         in_app: preference.inApp,
         email: preference.email,
         teams: preference.teams,
+        email_frequency: frequency?.emailFrequency,
+        teams_frequency: frequency?.teamsFrequency,
       });
       return;
     }
+    if (OPERATIONAL_ALERT_EVENTS.includes(preference.eventType)) throw new Error(operationalAlertPreferenceMessage);
     const list = DataStorage.get<NotificationPreference[]>(STORAGE_KEYS.NOTIFICATION_PREFERENCES, []);
     const idx = list.findIndex(item => item.id === preference.id);
-    if (idx >= 0) list[idx] = preference; else list.push({ ...preference, id: preference.id || crypto.randomUUID() });
+    const next = { ...preference, ...frequency, inApp: requiresInAppReceipt(preference.eventType) || preference.inApp,
+      id: preference.id || crypto.randomUUID() };
+    if (idx >= 0) list[idx] = next; else list.push(next);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_PREFERENCES, list);
   },
   getDeliveryAttempts: async (): Promise<NotificationDeliveryAttempt[]> => {
@@ -1385,15 +1560,19 @@ export const notificationService = {
     }
     return DataStorage.get<NotificationDeliveryAttempt[]>(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, []);
   },
-  sendTestDelivery: async (employeeId: string, channels: Array<'InApp' | 'Email' | 'Teams'>): Promise<void> => {
+  sendTestDelivery: async (employeeId: string, channels: Array<'InApp' | 'Email' | 'Teams'>): Promise<NotificationTestOutcome[]> => {
     if (await checkBackend()) {
-      await api.post('/api/notifications/test-delivery', {
+      const receipt = await api.post<{id: string; event_type: string; deliveryResults?: NotificationTestOutcome[]}>('/api/notifications/test-delivery', {
         employee_id: employeeId,
         channels,
         title: `${productConfig.productName} notification test`,
         body: `This validates configured notification delivery from ${productConfig.productName}.`,
       });
-      return;
+      if (typeof receipt?.id !== 'string' || !receipt.id.trim() || receipt.event_type !== 'TestDelivery'
+        || (receipt.deliveryResults !== undefined && !Array.isArray(receipt.deliveryResults))) {
+        throw new Error('Notification test receipt unavailable.');
+      }
+      return receipt.deliveryResults ?? [];
     }
     const now = new Date().toISOString();
     const event: NotificationEvent = {
@@ -1418,6 +1597,7 @@ export const notificationService = {
     }));
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_EVENTS, [event, ...DataStorage.get<NotificationEvent[]>(STORAGE_KEYS.NOTIFICATION_EVENTS, [])]);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [...attempts, ...DataStorage.get<NotificationDeliveryAttempt[]>(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [])]);
+    return attempts.map(({channel, provider, status}) => ({channel, provider, status}));
   },
 };
 
@@ -1665,12 +1845,14 @@ export const integrationService = {
     });
     return next;
   },
-  sendTeamsActionNotification: async (token: string, recipientEmployeeId: string, title: string, body: string): Promise<TeamsActionToken> => {
+  sendTeamsActionNotification: async (token: string, recipientEmployeeId: string, title: string, body: string,
+    retryAfterAttemptId?: string): Promise<TeamsActionToken> => {
     if (await checkBackend()) {
       return normalizeTeamsActionToken(await api.post<Record<string, unknown>>(`/api/integrations/teams-action-tokens/${encodeURIComponent(token)}/send`, {
         recipient_employee_id: recipientEmployeeId,
         title,
         body,
+        ...(retryAfterAttemptId ? {retry_after_attempt_id:retryAfterAttemptId} : {}),
       }));
     }
     const tokens = DataStorage.get<TeamsActionToken[]>(STORAGE_KEYS.INTEGRATION_TEAMS_ACTION_TOKENS, []);
@@ -1678,12 +1860,20 @@ export const integrationService = {
     if (!existing) throw new Error('Teams action token was not found.');
     const appOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'http://localhost:3000';
     const actionUrl = `${appOrigin}/teams/actions/${encodeURIComponent(token)}`;
+    const events = DataStorage.get<NotificationEvent[]>(STORAGE_KEYS.NOTIFICATION_EVENTS, []);
+    const eventBody = `${body}\n\nAction link: ${actionUrl}`;
+    const retained = events.find(event => event.eventType === 'TeamsAction' && event.recipientEmployeeId === recipientEmployeeId &&
+      event.body.endsWith(`\n\nAction link: ${actionUrl}`));
+    if (retained) {
+      if (retained.title !== title || retained.body !== eventBody) throw new Error('Teams action delivery already has a different request.');
+      return {...existing, actionUrl, notificationId:retained.id, deliveryStatus:'Simulated'};
+    }
     const notificationEvent: NotificationEvent = {
       id: crypto.randomUUID(),
       recipientEmployeeId,
       eventType: 'TeamsAction',
       title,
-      body: `${body}\n\nAction link: ${actionUrl}`,
+      body: eventBody,
       entityType: existing.entityType,
       entityId: existing.entityId,
       severity: 'Info',
@@ -1698,7 +1888,7 @@ export const integrationService = {
       responseMetadata: { mode: 'mock', actionUrl, deterministic: true },
       attemptedAt: new Date().toISOString(),
     };
-    DataStorage.set(STORAGE_KEYS.NOTIFICATION_EVENTS, [notificationEvent, ...DataStorage.get<NotificationEvent[]>(STORAGE_KEYS.NOTIFICATION_EVENTS, [])]);
+    DataStorage.set(STORAGE_KEYS.NOTIFICATION_EVENTS, [notificationEvent, ...events]);
     DataStorage.set(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [attempt, ...DataStorage.get<NotificationDeliveryAttempt[]>(STORAGE_KEYS.NOTIFICATION_DELIVERY_ATTEMPTS, [])]);
     writeLocalIntegrationLog({
       provider: 'teams',
@@ -1818,6 +2008,18 @@ export const adminService = {
     }
     // Local evidence is permitted only in explicitly configured test/demo mode.
     return DataStorage.get<AuditLog[]>(STORAGE_KEYS.AUDIT_LOGS, []);
+  },
+  exportScopedAuditHistory: async (selection: {rowIds: string[]} | {mode:'traceability'}, context: ApiRequestContext) => {
+    const result = await api.requestWithContext<{fileName:string; generatedAt:string; recordCount:number; sha256:string; csv:string}>(
+      'POST', '/api/v1/audit-logs/export', selection, context,
+    );
+    if (!/^audit-logs-\d{4}-\d{2}-\d{2}\.csv$/.test(result?.fileName)
+      || !Number.isInteger(result.recordCount) || result.recordCount < 0 || result.recordCount > 500
+      || ('rowIds' in selection && result.recordCount !== selection.rowIds.length) || !/^[a-f0-9]{64}$/.test(result.sha256)
+      || typeof result.csv !== 'string' || !result.csv) {
+      throw new ApiClientError('Audit export response is unavailable.', {status: 503});
+    }
+    return result;
   },
   getAuditLogs: async (): Promise<AuditLog[]> => {
     if (!hasPermission(authService.getCurrentUser(), 'audit.view')) {
@@ -2042,6 +2244,30 @@ export const adminService = {
       log: raw.log && typeof raw.log === 'object' ? normalizeImportExportLog(raw.log as Record<string, unknown>) : undefined,
     };
   },
+  runVersionedCommercialDraftImport: async (request: {
+    rows: CsvImportRow[];
+    dryRun: boolean;
+    idempotencyKey: string;
+    previewBatchId?: string;
+  }, expectedScope?: OrganizationScope | null): Promise<VersionedImportResult> => {
+    if (!(await checkBackend())) throw new Error('Commercial draft import requires the backend.');
+    assertExpectedImportScope(expectedScope);
+    const raw = await api.postWithHeaders<Record<string, unknown>>('/api/v1/imports/commercial-drafts/apply', {
+      schemaVersion: commercialDraftImportSchema, dryRun: request.dryRun, rows: request.rows,
+      ...(request.previewBatchId && {previewBatchId: request.previewBatchId}),
+    }, {'Idempotency-Key': request.idempotencyKey});
+    const log = raw.log && typeof raw.log === 'object' ? raw.log as Record<string, unknown> : undefined;
+    return {
+      status: raw.status as ImportExportLog['status'],
+      totalRows: Number(raw.totalRows ?? request.rows.length),
+      validRows: Number(raw.validRows ?? 0),
+      errorRows: Number(raw.errorRows ?? 0),
+      errors: Array.isArray(raw.errors) ? raw.errors as ImportApplyError[] : [],
+      log: log ? normalizeImportExportLog(log) : undefined,
+      schemaVersion: typeof log?.schema_version === 'string' ? log.schema_version : '',
+      dryRun: log?.dry_run === true,
+    };
+  },
   runVersionedProjectImport: async (request: {
     fileName: string;
     rows: CsvImportRow[];
@@ -2238,7 +2464,12 @@ export const adminService = {
   },
   getPermissionConfig: async (): Promise<PermissionConfig> => {
     if (await checkBackend()) {
-      return normalizePermissionConfig(await api.get<Record<string, unknown>>('/api/permissions/config'));
+      const raw = await api.get<Record<string, unknown>>('/api/permissions/config');
+      if (!Array.isArray(raw.role_permissions ?? raw.rolePermissions) ||
+          !Array.isArray(raw.user_grants ?? raw.userGrants) || !Array.isArray(raw.users)) {
+        throw new Error('Permission settings could not be read.');
+      }
+      return normalizePermissionConfig(raw);
     }
     requireLocalPermissionManager();
     DataStorage.ensureUserAccounts();
@@ -2263,10 +2494,28 @@ export const adminService = {
       })),
     };
   },
-  setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean): Promise<void> => {
+  getPermissionPreview: async (userId: string, role: UserRole): Promise<PermissionKey[]> => {
     if (await checkBackend()) {
-      await api.patch(`/api/permissions/roles/${roleName}`, { permissionKey, enabled });
-      return;
+      const result = await api.get<{permissions: PermissionKey[]}>(
+        '/api/permissions/users/' + encodeURIComponent(userId) + '/preview?' + new URLSearchParams({role}),
+      );
+      return result.permissions;
+    }
+    requireLocalPermissionManager();
+    const {users, rolePermissions, userGrants} = await adminService.getPermissionConfig();
+    const user = users.find(account => account.id === userId && account.status === 'Active' && account.roles.includes(role));
+    if (!user) throw new Error('The account or assigned role is unavailable.');
+    const roleKeys = rolePermissions.filter(setting => setting.roleName === role && setting.enabled).map(setting => setting.permissionKey);
+    const grantKeys = userGrants.filter(grant => grant.userId === userId).map(grant => grant.permissionKey);
+    return [...new Set([...roleKeys, ...grantKeys])].filter(key => key !== 'permissions.manage' || role === 'Admin');
+  },
+  setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean): Promise<RolePermissionSetting> => {
+    if (await checkBackend()) {
+      const saved = await api.patch<Record<string, unknown>>('/api/permissions/roles/' + roleName, { permissionKey, enabled });
+      if (saved.role_name !== roleName || saved.permission_key !== permissionKey || saved.enabled !== enabled) {
+        throw new Error('The permission change receipt could not be verified.');
+      }
+      return {roleName, permissionKey, enabled, updatedAt: typeof saved.updated_at === 'string' ? saved.updated_at : undefined};
     }
     requireLocalPermissionManager();
     const permission = PERMISSION_DEFINITIONS.find(item => item.key === permissionKey);
@@ -2283,21 +2532,22 @@ export const adminService = {
       throw new Error('Admin permission management cannot be disabled.');
     }
     const settings = DataStorage.get<RolePermissionSetting[]>(STORAGE_KEYS.PERMISSION_ROLE_SETTINGS, buildDefaultRolePermissionSettings());
-    const next = settings.map(item =>
-      item.roleName === roleName && item.permissionKey === permissionKey
-        ? { ...item, enabled, updatedAt: new Date().toISOString() }
-        : item
-    );
-    DataStorage.set(STORAGE_KEYS.PERMISSION_ROLE_SETTINGS, next);
+    const updated = {roleName, permissionKey, enabled, updatedAt: new Date().toISOString()};
+    const others = settings.filter(item => item.roleName !== roleName || item.permissionKey !== permissionKey);
+    DataStorage.set(STORAGE_KEYS.PERMISSION_ROLE_SETTINGS, [...others, updated]);
     const u = actor();
     DataStorage.logAction(u.id, u.name, u.role, 'Update Role Permission', 'Permissions', `${enabled ? 'Enabled' : 'Disabled'} ${permissionKey} for ${roleName}`, { entityType: 'RolePermission', entityId: `${roleName}:${permissionKey}` });
     if (authService.getCurrentUser()?.role === roleName) {
       await authService.refreshSession();
     }
+    return updated;
   },
   grantUserPermission: async (userId: string, permissionKey: PermissionKey): Promise<UserPermissionGrant> => {
     if (await checkBackend()) {
       const raw = await api.post<Record<string, unknown>>('/api/permissions/user-grants', { userId, permissionKey });
+      if (typeof raw.id !== 'string' || !raw.id || raw.user_id !== userId || raw.permission_key !== permissionKey) {
+        throw new Error('The user grant receipt could not be verified.');
+      }
       return normalizePermissionConfig({ user_grants: [raw] }).userGrants[0];
     }
     requireLocalPermissionManager();
@@ -2339,7 +2589,8 @@ export const adminService = {
   },
   deleteUserPermissionGrant: async (grantId: string): Promise<void> => {
     if (await checkBackend()) {
-      await api.delete(`/api/permissions/user-grants/${grantId}`);
+      const receipt = await api.delete<{status?: string}>('/api/permissions/user-grants/' + encodeURIComponent(grantId));
+      if (receipt.status !== 'ok') throw new Error('The grant removal receipt could not be verified.');
       return;
     }
     requireLocalPermissionManager();
@@ -2718,6 +2969,7 @@ const buildLocalUtilizationReport = async (mode: UtilizationReportMode, months =
     sourceDate,
     forecastMonths: mode === 'forecast' ? months : null,
     expectedWeeklyHours: settings.expectedWeeklyHours,
+    localDemo: true,
     thresholds: {
       high: settings.utilizationThresholdHigh,
       low: settings.utilizationThresholdLow,
@@ -2743,7 +2995,115 @@ const getBackendUtilizationReport = async (path: string): Promise<UtilizationRep
   return normalizeUtilizationReport(raw);
 };
 
+type PlannedUtilizationSelection = {date:string; expectedToken:string; workerIds:string[]};
+export type ActualWorklogFilters = {sourceDate:string;month:string;status:'Consolidated'|'Approved Only'|'Pending Review'}
+  & ({mode:'global'} | {mode:'visible';search:string});
+export type ForecastUtilizationFilters = {
+  sourceDate:string; horizonMonths:number; department:string|null; search:string;
+};
+type ScopedCsvExportResponse = {
+  fileName:string; formatVersion:string; sourceDate:string; generatedAt:string; recordCount:number; sha256:string; csv:string;
+};
+
+const catalogReports = {
+  'employee-directory': {label:'Employee Master', file:/^(?:[\p{L}\p{N}_-]+-)?employees\.csv$/u},
+  'client-master': {label:'Client Master', file:/^(?:[\p{L}\p{N}_-]+-)?clients\.csv$/u},
+  'project-master': {label:'Project Master', file:/^(?:[\p{L}\p{N}_-]+-)?projects\.csv$/u},
+  'worklog-audit': {label:'Worklog Audit', file:/^(?:[\p{L}\p{N}_-]+-)?timesheets\.csv$/u},
+  'allocation-matrix': {label:'Allocation Matrix', file:/^(?:[\p{L}\p{N}_-]+-)?allocations\.csv$/u},
+};
+
+export type CatalogReport = keyof typeof catalogReports;
+
+export const exportCatalogReport = async (resource: CatalogReport, context: ApiRequestContext) => {
+  const {label,file} = catalogReports[resource];
+  const result = await api.requestWithContext<ScopedCsvExportResponse>('POST', '/api/reports/' + resource + '/export', {}, context);
+  if (result?.formatVersion !== 'workos.' + resource + '/1'
+    || !file.test(result.fileName)
+    || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+    || !Number.isFinite(Date.parse(result.generatedAt))
+    || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
+    || typeof result.csv !== 'string' || (result.recordCount > 0) !== Boolean(result.csv)
+    || !/^[a-f0-9]{64}$/.test(result.sha256) || await sha256(result.csv) !== result.sha256) {
+    throw new ApiClientError(label + ' export could not be confirmed. Check export history before retrying.', {status:503});
+  }
+  return result;
+};
+
+export type OperationalRegister = 'employee-master' | 'project-registry' | 'allocation-control';
+export type OperationalRegisterFilters = Record<string,string|null>;
+export const exportOperationalRegister = async (
+  register:OperationalRegister, date:string, filters:OperationalRegisterFilters,
+  rowIds:string[], inspectedCsv:string, context:RateContext,
+) => {
+  const checksum = await sha256(inspectedCsv);
+  const expectedDigest = await sha256(operationalRegisterTokenInput(register,date,filters,rowIds,checksum));
+  if (!isRateContextCurrent(context)) return null;
+  const result = await api.requestWithContext<ScopedCsvExportResponse>(
+    'POST', '/api/reports/' + register + '/export', {date,filters,rowIds,expectedDigest}, context);
+  if (!isRateContextCurrent(context)) return null;
+  if (result?.formatVersion !== 'workos.' + register + '/1' || result.fileName !== operationalRegisterFilename(register)
+    || result.sourceDate !== date || result.recordCount !== rowIds.length
+    || !Number.isFinite(Date.parse(result.generatedAt)) || result.sha256 !== checksum || result.csv !== inspectedCsv) {
+    throw new ApiClientError('Export response could not be confirmed.',{status:503});
+  }
+  return result;
+};
+
+const readUtilizationExport = async (
+  resource: 'utilization-analysis' | 'planned-utilization',
+  command: PlannedUtilizationSelection | null,
+  context: ApiRequestContext,
+) => {
+  const result = await api.requestWithContext<ScopedCsvExportResponse>(
+    'POST', `/api/reports/${resource}/export`, command ?? {}, context);
+  const validFile = command
+    ? result?.fileName === 'planned-utilization-export.csv'
+    : /^(?:[\p{L}\p{N}_-]+-)?utilization-report\.csv$/u.test(result?.fileName);
+  if (result?.formatVersion !== `workos.${resource}/1`
+    || !validFile || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
+    || !Number.isFinite(Date.parse(result.generatedAt))
+    || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
+    || (command && (result.sourceDate !== command.date || result.recordCount !== command.workerIds.length))
+    || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.csv !== 'string' || !result.csv) {
+    throw new ApiClientError('Utilization export response is unavailable. Check export history before retrying.', {status:503});
+  }
+  return result;
+};
+
 export const utilizationReportService = {
+  exportAnalysis: (context: ApiRequestContext) => readUtilizationExport('utilization-analysis', null, context),
+  exportPlanned: (command: PlannedUtilizationSelection, context: ApiRequestContext) =>
+    readUtilizationExport('planned-utilization', command, context),
+  exportActual: async (filters: ActualWorklogFilters, selection: {observation:string;csv:string;ids:unknown[]}, context: RateContext) => {
+    const expectedDigest = await sha256(selection.observation);
+    if (!isRateContextCurrent(context)) return null;
+    const result = await api.requestWithContext<ScopedCsvExportResponse>(
+      'POST', '/api/reports/actual-utilization/export', {...filters,expectedDigest}, context);
+    if (!isRateContextCurrent(context)) return null;
+    if (result?.formatVersion !== 'workos.actual-utilization/1'
+      || result.fileName !== actualWorklogFilename(filters.mode) || result.sourceDate !== filters.sourceDate
+      || result.recordCount !== selection.ids.length || result.csv !== selection.csv
+      || !Number.isFinite(Date.parse(result.generatedAt)) || !/^[a-f0-9]{64}$/.test(result.sha256)) {
+      throw new ApiClientError('Actual utilization export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    return result;
+  },
+  exportForecast: async (filters: ForecastUtilizationFilters,
+    selection: {observation:string; csv:string; ids:string[]}, context: RateContext) => {
+    const [expectedDigest, checksum] = await Promise.all([sha256(selection.observation), sha256(selection.csv)]);
+    if (!isRateContextCurrent(context)) return null;
+    const result = await api.requestWithContext<ScopedCsvExportResponse>(
+      'POST', '/api/reports/forecast-utilization/export', {...filters,expectedDigest}, context);
+    if (!isRateContextCurrent(context)) return null;
+    if (result?.formatVersion !== 'workos.forecast-utilization/1'
+      || result.fileName !== forecastUtilizationFilename || result.sourceDate !== filters.sourceDate
+      || result.recordCount !== selection.ids.length || result.csv !== selection.csv
+      || !Number.isFinite(Date.parse(result.generatedAt)) || result.sha256 !== checksum) {
+      throw new ApiClientError('Forecast export response is unavailable. Check export history before retrying.', {status:503});
+    }
+    return result;
+  },
   getPlanned: async (): Promise<UtilizationReport> => {
     return (await getBackendUtilizationReport('/api/reports/planned-utilization'))
       ?? buildLocalUtilizationReport('planned');
@@ -2758,11 +3118,66 @@ export const utilizationReportService = {
   },
 };
 
+const dashboardReportPath = '/api/reports/dashboard';
+
+async function fetchDashboardReport(context?: ApiRequestContext): Promise<DashboardReport | null> {
+  if (!(await checkBackend())) return null;
+  const report = context
+    ? await api.requestWithContext<Record<string, unknown>>('GET', dashboardReportPath, undefined, context)
+    : await api.get<Record<string, unknown>>(dashboardReportPath);
+  return normalizeDashboardReport(report);
+}
+
+let pendingDashboardReport: { owner: string; request: ReturnType<typeof fetchDashboardReport> } | undefined;
+
 export const dashboardService = {
   getKPIData: async () => [],
-  getReport: async (): Promise<DashboardReport | null> => {
-    if (!(await checkBackend())) return null;
-    return normalizeDashboardReport(await api.get<Record<string, unknown>>('/api/reports/dashboard'));
+  getReport: () => {
+    const user = authService.getCurrentUser();
+    const scope = getOrganizationScope();
+    if (!user || !scope) return fetchDashboardReport();
+
+    const token = getToken();
+    const owner = JSON.stringify([user.id, user.employeeId, user.role, user.permissionRole,
+      [...getEffectivePermissions(user)].sort(), scope.organizationId, scope.legalEntityId, token]);
+    if (pendingDashboardReport?.owner === owner) return pendingDashboardReport.request;
+
+    const request = fetchDashboardReport({scope, token}).finally(() => {
+      if (pendingDashboardReport?.request === request) pendingDashboardReport = undefined;
+    });
+    pendingDashboardReport = {owner, request};
+    return request;
+  },
+  getWorkspace: async () => {
+    const connected = await checkBackend();
+    const common = Promise.all([
+      employeeService.getDirectory(), projectService.getAll(), adminService.getCountryDirectors(), adminService.getSettings(),
+    ]);
+    if (!connected) {
+      const [employees, projects, directors, settings] = await common;
+      const timesheets = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
+      return {employees, projects, directors, settings, dashboardReport: null,
+        allocations: DataStorage.get<Allocation[]>(STORAGE_KEYS.ALLOCATIONS, []),
+        pendingTimesheets: timesheets.filter(sheet => sheet.status === 'Submitted').length};
+    }
+
+    const [[employees, projects, directors, settings], rawAllocations, overview, dashboardReport] = await Promise.all([
+      common,
+      api.get<Record<string, unknown>[]>('/api/allocations'),
+      api.get<{pending_timesheets: number; latest_approved: Array<{employee_id: string; week_ending: string; billable_hours: number}>}>('/api/v1/timesheets/overview'),
+      dashboardService.getReport().catch(() => null),
+    ]);
+    const projectsById = new Map(projects.map(project => [project.id, project]));
+    const allocations = rawAllocations.map(row => normalizeAllocation(row, projectsById));
+    const latestApproved = overview.latest_approved.map(row => ({
+      employeeId: row.employee_id,
+      weekEnding: row.week_ending,
+      billableHours: Number(row.billable_hours),
+      status: 'Approved' as const,
+    }));
+    return {employees: enrichEmployees(employees, allocations, projects, latestApproved, settings),
+      projects, allocations, directors, settings, dashboardReport,
+      pendingTimesheets: dashboardReport?.pendingTimesheets ?? overview.pending_timesheets};
   },
 };
 
