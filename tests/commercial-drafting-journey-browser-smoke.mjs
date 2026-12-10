@@ -1,3 +1,4 @@
+import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
 import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
@@ -651,6 +652,25 @@ const verifyCommercialDrafting = async reversalScenario => {
     await verifyIndependentDecision(third,archived.body.record.review);
     assert.equal((await pool.query("select count(*)::int n from audit_logs where entity_type='Retainer Statement Review'")).rows[0].n,2);
     await assert.rejects(pool.query("update commercial_retainer_reviews set reason='Synthetic rewrite' where statement_id=$1",[third.id]));
+    if (currentSchema) {
+      await verifyRetainerBaseStatement({pool,request:apiRequest,statementPath,record:archived.body.record,
+        rejected:rejected.body.record,finance,reader:identities.reader,scope});
+      await reviewButton('Review period statement').click();
+      await reviewButton('Inspect statement 5').click();
+      const fx=independent.page.getByRole('region',{name:'Retainer base-currency statement',exact:true});
+      await fx.getByRole('button',{name:'Inspect base-currency statement',exact:true}).click();
+      await fx.getByRole('heading',{name:'Retained base-currency statement revision 2',exact:true}).waitFor();
+      await fx.getByText('USD 4375.00 total · Base fee 4375.00 · Overage 0.00',{exact:true}).waitFor();
+      await fx.getByRole('button',{name:'Previous base-currency statement revision',exact:true}).click();
+      await fx.getByText('USD 1750.00 total · Base fee 1750.00 · Overage 0.00',{exact:true}).waitFor();
+      await fx.getByRole('button',{name:'Inspect base-currency statement',exact:true}).click();
+      await fx.getByRole('heading',{name:'Retained base-currency statement revision 2',exact:true}).waitFor();
+      await fx.getByLabel('Statement conversion decimal places',{exact:true}).selectOption('3');
+      await fx.getByLabel('Statement conversion rounding',{exact:true}).selectOption('HALF_EVEN');
+      await fx.getByLabel('Statement conversion reason',{exact:true}).fill('Synthetic reporting at three decimal places');
+      await fx.getByRole('button',{name:'Retain base-currency statement',exact:true}).click();
+      await fx.getByText('USD 4375.000 total · Base fee 4375.000 · Overage 0.000',{exact:true}).waitFor();
+    }
     const registerPath=scopedStatementPath+'/register',issueGrant='commercial.retainer_eligibility.issue';
     const retainerClosurePath='/lifecycle/Contract/'+savedRetainer.result.id+'/readiness';
     const pendingRetainerPeriods=async(identity=finance)=>{

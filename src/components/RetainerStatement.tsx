@@ -1,3 +1,4 @@
+import {RetainerBaseStatement} from './RetainerBaseStatement';
 import {hasRatePermission} from '../services/rateCandidates';
 import {useState} from 'react';
 import {commercialDraftingService, isCommercialDraftingContextCurrent, type CommercialDraftingContext, type ContractTerms} from '../services/commercialDrafting';
@@ -27,6 +28,8 @@ export function RetainerStatement({contractId,version,startsOn,context}:{
   if (!isCommercialDraftingContextCurrent(context)) return null;
   const evidence=(archived ?? current)?.evidence;
   const latest=current?.history[0];
+  const reviewed=archived?.record;
+  const periodEnd=version.retainerPeriods?.find(period=>period.startsOn===startsOn)?.endsOn;
   const renewal=Boolean(current?.sourceHash && current.sourceHash===latest?.sourceHash && latest.currentPreparer && !latest.review);
   return <section aria-label={'Retainer statement '+startsOn}>
     <button type="button" disabled={busy} className="underline" onClick={()=>load()}>Review period statement</button>
@@ -44,6 +47,10 @@ export function RetainerStatement({contractId,version,startsOn,context}:{
     {current && !archived && !current.evidence && <p>Resolve excess-hour pricing to prepare this period.</p>}
     {current?.evidence && !current.evidence.closed && !archived && <p>This service period is open. Its statement can be prepared after the UTC end date.</p>}
     {archived?.record?.review && <p>{archived.record.review.decision} · {archived.record.review.activeRole} · {archived.record.review.createdAt} · {archived.record.review.reason}</p>}
+    {canDecide && reviewed?.review?.decision==='Approved' && periodEnd &&
+      <RetainerBaseStatement key={reviewed.id} context={context}
+        source={{contractId,versionId:version.id,startsOn,endsOn:periodEnd,currency:version.currency,
+          statementId:reviewed.id,reviewId:reviewed.review.id}} />}
     {canDecide && archived?.record?.currentPreparer && !archived.record.review && current?.history[0]?.id===archived.record.id &&
       current.sourceHash===archived.record.sourceHash && <div><label>Review reason<input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
       {(['Approved','Rejected'] as const).map(decision=><button key={decision} type="button" disabled={busy || reason.trim().length<3}

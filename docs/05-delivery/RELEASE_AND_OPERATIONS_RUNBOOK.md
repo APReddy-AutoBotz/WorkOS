@@ -1911,3 +1911,7 @@ To retain period totals in organization base currency, open a retained T&M perio
 ### Retain a base-currency fixed-fee forecast
 
 Inspect the fixed-fee completion forecast and open Inspect base-currency forecast on the selected version. Check the directed rate for the retained work-through date, choose decimal places and rounding, then record the conversion reason. Both expected revenue and a complete labor cost estimate are required. After an uncertain outcome, retry the original conversion. After a conflict, inspect the dated rate and latest revision again. Migration 236 adds append-only reporting history. Preserve this history along with the original forecast and audit records during application recovery.
+
+### Retain a base-currency retainer statement
+
+Open the retained statement with retainer review access and inspect its independent approval. Select Inspect base-currency statement to view the rate for the inclusive service-period end. Select decimal places and rounding and record the reporting reason. Recover an uncertain save by retrying the original command. Reopen earlier revisions from the same statement. Migration 237 adds the reporting history and requires no backfill. Keep the statements, approvals, rate revisions and audit records together when restoring from backup.

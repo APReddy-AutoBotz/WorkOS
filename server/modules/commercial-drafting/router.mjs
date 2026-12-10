@@ -1,4 +1,6 @@
-import {fixedFeeBaseForecast,baseForecastQuery,baseForecastCommand} from './fixed-fee-base-forecast.mjs';
+import {fixedFeeBaseForecast} from './fixed-fee-base-forecast.mjs';
+import {baseCurrencyRevisionQuery,baseCurrencyRevisionCommand} from './base-currency-revision.mjs';
+import {retainerBaseStatement} from './retainer-base-statement.mjs';
 import {assignmentCommand as poRiskAssignments,orderAssignments} from './purchase-order-assignments.mjs';
 import {fixedFeeStatement,fixedFeeStatementCommand,fixedFeeStatementGrant,fixedFeeStatementQuery} from './fixed-fee-statement.mjs';
 import {fixedFeeProgress,progressCommand,progressGrant,progressQuery} from './fixed-fee-progress.mjs';
@@ -114,6 +116,9 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='PCE01')res.status(403).json({error:{code:'PROJECT_COST_DENIED',message:'Independent scoped finance authority is required.'}});
       else if(error?.code==='PCE02')res.status(409).json({error:{code:'PROJECT_COST_INVALID',message:'Review the project dates and current cost decision.'}});
       else if(permission===forecastGrant && error?.code==='MEC03')res.status(409).json({error:{code:'FORECAST_SOURCE_CHANGED',message:'The retained forecast work or labor-cost evidence did not match. Inspect the current forecast again.'}});
+      else if(error?.code==='RFX01')res.status(403).json({error:{code:'RETAINER_BASE_DENIED',message:'Current retainer review access is required.'}});
+      else if(error?.code==='RFX02')res.status(409).json({error:{code:'RETAINER_BASE_CHANGED',message:'Inspect the approved statement, dated rate and latest conversion again.'}});
+      else if(error?.code==='RFX03')res.status(409).json({error:{code:'RETAINER_BASE_AUDIT_UNAVAILABLE',message:'The statement conversion could not be retained with its audit evidence.'}});
       else if(error?.code==='FFC01')res.status(403).json({error:{code:'BASE_FORECAST_DENIED',message:'Current forecast and margin access are required.'}});
       else if(error?.code==='FFC02')res.status(409).json({error:{code:'BASE_FORECAST_CHANGED',message:'Inspect the dated rate and latest conversion again.'}});
       else if(error?.code==='FFC03')res.status(409).json({error:{code:'BASE_FORECAST_AUDIT_UNAVAILABLE',message:'The forecast conversion could not be retained with its audit evidence.'}});
@@ -230,8 +235,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   router.post(forecastPath,handle(forecastCommand,true,(c,r,i)=>fixedFeeForecast(c,r,i,buildEmployeeScopeWhere,audit),forecastGrant,true));
   const baseForecastPath=forecastPath+'/:forecastId/base-currency';
   router.all(baseForecastPath,(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
-  router.get(baseForecastPath,handle(baseForecastQuery,false,(c,r,i)=>fixedFeeBaseForecast(c,r,i,buildEmployeeScopeWhere)));
-  router.post(baseForecastPath,handle(baseForecastCommand,true,(c,r,i)=>fixedFeeBaseForecast(c,r,i,buildEmployeeScopeWhere,audit),forecastGrant));
+  router.get(baseForecastPath,handle(baseCurrencyRevisionQuery,false,(c,r,i)=>fixedFeeBaseForecast(c,r,i,buildEmployeeScopeWhere)));
+  router.post(baseForecastPath,handle(baseCurrencyRevisionCommand,true,(c,r,i)=>fixedFeeBaseForecast(c,r,i,buildEmployeeScopeWhere,audit),forecastGrant));
   const fixedCostPath='/engagements/:id/fixed-fee-costs';
   router.get(fixedCostPath,handle(effortMonth,false,(c,r,i)=>fixedFeeCosts(c,r,i,buildEmployeeScopeWhere)));
   router.post(fixedCostPath,handle(fixedCostCommand,true,(c,r,i)=>fixedFeeCosts(c,r,i,buildEmployeeScopeWhere,audit),fixedCostGrant));
@@ -256,6 +261,10 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   router.all(statementPath+'/review',(req,res,next)=>{res.set('Cache-Control','no-store');next();});
   router.get(statementPath+'/review',handle(statementQuery,false,(c,r,q)=>retainerStatement(c,r,buildEmployeeScopeWhere,{query:q,review:true})));
   router.post(statementPath+'/review',handle(reviewCommand,true,(c,r,command)=>retainerStatement(c,r,buildEmployeeScopeWhere,{command,audit,review:true}),reviewGrant,true));
+  const baseStatementPath=statementPath+'/:statementId/base-currency';
+  router.all(baseStatementPath,(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+  router.get(baseStatementPath,handle(baseCurrencyRevisionQuery,false,(c,r,i)=>retainerBaseStatement(c,r,i,buildEmployeeScopeWhere)));
+  router.post(baseStatementPath,handle(baseCurrencyRevisionCommand,true,(c,r,i)=>retainerBaseStatement(c,r,i,buildEmployeeScopeWhere,audit),reviewGrant));
   router.all(statementPath,(req,res,next)=>{res.set('Cache-Control','no-store');next();});
   router.get(statementPath,handle(statementQuery,false,(c,r,q)=>retainerStatement(c,r,buildEmployeeScopeWhere,{query:q})));
   router.post(statementPath,handle(statementCommand,true,(c,r,command)=>retainerStatement(c,r,buildEmployeeScopeWhere,{command,audit}),statementGrant,true));

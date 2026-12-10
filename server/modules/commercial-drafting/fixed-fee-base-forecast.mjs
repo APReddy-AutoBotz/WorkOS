@@ -1,15 +1,11 @@
 import {z} from 'zod';
+import {isBaseCurrencyReplay} from './base-currency-revision.mjs';
 import {assertElapsedReadScope} from './fixed-fee-elapsed.mjs';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
 
 const id=z.string().uuid();
-const positive=z.coerce.number().int().min(1).max(2147483647);
-export const baseForecastQuery=z.object({revision:positive.optional()}).strict();
-export const baseForecastCommand=z.object({
-  rateId:id,previousId:id.nullable(),requestId:id,precision:z.number().int().min(0).max(4),
-  rounding:z.enum(['HALF_UP','HALF_EVEN','DOWN']),reason:z.string().trim().min(3).max(1000),
-}).strict();
+
 const scoped='organization_id=$1 and legal_entity_id=$2';
 const projection='id,forecast_id as "forecastId",rate_id as "rateId",revision,previous_id as "previousId",'
   +'precision,rounding,rate_evidence as "rateEvidence",result,reason,actor_id as "actorId",active_role as "activeRole",'
@@ -41,9 +37,8 @@ export async function fixedFeeBaseForecast(client,req,input,scope,audit) {
   const {rows:[existing]}=await client.query('select '+projection+' from commercial_fixed_fee_base_forecasts where '+scoped
     +' and actor_id=$3 and request_id=$4',[organizationId,legalEntityId,sub,input.requestId]);
   if(existing){
-    if(existing.activeRole!==activeRole || existing.forecastId!==forecastId || existing.previousId!==input.previousId ||
-      existing.rateId!==input.rateId || existing.precision!==input.precision || existing.rounding!==input.rounding ||
-      existing.reason!==input.reason) fail(409,'BASE_FORECAST_CHANGED','The original forecast conversion command differs.');
+    if(existing.forecastId!==forecastId || !isBaseCurrencyReplay(existing,input,activeRole))
+      fail(409,'BASE_FORECAST_CHANGED','The original forecast conversion command differs.');
     return {forecastId,saved:existing,replayed:true};
   }
   const {rows:[saved]}=await client.query('insert into commercial_fixed_fee_base_forecasts '
