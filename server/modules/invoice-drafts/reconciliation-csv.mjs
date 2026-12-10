@@ -141,5 +141,22 @@ export const portfolioReconciliationCsv = (scope, report) => {
     rows.push(['CONTROL', ...metadata, row.currency, row.boundary, row.lineCount, row.amount,...(charges?[row.expected,row.exceptions]:[])]);
   for (const row of report.totals)
     rows.push(['REGISTER_STATE', ...metadata, row.currency, row.status, row.lineCount, row.amount,...(charges?['','']:[])]);
+  if (report.aging) {
+    const {asOf, maxAgeDays, after, next, signals} = report.aging;
+    const agingColumns = ['aging_as_of_date','max_age_days','aging_after','next_aging_cursor','engagement_id',
+      'register_item_id','register_item_version','eligibility_event_id','eligibility_event_version',
+      'eligibility_source_type','eligible_on','age_days','severity','owner','reason','suggested_action'];
+    columns.push(...agingColumns);
+    for (const row of rows.slice(1)) row.push(...Array(agingColumns.length).fill(''));
+    const extras = charges ? ['', ''] : [];
+    rows.push(['AGING_POLICY', ...metadata, '', '', signals.length, '', ...extras,
+      asOf, maxAgeDays, after ?? '', next ?? '', ...Array(agingColumns.length - 4).fill('')]);
+    for (const signal of signals) {
+      rows.push(['UNBATCHED_AGING', ...metadata, signal.currency, '', '', signal.amount, ...extras,
+        asOf, maxAgeDays, '', '', signal.engagementId, signal.itemId, signal.itemVersion, signal.eventId,
+        signal.eventVersion, signal.sourceType, signal.eligibleOn, signal.ageDays, signal.severity,
+        signal.owner, signal.reason, signal.action]);
+    }
+  }
   return rows.map((cells) => cells.map(quoteCsvCell).join(',')).join('\r\n') + '\r\n';
 };

@@ -42,7 +42,22 @@ export type AssignmentApprovalSource = {
     snapshot: AssignmentSnapshot;
     policy: AssignmentApprovalPolicy | null;
 };
+type AssignmentWithdrawal = {
+    id: string;
+    instanceId: string;
+    actorId: string;
+    activeRole: string;
+    requestId: string;
+    sourceToken: string;
+    sequence: number;
+    operationId: string;
+    reason: string;
+    createdAt: string;
+};
 export type AssignmentApprovalInstance = {
+    canWithdraw?: true;
+    reviewerUnavailable?: true;
+    withdrawal?: AssignmentWithdrawal;
     overdueDeliveries?: {stage:number;dueAt:string;attempts:number;status:'Pending'|'Delivered'|'RecipientUnavailable'|'TemplateUnavailable'}[]; stageDeadline?: {stage:number;dueAt:string;observedAt:string;overdue:boolean}; delegations?: DelegationBinding[];
     id: string;
     assignmentId: string;
@@ -65,7 +80,7 @@ export type AssignmentApprovalInstance = {
     proposed: AssignmentDefinition;
     currentRevision: string;
     currentVersionId: string | null;
-    state: WorkStageState;
+    state: WorkStageState | { status:'Cancelled'; sequence:number; currentStage:null };
     transitions: WorkDecisionReceipt[];
     notificationFailures: {
         sequence: number;
@@ -122,7 +137,7 @@ const receipt = (v: unknown, id: string): WorkDecisionReceipt => {
 export type AssignmentCreationInstance = Omit<AssignmentApprovalInstance, 'before'> & { operationKind: 'Creation'; before: null };
 export type AssignmentCreationPage = { instance: AssignmentCreationInstance; actorUserId: string; ownerKey: string };
 const decodeInstance = (v: unknown, id?: string, creation = false): AssignmentApprovalInstance | AssignmentCreationInstance => {
-    if (!obj(v) || !keys(v, ['id', 'assignmentId', 'employeeId', 'projectId', 'sourceRevision', 'sourceVersionId', 'sourceToken', 'requesterUserId', 'requestId', 'reason', 'createdAt', 'worker', 'policy', 'before', 'proposed', 'currentRevision', 'currentVersionId', 'state', 'transitions', 'notificationFailures', ...(Object.hasOwn(v,'overdueDeliveries')?['overdueDeliveries']:[]), ...(Object.hasOwn(v,'stageDeadline')?['stageDeadline']:[]), ...(Object.hasOwn(v,'delegations') ? ['delegations'] : []), ...(creation ? ['operationKind'] : [])]) || (creation && v.operationKind !== 'Creation') || !uuid(v.id) || id !== undefined && v.id !== id || !text(v.assignmentId, 239) || creation && (!v.assignmentId.startsWith('a-') || !uuid(v.assignmentId.slice(2))) || !text(v.employeeId) || !text(v.projectId) || !hash(v.sourceRevision) || !nullableUuid(v.sourceVersionId) || !hash(v.sourceToken) || !uuid(v.requesterUserId) || !uuid(v.requestId) || !text(v.reason, 1000) || !instant(v.createdAt) || !obj(v.worker) || !keys(v.worker, ['id', 'code', 'name']) || v.worker.id !== v.employeeId || !text(v.worker.code) || !text(v.worker.name, 2000) || (creation ? v.before !== null || v.sourceVersionId !== null : !snapshot(v.before, v.assignmentId) || v.before.employeeId !== v.employeeId || v.before.projectId !== v.projectId) || !validPlannedAssignment(v.proposed) || !hash(v.currentRevision) || !nullableUuid(v.currentVersionId) || !Array.isArray(v.transitions) || v.transitions.length > 10 || !Array.isArray(v.notificationFailures))
+    if (!obj(v) || !keys(v, ['id', 'assignmentId', 'employeeId', 'projectId', 'sourceRevision', 'sourceVersionId', 'sourceToken', 'requesterUserId', 'requestId', 'reason', 'createdAt', 'worker', 'policy', 'before', 'proposed', 'currentRevision', 'currentVersionId', 'state', 'transitions', 'notificationFailures', ...(Object.hasOwn(v,'overdueDeliveries')?['overdueDeliveries']:[]), ...(Object.hasOwn(v,'stageDeadline')?['stageDeadline']:[]), ...(Object.hasOwn(v,'delegations') ? ['delegations'] : []), ...(creation ? ['operationKind'] : []), ...(Object.hasOwn(v,'withdrawal') ? ['withdrawal'] : []), ...(Object.hasOwn(v,'canWithdraw') ? ['canWithdraw'] : []), ...(Object.hasOwn(v,'reviewerUnavailable') ? ['reviewerUnavailable'] : [])]) || (creation && v.operationKind !== 'Creation') || !uuid(v.id) || id !== undefined && v.id !== id || !text(v.assignmentId, 239) || creation && (!v.assignmentId.startsWith('a-') || !uuid(v.assignmentId.slice(2))) || !text(v.employeeId) || !text(v.projectId) || !hash(v.sourceRevision) || !nullableUuid(v.sourceVersionId) || !hash(v.sourceToken) || !uuid(v.requesterUserId) || !uuid(v.requestId) || !text(v.reason, 1000) || !instant(v.createdAt) || !obj(v.worker) || !keys(v.worker, ['id', 'code', 'name']) || v.worker.id !== v.employeeId || !text(v.worker.code) || !text(v.worker.name, 2000) || (creation ? v.before !== null || v.sourceVersionId !== null : !snapshot(v.before, v.assignmentId) || v.before.employeeId !== v.employeeId || v.before.projectId !== v.projectId) || !validPlannedAssignment(v.proposed) || !hash(v.currentRevision) || !nullableUuid(v.currentVersionId) || !Array.isArray(v.transitions) || v.transitions.length > 10 || !Array.isArray(v.notificationFailures))
         return fail();
     const p = decodeAssignmentApprovalPolicy(v.policy), r = v as unknown as AssignmentApprovalInstance;
     if (!p.definition.workerIds.includes(r.employeeId) || (creation ? p.definition.creationRequired !== true : !materialAssignmentFields(r.before, r.proposed, p.definition.materialFields).length))
@@ -135,7 +150,18 @@ const decodeInstance = (v: unknown, id?: string, creation = false): AssignmentAp
     catch {
         return fail();
     }
-    if (canon(state) !== canon(r.state))
+    if (Object.hasOwn(v,'canWithdraw') && (r.canWithdraw !== true || state.status !== 'Pending' || Object.hasOwn(v,'withdrawal')))
+        return fail();
+    if (Object.hasOwn(v,'withdrawal')) {
+        const w = v.withdrawal;
+        if (state.status !== 'Pending' || !obj(w) || !keys(w,['id','instanceId','actorId','activeRole','requestId',
+            'sourceToken','sequence','operationId','reason','createdAt']) || !uuid(w.id) || w.instanceId !== r.id ||
+            w.actorId !== r.requesterUserId || !text(w.activeRole, 100) || !uuid(w.requestId) ||
+            w.sourceToken !== r.sourceToken || w.sequence !== state.sequence || !text(w.operationId) ||
+            !text(w.reason, 1000) || !instant(w.createdAt) ||
+            canon(r.state) !== canon({status:'Cancelled',sequence:state.sequence,currentStage:null}))
+            return fail();
+    } else if (canon(state) !== canon(r.state))
         return fail();
     const requests = new Set<string>();
     for (const [t, i] of r.transitions.map((t, i) => [t, i] as const)) {
@@ -147,6 +173,7 @@ const decodeInstance = (v: unknown, id?: string, creation = false): AssignmentAp
     if (r.notificationFailures.some(f => !keys(f, ['sequence', 'code', 'createdAt']) || f.code !== 'INFORMATIONAL_NOTIFICATION_UNAVAILABLE' || !instant(f.createdAt) || !r.transitions.some(t => t.sequence === f.sequence && t.outcome.status === 'Approved')) || new Set(r.notificationFailures.map(f => f.sequence)).size !== r.notificationFailures.length)
         return fail();
     const stage=r.state.status==='Pending' && r.sourceRevision===r.currentRevision && r.sourceVersionId===r.currentVersionId ? r.state.currentStage : null;
+    if (Object.hasOwn(v,'reviewerUnavailable') && (r.reviewerUnavailable !== true || stage === null)) return fail();
     if (!validStageDeliveries(r.overdueDeliveries,p.definition.stageDueMinutes,p.definition.stages,r.createdAt,r.transitions)) return fail();
     if (!validStageDeadline(r.stageDeadline,p.definition.stageDueMinutes,stage,r.createdAt,r.transitions)) return fail();
     return r;
@@ -299,6 +326,23 @@ export const createAssignmentApprovalClient = (request: Transport) => {
             const instances = r.instances.map(v => { const i = decodeAssignmentCreationInstance(v); if (i.id <= previous || overdue && !i.stageDeadline?.overdue) return fail(); previous = i.id; return i; });
             if (r.nextAfter !== null && (instances.length !== 20 || r.nextAfter !== previous)) return fail();
             return { instances, nextAfter: r.nextAfter as string | null };
+        },
+        withdraw: async <T extends AssignmentApprovalInstance | AssignmentCreationInstance>(
+            p: {instance:T; actorUserId:string; ownerKey:string}, reason:string, requestId:string, c:WorkApprovalContext|null,
+        ) => {
+            const i = p.instance;
+            if (c?.mode !== 'assignment' || i.state.status !== 'Pending' || i.canWithdraw !== true ||
+                i.requesterUserId !== p.actorUserId || !uuid(requestId) || !text(reason.trim(),1000)) return fail();
+            const r = await call('POST','/instances/' + i.id + '/withdrawals',c,{
+                expectedSourceToken:i.sourceToken,expectedSequence:i.state.sequence,requestId,reason:reason.trim(),
+            });
+            const instance = decodeInstance(r.instance,i.id,'operationKind' in i) as T;
+            const w = instance.withdrawal;
+            if (typeof r.replayed !== 'boolean' || r.ownerKey !== p.ownerKey || r.actorUserId !== p.actorUserId ||
+                !w || w.actorId !== p.actorUserId || w.activeRole !== c.activeRole || w.requestId !== requestId ||
+                w.sourceToken !== i.sourceToken || w.sequence !== i.state.sequence || w.reason !== reason.trim() ||
+                instance.policy.id !== i.policy.id || instance.assignmentId !== i.assignmentId) return fail();
+            return {instance,actorUserId:p.actorUserId,ownerKey:p.ownerKey};
         },
         decide: async (p: AssignmentApprovalPage | AssignmentCreationPage, decision: 'Approved' | 'Rejected', reason: string, requestId: string, c: WorkApprovalContext | null) => {
             const i = p.instance;

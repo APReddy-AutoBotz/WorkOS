@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {readFileSync, readdirSync, rmSync, statSync} from 'node:fs';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {publicFrontendEnvironment} from '../scripts/frontend-environment.mjs';
+
+const publicSettings = {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'};
+const reverseOrder = Object.fromEntries(Object.entries(publicSettings).reverse());
+const serializedSettings = settings => JSON.stringify(publicFrontendEnvironment(settings, 'production', true));
+assert.equal(serializedSettings(publicSettings), serializedSettings(reverseOrder),
+  'public build settings must serialize identically in either host enumeration order');
+assert.equal(serializedSettings(publicSettings), serializedSettings({
+  VITE_ALLOW_TEST_FALLBACK: 'false', APP_MODE: 'production', PRIVATE_BUILD_INPUT: 'internal',
+}), 'equivalent resolved settings must produce the same public bundle input');
 
 const sourceDocument = readFileSync('index.html', 'utf8');
 assert.doesNotMatch(sourceDocument, /import\.meta\.env\.VITE_PRODUCT_(?:NAME|LOGO_URL)/);
@@ -62,12 +72,25 @@ try {
   assert.match(configuredBuild.output, /Synthetic Product/);
   assert.doesNotMatch(configuredBuild.output, /private-build-environment-canary/);
   assert.match(configuredBuild.output, /\/synthetic-mark\.svg/);
+
+  const fixture = mkdtempSync(path.join('public', 'branding-smoke-'));
+  try {
+    writeFileSync(path.join(fixture, 'old-logo.svg'), '<svg/>');
+    const rejected = spawnSync(process.execPath, ['scripts/build-frontend.mjs'], {
+      env: configuredEnvironment, encoding: 'utf8',
+    });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.ok(rejected.stderr.includes('old logo or wordmark path: ' + path.basename(fixture) + '/old-logo.svg'), rejected.stderr);
+    assert.equal(walkText('dist'), configuredBuild.output);
+  } finally {
+    rmSync(fixture, {recursive: true, force: true});
+  }
 } finally {
   rmSync('dist', {force: true, recursive: true});
 }
 
 console.log(JSON.stringify({
   status: 'passed',
-  modes: ['default-neutral-build', 'configured-white-label-build'],
+  modes: ['default-neutral-build', 'configured-white-label-build', 'rejected-legacy-asset-preserves-build'],
   emittedDocumentMetadataVerified: true,
 }, null, 2));

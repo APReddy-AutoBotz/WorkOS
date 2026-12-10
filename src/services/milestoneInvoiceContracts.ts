@@ -13,26 +13,21 @@ const assertion = z
     url: z.string(),
   })
   .strict();
-export const milestoneInvoiceEvidence = z
-  .object({
-    milestoneId: id,
-    sourceVersion: z.literal(1),
-    engagementId: id,
-    contractVersionId: id,
-    engagementLifecycleId: id,
-    contractLifecycleId: id,
-    dueOn: date,
-    evidence: z.array(assertion).min(1).max(2),
-    ownerUserId: uuid,
-    ownerRole: id,
-    policyId: uuid,
-    decisionId: uuid,
-    currency: z.string().regex(/^[A-Z]{3}$/),
-    amount,
-  })
-  .strict()
+const amendmentIds = {contractAmendmentId:id.nullable(),engagementAmendmentId:id.nullable()};
+export const milestoneSourceTerms = z.object({contractVersionId:id,...amendmentIds}).strict()
+  .refine(v=>Boolean(v.contractAmendmentId || v.engagementAmendmentId));
+const milestoneEvidenceFields = {
+  milestoneId:id,engagementId:id,contractVersionId:id,engagementLifecycleId:id,contractLifecycleId:id,dueOn:date,
+  evidence:z.array(assertion).min(1).max(2),ownerUserId:uuid,ownerRole:id,policyId:uuid,decisionId:uuid,
+  currency:z.string().regex(/^[A-Z]{3}$/),amount,
+};
+export const milestoneInvoiceEvidence = z.discriminatedUnion('sourceVersion',[
+  z.object({...milestoneEvidenceFields,sourceVersion:z.literal(1)}).strict(),
+  z.object({...milestoneEvidenceFields,sourceVersion:z.literal(2),...amendmentIds}).strict(),
+])
   .refine(
     (v) =>
+      (v.sourceVersion === 1 || Boolean(v.contractAmendmentId || v.engagementAmendmentId)) &&
       /[1-9]/.test(v.amount) &&
       validMilestoneEvidence(
         v.evidence,

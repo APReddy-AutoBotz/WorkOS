@@ -7,6 +7,7 @@ import {processMonthEndMarginAlerts} from '../../server/modules/commercial-draft
 import {fixedFeeRiskInboxRows} from '../../server/modules/commercial-drafting/fixed-fee-risk-inbox.mjs';
 import {WORK_APPROVAL_BASE} from './work-approval-test.mjs';
 import {commercialFixture,withCommercialApi} from './commercial-drafting-test.mjs';
+import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 
 // The disposable database has current identities and routing policies. Stage a closed
 // reporting month's synthetic source records in a separate schema to exercise the real
@@ -18,24 +19,28 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
   const scope=[organizationId,legalEntityId,engagementId];
   try {
     await pool.query(`create schema margin_history;
-      create table margin_history.commercial_service_margin_versions(id uuid primary key,organization_id text,legal_entity_id text,
-        engagement_id text,month_start date,version integer,created_at timestamptz,report jsonb);
-      create table margin_history.commercial_amendments(id text primary key,organization_id text,legal_entity_id text,
-        entity_id text,entity_type text,effective_on date,ends_on date,after_value jsonb)`);
+      create table margin_history.commercial_service_margin_versions
+        as table public.commercial_service_margin_versions with no data;
+      alter table margin_history.commercial_service_margin_versions add primary key(id);
+      create table margin_history.commercial_amendments as table public.commercial_amendments with no data;
+      alter table margin_history.commercial_amendments add primary key(id)`);
     await pool.query(`insert into commercial_amendments
+        (id,organization_id,legal_entity_id,entity_id,entity_type,effective_on,ends_on,after_value)
       values ('mid-month',$1,$2,$3,'Engagement','2020-02-15','2020-12-31','{"terms":{"marginThresholdPercent":"10"}}'),
              ('month-end',$1,$2,$3,'Engagement','2020-02-29','2020-12-31','{"terms":{"marginThresholdPercent":"20"}}')`,scope);
     await pool.query(`insert into commercial_service_margin_versions
+        (id,organization_id,legal_entity_id,engagement_id,month_start,version,created_at,report)
       select gen_random_uuid(),$1,$2,$3,'2020-02-01',v,at_time::timestamptz,jsonb_build_object('marginPercent',pct)
       from (values (1,'2020-02-15 UTC','5'),(2,'2020-02-29 UTC','20'),(3,'2020-03-02 UTC','19.99'),
                    (4,'2020-03-03 UTC','18')) versions(v,at_time,pct)`,scope);
-    for (const file of ['114_wos07_managed_margin_thresholds','116_wos07_month_end_margin_breaches']) {
+    for (const file of ['114_wos07_managed_margin_thresholds','116_wos07_month_end_margin_breaches','167_wos07_commercial_risk_channels']) {
       await pool.query(await readFile(new URL('../../server/migrations/'+file+'.sql',import.meta.url),'utf8'));
     }
     const setScope=active=>pool.query('update user_organization_scopes set active=$2 where user_id=$1 and legal_entity_id=$3',
       [reader.id,active,legalEntityId]);
     // The owner can still receive notices while the separate named finance role loses inbox access.
     const financeId = identities.first.id;
+    await seedCommercialRiskEmailPolicy(pool,financeId);
     await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[financeId]);
     const namedRecipients = async () => (await pool.query(
       "select reason from engagement_risk_recipients('managed_service',$1,$2,$3,$4,'Employee',$5,'Admin') order by reason",
@@ -62,6 +67,7 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
     const receipts=await inbox();
     assert.equal(receipts.length,1);
     assert.deepEqual(receipts[0].reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+    await assertCommercialRiskIntent(pool,'ServiceMarginRisk',receipts[0].id,reader.id,receipts[0].eventId,receipts[0].reasons);
     assert.equal(receipts[0].monthStart,'2020-02-01');
     const url=new URL(databaseUrl);
     url.searchParams.set('options','-c search_path=margin_history,public');
@@ -99,5 +105,8 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
     await setScope(false);
     assert.deepEqual(await inbox(),[]);
     await setScope(true);
+    await assertCommercialRiskEmailDispatch({pool,databaseUrl:url.toString(),identities,sourceKind:'ServiceMarginRisk',
+      eventId:receipts[0].eventId,expected:[[reader.id,'Accepted','Accepted',null]]});
+    console.log('The retained month-end margin breach sent one required Email to the authorized recipient.');
   } finally {await pool.end();}
 }

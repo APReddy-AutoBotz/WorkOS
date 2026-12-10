@@ -30,18 +30,26 @@ const workspace = {asOf: '2026-10-20', contracts: [contract], engagements: [enga
   choices: {legacyProjects: [{id: 'legacy-a', code: 'SYN-LEGACY', name: 'Synthetic Proposed project', clientId: 'client-a', managerId: 'owner-a', startsOn: '2020-01-01', endsOn: '2099-12-31', billable: true, neutralMapped: true}], owners: [{id: 'owner-a', name: 'Synthetic owner'}]},
   limits: {pageSize: 200, truncated: Object.fromEntries(['contracts','engagements','projects','legacyProjects','owners'].map(key => [key, false]))}, closure};
 const history = {entityType: 'Project', entityId: project.id, events: [event], limit: 200};
-const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
+const readiness = {entityType: 'Project', entityId: project.id, available: false, checkedOn: '2026-10-20', evidence: {openAssignments: 2, draftSubmittedWorkLines: 3, pendingAssignmentApprovals:null,pendingTimesheetApprovals: 1, pendingInvoiceBatchApprovals:2,pendingInvoiceCreditReviews:1,unacceptedMilestones: 4, unconfirmedMilestoneItems: 2, tmBilling: {visibleUnconfirmedItems: 0,beforeRegistration:{withoutValuation:2,valuedWithoutRegistration:1,valuedTotals:null}}, unconfirmedContractItems: {FIXED_FEE_INSTALLMENT: 0, RETAINER_PERIOD: null}, draftPurchaseOrders: 5, ordersWithCommittedBalance: 1, outstandingInstallments:null, unregisteredApprovedRetainerPeriods:null, overlappingApprovedRetainerPeriods:false, unregisteredApprovedServicePeriods:null, unregisteredServiceUnitCharges:null, unregisteredApprovedCredits:null, purchaseOrderBalances:null, ownerActive: true}, unavailableEvidence: closure.unavailableEvidence, message: closure.message};
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
+const closureInput = {expectedSequence: 1, requestId: 'b4e98f99-cb52-4509-85c0-206872c8cb55', reason: 'Synthetic closure reason'};
+const closedEvent = {...event, id: 'event-closed', sequence: 2, state: 'Closed', reason: closureInput.reason, approvalReference:null};
+const readyToClose = {state: 'Active', sequence: 1, available: true, terminalBlockers: [], unresolvedChecks: []};
+const preflightResult = {...readyToClose, entityType: 'Project', entityId: project.id};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
 const prefix = '/api/v1/commercial-drafting/lifecycle';
 const operations = [
   {name: 'workspace', method: 'GET', path: `${prefix}/workspace`, result: workspace, run: context => service.getWorkspace(context)},
   {name: 'history', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/history`, result: history, run: context => service.getHistory('Project', project.id, context)},
-  {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`, result: readiness, run: context => service.getReadiness('Project', project.id, context)},
+  {name: 'readiness', method: 'GET', path: `${prefix}/Project/project%2Fa%20%3F/readiness`,
+    result: {...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:null,billingLedger:null,billingByContractVersion:null,billingEligibilityReviews:null,commercialSourceReviews:null,approvedPeriodRegistrationExceptions:null,milestoneSettlement:null,parentRegistrationModel:null}},
+    run: context => service.getReadiness('Project', project.id, context)},
   {name: 'transition', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/transitions`, body: transition, result: event, run: context => service.transition('Project', project.id, {...transition, ...extra}, context)},
   {name: 'create project', method: 'POST', path: `${prefix}/projects`, body: projectInput, result: project, run: context => service.createProject({...projectInput, ...extra}, context)},
   {name: 'explicit promotion', method: 'POST', path: `${prefix}/projects`, body: {...projectInput, projectId: project.id}, result: {...project, origin: 'explicit-legacy-promotion'}, run: context => service.createProject({...projectInput, projectId: project.id, ...extra}, context)},
+  {name: 'closure', method: 'POST', path: `${prefix}/Project/project%2Fa%20%3F/close`, body: closureInput, result: closedEvent,
+    run: context => service.close('Project', project.id, {...closureInput, ...extra}, context)},
 ];
 const calls = [];
 let payload, status, networkError, malformedJson, gate;
@@ -129,6 +137,16 @@ for (const [operation, delta] of [[operations[4], {engagementId: 'foreign-parent
   reset();payload = {...operation.result, ...delta};await assert.rejects(operation.run(capture()), invalid);assertRequest(operation);
 }
 const clone = value => structuredClone(value);
+reset();payload=preflightResult;
+assert.deepEqual(await service.getClosurePreflight('Project',project.id,capture()),readyToClose);
+assertRequest({name:'closure preflight',method:'GET',path:`${prefix}/Project/project%2Fa%20%3F/preflight`});
+for (const delta of [{entityId:'foreign-record'},{state:'Closed'},{sequence:0},{terminalBlockers:['openAssignments']},{unresolvedChecks:['registeredBilling']}]) {
+  reset();payload={...preflightResult,...delta};await assert.rejects(service.getClosurePreflight('Project',project.id,capture()),invalid);
+}
+reset();setUser({...user,permissions:['commercial.contracts.view']});
+await assert.rejects(service.getClosurePreflight('Project',project.id,capture()),denied);assert.equal(calls.length,0);
+assert.equal(normalizeHistory({...history,events:[closedEvent,event]}).events[0].state,'Closed');
+assert.throws(()=>normalizeHistory({...history,events:[{...event,sequence:3},closedEvent,event]}),invalid);
 for (const [key, values] of Object.entries({id: ['',null,1], sequence: [0,201,1.5,'1'], state: ['Draft','Completed','On Hold'], effectiveOn: ['2026-02-30','2026-10-20T00:00:00Z'], contractVersionId: [undefined,42], reason: ['',null], approvalReference: [undefined,42], actorId: ['',null], activeRole: ['',null], correlationId: ['',null], operationId: ['',null]}))
   for (const value of values) assert.throws(() => normalizeLifecycleEvent({...event, [key]: value}), invalid, `malformed lifecycle ${key}`);
 for (const delta of [{budgetAllocation: 1}, {budgetAllocation: '1e3'}, {budgetAllocation: '0.00001'}, {budgetAllocation: '100000000000000.0000'}, {billable: 'true'}, {currency: 'gbp'}, {origin: 'legacy-neutral'}, {model: 'legacy_unclassified'}, {contractVersionId: 'different-pin'}, {startsOn: '2026-02-30'}, {endsOn: '1900-01-01'}, {model: 'internal', billable: true}])
@@ -148,6 +166,13 @@ assert.deepEqual(normalizeHistory({...history, events: []}), {...history, events
 for (const delta of [{available: true}, {checkedOn: '2026-02-30'}, {evidence: {...readiness.evidence, openAssignments: -1}}, {evidence: {...readiness.evidence, draftSubmittedWorkLines: '0'}}, {evidence: {...readiness.evidence, pendingTimesheetApprovals: 0.5}}, {evidence: {...readiness.evidence, ownerActive: 'unknown'}}, {unavailableEvidence: [null]}])
   assert.throws(() => normalizeReadiness({...readiness, ...delta}), invalid);
 assert.equal(normalizeReadiness({...readiness, evidence: {...readiness.evidence, ownerActive: null}}).evidence.ownerActive, null, 'unknown owner evidence is not converted to false or zero');
+for(const field of ['pendingInvoiceBatchApprovals','pendingInvoiceCreditReviews']) {
+  const normalize=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,[field]:value}}).evidence[field];
+  assert.equal(normalize(undefined),null);
+  assert.equal(normalize(0),0);
+  assert.throws(()=>normalize(-1),invalid);
+  assert.throws(()=>normalize('1'),invalid);
+}
 for (const value of [null, undefined]) {
   const evidence = {...readiness.evidence, ordersWithCommittedBalance:value};
   assert.equal(normalizeReadiness({...readiness,evidence}).evidence.ordersWithCommittedBalance,null);
@@ -157,21 +182,138 @@ assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evid
 assert.throws(() => normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedMilestoneItems:-1}}),invalid);
 assert.equal(normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedContractItems:undefined}}).evidence.unconfirmedContractItems,null);
 const scheduled={contractVersionId:'test-version',currency:'GBP',dueCount:1,dueAmount:'12000',futureCount:1,futureAmount:'345.6789'};
+const outstandingBalance={currency:'GBP',count:2,gross:'9007199254740993.0001',credits:'-9007199254740993.0001',net:'0'};
+const outstanding={MILESTONE_ACCEPTANCE:[outstandingBalance], TM_SNAPSHOT:[], RETAINER_PERIOD:null};
+const normalizeOutstanding=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedBillingBalances:value}}).evidence.unconfirmedBillingBalances;
+const normalizeLedger=billingLedger=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingLedger}}).evidence.billingLedger;
+const normalizeReviews=billingEligibilityReviews=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingEligibilityReviews}}).evidence.billingEligibilityReviews;
+const normalizeCommercialReviews=commercialSourceReviews=>normalizeReadiness({
+  ...readiness,evidence:{...readiness.evidence,commercialSourceReviews},
+}).evidence.commercialSourceReviews;
+const commercialReviews={ContractTerms:{pending:1,awaitingApplication:2},Project:{pending:3,awaitingApplication:0}};
+assert.deepEqual(normalizeCommercialReviews({...commercialReviews,Hidden:{pending:9}}),commercialReviews);
+assert.equal(normalizeCommercialReviews(undefined),null);
+for (const ContractTerms of [null,{pending:1},{pending:-1,awaitingApplication:0},{pending:0,awaitingApplication:'1'}]) {
+  assert.throws(()=>normalizeCommercialReviews({ContractTerms}),invalid);
+}
+const scopedReviews={milestone:null,tm:{pending:2,needsRevalidation:1}};
+assert.deepEqual(normalizeReviews(scopedReviews),scopedReviews);
+assert.equal(normalizeReviews(undefined),null);
+assert.throws(()=>normalizeReviews({milestone:null}),invalid);
+for (const invalidCount of [-1,1.5,'2']) {
+  assert.throws(()=>normalizeReviews({...scopedReviews,tm:{...scopedReviews.tm,pending:invalidCount}}),invalid);
+}
+const confirmedBalance={...outstandingBalance,state:'confirmed',confirmationExceptions:0};
+const normalizeTermLedger=billingByContractVersion=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,billingByContractVersion}}).evidence.billingByContractVersion;
+const firstTerm={...confirmedBalance,contractVersionId:'stable-terms-a',contractVersion:1};
+const secondTerm={...confirmedBalance,contractVersionId:'stable-terms-b',contractVersion:2};
+const unverifiedTerm={...confirmedBalance,contractVersionId:null,contractVersion:null};
+assert.deepEqual(normalizeTermLedger({MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:[firstTerm,secondTerm,unverifiedTerm]}),
+  {MILESTONE_ACCEPTANCE:null,TM_SNAPSHOT:[firstTerm,secondTerm,unverifiedTerm]});
+assert.equal(normalizeTermLedger(undefined),null);
+for (const termRows of [[firstTerm,firstTerm],[{...firstTerm,contractVersion:null}],[{...firstTerm,contractVersion:0}],
+  [{...firstTerm,contractVersionId:null}],[{...firstTerm,confirmationExceptions:1}]]) {
+  assert.throws(()=>normalizeTermLedger({TM_SNAPSHOT:termRows}),invalid);
+}
+const awaitingBalance={...outstandingBalance,state:'awaitingConfirmation',confirmationExceptions:1};
+assert.equal(normalizeLedger(undefined),null);
+assert.deepEqual(normalizeLedger({TM_SNAPSHOT:[confirmedBalance,awaitingBalance],MILESTONE_ACCEPTANCE:null}),
+  {TM_SNAPSHOT:[confirmedBalance,awaitingBalance],MILESTONE_ACCEPTANCE:null});
+for (const invalidRows of [[confirmedBalance,confirmedBalance],[{...confirmedBalance,confirmationExceptions:1}],
+  [{...awaitingBalance,confirmationExceptions:3}],[{...confirmedBalance,state:'paid'}]])
+  assert.throws(()=>normalizeLedger({TM_SNAPSHOT:invalidRows}),invalid);
+assert.deepEqual(normalizeOutstanding(outstanding),outstanding);
+assert.equal(normalizeOutstanding(undefined),null);
+assert.throws(()=>normalizeOutstanding({MILESTONE_ACCEPTANCE:[outstandingBalance,outstandingBalance]}),invalid);
+for(const delta of [{count:0},{gross:'-1'},{credits:'1'},{net:0},{net:'0.00001'},{currency:'gbp'}])
+  assert.throws(()=>normalizeOutstanding({MILESTONE_ACCEPTANCE:[{...outstandingBalance,...delta}]}),invalid);
 const normalizeSchedule=value=>normalizeReadiness({...readiness,entityType:'Contract',evidence:{...readiness.evidence,outstandingInstallments:value}}).evidence.outstandingInstallments;
 assert.deepEqual(normalizeSchedule(scheduled),scheduled);
 assert.equal(normalizeSchedule(undefined),null);
 for(const bad of [{dueCount:-1},{futureCount:121},{dueAmount:1},{currency:'gbp'}]) assert.throws(()=>normalizeSchedule({...scheduled,...bad}),invalid);
-const coverage=[{currency:'EUR',committed:'0',consumed:'1.1234',remaining:'99.0000'},
-  {currency:'USD',committed:'100000000000000.0001',consumed:'0',remaining:'0'}];
+const normalizePeriodReviews=value=>normalizeReadiness({...readiness,entityType:'Contract',
+  evidence:{...readiness.evidence,unregisteredApprovedServicePeriods:value}}).evidence.unregisteredApprovedServicePeriods;
+const normalizePeriodExceptions=approvedPeriodRegistrationExceptions=>normalizeReadiness({
+  ...readiness,evidence:{...readiness.evidence,approvedPeriodRegistrationExceptions},
+}).evidence.approvedPeriodRegistrationExceptions;
+const overlapping={currency:'GBP',count:1,amount:'3500',reason:'overlappingRegistration'};
+const unmatched={currency:'GBP',count:2,amount:'100.025',reason:'noMatchingSource'};
+assert.deepEqual(normalizePeriodExceptions({retainer:[overlapping,unmatched],managedService:null}),
+  {retainer:[overlapping,unmatched],managedService:null});
+assert.equal(normalizePeriodExceptions(undefined),null);
+for (const exceptions of [[overlapping,overlapping],[{...overlapping,count:0}],[{...overlapping,amount:'-1'}],
+  [{...overlapping,reason:'unknown'}]]) {
+  assert.throws(()=>normalizePeriodExceptions({retainer:exceptions,managedService:[]}),invalid);
+}
+const periods=[{currency:'EUR',count:2,amount:'100000000000000.0001'},{currency:'GBP',count:1,amount:'100.025'}];
+const normalizeCredits=value=>normalizeReadiness({...readiness,evidence:{
+  ...readiness.evidence,unregisteredApprovedCredits:value,
+}}).evidence.unregisteredApprovedCredits;
+assert.deepEqual(normalizeCredits([{currency:'GBP',count:2,amount:'-3500'},{currency:'USD',count:1,amount:'-0.0001'}]),
+  [{currency:'GBP',count:2,amount:'-3500'},{currency:'USD',count:1,amount:'-0.0001'}]);
+assert.deepEqual(normalizeCredits([]),[]);
+assert.equal(normalizeCredits(undefined),null);
+for(const amount of ['12','-0','-0.0000','-0.00001'])assert.throws(()=>normalizeCredits([{currency:'GBP',count:1,amount}]),invalid);
+assert.deepEqual(normalizePeriodReviews(periods),periods);
+assert.deepEqual(normalizePeriodReviews([]),[]);
+assert.equal(normalizePeriodReviews(undefined),null);
+assert.deepEqual(normalizeReadiness({...readiness,entityType:'Engagement',
+  evidence:{...readiness.evidence,unregisteredServiceUnitCharges:periods}}).evidence.unregisteredServiceUnitCharges,periods);
+assert.deepEqual(normalizeReadiness({...readiness,entityType:'Contract',
+  evidence:{...readiness.evidence,unregisteredApprovedRetainerPeriods:periods}}).evidence.unregisteredApprovedRetainerPeriods,periods);
+const overlappingRetainers = {...readiness,entityType:'Contract',
+  evidence:{...readiness.evidence,overlappingApprovedRetainerPeriods:true}};
+assert.equal(normalizeReadiness(overlappingRetainers).evidence.unregisteredApprovedRetainerPeriods,null);
+assert.equal(normalizeReadiness(overlappingRetainers).evidence.overlappingApprovedRetainerPeriods,true);
+assert.throws(()=>normalizeReadiness({...overlappingRetainers,evidence:{...overlappingRetainers.evidence,
+  unregisteredApprovedRetainerPeriods:periods}}),invalid);
+for(const bad of [[periods[0],periods[0]],[{...periods[0],count:0}],[{...periods[0],amount:'0'}],[{...periods[0],amount:'2.12345'}]])
+  assert.throws(()=>normalizePeriodReviews(bad),invalid);
+const coverage=[{currency:'EUR',committed:'0',consumed:'1.1234',remaining:'99.0000',confirmationExceptions:{count:0,amount:'0'}},
+  {currency:'USD',committed:'100000000000000.0001',consumed:'0',remaining:'0',
+    confirmationExceptions:{count:2,amount:'100000000000000.0001'}}];
 const normalizeBalances=value=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,purchaseOrderBalances:value}}).evidence.purchaseOrderBalances;
 assert.deepEqual(normalizeBalances(coverage),coverage);
 assert.equal(normalizeBalances(undefined),null);
+assert.deepEqual(normalizeBalances([{...coverage[0],confirmationExceptions:undefined}]),[{...coverage[0],confirmationExceptions:null}]);
 for(const bad of [{},[coverage[0],coverage[0]],[{...coverage[0],remaining:0}],[{...coverage[0],currency:'usd'}]]) assert.throws(()=>normalizeBalances(bad),invalid);
+for (const confirmationExceptions of [{count:-1,amount:'1'},{count:0,amount:'1'},{count:1,amount:'0.0000'},
+  {count:1,amount:'-0.1'},{count:1,amount:1}]) {
+  assert.throws(()=>normalizeBalances([{...coverage[0],confirmationExceptions}]),invalid);
+}
 assert.equal(normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:undefined}}).evidence.tmBilling,null);
 assert.deepEqual(normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:null}}}).evidence.tmBilling,{visibleUnconfirmedItems:null,beforeRegistration:null});
 assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:'0'}}}),invalid);
 for(const bad of [{withoutValuation:-1,valuedWithoutRegistration:1},{withoutValuation:0},{withoutValuation:'0',valuedWithoutRegistration:0}])
   assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{visibleUnconfirmedItems:0,beforeRegistration:bad}}}),invalid);
+const normalizeTmTotals=valuedTotals=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,tmBilling:{
+  visibleUnconfirmedItems:0,beforeRegistration:{withoutValuation:1,valuedWithoutRegistration:3,valuedTotals},
+}}}).evidence.tmBilling.beforeRegistration.valuedTotals;
+const valuedTm=[{currency:'EUR',count:2,amount:'9007199254740993.0001'},{currency:'USD',count:1,amount:'0'}];
+assert.deepEqual(normalizeTmTotals(valuedTm),valuedTm);
+assert.equal(normalizeTmTotals(undefined),null);
+assert.deepEqual(normalizeTmTotals([]),[]);
+for(const bad of [[valuedTm[0],valuedTm[0]],[{...valuedTm[0],count:0}],[{...valuedTm[0],amount:'-1'}],
+  [{...valuedTm[0],amount:'1.12345'}],[{...valuedTm[0],amount:0}]])
+  assert.throws(()=>normalizeTmTotals(bad),invalid);
+const normalizeSettlement=milestoneSettlement=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,milestoneSettlement}}).evidence.milestoneSettlement;
+const settledMilestone={milestoneId:'synthetic-milestone',engagementId:'synthetic-engagement',engagementCode:'ENG-SYN',code:'MS-SYN',
+  reconciled:true,evidence:{currency:'USD',charge:'125.1501',registeredCredits:'-125.1501',confirmedNet:'0',
+    missingRegistration:0,pendingConfirmation:0,pendingCorrections:0,correctionsAwaitingRegistration:0}};
+const redactedMilestone={...settledMilestone,milestoneId:'synthetic-other-milestone',reconciled:false,evidence:null};
+const settlement={acceptedCount:2,reconciledCount:1,unverifiedCount:1,truncated:false,milestones:[redactedMilestone,settledMilestone]};
+assert.equal(normalizeSettlement(undefined),null);
+assert.deepEqual(normalizeSettlement(settlement),settlement);
+const parentRegistration=parentRegistrationModel=>normalizeReadiness({
+  ...readiness,evidence:{...readiness.evidence,parentRegistrationModel},
+}).evidence.parentRegistrationModel;
+assert.equal(parentRegistration(undefined),null);
+for(const model of ['fixed_fee','retainer','managed_service']) assert.equal(parentRegistration(model),model);
+assert.throws(()=>parentRegistration('time_and_materials'),invalid);
+for(const bad of [{acceptedCount:1},{reconciledCount:2},{truncated:true},{milestones:[settledMilestone,settledMilestone]},
+  {milestones:[redactedMilestone,{...settledMilestone,evidence:{...settledMilestone.evidence,pendingConfirmation:1}}]},
+  {milestones:[redactedMilestone,{...settledMilestone,evidence:{...settledMilestone.evidence,confirmedNet:0}}]}])
+  assert.throws(()=>normalizeSettlement({...settlement,...bad}),invalid);
 for(const malformed of [[],{RETAINER_PERIOD:'0'},{MANAGED_SERVICE_PERIOD:-1}])
   assert.throws(()=>normalizeReadiness({...readiness,evidence:{...readiness.evidence,unconfirmedContractItems:malformed}}),invalid);
 for (const delta of [{asOf: '2026-02-30'}, {closure: {...closure, available: true}}, {limits: {...workspace.limits, pageSize: 201}}, {contracts: [contract,contract]}, {projects: Array(201).fill(project)}, {engagements: [{...engagement, lifecycle: {...event, effectiveOn: '2027-01-01'}}]}, {projects: [{...project, lifecycle: null}]}, {choices: {...workspace.choices, owners: [{id: '', name: 'Synthetic'}]}}])

@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {riskNoticePolicyAuditValues} from './risk-notice-policy-audit.mjs';
 
 export const riskConfigureGrant='commercial.fixed_fee_risk.configure';
 const namedRecipient=z.object({userId:z.string().uuid().toLowerCase(),role:z.string().trim().min(1).max(100)}).strict();
@@ -47,7 +48,8 @@ export async function engagementRiskPolicy(client,req,input,audit,model='fixed_f
     input.finance.userId,input.finance.role,input.locale,input.title,input.body,actor,role,req.operationId,input.reason]);
   await audit(client,req,{module:'Commercial Notifications',action:model==='fixed_fee'?'Configure Fixed Fee Risk Notices':'Configure Managed Margin Notices',
     entityType:model==='fixed_fee'?'Fixed Fee Risk Policy':'Managed Margin Risk Policy',
-    entityId:id,details:'Versioned engagement notice policy.',oldValue:last?{policyId:last.id}:null,newValue:{policyId:id},source:'Web',
+    entityId:id,details:'Versioned engagement notice policy.',source:'Web',
+    ...await riskNoticePolicyAuditValues(client,'engagement',saved,last,req.organizationScope),
     reason:'Approved recipient configuration and reason retained on the scoped policy.'});
   return {engagementId:req.params.id,latest:saved};
 }

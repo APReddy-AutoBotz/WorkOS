@@ -117,27 +117,19 @@ jobs:
       - name: Verify delegated timesheet source authority
         run: npm run test:legacy-timesheet-delegation
 
-      - name: Verify calendar leave intake and decisions in PostgreSQL
-        run: |
-          npm run test:calendar-leave-postgres
-          npm run test:named-delegation
-          npm run test:named-delegation-postgres
-          npm run test:assignment-leave-deadlines
-          npm run test:leave-approval-postgres
-
       - name: Native percentage forecast PostgreSQL acceptance
         run: npm run test:native-forecast-postgres
-
-      - name: Verify staged work approval PostgreSQL acceptance
-        run: npm run test:work-approval-postgres
-
-      - name: Verify UTC deadline notices in PostgreSQL
-        run: npm run test:work-period-notices-postgres
 
       - name: Verify material assignment approvals in PostgreSQL
         run: |
           npm run test:assignment-approval-postgres
           npm run test:assignment-creation-postgres
+
+      - name: Verify prior approval-policy dates in PostgreSQL
+        run: node tests/approval-policy-audit-dates-postgres.mjs
+
+      - name: Verify effective assignment notices and delivery in PostgreSQL
+        run: node tests/assignment-effective-notice-journey.mjs
 
       - name: Verify scoped workforce directory postgres
         run: npm run test:workforce-directory-postgres
@@ -147,6 +139,8 @@ jobs:
 
       - name: Verify approved actual work reconciliation in PostgreSQL
         run: npm run test:actual-work-postgres
+      - name: Verify scoped project contribution and retained export in PostgreSQL
+        run: npm run test:project-contribution-postgres
 
       - name: Verify work category API and migration
         run: npm run test:work-category-postgres
@@ -225,17 +219,87 @@ jobs:
       - name: Verify patched dependency security behavior
         run: npm run test:dependency-security
 
-      - name: Verify governed amendments PostgreSQL migration and API acceptance
-        run: npm run test:commercial-amendments-postgres
-
-      - name: Verify scoped client profiles PostgreSQL migration and API acceptance
-        run: npm run test:client-profiles-postgres
-
       - name: Verify structured workforce capabilities PostgreSQL/API acceptance
         run: npm run test:workforce-capabilities-postgres
 
       - name: Verify resource demand PostgreSQL/API acceptance
         run: npm run test:resource-demand-postgres
+
+  commercial-policy:
+    name: Verify commercial policy and profiles in PostgreSQL
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - &chromium
+        name: Install Chromium for synthetic browser checks
+        run: |
+          npx --no-install playwright install chromium
+          if ! node --input-type=module -e "import {chromium} from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
+            npx --no-install playwright install-deps chromium
+          fi
+
+      - name: Verify governed amendments PostgreSQL migration and API acceptance
+        run: npm run test:commercial-amendments-postgres
+
+      - name: Verify staged budget amendment approvals and populated upgrade
+        run: node tests/budget-approval-postgres-smoke.mjs
+
+      - name: Verify budget approval thresholds in PostgreSQL
+        run: node tests/budget-approval-value-threshold-postgres-smoke.mjs
+
+      - name: Verify scoped purchase order release reviews and populated upgrade
+        run: node tests/purchase-order-release-review-postgres-smoke.mjs
+
+      - name: Verify contract term review guard and populated upgrade
+        run: node tests/contract-term-review-postgres-smoke.mjs
+
+      - name: Verify staged T&M valuation policy publication and populated upgrade
+        run: node tests/tm-valuation-policy-review-postgres-smoke.mjs
+
+      - name: Verify scoped client profiles PostgreSQL migration and API acceptance
+        run: npm run test:client-profiles-postgres
+
+      - name: Verify milestone invoice lifecycle, mixed decisions and populated upgrade
+        run: |
+          node tests/milestone-invoice-postgres-smoke.mjs
+          node tests/milestone-mixed-bulk-postgres-smoke.mjs
+          node tests/milestone-populated-upgrade-postgres-smoke.mjs
+
+      - name: Verify milestone acceptance, staged eligibility and register journey
+        run: node tests/milestone-billing-postgres-smoke.mjs
+      - name: Verify milestone earned value, corrections and populated upgrade
+        run: node tests/milestone-earned-postgres-smoke.mjs
+      - name: Verify amended milestone billing and retained invoice evidence
+        run: node tests/milestone-amended-billing-postgres-smoke.mjs
+
+  leave-delegation:
+    name: Verify calendar leave and delegation in PostgreSQL
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - name: Verify calendar leave intake and decisions in PostgreSQL
+        run: |
+          npm run test:calendar-leave-postgres
+          npm run test:named-delegation
+          npm run test:named-delegation-postgres
+          npm run test:assignment-leave-deadlines
+          npm run test:leave-approval-postgres
 
   journeys:
     name: Verify browser and integration journeys
@@ -250,28 +314,15 @@ jobs:
       - *install
       - *build
 
-      - name: Install Chromium for synthetic browser checks
-        run: |
-          npx --no-install playwright install chromium
-          if ! node --input-type=module -e "import {chromium} from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
-            npx --no-install playwright install-deps chromium
-          fi
+      - *chromium
 
       - name: Verify concurrent deployment settings audit and rollback
         run: node tests/settings-audit-postgres-smoke.mjs
 
-      - name: Verify acknowledged settings save and load recovery
-        run: npm run test:settings-save-outcomes-browser
-
-      - name: Verify legacy approval delegation browser journey
-        run: npm run test:legacy-approval-browser
-
-      - name: Verify calendar leave browser journey
+      - name: Verify settings save recovery and role-specific access previews
         run: |
-          npm run test:calendar-leave-journey
-          node tests/reviewed-approval-batch-journey-browser-smoke.mjs
-          npm run test:named-delegation-journey
-          npm run test:leave-approval-journey
+          npm run test:settings-save-outcomes-browser
+          node tests/permission-preview-journey-browser-smoke.mjs
 
       - name: Native percentage forecast planner browser acceptance
         run: npm run test:native-forecast-journey
@@ -282,19 +333,24 @@ jobs:
       - name: Verify UTC deadline notices in browser
         run: npm run test:work-period-notices-journey
 
-      - name: Verify material assignment approvals in browser
-        run: |
-          npm run test:assignment-approval-journey
-          npm run test:assignment-creation-journey
-
       - name: Verify scoped workforce directory journey
         run: npm run test:workforce-directory-journey
+
+      - name: Verify operational register exports in Chromium and PostgreSQL
+        run: node tests/operational-register-export-browser-smoke.mjs
+
+      - name: Verify bounded workspace header search in Chromium and PostgreSQL
+        run: node tests/workspace-search-journey-browser-smoke.mjs
 
       - name: Verify billing and cost candidates journey
         run: npm run test:rate-candidate-journey
 
       - name: Verify actual utilization and evidence download in Chromium
         run: npm run test:actual-work-journey
+      - name: Verify project contribution export recovery in React
+        run: npm run test:project-contribution-browser
+      - name: Verify project contribution and retained export in Chromium
+        run: npm run test:project-contribution-journey
 
       - name: Verify governed work category browser journey
         run: npm run test:work-category-journey
@@ -310,6 +366,15 @@ jobs:
 
       - name: Verify real notification diagnostics browser journey
         run: npm run test:notification-diagnostics-browser
+
+      - name: Verify manual Teams action delivery intent and recovery
+        run: node tests/manual-teams-action-send-postgres-smoke.mjs
+
+      - name: Verify transactional legacy approval and allocation notifications
+        run: node tests/legacy-notification-channel-postgres-smoke.mjs
+
+      - name: Verify provider degradation alerts and operational delivery
+        run: npm run test:integration-alert-journey
 
       - name: Verify operational timesheet CSV safety
         run: npm run test:timesheet-export-browser
@@ -362,6 +427,18 @@ jobs:
       - name: Verify real governed amendments PostgreSQL browser journey
         run: npm run test:commercial-amendments-journey
 
+      - name: Verify budget configuration, approval and adoption in Chromium
+        run: node tests/budget-approval-journey-browser-smoke.mjs
+
+      - name: Verify purchase order policy, review and release in Chromium
+        run: node tests/purchase-order-release-review-browser-smoke.mjs
+
+      - name: Verify contract review, inbox and publication in Chromium
+        run: node tests/contract-term-review-browser-smoke.mjs
+
+      - name: Verify T&M valuation policy review and publication in Chromium
+        run: node tests/tm-valuation-policy-review-browser-smoke.mjs
+
       - name: Verify workforce capabilities React/API/PostgreSQL journey
         run: npm run test:workforce-capabilities-journey
 
@@ -377,39 +454,58 @@ jobs:
       - name: Verify assignment version real React API PostgreSQL journey
         run: npm run test:assignment-versions-journey
 
-      - name: Verify import and audit history browser interactions
-        env:
-          WORKOS_BROWSER_BASE_URL: http://127.0.0.1:4177
-          VITE_TERM_EMPLOYEE: employee
+  approval-browser-journeys:
+    name: Verify approval and delegation browser journeys
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+      - *chromium
+
+      - name: Verify legacy approval delegation browser journey
+        run: npm run test:legacy-approval-browser
+
+      - name: Verify calendar leave browser journey
         run: |
-          set -euo pipefail
-          node tests/support/serve-browser-fixtures.mjs &
-          FIXTURE_PID=$!
-          trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 40); do
-            if curl --fail --silent http://127.0.0.1:4177/tests/fixtures/import-history-panel.html > /dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          # Each browser owns its session. The shared fixture server serves static test pages.
-          xargs -n 1 -P 2 npm run <<'BROWSER_JOURNEYS'
-          test:import-history-browser
-          test:project-import-ui-browser
-          test:scoped-audit-browser
-          test:organization-audit-browser
-          test:deployment-audit-browser
-          test:utilization-overview-browser
-          test:planned-utilization-browser
-          test:planning-signals-browser
-          test:actual-utilization-browser
-          test:forecast-utilization-browser
-          test:organization-profile-browser
-          test:terminology-configuration-browser
-          test:working-calendar-browser
-          test:commercial-drafting-browser
-          test:client-profiles-browser
-          BROWSER_JOURNEYS
+          npm run test:calendar-leave-journey
+          node tests/reviewed-approval-batch-journey-browser-smoke.mjs
+          npm run test:named-delegation-journey
+          npm run test:leave-approval-journey
+
+      - name: Verify material assignment approvals in browser
+        run: |
+          npm run test:assignment-approval-journey
+          npm run test:assignment-creation-journey
+
+      - name: Verify staged work approval PostgreSQL acceptance
+        run: npm run test:work-approval-postgres
+
+      - name: Verify UTC deadline notices in PostgreSQL
+        run: npm run test:work-period-notices-postgres
+
+  commercial-journeys:
+    name: Verify commercial and invoice journeys
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - *chromium
+
+      - name: Verify committed approval corrections and external delivery retries
+        run: npm run test:protected-approval-channels
 
       - name: Verify commercial ownership, approvals, adopted rates, valuation and eligibility in PostgreSQL
         run: |
@@ -419,7 +515,7 @@ jobs:
           node tests/commercial-owner-loss-postgres-smoke.mjs
           node tests/commercial-owner-postgres-smoke.mjs
           node tests/commercial-owner-upgrade-postgres-smoke.mjs
-          node tests/governed-tm-postgres-smoke.mjs
+          node tests/governed-tm-postgres-smoke.mjs --rate-report-browser
           node tests/governed-tm-sql-smoke.mjs
           node tests/governed-tm-upgrade-postgres-smoke.mjs
           node tests/rate-adoption-postgres-smoke.mjs
@@ -434,14 +530,67 @@ jobs:
           node tests/billing-reconciliation-journey-browser-smoke.mjs
           node tests/billing-reconciliation-journey-browser-smoke.mjs --reject-reversal
 
-      - name: Verify milestone invoice lifecycle, mixed decisions and populated upgrade
+      - name: Verify commercial reviewer, finance and billing browser journeys
         run: |
-          node tests/milestone-invoice-postgres-smoke.mjs
-          node tests/milestone-mixed-bulk-postgres-smoke.mjs
-          node tests/milestone-populated-upgrade-postgres-smoke.mjs
+          node tests/commercial-approval-journey-browser-smoke.mjs
+          node tests/commercial-reviewed-decisions-browser-smoke.mjs
+          node tests/commercial-owner-journey-browser-smoke.mjs
+          node tests/governed-tm-journey-browser-smoke.mjs
+          node tests/rate-adoption-journey-browser-smoke.mjs
+          node tests/tm-billing-eligibility-journey-browser-smoke.mjs
 
-      - name: Verify milestone acceptance, staged eligibility and register journey
-        run: node tests/milestone-billing-postgres-smoke.mjs
+  commercial-drafting-journeys:
+    name: Verify commercial drafting, lifecycle and notices
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+
+      - *chromium
+
+      - name: Verify configured exchange rates on fresh and upgraded PostgreSQL
+        run: node tests/configured-exchange-rates-postgres-smoke.mjs
+
+      - name: Verify commercial drafting PostgreSQL migration and API acceptance
+        run: npm run test:commercial-drafting-postgres
+
+      - name: Verify real commercial drafting PostgreSQL browser journey
+        run: PATH="/usr/lib/postgresql/16/bin:$PATH" npm run test:commercial-drafting-journey -- --restore-credit
+
+      - name: Verify governed lifecycle PostgreSQL migration and API acceptance
+        run: npm run test:commercial-lifecycle-postgres
+
+      - name: Verify real governed lifecycle PostgreSQL browser journey
+        run: npm run test:commercial-lifecycle-journey
+
+      - name: Verify commercial pre-submission notices and delivery in PostgreSQL
+        run: node tests/commercial-prompt-delivery-journey.mjs
+
+      - name: Verify opt-in approval completion delivery
+        run: node tests/approval-completion-channel-postgres-smoke.mjs
+
+      - name: Verify opt-in informational digests
+        run: node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest
+
+  invoice-journeys:
+    name: Verify invoice approval and delivery journeys
+    needs: scope
+    if: needs.scope.outputs.prose != 'true'
+    runs-on: ubuntu-24.04
+    services: *test_services
+    env: *test_env
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+      - *chromium
 
       - name: Verify invoice action notices, authorization, upgrade and recipient journey
         run: |
@@ -484,46 +633,15 @@ jobs:
           node tests/invoice-draft-upgrade-postgres-smoke.mjs
           node tests/invoice-draft-journey-browser-smoke.mjs
 
-      - name: Verify commercial reviewer, finance and billing browser journeys
-        run: |
-          node tests/commercial-approval-journey-browser-smoke.mjs
-          node tests/commercial-owner-journey-browser-smoke.mjs
-          node tests/governed-tm-journey-browser-smoke.mjs
-          node tests/rate-adoption-journey-browser-smoke.mjs
-          node tests/tm-billing-eligibility-journey-browser-smoke.mjs
-
-      - name: Verify real import-to-audit browser and PostgreSQL journey
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: npm run test:import-audit-journey
-
-      - name: Verify audited Data Quality downloads in Chromium
-        env:
-          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
-        run: node tests/data-quality-export-browser-smoke.mjs
-
-      - name: Verify commercial drafting PostgreSQL migration and API acceptance
-        run: npm run test:commercial-drafting-postgres
-
-      - name: Verify real commercial drafting PostgreSQL browser journey
-        run: PATH="/usr/lib/postgresql/16/bin:$PATH" npm run test:commercial-drafting-journey -- --restore-credit
-
-      - name: Verify governed lifecycle PostgreSQL migration and API acceptance
-        run: npm run test:commercial-lifecycle-postgres
-
-      - name: Verify real governed lifecycle PostgreSQL browser journey
-        run: npm run test:commercial-lifecycle-journey
-
-      - name: Verify real scoped client profiles PostgreSQL browser journey
-        run: npm run test:client-profiles-journey
-
   application:
     name: Run application and deployment checks
-    needs: [scope, database, journeys]
+    needs: scope
     if: needs.scope.outputs.prose != 'true'
     runs-on: ubuntu-24.04
     services: *test_services
     env: *test_env
+    outputs:
+      container-artifact-id: ${{ steps.handoff.outputs.artifact-id }}
     steps:
       - *checkout
       - *node
@@ -535,7 +653,7 @@ jobs:
           PGSSLMODE: disable
         run: npm run api:migrate
 
-      - name: Rebuild frontend after artifact hygiene tests
+      - name: Build frontend for deployment checks
         run: npm run build
 
       - name: Build production container
@@ -543,7 +661,9 @@ jobs:
           APP_VERSION="$(node -p "require('./package.json').version")"
           docker build --build-arg BUILD_SHA="$GITHUB_SHA" --build-arg APP_VERSION="$APP_VERSION" -t workos-ci:"$GITHUB_SHA" .
 
-      - name: Verify packaged production identity, readiness and fail-closed startup
+      - *chromium
+
+      - name: Verify packaged identity, readiness and module release journeys
         env:
           WORKOS_TEST_PRODUCTION_IMAGE: workos-ci:${{ github.sha }}
           DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
@@ -552,6 +672,12 @@ jobs:
 
       - name: Run fresh-install, upgrade, and concurrent migration tests
         run: npm run test:migrations
+
+      - name: Verify production mutation inventory and append-only audit governance
+        run: npm run test:audit-governance
+
+      - name: Verify retention policy and legal holds in PostgreSQL and Chromium
+        run: npm run test:retention-policy
 
       - name: Verify audited deployment session lifetime and database permissions
         run: npm run test:session-policy
@@ -602,13 +728,74 @@ jobs:
             exit 1
           fi
 
+      - name: Verify import and audit history browser interactions
+        env:
+          WORKOS_BROWSER_BASE_URL: http://127.0.0.1:4177
+          VITE_TERM_EMPLOYEE: employee
+        run: |
+          set -euo pipefail
+          node tests/support/serve-browser-fixtures.mjs &
+          FIXTURE_PID=$!
+          trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:4177/tests/fixtures/import-history-panel.html > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          # Each browser owns its session. The shared fixture server serves static test pages.
+          xargs -n 1 -P 2 npm run <<'BROWSER_JOURNEYS'
+          test:import-history-browser
+          test:project-import-ui-browser
+          test:scoped-audit-browser
+          test:organization-audit-browser
+          test:deployment-audit-browser
+          test:utilization-overview-browser
+          test:planned-utilization-browser
+          test:planning-signals-browser
+          test:actual-utilization-browser
+          test:forecast-utilization-browser
+          test:organization-profile-browser
+          test:terminology-configuration-browser
+          test:working-calendar-browser
+          test:commercial-drafting-browser
+          test:client-profiles-browser
+          BROWSER_JOURNEYS
+
+      - name: Verify real import-to-audit browser and PostgreSQL journey
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: npm run test:import-audit-journey
+
+      - name: Reconcile linked buyer imports in Chromium and PostgreSQL
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/buyer-data-reconciliation-journey-browser-smoke.mjs
+
+      - name: Verify governed commercial draft CSV import
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/commercial-draft-import-journey-browser-smoke.mjs
+
+      - name: Verify audited Data Quality downloads in Chromium
+        env:
+          WORKOS_TEST_DATABASE_URL: postgresql://postgres:workos-ci-only@127.0.0.1:5432/postgres
+        run: node tests/data-quality-export-browser-smoke.mjs
+
+      - name: Verify real scoped client profiles PostgreSQL browser journey
+        run: npm run test:client-profiles-journey
+
       - name: Package tested container and runtime inventories
         run: bash scripts/package-tested-image.sh "workos-ci:$GITHUB_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/workos-image"
 
-      - name: Retain checksummed container evidence
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Verify tested bundle rejects changed release evidence
+        run: node tests/tested-image-bundle-smoke.mjs "$RUNNER_TEMP/workos-image" "$GITHUB_SHA"
+
+      - name: Stage container for the final CI gate
+        id: handoff
+        uses: &upload_artifact actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tested-image-${{ github.sha }}-${{ github.run_attempt }}
+          name: ci-container-handoff-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/workos-image/
           compression-level: 0
           if-no-files-found: error
@@ -616,7 +803,7 @@ jobs:
 
   validate:
     name: Validate application, migrations, and container
-    needs: [scope, database, journeys, application]
+    needs: [scope, database, commercial-policy, leave-delegation, journeys, approval-browser-journeys, commercial-journeys, commercial-drafting-journeys, invoice-journeys, application, secret-scan]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -625,13 +812,71 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           PROSE: ${{ needs.scope.outputs.prose }}
           DATABASE: ${{ needs.database.result }}
+          COMMERCIAL_POLICY: ${{ needs.commercial-policy.result }}
+          LEAVE_DELEGATION: ${{ needs.leave-delegation.result }}
           JOURNEYS: ${{ needs.journeys.result }}
+          APPROVAL_BROWSER_JOURNEYS: ${{ needs.approval-browser-journeys.result }}
+          COMMERCIAL_JOURNEYS: ${{ needs.commercial-journeys.result }}
+          COMMERCIAL_DRAFTING_JOURNEYS: ${{ needs.commercial-drafting-journeys.result }}
+          INVOICE_JOURNEYS: ${{ needs.invoice-journeys.result }}
           APPLICATION: ${{ needs.application.result }}
+          SECRETS: ${{ needs.secret-scan.result }}
+          CONTAINER_ARTIFACT_ID: ${{ needs.application.outputs.container-artifact-id }}
         run: |
-          [[ "$SCOPE" == success ]] && {
-            [[ "$PROSE" == true && "$DATABASE" == skipped && "$JOURNEYS" == skipped && "$APPLICATION" == skipped ]] ||
-            [[ "$PROSE" != true && "$DATABASE" == success && "$JOURNEYS" == success && "$APPLICATION" == success ]]
-          }
+          set -euo pipefail
+          if [[ "$SCOPE" != success || "$SECRETS" != success ]]; then
+            echo "Documentation scope and the full-history secret scan must pass." >&2
+            exit 1
+          fi
+          if [[ "$PROSE" == true ]]; then
+            [[ "$DATABASE" == skipped && "$COMMERCIAL_POLICY" == skipped && "$LEAVE_DELEGATION" == skipped &&
+               "$JOURNEYS" == skipped && "$APPROVAL_BROWSER_JOURNEYS" == skipped &&
+               "$COMMERCIAL_JOURNEYS" == skipped && "$COMMERCIAL_DRAFTING_JOURNEYS" == skipped &&
+               "$INVOICE_JOURNEYS" == skipped && "$APPLICATION" == skipped ]]
+          else
+            [[ "$DATABASE" == success && "$COMMERCIAL_POLICY" == success && "$LEAVE_DELEGATION" == success &&
+               "$JOURNEYS" == success && "$APPROVAL_BROWSER_JOURNEYS" == success &&
+               "$COMMERCIAL_JOURNEYS" == success && "$COMMERCIAL_DRAFTING_JOURNEYS" == success &&
+               "$INVOICE_JOURNEYS" == success && "$APPLICATION" == success ]]
+            [[ "$CONTAINER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
+
+      - name: Download the staged container by artifact ID
+        if: success() && needs.scope.outputs.prose != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.application.outputs.container-artifact-id }}
+          path: ${{ runner.temp }}/workos-image
+          digest-mismatch: error
+
+      - name: Verify the received container evidence
+        if: success() && needs.scope.outputs.prose != 'true'
+        shell: bash
+        working-directory: ${{ runner.temp }}/workos-image
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          payloads=(alpine-packages.txt base-runtime-inventory.json image-id.txt image.tar.gz npm-runtime.cdx.json
+            npm-third-party-notices.json source-commit.txt stylesheet-notices.txt)
+          files=(*)
+          [[ ${#files[@]} -eq $((${#payloads[@]} + 1)) ]]
+          for file in SHA256SUMS "${payloads[@]}"; do
+            [[ -s "$file" && -f "$file" && ! -L "$file" ]]
+          done
+          [[ "$(cat source-commit.txt)" == "$GITHUB_SHA" ]]
+          [[ "$(cat image-id.txt)" =~ ^sha256:[0-9a-f]{64}$ ]]
+          diff <(printf '%s\n' "${payloads[@]}") <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort)
+          sha256sum --strict --check SHA256SUMS
+
+      - name: Retain checksummed container evidence
+        if: success() && needs.scope.outputs.prose != 'true'
+        uses: *upload_artifact
+        with:
+          name: tested-image-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workos-image/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   secret-scan:
     name: Scan full history for secrets
