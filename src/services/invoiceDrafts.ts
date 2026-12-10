@@ -429,10 +429,14 @@ const chargePortfolioTotals={
     lineCount:z.number().int().positive(),amount:balanceAmount,
   }).strict().refine(row=>row.status.endsWith('credits') ? balanceUnits(row.amount)<0n : balanceUnits(row.amount)>0n)),
 };
+const combinedChargeControl = z.object({
+  ...chargePortfolioTotals.controls.element.shape,
+  billingSource: chargeSources,
+}).strict().refine(({billingSource, ...control}) => chargePortfolioTotals.controls.element.safeParse(control).success);
 const combinedPortfolioTotals = {
   controls: z.array(z.union([
     reconciliationTotals.controls.element.extend({billingSource:ledgerSources}),
-    chargePortfolioTotals.controls.element.safeExtend({billingSource:chargeSources}),
+    combinedChargeControl,
   ])),
   totals: z.array(z.union([
     reconciliationTotals.totals.element.extend({billingSource:ledgerSources}),

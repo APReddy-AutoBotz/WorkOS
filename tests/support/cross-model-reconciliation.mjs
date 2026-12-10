@@ -55,7 +55,11 @@ export async function verifyCrossModelReconciliation({pool, apiRequest, executiv
     await report.getByLabel('Eligible from').fill(filters.start);
     await report.getByLabel('Eligible through').fill(filters.end);
     await report.getByLabel('Portfolio sources').selectOption('all');
-    await report.getByRole('button',{name:'Load portfolio reconciliation'}).click();
+    const [loaded]=await Promise.all([
+      page.waitForResponse(response=>new URL(response.url()).pathname===path&&response.request().method()==='GET'),
+      report.getByRole('button',{name:'Load portfolio reconciliation'}).click(),
+    ]);
+    assert.equal(loaded.status(),200,await loaded.text());
     const table=report.getByRole('table',{name:'Portfolio billing control totals'});
     await table.getByRole('columnheader',{name:'Billing source'}).waitFor();
     await table.getByRole('cell',{name:'Retainer periods',exact:true}).first().waitFor();
