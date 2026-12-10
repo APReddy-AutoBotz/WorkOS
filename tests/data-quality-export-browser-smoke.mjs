@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 import {withImportAuditJourney,journeyFixture} from './support/import-audit-journey.mjs';
 import {verifyClientMasterExport} from './support/client-master-export.mjs';
 import {verifyCatalogDirectoryExports} from './support/catalog-directory-export.mjs';
+import {parseCsv} from './support/csv-output-test.mjs';
 
 await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewer}) => {
   await pool.query(`insert into employees
@@ -233,6 +234,83 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await deployment.getByText('Client deployment unavailable.').waitFor();
     await verifyClientMasterExport({pool,page,browserUrl,producerId,producer,reviewer,fixture:journeyFixture});
     await verifyCatalogDirectoryExports({pool,page,browserUrl,producerId,producer,reviewer,fixture:journeyFixture});
+
+    await pool.query("insert into role_permissions(role_name,permission_key,enabled) select role,key,true from "+
+      "(values ('Admin','timesheets.submit'),('Admin','settings.manage'),('Admin','reports.export'),"+
+      "('ProjectManager','employees.view'),('ProjectManager','timesheets.submit')) permissions(role,key) "+
+      "on conflict(role_name,permission_key) do update set enabled=true");
+    const {rows:[{today,tomorrow}]}=await pool.query("select (now() at time zone 'UTC')::date::text today,"+
+      "((now() at time zone 'UTC')::date+1)::text tomorrow");
+    const overduePeriod='quality-overdue-week', gracePeriod='quality-grace-week';
+    await pool.query("insert into reporting_periods(id,organization_id,legal_entity_id,code,name,starts_on,ends_on,status,frequency) "+
+      "values($1,$3,$4,'OVERDUE','Synthetic overdue week',$6,$6,'Open','Weekly'),"+
+      "($2,$3,$5,'GRACE','Synthetic grace week',$6,$6,'Open','Weekly'),"+
+      "('quality-future-week',$3,$4,'FUTURE','Synthetic future week',$7,$7,'Open','Weekly')",
+      [overduePeriod,gracePeriod,...scope,journeyFixture.otherLegalEntityId,today,tomorrow]);
+    await pool.query("update employees set joining_date=$3 where organization_id=$1 and legal_entity_id=$2 "+
+      "and status='Active' and id not in ('quality-1','quality-2','quality-3') and (exit_date is null or exit_date>=$3)",
+      [...scope,tomorrow]);
+    await pool.query("insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id) "+
+      "values('quality-other-grace','SYN-GRACE','Synthetic grace-period worker','quality-grace@example.test','Consultant','Delivery','US','director-journey','Active',$1,$2)",
+      [organizationId,journeyFixture.otherLegalEntityId]);
+    await pool.query("insert into timesheets(employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id) "+
+      "values('quality-1',$3,'Approved',1,1,$1,$2),('quality-2',$3,'Draft',1,1,$1,$2)",[...scope,today]);
+    const otherHeaders={...headers,Authorization:'Bearer '+reviewer.token,'X-Legal-Entity-Id':journeyFixture.otherLegalEntityId};
+    const configureDeadline=async (activeHeaders,graceMinutes)=>{
+      const response=await fetch(browserUrl+'/api/v1/work-capture-policy',{method:'POST',
+        headers:{...activeHeaders,'Content-Type':'application/json'},body:JSON.stringify({
+          expectedLatestId:null,effectiveFrom:today,minimumIncrement:'0.25',dailyMaximum:'8',weeklyMaximum:'40',
+          commentRequired:false,submissionDeadline:{anchor:'weekly-end-date',timezone:'UTC',
+            daysAfterPeriodEnd:0,time:'00:00',graceMinutes,lateTreatment:'warn'},
+        })});
+      assert.equal(response.status,201,await response.clone().text());
+      return response.json();
+    };
+    const capture=await configureDeadline(headers,0);
+    await configureDeadline(otherHeaders,1440);
+    const issueType='Missing timesheet submission', expectedIds=['quality-2/'+overduePeriod,'quality-3/'+overduePeriod];
+    const overdue=await (await fetch(reportUrl+'1',{headers})).json();
+    assert.equal(overdue.byType[issueType],2);
+    const overdueNext=await (await fetch(reportUrl+'2',{headers})).json();
+    const rows=[...overdue.issues,...overdueNext.issues].filter(row=>row.issue_type===issueType);
+    assert.deepEqual(rows.map(row=>row.entity_id).sort(),expectedIds);
+    assert.deepEqual(rows[0].evidence,{severity:'Warning',periodId:overduePeriod,periodCode:'OVERDUE',
+      periodStartsOn:today,periodEndsOn:today,submissionPolicyId:capture.id,
+      deadlineAt:today+'T00:00:00Z',graceEndsAt:today+'T00:00:00Z'});
+    const withGrace=await (await fetch(reportUrl+'1',{headers:otherHeaders})).json();
+    assert.equal(withGrace.byType[issueType],undefined);
+    const projectScoped=await (await fetch(reportUrl+'1',{headers:managedHeaders})).json();
+    assert.equal(projectScoped.byType[issueType],undefined);
+    assert.equal((await (await fetch(browserUrl+'/api/reports/dashboard',{headers})).json()).dataQuality.byType[issueType],2);
+
+    const initialPage=reportPage(1);
+    await page.goto(browserUrl+'/reports/data-quality');
+    await initialPage;
+    if(!overdue.issues.some(row=>row.issue_type===issueType)){
+      await Promise.all([reportPage(2),page.getByRole('button',{name:'Next page'}).click()]);
+    }
+    const overdueRow=page.getByRole('row').filter({hasText:'A dashboard worker quality-2'}).filter({hasText:issueType});
+    await overdueRow.getByText('Submission deadline evidence',{exact:true}).click();
+    await overdueRow.getByText('Grace ended '+today+' 00:00 UTC',{exact:true}).waitFor();
+    const [overdueResponse,overdueDownload]=await Promise.all([
+      page.waitForResponse(response=>new URL(response.url()).pathname==='/api/reports/data-quality/export'),
+      page.waitForEvent('download'),button.click(),
+    ]);
+    assert.equal(overdueResponse.status(),200);
+    const overdueBytes=await readFile(await overdueDownload.path());
+    assert.deepEqual(overdueBytes,Buffer.from((await overdueResponse.json()).csv));
+    const importedCsv=parseCsv(overdueBytes.toString('utf8'));
+    const [columns,...csvIssues]=importedCsv;
+    const category=columns.indexOf('issueType'), entity=columns.indexOf('entityId'), grace=columns.indexOf('graceEndsAt');
+    assert.ok(category>=0 && entity>=0 && grace>=0);
+    assert.deepEqual(csvIssues.filter(row=>row[category]===issueType).map(row=>[row[entity],row[grace]]).sort(),
+      expectedIds.map(id=>[id,today+'T00:00:00Z']));
+    const digest=createHash('sha256').update(overdueBytes).digest('hex');
+    assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Export Data Quality' "+
+      "and user_id=$1 and new_value->>'sha256'=$2",[producerId,digest])).rows[0].n,1);
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='timesheets.submit'");
+    const revoked=await (await fetch(reportUrl+'1',{headers})).json();
+    assert.equal(revoked.byType[issueType],undefined);
   } finally {
     await browser.close();
   }

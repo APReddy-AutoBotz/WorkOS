@@ -143,6 +143,7 @@ import {dataQualityWorkDateIssues} from './modules/reports/data-quality-work-dat
 import {dataQualityLateSubmissionIssues} from './modules/reports/data-quality-late-submissions.mjs';
 import {dataQualityPendingApprovalIssues, pendingApprovalIssueType} from './modules/reports/data-quality-pending-approvals.mjs';
 import {missingSubmissions} from './modules/reports/missing-submissions.mjs';
+import {dataQualityMissingSubmissionIssues} from './modules/reports/data-quality-missing-submissions.mjs';
 import {clientDeployment} from './modules/reports/client-deployment.mjs';
 import {createCommercialDraftingRouter} from './modules/commercial-drafting/router.mjs';
 import {createClientProfilesRouter} from './modules/client-profiles/router.mjs';
@@ -5433,6 +5434,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
   const projectScopeWhere = buildProjectScopeWhere(req, params, 'p');
   const projectOnly = '$' + params.push(req.user.activeRole === 'ProjectManager');
   const rateIssues = dataQualityRateIssues(req, params);
+  const missingIssues = dataQualityMissingSubmissionIssues(req, params);
   const canReadReviewers = '$' + params.push(limit !== 0 && ['approvals.view','timesheets.submit','employees.view']
     .every(permission => req.user.permissions.includes(permission)));
   const result = await db.query(`
@@ -5532,6 +5534,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       union all
       ${dataQualityPendingApprovalIssues(projectOnly, canReadReviewers)}
       ${rateIssues}
+      ${missingIssues}
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
     ), page as (
@@ -5542,9 +5545,10 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
       coalesce((select sum(count)::int from counts), 0) as issue_count,
       coalesce((select json_object_agg(issue_type, count) from counts), '{}') as by_type,
       coalesce((select json_agg(case when evidence is null then to_jsonb(page)-'evidence' else to_jsonb(page) end
-        order by issue_type, entity, entity_type, entity_id) from page), '[]') as issues
+        order by issue_type, entity, entity_type, entity_id) from page), '[]') as issues,
+      statement_timestamp() as generated_at
   `, [...params, limit, offset]);
-  const {total_records: totalRecords, issue_count: issueCount, by_type: byType, issues} = result.rows[0];
+  const {total_records: totalRecords, issue_count: issueCount, by_type: byType, issues, generated_at: observedAt} = result.rows[0];
   const denominator = Math.max(totalRecords * 4, 1);
   const score = Math.max(0, Math.round(((denominator - issueCount) / denominator) * 100));
   return {
@@ -5553,7 +5557,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
     issueCount,
     byType,
     issues,
-    generatedAt: new Date().toISOString(),
+    generatedAt: observedAt.toISOString(),
   };
 };
 
