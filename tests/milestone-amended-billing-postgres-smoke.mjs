@@ -9,6 +9,7 @@ import {addUtcDays, amendmentApply, amendmentInput, amendmentWorkspace, createAm
   grantAmendmentPermissions, seedApplicableAmendmentVersion} from './support/commercial-amendments-test.mjs';
 import {readApprovalOwner, seedWorkApproval} from './support/work-approval-test.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
+import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 
 const route = '/api/v1/milestone-billing';
 const drafts = '/api/v1/invoice-drafts';
@@ -61,7 +62,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
     const stale = ok(await review(futureMilestone.id),201).approval;
     const [oldEvent] = (await pool.query('select billing_evidence from billing_eligibility_events where id=$1',[legacyFinal.eventId])).rows;
     assert.equal(oldEvent.billing_evidence.sourceVersion,1);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,['240_wos06_amended_milestone_billing']);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('240_wos06_amended_milestone_billing'));
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
 
     const version = await seedApplicableAmendmentVersion(pool,manager,roots.contract,future,{endsOn:end,currency:'USD',value:'28000'});
