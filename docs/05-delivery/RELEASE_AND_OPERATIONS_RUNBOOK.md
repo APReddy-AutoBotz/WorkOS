@@ -1926,3 +1926,9 @@ To correct approved value, select **Reverse valuation** to withdraw the mileston
 
 To suspend new valuations, publish a disabled policy for the appropriate effective date or withdraw the opt-in grants. Retain migrations 238 and 239 and their policy, submission, decision and audit ledgers for historical inspection. Billing eligibility and invoice records follow their existing workflows.
 
+
+### Billing milestones under amended terms
+
+Apply migration 240. Open milestone billing and select the delivery milestone. The workspace shows the contract version and applicable contract and engagement amendments for that milestone's due date. If the source is unavailable, check that both entities have active lifecycles and that their approved terms for that date agree on the contract version and currency.
+
+If the applicable terms change while a review is pending, cancel that review and submit again against the displayed terms. After approval, inspect the retained review or the invoice line to confirm the original version, amendment references, native amount and decision. For invoice period selection use the eligibility date in the event. For rollback, suspend new milestone billing requests and keep a source-aware application and migration 240 available for existing amended invoice evidence.

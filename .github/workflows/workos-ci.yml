@@ -277,6 +277,8 @@ jobs:
         run: node tests/milestone-billing-postgres-smoke.mjs
       - name: Verify milestone earned value, corrections and populated upgrade
         run: node tests/milestone-earned-postgres-smoke.mjs
+      - name: Verify amended milestone billing and retained invoice evidence
+        run: node tests/milestone-amended-billing-postgres-smoke.mjs
 
   leave-delegation:
     name: Verify calendar leave and delegation in PostgreSQL
