@@ -19,7 +19,27 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    values('finance','InvoiceDraftOccupancyConflict','InvoiceDraft','Failed',$1,$2),
          ('finance','BillingEligibilityConflict','BillingEligibility','Failed',$1,$2),
          ('finance','BillingReconciliationControlFailed','BillingReconciliation','Failed',$1,$2)`,[f.organizationId,f.legalEntityId]);
+ await pool.query("insert into integration_event_logs(id,provider,event_type,status,organization_id,legal_entity_id,created_at) "
+   + "select 'synthetic-health-success-'||lpad(n::text,2,'0'),'teams','SyntheticHealthEvent','Success',$1,$2,now()-interval '1 day' "
+   + "from generate_series(1,23) n", [f.organizationId,f.legalEntityId]);
+ await pool.query("insert into integration_event_logs(id,provider,event_type,status,organization_id,legal_entity_id,created_at) "
+   + "values('synthetic-health-archived','teams','SyntheticHealthEvent','Failed',$1,$2,now()-interval '2 days'),"
+   + "('synthetic-health-other-entity','teams','SyntheticHealthEvent','Failed',$1,$3,now())",
+   [f.organizationId,f.legalEntityId,f.otherLegalEntityId]);
  await withCommercialApi({databaseUrl,identities:ids},async({request,tokenFor,baseUrl})=>{
+  const [health, history] = await Promise.all([
+    request('/api/integrations/health'), request('/api/integrations/events'),
+  ]);
+  assert.equal(health.status,200);
+  assert.equal(history.status,200);
+  assert.equal(health.body.recent_failures,4,'the retained API aggregate keeps the scoped archived failure');
+  assert.equal(health.body.recentFailures,4);
+  assert.equal(health.body.events.length,25);
+  assert.equal(health.body.events.filter(event=>event.status==='Failed').length,3);
+  assert.deepEqual(health.body.events.map(event=>event.id),history.body.slice(0,25).map(event=>event.id));
+  assert.ok(health.body.events.some(event=>event.id==='synthetic-health-success-02'));
+  assert.ok(!health.body.events.some(event=>event.id==='synthetic-health-success-01'));
+  assert.ok(!health.body.events.some(event=>event.id==='synthetic-health-other-entity'));
   const identity=ids.manager,current=await request('/api/auth/me');assert.equal(current.status,200);
   const fixtureServer = await startFixtureServer({root, fixtures: ['legacy-approval'], application:true, apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
@@ -95,6 +115,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const billing = page.getByText('Billing eligibility conflicts',{exact:true}).locator('..');
     await billing.getByText('1',{exact:true}).waitFor();
     await page.getByText('Billing eligibility conflict',{exact:true}).waitFor();
+
     const reconciliation = page.getByText('Billing reconciliation control failures',{exact:true}).locator('..');
     await reconciliation.getByText('1',{exact:true}).waitFor();
     await page.getByText('Billing reconciliation control failed',{exact:true}).waitFor();
@@ -104,6 +125,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await retryHealth();
    await page.getByText('CSV only',{exact:true}).waitFor();
    await checkConflict();
+   const failures = page.getByText('Recent failures',{exact:true}).locator('xpath=../..');
+   await failures.getByText('Latest 25 events',{exact:true}).waitFor();
+   await failures.getByText('3',{exact:true}).waitFor();
+   console.log('Teams Mapping counts three failures in the latest 25 scoped events while the retained API total remains four.');
    const eventsRoute = '**/api/integrations/events';
    const eventsUnavailable = route => route.fulfill({status:503, contentType:'application/json', body:'{}'});
    await page.route(eventsRoute,eventsUnavailable);

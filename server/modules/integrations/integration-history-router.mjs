@@ -3,7 +3,7 @@ import {redactIntegrationHistoryRows} from '../audit/scoped-history-view.mjs';
 
 const integrationHistoryQuery = `select * from integration_event_logs
   where organization_id=$1 and legal_entity_id=$2
-  order by created_at desc limit 300`;
+  order by created_at desc, id desc limit 300`;
 const deploymentAuditPermission = 'audit.deployment.view';
 const deploymentIntegrationHistoryQuery = `select iel.* from integration_event_logs iel
   where iel.organization_id is null and iel.legal_entity_id is null

@@ -4113,7 +4113,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
     const events = await pool.query(`
       select * from integration_event_logs
       where organization_id=$1 and legal_entity_id=$2
-      order by created_at desc limit 25
+      order by created_at desc, id desc limit 25
     `, [req.organizationScope.organizationId, req.organizationScope.legalEntityId]);
     const row = result.rows[0] || {};
     res.json({
