@@ -845,16 +845,31 @@ export const commercialDraftingService = {
         billableHours:hours(r.billableHours),nonBillableHours:hours(r.nonBillableHours)};
     },false);
   },
-  portfolioMargins(monthStart:string,thresholdPercent:string,after:string|null,context:CommercialDraftingContext) {
+  portfolioMargins(monthStart:string,thresholdPercent:string,after:string|null,context:CommercialDraftingContext,showBase=false) {
     if (!assertCommercialDraftingContext(context).canViewServiceMargin) throw invalid();
     const query=new URLSearchParams({monthStart,thresholdPercent});
     if (after!==null) query.set('after',after);
-    return request(context,'GET','/service-margin-portfolio?'+query,undefined,value=>z.object({
-      monthStart:z.literal(monthStart),thresholdPercent:z.literal(thresholdPercent),next:z.string().nullable(),
-      items:z.array(z.object({id:z.string(),name:z.string(),currency:z.string().regex(/^[A-Z]{3}$/),
-        version:z.number().int().positive().nullable(),percent:z.string().regex(/^-?\d+\.\d{2}$/).nullable(),
-        status:z.enum(['Unretained','Unavailable','Below','AtOrAbove'])}).strict()).max(50)
-    }).strict().parse(value),false);
+    if (showBase) query.set('currencyView','base');
+    const marginPercent=z.string().regex(/^-?\d+\.\d{2}$/).nullable();
+    const amounts=z.object({currency:baseCurrencyCode,billable:serviceMarginAmount,retainedCost:serviceMarginAmount,
+      margin:serviceMarginAmount,marginPercent}).strict();
+    const count=z.number().int().nonnegative();
+    const baseCurrency=z.object({
+      coverage:z.object({visible:count,unretained:count,unconverted:count,incomplete:count,complete:count}).strict(),
+      totals:z.array(amounts.extend({engagementCount:count.positive()})),
+    }).strict();
+    const item=z.object({id:z.string(),name:z.string(),currency:baseCurrencyCode,
+      version:z.number().int().positive().nullable(),percent:marginPercent,
+      status:z.enum(['Unretained','Unavailable','Below','AtOrAbove']),
+      base:amounts.extend({margin:serviceMarginAmount.nullable(),revision:count.positive(),rateDate:z.string().date(),
+        rateRevision:count.positive().nullable()}).nullable().optional(),
+    }).strict();
+    return request(context,'GET','/service-margin-portfolio?'+query,undefined,value=>{
+      const report=z.object({monthStart:z.literal(monthStart),thresholdPercent:z.literal(thresholdPercent),
+        next:z.string().nullable(),items:z.array(item).max(50),baseCurrency:baseCurrency.optional()}).strict().parse(value);
+      if (showBase!==!!report.baseCurrency || report.items.some(row=>showBase!==(row.base!==undefined))) throw invalid();
+      return report;
+    },false);
   },
   serviceMarginBase(selection:ServiceMarginBaseSource,context:CommercialDraftingContext,revision?:number) {
     if(!assertCommercialDraftingContext(context).canViewServiceMargin) throw invalid();

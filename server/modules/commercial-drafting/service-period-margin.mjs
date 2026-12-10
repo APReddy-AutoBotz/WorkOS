@@ -12,7 +12,8 @@ function hundredths(value) {
   return value.startsWith('-')?-magnitude:magnitude;
 }
 export const marginQuery=z.object({monthStart,version:z.coerce.number().int().positive().max(2147483647).optional(),thresholdPercent:thresholdPercent.optional(),monthEnd:z.literal('true').optional()}).strict().refine(input=>input.version!==undefined || (input.thresholdPercent===undefined && input.monthEnd===undefined));
-export const portfolioQuery=z.object({monthStart,thresholdPercent,after:z.string().min(1).max(250).optional()}).strict();
+export const portfolioQuery=z.object({monthStart,thresholdPercent,after:z.string().min(1).max(250).optional(),
+  currencyView:z.literal('base').optional()}).strict();
 export const marginCommand=z.object({monthStart,expectedToken:z.string().regex(/^[0-9a-f]{64}$/)}).strict();
 export const marginRecordGrant='commercial.service_margin.record';
 export async function assertMarginScope(client,req,buildEmployeeScopeWhere) {
@@ -70,24 +71,67 @@ export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhe
   return {...data,version,latestVersion:version};
 }
 
-export async function portfolioMargins(client,req,input,buildEmployeeScopeWhere) {
-  await assertMarginScope(client,req,buildEmployeeScopeWhere);
-  const {organizationId,legalEntityId}=req.organizationScope;
-  const ctx={organizationId,legalEntityId,actorId:req.user.sub,activeRole:req.user.activeRole};
-  const {rows}=await client.query(`select e.id,e.name,e.currency,v.version,v.report->>'marginPercent' as percent
+const portfolioMembers=`select e.id,e.name,e.currency,v.version,v.id as margin_id,v.report->>'marginPercent' as percent
     from commercial_engagements e
-    left join lateral (select version,report from commercial_service_margin_versions m
+    left join lateral (select id,version,report from commercial_service_margin_versions m
       where m.organization_id=e.organization_id and m.legal_entity_id=e.legal_entity_id
         and m.engagement_id=e.id and m.month_start=$3::date order by version desc limit 1) v on true
     where e.organization_id=$1 and e.legal_entity_id=$2 and e.model='managed_service'
       and $3::date <= (now() at time zone 'UTC')::date
       and (v.version is not null or (e.starts_on < $3::date+interval '1 month' and e.ends_on >= $3::date))
-      and ($4::text is null or e.id>$4)
       and not exists(select from jsonb_array_elements_text(v.report->'workers') w
-        where rate_candidate_worker_visible($5::jsonb,w) is not true)
-    order by e.id limit 51`,[organizationId,legalEntityId,input.monthStart,input.after??null,JSON.stringify(ctx)]);
+        where rate_candidate_worker_visible($5::jsonb,w) is not true)`;
+const portfolioPage='where ($4::text is null or id>$4) order by id limit 51';
+const portfolioColumns='id,name,currency,version,percent';
+
+async function readBaseCurrencyPortfolio(client,args) {
+  const {rows:[report]}=await client.query(`with converted as (
+    select member.*, b.revision,b.rate_date,b.rate_evidence,b.result
+    from (${portfolioMembers}) member
+    left join lateral (
+      select revision,rate_date,rate_evidence,result from commercial_service_margin_base_versions
+      where organization_id=$1 and legal_entity_id=$2 and margin_id=member.margin_id
+      order by revision desc limit 1
+    ) b on true
+  ), coverage as (
+    select count(*)::int visible,
+      count(*) filter(where version is null)::int unretained,
+      count(*) filter(where version is not null and revision is null)::int unconverted,
+      count(*) filter(where revision is not null and result->>'margin' is null)::int incomplete,
+      count(*) filter(where result->>'margin' is not null)::int complete
+    from converted
+  ), amounts as (
+    select result->>'currency' currency,count(*)::int as "engagementCount",
+      sum((result->>'billable')::numeric) billable,sum((result->>'retainedCost')::numeric) cost
+    from converted where (select visible=complete from coverage) group by result->>'currency'
+  ), totals as (
+    select currency,"engagementCount",trim_scale(billable)::text billable,trim_scale(cost)::text as "retainedCost",
+      trim_scale(billable-cost)::text margin,
+      commercial_base_margin(billable,cost,1,4,'DOWN')->>'marginPercent' as "marginPercent"
+    from amounts
+  ), page as (
+    select ${portfolioColumns},case when revision is not null then (result-'version')||jsonb_build_object(
+      'revision',revision,'rateDate',rate_date,'rateRevision',rate_evidence->'revision') end base
+    from converted ${portfolioPage}
+  )
+  select to_jsonb(coverage) coverage,
+    coalesce((select jsonb_agg(to_jsonb(totals) order by currency) from totals),'[]'::jsonb) totals,
+    coalesce((select jsonb_agg(to_jsonb(page) order by id) from page),'[]'::jsonb) rows
+  from coverage`,args);
+  return report;
+}
+
+export async function portfolioMargins(client,req,input,buildEmployeeScopeWhere) {
+  await assertMarginScope(client,req,buildEmployeeScopeWhere);
+  const {organizationId,legalEntityId}=req.organizationScope;
+  const ctx={organizationId,legalEntityId,actorId:req.user.sub,activeRole:req.user.activeRole};
+  const args=[organizationId,legalEntityId,input.monthStart,input.after??null,JSON.stringify(ctx)];
+  const wantsBase=input.currencyView==='base';
+  const baseReport=wantsBase?await readBaseCurrencyPortfolio(client,args):null;
+  const rows=baseReport?.rows ?? (await client.query(`select ${portfolioColumns} from (${portfolioMembers}) member ${portfolioPage}`,args)).rows;
   const threshold=hundredths(input.thresholdPercent);
   const items=rows.slice(0,50).map(row=>({...row,status:row.version===null?'Unretained':
     row.percent===null?'Unavailable':hundredths(row.percent)<threshold?'Below':'AtOrAbove'}));
-  return {monthStart:input.monthStart,thresholdPercent:input.thresholdPercent,items,next:rows.length>50?items.at(-1).id:null};
+  return {monthStart:input.monthStart,thresholdPercent:input.thresholdPercent,items,next:rows.length>50?items.at(-1).id:null,
+    ...(baseReport?{baseCurrency:{coverage:baseReport.coverage,totals:baseReport.totals}}:{})};
 }

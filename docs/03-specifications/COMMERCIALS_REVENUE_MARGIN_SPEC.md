@@ -324,6 +324,8 @@ The preparer selects precision and rounding. WorkOS rounds the translated signed
 
 Each revision retains the native month version, dated base profile, exchange-rate revision where applicable, precision, rounding, actor and reason. Changed rates require a new revision. Reports retain current worker visibility requirements and the native values continue to govern billing and period thresholds.
 
+The managed-service margin portfolio can display base-currency evidence for the latest retained native month of each visible engagement. It uses the latest saved conversion of that exact native version. It counts engagements with no retained month, no conversion, or incomplete margin across the full visible portfolio. Totals are available only when every visible engagement has a complete converted margin. Sum the already-rounded billable and cost amounts separately by retained base currency, then calculate gross margin and its percentage from those totals. Pagination applies to engagement rows and does not change portfolio coverage or totals.
+
 ### Fixed-fee installment approval identities
 
 At issuance, the schedule author and approver must be separate active accounts linked to distinct active workers in the selected organization and legal entity. The author’s link must be continuous since the contract version was written. Retain the accounts, workers and link generations against the immutable eligibility event. Recheck that evidence on approval retries, invoice item discovery, reservation and reservation retries. Relinking an account away and back invalidates continuity. The register retains the original amount, event and item when verification fails.

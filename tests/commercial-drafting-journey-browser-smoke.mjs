@@ -2417,6 +2417,12 @@ const verifyCommercialDrafting = async reversalScenario => {
         await portfolio.getByLabel('Margin threshold (%)').fill('10');
         await portfolio.getByRole('button',{name:'Inspect portfolio'}).click();
         await portfolio.getByRole('table').waitFor();
+        await portfolio.getByRole('checkbox',{name:'Show organization-base currency'}).check();
+        await portfolio.getByRole('button',{name:'Inspect portfolio'}).click();
+        await portfolio.getByText(/Base revision 1 .* Rate revision 1/).waitFor();
+        const coverage=portfolio.getByRole('region',{name:'Organization-base portfolio coverage'});
+        const firstCoverage=coverage.getByText(/visible engagements have complete base-currency margins/);
+        const visibleBefore=Number((await firstCoverage.textContent()).match(/of (\d+) visible/)[1]);
         // Exercise pagination and permission changes against the actual report endpoint.
         await pool.query(`insert into commercial_engagements
           (id,organization_id,legal_entity_id,code,name,model,client_id,contract_id,contract_version_id,
@@ -2431,6 +2437,10 @@ const verifyCommercialDrafting = async reversalScenario => {
         const retryPage = portfolio.getByRole('button',{name:'Retry next engagements'});
         await inspectPortfolio.click();
         await nextPage.waitFor();
+        const fullCoverage=firstCoverage.filter({hasText:new RegExp('of '+(visibleBefore+51)+' visible')});
+        await fullCoverage.waitFor();
+        await coverage.getByText(/Portfolio totals unavailable/).waitFor();
+        assert.equal(await portfolio.getByRole('table',{name:'Organization-base portfolio totals'}).count(),0);
         await setMarginAccess(false);
         await nextPage.click();
         await retryPage.waitFor();
@@ -2438,6 +2448,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         await setMarginAccess(true);
         await retryPage.click();
         await portfolio.getByRole('cell',{name:'Synthetic portfolio 150',exact:true}).waitFor();
+        await fullCoverage.waitFor();
         assert.equal(await retryPage.count(),0);
         await inspectPortfolio.click();
         await nextPage.waitFor();

@@ -25,6 +25,13 @@ export async function verifyServiceMargin({pool,request,post,capture,review,rece
   const portfolio='/service-margin-portfolio?monthStart='+monthStart+'&thresholdPercent=45';
   const currentRow=async()=>{const r=await request(portfolio);assert.equal(r.status,200,JSON.stringify(r.body));return r.body.items.find(row=>row.id===engagement.id);};
   assert.equal((await currentRow()).status,'Unretained');
+  const basePortfolio=portfolio+'&currencyView=base';
+  const withoutNative=await request(basePortfolio);
+  assert.equal(withoutNative.status,200,JSON.stringify(withoutNative.body));
+  assert.equal(withoutNative.response.headers.get('cache-control'),'no-store');
+  assert.deepEqual(withoutNative.body.baseCurrency,{coverage:{visible:1,unretained:1,unconverted:0,incomplete:0,complete:0},totals:[]});
+  assert.equal(withoutNative.body.items[0].base,null);
+  assert.equal((await request(basePortfolio,{identity:identities.reader})).status,403);
   assert.equal((await request(portfolio,{identity:identities.reader})).status,403);
   const initial=await read();
   assert.equal(initial.report.margin,null);
@@ -99,15 +106,23 @@ export async function verifyServiceMargin({pool,request,post,capture,review,rece
   assert.deepEqual([row.version,row.percent,row.status],[2,'44.44','Below']);
   assert.ok(!(await request(portfolio+'&after='+encodeURIComponent(row.id))).body.items.some(item=>item.id===row.id));
   assert.equal((await pool.query('select count(*)::int n from commercial_service_margin_versions')).rows[0].n,2);
-  await verifyServiceMarginBase({pool,request,engagement,monthStart,identities,native:p});
+  await verifyServiceMarginBase({pool,request,engagement,monthStart,identities,native:p,basePortfolio});
   await assert.rejects(pool.query('delete from commercial_service_margin_versions'));
   await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.cost_candidates.view'");
   assert.equal((await request(portfolio)).status,403);
+  assert.equal((await request(basePortfolio)).status,403);
   assert.equal((await request(query+'&version=1&thresholdPercent=50')).status,403);
 }
 
 
-async function verifyServiceMarginBase({pool,request,engagement,monthStart,identities,native}) {
+async function verifyServiceMarginBase({pool,request,engagement,monthStart,identities,native,basePortfolio}) {
+  const portfolio=async(suffix='')=>{
+    const response=await request(basePortfolio+suffix);
+    assert.equal(response.status,200,JSON.stringify(response.body));return response.body;
+  };
+  const unconverted=await portfolio();
+  assert.deepEqual(unconverted.baseCurrency,{coverage:{visible:1,unretained:0,unconverted:1,incomplete:0,complete:0},totals:[]});
+  assert.equal(unconverted.items[0].base,null);
   const base='/engagements/'+engagement.id+'/service-period-margin/'+monthStart+'/versions/';
   const path=version=>base+version+'/base-currency';
   const inspect=async (version,revision)=> {
@@ -174,6 +189,17 @@ async function verifyServiceMarginBase({pool,request,engagement,monthStart,ident
     billable:'50.00',retainedCost:'27.78',margin:'22.22',marginPercent:'44.44'});
   assert.deepEqual((await inspect(2,1)).saved,first);
   assert.deepEqual((await inspect(2)).saved,second);
+  const converted=await portfolio();
+  const item=converted.items[0];
+  assert.deepEqual([item.id,item.version,item.percent,item.status],[engagement.id,2,'44.44','Below']);
+  assert.deepEqual(item.base,{currency:'USD',billable:'50.00',retainedCost:'27.78',margin:'22.22',marginPercent:'44.44',
+    revision:2,rateDate:second.rateDate,rateRevision:changed.revision});
+  assert.deepEqual(converted.baseCurrency,{coverage:{visible:1,unretained:0,unconverted:0,incomplete:0,complete:1},
+    totals:[{currency:'USD',engagementCount:1,billable:'50',retainedCost:'27.78',margin:'22.22',marginPercent:'44.44'}]});
+  const next=await portfolio('&after='+encodeURIComponent(engagement.id));
+  assert.deepEqual(next.items,[]);
+  assert.deepEqual(next.baseCurrency,converted.baseCurrency);
+  assert.equal((await request(basePortfolio,{scope:{...commercialFixture,legalEntityId:'synthetic-foreign'}})).status,403);
   assert.equal((await write(1,save)).status,409);
   const oldSource=await inspect(1);
   const oldRate=oldSource.offer.rate ?? await setRate('0.5',oldSource.rateDate);
@@ -181,6 +207,7 @@ async function verifyServiceMarginBase({pool,request,engagement,monthStart,ident
   assert.equal(incomplete.status,201,JSON.stringify(incomplete.body));
   assert.equal(incomplete.body.saved.result.margin,null);
   assert.equal(incomplete.body.saved.result.marginPercent,null);
+  assert.deepEqual(await portfolio(),converted,'An older converted native version must stay outside portfolio totals');
   const {rows:[negative]}=await pool.query("select service_margin_base_result($1,'USD',1.25,2,'HALF_EVEN') result",
     [{billable:'-4',retainedCost:'2',margin:'-6'}]);
   assert.deepEqual(negative.result,{version:'managed-service-base-month/1',currency:'USD',billable:'-5.00',
@@ -197,6 +224,17 @@ async function verifyServiceMarginBase({pool,request,engagement,monthStart,ident
   await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.service_margin.record'");
   try {
     assert.deepEqual((await inspect(2)).saved,second);
+  const converted=await portfolio();
+  const item=converted.items[0];
+  assert.deepEqual([item.id,item.version,item.percent,item.status],[engagement.id,2,'44.44','Below']);
+  assert.deepEqual(item.base,{currency:'USD',billable:'50.00',retainedCost:'27.78',margin:'22.22',marginPercent:'44.44',
+    revision:2,rateDate:second.rateDate,rateRevision:changed.revision});
+  assert.deepEqual(converted.baseCurrency,{coverage:{visible:1,unretained:0,unconverted:0,incomplete:0,complete:1},
+    totals:[{currency:'USD',engagementCount:1,billable:'50',retainedCost:'27.78',margin:'22.22',marginPercent:'44.44'}]});
+  const next=await portfolio('&after='+encodeURIComponent(engagement.id));
+  assert.deepEqual(next.items,[]);
+  assert.deepEqual(next.baseCurrency,converted.baseCurrency);
+  assert.equal((await request(basePortfolio,{scope:{...commercialFixture,legalEntityId:'synthetic-foreign'}})).status,403);
     assert.equal((await write(2,save)).status,403);
   } finally {
     await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='commercial.service_margin.record'");
