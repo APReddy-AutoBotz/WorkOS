@@ -5,6 +5,11 @@ import {workReferenceInput} from '../work-capture/work-reference.mjs';
 import {evidenceUrlInput} from '../work-capture/work-evidence.mjs';
 import {captureHoursInput} from '../work-capture/capture-policy.mjs';
 
+export const worklogMappingCodes = Object.freeze({
+  worker: Object.freeze({missing: 'WORKLOG_WORKER_MAPPING_MISSING', ambiguous: 'WORKLOG_WORKER_MAPPING_AMBIGUOUS'}),
+  project: Object.freeze({missing: 'WORKLOG_PROJECT_MAPPING_MISSING', ambiguous: 'WORKLOG_PROJECT_MAPPING_AMBIGUOUS'}),
+});
+
 export const resolveWorklogProviderMode = (value = process.env.WORKLOG_IMPORT_PROVIDER) => {
   if (value === undefined || value === 'csv') return 'csv';
   return value === 'disabled' ? 'disabled' : 'unconfigured';

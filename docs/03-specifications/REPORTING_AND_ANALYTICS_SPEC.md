@@ -4,11 +4,15 @@ The overview reports the arithmetic mean of the measured worker percentages and 
 
 Weekly actuals in the planning and utilization report APIs use the most recent currently approved timesheet with a week ending on or before the source date. Forecast allocation uses the horizon end independently. This cutoff compares work dates. Historical approval status at the time of the report is outside this calculation.
 
+Employee self-service uses the latest currently approved week ending on or before the server's UTC date. For the seven dates through that week end, it uses the same approved category inclusion and effective eligible available capacity as the governed selected-period report. The summary shows the range and known hour totals. An absent approved week, incomplete evidence, zero eligible capacity and a measured zero are distinct outcomes.
+
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.
 
 Resource planning returns assignment details only for visible projects. If any applicable assignment falls outside the reviewer's project scope, whole-worker load, project count and roll-off are unavailable. The worker contributes no staffing band or command-center overload alert.
+
+Compatibility utilization reports withhold worker planned load, project count and band when dated assignments require project visibility outside the reviewer’s scope. Forecast coverage includes the source date through horizon end. Portfolio planned averages require complete coverage. Independently scoped approved actuals remain measurable.
 
 Forecast checkpoints and roll-offs use the UTC source date returned by the report. The chart labels individual checkpoint dates and the audited CSV includes the source and horizon end dates.
 
@@ -34,7 +38,39 @@ Deterministic signals include missing/late timesheets, unapproved work, source e
 
 Each signal has entity, severity, reason, owner, suggested action, as-of date and source evidence. Signals do not autonomously create eligibility events, register items, invoice-ready lines, occupancy records or finance/approval state.
 
+The Data Quality report and its audited CSV surface work-date exceptions for positive submitted or approved project entries within the viewer's worker and project scope. A retained submission uses its recorded assignment snapshots and pinned commercial terms. Historical work without a submission pin uses available dated assignment records and the terms effective for the work date. An incomplete pin remains an evidence exception. The output identifies the work entry and date, assigned owner and suggested action. Rates and contract values remain in their separately authorized views.
+
+The Data Quality rate signals use current approved billable T&M work with retained work and contract evidence awaiting valuation. The adopted hourly rate resolver checks the work date in the engagement currency. A tie at the highest priority or the absence of a matching adoption is reported for each authorized billing or cost kind. Data Quality and the audited export include severity, work date, work reference, decision, binding, engagement, owner and action. The viewer needs the existing worker and project scope and current commercial authority for the rate kind. Rate values and candidate IDs remain in the governed rate workspace.
+
+Data Quality identifies current submitted timesheets that still need approval. It requires the worker and the whole timesheet's current and retained projects to be visible in the active legal entity. Project managers must have a visible project on the sheet. The Dashboard pending count and audited CSV use the same population. The report follows the current retained submission and pending stage, includes eligible current owners and shows when the stage needs an approval administrator. Named owners and stage references require existing approval and worker access. Historical submissions retain the sheet reference and direct the viewer to confirm routing in the Approval Desk.
+
+Data Quality identifies missing timesheet submissions for unambiguous open Weekly periods in the selected legal entity after the configured UTC deadline and grace have elapsed. The signal uses the same worker and submission evidence as the Dashboard’s weekly review. Draft-only work remains missing. A submitted or approved sheet, retained submission, or pending legacy approval provides submission evidence. The report and audited CSV identify the same worker, period, capture policy, deadline, and grace end. Worker-level access and timesheet permission are required. Project-only viewers retain their scoped project reports.
+
+The Data Quality issue-type filter applies to the authorized exceptions before pagination. The headline counts, issue mix and confidence score describe all exceptions in the active scope. Export CSV returns all current authorized rows of the selected type and records the filter, generation time and exact file digest in the audit receipt. A filtered file identifies the selected type in `filterIssueType`. With All issue types selected, the existing unfiltered file format applies.
+
 ## Read models and reconciliation
+
+The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. Organization-wide and deployment-wide audit views have read-only controls.
+
+Utilization Analysis in Reports Center and Import / Export uses the server's selected-date utilization roster. The file identifies the source date, latest approved week and compatibility hours denominator. An unknown actual percentage is blank and a measured zero is explicit. The server saves the export history and audit with the report version, date, row count and file checksum before returning the CSV.
+
+The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh.
+
+The compatibility Actual Utilization Global Report uses the selected month and review status across all returned workers. Its Audit Trail also applies the worker search and includes the scoped work entry details. The server compares the requested report fingerprint against a fresh worklog and directory read. It preserves the original timestamp, exact entry-hours evidence and approved-only utilization calculation, and returns the CSV only after committing the history and checksum receipt.
+
+Both compatibility Forecast Utilization download controls export the same filtered ledger. The server regenerates the scoped worker rows at the selected UTC source date and monthly checkpoints. It applies the horizon, department and worker search to the current data. The displayed rows and CSV use the same source date for the current planned value. Workers with incomplete project visibility across the horizon contribute no export row. The server verifies the inspected fingerprint and commits the filter, checkpoint dates, worker selection and checksum with the export history before releasing the CSV.
+
+Timesheet Approval Ops Export uses the current approval desk's ordered timesheet selection, week, status, consultant search and project or client search. The server rechecks the selected sheets within the active reviewer's approval scope and verifies the inspected CSV fingerprint. The export preserves the existing entry columns and spreadsheet-safe text. It records the UTC generation date, filters, selected sheets, row count and file checksum in the same transaction as export history. A changed or unavailable selection requires the reviewer to reload the desk.
+
+Employee Master, Project Registry and Allocation Control retain their filtered selection, row order and CSV columns. Each server command requires report-export access and the underlying read permissions, rechecks its ordered worker, project or allocation selection, and verifies the displayed CSV fingerprint. Project staffing and planned worker metrics use the declared UTC date. Export history and the checksum receipt are committed together before the CSV is returned.
+
+Worklog Audit Export in Reports Center and Import / Export requires report export, timesheet and employee viewing permissions. Personal work uses the linked worker and selected legal entity. Management reports apply both worker and project visibility before aggregating. A partial timesheet displays visible-entry totals and marks its coverage. Full-sheet decision details and retained submission references appear on complete sheets. The server commits the UTC source date and file checksum with export history before returning the file.
+
+Employee Master, Project Master and Allocation Matrix in Reports Center and Import / Export use the same row scope as the employee, project and allocation directories. The Employee Master export requires employee viewing, project viewing and timesheet access. Project Master requires project viewing. Allocation Matrix requires project viewing and timesheet access. All three also require report export permission. Employee Master leaves planned utilization and project count blank when an applicable assignment or project is outside scope. It leaves actual utilization blank when the latest approved work crosses the viewer's project scope. The exports preserve operational columns and commit a dated SHA-256 receipt and history before delivery.
+
+Client Master Export in Reports Center and Import / Export uses the current client directory for the active role and legal entity. The server requires both client viewing and report export permissions. It keeps the operational client columns and records the UTC source date, scope, count and file checksum in the export receipt before returning the CSV.
+
+Full Traceability Audit in Reports Center and Import / Export uses the same server permissions and receipt. It exports the latest 500 records with audit provenance columns and commits the import/export history row in the same transaction.
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
 
@@ -60,6 +96,10 @@ WorkOS v1 does not split one approved-unbilled-item version across multiple invo
 
 Materialized views/jobs may improve performance but retain refresh time/version and cannot become an untraceable alternative source of truth.
 
+The All billing sources portfolio runs T&M, accepted milestone, fixed-fee installment, retainer period, managed-service unit and managed-service period reconciliation in one scoped database snapshot. The viewer needs the existing report access for all six sources. Control totals and register states carry their billing source and currency, and the aging list pages the combined eligible records by date and register ID. The audited CSV uses the inspected report token, including the component report evidence. A control exception or lost permission prevents export.
+
+Viewers with Settings management permission can compare the combined control totals and register states in the organization base currency. They select one rate date, decimal precision and rounding method. The report uses the organization profile effective on the selected date and the current directed rate revision for that exact date in the active legal entity. It uses a factor of one when the native and base currencies match. The comparison preserves the native rows and applies decimal rounding to each displayed total. Missing profile or rate coverage withholds all base amounts and blocks export of the comparison. The export audit retains the profile, selected inputs and rate revisions, and any revision change requires a fresh inspection.
+
 ## Scope and exports
 
 Server-side permission and organization/entity scope apply before aggregation and drilldown. Report export uses the same scoped query, records filters/as-of/version, output hash/reference and audit event. Cost/margin columns require separate permissions.
@@ -68,7 +108,9 @@ Initial finance delivery originates only from an `Approved` invoice-ready batch 
 
 ## Integration contracts
 
-Versioned worklog-import and finance-export adapters use idempotency, mapping evidence and failure isolation. Health shows provider mode/readiness, mapping gaps, lineage/control-total failures, duplicate-occupancy conflicts and delivery failures without secrets.
+Versioned worklog-import and finance-export adapters use idempotency, mapping evidence and failure isolation. Health shows provider mode/readiness, mapping gaps, lineage/control-total failures, duplicate-occupancy conflicts and delivery failures without secrets. The Finance export setting distinguishes a configured HTTPS adapter from CSV-only deployment. The mode comes from the validated deployment configuration. For the current HTTPS destination, the Finance export card shows the latest recorded attempt outcome and time in the selected organization and legal entity. A refused standard or correction acquisition of an already occupied register item records one Integration Health conflict for the authorized request in the selected legal entity. Replaying the same request adds no conflict. The event contains the operation and correlation references for investigation, while the protected invoice workspace holds the line and financial evidence. When an authorized reconciliation report detects a lineage or control exception, Integration Health records one observation per selected report and UTC day in that legal entity. The event identifies the report kind, source type, operation and correlation. Financial values and report selectors stay in the scoped reporting workspace.
+
+The versioned worklog importer and its compatibility route require worker and project references to map to one record in the active legal entity. A duplicate match refuses that row and protects affected worker-week replacements from partial work. Integration Health counts server-recorded worker and project mapping errors for the latest applied versioned batch. The counts exclude client preflight errors and expose no CSV values, filename, row details or candidate records.
 
 ## Acceptance cases
 
@@ -89,7 +131,7 @@ Negative cases include:
 
 - Employee cannot infer another worker/client/cost/margin via totals, filters, exports or error messages.
 - A raw source/snapshot cannot appear directly in approved-unbilled or invoice-ready totals.
-- Duplicate eligibility event/register item is flagged.
+- Duplicate eligibility event/register item is flagged. An authorized issuance attempt against an already registered billing source leaves a scoped billing eligibility conflict. Exact replays continue to retrieve their existing receipts. The operational evidence contains only the source type and operation and correlation references.
 - The same approved-unbilled-item version appearing twice in one batch is a blocking control failure.
 - The same item version appearing in two occupying batches is a blocking control failure.
 - Concurrent/different-key duplicate occupancy is rejected and reportable while same-key retry remains idempotent.
@@ -103,3 +145,7 @@ Negative cases include:
 ## Migration and rollback
 
 Imported legacy reports remain compatibility views until control totals and role journeys match. Compatibility reports must not expose a direct raw-source-to-batch interpretation, duplicate current line occupancy or split one approved-unbilled item across lines. Report changes are versioned; rollback restores the prior read model without rewriting authoritative snapshots, eligibility events, register items, line/membership history, current occupancy or finalized batch evidence.
+
+For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.
+
+For WOS-RPT-007 and WOS-IAM-005, buyers can explicitly grant executive readers access to fixed-fee, retainer, managed-service unit and managed-service period reconciliation by engagement and portfolio. Each model has its own opt-in read permission. The reports use the existing scoped invoice view prerequisites and expose signed totals for charges and credits. Report export requires the separate export permission. Finance users with existing charge issuance authority retain report access. Migration 232 registers the retainer and managed-service grants without assigning them to existing users or roles.

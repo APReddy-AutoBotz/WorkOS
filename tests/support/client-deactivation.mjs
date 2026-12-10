@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import {rejectLegacyAudit,verifyLegacyAudit} from './legacy-audit-test.mjs';
 
-export async function verifyClientDeactivation({pool,baseUrl,token,applyClients,applyClientsV1}) {
+export async function verifyClientDeactivation({pool,baseUrl,token,actorId,applyClients,applyClientsV1}) {
   const id = 'client-dependency-test';
   const name = 'Synthetic project dependency client';
   const row = {id,name,status:'Inactive'};
@@ -47,6 +48,17 @@ export async function verifyClientDeactivation({pool,baseUrl,token,applyClients,
   assert.equal((await save()).status,200);
   assert.equal(await updatedAt(),beforeRepeat);
   assert.equal((await projectEvents()).length,1);
+  const clientDto=async()=>JSON.parse(JSON.stringify((await pool.query('select * from clients where id=$1',[id])).rows[0]));
+  await pool.query("update clients set status='Active' where id=$1",[id]);
+  const beforeDelete=await clientDto();
+  await rejectLegacyAudit(pool,id,deactivate);
+  assert.deepEqual(await clientDto(),beforeDelete);
+  const deactivated=await deactivate();
+  assert.equal(deactivated.status,200);
+  const afterDelete=await deactivated.json();
+  assert.equal(afterDelete.status,'Inactive');
+  await verifyLegacyAudit(pool,deactivated,{action:'Deactivate Client',entity_id:id,user_id:actorId,active_role:'Admin',
+    source:'Web',organization_id:'org-default',legal_entity_id:'legal-default',old_value:beforeDelete,new_value:afterDelete});
   await pool.query("update projects set client_id=null where id='dep-project'");
   const imported = name+' imported';
   const batch = {fileName:'project-client-history.csv',rows:[{id,name:imported,status:'Active'}],schemaVersion:'client-master/1'};

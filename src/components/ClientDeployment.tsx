@@ -39,11 +39,12 @@ function DeploymentResults({date,directorId}:{date:string;directorId:string}){
     </tr>)}</tbody></table></div></>;
 }
 
-export function ClientDeployment({directorId}:{directorId:string}){
-  const [date,setDate]=useState(()=>new Date().toISOString().slice(0,10));
+export function ClientDeployment({directorId,asOfDate}:{directorId:string;asOfDate?:string}){
+  const [selectedDate,setDate]=useState(()=>new Date().toISOString().slice(0,10));
+  const date=asOfDate ?? selectedDate;
   const [refresh,setRefresh]=useState(0);
   return <section aria-label="Client planned hours" className="space-y-3">
-    <label>Planning date <input type="date" value={date} onChange={event=>setDate(event.target.value)}/></label>
+    {asOfDate !== undefined ? <span>Planning date <time dateTime={date}>{date}</time></span> : <label>Planning date <input type="date" value={date} onChange={event=>setDate(event.target.value)}/></label>}
     <button type="button" className="ml-3 underline" onClick={()=>setRefresh(n=>n+1)}>Refresh</button>
     <div key={JSON.stringify([date,directorId,refresh])}><DeploymentResults date={date} directorId={directorId}/></div>
   </section>;

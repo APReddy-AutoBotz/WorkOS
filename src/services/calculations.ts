@@ -2,95 +2,25 @@ import { Allocation, Employee, LeaveAvailabilityEntry, Project, ResourcePlanning
 import { roundMetric } from '../lib/format';
 import { rollsOffSoon } from '../../shared/planning-roll-off.mjs';
 
-export const toDateOnly = (date: Date) => date.toISOString().split('T')[0];
-
-export const overlapsDateRange = (startDate: string, endDate: string, rangeStart: string, rangeEnd: string) => {
-  return new Date(startDate) <= new Date(rangeEnd) && new Date(endDate) >= new Date(rangeStart);
-};
-
-export const isProjectAvailableForPlanning = (project: Project, rangeStart: string, rangeEnd: string, includeProposed = false) => {
-  const statusAllowed = project.status === 'Active' || (includeProposed && project.status === 'Proposed');
-  return statusAllowed && overlapsDateRange(project.startDate, project.endDate, rangeStart, rangeEnd);
-};
-
-export const getAllocationLoad = (
-  employeeId: string,
-  allocations: Allocation[],
-  projects: Project[],
-  rangeStart: string,
-  rangeEnd: string,
-  includeProposedProjects = false
-) => {
-  const load = allocations
-    .filter(allocation => {
-      const project = projects.find(item => item.id === allocation.projectId);
-      return allocation.employeeId === employeeId &&
-        allocation.status === 'Active' &&
-        !!project &&
-        isProjectAvailableForPlanning(project, rangeStart, rangeEnd, includeProposedProjects) &&
-        overlapsDateRange(allocation.startDate, allocation.endDate, rangeStart, rangeEnd);
-    })
-    .reduce((sum, allocation) => sum + allocation.percentage, 0);
-  return roundMetric(load);
-};
-
-export const countAssignedProjects = (allocations: ReadonlyArray<Pick<Allocation, 'projectId'>>) =>
-  new Set(allocations.map(allocation => allocation.projectId)).size;
-
-export const getActiveAllocationsForEmployee = (
-  employeeId: string,
-  allocations: Allocation[],
-  projects: Project[],
-  rangeStart: string,
-  rangeEnd: string,
-  includeProposedProjects = false
-) => {
-  return allocations.filter(allocation => {
-    const project = projects.find(item => item.id === allocation.projectId);
-    return allocation.employeeId === employeeId &&
-      allocation.status === 'Active' &&
-      !!project &&
-      isProjectAvailableForPlanning(project, rangeStart, rangeEnd, includeProposedProjects) &&
-      overlapsDateRange(allocation.startDate, allocation.endDate, rangeStart, rangeEnd);
-  });
-};
-
-export const isGovernanceEmployee = (employee: Pick<Employee, 'employeeId' | 'designation' | 'department' | 'utilizationEligible'>) => {
-  const code = employee.employeeId.toUpperCase();
-  const designation = employee.designation.toLowerCase();
-  const department = employee.department.toLowerCase();
-  return employee.utilizationEligible === false ||
-    code.startsWith('ADMIN-') ||
-    code.startsWith('HR-') ||
-    code.startsWith('CD-') ||
-    designation === 'country director' ||
-    designation === 'system administrator' ||
-    designation === 'hr manager' ||
-    department === 'regional leadership' ||
-    department === 'administration' ||
-    department === 'human resources';
-};
-
-export const getDefaultUtilizationEligible = (employee: Pick<Employee, 'employeeId' | 'designation' | 'department'>) => {
-  return !isGovernanceEmployee({ ...employee, utilizationEligible: undefined });
-};
-
-export const isProjectManagerCapacity = (employee: Pick<Employee, 'employeeId' | 'designation'>) => {
-  return employee.employeeId.toUpperCase().startsWith('PM-') || employee.designation === 'Project Manager';
-};
-
-export const isUtilizationEligibleEmployee = (
-  employee: Employee,
-  allocations: Allocation[] = [],
-  projects: Project[] = [],
-  date = toDateOnly(new Date()),
-  includeProposedProjects = false
-) => {
-  if (employee.status !== 'Active' || isGovernanceEmployee(employee)) return false;
-  if (!isProjectManagerCapacity(employee)) return true;
-  if (employee.activeProjectCount > 0 || employee.plannedUtilization > 0) return true;
-  return getActiveAllocationsForEmployee(employee.id, allocations, projects, date, date, includeProposedProjects).length > 0;
-};
+import {
+  countAssignedProjects,
+  isProjectAvailableForPlanning,
+  isUtilizationEligibleEmployee,
+  overlapsDateRange,
+  toDateOnly,
+} from '../../shared/compatibility-allocation.mjs';
+export {
+  countAssignedProjects,
+  getActiveAllocationsForEmployee,
+  getAllocationLoad,
+  getDefaultUtilizationEligible,
+  isGovernanceEmployee,
+  isProjectAvailableForPlanning,
+  isProjectManagerCapacity,
+  isUtilizationEligibleEmployee,
+  overlapsDateRange,
+  toDateOnly,
+} from '../../shared/compatibility-allocation.mjs';
 
 export const getUtilizationEligibleEmployees = (
   employees: Employee[],
@@ -112,7 +42,7 @@ export const getApprovedHours = (timesheets: TimesheetSummary[], employeeId: str
 
 export const getLatestApprovedActualUtilization = (
   employeeId: string,
-  timesheets: TimesheetSummary[],
+  timesheets: ReadonlyArray<Pick<TimesheetSummary, 'employeeId' | 'weekEnding' | 'billableHours' | 'status'>>,
   settings: SystemSettings
 ) => {
   const latest = timesheets

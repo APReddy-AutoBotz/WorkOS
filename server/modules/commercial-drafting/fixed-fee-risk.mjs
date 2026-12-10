@@ -27,7 +27,7 @@ export async function warningSourceAmendments(client,scope,through) {
   return sources;
 }
 
-export async function fixedFeeRisk(client,req,{through,view},buildEmployeeScopeWhere,forecast=false) {
+export async function fixedFeeRisk(client,req,{through,view},buildEmployeeScopeWhere,{forecast=false,retainSources=false}={}) {
   for (const grant of ['employees.view','reports.view_utilization','commercial.fixed_fee_cost.view','commercial.cost_candidates.view']) {
     await assertCommercialAuthority(client,req,grant);
   }
@@ -52,18 +52,20 @@ export async function fixedFeeRisk(client,req,{through,view},buildEmployeeScopeW
     join timesheets s on s.id=t.timesheet_id and s.organization_id=$1 and s.legal_entity_id=$2 and s.status='Approved'
     where b.organization_id=$1 and b.legal_entity_id=$2 and b.engagement_id=$3 and b.model='fixed_fee' and t.work_date<=$4::date
   ), costs as (
-    select id,entry_id,worker_id,currency,amount from commercial_fixed_fee_work_costs where organization_id=$1 and legal_entity_id=$2
+    select id,entry_id,worker_id,currency,amount,submission_id,decision_id from commercial_fixed_fee_work_costs where organization_id=$1 and legal_entity_id=$2
       and engagement_id=$3 and work_date<=$4::date
   ), amounts as (
     select count(w.id)::int approved,count(c.entry_id)::int costed,
       count(*) filter(where w.id is null or c.entry_id is null)::int unmatched,
       coalesce(sum(c.amount),0) retained,
       ${forecast?"encode(sha256(convert_to(coalesce(string_agg(c.id::text,',' order by c.id),''),'UTF8')),'hex')":"null::text"} cost_token,
+      ${retainSources?`(select coalesce(jsonb_agg(jsonb_build_object('costId',id,'entryId',entry_id,
+        'submissionId',submission_id,'decisionId',decision_id) order by id),'[]'::jsonb) from costs)`:"null::jsonb"} cost_sources,
       bool_and(rate_candidate_worker_visible($5::jsonb,coalesce(c.worker_id,w.employee_id)) is true) visible,
       bool_and(c.currency is null or c.currency=(select currency from terms)) currency_matches
     from work w full join costs c on c.entry_id=w.id
   )
-  select a.cost_token,t.version_id "contractVersionId",t.amendment_id "amendmentId",t.currency,trim_scale(t.allocation)::text allocation,
+  select a.cost_token,a.cost_sources,t.version_id "contractVersionId",t.amendment_id "amendmentId",t.currency,trim_scale(t.allocation)::text allocation,
     a.approved "approvedEntries",a.costed "costedEntries",a.visible,a.currency_matches,(a.approved>0 and a.unmatched=0) "complete",
     trim_scale(a.retained)::text "retainedCost",trim_scale(t.allocation-a.retained)::text "remainingAllocation",
     case when a.retained>t.allocation then 'exceeded' when a.approved=0 and a.costed=0 then 'no_work'
@@ -76,7 +78,7 @@ export async function fixedFeeRisk(client,req,{through,view},buildEmployeeScopeW
   if (!row) fail(404,'FIXED_RISK_UNAVAILABLE','An activated fixed-fee engagement and a current or historical date are required.');
   if (row.visible===false) fail(403,'FIXED_RISK_DENIED','Engagement-wide cost visibility is required.');
   if (row.currency_matches===false) fail(409,'FIXED_RISK_CURRENCY','Retained costs must reconcile in the allocation currency.');
-  const {visible,currency_matches,cost_token,budgetHours,expenseAmount,effectiveOn,warning_percent,...report}=row;
+  const {visible,currency_matches,cost_token,cost_sources,budgetHours,expenseAmount,effectiveOn,warning_percent,...report}=row;
   if (view!==undefined) report.expenseBudget=expenseAmount===null?null:{amount:expenseAmount,effectiveOn,amendmentId:report.amendmentId};
   const showWarnings=view==='budget_warnings' || view==='budget_warning_sources';
   if (view==='project_expenses' || showWarnings) {
@@ -95,15 +97,23 @@ export async function fixedFeeRisk(client,req,{through,view},buildEmployeeScopeW
   report.effortBudget=null;
   if (budgetHours!==null || forecast) {
     const evidence=forecast?createHash('sha256'):null;
+    const observed=forecast?createHash('sha256'):null;
+    const workSources=retainSources?[]:null;
     let after=null,verifiedHours='0',unresolved=0;
     do {
-      const page=await fixedFeeWorkRows(client,req,{through,after},buildEmployeeScopeWhere);
+      const page=await fixedFeeWorkRows(client,req,{through,after,includeForecastSources:forecast},buildEmployeeScopeWhere);
       verifiedHours=sumHours([verifiedHours,...page.verified.map(entry=>entry.hours)]);
-      if (evidence) for (const entry of page.verified) evidence.update(JSON.stringify([entry.id,entry.hours,entry.work_date,entry.billable]));
+      if (evidence) {
+        for (const entry of page.verified) evidence.update(JSON.stringify([entry.id,entry.hours,entry.work_date,entry.billable]));
+        for (const source of page.forecastSources) observed.update(JSON.stringify(source));
+        if (workSources) workSources.push(...page.forecastSources);
+      }
       unresolved+=page.unresolvedEntries;
       after=page.next;
     } while (after);
-    if (forecast) report.forecastEvidence={verifiedHours,unresolved,workToken:evidence.digest('hex'),costToken:cost_token};
+    if (forecast) report.forecastEvidence={verifiedHours,unresolved,workToken:evidence.digest('hex'),
+      workLineageToken:observed.digest('hex'),costToken:cost_token,
+      ...(workSources ? {workLineage:{work:workSources,costs:cost_sources}} : {})};
     if (budgetHours!==null) {
       const {rows:[variance]}=await client.query(`select trim_scale($1::numeric-$2::numeric)::text as "remainingHours",
         case when $2::numeric>$1::numeric then 'exceeded' when $3::int>0 then 'incomplete'

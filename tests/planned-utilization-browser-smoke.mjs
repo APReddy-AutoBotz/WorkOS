@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
@@ -46,6 +47,7 @@ const employee = (tag, suffix, plannedUtilization, overrides = {}) => ({
   status: 'Active',
   plannedUtilization,
   actualUtilization: 45,
+  latestApprovedWeek: '2026-10-18',
   activeProjectCount: 2,
   ...overrides,
 });
@@ -59,7 +61,9 @@ const rows = (tag = 'baseline', noOverload = false) => [
   employee(tag, 'excluded', 999, {utilizationEligible: false}),
 ];
 const bundle = (tag = 'baseline', {empty = false, noOverload = false} = {}) => ({
-  planned: {mode: 'planned', asOfDate: '2026-10-20', sourceDate: '2026-10-20', rows: empty ? [] : rows(tag, noOverload)},
+  planned: {mode: 'planned', asOfDate: '2026-10-20', sourceDate: '2026-10-20', expectedWeeklyHours:40,
+    exportToken:createHash('sha256').update(JSON.stringify([tag,empty,noOverload])).digest('hex'),
+    rows: empty ? [] : rows(tag, noOverload)},
   directors,
   settings,
 });
@@ -171,11 +175,13 @@ const invalidateAndInvoke = async (after, labels) => {
   return pending(after);
 };
 const expectedCsv = employees => {
-  if (!employees.length) return '';
-  const headers = ['employeeId', 'name', 'department', 'country', 'countryDirector', 'plannedUtilization', 'actualUtilization', 'activeProjectCount', 'status', 'utilizationEligible'];
+  const headers = ['employeeId', 'name', 'department', 'country', 'countryDirector', 'plannedUtilization',
+    'actualUtilization', 'activeProjectCount', 'status', 'utilizationEligible', 'sourceDate',
+    'latestApprovedWeek', 'expectedWeeklyHours'];
   const data = employees.map(emp => [emp.employeeId, emp.name, emp.department, emp.country,
     directors.find(director => director.id === emp.primaryCountryDirectorId)?.name || emp.primaryCountryDirectorId,
-    emp.plannedUtilization, emp.actualUtilization, emp.activeProjectCount, emp.status, 'Yes']);
+    emp.plannedUtilization, emp.actualUtilization, emp.activeProjectCount, emp.status, 'Yes',
+    '2026-10-20', emp.latestApprovedWeek, 40]);
   return [headers, ...data].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n');
 };
 const expectExport = async (name, employees) => {
@@ -187,15 +193,17 @@ const expectExport = async (name, employees) => {
   assert(stream, 'successful export provides a real browser download');
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
-  assert.equal(Buffer.concat(chunks).toString('utf8'), expectedCsv(employees), 'unchanged CSV columns, rows and ordering come from the real CSV helper');
+  assert.equal(Buffer.concat(chunks).toString('utf8'), expectedCsv(employees), 'the downloaded server bytes preserve the selected rows and ordering');
   await page.waitForFunction(count => window.plannedHarness.writes.length >= count, before.writes + 1);
   assert.deepEqual(await effects(), {downloads: before.downloads + 1, writes: before.writes + 1});
   const [history] = await page.evaluate(start => window.plannedHarness.writes.slice(start), before.writes);
   const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
-  assert.deepEqual(history, {path: '/api/import-export-logs', scope, body: {
-    operation: 'Export', channel: 'Planned Utilization', fileName: 'planned-utilization-export.csv', status: 'Success',
-    totalRows: employees.length, validRows: employees.length, errorRows: 0,
-  }});
+  assert.equal(history.path,'/api/reports/planned-utilization/export');
+  assert.deepEqual(history.scope,scope);
+  assert.deepEqual(Object.keys(history.body).sort(),['date','expectedToken','workerIds']);
+  assert.equal(history.body.date,'2026-10-20');
+  assert.match(history.body.expectedToken,/^[a-f0-9]{64}$/);
+  assert.deepEqual(history.body.workerIds,employees.map(employee=>employee.id));
 };
 const expectNarrowFit = async locator => {
   await locator.waitFor();
@@ -523,9 +531,24 @@ try {
   }
   assert.equal(await page.evaluate(() => window.plannedHarness.pending.length), 0);
   assert.equal(downloads.length, 6, 'only six deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 6, 'each successful export records history once');
-  assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the unchanged helper does not add duplicate legacy audit writes');
-  assert((await page.evaluate(() => window.plannedHarness.healthReads.length)) > 0, 'successful export exercised actual backend-availability contract through synthetic health');
+  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 6, 'each successful export uses one scoped server command');
+  await page.evaluate(() => window.plannedHarness.refuseExport());
+  await planButton().click();
+  await page.getByRole('alert').getByText('Planned utilization changed. Refresh the report before exporting.',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+  assert.equal(downloads.length,6);
+
+  await page.evaluate(() => window.plannedHarness.holdExport());
+  await planButton().click();
+  await page.waitForFunction(() => window.plannedHarness.writes.length === 8);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
+    window.plannedHarness.finishExport();
+  });
+  await expectLoading();
+  assert.equal(downloads.length,6,'a response after a scope switch is discarded before download');
+  assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the browser adds no duplicate legacy audit writes');
+  assert.equal(await page.evaluate(() => window.plannedHarness.healthReads.length),0,'the scoped export makes no separate health or history request');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'all service boundary traffic remains inside the synthetic fixture');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');

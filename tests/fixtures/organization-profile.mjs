@@ -37,7 +37,10 @@ window.fetch = (input, init = {}) => {
   const kind = url.pathname === '/api/health' && method === 'GET' ? 'health'
     : url.pathname === '/api/organization-setup/profile' && method === 'GET' ? 'profile'
     : url.pathname === '/api/organization-setup/profile' && method === 'PUT' ? 'save'
-    : url.pathname === '/api/organization-setup/readiness' && method === 'GET' ? 'readiness' : null;
+    : url.pathname === '/api/organization-setup/readiness' && method === 'GET' ? 'readiness'
+    : url.pathname === '/api/organization-setup/exchange-rates' && method === 'GET' ? 'fx-read'
+    : url.pathname === '/api/organization-setup/exchange-rates' && method === 'PUT' ? 'fx-save'
+    : url.pathname === '/api/organization-setup/exchange-rates/preview' && method === 'POST' ? 'fx-preview' : null;
   const call = {
     id: ++sequence, kind, url: `${url.pathname}${url.search}`, method, headers,
     credentials: init.credentials || (input instanceof Request ? input.credentials : undefined),

@@ -1,5 +1,6 @@
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
 import {CanonicalDelegations} from '../components/CanonicalDelegations';
+import {CommercialApprovalRecords} from '../components/CommercialApprovalRecords';
 import {GovernedLeaveApprovals} from '../components/GovernedLeaveApprovals';
 import { AssignmentCreationApprovals } from '../components/AssignmentCreationApprovals';
 import {ReviewedApprovalBatch} from '../components/ReviewedApprovalBatch';
@@ -262,6 +263,7 @@ export const ApprovalsWorkspace = () => {
         subtitle="Shared approval inbox, approval history, delegations, and SLA governance."
         breadcrumb={['Workforce OS', 'Approvals']}
       />
+      <CommercialApprovalRecords/>
       {notice && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
       {loading ? <Card>Loading approval workspace...</Card> : (
         <>

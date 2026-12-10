@@ -217,6 +217,31 @@ export interface DataQualityIssue {
   owner: string;
   impact: string;
   suggestedAction: string;
+  submissionPeriodEvidence?: {
+    periodId: string;
+    periodCode: string;
+    periodStartsOn: string;
+    periodEndsOn: string;
+    submissionPolicyId: string;
+    deadlineAt: string;
+    graceEndsAt: string;
+  };
+  approvalEvidence?: {
+    severity: 'Warning';
+    reviewStatus: 'Pending' | 'Reviewer unavailable' | 'Legacy routing';
+    submissionId?: string;
+    approvalInstanceId?: string;
+    approvalStage?: number;
+  };
+  rateEvidence?: {
+    severity: 'High';
+    rateKind: 'billing' | 'cost';
+    workDate: string;
+    submissionId: string;
+    decisionId: string;
+    projectBindingId: string;
+    engagementId: string;
+  };
 }
 
 export interface DataQualityReport {
@@ -401,6 +426,8 @@ export interface NotificationTemplate {
   updatedAt?: string;
 }
 
+export type NotificationFrequency = 'Immediate' | 'Daily';
+
 export interface NotificationPreference {
   id: string;
   employeeId: string;
@@ -409,6 +436,8 @@ export interface NotificationPreference {
   inApp: boolean;
   email: boolean;
   teams: boolean;
+  emailFrequency?: NotificationFrequency;
+  teamsFrequency?: NotificationFrequency;
   updatedAt?: string;
 }
 
@@ -419,6 +448,8 @@ export interface NotificationDeliveryAttempt {
   provider: string;
   status: 'Pending' | 'Delivered' | 'Failed' | string;
   responseMetadata?: Record<string, unknown>;
+  reconciliationAttemptId?: string;
+  nextAttemptAt?: string;
   attemptedAt: string;
 }
 
@@ -466,6 +497,8 @@ export interface TeamsActionToken {
   actionUrl?: string;
   notificationId?: string;
   deliveryStatus?: 'Delivered' | 'Failed' | 'Simulated' | 'Unconfirmed';
+  deliveryAttemptId?: string;
+  deliveryRetryAt?: string;
   expiresAt: string;
   usedAt?: string;
   createdBy?: string;
@@ -494,7 +527,17 @@ export interface IntegrationCredentialCheck {
 
 export interface IntegrationHealthReport {
   worklogProvider?: 'csv' | 'disabled' | 'unconfigured';
-  latestWorklogApply?: {status: string; errors: number; recordedAt: string} | null;
+  financeExportMode?: 'https' | 'csv';
+  latestFinanceDelivery?: {
+    status: 'accepted' | 'unconfirmed' | 'permanently_rejected';
+    recordedAt: string;
+  } | null;
+  latestWorklogApply?: {
+    status: string;
+    errors: number;
+    recordedAt: string;
+    mappingGaps?: {worker: number; project: number};
+  } | null;
   generatedAt: string;
   identityProvider: string;
   teamsProvider: string;
@@ -504,6 +547,9 @@ export interface IntegrationHealthReport {
   activeRoleMappings: number;
   openActionTokens: number;
   recentFailures: number;
+  invoiceOccupancyConflicts?: number;
+  billingEligibilityConflicts?: number;
+  billingReconciliationFailures?: number;
   missingIdentityLinks: number;
   missingTeamsLinks: number;
   graphCredentialReady?: boolean;
@@ -780,6 +826,8 @@ export interface UtilizationReport {
   mode: UtilizationReportMode;
   asOfDate: string;
   sourceDate: string;
+  exportToken?: string;
+  localDemo?: true;
   forecastMonths: number | null;
   expectedWeeklyHours: number;
   thresholds: {
@@ -789,7 +837,7 @@ export interface UtilizationReport {
   };
   summary: {
     rows: number;
-    averagePlanned: number;
+    averagePlanned: number | null;
     averageActual: number | null;
     actualWorkerCount: number;
     actualBelowThreshold: number;
@@ -798,4 +846,5 @@ export interface UtilizationReport {
     bench: number;
   };
   rows: (Employee & { latestApprovedWeek: string | null })[];
+  unavailablePlans?: Array<Pick<Employee, 'id' | 'employeeId' | 'name' | 'department' | 'actualUtilization'> & { latestApprovedWeek: string | null }>;
 }

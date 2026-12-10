@@ -1,6 +1,8 @@
+import {registerTmBasePeriodRoutes} from './base-period-reports.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { periodMarginPercent } from './period-margin.mjs';
+import { tmPublicationAudit } from './publication-audit.mjs';
 
 export function registerPeriodRoutes(
   router,
@@ -111,17 +113,18 @@ export function registerPeriodRoutes(
       return view(await envelope(c, r), q, row);
     }),
   );
-  const requireVisiblePeriod = async (c, r) => {
+  const requireVisiblePeriod = async (c, r, query=r.query, write=false) => {
     const periodId = parse(z.string().uuid(), r.params.id);
     const q = parse(z.object({...range, sequence: z.coerce.number().int().positive().max(2147483647)})
-      .strict().refine(validRange), r.query);
-    await authorize(c, r);
-    await engagement(c, r, q.engagementId);
+      .strict().refine(validRange), query);
+    await authorize(c, r, write);
+    await engagement(c, r, q.engagementId, write);
     const period = await visibleVersion(c, r, q);
     if (period?.id !== periodId)
       throw fail(404, 'TM_PERIOD_UNAVAILABLE', 'This period version is unavailable.');
     return {periodId, q, period};
   };
+  registerTmBasePeriodRoutes(router,{handle,parse,scope,envelope,requireVisiblePeriod,fail,audit:o.audit});
   router.get(
     '/period-versions/:id/project-budgets',
     handle(false, async (c, r) => {
@@ -316,7 +319,7 @@ export function registerPeriodRoutes(
         action: 'Retain Period',
         entityType: 'TMPeriod',
         entityId: id,
-        newValue: { engagementId: q.engagementId, sequence, membershipKey: q.membershipKey },
+        ...(await tmPublicationAudit(c,r,'period',id,{engagementId:q.engagementId,sequence,membershipKey:q.membershipKey})),
         reason: 'Retain inspected period valuations.',
         details: 'Historical native-currency totals.',
       });

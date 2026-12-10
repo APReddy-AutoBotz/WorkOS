@@ -1,3 +1,5 @@
+import {enqueueOverdueApprovalNotices} from '../notifications/protected-approval-channel-queue.mjs';
+
 export async function collectAssignmentLeaveBreaches(pool) {
   const pending = `from assignment_leave_open_stage_clocks c
     where c.due_at<statement_timestamp() and not exists (
@@ -41,6 +43,7 @@ export async function dispatchAssignmentLeaveOverdue(pool) {
         await c.query('savepoint overdue_delivery');
         try {
           await c.query('insert into assignment_leave_overdue_attempts(breach_id) values($1)',[row.breach_id]);
+          await enqueueOverdueApprovalNotices(c,'AssignmentLeave',row.breach_id);
         } catch (error) {
           const failure={WGA05:'RECIPIENT_UNAVAILABLE',WGA06:'TEMPLATE_UNAVAILABLE'}[error.code];
           if (!failure) throw error;

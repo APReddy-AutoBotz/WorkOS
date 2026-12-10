@@ -1,5 +1,6 @@
-import {readCategoryEntry} from '../../shared/work-category.mjs';
-import {normalizeWorkSourceIdentity} from '../../shared/work-source-identity.mjs';
+import {normalizeEmployeeDirectoryRow,normalizeProjectDirectoryRow,normalizeAllocationDirectoryRow} from '../../shared/directory-rows.mjs';
+import {normalizeTimesheetReportFields} from '../../shared/timesheet-report-fields.mjs';
+import {normalizeClientDirectoryRow} from '../../shared/client-directory-row.mjs';
 import {normalizeSubmissionTiming} from './submissionDeadline';
 import {normalizeOvertimeWarnings} from './overtimeCapture';
 import {normalizeDuplicateEntryCheck,normalizeDuplicateCheckSummary} from './duplicateEntryCheck';
@@ -11,9 +12,9 @@ import {normalizeDuplicateEntryCheck,normalizeDuplicateCheckSummary} from './dup
 
 import type {
   Employee, Project, Allocation, Client, CountryDirector,
-  TimesheetSummary, TimesheetEntry, AuditLog, SystemSettings,
+  TimesheetSummary, AuditLog, SystemSettings,
   RoleDefinition, CatalogItem, UserSession, UserRole, ImportExportLog,
-  UtilizationReport, DataQualityReport, DashboardReport,
+  UtilizationReport, DataQualityIssue, DataQualityReport, DashboardReport,
   LeaveType, LeavePolicy, HolidayCalendar, Holiday, LeaveBalance, LeaveRequest,
   ApprovalRecord, ApprovalDelegation, ApprovalSlaReport,
   NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt,
@@ -33,17 +34,9 @@ export const isDemoFallbackAllowed = () =>
 
 // ─── Backend availability detection ──────────────────────────────────────────
 
-let _backendStatus: 'unknown' | 'connected' | 'offline' = 'unknown';
 let _checkPromise: Promise<boolean> | null = null;
 
 export const checkBackend = (): Promise<boolean> => {
-  if (_backendStatus === 'connected') return Promise.resolve(true);
-  if (_backendStatus === 'offline') {
-    if (!isDemoFallbackAllowed()) {
-      return Promise.reject(new Error('Backend API is required because demo fallback is disabled.'));
-    }
-    return Promise.resolve(false);
-  }
   if (_checkPromise) return _checkPromise;
 
   _checkPromise = (async () => {
@@ -52,24 +45,21 @@ export const checkBackend = (): Promise<boolean> => {
         signal: AbortSignal.timeout(3000),
         credentials: 'include',
       });
-      if (!res.ok) { _backendStatus = 'offline'; }
-      const data = await res.json();
-      _backendStatus = data.database === 'connected' ? 'connected' : 'offline';
+      if (res.ok && (await res.json()).database === 'connected') return true;
     } catch {
-      _backendStatus = 'offline';
+      // A failed probe follows the same fallback policy as an unavailable database.
     }
-    if (_backendStatus !== 'connected' && !isDemoFallbackAllowed()) {
+    if (!isDemoFallbackAllowed()) {
       throw new Error('Backend API is required because demo fallback is disabled.');
     }
-    return _backendStatus === 'connected';
+    return false;
   })();
 
   return _checkPromise;
 };
 
-/** Force re-check (called on login/logout) */
+/** Start a fresh probe on the next read after a session change or explicit retry. */
 export const resetBackendCheck = () => {
-  _backendStatus = 'unknown';
   _checkPromise = null;
 };
 
@@ -205,18 +195,19 @@ async function apiFetch<T>(
 }
 
 export const api = {
-  // Owned commercial requests retain the scope and token captured before any
+  // Owned requests retain the scope and token captured before any
   // await. A late 401 must not clear a replacement session or redirect it.
-  requestWithContext: async <T>(method: string, path: string, body: unknown, context: ApiRequestContext): Promise<T> => {
+  requestWithContext: async <T>(method: string, path: string, body: unknown, context: Readonly<{scope: OrganizationScope | null; token: string | null}>, signal?: AbortSignal): Promise<T> => {
     const res = await fetch(path, {
       method,
       headers: {
         'Content-Type': 'application/json',
         ...(context.token ? {Authorization: `Bearer ${context.token}`} : {}),
-        'X-Organization-Id': context.scope.organizationId,
-        'X-Legal-Entity-Id': context.scope.legalEntityId,
+        ...(context.scope ? {'X-Organization-Id': context.scope.organizationId,
+          'X-Legal-Entity-Id': context.scope.legalEntityId} : {}),
       },
       credentials: 'include',
+      ...(signal === undefined ? {} : {signal}),
       ...(body !== undefined ? {body: JSON.stringify(body)} : {}),
     });
     const json = await res.json().catch(() => ({}));
@@ -238,35 +229,7 @@ export const api = {
 
 // ─── Response normalizers (snake_case → camelCase) ────────────────────────────
 
-export const normalizeEmployee = (r: Record<string, unknown>): Employee => ({
-  id: String(r.id),
-  employeeId: String(r.employee_id),
-  name: String(r.name),
-  email: String(r.email),
-  designation: String(r.designation),
-  department: String(r.department),
-  country: String(r.country),
-  region: r.region ? String(r.region) : undefined,
-  businessUnit: r.business_unit ? String(r.business_unit) : undefined,
-  reportingManagerId: r.reporting_manager_id ? String(r.reporting_manager_id) : undefined,
-  primaryCountryDirectorId: String(r.primary_country_director_id),
-  mappedCountryDirectorIds: Array.isArray(r.mapped_country_director_ids)
-    ? (r.mapped_country_director_ids as string[])
-    : [],
-  status: r.status as Employee['status'],
-  utilizationEligible: r.utilization_eligible === undefined ? true : Boolean(r.utilization_eligible),
-  joiningDate: r.joining_date ? String(r.joining_date).slice(0, 10) : undefined,
-  exitDate: r.exit_date ? String(r.exit_date).slice(0, 10) : undefined,
-  standardWeeklyHours: r.standard_weekly_hours === undefined || r.standard_weekly_hours === null ? undefined : Number(r.standard_weekly_hours),
-  capacityType: r.capacity_type ? String(r.capacity_type) : undefined,
-  contractType: r.contract_type ? String(r.contract_type) : undefined,
-  leavePolicyId: r.leave_policy_id ? String(r.leave_policy_id) : undefined,
-  entraObjectId: r.entra_object_id ? String(r.entra_object_id) : undefined,
-  teamsUserId: r.teams_user_id ? String(r.teams_user_id) : undefined,
-  plannedUtilization: 0,
-  actualUtilization: 0,
-  activeProjectCount: 0,
-});
+export const normalizeEmployee: (r: Record<string, unknown>) => Employee = normalizeEmployeeDirectoryRow;
 
 export const normalizeUtilizationReportEmployee = (r: Record<string, unknown>): UtilizationReport['rows'][number] => ({
   latestApprovedWeek: r.latest_approved_week ? String(r.latest_approved_week).slice(0, 10) : null,
@@ -303,10 +266,12 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
   const thresholds = r.thresholds as Record<string, unknown> | undefined;
   const summary = r.summary as Record<string, unknown> | undefined;
   const rows = Array.isArray(r.rows) ? (r.rows as Record<string, unknown>[]) : [];
+  const incomplete = (row: Record<string, unknown>) => row.planned_utilization === null || row.active_project_count === null || row.utilization_band === 'Unavailable';
   return {
     mode: r.mode as UtilizationReport['mode'],
     asOfDate: String(r.asOfDate),
     sourceDate: String(r.sourceDate),
+    ...(typeof r.exportToken === 'string' && /^[a-f0-9]{64}$/.test(r.exportToken) ? {exportToken:r.exportToken} : {}),
     forecastMonths: r.forecastMonths === null || r.forecastMonths === undefined ? null : Number(r.forecastMonths),
     expectedWeeklyHours: Number(r.expectedWeeklyHours ?? 40),
     thresholds: {
@@ -316,7 +281,7 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
     },
     summary: {
       rows: Number(summary?.rows ?? rows.length),
-      averagePlanned: Number(summary?.averagePlanned ?? 0),
+      averagePlanned: summary?.averagePlanned === null ? null : Number(summary?.averagePlanned ?? 0),
       averageActual: summary?.averageActual == null ? null : Number(summary.averageActual),
       actualWorkerCount: Number(summary?.actualWorkerCount ?? 0),
       actualBelowThreshold: Number(summary?.actualBelowThreshold ?? 0),
@@ -324,60 +289,19 @@ export const normalizeUtilizationReport = (r: Record<string, unknown>): Utilizat
       underutilized: Number(summary?.underutilized ?? 0),
       bench: Number(summary?.bench ?? 0),
     },
-    rows: rows.map(normalizeUtilizationReportEmployee),
+    rows: rows.filter(row => !incomplete(row)).map(normalizeUtilizationReportEmployee),
+    unavailablePlans: rows.filter(incomplete).map(row => ({
+      id: String(row.id), employeeId: String(row.employee_id), name: String(row.name), department: String(row.department),
+      actualUtilization: roundMetric(Number(row.actual_utilization ?? 0)),
+      latestApprovedWeek: row.latest_approved_week ? String(row.latest_approved_week).slice(0,10) : null,
+    })),
   };
 };
 
-export const normalizeProject = (r: Record<string, unknown>): Project => ({
-  id: String(r.id),
-  projectCode: String(r.project_code),
-  name: String(r.name),
-  clientId: r.client_id ? String(r.client_id) : undefined,
-  client: String(r.client),
-  managerId: String(r.manager_id),
-  managerName: String(r.manager_name),
-  startDate: String(r.start_date).slice(0, 10),
-  endDate: String(r.end_date).slice(0, 10),
-  status: r.status as Project['status'],
-  billable: Boolean(r.billable),
-  plannedUtilization: 0,
-  actualUtilization: 0,
-  resourceCount: 0,
-});
+export const normalizeProject: (r: Record<string, unknown>) => Project = normalizeProjectDirectoryRow;
+export const normalizeAllocation: (r: Record<string, unknown>, projectMap: Map<string, Project>) => Allocation = normalizeAllocationDirectoryRow;
 
-export const normalizeAllocation = (
-  r: Record<string, unknown>,
-  projectMap: Map<string, Project>,
-): Allocation => {
-  const project = projectMap.get(String(r.project_id));
-  return {
-    id: String(r.id),
-    employeeId: String(r.employee_id),
-    projectId: String(r.project_id),
-    projectName: project?.name ?? String(r.project_id),
-    projectManager: project?.managerName ?? '',
-    roleOnProject: r.role_on_project ? String(r.role_on_project) : undefined,
-    percentage: Number(r.percentage),
-    ...(typeof r.fixed_hours==='string'?{fixedHours:r.fixed_hours}:{}),
-    startDate: String(r.start_date).slice(0, 10),
-    endDate: String(r.end_date).slice(0, 10),
-    billable: Boolean(r.billable),
-    status: r.status as Allocation['status'],
-  };
-};
-
-export const normalizeClient = (r: Record<string, unknown>): Client => ({
-  id: String(r.id),
-  name: String(r.name),
-  industry: String(r.industry ?? 'Unclassified'),
-  accountOwnerId: r.account_owner_id ? String(r.account_owner_id) : undefined,
-  countryDirectorIds: Array.isArray(r.country_director_ids)
-    ? (r.country_director_ids as string[])
-    : [],
-  status: r.status as Client['status'],
-  createdAt: String(r.created_at),
-  updatedAt: String(r.updated_at),
-});
+export const normalizeClient = (row: Record<string, unknown>): Client => normalizeClientDirectoryRow(row);
 
 export const normalizeWorkAssurance = (value: unknown): TimesheetSummary['workAssurance'] => {
   if (!value || typeof value !== 'object') return undefined;
@@ -396,49 +320,13 @@ export const normalizeWorkAssurance = (value: unknown): TimesheetSummary['workAs
 export const normalizeTimesheetSummary = (
   r: Record<string, unknown>,
   employeeMap: Map<string, Employee>,
-): TimesheetSummary => {
-  const entries = Array.isArray(r.entries) ? (r.entries as Record<string, unknown>[]) : [];
-  return {
-    workAssurance: normalizeWorkAssurance(r.work_assurance),
-    duplicateEntryCheck: normalizeDuplicateEntryCheck(r.duplicate_entry_check),
-    captureWarnings: normalizeOvertimeWarnings(r.capture_warnings),
-    writeToken: typeof r.write_token === 'string' ? r.write_token : undefined,
-    id: r.id ? String(r.id) : undefined,
-    employeeId: String(r.employee_id),
-    employeeName: employeeMap.get(String(r.employee_id))?.name ?? String(r.employee_id),
-    weekEnding: String(r.week_ending).slice(0, 10),
-    totalHours: Number(r.total_hours),
-    billableHours: Number(r.billable_hours),
-    status: r.status as TimesheetSummary['status'],
-    rejectionReason: r.rejection_reason ? String(r.rejection_reason) : undefined,
-    submittedAt: r.submitted_at ? String(r.submitted_at) : undefined,
-    approvedAt: r.approved_at ? String(r.approved_at) : undefined,
-    approvedBy: r.approved_by ? String(r.approved_by) : undefined,
-    rejectedAt: r.rejected_at ? String(r.rejected_at) : undefined,
-    rejectedBy: r.rejected_by ? String(r.rejected_by) : undefined,
-    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
-    entries: entries.map((entry): TimesheetEntry => ({
-      id: String(entry.id),
-      employeeId: String(entry.employee_id ?? r.employee_id),
-      projectId: entry.project_id ? String(entry.project_id) : undefined,
-      projectName: entry.project_name ? String(entry.project_name) : undefined,
-      workType: entry.work_type as TimesheetEntry['workType'],
-      clientName: entry.client_name ? String(entry.client_name) : undefined,
-      category: entry.category ? String(entry.category) : undefined,
-      date: String(entry.work_date).slice(0, 10),
-      hours: Number(entry.hours),
-      hoursExact: String(entry.hours_exact ?? entry.hours),
-      remark: entry.remark ? String(entry.remark) : undefined,
-      evidenceUrl: typeof entry.evidence_url === 'string' ? entry.evidence_url : null,
-      workReference: typeof entry.work_reference === 'string' ? entry.work_reference : null,
-      sourceIdentity:entry.source_identity===undefined?undefined:normalizeWorkSourceIdentity(entry.source_identity),
-      ...readCategoryEntry(entry.category_code,entry.category_reference,entry.work_type,String(entry.work_date).slice(0,10),entry.billable,entry.category),
-      status: (entry.status || r.status) as TimesheetEntry['status'],
-      billable: Boolean(entry.billable),
-      weekEnding: String(entry.week_ending ?? r.week_ending).slice(0, 10),
-    })),
-  };
-};
+): TimesheetSummary => ({
+  workAssurance: normalizeWorkAssurance(r.work_assurance),
+  duplicateEntryCheck: normalizeDuplicateEntryCheck(r.duplicate_entry_check),
+  captureWarnings: normalizeOvertimeWarnings(r.capture_warnings),
+  writeToken: typeof r.write_token === 'string' ? r.write_token : undefined,
+  ...normalizeTimesheetReportFields(r, employeeMap.get(String(r.employee_id))?.name),
+});
 
 const auditContextText = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined;
 
@@ -492,15 +380,50 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
     issueCount: Number(r.issueCount ?? issues.length),
     byType,
     generatedAt: String(r.generatedAt ?? new Date().toISOString()),
-    issues: issues.map(issue => ({
-      entityType: String(issue.entity_type ?? issue.entityType ?? ''),
-      entityId: String(issue.entity_id ?? issue.entityId ?? ''),
-      entity: String(issue.entity ?? ''),
-      issueType: String(issue.issue_type ?? issue.issueType ?? ''),
-      owner: String(issue.owner ?? ''),
-      impact: String(issue.impact ?? ''),
-      suggestedAction: String(issue.suggested_action ?? issue.suggestedAction ?? ''),
-    })),
+    issues: issues.map(issue => {
+      const evidence = issue.evidence as Record<string, unknown> | undefined;
+      const submissionPeriodEvidence: DataQualityIssue['submissionPeriodEvidence'] =
+        issue.issue_type === 'Missing timesheet submission' && evidence?.severity === 'Warning' &&
+        typeof evidence.periodId === 'string' && typeof evidence.periodCode === 'string' &&
+        typeof evidence.submissionPolicyId === 'string' &&
+        typeof evidence.periodStartsOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.periodStartsOn) &&
+        typeof evidence.periodEndsOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.periodEndsOn) &&
+        typeof evidence.deadlineAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(evidence.deadlineAt) &&
+        typeof evidence.graceEndsAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(evidence.graceEndsAt)
+        ? {periodId:evidence.periodId,periodCode:evidence.periodCode,submissionPolicyId:evidence.submissionPolicyId,
+          periodStartsOn:evidence.periodStartsOn,periodEndsOn:evidence.periodEndsOn,
+          deadlineAt:evidence.deadlineAt,graceEndsAt:evidence.graceEndsAt}
+        : undefined;
+      const reviewStatus = evidence?.reviewStatus;
+      const approvalEvidence: DataQualityIssue['approvalEvidence'] = evidence?.severity === 'Warning' &&
+        (reviewStatus === 'Pending' || reviewStatus === 'Reviewer unavailable' || reviewStatus === 'Legacy routing')
+        ? {severity: 'Warning', reviewStatus,
+          ...(typeof evidence.submissionId === 'string' && {submissionId: evidence.submissionId}),
+          ...(typeof evidence.approvalInstanceId === 'string' && {approvalInstanceId: evidence.approvalInstanceId}),
+          ...(typeof evidence.approvalStage === 'number' && Number.isInteger(evidence.approvalStage) &&
+            evidence.approvalStage > 0 && {approvalStage: evidence.approvalStage})}
+        : undefined;
+      const rateEvidence: DataQualityIssue['rateEvidence'] = evidence?.severity === 'High' && (evidence.rateKind === 'billing' || evidence.rateKind === 'cost') &&
+        typeof evidence.workDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.workDate) &&
+        typeof evidence.submissionId === 'string' && typeof evidence.decisionId === 'string' &&
+        typeof evidence.projectBindingId === 'string' && typeof evidence.engagementId === 'string'
+        ? {severity: 'High' as const, rateKind: evidence.rateKind, workDate: evidence.workDate,
+          submissionId: evidence.submissionId, decisionId: evidence.decisionId,
+          projectBindingId: evidence.projectBindingId, engagementId: evidence.engagementId}
+        : undefined;
+      return {
+        entityType: String(issue.entity_type ?? issue.entityType ?? ''),
+        entityId: String(issue.entity_id ?? issue.entityId ?? ''),
+        entity: String(issue.entity ?? ''),
+        issueType: String(issue.issue_type ?? issue.issueType ?? ''),
+        owner: String(issue.owner ?? ''),
+        impact: String(issue.impact ?? ''),
+        suggestedAction: String(issue.suggested_action ?? issue.suggestedAction ?? ''),
+        ...(rateEvidence && {rateEvidence}),
+        ...(approvalEvidence && {approvalEvidence}),
+        ...(submissionPeriodEvidence && {submissionPeriodEvidence}),
+      };
+    }),
   };
 };
 
@@ -683,6 +606,8 @@ export const normalizeNotificationPreference = (r: Record<string, unknown>): Not
   inApp: r.in_app === undefined ? Boolean(r.inApp ?? true) : Boolean(r.in_app),
   email: r.email === undefined ? false : Boolean(r.email),
   teams: r.teams === undefined ? false : Boolean(r.teams),
+  emailFrequency: (r.email_frequency ?? r.emailFrequency) === 'Daily' ? 'Daily' : 'Immediate',
+  teamsFrequency: (r.teams_frequency ?? r.teamsFrequency) === 'Daily' ? 'Daily' : 'Immediate',
   updatedAt: r.updated_at ? String(r.updated_at) : r.updatedAt ? String(r.updatedAt) : undefined,
 });
 
@@ -691,6 +616,8 @@ export const normalizeNotificationDeliveryAttempt = (r: Record<string, unknown>)
   notificationId: String(r.notification_id ?? r.notificationId),
   channel: String(r.channel ?? 'InApp') as NotificationDeliveryAttempt['channel'],
   provider: String(r.provider ?? 'mock'),
+  reconciliationAttemptId: typeof r.reconciliationAttemptId === 'string' ? r.reconciliationAttemptId : undefined,
+  nextAttemptAt: typeof r.nextAttemptAt === 'string' ? r.nextAttemptAt : undefined,
   status: String(r.status ?? 'Delivered') as NotificationDeliveryAttempt['status'],
   responseMetadata: r.response_metadata && typeof r.response_metadata === 'object'
     ? r.response_metadata as Record<string, unknown>
@@ -746,6 +673,8 @@ export const normalizeTeamsActionToken = (r: Record<string, unknown>): TeamsActi
   deliveryStatus: r.delivery_status === 'Delivered' || r.delivery_status === 'Failed' ||
     r.delivery_status === 'Simulated' || r.delivery_status === 'Unconfirmed'
     ? r.delivery_status : undefined,
+  deliveryAttemptId: typeof r.delivery_attempt_id === 'string' ? r.delivery_attempt_id : undefined,
+  deliveryRetryAt: typeof r.delivery_retry_at === 'string' ? r.delivery_retry_at : undefined,
   expiresAt: String(r.expires_at ?? r.expiresAt),
   usedAt: r.used_at ? String(r.used_at) : r.usedAt ? String(r.usedAt) : undefined,
   createdBy: r.created_by ? String(r.created_by) : r.createdBy ? String(r.createdBy) : undefined,
@@ -777,13 +706,29 @@ function normalizeWorklogApply(value: unknown): IntegrationHealthReport['latestW
   if (!value || typeof value !== 'object') return undefined;
   const row = value as Record<string, unknown>;
   if (typeof row.status !== 'string' || typeof row.errors !== 'number' || typeof row.recordedAt !== 'string') return undefined;
-  return {status: row.status, errors: row.errors, recordedAt: row.recordedAt};
+  const gaps = row.mappingGaps as Partial<{worker: number; project: number}> | undefined;
+  const mappingGaps = gaps && typeof gaps.worker === 'number' && typeof gaps.project === 'number' &&
+    Number.isSafeInteger(gaps.worker) && Number.isSafeInteger(gaps.project) && gaps.worker >= 0 && gaps.project >= 0
+    ? {worker: gaps.worker, project: gaps.project}
+    : undefined;
+  return {status: row.status, errors: row.errors, recordedAt: row.recordedAt, ...(mappingGaps && {mappingGaps})};
+}
+
+function normalizeFinanceDelivery(value: unknown): IntegrationHealthReport['latestFinanceDelivery'] {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') return undefined;
+  const {status, recordedAt} = value as Record<string, unknown>;
+  if (status !== 'accepted' && status !== 'unconfirmed' && status !== 'permanently_rejected') return undefined;
+  if (typeof recordedAt !== 'string' || !Number.isFinite(Date.parse(recordedAt))) return undefined;
+  return {status, recordedAt};
 }
 
 export const normalizeIntegrationHealthReport = (r: Record<string, unknown>): IntegrationHealthReport => ({
   latestWorklogApply: normalizeWorklogApply(r.latestWorklogApply),
+  latestFinanceDelivery: normalizeFinanceDelivery(r.latestFinanceDelivery),
   worklogProvider: r.worklogProvider === 'csv' || r.worklogProvider === 'disabled' || r.worklogProvider === 'unconfigured'
     ? r.worklogProvider : undefined,
+  financeExportMode: r.financeExportMode === 'https' || r.financeExportMode === 'csv' ? r.financeExportMode : undefined,
   generatedAt: String(r.generated_at ?? r.generatedAt ?? new Date().toISOString()),
   identityProvider: String(r.identity_provider ?? r.identityProvider ?? 'local'),
   teamsProvider: String(r.teams_provider ?? r.teamsProvider ?? 'mock'),
@@ -793,6 +738,9 @@ export const normalizeIntegrationHealthReport = (r: Record<string, unknown>): In
   activeRoleMappings: Number(r.active_role_mappings ?? r.activeRoleMappings ?? 0),
   openActionTokens: Number(r.open_action_tokens ?? r.openActionTokens ?? 0),
   recentFailures: Number(r.recent_failures ?? r.recentFailures ?? 0),
+  invoiceOccupancyConflicts: typeof r.invoiceOccupancyConflicts === 'number' ? r.invoiceOccupancyConflicts : undefined,
+  billingEligibilityConflicts: typeof r.billingEligibilityConflicts === 'number' ? r.billingEligibilityConflicts : undefined,
+  billingReconciliationFailures: typeof r.billingReconciliationFailures === 'number' ? r.billingReconciliationFailures : undefined,
   missingIdentityLinks: Number(r.missing_identity_links ?? r.missingIdentityLinks ?? 0),
   missingTeamsLinks: Number(r.missing_teams_links ?? r.missingTeamsLinks ?? 0),
   graphCredentialReady: Boolean(r.graph_credential_ready ?? r.graphCredentialReady ?? false),
@@ -935,14 +883,16 @@ export const normalizeCountryDirector = (r: Record<string, unknown>): CountryDir
 });
 
 /**
- * Decode the JWT payload from the stored token.
+ * Read display hints from the stored session token. The server verifies the signature.
  * Returns null if no token or invalid.
  */
 export const decodeToken = (): Record<string, unknown> | null => {
   const token = getToken();
   if (!token || !token.includes('.')) return null;
   try {
-    return JSON.parse(atob(token.split('.')[0]));
+    const encoded = token.split('.')[0].replaceAll('-', '+').replaceAll('_', '/');
+    const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {riskNoticePolicyAuditValues} from './risk-notice-policy-audit.mjs';
 
 export const poRiskConfigureGrant='commercial.po_risk.configure';
 const policyFields=`id,version,effective_from::text "effectiveFrom",locale,title,body,
@@ -34,7 +35,8 @@ export async function purchaseOrderRiskPolicy(client,req,input,audit) {
     returning ${policyFields}`,[id,...scope,input.expectedVersion+1,input.effectiveFrom,input.manager.userId,input.manager.role,
     input.finance.userId,input.finance.role,input.locale,input.title,input.body,actor,role,req.operationId,input.reason]);
   await audit(client,req,{module:'Commercial Notifications',action:'Configure Purchase Order Risk Notices',entityType:'Purchase Order Risk Policy',
-    entityId:id,details:'Versioned purchase-order notice policy.',oldValue:last?{policyId:last.id}:null,newValue:{policyId:id},source:'Web',
+    entityId:id,details:'Versioned purchase-order notice policy.',source:'Web',
+    ...await riskNoticePolicyAuditValues(client,'purchase_order',saved,last,req.organizationScope),
     reason:'Approved recipient configuration and reason retained on the scoped policy.'});
   return {orderId:req.params.id,latest:saved};
 }
