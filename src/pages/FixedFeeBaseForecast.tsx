@@ -88,6 +88,13 @@ export function FixedFeeBaseForecast({context,engagement,source}:Props) {
       <h5>Retained base-currency forecast revision {saved.revision}</h5>
       <p>{saved.result.currency} expected revenue {saved.result.expectedRevenue} · Estimated labor cost {saved.result.estimatedLaborCost}</p>
       <p>Forecast labor margin {saved.result.laborMargin}{saved.result.marginPercent===null ? ' · Percentage unavailable' : ' · '+saved.result.marginPercent+'%'}</p>
+      {saved.result.version==='fixed-fee-base-forecast/2' && <>
+        <p>Approved non-labor cost through {source.through} {saved.result.currency} {saved.result.projectCosts.amount}
+          {' · '}{saved.result.projectCosts.entries} approved</p>
+        <p>Labor estimate plus approved non-labor cost {saved.result.currency} {saved.result.projectCosts.totalCost}</p>
+        <p>Forecast margin after approved project costs {saved.result.currency} {saved.result.projectCosts.grossMargin}
+          {saved.result.projectCosts.marginPercent===null ? ' · Percentage unavailable' : ' · '+saved.result.projectCosts.marginPercent+'%'}</p>
+      </>}
       <p>Forecast version {source.version} · Rate {saved.rateEvidence.rate} · Rate revision {saved.rateEvidence.revision} · {saved.rateEvidence.sourceReference}</p>
       <p>{saved.precision} decimal places · {{HALF_UP:'half up',HALF_EVEN:'half even',DOWN:'toward zero'}[saved.rounding]} · {saved.reason}</p>
       {saved.revision>1 && <button type="button" className={button} disabled={busy} onClick={()=>inspect(saved.revision-1)}>Previous base-currency forecast revision</button>}

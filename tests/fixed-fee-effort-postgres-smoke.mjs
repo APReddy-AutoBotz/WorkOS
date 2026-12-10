@@ -72,7 +72,9 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     assert.deepEqual(await read(),{...empty,verifiedEntries:3,billableHours:'3.75',nonBillableHours:'0.75'});
     assert.deepEqual(await read(identities.first),empty);
     assert.equal((await request(path.replace(monthStart,monthStart.slice(0,8)+'02'))).status,400);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('099_wos06_fixed_fee_work_costs'));
+    const previousRelease='241_wos06_managed_service_base_margin';
+    const priorUpgrade=await withCommercialMigrationsThrough(previousRelease,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+    assert.deepEqual(priorUpgrade.applied,expectedMigrationsFrom('099_wos06_fixed_fee_work_costs',previousRelease));
     assert.deepEqual(await read(),{...empty,verifiedEntries:3,billableHours:'3.75',nonBillableHours:'0.75'});
     const costPath='/engagements/'+engagement.id+'/fixed-fee-costs';
     const inspect=()=>request(costPath+'?monthStart='+monthStart);
@@ -535,7 +537,35 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
     const retained=await record({...makeCommand(currentCosts),view:'margin_reconciliation',expectedTotalRevenue:'130.1234'});
     assert.equal(retained.status,201,JSON.stringify(retained.body));
     assert.deepEqual(retained.body.retainedProjectCosts.grossMargin,total.grossMargin);
+    const baseProjectPath=forecastPath+'/'+retained.body.saved.id+'/base-currency';
+    const projectRate=(await request(baseProjectPath)).body.offer.rate;
+    const saveProjectBase=(body)=>request(baseProjectPath,{method:'POST',body});
+    const legacyCommand={rateId:projectRate.id,previousId:null,requestId:randomUUID(),precision:2,rounding:'HALF_EVEN',
+      reason:'Retain forecast before approved project-cost conversion'};
+    const legacyResponse=await saveProjectBase(legacyCommand);
+    assert.equal(legacyResponse.status,201,JSON.stringify(legacyResponse.body));
+    const legacy=legacyResponse.body.saved;
+    assert.equal(legacy.result.version,'fixed-fee-base-forecast/1');
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('242_wos06_fixed_fee_base_project_costs'));
+    assert.deepEqual((await request(baseProjectPath+'?revision=1')).body.saved,legacy);
+    const baseProjectCommand={...legacyCommand,previousId:legacy.id,requestId:randomUUID(),
+      reason:'Retain forecast with approved project costs'};
+    const projectBaseResponse=await saveProjectBase(baseProjectCommand);
+    assert.equal(projectBaseResponse.status,201,JSON.stringify(projectBaseResponse.body));
+    const projectBase=projectBaseResponse.body.saved;
+    assert.deepEqual(projectBase.result,{version:'fixed-fee-base-forecast/2',currency:'USD',expectedRevenue:'162.65',
+      estimatedLaborCost:'126.30',laborMargin:'36.35',marginPercent:'22.35',
+      projectCosts:{amount:'15.43',entries:1,sourceHash:retained.body.retainedProjectCosts.sourceHash,
+        totalCost:'141.73',grossMargin:'20.92',marginPercent:'12.86'}});
+    assert.equal((await request(baseProjectPath,{identity:identities.reader})).status,403);
     await verifyProjectCostJourney({baseUrl,tokenFor,identities,grants,engagement,project,today});
+    assert.deepEqual((await request(baseProjectPath)).body.saved,projectBase);
+    assert.deepEqual((await saveProjectBase(baseProjectCommand)).body.saved,projectBase);
+    const laterProjectBase=await saveProjectBase({...baseProjectCommand,previousId:projectBase.id,requestId:randomUUID()});
+    assert.equal(laterProjectBase.status,201,JSON.stringify(laterProjectBase.body));
+    assert.deepEqual(laterProjectBase.body.saved.result,projectBase.result);
+    assert.deepEqual((await request(baseProjectPath+'?revision=2')).body.saved,projectBase);
+    assert.deepEqual((await saveProjectBase(legacyCommand)).body.saved,legacy);
     const restricted=(await request(forecastPath+'?through='+today+'&view=budget_comparison')).body;
     assert.equal(restricted.retainedProjectCosts,undefined);
     assert.equal(restricted.saved.report.retainedProjectCosts,undefined);

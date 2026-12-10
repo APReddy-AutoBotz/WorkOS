@@ -456,15 +456,25 @@ const datedBaseRate=z.object({
   id:z.string().uuid(),revision:z.number().int().positive(),rate:z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/),
   rateOn:z.string().date(),fromCurrency:baseCurrencyCode,toCurrency:baseCurrencyCode,sourceReference:z.string().min(1),
 }).strict();
+const forecastBaseAmount=z.string().regex(/^\d+(\.\d{1,4})?$/);
+const forecastBaseMargin=z.string().regex(/^-?\d+(\.\d{1,4})?$/);
+const forecastBasePercent=z.string().regex(/^-?\d+\.\d{2}$/).nullable();
+const forecastBaseResult=z.object({currency:baseCurrencyCode,expectedRevenue:forecastBaseAmount,
+  estimatedLaborCost:forecastBaseAmount,laborMargin:forecastBaseMargin,marginPercent:forecastBasePercent}).strict();
 const forecastBaseSaved=z.object({
   id:z.string().uuid(),forecastId:z.string().uuid(),rateId:z.string().uuid(),revision:z.number().int().positive(),
   previousId:z.string().uuid().nullable(),precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,
-  rateEvidence:datedBaseRate,result:z.object({version:z.literal('fixed-fee-base-forecast/1'),currency:baseCurrencyCode,
-    expectedRevenue:z.string().regex(/^\d+(\.\d{1,4})?$/),estimatedLaborCost:z.string().regex(/^\d+(\.\d{1,4})?$/),
-    laborMargin:z.string().regex(/^-?\d+(\.\d{1,4})?$/),marginPercent:z.string().regex(/^-?\d+\.\d{2}$/).nullable()}).strict(),
+  rateEvidence:datedBaseRate,result:z.discriminatedUnion('version',[
+    forecastBaseResult.extend({version:z.literal('fixed-fee-base-forecast/1')}),
+    forecastBaseResult.extend({version:z.literal('fixed-fee-base-forecast/2'),projectCosts:z.object({
+      amount:forecastBaseAmount,entries:z.number().int().nonnegative(),sourceHash:z.string().regex(/^[a-f0-9]{64}$/),
+      totalCost:forecastBaseAmount,grossMargin:forecastBaseMargin,marginPercent:forecastBasePercent,
+    }).strict()}),
+  ]),
   actorId:z.string().uuid(),activeRole:z.string().min(1),requestId:z.string().uuid(),reason:z.string().min(3),createdAt:z.string().datetime(),
 }).strict().refine(v=>v.rateEvidence.id===v.rateId && v.result.currency===v.rateEvidence.toCurrency &&
-  (v.revision===1)===(v.previousId===null) && (v.result.marginPercent===null)===!/[1-9]/.test(v.result.expectedRevenue));
+  (v.revision===1)===(v.previousId===null) && (v.result.marginPercent===null)===!/[1-9]/.test(v.result.expectedRevenue) &&
+  (v.result.version==='fixed-fee-base-forecast/1' || (v.result.projectCosts.marginPercent===null)===(v.result.marginPercent===null)));
 const baseCurrencyRevisionCommand=z.object({
   requestId:z.string().uuid(),rateId:z.string().uuid(),previousId:z.string().uuid().nullable(),
   precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,reason:z.string().trim().min(3).max(1000),
