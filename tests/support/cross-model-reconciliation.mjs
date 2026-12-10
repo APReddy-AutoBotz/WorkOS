@@ -74,7 +74,8 @@ export async function verifyCrossModelReconciliation({pool, apiRequest, executiv
     const bytes=await readFile(await download.path());
     assert.deepEqual(bytes,Buffer.from(receipt.csv));
     assert.equal(createHash('sha256').update(bytes).digest('hex'),receipt.sha256);
-    const [columns,...records]=parseCsv(receipt.csv);
+    assert.ok(receipt.csv.endsWith('\r\n'));
+    const [columns,...records]=parseCsv(receipt.csv.slice(0,-2).replaceAll('\r\n','\n'));
     const model=columns.indexOf('billing_source'), total=columns.indexOf('boundary_or_status');
     assert.ok(model>=0 && total>=0);
     assert.ok(records.some(row=>row[model]==='retainer'&&row[total]==='Confirmed credits'));
