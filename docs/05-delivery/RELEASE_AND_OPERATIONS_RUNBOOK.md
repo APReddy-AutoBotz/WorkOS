@@ -443,6 +443,12 @@ An absent worker account, unavailable escalation owner or refused persistence pr
 
 Open Data Quality or download its audited CSV to see missing or conflicting adopted hourly rates for approved billable T&M work awaiting valuation. Review the exact work date and retained submission, decision and project binding with the owner shown. For a missing rate, adopt an applicable reviewed source. For a conflict, resolve the overlapping top-priority sources through the governed rate workflow, then refresh the report. Billing and cost exceptions use their own current permissions and both require visible worker and project records. The CSV appends rate evidence columns after the existing fields.
 
+### Filter Data Quality exceptions
+
+Under Open Exceptions, choose the issue type to investigate. The row count and page controls reflect that type. The headline issue count and confidence score still describe the full active scope. Select All issue types to clear the filter.
+
+Export CSV reads all current matches in the active organization and legal entity. Compare `filterIssueType` and `generatedAt` in a filtered file with the Export Data Quality audit receipt. The receipt records the filter, exported row count and SHA-256 digest.
+
 ### Review overdue missing timesheets
 
 In Data Quality, find Missing timesheet submission and open Submission deadline evidence. Check the reporting week, configured UTC deadline and grace end. The report and audited CSV use the same scoped worker and period evidence. Follow up with the worker from Dashboard’s Weekly missing timesheets review. Scheduler and recipient configuration govern reminder delivery. Resolve work in the authorized capture or correction route.

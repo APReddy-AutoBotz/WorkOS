@@ -125,7 +125,7 @@ import {createNotificationRouter} from './modules/notifications/notification-rou
 import {createLeaveRouter} from './modules/leave/leave-router.mjs';
 import {applyLeaveApprovalDecision} from './modules/leave/approval-source-decision.mjs';
 import {createAvailabilityReportRouter} from './modules/reports/availability-report-router.mjs';
-import {dataQualityExport} from './modules/reports/data-quality-export.mjs';
+import {dataQualityExport, dataQualityIssueType} from './modules/reports/data-quality-export.mjs';
 import {clientMasterExport} from './modules/reports/client-master-export.mjs';
 import {worklogAuditExport} from './modules/reports/worklog-audit-export.mjs';
 import {catalogDirectoryExport} from './modules/reports/catalog-directory-export.mjs';
@@ -5428,7 +5428,7 @@ app.get('/api/reports/workforce-command-center', requireDatabase, requireAuth, r
 });
 
 const qualityPageSize = 200;
-const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, offset = 0) => {
+const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, offset = 0, issueType = null) => {
   const params = [];
   const employeeScopeWhere = buildEmployeeScopeWhere(req, params, 'e');
   const projectScopeWhere = buildProjectScopeWhere(req, params, 'p');
@@ -5437,6 +5437,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
   const missingIssues = dataQualityMissingSubmissionIssues(req, params);
   const canReadReviewers = '$' + params.push(limit !== 0 && ['approvals.view','timesheets.submit','employees.view']
     .every(permission => req.user.permissions.includes(permission)));
+  const issueTypeFilter = '$' + params.push(issueType);
   const result = await db.query(`
     with scoped_employees as (
       select e.*
@@ -5538,7 +5539,9 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
     ), counts as (
       select issue_type, count(*)::int as count from issues group by issue_type
     ), page as (
-      select * from issues order by issue_type, entity, entity_type, entity_id
+      select * from issues
+      where ${issueTypeFilter}::text is null or issue_type = ${issueTypeFilter}
+      order by issue_type, entity, entity_type, entity_id
       limit $${params.length + 1} offset $${params.length + 2}
     )
     select (select count(*)::int from scoped_employees) as total_records,
@@ -5567,7 +5570,9 @@ app.get('/api/reports/data-quality', requireDatabase, requireAuth, requirePermis
     if (typeof page !== 'string' || !/^[1-9]\d{0,8}$/.test(page)) {
       return res.status(400).json({error:'Choose a positive page number of up to nine digits.'});
     }
-    res.json(await getDataQualityPayload(req, pool, qualityPageSize, (Number(page) - 1) * qualityPageSize));
+    const filter = dataQualityIssueType.optional().safeParse(req.query.issueType);
+    if (!filter.success) return res.status(400).json({error:'Choose a valid Data Quality issue type.'});
+    res.json(await getDataQualityPayload(req, pool, qualityPageSize, (Number(page) - 1) * qualityPageSize, filter.data));
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Data quality report failed' });

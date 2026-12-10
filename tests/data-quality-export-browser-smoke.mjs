@@ -80,7 +80,10 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     const headers = {Authorization:'Bearer '+producer.token,'X-Organization-Id':journeyFixture.organizationId,
       'X-Legal-Entity-Id':journeyFixture.legalEntityId};
     const reportUrl = browserUrl+'/api/reports/data-quality?page=';
+    const filterUrl = (page,type) => reportUrl+page+'&issueType='+encodeURIComponent(type);
     assert.equal((await fetch(reportUrl+'0',{headers})).status,400);
+    assert.equal((await fetch(filterUrl(1,'-invalid'),{headers})).status,400);
+    assert.equal((await fetch(filterUrl(1,lateIssue)+'&issueType='+encodeURIComponent(lateIssue),{headers})).status,400);
     const beyond = await fetch(reportUrl+'3',{headers});
     assert.equal(beyond.status,200);
     const empty = await beyond.json();
@@ -135,6 +138,19 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.equal(await page.getByRole('button',{name:'Next page'}).isDisabled(),true);
     const [previous] = await Promise.all([reportPage(1),page.getByRole('button',{name:'Previous page'}).click()]);
     assert.deepEqual((await previous.json()).issues,first.issues);
+    assert.ok(!first.issues.some(issue=>issue.issue_type===assignmentIssue));
+    const issueFilter = page.getByRole('combobox',{name:'Issue type'});
+    const [filtered] = await Promise.all([reportPage(1),issueFilter.selectOption(assignmentIssue)]);
+    const filteredReport = await filtered.json();
+    assert.deepEqual(filteredReport.issues,dateRows.filter(issue=>issue.issue_type===assignmentIssue));
+    assert.deepEqual(filteredReport.byType,first.byType);
+    assert.equal(filteredReport.score,first.score);
+    await page.getByText('2 of 2 rows',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Next page'}).count(),0);
+    const [refreshed] = await Promise.all([reportPage(1),page.getByRole('button',{name:'Refresh',exact:true}).click()]);
+    assert.equal(new URL(refreshed.url()).searchParams.get('issueType'),assignmentIssue);
+    const [cleared] = await Promise.all([reportPage(1),issueFilter.selectOption('')]);
+    assert.deepEqual((await cleared.json()).issues,first.issues);
     const button = page.getByRole('button',{name:'Export CSV',exact:true});
     await button.waitFor();
     await pool.query('update employees set name=$1 where id=$2',['Synthetic refreshed export name',journeyFixture.managerId]);
@@ -279,16 +295,17 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
       deadlineAt:today+'T00:00:00Z',graceEndsAt:today+'T00:00:00Z'});
     const withGrace=await (await fetch(reportUrl+'1',{headers:otherHeaders})).json();
     assert.equal(withGrace.byType[issueType],undefined);
-    const projectScoped=await (await fetch(reportUrl+'1',{headers:managedHeaders})).json();
+    const projectScoped=await (await fetch(filterUrl(1,issueType),{headers:managedHeaders})).json();
     assert.equal(projectScoped.byType[issueType],undefined);
+    assert.deepEqual(projectScoped.issues,[]);
+    assert.deepEqual((await (await fetch(filterUrl(1,issueType),{headers:otherHeaders})).json()).issues,[]);
     assert.equal((await (await fetch(browserUrl+'/api/reports/dashboard',{headers})).json()).dataQuality.byType[issueType],2);
 
     const initialPage=reportPage(1);
     await page.goto(browserUrl+'/reports/data-quality');
     await initialPage;
-    if(!overdue.issues.some(row=>row.issue_type===issueType)){
-      await Promise.all([reportPage(2),page.getByRole('button',{name:'Next page'}).click()]);
-    }
+    await Promise.all([reportPage(1),issueFilter.selectOption(issueType)]);
+    await page.getByText('2 of 2 rows',{exact:true}).waitFor();
     const overdueRow=page.getByRole('row').filter({hasText:'A dashboard worker quality-2'}).filter({hasText:issueType});
     await overdueRow.getByText('Submission deadline evidence',{exact:true}).click();
     await overdueRow.getByText('Grace ended '+today+' 00:00 UTC',{exact:true}).waitFor();
@@ -298,21 +315,29 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     ]);
     assert.equal(overdueResponse.status(),200);
     const overdueBytes=await readFile(await overdueDownload.path());
-    assert.deepEqual(overdueBytes,Buffer.from((await overdueResponse.json()).csv));
+    const overdueExport=await overdueResponse.json();
+    assert.equal(overdueExport.issueCount,2);
+    assert.deepEqual(overdueBytes,Buffer.from(overdueExport.csv));
     const importedCsv=parseCsv(overdueBytes.toString('utf8'));
     const [columns,...csvIssues]=importedCsv;
     const category=columns.indexOf('issueType'), entity=columns.indexOf('entityId'), grace=columns.indexOf('graceEndsAt');
-    assert.ok(category>=0 && entity>=0 && grace>=0);
-    assert.deepEqual(csvIssues.filter(row=>row[category]===issueType).map(row=>[row[entity],row[grace]]).sort(),
+    const filterColumn=columns.indexOf('filterIssueType');
+    assert.ok(category>=0 && entity>=0 && grace>=0 && filterColumn>=0);
+    assert.ok(csvIssues.every(row=>row[category]===issueType && row[filterColumn]===issueType));
+    assert.deepEqual(csvIssues.map(row=>[row[entity],row[grace]]).sort(),
       expectedIds.map(id=>[id,today+'T00:00:00Z']));
     const digest=createHash('sha256').update(overdueBytes).digest('hex');
-    assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Export Data Quality' "+
-      "and user_id=$1 and new_value->>'sha256'=$2",[producerId,digest])).rows[0].n,1);
+    const filteredReceipts=await pool.query("select new_value from audit_logs where action='Export Data Quality' "+
+      "and user_id=$1 and new_value->>'sha256'=$2",[producerId,digest]);
+    assert.equal(filteredReceipts.rowCount,1);
+    assert.deepEqual(filteredReceipts.rows[0].new_value.filters,{issueType});
+    assert.equal(filteredReceipts.rows[0].new_value.issueCount,2);
     await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='timesheets.submit'");
-    const revoked=await (await fetch(reportUrl+'1',{headers})).json();
+    const revoked=await (await fetch(filterUrl(1,issueType),{headers})).json();
     assert.equal(revoked.byType[issueType],undefined);
+    assert.deepEqual(revoked.issues,[]);
   } finally {
     await browser.close();
   }
 });
-console.log('Data Quality exports current scoped rows, matches downloaded bytes to the audit, and withholds files after permission revocation.');
+console.log('Data Quality filters scoped rows before pagination, audits the selected CSV and withholds files after permission revocation.');
