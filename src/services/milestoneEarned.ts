@@ -37,7 +37,7 @@ export type MilestoneEarnedCommand =
 export type MilestoneEarnedSnapshot = z.infer<typeof workspace>;
 
 const route = (engagement: string) => '/api/v1/commercial-drafting/engagements/' + encodeURIComponent(engagement) + '/milestone-earned';
-const invalid = () => new ApiClientError('WorkOS returned a different milestone record. Reload the workspace.', {status: 409});
+const invalid = () => new ApiClientError('The server returned a different milestone record. Reload the workspace.', {status: 409});
 
 export async function readMilestoneEarned(context: CommercialDraftingContext, engagement: string, milestone: string) {
   const owner = assertCommercialDraftingContext(context);
