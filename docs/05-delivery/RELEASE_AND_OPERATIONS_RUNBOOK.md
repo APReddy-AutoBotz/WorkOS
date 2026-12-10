@@ -616,21 +616,22 @@ The production profile reads the following values from `.env.production`. Secret
 | `VITE_APP_MODE` | Selects browser build mode | Public | No; Docker build defaults to `production` | `production` for this image |
 | `APP_VERSION` | Safe application version in health metadata | Public | No; defaults to package version | Semantic version; invalid values report as `unknown` |
 | `BUILD_SHA` | Safe source commit in health metadata | Public | No; defaults to `GITHUB_SHA` or `unknown` | 7–40 hexadecimal commit characters; invalid values report as `unknown` |
+| `WORKOS_RELEASE_IMAGE` | Verified local image used by both release services | Public | Yes with `compose.release.yaml` | Use `dockerImageId` from the tested-image verification receipt |
 
-Validate the Compose configuration and build the image before running it:
+Verify and load the selected CI release archive as described in [Verifying the tested container](#verifying-the-tested-container). Set `WORKOS_RELEASE_IMAGE` to `dockerImageId` from the successful JSON receipt on the deployment host. Use both Compose files for the approved release. The release overlay uses that image for the migration and app services and leaves the PostgreSQL image pinned. The local image must be available before deployment. [Compose merge rules](https://docs.docker.com/reference/compose-file/merge/) · [Image pull policy](https://docs.docker.com/reference/compose-file/services/#pull_policy)
 
 ```sh
-docker compose --env-file .env.production config --quiet
-docker compose --env-file .env.production build
+docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml config --quiet
 ```
 
 For a first install or schema upgrade, take and verify the buyer-owned database backup first. The `migrate` service waits for PostgreSQL, takes the advisory migration lock, applies ordered migrations and records checksums for newly applied files. The app starts only after that service succeeds, then performs an idempotent migration check before accepting requests.
 
 ```sh
-docker compose --env-file .env.production run --rm migrate
-docker compose --env-file .env.production up -d app
-docker compose --env-file .env.production ps
+docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml up --no-build -d app
+docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml ps --all
 ```
+
+Record the app and migration container image IDs alongside the verifier receipt. Inspect each service container with `docker container inspect --format '{{.Image}}' <container-id>` and compare its result with `WORKOS_RELEASE_IMAGE`. Confirm the migration service exited successfully, then check app readiness and the tested revision.
 
 The default application and PostgreSQL host bindings use loopback. Put a buyer-managed HTTPS reverse proxy in front of the application when external access is required. Check process and schema status without exposing configuration values:
 
