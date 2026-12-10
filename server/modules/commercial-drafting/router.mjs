@@ -1,3 +1,4 @@
+import {registerMilestoneEarnedRoutes} from './milestone-earned.mjs';
 import {fixedFeeBaseForecast} from './fixed-fee-base-forecast.mjs';
 import {baseCurrencyRevisionQuery,baseCurrencyRevisionCommand} from './base-currency-revision.mjs';
 import {retainerBaseStatement} from './retainer-base-statement.mjs';
@@ -119,6 +120,10 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
       else if(error?.code==='RFX01')res.status(403).json({error:{code:'RETAINER_BASE_DENIED',message:'Current retainer review access is required.'}});
       else if(error?.code==='RFX02')res.status(409).json({error:{code:'RETAINER_BASE_CHANGED',message:'Inspect the approved statement, dated rate and latest conversion again.'}});
       else if(error?.code==='RFX03')res.status(409).json({error:{code:'RETAINER_BASE_AUDIT_UNAVAILABLE',message:'The statement conversion could not be retained with its audit evidence.'}});
+      else if(error?.code==='MEV01')res.status(403).json({error:{code:'MILESTONE_EARNED_DENIED',message:'Current independent milestone valuation authority is required.'}});
+      else if(error?.code==='MEV02')res.status(409).json({error:{code:'MILESTONE_EARNED_CHANGED',message:'Inspect the dated policy, scoped acceptance and currency evidence again.'}});
+      else if(error?.code==='MEV03')res.status(409).json({error:{code:'MILESTONE_EARNED_AUDIT_UNAVAILABLE',message:'The milestone valuation requires its audit receipt.'}});
+      else if(req.path.includes('/milestone-earned/') && error?.code==='CTM04')res.status(409).json({error:{code:'MILESTONE_EARNED_PERIOD_CLOSED',message:'The acceptance date requires open financial period coverage.'}});
       else if(error?.code==='FFC01')res.status(403).json({error:{code:'BASE_FORECAST_DENIED',message:'Current forecast and margin access are required.'}});
       else if(error?.code==='FFC02')res.status(409).json({error:{code:'BASE_FORECAST_CHANGED',message:'Inspect the dated rate and latest conversion again.'}});
       else if(error?.code==='FFC03')res.status(409).json({error:{code:'BASE_FORECAST_AUDIT_UNAVAILABLE',message:'The forecast conversion could not be retained with its audit evidence.'}});
@@ -175,6 +180,7 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
   router.post('/amendments/:type/:id/preview',handle(amendmentPreviewSchema,true,(client,req,data)=>previewAmendment(client,req,req.params.type,req.params.id,data),'commercial.amendments.manage'));
   router.post('/amendments/:type/:id',handle(amendmentCommandSchema,true,(client,req,data)=>appendAmendment(client,req,req.params.type,req.params.id,data,audit),'commercial.amendments.manage'));
   registerBudgetAmendmentRoutes(router,handle,audit);
+  registerMilestoneEarnedRoutes(router,handle,audit);
   registerPurchaseOrderReviewRoutes(router,handle,audit);
   registerContractTermReviewRoutes(router,handle,audit);
   router.get('/lifecycle/workspace',handle(lifecycleQuerySchema,false,(client,req)=>getLifecycleWorkspace(client,req)));

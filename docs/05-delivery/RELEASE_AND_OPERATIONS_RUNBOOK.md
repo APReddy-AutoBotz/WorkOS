@@ -1915,3 +1915,12 @@ Inspect the fixed-fee completion forecast and open Inspect base-currency forecas
 ### Retain a base-currency retainer statement
 
 Open the retained statement with retainer review access and inspect its independent approval. Select Inspect base-currency statement to view the rate for the inclusive service-period end. Select decimal places and rounding and record the reporting reason. Recover an uncertain save by retrying the original command. Reopen earlier revisions from the same statement. Migration 237 adds the reporting history and requires no backfill. Keep the statements, approvals, rate revisions and audit records together when restoring from backup.
+
+### Milestone earned value
+
+In **Commercial drafting**, open **Milestone earned value** and select the engagement. Grant **View milestone earned value** to authorized commercial readers. The policy publisher and preparer also need commercial contract management, and the named reviewer needs **Decide milestone earned value** and an active linked worker. Publish a dated policy with currency, evidence and rounding rules. Use a separate worker to submit the acceptance and have the assigned reviewer record a decision. Base-currency policy needs the selected legal entity's exact organization exchange rate for the UTC approval date when currencies differ.
+
+If a pending request has incorrect evidence, reject it with a reason and submit a replacement. If terms or the active policy changed, reload the current policy and submit against the new evidence. A changed worker link also requires a fresh submission. If a lock or missing rate blocks approval, verify the financial period and rate for the decision date before retrying. Confirm the retained decision or reload valuation after an interrupted response. The same request returns its existing receipt.
+
+To suspend new valuations, publish a disabled policy for the appropriate effective date or withdraw the opt-in grants. Retain migration 238 and its policy, submission, decision and audit ledgers for historical inspection. Correcting an already approved result requires a governed follow-up that preserves the original record. No billing eligibility or invoice records are created by this workflow.
+

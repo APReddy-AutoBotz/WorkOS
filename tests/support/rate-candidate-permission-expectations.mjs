@@ -15,6 +15,8 @@ const expected=[
  ...retentionPermissionDefinitions,
  workReopenPermissionDefinition,
  ...chargeReportPermissionDefinitions,
+ {permission_key:'commercial.milestone_earned.view',module:'Commercial',label:'View milestone earned value',description:'Inspect scoped milestone earned-management policies, acceptance evidence and valuations.',protected:false},
+ {permission_key:'commercial.milestone_earned.decide',module:'Commercial',label:'Decide milestone earned value',description:'Independently review milestone acceptance and retain the governed management valuation.',protected:false},
  {permission_key:'releases.manage',module:'Admin',label:'Manage module releases',description:'Record activation decisions for optional modules in the current organization and environment.',protected:true},
  {permission_key:'commercial.fixed_fee_risk.configure',module:'Commercial',label:'Configure fixed-fee risk notices',description:'Set scoped mandatory recipients and the engagement notice template.',protected:false},
  {permission_key:'commercial.po_risk.configure',module:'Commercial',label:'Configure purchase-order risk notices',description:'Set scoped mandatory recipients and the purchase-order notice template.',protected:false},

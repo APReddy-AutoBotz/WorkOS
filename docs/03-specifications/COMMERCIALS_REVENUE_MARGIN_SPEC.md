@@ -428,3 +428,12 @@ An approved fixed-fee installment can reserve a released purchase order in the i
 ### Approved fixed-fee project costs
 
 WOS-COM-007, WOS-COM-011 and WOS-COM-015. Finance uses independently approved project cost entries recorded in WorkOS as actual non-labor cost. Prepare an incurred amount in project currency with its source reference. A separate authorized finance worker approves or rejects it with a reason. Only approved amounts enter gross margin through the selected day. Labor margin remains visible separately. Margin-authorized forecast versions retain the approved cost basis and resulting gross margin. Assign the project cost preparation and decision permissions to the appropriate buyer roles. Existing financial period locks apply. To suspend entry, revoke the two grants and retain previously approved records and forecasts.
+
+### Milestone acceptance earned-management (WOS-COM-011)
+
+A prospective policy revision applies to one scoped engagement on its effective UTC date. A commercial manager must choose contract currency or organization base currency, the required evidence type, precision, rounding and the assigned reviewer and role. A disabled or absent policy prevents valuation. The source is one retained milestone and the matching active engagement and contract version. Internal or client-attested acceptance evidence must carry a reference and a submission reason. The assigned active worker must be independent of the preparer.
+
+Approval qualifies the retained milestone amount once. WorkOS uses the approval's UTC date for recognition, checks the reporting period and rounds the full amount under the effective policy. Base-currency output uses the exact configured rate for that date, or identity conversion when the milestone currency equals base currency. The approval retains the policy, source amount, date, rounded amount and rate evidence. Zero-valued milestones can be accepted, including those under non-billable engagements. Rejected, pending, duplicated and out-of-scope evidence contributes no value. The engagement displays retained totals by output currency. Billing eligibility, invoice readiness and statutory recognition require their own processes.
+
+Reject incorrect pending evidence and submit a replacement. A pending request with stale policy or identity requires fresh evidence before approval. Policy and rate changes apply prospectively to new approvals. An already approved result remains immutable. Post-approval reversal and replacement require a separate governed correction workflow.
+

@@ -275,6 +275,8 @@ jobs:
 
       - name: Verify milestone acceptance, staged eligibility and register journey
         run: node tests/milestone-billing-postgres-smoke.mjs
+      - name: Verify milestone earned value and reviews
+        run: node tests/milestone-earned-postgres-smoke.mjs
 
   leave-delegation:
     name: Verify calendar leave and delegation in PostgreSQL
