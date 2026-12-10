@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { billingControlFailures } from '../services/billingControlFailures';
-import { canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource } from '../services/invoiceDrafts';
+import { canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -25,6 +25,17 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
   const [start, setStart] = useState(''),
     [end, setEnd] = useState('');
   const [source, setSource] = useState<Portfolio['source']>('time_and_materials');
+  const [showBaseCurrency, setShowBaseCurrency] = useState(false);
+  const [currencyInput, setCurrencyInput] = useState<PortfolioCurrencyInput>({
+    fxRateOn: '', fxPrecision: '2', fxRounding: 'HALF_UP',
+  });
+  const canCompareCurrency = source === 'all' && hasRatePermission('settings.manage');
+  const compareCurrency = canCompareCurrency && showBaseCurrency;
+  const baseCurrency = canCompareCurrency ? portfolio?.baseCurrency : undefined;
+  const changeCurrencyInput = (fields: Partial<PortfolioCurrencyInput>) => {
+    setPortfolio(null);
+    setCurrencyInput(value => ({...value, ...fields}));
+  };
   const generation = useRef(0);
   const current = useRef<RateContext | null>(null);
   const clear = useCallback(() => {
@@ -34,6 +45,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     setReport(null); setBalances(null);
     setReason('');
     setPortfolioReason('');
+    setShowBaseCurrency(false);
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
   }, []);
@@ -82,7 +94,9 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     }
     setBusy(true);
     try {
-      const value = await invoiceDrafts.portfolio(start, end, source, context, agingAfter);
+      const value = await invoiceDrafts.portfolio(
+        start, end, source, context, agingAfter, compareCurrency ? currencyInput : undefined,
+      );
       if (generation.current === run) setPortfolio(value);
     } catch {
       if (generation.current === run)
@@ -154,7 +168,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     <section aria-label="Billing reconciliation" className="my-4 space-y-3 rounded-xl border p-4">
       <h2>Billing reconciliation</h2>
       <p>
-        Select a billing source and date range for the portfolio, or choose an engagement below. Amounts stay in their original currency.
+        Select a billing source and date range for the portfolio, or choose an engagement below. The report shows native-currency amounts.
       </p>
       {!allowed ? (
         <p role="status">Scoped invoice and export view access are required.</p>
@@ -205,15 +219,46 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                 )}
               </select>
             </label>
+            {canCompareCurrency && (
+              <label className="block">
+                <input type="checkbox" checked={showBaseCurrency} onChange={event => {
+                  setPortfolio(null);
+                  setShowBaseCurrency(event.target.checked);
+                }} />{' '}
+                Compare in organization base currency
+              </label>
+            )}
+            {compareCurrency && (
+              <div className="flex flex-wrap gap-4">
+                <label>FX rate date{' '}
+                  <input type="date" value={currencyInput.fxRateOn}
+                    onChange={event => changeCurrencyInput({fxRateOn: event.target.value})} />
+                </label>
+                <label>Decimal places{' '}
+                  <select value={currencyInput.fxPrecision} onChange={event =>
+                    changeCurrencyInput({fxPrecision: event.target.value as PortfolioCurrencyInput['fxPrecision']})}>
+                    {['0', '1', '2', '3', '4'].map(value => <option key={value}>{value}</option>)}
+                  </select>
+                </label>
+                <label>Rounding method{' '}
+                  <select value={currencyInput.fxRounding} onChange={event =>
+                    changeCurrencyInput({fxRounding: event.target.value as PortfolioCurrencyInput['fxRounding']})}>
+                    <option value="HALF_UP">Half up</option>
+                    <option value="HALF_EVEN">Half even</option>
+                    <option value="DOWN">Toward zero</option>
+                  </select>
+                </label>
+              </div>
+            )}
             <button
               type="button"
-              disabled={!start || !end || start > end}
+              disabled={!start || !end || start > end || (compareCurrency && !currencyInput.fxRateOn)}
               onClick={() => void loadPortfolio()}
             >
               Load portfolio reconciliation
             </button>
           </fieldset>
-          {portfolio && (
+          {portfolio && (!portfolio.baseCurrency || canCompareCurrency) && (
             <section aria-label="Portfolio reconciliation results">
               <h3>
                 Portfolio reconciliation · {portfolio.start} through {portfolio.end}
@@ -222,6 +267,27 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                 As of {portfolio.asOf}. Control exceptions: {portfolio.exceptionCount}.
               </p>
               {portfolio.source==='all' && <p>All six billing sources. Control totals are grouped by source and currency.</p>}
+              {baseCurrency && (
+                <section aria-label="Organization base currency comparison">
+                  <h4>Organization base currency comparison</h4>
+                  <p>{baseCurrency.target ?? 'Base currency unconfigured'} · Rate date {baseCurrency.fxRateOn} ·{' '}
+                    {baseCurrency.fxPrecision} decimal places ·{' '}
+                    {{HALF_UP: 'Half up', HALF_EVEN: 'Half even', DOWN: 'Toward zero'}[baseCurrency.fxRounding]}</p>
+                  {!baseCurrency.available && (
+                    <p role="status">{baseCurrency.target
+                      ? 'Add the required rates for ' + baseCurrency.missingCurrencies.join(', ') + ' to enable comparison and export.'
+                      : 'Configure an organization base currency for the selected rate date.'}</p>
+                  )}
+                  {baseCurrency.rates.length > 0 && <details>
+                    <summary>Rate evidence</summary>
+                    <ul>{baseCurrency.rates.map(rate => (
+                      <li key={rate.currency}>{rate.currency} to {baseCurrency.target} at {rate.rate}{' '}
+                        {rate.rateId ? '· Revision ' + rate.revision + ' · ' + rate.sourceReference : '· Same currency'}
+                      </li>
+                    ))}</ul>
+                  </details>}
+                </section>
+              )}
               <section aria-label="Unbatched billing aging">
                 <h4>Unbatched billing aging</h4>
                 {portfolio.aging ? (
@@ -268,11 +334,12 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                         {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Expected records</th>}
                         <th>Observed records</th>
                         <th>Amount</th>
+                        {baseCurrency?.available && <th>{baseCurrency.target} equivalent</th>}
                         {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Exceptions</th>}
                       </tr>
                     </thead>
                     <tbody>
-                      {portfolio.controls.map((x) => {
+                      {portfolio.controls.map((x, index) => {
                         const billingSource = 'billingSource' in x ? x.billingSource : null;
                         return <tr key={`${billingSource}/${x.currency}/${x.boundary}`}>
                           {billingSource && <td>{billingSourceLabel[billingSource]}</td>}
@@ -281,6 +348,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                           {'expected' in x ? <td>{x.expected}</td> : billingSource && <td>—</td>}
                           <td>{x.lineCount}</td>
                           <td>{x.amount}</td>
+                          {baseCurrency?.available && <td>{baseCurrency.controls[index]}</td>}
                           {'exceptions' in x ? <td>{x.exceptions}</td> : billingSource && <td>—</td>}
                         </tr>;
                       })}
@@ -288,10 +356,11 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                   </table>
                   {portfolio.totals.length > 0 && (
                     <ul aria-label="Portfolio register states">
-                      {portfolio.totals.map((x) => {
+                      {portfolio.totals.map((x, index) => {
                         const billingSource = 'billingSource' in x ? x.billingSource : null;
                         return <li key={`${billingSource}/${x.currency}/${x.status}`}>
                           {billingSource && `${billingSourceLabel[billingSource]} · `}{x.currency} {x.status}: {x.lineCount} items, {x.amount}
+                          {baseCurrency?.available && (' · ' + baseCurrency.target + ' equivalent ' + baseCurrency.totals[index])}
                         </li>;
                       })}
                     </ul>
@@ -311,7 +380,8 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
                   </label>
                   <button
                     type="button"
-                    disabled={busy || portfolioReason.trim().length < 3 || portfolio.exceptionCount > 0}
+                    disabled={busy || portfolioReason.trim().length < 3 || portfolio.exceptionCount > 0 ||
+                      (baseCurrency !== undefined && !baseCurrency.available)}
                     onClick={() => void exportReport(portfolio, portfolioReason)}
                   >
                     Download audited portfolio CSV

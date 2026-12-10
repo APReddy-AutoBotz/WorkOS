@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {parseCsv} from './csv-output-test.mjs';
 
 const sources=['time_and_materials','milestone','fixed-fee','retainer','service-units','service-periods'];
-const grants=['commercial.contracts.view','commercial.tm_billing.view','commercial.invoice_drafts.view',
+export const portfolioReportGrants=['commercial.contracts.view','commercial.tm_billing.view','commercial.invoice_drafts.view',
   'commercial.invoice_export.view','employees.view','notifications.view','commercial.milestone_billing.view',
   'commercial.fixed_fee_reconciliation.view','commercial.retainer_reconciliation.view',
   'commercial.service_unit_reconciliation.view','commercial.service_period_reconciliation.view','reports.export'];
@@ -21,7 +21,7 @@ export async function verifyCrossModelReconciliation({pool, apiRequest, executiv
   let viewer;
   try {
     const lastGrant='commercial.service_period_reconciliation.view';
-    for (const permission of grants.filter(key=>key!==lastGrant)) if (await grant(permission)) added.push(permission);
+    for (const permission of portfolioReportGrants.filter(key=>key!==lastGrant)) if (await grant(permission)) added.push(permission);
     assert.equal((await read('all')).status,403);
     assert.equal(await grant(lastGrant),true);
     added.push(lastGrant);
@@ -48,7 +48,7 @@ export async function verifyCrossModelReconciliation({pool, apiRequest, executiv
       requestId:randomUUID(),reason:'Reconcile all visible billing sources'};
     const send=body=>apiRequest(path+'/exports',{identity:executive,method:'POST',body});
     assert.equal((await send({...command,expectedReportToken:individual[2].reportToken})).status,409);
-    viewer=await createContext(executive,grants);
+    viewer=await createContext(executive,portfolioReportGrants);
     const {page}=viewer;
     await page.goto(fixtureUrl);
     const report=page.getByRole('region',{name:'Billing reconciliation'});

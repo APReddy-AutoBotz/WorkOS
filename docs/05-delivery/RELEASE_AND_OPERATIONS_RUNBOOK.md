@@ -1686,6 +1686,8 @@ In Billing reconciliation, choose All billing sources and enter the eligible dat
 
 Resolve any control exception using its source-specific report, then reload the combined report. The audited portfolio CSV identifies each billing source and retains the filters, observed time and digest in the export audit. Export requires the separate report export permission.
 
+For a base-currency comparison, use a role with Settings management permission. Choose Compare in organization base currency, enter the FX rate date, and select decimal places and rounding. The report shows the native amounts alongside the comparison and lists the directed rates, revisions and sources. If coverage is incomplete, configure the effective organization profile and required rates for the exact selected date, then reload. Reload again if a rate changes before export. The CSV and audit retain the selected date, rounding and rate evidence. The comparison applies to the control totals and register states. Existing billing evidence and unbatched aging retain native currency.
+
 ### Approved periods needing registration reconciliation
 
 Open closure inspection to see approved retainer and managed-service fixed periods that overlap a different registration or lack a matching responsible engagement and terms. The table shows the retained amounts for affected records. Use the existing billing workspace to reconcile terms, evidence and any overlap before registration. Registration still checks current source evidence and the issue period. If approved retainer statements overlap one another, inspect that date conflict before using an aggregate. Application rollback restores the prior closure view.
