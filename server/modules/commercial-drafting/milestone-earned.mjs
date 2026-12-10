@@ -16,16 +16,18 @@ const policyCommand=z.object({...metadata,previousId:id.nullable(),effectiveOn:d
       rounding:z.enum(['HALF_UP','HALF_EVEN','DOWN']),reviewerId:id,reviewerRole:z.string().min(1).max(100)}).strict(),
   ])}).strict();
 const acceptanceCommand=z.object({...metadata,milestoneId:textId,policyId:id,evidenceKind,
-  evidenceReference:z.string().trim().min(3).max(250)}).strict();
+  evidenceReference:z.string().trim().min(3).max(250),
+  correction:z.object({kind:z.enum(['reverse','replace']),decisionId:id}).strict().optional()}).strict();
 const decisionCommand=z.object({...metadata,acceptanceId:id,decision:z.enum(['Approved','Rejected'])}).strict();
 const readQuery=z.object({milestoneId:textId.optional()}).strict();
 const common='id,actor_id as "actorId",active_role as "activeRole",reason,'
   +'to_char(created_at at time zone \'UTC\',\'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"\') as "createdAt"';
 const policyFields=common+',sequence,previous_id as "previousId",effective_on::text as "effectiveOn",mode,'
   +'evidence_kind as "evidenceKind",precision,rounding,reviewer_id as "reviewerId",reviewer_role as "reviewerRole"';
+const correctionFields=',correction_kind as "correctionKind",corrects_id as "correctsId"';
 const requestFields=common+',milestone_id as "milestoneId",policy_id as "policyId",evidence_kind as "evidenceKind",'
-  +'evidence_reference as "evidenceReference",source';
-const decisionFields=common+',source_id as "acceptanceId",milestone_id as "milestoneId",decision,accepted_on::text as "acceptedOn",rate_id as "rateId",result';
+  +'evidence_reference as "evidenceReference",source'+correctionFields;
+const decisionFields=common+',source_id as "acceptanceId",milestone_id as "milestoneId",decision,accepted_on::text as "acceptedOn",rate_id as "rateId",result'+correctionFields;
 const tables={
   policy:{name:'commercial_milestone_earned_policies',fields:policyFields,action:'Publish Milestone Earned Policy'},
   acceptance:{name:'commercial_milestone_earned_requests',fields:requestFields,action:'Submit Milestone Acceptance'},
@@ -61,16 +63,21 @@ async function workspace(client,req,input){
     +'where (scope.organization_id,scope.legal_entity_id)=($1,$2) and scope.active '
     +"and milestone_earned_worker($1,$2,u.id) is not null and milestone_earned_actor($1,$2,u.id,r.name,'decide') "
     +'order by u.username,r.name,u.id',keys.slice(0,2)) : {rows:[]};
-  const {rows:history}=input.milestoneId ? await client.query('select q.record,d.record as decision,p.reviewer_id as "reviewerId",p.reviewer_role as "reviewerRole" from (select '
-    +'row_to_json(r) record,r.id,r."policyId",r."createdAt" from (select '+requestFields+' from '+tables.acceptance.name
+  const {rows:history}=input.milestoneId ? await client.query('select q.record,d.record as decision,prior.record as prior,p.reviewer_id as "reviewerId",p.reviewer_role as "reviewerRole" from (select '
+    +'row_to_json(r) record,r.id,r."correctsId",r."policyId",r."createdAt" from (select '+requestFields+' from '+tables.acceptance.name
     +' where '+scoped+' and milestone_id=$4 order by created_at desc,id desc limit 50) r) q '
     +'join '+tables.policy.name+' p on p.id=q."policyId" '
   +'left join lateral (select row_to_json(x) record from (select '+decisionFields+' from '+tables.decision.name
-    +' where '+scoped+' and source_id=q.id) x) d on true order by q."createdAt" desc,q.id desc',[...keys,input.milestoneId]) : {rows:[]};
+    +' where '+scoped+' and source_id=q.id) x) d on true '
+    +'left join lateral (select row_to_json(x) record from (select '+decisionFields+' from '+tables.decision.name
+    +' where '+scoped+' and id=q."correctsId") x) prior on true order by q."createdAt" desc,q.id desc',[...keys,input.milestoneId]) : {rows:[]};
+  const {rows:[head]}=input.milestoneId ? await client.query(
+    'select '+decisionFields+' from commercial_milestone_earned_heads where '+scoped+' and milestone_id=$4',
+    [...keys,input.milestoneId]) : {rows:[]};
   const {rows:totals}=await client.query("select result->>'currency' currency,count(*)::int milestones,"
-    +"trim_scale(sum((result->>'amount')::numeric))::text amount from commercial_milestone_earned_decisions where "
-    +scoped+" and decision='Approved' group by result->>'currency' order by currency",keys);
-  return {...context,engagementId:keys[2],actorId:req.user.sub,activeRole:req.user.activeRole,policies,reviewers,history,totals};
+    +"trim_scale(sum((result->>'amount')::numeric))::text amount from commercial_milestone_earned_heads where "
+    +scoped+" and correction_kind is distinct from 'reverse' group by result->>'currency' order by currency",keys);
+  return {...context,engagementId:keys[2],actorId:req.user.sub,activeRole:req.user.activeRole,policies,reviewers,history,totals,head:head ?? null};
 }
 
 async function mutate(client,req,input,kind,audit){
@@ -95,8 +102,8 @@ async function mutate(client,req,input,kind,audit){
     values=[input.previousId,input.effectiveOn,config.mode,config.evidenceKind ?? null,config.precision ?? null,
       config.rounding ?? null,config.reviewerId ?? null,config.reviewerRole ?? null];
   }else if(kind==='acceptance'){
-    extra='milestone_id,policy_id,evidence_kind,evidence_reference';
-    values=[input.milestoneId,input.policyId,input.evidenceKind,input.evidenceReference];
+    extra='milestone_id,policy_id,evidence_kind,evidence_reference,correction_kind,corrects_id';
+    values=[input.milestoneId,input.policyId,input.evidenceKind,input.evidenceReference,input.correction?.kind ?? null,input.correction?.decisionId ?? null];
   }else{
     extra='source_id,decision';
     values=[input.acceptanceId,input.decision];
@@ -104,11 +111,12 @@ async function mutate(client,req,input,kind,audit){
   const parameters=[...metadata,...values];
   const {rows:[record]}=await client.query('insert into '+table.name+' ('+columns+','+extra+') values ('
     +parameters.map((_,i)=>'$'+(i+1)).join(',')+') returning '+table.fields,parameters);
-  const previous=kind==='policy' ? record.previousId : kind==='decision' ? record.acceptanceId : null;
+  const previous=kind==='policy' ? record.previousId : kind==='decision' ? record.acceptanceId : record.correctsId;
   const evidence={id:record.id,engagementId:keys[2],
     ...(kind==='policy'?{sequence:record.sequence,effectiveOn:record.effectiveOn,mode:record.mode}:{}),
     ...(kind==='acceptance'?{policyId:record.policyId,milestoneId:record.milestoneId}:{}),
-    ...(kind==='decision'?{milestoneId:record.milestoneId,decision:record.decision,acceptedOn:record.acceptedOn,rateId:record.rateId}:{})};
+    ...(kind==='decision'?{milestoneId:record.milestoneId,decision:record.decision,acceptedOn:record.acceptedOn,rateId:record.rateId}:{}),
+    ...(record.correctsId?{correctionKind:record.correctionKind,correctsId:record.correctsId}:{})};
   await audit(client,req,{
     module:'Commercial Drafting',entityType:'Milestone Earned Management',entityId:record.id,action:table.action,
     oldValue:previous?{id:previous}:null,newValue:evidence,reason:'Milestone earned-management evidence retained.',

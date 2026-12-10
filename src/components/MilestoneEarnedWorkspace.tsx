@@ -72,8 +72,8 @@ export function MilestoneEarnedWorkspace({context, choices, milestones}: {contex
   const current = snapshot?.engagement === engagementId && snapshot.milestone === milestoneId && snapshot.generation === reload ? snapshot : undefined;
   const data = current?.data;
   const effective = data?.policies.find(policy => policy.id === data.effectivePolicyId);
-  const blocked = data?.history.some(item => item.decision?.decision === 'Approved'
-    || (!item.decision && item.record.policyId === effective?.id));
+  const head = data?.head;
+  const pending = data?.history.some(item => !item.decision && item.record.policyId === effective?.id);
 
   useEffect(() => {
     if (!engagementId) return;
@@ -134,22 +134,41 @@ export function MilestoneEarnedWorkspace({context, choices, milestones}: {contex
       {data.totals.length > 0 && <ul aria-label="Engagement earned totals">{data.totals.map(total =>
         <li key={total.currency} className="text-sm"><strong>{total.currency} {total.amount}</strong> across {total.milestones} accepted {total.milestones === 1 ? 'milestone' : 'milestones'}</li>)}</ul>}
       {data.canPrepare && <div key={data.policies[0]?.id ?? 'new'}><PolicyForm data={data} save={save}/></div>}
-      {data.canPrepare && milestoneId && !blocked && effective?.evidenceKind && <form className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2" onSubmit={event => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        if (effective.evidenceKind) void save({kind: 'acceptances', input: {milestoneId, policyId: effective.id, evidenceKind: effective.evidenceKind,
-          evidenceReference: String(form.get('reference')), reason: String(form.get('reason'))}});
-      }}>
-        <Field label="Acceptance evidence reference"><input className={input} name="reference" minLength={3} maxLength={250} required /></Field>
-        <Field label="Submission reason"><input className={input} name="reason" minLength={3} maxLength={1000} required /></Field>
-        <div><button className={button}>Submit milestone acceptance</button></div>
+      {head?.result && <p className="text-sm font-semibold">{head.correctionKind === 'reverse' ? 'Current valuation reversed'
+        : 'Current earned value ' + head.result.currency + ' ' + head.result.amount}</p>}
+      {data.canPrepare && milestoneId && !pending && effective?.evidenceKind && <form key={head?.id ?? milestoneId}
+        className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2" onSubmit={event => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const kind = form.get('correction');
+          if (!effective.evidenceKind || (head && kind !== 'reverse' && kind !== 'replace')) return;
+          void save({kind: 'acceptances', input: {milestoneId, policyId: effective.id, evidenceKind: effective.evidenceKind,
+            evidenceReference: String(form.get('reference')), reason: String(form.get('reason')),
+            ...(head && (kind === 'reverse' || kind === 'replace') ? {correction: {kind, decisionId: head.id}} : {})}});
+        }}>
+        {head && <Field label="Valuation correction"><select className={input} name="correction" required defaultValue="">
+          <option value="">Select a correction</option>
+          <option value="replace">Replace valuation</option>
+          {head.correctionKind !== 'reverse' && <option value="reverse">Reverse valuation</option>}
+        </select></Field>}
+        <Field label={head ? 'Correction evidence reference' : 'Acceptance evidence reference'}><input className={input} name="reference" minLength={3} maxLength={250} required /></Field>
+        <Field label={head ? 'Correction reason' : 'Submission reason'}><input className={input} name="reason" minLength={3} maxLength={1000} required /></Field>
+        <div><button className={button}>{head ? 'Submit valuation correction' : 'Submit milestone acceptance'}</button></div>
       </form>}
-      {data.history.length > 0 && <ul className="space-y-2" aria-label="Milestone acceptance history">{data.history.map(({record, decision, reviewerId, reviewerRole}) => <li key={record.id} className="break-words rounded-lg border border-slate-200 p-3 text-sm">
-        <p><strong>{decision?.decision ?? 'Pending review'}</strong> · {evidenceNames[record.evidenceKind]} · {record.evidenceReference}</p>
+      {data.history.length > 0 && <ul className="space-y-2" aria-label="Milestone acceptance history">{data.history.map(({record, decision, prior, reviewerId, reviewerRole}) => <li key={record.id} className="break-words rounded-lg border border-slate-200 p-3 text-sm">
+        <p><strong>{decision?.decision ?? 'Pending review'}</strong>
+          {record.correctionKind && (record.correctionKind === 'reverse' ? ' · Reversal' : ' · Replacement')}
+          {decision?.decision === 'Approved' && decision.id !== head?.id && ' · Superseded'}
+          {' · ' + evidenceNames[record.evidenceKind] + ' · ' + record.evidenceReference}</p>
         <p>Contract value {record.source.currency} {record.source.amount} · submitted {record.createdAt.slice(0, 10)} (UTC)</p>
         <p>{record.reason}{decision && ' · ' + decision.reason}</p>
-        {decision?.result && <p>Earned value <strong>{decision.result.currency} {decision.result.amount}</strong> · accepted {decision.acceptedOn} (UTC)
+        {decision?.result && <p>{record.correctionKind === 'reverse' ? 'Value after reversal' : 'Earned value'} <strong>{decision.result.currency} {decision.result.amount}</strong>
+          {' · accepted ' + decision.acceptedOn + ' (UTC)'}
           {decision.result.fx && ' · rate ' + decision.result.fx.rate + ' on ' + decision.result.fx.rateOn + ' · ' + decision.result.fx.sourceReference}</p>}
+        {record.correctsId && <details><summary className="cursor-pointer">Correction reference</summary>
+          <p>Prior decision {record.correctsId}</p>
+          {prior?.result && <p>Previous earned value {prior.result.currency} {prior.result.amount} · {prior.acceptedOn} (UTC)</p>}
+        </details>}
         {!decision && data.canDecide && reviewerId === data.actorId && reviewerRole === data.activeRole &&
           <form className="mt-2 space-y-2" onSubmit={event => {
             event.preventDefault();
@@ -160,8 +179,9 @@ export function MilestoneEarnedWorkspace({context, choices, milestones}: {contex
           }}>
             <Field label="Decision reason"><input className={input} name="reason" minLength={3} maxLength={1000} required /></Field>
             <div className="flex flex-wrap gap-2">
-              {record.policyId === data.effectivePolicyId && <button className={button} value="Approved">Approve valuation</button>}
-              <button className={button} value="Rejected">Reject acceptance</button>
+              {record.policyId === data.effectivePolicyId && record.correctsId === (head?.id ?? null) &&
+                <button className={button} value="Approved">{record.correctionKind ? 'Approve correction' : 'Approve valuation'}</button>}
+              <button className={button} value="Rejected">{record.correctionKind ? 'Reject correction' : 'Reject acceptance'}</button>
             </div>
           </form>}
       </li>)}</ul>}

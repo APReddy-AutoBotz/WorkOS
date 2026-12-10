@@ -265,6 +265,7 @@ const expected = [
   '236_wos06_fixed_fee_base_forecasts',
   '237_wos06_retainer_base_statements',
   '238_wos06_milestone_earned_management',
+  '239_wos06_milestone_earned_corrections',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {

@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
-import {withCommercialDatabase, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
+import {runMigrations} from '../server/migration-runner.mjs';
+import {withCommercialDatabase, migrateCommercialDatabase, withCommercialApi, withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
 import {addUtcDays, createAmendmentHierarchy, grantAmendmentPermissions} from './support/commercial-amendments-test.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {seedWorkApproval} from './support/work-approval-test.mjs';
-import {verifyMilestoneEarned, verifyMilestoneEarnedBrowser, verifyMilestoneEarnedFx} from './support/milestone-earned-test.mjs';
+import {verifyMilestoneEarned, verifyMilestoneEarnedBrowser, verifyMilestoneEarnedFx, verifyPopulatedMilestoneCorrectionUpgrade} from './support/milestone-earned-test.mjs';
 
 await withCommercialDatabase(async ({pool, databaseUrl}) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(238,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
   const {today, identities} = await seedWorkApproval(pool);
   await grantAmendmentPermissions(pool);
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) select 'Admin',p,true from unnest($1::text[]) p on conflict(role_name,permission_key) do update set enabled=true",
     [['commercial.milestone_earned.view','commercial.milestone_earned.decide']]);
   await withCommercialApi({databaseUrl, identities, onServerError: message => process.stderr.write(message)}, async ({request, baseUrl, tokenFor}) => {
+    await verifyPopulatedMilestoneCorrectionUpgrade({pool,request,today,migrate:migrateCommercialDatabase});
     const endsOn = addUtcDays(today,30);
     const {engagement} = await createAmendmentHierarchy(request,'SYN-EARNED-MILESTONE', {
       contract:{model:'milestone',startsOn:today,endsOn,effectiveFrom:today,currency:'USD'},
@@ -40,4 +42,4 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
   });
 });
-console.log('Scoped native and base-currency milestone valuation, audit rollback, billing separation and Chromium journeys passed.');
+console.log('Milestone valuation and corrections passed populated upgrade, PostgreSQL, audit rollback, billing separation and Chromium journeys.');
