@@ -328,3 +328,9 @@ export async function includeReleaseGrant(pool, expectedRows, keys = platformGra
     if (keys.includes(grant.permission_key)) expectedRows.splice(index, 0, {[field]:grant});
   }
 }
+
+export const milestoneEarnedPermissionDefinitions = [
+ {permission_key:'commercial.milestone_earned.view',module:'Commercial',label:'View milestone earned value',description:'Inspect scoped milestone earned-management policies, acceptance evidence and valuations.',protected:false},
+ {permission_key:'commercial.milestone_earned.decide',module:'Commercial',label:'Decide milestone earned value',description:'Independently review milestone acceptance and retain the governed management valuation.',protected:false},
+];
+export const milestoneEarnedPermissionKeys = milestoneEarnedPermissionDefinitions.map(row => row.permission_key);
