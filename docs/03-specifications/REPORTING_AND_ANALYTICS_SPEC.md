@@ -46,6 +46,8 @@ Data Quality identifies current submitted timesheets that still need approval. I
 
 Data Quality identifies missing timesheet submissions for unambiguous open Weekly periods in the selected legal entity after the configured UTC deadline and grace have elapsed. The signal uses the same worker and submission evidence as the Dashboard’s weekly review. Draft-only work remains missing. A submitted or approved sheet, retained submission, or pending legacy approval provides submission evidence. The report and audited CSV identify the same worker, period, capture policy, deadline, and grace end. Worker-level access and timesheet permission are required. Project-only viewers retain their scoped project reports.
 
+The Data Quality issue-type filter applies to the authorized exceptions before pagination. The headline counts, issue mix and confidence score describe all exceptions in the active scope. Export CSV returns all current authorized rows of the selected type and records the filter, generation time and exact file digest in the audit receipt. A filtered file identifies the selected type in `filterIssueType`. With All issue types selected, the existing unfiltered file format applies.
+
 ## Read models and reconciliation
 
 The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. Organization-wide and deployment-wide audit views have read-only controls.
