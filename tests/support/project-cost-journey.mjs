@@ -62,6 +62,9 @@ export async function verifyProjectCostJourney({baseUrl,tokenFor,identities,gran
     await base.getByRole('heading',{name:'Retained base-currency forecast revision 1'}).waitFor();
     await base.getByText('USD expected revenue 162.65 · Estimated labor cost 126.30',{exact:true}).waitFor();
     await base.getByText('Forecast labor margin 36.35 · 22.35%',{exact:true}).waitFor();
+    await base.getByText(/^Approved non-labor cost through .* USD 15\.43 · 2 approved$/).waitFor();
+    await base.getByText('Labor estimate plus approved non-labor cost USD 141.73',{exact:true}).waitFor();
+    await base.getByText('Forecast margin after approved project costs USD 20.92 · 12.86%',{exact:true}).waitFor();
     await reviewer.getByText('Expected total revenue at completion: GBP 130.1234',{exact:true}).waitFor();
   } finally {
     try {await browser?.close();} finally {await fixture.close();}
