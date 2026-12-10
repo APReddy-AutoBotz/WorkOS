@@ -439,3 +439,9 @@ Reject incorrect pending evidence and submit a replacement. After approval, a pr
 
 A reversal removes that milestone from current earned totals. It uses the target receipt's retained source and currency, so it can reverse previously approved delivery after a lifecycle close or hold. A replacement revalidates current milestone terms and applies the effective policy and exact rate on the correction date. A replacement can restore a reversed milestone. Current engagement totals use only the current approved receipt for each milestone. Review history exposes the prior amount and decision date. Earlier approvals, financial evidence and billing lineage stay available for historical inspection.
 
+
+### Approved milestone billing under amended terms
+
+Resolve milestone billing terms on the milestone due date. The approved contract and engagement terms must identify the same version, cover the due date and use the milestone's native currency. The contract and engagement must also be active when the review is requested and decided. The requester confirms the displayed amendment references. A change to the applicable terms invalidates a pending review and requires a new request.
+
+The final decision retains the contract version, any applicable contract and engagement amendments, original milestone amount and acceptance evidence. Amended sources use evidence version 2 in the same billing event, approved-unbilled register, invoice line and CSV evidence envelope. Invoice-period selection still uses the eligibility date. Existing version 1 evidence retains its original shape and bytes. The retained amendments identify the approved basis after later amendments are published.

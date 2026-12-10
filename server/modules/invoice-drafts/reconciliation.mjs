@@ -1,3 +1,4 @@
+import {milestoneAmendmentEvidenceAvailable} from '../milestone-billing/source-terms.mjs';
 import { createHash } from 'node:crypto';
 import {visibleTmInvoiceBatches} from './tm-batch-scope.mjs';
 import { reconciliationToken } from './reconciliation-csv.mjs';
@@ -61,8 +62,11 @@ export const readBillingReconciliation = async (
   const sourceAmount = milestone ? 'm.amount::text' : "v.result->>'billableValue'";
   const sourceCurrency = milestone ? 'm.currency' : "v.result->>'currency'";
   const sourceType = milestone ? 'MILESTONE_ACCEPTANCE' : 'TM_SNAPSHOT';
+  const amendedMilestoneEvidence = milestone && await milestoneAmendmentEvidenceAvailable(client);
   const sourceCurrent = milestone
-    ? 'milestone_billing_source_valid(review.organization_id,review.legal_entity_id,review.engagement_id,review.milestone_id,review.engagement_lifecycle_id,review.contract_lifecycle_id)'
+    ? (amendedMilestoneEvidence
+      ? 'milestone_billing_review_source_current(review)'
+      : 'milestone_billing_source_valid(review.organization_id,review.legal_entity_id,review.engagement_id,review.milestone_id,review.engagement_lifecycle_id,review.contract_lifecycle_id)')
     : 'tm_billing_source_valid(ev.organization_id,ev.legal_entity_id,ev.engagement_id,ev.snapshot_id)';
   const milestoneChecks = milestone
     ? `coalesce(case when ev.reverses_event_id is not null then (
@@ -77,7 +81,9 @@ export const readBillingReconciliation = async (
     and ev.billing_evidence->'evidence'=review.evidence
     and ev.billing_evidence->>'policyId'=policy.id::text
     and ev.billing_evidence->>'engagementLifecycleId'=review.engagement_lifecycle_id
-    and ev.billing_evidence->>'contractLifecycleId'=review.contract_lifecycle_id end,false) as "acceptanceMatches",`
+    and ev.billing_evidence->>'contractLifecycleId'=review.contract_lifecycle_id
+    ${amendedMilestoneEvidence ? 'and ev.billing_evidence=milestone_billing_event_evidence(review,decision.id)' : ''}
+    end,false) as "acceptanceMatches",`
     : '';
   // Historical upgrade runs can read reports before named adjustments are installed.
   const creditSchema = await client.query("select to_regprocedure('invoice_credit_source(uuid)') is not null as named");

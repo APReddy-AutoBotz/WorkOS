@@ -1,3 +1,4 @@
+import {milestoneAmendmentEvidenceAvailable} from './source-terms.mjs';
 import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import { Router } from 'express';
 import { commercialReviewStateAudit } from '../approvals/commercial-review-state-audit.mjs';
@@ -20,6 +21,8 @@ const uuid = z.string().uuid(),
   id = z.string().trim().min(1).max(200),
   hash = z.string().regex(/^[a-f0-9]{64}$/),
   reason = z.string().trim().min(3).max(1000);
+const sourceTerms = z.object({contractVersionId:id,contractAmendmentId:id.nullable(),engagementAmendmentId:id.nullable()})
+  .strict().refine(terms=>!!(terms.contractAmendmentId || terms.engagementAmendmentId));
 const scope = (r) => [r.organizationScope.organizationId, r.organizationScope.legalEntityId];
 const fail = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code });
 const parse = (schema, value) => {
@@ -147,11 +150,18 @@ export const createMilestoneBillingRouter = (o) => {
       reason: 'Protected milestone billing review.',
       details: 'No source evidence or commercial amount is included in general audit.',
     });
-  const milestoneSourceRows = `select m.id,m.engagement_id as "engagementId",m.code,m.name,m.due_on::text as "dueOn",m.currency,m.amount::text,e.client_id as "clientId",e.contract_id as "contractId",e.contract_version_id as "contractVersionId",(select id from commercial_lifecycle_events where organization_id=m.organization_id and legal_entity_id=m.legal_entity_id and entity_type='Engagement' and entity_id=m.engagement_id order by sequence desc limit 1) as "engagementLifecycleId",(select id from commercial_lifecycle_events where organization_id=m.organization_id and legal_entity_id=m.legal_entity_id and entity_type='Contract' and entity_id=e.contract_id order by sequence desc limit 1) as "contractLifecycleId" from commercial_milestones m join commercial_engagements e on e.id=m.engagement_id and e.organization_id=m.organization_id and e.legal_entity_id=m.legal_entity_id`;
+  const legacyMilestoneSourceRows = `select m.id,m.engagement_id as "engagementId",m.code,m.name,m.due_on::text as "dueOn",m.currency,m.amount::text,e.client_id as "clientId",e.contract_id as "contractId",e.contract_version_id as "contractVersionId",(select id from commercial_lifecycle_events where organization_id=m.organization_id and legal_entity_id=m.legal_entity_id and entity_type='Engagement' and entity_id=m.engagement_id order by sequence desc limit 1) as "engagementLifecycleId",(select id from commercial_lifecycle_events where organization_id=m.organization_id and legal_entity_id=m.legal_entity_id and entity_type='Contract' and entity_id=e.contract_id order by sequence desc limit 1) as "contractLifecycleId" from commercial_milestones m join commercial_engagements e on e.id=m.engagement_id and e.organization_id=m.organization_id and e.legal_entity_id=m.legal_entity_id`;
+  const decorateSource = ({resolvedTerms, ...row}) => resolvedTerms ? {
+    ...row, contractVersionId:resolvedTerms.contractVersionId,
+    ...(resolvedTerms.contractAmendmentId || resolvedTerms.engagementAmendmentId ? {sourceTerms:resolvedTerms} : {}),
+  } : row;
+  const milestoneSourceRows = async c => (await milestoneAmendmentEvidenceAvailable(c))
+    ? legacyMilestoneSourceRows.replace('select m.id,','select milestone_billing_resolved_terms(m.organization_id,m.legal_entity_id,m.engagement_id,m.id) as "resolvedTerms",m.id,')
+    : legacyMilestoneSourceRows;
   const source = async (c, r, milestoneId, lock = false) => {
     const x = (
       await c.query(
-        `${milestoneSourceRows} where m.id=$1 and m.organization_id=$2 and m.legal_entity_id=$3${lock ? ' for share of m,e' : ''}`,
+        `${await milestoneSourceRows(c)} where m.id=$1 and m.organization_id=$2 and m.legal_entity_id=$3${lock ? ' for share of m,e' : ''}`,
         [milestoneId, ...scope(r)],
       )
     ).rows[0];
@@ -165,7 +175,7 @@ export const createMilestoneBillingRouter = (o) => {
         x.contractLifecycleId,
       ])
     ).rows[0].current;
-    return x;
+    return decorateSource(x);
   };
   const instance = async (c, r, instanceId, lock = false) => {
     const row = (
@@ -229,6 +239,7 @@ export const createMilestoneBillingRouter = (o) => {
         requestId: i.request_id,
         reason: i.reason,
         evidence: i.evidence,
+        ...(i.source_terms ? {sourceTerms:i.source_terms} : {}),
         engagementLifecycleId: i.engagement_lifecycle_id,
         contractLifecycleId: i.contract_lifecycle_id,
         createdAt: i.created_at,
@@ -447,14 +458,14 @@ export const createMilestoneBillingRouter = (o) => {
       const rows = (
         await c.query(
           `select page.*,milestone_billing_source_valid($1,$2,page."engagementId",page.id,page."engagementLifecycleId",page."contractLifecycleId") as current
-            from (${milestoneSourceRows} where m.organization_id=$1 and m.legal_entity_id=$2 and m.engagement_id=$3
+            from (${await milestoneSourceRows(c)} where m.organization_id=$1 and m.legal_entity_id=$2 and m.engagement_id=$3
               and ($4::text is null or m.id>$4) order by m.id limit 51) page order by page.id`,
           [...scope(r), q.engagementId, q.after ?? null],
         )
       ).rows;
       return {
         ...(await envelope(c, r)),
-        sources: rows.slice(0, 50),
+        sources: rows.slice(0, 50).map(decorateSource),
         nextAfter: rows.length > 50 ? rows[49].id : null,
       };
     }),
@@ -508,6 +519,7 @@ export const createMilestoneBillingRouter = (o) => {
             ...body,
             milestoneId: id,
             expectedPolicyId: uuid,
+            expectedSourceTerms: sourceTerms.optional(),
             ownerUserId: uuid,
             ownerRole: id,
             evidence: z.unknown(),
@@ -547,7 +559,8 @@ export const createMilestoneBillingRouter = (o) => {
             [d.expectedPolicyId, ...scope(r), src.engagementId],
           )
         ).rows[0];
-      if (!src.current || !p || !validMilestoneEvidence(d.evidence, p.definition.evidenceKinds))
+      if (!src.current || !p || !validMilestoneEvidence(d.evidence, p.definition.evidenceKinds)
+        || fingerprint(src.sourceTerms ?? null) !== fingerprint(d.expectedSourceTerms ?? null))
         throw fail(
           409,
           'MILESTONE_BILLING_SOURCE',
@@ -562,7 +575,7 @@ export const createMilestoneBillingRouter = (o) => {
         });
       }
       const instanceId = randomUUID();
-      await ctx(c, r, { instanceId });
+      await ctx(c, r, { instanceId, expectedSourceTerms:d.expectedSourceTerms ?? null });
       const i = (
         await c.query(
           'insert into milestone_billing_instances(id,organization_id,legal_entity_id,engagement_id,milestone_id,policy_id,owner_user_id,owner_role,requester_user_id,active_role,evidence,engagement_lifecycle_id,contract_lifecycle_id,request_id,request_fingerprint,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15,$16,$17)returning *',
@@ -696,9 +709,10 @@ export const createMilestoneBillingRouter = (o) => {
         [i.id, status],
       );
       if (final) {
+        const amendedEvidence = await milestoneAmendmentEvidenceAvailable(c);
         await c.query(
           `insert into billing_eligibility_events(id,organization_id,legal_entity_id,client_id,contract_id,engagement_id,source_type,milestone_instance_id,milestone_decision_id,version,eligible_on,currency,amount,billing_evidence,actor_id,active_role,operation_id,created_at)
-  select $1,i.organization_id,i.legal_entity_id,e.client_id,e.contract_id,e.id,'MILESTONE_ACCEPTANCE',i.id,$2,1,(clock.ts at time zone 'UTC')::date,m.currency,m.amount,jsonb_build_object('milestoneId',m.id,'sourceVersion',1,'engagementId',e.id,'contractVersionId',e.contract_version_id,'engagementLifecycleId',i.engagement_lifecycle_id,'contractLifecycleId',i.contract_lifecycle_id,'dueOn',to_char(m.due_on,'YYYY-MM-DD'),'evidence',i.evidence,'ownerUserId',i.owner_user_id,'ownerRole',i.owner_role,'policyId',i.policy_id,'decisionId',$2::uuid,'currency',m.currency,'amount',trim_scale(m.amount)::text),$3,$4,$5,clock.ts from milestone_billing_instances i join commercial_milestones m on m.id=i.milestone_id join commercial_engagements e on e.id=i.engagement_id cross join (select clock_timestamp() ts) clock where i.id=$6`,
+  select $1,i.organization_id,i.legal_entity_id,e.client_id,e.contract_id,e.id,'MILESTONE_ACCEPTANCE',i.id,$2,1,(clock.ts at time zone 'UTC')::date,m.currency,m.amount,${amendedEvidence ? 'milestone_billing_event_evidence(i,$2::uuid)' : "jsonb_build_object('milestoneId',m.id,'sourceVersion',1,'engagementId',e.id,'contractVersionId',e.contract_version_id,'engagementLifecycleId',i.engagement_lifecycle_id,'contractLifecycleId',i.contract_lifecycle_id,'dueOn',to_char(m.due_on,'YYYY-MM-DD'),'evidence',i.evidence,'ownerUserId',i.owner_user_id,'ownerRole',i.owner_role,'policyId',i.policy_id,'decisionId',$2::uuid,'currency',m.currency,'amount',trim_scale(m.amount)::text)"},$3,$4,$5,clock.ts from milestone_billing_instances i join commercial_milestones m on m.id=i.milestone_id join commercial_engagements e on e.id=i.engagement_id cross join (select clock_timestamp() ts) clock where i.id=$6`,
           [eventId, transitionId, r.user.sub, r.user.activeRole, r.operationId, i.id],
         );
         await c.query(
@@ -798,7 +812,7 @@ export const createMilestoneBillingRouter = (o) => {
       await authorize(c, r);
       const rows = (
         await c.query(
-          `select item.id,item.version,ev.id as "eventId",ev.milestone_instance_id as "instanceId",ev.milestone_decision_id as "decisionId",ev.engagement_id as "engagementId",ev.client_id as "clientId",ev.contract_id as "contractId",ev.eligible_on::text as "eligibleOn",ev.currency,ev.amount::text as amount,ev.billing_evidence as evidence from approved_unbilled_items item join billing_eligibility_events ev on ev.id=item.event_id and ev.source_type=item.source_type join milestone_billing_instances i on i.id=ev.milestone_instance_id where item.organization_id=$1 and item.legal_entity_id=$2 and item.source_type='MILESTONE_ACCEPTANCE' and milestone_billing_source_valid(i.organization_id,i.legal_entity_id,i.engagement_id,i.milestone_id,i.engagement_lifecycle_id,i.contract_lifecycle_id) and not exists(select 1 from invoice_draft_occupancies occupied where occupied.item_id=item.id and occupied.item_version=item.version) and ($4::text is null or ev.engagement_id=$4) and ($3::uuid is null or item.id>$3) order by item.id limit 51`,
+          `select item.id,item.version,ev.id as "eventId",ev.milestone_instance_id as "instanceId",ev.milestone_decision_id as "decisionId",ev.engagement_id as "engagementId",ev.client_id as "clientId",ev.contract_id as "contractId",ev.eligible_on::text as "eligibleOn",ev.currency,ev.amount::text as amount,ev.billing_evidence as evidence from approved_unbilled_items item join billing_eligibility_events ev on ev.id=item.event_id and ev.source_type=item.source_type join milestone_billing_instances i on i.id=ev.milestone_instance_id where item.organization_id=$1 and item.legal_entity_id=$2 and item.source_type='MILESTONE_ACCEPTANCE' and ${await milestoneAmendmentEvidenceAvailable(c) ? 'milestone_billing_review_source_current(i)' : 'milestone_billing_source_valid(i.organization_id,i.legal_entity_id,i.engagement_id,i.milestone_id,i.engagement_lifecycle_id,i.contract_lifecycle_id)'} and not exists(select 1 from invoice_draft_occupancies occupied where occupied.item_id=item.id and occupied.item_version=item.version) and ($4::text is null or ev.engagement_id=$4) and ($3::uuid is null or item.id>$3) order by item.id limit 51`,
           [...scope(r), q.after ?? null, q.engagementId ?? null],
         )
       ).rows;

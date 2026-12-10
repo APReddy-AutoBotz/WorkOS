@@ -4,6 +4,7 @@ import {recordAuditEvent} from '../../server/modules/audit/audit-record.mjs';
 
 import {addUtcDays, amendmentTransition, createAmendmentHierarchy} from './commercial-amendments-test.mjs';
 import {commercialFixture as f} from './commercial-drafting-test.mjs';
+import {expectedMigrationsFrom} from './expected-migrations.mjs';
 
 async function createEarnedAccount(pool, worker) {
   await pool.query("insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id) values($1,$1,$1,$2,'Consultant','Delivery','US','director-commercial','Active',$3,$4)",
@@ -303,7 +304,7 @@ export async function verifyPopulatedMilestoneCorrectionUpgrade({pool, request, 
     legacy.release();
   }
   const {rows:[before]} = await pool.query('select result,created_at,reason from commercial_milestone_earned_decisions where id=$1',[decisionId]);
-  assert.deepEqual((await migrate(pool)).applied,['239_wos06_milestone_earned_corrections']);
+  assert.deepEqual((await migrate(pool)).applied,expectedMigrationsFrom('239_wos06_milestone_earned_corrections'));
   assert.deepEqual((await migrate(pool)).applied,[]);
   const path = '/engagements/'+engagement.id+'/milestone-earned';
   const replay = await request(path+'/decisions',{method:'POST',body:approve,identity:reviewer});
