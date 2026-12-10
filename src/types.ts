@@ -217,6 +217,15 @@ export interface DataQualityIssue {
   owner: string;
   impact: string;
   suggestedAction: string;
+  submissionPeriodEvidence?: {
+    periodId: string;
+    periodCode: string;
+    periodStartsOn: string;
+    periodEndsOn: string;
+    submissionPolicyId: string;
+    deadlineAt: string;
+    graceEndsAt: string;
+  };
   approvalEvidence?: {
     severity: 'Warning';
     reviewStatus: 'Pending' | 'Reviewer unavailable' | 'Legacy routing';

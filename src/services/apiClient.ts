@@ -382,6 +382,18 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
     generatedAt: String(r.generatedAt ?? new Date().toISOString()),
     issues: issues.map(issue => {
       const evidence = issue.evidence as Record<string, unknown> | undefined;
+      const submissionPeriodEvidence: DataQualityIssue['submissionPeriodEvidence'] =
+        issue.issue_type === 'Missing timesheet submission' && evidence?.severity === 'Warning' &&
+        typeof evidence.periodId === 'string' && typeof evidence.periodCode === 'string' &&
+        typeof evidence.submissionPolicyId === 'string' &&
+        typeof evidence.periodStartsOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.periodStartsOn) &&
+        typeof evidence.periodEndsOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidence.periodEndsOn) &&
+        typeof evidence.deadlineAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(evidence.deadlineAt) &&
+        typeof evidence.graceEndsAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(evidence.graceEndsAt)
+        ? {periodId:evidence.periodId,periodCode:evidence.periodCode,submissionPolicyId:evidence.submissionPolicyId,
+          periodStartsOn:evidence.periodStartsOn,periodEndsOn:evidence.periodEndsOn,
+          deadlineAt:evidence.deadlineAt,graceEndsAt:evidence.graceEndsAt}
+        : undefined;
       const reviewStatus = evidence?.reviewStatus;
       const approvalEvidence: DataQualityIssue['approvalEvidence'] = evidence?.severity === 'Warning' &&
         (reviewStatus === 'Pending' || reviewStatus === 'Reviewer unavailable' || reviewStatus === 'Legacy routing')
@@ -409,6 +421,7 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
         suggestedAction: String(issue.suggested_action ?? issue.suggestedAction ?? ''),
         ...(rateEvidence && {rateEvidence}),
         ...(approvalEvidence && {approvalEvidence}),
+        ...(submissionPeriodEvidence && {submissionPeriodEvidence}),
       };
     }),
   };

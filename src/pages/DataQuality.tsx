@@ -296,6 +296,12 @@ export const DataQuality = () => {
                       {issue.entityType === 'Employee' ? (
                         <Link to={`/employees/${issue.entityId}`} className="hover:text-primary">{issue.entity}</Link>
                       ) : issue.entity}
+                      {issue.submissionPeriodEvidence && <details className="mt-2 max-w-xs break-all font-medium text-body">
+                        <summary className="cursor-pointer">Submission deadline evidence</summary>
+                        <p>{issue.submissionPeriodEvidence.periodCode} · {issue.submissionPeriodEvidence.periodStartsOn} – {issue.submissionPeriodEvidence.periodEndsOn}</p>
+                        <p>Deadline {issue.submissionPeriodEvidence.deadlineAt.slice(0,16).replace('T',' ')} UTC</p>
+                        <p>Grace ended {issue.submissionPeriodEvidence.graceEndsAt.slice(0,16).replace('T',' ')} UTC</p>
+                      </details>}
                       {issue.approvalEvidence && <details className="mt-2 max-w-xs break-all font-medium text-body">
                         <summary className="cursor-pointer">Approval evidence</summary>
                         <p>{issue.approvalEvidence.severity} severity · {issue.approvalEvidence.reviewStatus}</p>

@@ -2,7 +2,8 @@ import {createHash} from 'node:crypto';
 import {quoteCsvCell} from '../../../shared/csv-cell.mjs';
 
 const evidenceColumns = ['severity','workDate','rateKind','submissionId','decisionId','projectBindingId','engagementId',
-  'approvalInstanceId','approvalStage','reviewStatus'];
+  'approvalInstanceId','approvalStage','reviewStatus',
+  'periodId','periodCode','periodStartsOn','periodEndsOn','submissionPolicyId','deadlineAt','graceEndsAt'];
 const headers = ['generatedAt','confidenceScore','issueType','entityType','entityId','entity','owner','impact','suggestedAction',...evidenceColumns];
 
 export function dataQualityExport({pool, getDataQualityPayload, audit}) {
