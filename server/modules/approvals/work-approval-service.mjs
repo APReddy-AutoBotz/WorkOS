@@ -1,9 +1,12 @@
 import {delegationBindings,delegationReceiptProof,assertCanonicalActor,canonicalStageRecipients} from './canonical-delegation-service.mjs';
 import { randomUUID } from 'node:crypto';
-import { WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalState, approvalEventIdentity, approvalRecipients, renderApprovalTemplate, validWorkApprovalPolicy } from '../../../shared/work-approval.mjs';
+import {readWorkReassignments} from './work-approval-reassignment.mjs';
+import { effectiveWorkReviewStages, WORK_APPROVAL_VERSION, APPROVAL_EVENT_KEYS, approvalState, approvalEventIdentity, approvalRecipients, renderApprovalTemplate, validWorkApprovalPolicy } from '../../../shared/work-approval.mjs';
 import { canonicalHours } from '../../../shared/work-hours.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
-import { WorkPolicyError, lockWorkPolicy } from '../work-capture/assignment-work-policy.mjs';
+import { WorkPolicyError, lockWorkPolicy, assertWorkWithdrawalAllowed, retainWorkDecision } from '../work-capture/assignment-work-policy.mjs';
+import {applyTimesheetDecision} from '../work-capture/timesheet-decision.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 export const workApprovalFail = (code, message, status = 409) => { throw new WorkPolicyError(code, message, status); };
 export const workApprovalScope = req => [req.organizationScope.organizationId, req.organizationScope.legalEntityId];
 export const setWorkApprovalContext = async (c, req, instanceId = null) => c.query("select set_config('workos.work_approval_context',$1,true)", [JSON.stringify({ actorId: req.user.sub, activeRole: req.user.activeRole, operationId: req.operationId, organizationId: req.organizationScope.organizationId, legalEntityId: req.organizationScope.legalEntityId, instanceId })]);
@@ -54,6 +57,17 @@ export const scopedWorkApproval = async (c, req, id, o, lock = false, includeSou
     const policy = (await c.query('select *,effective_from::text from work_approval_policy_versions where id=$1 and organization_id=$2 and legal_entity_id=$3', [i.policy_id, ...workApprovalScope(req)])).rows[0], transitions = (await c.query('select * from work_approval_transitions where instance_id=$1 order by sequence', [i.id])).rows;
     if (!policy || !validWorkApprovalPolicy(policy.definition))
         workApprovalFail('WORK_APPROVAL_SOURCE_UNAVAILABLE', 'Retained approval policy authority is unavailable.');
+    const recordedState = approvalState(policy.definition.stages, transitions);
+    const {rows:[schema]} = await c.query("select to_regclass('public.work_approval_withdrawals') is not null ready");
+    const withdrawal = schema.ready ? (await c.query('select * from work_approval_withdrawals where instance_id=$1', [id])).rows[0] : null;
+    const canWithdraw = schema.ready && !withdrawal && recordedState.status==='Pending' && req.user.sub===i.requester_user_id &&
+        req.user.permissions.includes('timesheets.submit') && (await c.query(`
+            select from timesheets t join work_submission_evidence s on s.id=$2
+            where t.id=$1 and t.status='Submitted' and s.active_role=$3
+              and s.id=(select id from work_submission_evidence where timesheet_id=t.id order by sequence desc limit 1)
+              and exists(select from approval_records a where a.entity_type='Timesheet' and a.entity_id=t.id::text and a.status='Pending')`,
+            [i.timesheet_id,i.submission_id,req.user.activeRole])).rowCount>0;
+    const state = withdrawal ? {status:'Cancelled',sequence:withdrawal.stage_sequence,currentStage:null} : recordedState;
     const notificationFailures = (await c.query('select transition_sequence sequence,code,created_at "createdAt" from work_approval_notification_failures where instance_id=$1 order by transition_sequence', [i.id])).rows;
     let source = null;
     if (includeSource) {
@@ -77,10 +91,20 @@ export const scopedWorkApproval = async (c, req, id, o, lock = false, includeSou
             [id,...workApprovalScope(req)])).rows : [];
     await delegationReceiptProof(c, 'Work', transitions);
     const delegations = await delegationBindings(c, req, 'Work', id);
-    return { i, policy, transitions, delegations, stageReminders, overdueDeliveries, state: approvalState(policy.definition.stages, transitions), worker, notificationFailures, source };
+    const reassignments=await readWorkReassignments(c,id);
+    const effectiveStages=effectiveWorkReviewStages(policy.definition.stages,reassignments);
+    return { i, policy, transitions, delegations, reassignments, effectiveStages, stageReminders, overdueDeliveries, state, withdrawal, canWithdraw, worker, notificationFailures, source };
 };
 export const workApprovalReceipt = t => ({ id: t.id, instanceId: t.instance_id, sequence: t.sequence, stage: t.stage, decision: t.decision, actorId: t.actor_id, activeRole: t.active_role, requestId: t.request_id, operationId: t.operation_id, reason: t.reason, outcome: t.outcome, createdAt: t.created_at, ...(t.delegation_binding_id ? {delegationBindingId:t.delegation_binding_id} : {}) });
-export const workApprovalView = v => ({ ...(v.delegations?.length ? {delegations:v.delegations} : {}), id: v.i.id, timesheetId: v.i.timesheet_id, submissionId: v.i.submission_id, submissionSequence: v.i.submission_sequence, sourceToken: v.i.source_token, requesterUserId: v.i.requester_user_id, worker: v.worker, createdAt: v.i.created_at, policy: { id: v.policy.id, sequence: v.policy.sequence, effectiveFrom: v.policy.effective_from, stages: v.policy.definition.stages }, state: v.state, transitions: v.transitions.map(workApprovalReceipt), notificationFailures: v.notificationFailures, ...(v.stageReminders.length ? {stageReminders:v.stageReminders} : {}), ...(v.overdueDeliveries.length ? {overdueDeliveries:v.overdueDeliveries} : {}), source: v.source });
+const workApprovalWithdrawalReceipt = row => ({
+    id:row.id, instanceId:row.instance_id, actorId:row.actor_id, activeRole:row.active_role,
+    requestId:row.request_id, sourceToken:row.source_token, sequence:row.stage_sequence,
+    operationId:row.operation_id, reason:row.reason, createdAt:row.created_at,
+});
+export const workApprovalView = v => ({
+    ...(v.reassignments?.length ? {reassignments:v.reassignments} : {}),
+    ...(v.withdrawal ? {withdrawal:workApprovalWithdrawalReceipt(v.withdrawal)} : {}),
+    ...(v.canWithdraw ? {canWithdraw:true} : {}), ...(v.delegations?.length ? {delegations:v.delegations} : {}), id: v.i.id, timesheetId: v.i.timesheet_id, submissionId: v.i.submission_id, submissionSequence: v.i.submission_sequence, sourceToken: v.i.source_token, requesterUserId: v.i.requester_user_id, worker: v.worker, createdAt: v.i.created_at, policy: { id: v.policy.id, sequence: v.policy.sequence, effectiveFrom: v.policy.effective_from, stages: v.policy.definition.stages }, state: v.state, transitions: v.transitions.map(workApprovalReceipt), notificationFailures: v.notificationFailures, ...(v.stageReminders.length ? {stageReminders:v.stageReminders} : {}), ...(v.overdueDeliveries.length ? {overdueDeliveries:v.overdueDeliveries} : {}), source: v.source });
 export const workApprovalRecipientScope = async (c,req,id,workerIds,o,additionalPermissions=[]) => {
     const user=await workApprovalUser(c,req,id,o), remaining=new Set(workerIds);
     for (const role of user.roles) {
@@ -97,7 +121,7 @@ export const workApprovalRecipientScope = async (c,req,id,workerIds,o,additional
 };
 const requiredRecipients = async (c, req, v, key, stage, o) => {
     if (key === 'approval.action_required') {
-        return approvalRecipients(await canonicalStageRecipients(c,req,v,v.policy.definition.stages,stage,await sourceHeader(c,req,v.i.timesheet_id),workApprovalActor,o));
+        return approvalRecipients(await canonicalStageRecipients(c,req,v,v.effectiveStages,stage,await sourceHeader(c,req,v.i.timesheet_id),workApprovalActor,o));
     }
     await workApprovalUser(c, req, v.i.requester_user_id, o);
     const users = (await c.query('select u.id from users u join user_organization_scopes s on s.user_id=u.id where u.employee_record_id=$1 and u.status=\'Active\'and s.organization_id=$2 and s.legal_entity_id=$3 and s.active order by u.id limit 2', [v.i.employee_id, ...workApprovalScope(req)])).rows;
@@ -115,7 +139,13 @@ const emit = async (c, req, v, key, sequence, stage, operationId, reason, o) => 
     await c.query('insert into work_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,template_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [id, v.i.id, sequence, stage, key, mandatory ? 'ACTION_REQUIRED' : 'INFORMATIONAL', template.id, operationId, template.locale, rendered.title, rendered.body]);
     for (const r of recipients) {
         const preference = (await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2', [r.userId, key])).rows[0], decision = mandatory ? 'Required' : !v.policy.definition.completionInApp ? 'SuppressedPolicy' : preference?.in_app === false ? 'SuppressedPreference' : 'Enabled';
-        await c.query('insert into work_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [randomUUID(), id, r.userId, r.reasons, ['Required', 'Enabled'].includes(decision), decision]);
+        const recipientId = randomUUID();
+        await c.query('insert into work_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [recipientId, id, r.userId, r.reasons, ['Required', 'Enabled'].includes(decision), decision]);
+        await enqueueApprovalNoticeChannels(c, req, {
+          eventKey:key,
+            sourceKind:'Work', eventId:id, recipientId, accountId:r.userId, operationId,
+            templateId:template.id, locale:template.locale, reasons:r.reasons,
+        });
     }
     return id;
 };
@@ -166,10 +196,12 @@ export const decideWorkApproval = async (c, req, id, input, o) => {
             workApprovalFail('WORK_APPROVAL_REQUEST_CONFLICT', 'This decision request has different content. Read history.');
         return { receipt: workApprovalReceipt(prior), sourceToken: v.i.source_token, replayed: true };
     }
-    if (v.state.status !== 'Pending' || v.state.sequence !== input.expectedSequence || v.i.source_token !== input.expectedSourceToken)
-        workApprovalFail('WORK_APPROVAL_STALE', 'The source or current stage changed. Reload before deciding.');
-    const stage = v.policy.definition.stages[v.state.currentStage];
-    await assertCanonicalActor(c,req,'Work',v,v.policy.definition.stages,await sourceHeader(c,req,v.i.timesheet_id),workApprovalActor,o);
+    const assignment=v.reassignments.findLast(r=>r.stage===v.state.currentStage);
+    if (v.state.status !== 'Pending' || v.state.sequence !== input.expectedSequence || v.i.source_token !== input.expectedSourceToken ||
+        (assignment?.id??null)!==(input.expectedReassignmentId??null))
+        workApprovalFail('WORK_APPROVAL_STALE', 'The source, reviewer or current stage changed. Reload before deciding.');
+    const stage = v.effectiveStages[v.state.currentStage];
+    await assertCanonicalActor(c,req,'Work',v,v.effectiveStages,await sourceHeader(c,req,v.i.timesheet_id),workApprovalActor,o);
     const t = await sourceHeader(c, req, v.i.timesheet_id, true), s = await submission(c, req, t.id);
     if (t.status !== 'Submitted' || s?.id !== v.i.submission_id || workApprovalSourceToken(t, s) !== v.i.source_token)
         workApprovalFail('WORK_APPROVAL_SOURCE_CHANGED', 'Submitted work no longer matches the retained instance.');
@@ -182,8 +214,7 @@ export const decideWorkApproval = async (c, req, id, input, o) => {
     const saved = (await c.query('insert into work_approval_transitions(id,instance_id,sequence,stage,decision,actor_id,active_role,request_id,request_fingerprint,reason,operation_id,outcome)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)returning *', [randomUUID(), id, sequence, v.state.currentStage, input.decision, req.user.sub, req.user.activeRole, input.requestId, fingerprint, input.reason, req.operationId, JSON.stringify(next)])).rows[0];
     await delegationReceiptProof(c,'Work',[saved]);
     if (next.status !== 'Pending') {
-        await c.query("update timesheets set status=$2,rejection_reason=case when $2='Rejected'then $3 else null end,approved_at=case when $2='Approved'then now()else approved_at end,approved_by=case when $2='Approved'then $4 else approved_by end,rejected_at=case when $2='Rejected'then now()else rejected_at end,rejected_by=case when $2='Rejected'then $4 else rejected_by end,updated_at=now()where id=$1", [t.id, next.status, input.reason, req.user.username]);
-        await o.retainWorkDecision(c, req, t, next.status, input.reason, 'Governed approval workspace');
+        await applyTimesheetDecision(c, req, t, next.status, input.reason, 'Governed approval workspace');
         await o.decideApprovalRecord(c, req, { entityType: 'Timesheet', entityId: t.id, status: next.status, comments: input.reason, suppressNotification: true });
     }
     if (next.status === 'Pending') {
@@ -206,3 +237,53 @@ export const decideWorkApproval = async (c, req, id, input, o) => {
     await o.audit(c, req, { module: 'Approvals', action: 'Record Staged Work Decision', entityType: 'WorkApprovalInstance', entityId: id, oldValue: { state: v.state, sourceToken: v.i.source_token }, newValue: { state: next, receipt: workApprovalReceipt(saved) }, reason: input.reason, details: 'Current-stage/source CAS; immutable stage and terminal work evidence; canonical in-app handoff; no external provider or protected reopen.' });
     return { receipt: workApprovalReceipt(saved), sourceToken: v.i.source_token, replayed: false };
 };
+
+export async function withdrawWorkApproval(c, req, id, input, o) {
+    await lockWorkPolicy(c,req);
+    const {sub,activeRole} = req.user;
+    await c.query('select lock_commercial_candidate_identity($1,$2,$3,$4)',[...workApprovalScope(req),sub,activeRole]);
+    const account = await workApprovalUser(c,req,sub,o);
+    const permissions = await o.getEffectivePermissionsForUser(c,sub,activeRole);
+    const actor = {...req,user:{...req.user,username:account.username,employeeRecordId:account.employee_record_id,
+        employeeId:account.employee_id,countryDirectorId:account.country_director_id,permissions}};
+    if (!account.roles.includes(activeRole) || !['employees.view','timesheets.submit'].every(key=>permissions.includes(key)))
+        workApprovalFail('WORK_APPROVAL_WITHDRAWAL_AUTHORITY','Current scoped timesheet submission access is required.',403);
+    if (workApprovalOwner(actor)!==workApprovalOwner(req))
+        workApprovalFail('WORK_APPROVAL_OWNER_CHANGED','Requester identity changed. Reload before withdrawing.');
+    const v = await scopedWorkApproval(c,actor,id,o,true,true);
+    const retained = (await c.query('select active_role from work_submission_evidence where id=$1',[v.i.submission_id])).rows[0];
+    if (v.i.requester_user_id!==sub || retained.active_role!==activeRole)
+        workApprovalFail('WORK_APPROVAL_WITHDRAWAL_AUTHORITY','Only the requester in the role used to submit may withdraw this review.',403);
+    const prior = (await c.query('select * from work_approval_withdrawals where actor_id=$1 and request_id=$2',
+        [sub,input.requestId])).rows[0];
+    if (prior) {
+        if (prior.instance_id!==id || prior.active_role!==activeRole || prior.source_token!==input.expectedSourceToken ||
+            prior.stage_sequence!==input.expectedSequence || prior.reason!==input.reason)
+            workApprovalFail('WORK_APPROVAL_REQUEST_CONFLICT','The original withdrawal differs. Read the retained receipt.');
+        return {instance:workApprovalView(v),replayed:true};
+    }
+    if (!v.canWithdraw || v.i.source_token!==input.expectedSourceToken || v.state.sequence!==input.expectedSequence)
+        workApprovalFail('WORK_APPROVAL_STALE','The inspected submission or stage changed. Reload before withdrawing.');
+    const t = await sourceHeader(c,req,v.i.timesheet_id,true), s = await submission(c,req,t.id);
+    if (t.status!=='Submitted' || s?.id!==v.i.submission_id || workApprovalSourceToken(t,s)!==v.i.source_token)
+        workApprovalFail('WORK_APPROVAL_SOURCE_CHANGED','Submitted work no longer matches the retained instance.');
+    await assertWorkWithdrawalAllowed(c,req,t);
+    await setWorkApprovalContext(c,req,id);
+    const {rows:[withdrawal]} = await c.query(`insert into work_approval_withdrawals
+        (id,instance_id,actor_id,active_role,request_id,source_token,stage_sequence,reason,operation_id)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+        [randomUUID(),id,sub,activeRole,input.requestId,v.i.source_token,v.state.sequence,input.reason,req.operationId]);
+    await c.query("update timesheets set status='Rejected',rejection_reason=$2,updated_at=clock_timestamp() where id=$1",[t.id,input.reason]);
+    await c.query(`update approval_records set status='Cancelled',comments=$2,due_at=null,updated_at=clock_timestamp()
+        where entity_type='Timesheet' and entity_id=$1 and status='Pending'`,[t.id,input.reason]);
+    await retainWorkDecision(c,req,t,'Cancelled',input.reason,'Governed requester withdrawal');
+    const state = {status:'Cancelled',sequence:v.state.sequence,currentStage:null};
+    await o.audit(c,req,{
+        module:'Approvals',action:'Withdraw Work Approval',entityType:'WorkApprovalInstance',entityId:id,reason:input.reason,
+        details:'Returned the inspected submitted work to correction at the request of its submitter.',
+        oldValue:v.state,newValue:{...state,withdrawalId:withdrawal.id,sourceToken:v.i.source_token,
+            submissionId:v.i.submission_id,timesheetStatus:'Rejected'},
+    });
+    const source = {...v.source,currentHeaderStatus:'Rejected'};
+    return {instance:workApprovalView({...v,state,source,withdrawal,canWithdraw:false}),replayed:false};
+}

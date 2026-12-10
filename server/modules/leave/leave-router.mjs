@@ -1,8 +1,28 @@
+import {randomUUID} from 'node:crypto';
 import {startLeaveApproval,prepareLeaveSourceEdit,retainLeaveCancellation,assertLegacyLeaveApproval,lockLeaveApprovalScope,unlockLeaveApprovalScope} from '../approvals/leave-approval-service.mjs';
 import {Router} from 'express';
 import {z} from 'zod';
 import {assertIndependentLeaveDecision, sendLeaveDecisionError} from './decision-independence.mjs';
 import {quoteCalendarLeave,requireCalendarLeaveQuote,retainCalendarLeave,assertCalendarLeaveDecision,calendarLeaveError} from './calendar-leave-service.mjs';
+
+async function lockLeaveConfiguration(client, kind, requestedId) {
+  const id = requestedId || `${kind}-${randomUUID()}`;
+  // A row lock alone cannot serialize two first saves for the same ID.
+  await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`workos:${kind}:${id}`]);
+  return id;
+}
+
+async function readHolidayCalendarSnapshot(client, id) {
+  const result = await client.query(`
+    select hc.*, coalesce((
+      select json_agg(json_build_object('id', h.id, 'name', h.name, 'date', h.holiday_date, 'type', h.holiday_type)
+        order by h.holiday_date, h.id)
+      from holidays h where h.calendar_id = hc.id
+    ), '[]') as holidays
+    from holiday_calendars hc where hc.id = $1
+  `, [id]);
+  return result.rows[0] ?? null;
+}
 
 export const createLeaveRouter = ({
   pool,
@@ -13,7 +33,6 @@ export const createLeaveRouter = ({
   requireLeaveRelease,
   buildEmployeeScopeWhere,
   audit,
-  getBusinessLeaveDays,
   getLeaveYear,
   ensureLeaveBalanceForRequest,
   refreshLeaveBalancesForEmployee,
@@ -23,18 +42,18 @@ export const createLeaveRouter = ({
   getEffectivePermissionsForUser,
 }) => {
   if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function'
-      || ![run, buildEmployeeScopeWhere, audit, getBusinessLeaveDays, getLeaveYear,
+      || ![run, buildEmployeeScopeWhere, audit, getLeaveYear,
         ensureLeaveBalanceForRequest, refreshLeaveBalancesForEmployee, upsertApprovalRecord,
         decideApprovalRecord].every(value => typeof value === 'function')
       || ![requireDatabase, requireAuth, requirePermission, requireLeaveRelease].every(value => typeof value === 'function')) {
     throw new TypeError('Leave routes require a database, identity guards, scope resolver, leave services, and audit writer.');
   }
 
-  const approvalOptions={buildEmployeeScopeWhere,audit,getBusinessLeaveDays,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee,upsertApprovalRecord,decideApprovalRecord,fetchUserAuthRowByWhere,getEffectivePermissionsForUser};
+  const approvalOptions={buildEmployeeScopeWhere,audit,getLeaveYear,ensureLeaveBalanceForRequest,refreshLeaveBalancesForEmployee,upsertApprovalRecord,decideApprovalRecord,fetchUserAuthRowByWhere,getEffectivePermissionsForUser};
   const approvalError=(res,error)=>{if(String(error.code).startsWith('LEAVE_APPROVAL_')){res.status(error.statusCode||409).json({error:error.message,code:error.code});return true;}if(['LGA01','LGA02','LGA03','LGA04','40001','40P01'].includes(error.code)){res.status(409).json({error:'Leave source or current approval authority changed. Inspect history before retrying.',code:'LEAVE_APPROVAL_CONFLICT'});return true;}return false;};
   const router = Router();
   router.get('/v1/leave-calendar/workers/:id/period', requireDatabase, requireAuth, requirePermission('leave.self_service'), requireLeaveRelease, async(req,res)=>{
-    let c;try{c=await pool.connect();await c.query('begin isolation level repeatable read');const q=z.object({startsOn:z.string(),endsOn:z.string()}).strict().safeParse(req.query);if(!q.success){await c.query('rollback');res.status(400).json({error:'Choose explicit leave dates.'});return;}const computed=await quoteCalendarLeave(c,req,req.params.id,q.data.startsOn,q.data.endsOn,buildEmployeeScopeWhere,getBusinessLeaveDays);await c.query('commit');res.json({contractVersion:'calendar-leave/1',organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,quote:computed.quote});}catch(e){if(c)await c.query('rollback').catch(()=>{});if(!calendarLeaveError(res,e))res.status(e.statusCode||503).json({error:'Calendar leave quote could not be confirmed. Reload explicitly.'});}finally{c?.release();}
+    let c;try{c=await pool.connect();await c.query('begin isolation level repeatable read');const q=z.object({startsOn:z.string(),endsOn:z.string()}).strict().safeParse(req.query);if(!q.success){await c.query('rollback');res.status(400).json({error:'Choose explicit leave dates.'});return;}const computed=await quoteCalendarLeave(c,req,req.params.id,q.data.startsOn,q.data.endsOn,buildEmployeeScopeWhere);await c.query('commit');res.json({contractVersion:'calendar-leave/1',organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,quote:computed.quote});}catch(e){if(c)await c.query('rollback').catch(()=>{});if(!calendarLeaveError(res,e))res.status(e.statusCode||503).json({error:'Calendar leave quote could not be confirmed. Reload explicitly.'});}finally{c?.release();}
   });
   router.get('/v1/leave-calendar/requests/:id/history',requireDatabase,requireAuth,requirePermission('leave.self_service'),async(req,res)=>{
     let c;try{c=await pool.connect();await c.query('begin isolation level repeatable read');const parsed=z.object({before:z.string().regex(/^[1-9]\d*$/).refine(v=>Number(v)<=2147483647).optional()}).strict().safeParse(req.query);if(!parsed.success){await c.query('rollback');res.status(400).json({error:'Invalid calendar history cursor.'});return;}const params=[req.params.id],where=buildEmployeeScopeWhere(req,params,'e'),row=(await c.query(`select lr.id,lr.employee_id from leave_requests lr join employees e on e.id=lr.employee_id where lr.id=$1 and ${where}`,params)).rows[0];if(!row){await c.query('rollback');res.status(404).json({error:'Leave calendar history is unavailable in this scope.'});return;}const rows=(await c.query('select id,sequence,created_at,active_role,source,quote from leave_calendar_evidence where request_id=$1 and employee_id=$2 and organization_id=$3 and legal_entity_id=$4 and($5::integer is null or sequence<$5)order by sequence desc limit 11',[row.id,row.employee_id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,parsed.data.before?Number(parsed.data.before):null])).rows;await c.query('commit');res.json({contractVersion:'calendar-leave/1',organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,requestId:row.id,employeeId:row.employee_id,evidence:rows.slice(0,10).map(e=>({id:e.id,sequence:e.sequence,createdAt:e.created_at,activeRole:e.active_role,source:e.source,quote:e.quote})),nextBefore:rows.length>10?rows[9].sequence:null});}catch(e){if(c)await c.query('rollback').catch(()=>{});res.status(503).json({error:'Leave calendar history could not be confirmed. Reload explicitly.'});}finally{c?.release();}
@@ -68,14 +87,15 @@ export const createLeaveRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query('select * from leave_types where id = $1', [parsed.data.id])).rows[0] : null;
+      const id = await lockLeaveConfiguration(client, 'leave-type', parsed.data.id);
+      const previous = (await client.query('select * from leave_types where id = $1', [id])).rows[0] ?? null;
       const result = await client.query(`
         insert into leave_types (id, code, name, paid, requires_approval, active)
-        values (coalesce($1, 'leave-type-' || gen_random_uuid()::text), upper($2), $3, $4, $5, $6)
+        values ($1, upper($2), $3, $4, $5, $6)
         on conflict (id) do update set code = upper(excluded.code), name = excluded.name, paid = excluded.paid,
           requires_approval = excluded.requires_approval, active = excluded.active, updated_at = now()
         returning *
-      `, [parsed.data.id || null, parsed.data.code, parsed.data.name, parsed.data.paid, parsed.data.requires_approval, parsed.data.active]);
+      `, [id, parsed.data.code, parsed.data.name, parsed.data.paid, parsed.data.requires_approval, parsed.data.active]);
       await audit(client, req, {
         module: 'Leave',
         action: previous ? 'Update Leave Type' : 'Create Leave Type',
@@ -121,15 +141,16 @@ export const createLeaveRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query(`${leavePolicySelect} having lp.id = $1`, [parsed.data.id])).rows[0] : null;
+      const id = await lockLeaveConfiguration(client, 'leave-policy', parsed.data.id);
+      const previous = (await client.query(`${leavePolicySelect} having lp.id = $1`, [id])).rows[0] ?? null;
       const result = await client.query(`
         insert into leave_policies (id, name, country, annual_allowance_days, carry_forward_days, accrual_method, status)
-        values (coalesce($1, 'leave-policy-' || gen_random_uuid()::text), $2, $3, $4, $5, $6, $7)
+        values ($1, $2, $3, $4, $5, $6, $7)
         on conflict (id) do update set name = excluded.name, country = excluded.country,
           annual_allowance_days = excluded.annual_allowance_days, carry_forward_days = excluded.carry_forward_days,
           accrual_method = excluded.accrual_method, status = excluded.status, updated_at = now()
         returning *
-      `, [parsed.data.id || null, parsed.data.name, parsed.data.country, parsed.data.annual_allowance_days, parsed.data.carry_forward_days, parsed.data.accrual_method, parsed.data.status]);
+      `, [id, parsed.data.name, parsed.data.country, parsed.data.annual_allowance_days, parsed.data.carry_forward_days, parsed.data.accrual_method, parsed.data.status]);
       await client.query('delete from leave_policy_types where policy_id = $1', [result.rows[0].id]);
       for (const leaveTypeId of parsed.data.leave_type_ids) {
         await client.query('insert into leave_policy_types (policy_id, leave_type_id) values ($1, $2) on conflict do nothing', [result.rows[0].id, leaveTypeId]);
@@ -197,14 +218,15 @@ export const createLeaveRouter = ({
     const client = await pool.connect();
     try {
       await client.query('begin');
-      const previous = parsed.data.id ? (await client.query('select * from holiday_calendars where id = $1', [parsed.data.id])).rows[0] : null;
+      const id = await lockLeaveConfiguration(client, 'holiday-calendar', parsed.data.id);
+      const previous = await readHolidayCalendarSnapshot(client, id);
       const result = await client.query(`
         insert into holiday_calendars (id, name, country, calendar_year, status)
-        values (coalesce($1, 'holiday-calendar-' || gen_random_uuid()::text), $2, $3, $4, $5)
+        values ($1, $2, $3, $4, $5)
         on conflict (id) do update set name = excluded.name, country = excluded.country,
           calendar_year = excluded.calendar_year, status = excluded.status, updated_at = now()
         returning *
-      `, [parsed.data.id || null, parsed.data.name, parsed.data.country, parsed.data.year, parsed.data.status]);
+      `, [id, parsed.data.name, parsed.data.country, parsed.data.year, parsed.data.status]);
       await client.query('delete from holidays where calendar_id = $1', [result.rows[0].id]);
       for (const holiday of parsed.data.holidays) {
         await client.query(`
@@ -218,7 +240,7 @@ export const createLeaveRouter = ({
         entityType: 'HolidayCalendar',
         entityId: result.rows[0].id,
         oldValue: previous,
-        newValue: { ...result.rows[0], holidays: parsed.data.holidays },
+        newValue: await readHolidayCalendarSnapshot(client, id),
         details: `${previous ? 'Updated' : 'Created'} holiday calendar ${result.rows[0].name}`,
         // Holiday calendars and their holiday rows are shared deployment configuration.
         organizationScope: null,
@@ -314,16 +336,17 @@ export const createLeaveRouter = ({
           adjusted_days = excluded.adjusted_days,
           available_days = greatest(0, excluded.opening_days + excluded.accrued_days + excluded.adjusted_days - leave_balances.used_days - leave_balances.pending_days),
           updated_at = now()
-        returning *
+        returning id
       `, [parsed.data.id || null, employee.id, parsed.data.leave_type_id, parsed.data.policy_id || null, parsed.data.year, parsed.data.opening_days, parsed.data.accrued_days, parsed.data.adjusted_days]);
       await refreshLeaveBalancesForEmployee(client, employee.id, parsed.data.year);
+      const {rows: [saved]} = await client.query('select * from leave_balances where id = $1', [result.rows[0].id]);
       await audit(client, req, {
         module: 'Leave',
         action: previous ? 'Update Leave Balance' : 'Create Leave Balance',
         entityType: 'LeaveBalance',
-        entityId: result.rows[0].id,
+        entityId: saved.id,
         oldValue: previous,
-        newValue: result.rows[0],
+        newValue: saved,
         details: `${previous ? 'Updated' : 'Created'} leave balance for ${employee.employee_id}`,
         organizationScope: {
           organizationId: employee.organization_id,
@@ -331,7 +354,7 @@ export const createLeaveRouter = ({
         },
       });
       await client.query('commit');
-      res.json(result.rows[0]);
+      res.json(saved);
     } catch (error) {
       await client.query('rollback');
       console.error(error);
@@ -406,7 +429,7 @@ export const createLeaveRouter = ({
         res.status(403).json({ error: 'Leave request is outside active-role data scope' });
         return;
       }
-      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,getBusinessLeaveDays,true);
+      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,true);
       const totalDays=requireCalendarLeaveQuote(calendar,parsed.data.expected_calendar_token);
       if(totalDays<=0){await client.query('rollback');res.status(422).json({error:'Leave request must include at least one business day'});return;}
       const overlapping = (await client.query(`
@@ -423,12 +446,7 @@ export const createLeaveRouter = ({
         res.status(422).json({ error: 'Leave request overlaps an existing draft, submitted, or approved request' });
         return;
       }
-      const { leaveType, balance } = await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date);
-      if (leaveType.paid && balance && Number(balance.available_days || 0) < totalDays) {
-        await client.query('rollback');
-        res.status(422).json({ error: `Insufficient leave balance. Available: ${Number(balance.available_days || 0)} day(s), requested: ${totalDays} day(s)` });
-        return;
-      }
+      await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date, totalDays);
       const result = await client.query(`
         insert into leave_requests (employee_id, leave_type_id, start_date, end_date, total_days, status, reason, submitted_at)
         values ($1, $2, $3, $4, $5, 'Submitted', $6, now())
@@ -460,7 +478,7 @@ export const createLeaveRouter = ({
     } catch (error) {
       await client.query('rollback');
       if(approvalError(res,error)||calendarLeaveError(res,error))return;
-      console.error(error);
+      if (!error.status || error.status >= 500) console.error(error);
       res.status(error.status || 500).json({ error: error.status ? error.message : 'Leave request submit failed' });
     } finally {
       let discard=false;try{await unlockLeaveApprovalScope(client,req);}catch{discard=true;}client.release(discard);
@@ -534,16 +552,12 @@ export const createLeaveRouter = ({
         return;
       }
       const employee = (await client.query('select * from employees where id = $1', [previous.employee_id])).rows[0];
-      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,getBusinessLeaveDays,true);
+      const calendar=await quoteCalendarLeave(client,req,employee.id,parsed.data.start_date,parsed.data.end_date,buildEmployeeScopeWhere,true);
       const totalDays=requireCalendarLeaveQuote(calendar,parsed.data.expected_calendar_token);
       if(totalDays<=0){await client.query('rollback');res.status(422).json({error:'Leave request must include at least one business day'});return;}
-      const { leaveType, balance } = await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date);
-      const previousDaysAdjustment = previous.leave_type_id === parsed.data.leave_type_id ? Number(previous.total_days || 0) : 0;
-      if (leaveType.paid && balance && Number(balance.available_days || 0) + previousDaysAdjustment < totalDays) {
-        await client.query('rollback');
-        res.status(422).json({ error: `Insufficient leave balance. Available: ${Number(balance.available_days || 0)} day(s), requested: ${totalDays} day(s)` });
-        return;
-      }
+      const previousYear = getLeaveYear(previous.start_date);
+      const reservedDays = previousYear === startYear && previous.leave_type_id === parsed.data.leave_type_id ? previous.total_days : 0;
+      await ensureLeaveBalanceForRequest(client, employee, parsed.data.leave_type_id, startYear, parsed.data.start_date, totalDays, reservedDays);
       await prepareLeaveSourceEdit(client,req,req.params.id);
       const result = await client.query(`
         update leave_requests
@@ -558,7 +572,6 @@ export const createLeaveRouter = ({
       `, [req.params.id, parsed.data.leave_type_id, parsed.data.start_date, parsed.data.end_date, totalDays, parsed.data.reason || null]);
       result.rows[0]=await retainCalendarLeave(client,req,result.rows[0],calendar);
       await startLeaveApproval(client,req,result.rows[0],approvalOptions,false);
-      const previousYear = getLeaveYear(previous.start_date);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, previousYear);
       if (startYear !== previousYear) {
         await refreshLeaveBalancesForEmployee(client, previous.employee_id, startYear);
@@ -577,7 +590,7 @@ export const createLeaveRouter = ({
     } catch (error) {
       await client.query('rollback');
       if(approvalError(res,error)||calendarLeaveError(res,error))return;
-      console.error(error);
+      if (!error.status || error.status >= 500) console.error(error);
       res.status(error.status || 500).json({ error: error.status ? error.message : 'Leave request update failed' });
     } finally {
       let discard=false;try{await unlockLeaveApprovalScope(client,req);}catch{discard=true;}client.release(discard);
@@ -587,6 +600,7 @@ export const createLeaveRouter = ({
   router.patch('/leave/requests/:id/cancel', requireDatabase, requireAuth, requirePermission('leave.self_service'), requireLeaveRelease, async (req, res) => {
     const schema = z.object({
       comments: z.string().optional(),
+      expectedStatus: z.enum(['Submitted', 'Approved']).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -603,14 +617,27 @@ export const createLeaveRouter = ({
         res.status(404).json({ error: 'Leave request not found' });
         return;
       }
-      if (!['Submitted', 'Approved'].includes(previous.status)) {
-        await client.query('rollback');
-        res.status(422).json({ error: 'Only submitted or approved leave requests can be cancelled' });
-        return;
-      }
       if (previous.employee_id !== req.user.employeeRecordId && previous.employee_id !== req.user.employeeId) {
         await client.query('rollback');
         res.status(403).json({ error: 'Employees can cancel only their own leave requests' });
+        return;
+      }
+      const scopeParams = [previous.employee_id];
+      const {rows:[scopedEmployee]} = await client.query(`select 1 from employees e
+        where e.id = $1 and ${buildEmployeeScopeWhere(req, scopeParams, 'e')} limit 1`, scopeParams);
+      if (!scopedEmployee) {
+        await client.query('rollback');
+        res.status(403).json({ error: 'Leave request is outside active-role data scope' });
+        return;
+      }
+      if (parsed.data.expectedStatus !== undefined && previous.status !== parsed.data.expectedStatus) {
+        await client.query('rollback');
+        res.status(409).json({ error: 'Leave request status changed. Review its current status before cancelling.', code: 'LEAVE_REQUEST_CHANGED' });
+        return;
+      }
+      if (!['Submitted', 'Approved'].includes(previous.status)) {
+        await client.query('rollback');
+        res.status(422).json({ error: 'Only submitted or approved leave requests can be cancelled' });
         return;
       }
       const governed=await retainLeaveCancellation(client,req,previous,parsed.data.comments);
@@ -621,7 +648,7 @@ export const createLeaveRouter = ({
           decided_at = now(),
           updated_at = now()
         where id = $1
-        returning *
+        returning *, start_date::text, end_date::text
       `, [req.params.id, parsed.data.comments || null]);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
       await decideApprovalRecord(client, req, {
@@ -724,7 +751,7 @@ export const createLeaveRouter = ({
       if (parsed.data.status !== 'Cancelled') await assertIndependentLeaveDecision(client, req, previous, buildEmployeeScopeWhere);
       let governed=false;
       if(parsed.data.status==='Cancelled')governed=Boolean(await retainLeaveCancellation(client,req,previous,parsed.data.comments));else await assertLegacyLeaveApproval(client,previous.id);
-      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere,getBusinessLeaveDays);
+      await assertCalendarLeaveDecision(client,req,previous,parsed.data.status,buildEmployeeScopeWhere);
       const result = await client.query(`
         update leave_requests
         set status = $2,
@@ -734,7 +761,7 @@ export const createLeaveRouter = ({
           decided_at = now(),
           updated_at = now()
         where id = $1
-        returning *
+        returning *, start_date::text, end_date::text
       `, [req.params.id, parsed.data.status, parsed.data.comments || null, req.user.employeeRecordId || req.user.sub, req.user.username]);
       await refreshLeaveBalancesForEmployee(client, previous.employee_id, getLeaveYear(previous.start_date));
       await audit(client, req, {

@@ -206,7 +206,21 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   let milestone;
   let immutableFirstTerms;
   let canonicalDates;
-  await withCommercialApi({databaseUrl, identities, timeZone: 'America/Los_Angeles'}, async ({request}) => {
+  const draftedRequests = new Map();
+  let contractBeforeRevision;
+  await withCommercialApi({databaseUrl, identities, timeZone: 'America/Los_Angeles'}, async ({request: call}) => {
+    const draftingPath = /^\/(?:contracts(?:\/[^/]+\/versions)?|engagements|purchase-orders|milestones)$/;
+    const request = async (path, options) => {
+      const reply = await call(path, options);
+      if (options?.method === 'POST' && draftingPath.test(path) && reply.status === 201) {
+        const operationId = reply.response.headers.get('x-operation-id');
+        const correlationId = reply.response.headers.get('x-correlation-id');
+        assert.ok(operationId && correlationId);
+        assert.equal(draftedRequests.has(operationId),false);
+        draftedRequests.set(operationId,{correlationId, snapshot:reply.body});
+      }
+      return reply;
+    };
     const identity = await request('/api/auth/me');
     assert.equal(identity.status, 200, 'synthetic signed sessions must still use the real identity middleware');
     assert.equal(identity.body.id, identities.manager.id);
@@ -402,6 +416,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
 
     const beforeConcurrent = (await request(`/contracts/${contract.id}`, {identity: identities.reader})).body;
     assert.deepEqual(beforeConcurrent, contract);
+    contractBeforeRevision = beforeConcurrent;
     const concurrent = await Promise.all([
       request(`/contracts/${contract.id}/versions`, {method: 'POST', body: revisionInput(contract, {name: 'Synthetic revision contender A', endsOn: `${year + 1}-06-30`})}),
       request(`/contracts/${contract.id}/versions`, {method: 'POST', body: revisionInput(contract, {name: 'Synthetic revision contender B', endsOn: `${year + 1}-06-30`})}),
@@ -462,23 +477,31 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(asOfOriginal.body.contracts.some(row => foreignRoots.includes(row.id)), false, 'workspace must not disclose foreign-scope roots');
     canonicalDates = {contract: (await request(`/contracts/${contract.id}`)).body, workspace: asOfOriginal.body};
 
-    // Force a required audit insert to fail inside the actual command transaction.
-    // An apparently successful draft with missing audit evidence must be impossible.
-    const auditBefore = (await pool.query(`select count(*)::int count from audit_logs where module='Commercial Drafting'`)).rows[0].count;
-    const protectedBefore = (await pool.query(`select count(*)::int count from commercial_draft_events`)).rows[0].count;
-    const rootsBefore = (await pool.query(`select count(*)::int count from commercial_contracts`)).rows[0].count;
-    const termsBefore = (await pool.query(`select count(*)::int count from commercial_contract_versions`)).rows[0].count;
+    const draftTables = [
+      'commercial_contracts', 'commercial_contract_versions', 'commercial_engagements',
+      'commercial_purchase_orders', 'commercial_milestones', 'commercial_draft_events', 'audit_logs',
+    ];
+    const draftSnapshot = async () => Promise.all(draftTables.map(async table =>
+      (await pool.query(`select to_jsonb(t) as value from ${table} t order by id`)).rows,
+    ));
+    const beforeRefusal = await draftSnapshot();
+    const futureDraft = {startsOn:dates.revision, endsOn:`${year + 1}-02-01`};
+    const refusedDrafts = [
+      ['/contracts', contractInput('SYNTHETIC-AUDIT-ROLLBACK')],
+      [`/contracts/${contract.id}/versions`, revisionInput(contract,{effectiveFrom:dates.later,endsOn:dates.endsOn})],
+      ['/engagements', engagementInput(contract,{...futureDraft,code:'SYNTHETIC-AUDIT-ENGAGEMENT'})],
+      ['/purchase-orders', poInput(contract,{...futureDraft,number:'SYNTHETIC-AUDIT-PO'})],
+      ['/milestones', milestoneInput(engagement,{code:'SYNTHETIC-AUDIT-MILESTONE'})],
+    ];
     await pool.query(`create function commercial_test_reject_audit() returns trigger language plpgsql as $$
       begin if new.module='Commercial Drafting' then raise exception 'Synthetic audit failure' using errcode='P0001'; end if; return new; end $$`);
     await pool.query(`create trigger commercial_test_reject_audit before insert on audit_logs
       for each row execute function commercial_test_reject_audit()`);
     try {
-      assertError(await request('/contracts', {method: 'POST', body: contractInput('SYNTHETIC-AUDIT-ROLLBACK')}), 503, 'COMMERCIAL_UNAVAILABLE');
-      assert.equal((await pool.query(`select count(*)::int count from commercial_contracts`)).rows[0].count, rootsBefore);
-      assert.equal((await pool.query(`select count(*)::int count from audit_logs where module='Commercial Drafting'`)).rows[0].count, auditBefore);
-      assert.equal((await pool.query(`select count(*)::int count from commercial_draft_events`)).rows[0].count, protectedBefore,
-        'failed general audit persistence must also roll back protected material evidence');
-      assert.equal((await pool.query(`select count(*)::int count from commercial_contract_versions`)).rows[0].count, termsBefore);
+      for (const [path, body] of refusedDrafts) {
+        assertError(await request(path,{method:'POST',body}),503,'COMMERCIAL_UNAVAILABLE');
+        assert.deepEqual(await draftSnapshot(),beforeRefusal,`${path} rolls back the change and both audit records`);
+      }
     } finally {
       await pool.query('drop trigger commercial_test_reject_audit on audit_logs');
       await pool.query('drop function commercial_test_reject_audit()');
@@ -582,6 +605,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     'general audit readers must not receive confidential values, documents or user-entered reasons');
   const events = (await pool.query(`select * from commercial_draft_events order by created_at,id`)).rows;
   assert.equal(events.length, successfulDrafts, 'each successful draft transaction must retain one protected full-material event');
+  assert.equal(draftedRequests.size,events.length);
   for (const event of events) {
     assert.equal(event.actor_id, identities.manager.id);
     assert.equal(event.active_role, 'Admin');
@@ -595,6 +619,12 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(pointer.correlation_id, event.correlation_id);
     assert.equal(pointer.operation_id, event.operation_id);
     assert.equal(pointer.action, event.action);
+    assert.equal(pointer.entity_type,event.entity_type);
+    assert.deepEqual(pointer.old_value,event.before_value ? {commercialEventId:event.id,snapshot:'before'} : null);
+    const issued = draftedRequests.get(event.operation_id);
+    assert.ok(issued);
+    assert.equal(event.correlation_id,issued.correlationId);
+    assert.deepEqual(event.after_value,issued.snapshot);
   }
   const createdContractEvent = events.find(row => row.entity_id === contract.id && row.action === 'Create Draft');
   assert.equal(createdContractEvent.before_value, null);
@@ -607,6 +637,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(appendEvent[0].before_value.latestVersion, 1);
   assert.equal(appendEvent[0].after_value.latestVersion, 2);
   assert.deepEqual(appendEvent[0].before_value.versions, [immutableFirstTerms]);
+  assert.deepEqual(appendEvent[0].before_value,contractBeforeRevision);
   assert.deepEqual(appendEvent[0].after_value.versions, contract.versions);
   await sqlRejects(pool, `update commercial_draft_events set reason=reason where id=$1`, [createdContractEvent.id], '55000', 'protected material evidence must be immutable');
   await sqlRejects(pool, `delete from commercial_draft_events where id=$1`, [createdContractEvent.id], '55000', 'protected material evidence must not be deleted');

@@ -15,7 +15,7 @@ export const forecastCommand=forecastView.extend({expectedVersion:z.number().int
   expectedToken:z.string().regex(/^[0-9a-f]{64}$/),requestId:z.string().uuid(),remainingHours:decimalAmount,remainingCost:decimalAmount,
   expectedTotalRevenue:decimalAmount.optional(),
   reason:z.string().trim().min(3).max(1000)}).strict();
-const fields='id,version,report,evidence_token,reason,created_at as "createdAt"';
+const fields='id,version,report,evidence_token,reason,created_at as "createdAt",work_lineage is not null as "hasWorkLineage"';
 export async function fixedFeeForecast(client,req,input,scope,audit) {
   const {organizationId,legalEntityId}=req.organizationScope;
   const engagementId=req.params.id,through=input.through;
@@ -28,8 +28,8 @@ export async function fixedFeeForecast(client,req,input,scope,audit) {
       [organizationId,legalEntityId,req.user.sub,req.user.activeRole])).rows[0].allowed===true;
   if (includeMargin && !marginAllowed) fail(403,'MARGIN_DENIED','Fixed-fee margin access is required.');
   if (includeRevenue) await assertElapsedReadScope(client,req,scope);
-  const risk=await fixedFeeRisk(client,req,{through},scope,true);
-  const {verifiedHours,unresolved,workToken,costToken}=risk.forecastEvidence;
+  const risk=await fixedFeeRisk(client,req,{through},scope,{forecast:true,retainSources:Boolean(audit)});
+  const {verifiedHours,unresolved,workToken,workLineageToken,costToken,workLineage}=risk.forecastEvidence;
   const baseline={engagementId,through,currency:risk.currency,contractVersionId:risk.contractVersionId,amendmentId:risk.amendmentId,
     approvedEntries:risk.approvedEntries,costedEntries:risk.costedEntries,actualHours:verifiedHours,actualCost:risk.retainedCost,
     hoursComplete:unresolved===0,costComplete:risk.complete || (risk.approvedEntries===0 && risk.costedEntries===0),
@@ -37,7 +37,8 @@ export async function fixedFeeForecast(client,req,input,scope,audit) {
   const approved=await approvedProjectCost(client,args);
   const basis=[baseline,workToken,costToken];
   if(approved.entries)basis.push(approved.sourceHash);
-  const token=createHash('sha256').update(JSON.stringify(basis)).digest('hex');
+  const legacyToken=createHash('sha256').update(JSON.stringify(basis)).digest('hex');
+  const token=createHash('sha256').update(JSON.stringify([legacyToken,workLineageToken])).digest('hex');
   const where='organization_id=$1 and legal_entity_id=$2 and engagement_id=$3 and through_date=$4';
   const {rows:[latest]}=await client.query(`select ${fields} from commercial_fixed_fee_forecasts where ${where} order by version desc limit 1`,args);
   const latestVersion=latest?.version??0;
@@ -48,7 +49,7 @@ export async function fixedFeeForecast(client,req,input,scope,audit) {
       ? calculateLaborMargin(valuation.earnedAmount,sumHours([baseline.actualCost,approved.amount])) : null;
   }
   async function response(saved, latestVersion) {
-    const {evidence_token,...snapshot}=saved??{};
+    const {evidence_token,hasWorkLineage,...snapshot}=saved??{};
     const {retainedProjectCosts,...publicReport}=snapshot.report??{};
     const result={baseline,token,latestVersion,saved:saved?{...snapshot,report:publicReport}:null};
     if(includeMargin && retainedProjectCosts)result.retainedProjectCosts=retainedProjectCosts;
@@ -70,7 +71,7 @@ export async function fixedFeeForecast(client,req,input,scope,audit) {
       const {earnedAmount,remainingRevenue}=result.revenue;
       const actual=earnedAmount!==null && baseline.hoursComplete && baseline.costComplete
         ? calculateLaborMargin(earnedAmount,baseline.actualCost) : null;
-      const current=saved!=null && evidence_token===token;
+      const current=saved!=null && evidence_token===(hasWorkLineage?token:legacyToken);
       let remaining=null;
       if (current && actual && remainingRevenue!==null) {
         remaining=remainingRevenue.startsWith('-')
@@ -98,12 +99,14 @@ export async function fixedFeeForecast(client,req,input,scope,audit) {
     const report={...baseline,remainingHours:input.remainingHours,remainingCost:input.remainingCost,expectedTotalRevenue:input.expectedTotalRevenue,...estimate};
     if(includeMargin)report.retainedProjectCosts={...approved,grossMargin:await projectCostMargin(input.expectedTotalRevenue)};
     const id=randomUUID(),version=latestVersion+1;
-    ({rows:[saved]}=await client.query(`insert into commercial_fixed_fee_forecasts
-      (organization_id,legal_entity_id,engagement_id,through_date,id,version,request_id,evidence_token,report,reason,actor_id,active_role,operation_id)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning ${fields}`,
-      [...args,id,version,input.requestId,token,report,input.reason,req.user.sub,req.user.activeRole,req.operationId]));
+    const {rows:[{workLineageSha,...forecast}]}=await client.query(`insert into commercial_fixed_fee_forecasts
+      (organization_id,legal_entity_id,engagement_id,through_date,id,version,request_id,evidence_token,report,reason,actor_id,active_role,operation_id,work_lineage)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning ${fields},
+        fixed_fee_forecast_work_lineage_sha(work_lineage) as "workLineageSha"`,
+      [...args,id,version,input.requestId,token,report,input.reason,req.user.sub,req.user.activeRole,req.operationId,workLineage]);
+    saved=forecast;
     await audit(client,req,{module:'Commercial Drafting',entityType:'Fixed Fee Completion Forecast',entityId:id,action:'Recorded',
-      oldValue:latest?{forecastId:latest.id,version:latestVersion}:null,newValue:{engagementId,through,version},source:'Web',details:'Retained reviewed remaining effort and labor cost estimates.'});
+      oldValue:latest?{forecastId:latest.id,version:latestVersion}:null,newValue:{engagementId,through,version,workLineageSha},source:'Web',details:'Retained reviewed remaining effort and labor cost estimates.'});
     return response(saved,version);
   }
   if (input.version && input.version!==latestVersion) {

@@ -4,6 +4,7 @@ import {getContract} from './service.mjs';
 import {getLifecycle} from './lifecycle-service.mjs';
 import {lockCommercialLifecycle} from './project-mutation.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
+import {stagedBudgetReference} from './amendment-contracts.mjs';
 const scope=req=>[req.organizationScope.organizationId,req.organizationScope.legalEntityId];
 const where='organization_id=$1 and legal_entity_id=$2';
 const today=async client=>(await client.query("select (clock_timestamp() at time zone 'UTC')::date::text today")).rows[0].today;
@@ -35,11 +36,15 @@ const readRoot=async(client,req,type,id)=>{
 };
 export const getAmendmentWorkspace=async(client,req,type,id)=>{
  const {root,lifecycle,contract,activationTerms,history}=await readRoot(client,req,type,id);const date=await today(client);
+ const hasBudgetPolicy=type!=='Contract' && (await client.query("select to_regclass('public.budget_approval_policies') is not null as ready")).rows[0]?.ready;
+ const budgetPolicyId=hasBudgetPolicy ? (await client.query('select budget_approval_current_policy($1,$2,$3,$4) id',[...scope(req),type,id])).rows[0].id : null;
+ const minimumBudgetValue=budgetPolicyId ? (await client.query("select to_jsonb(p)->>'minimum_budget_value' amount from budget_approval_policies p where id=$1",[budgetPolicyId])).rows[0]?.amount : null;
  return {asOf:date,entityType:type,entityId:id,lifecycle,sequence:history[0]?.sequence||0,
   currentTerms:await resolveAmendedTerms(client,req,type,id,activationTerms,date),activationTerms,
   identity:{name:type==='Contract'?contract.number:root.name,model:type==='Contract'?contract.versions[0].model:root.model,
    currency:type==='Contract'?contract.versions[0].currency:root.currency,clientId:contract.clientId},
-  latestContractVersion:contract.latestVersion,versions:contract.versions,history,pending:Boolean(history[0]&&history[0].effectiveOn>date)};
+  latestContractVersion:contract.latestVersion,versions:contract.versions,history,pending:Boolean(history[0]&&history[0].effectiveOn>date),
+  ...(budgetPolicyId?{budgetPolicyId}:{}),...(minimumBudgetValue!=null?{minimumBudgetValue}:{})};
 };
 const parentTerms=async(client,req,type,id,date)=>{
  const parent=await readRoot(client,req,type,id);
@@ -56,9 +61,10 @@ const dependencySnapshot=async(client,req,type,id,effectiveOn)=>{
  for(let i=0;i<projects.length;i++)projects[i]=await applyAmendedSnapshot(client,req,'Project',projects[i].project_id,projects[i],effectiveOn,true);
  return {engagements,projects};
 };
-const validate=async(client,req,type,id,input)=>{
+export const validateAmendment=async(client,req,type,id,input)=>{
  await lockCommercialLifecycle(client,req.organizationScope);
  const data=await readRoot(client,req,type,id);const {root,lifecycle,contract,activationTerms,history}=data;const date=await today(client);
+ if(lifecycle.state==='Closed')fail(409,'COMMERCIAL_LIFECYCLE_CLOSED','A closed lifecycle cannot receive an amendment.');
  if(input.expectedSequence!==(history[0]?.sequence||0)||input.expectedLifecycleSequence!==lifecycle.sequence||input.expectedContractVersion!==contract.latestVersion)
   fail(409,'COMMERCIAL_AMENDMENT_CONFLICT','Commercial terms or lifecycle changed. Reload and preview again.');
  if(input.effectiveOn<date || (history[0] && (history[0].effectiveOn>=input.effectiveOn||history[0].effectiveOn>date)))
@@ -156,20 +162,30 @@ const validate=async(client,req,type,id,input)=>{
   fail(422,'COMMERCIAL_WARNING_BUDGET_REQUIRED','Approve an hours or labor-cost budget before enabling a budget warning.');
  const marginThresholdPercent=input.marginThresholdPercent??before.marginThresholdPercent;
  const after={...(marginThresholdPercent===undefined?{}:{marginThresholdPercent}),...(budgetWarningPercent===undefined?{}:{budgetWarningPercent}),...(expenseBudget===undefined?{}:{expenseBudget}),...(effortPolicy===undefined?{}:{effortPolicy}),...(elapsedTimePolicy===undefined?{}:{elapsedTimePolicy}),...(budgetHours===undefined?{}:{budgetHours}),...(laborCostBudget===undefined?{}:{laborCostBudget}),contractVersionId:input.contractVersionId,startsOn:input.startsOn,endsOn:input.endsOn,budget:input.budget};
+ const supportsValueRouting=type!=='Contract' && (await client.query(
+  "select to_regprocedure('budget_approval_value_routing(text,text,text,text,jsonb,jsonb)') is not null ready")).rows[0]?.ready;
+ const routing=supportsValueRouting?(await client.query('select policy_id,requires_review from budget_approval_value_routing($1,$2,$3,$4,$5,$6)',
+  [...scope(req),type,id,before,after])).rows[0]:null;
+ const budgetReview=routing?{policyId:routing.policy_id,required:routing.requires_review}:null;
  const preview={asOf:date,entityType:type,entityId:id,before,after,effectiveOn:input.effectiveOn,dependencies:{projects:dependencies.projects.length},
+  ...(budgetReview?{budgetReview}:{}),
   warnings:['No child terms, immutable activation pin, accepted work, valuation, PO consumption or billing is changed. Work-date and assignment-policy enforcement is a separate workstream.']};
+ const source={scope:scope(req),type,id,lifecycle,parent,dependencies,contractVersion:contract.latestVersion,target};
  const token=createHash('sha256').update(JSON.stringify({scope:scope(req),actor:req.user.sub,role:req.user.activeRole,input,preview,lifecycle,parent,dependencies,contractVersion:contract.latestVersion,target})).digest('hex');
- return {preview:{previewToken:token,...preview},data,target,dependencies};
+ const witness=createHash('sha256').update(JSON.stringify({source,before,after,effectiveOn:input.effectiveOn})).digest('hex');
+ return {preview:{previewToken:token,...preview},data,target,witness};
 };
-export const previewAmendment=async(client,req,type,id,input)=>(await validate(client,req,type,id,input)).preview;
-export const appendAmendment=async(client,req,type,id,input,audit)=>{
- const {previewToken,...fields}=input;const {preview,data,target}=await validate(client,req,type,id,fields);
+export const previewAmendment=async(client,req,type,id,input)=>(await validateAmendment(client,req,type,id,input)).preview;
+export const appendAmendment=async(client,req,type,id,input,audit,budgetApprovalId)=>{
+ const {previewToken,...fields}=input;const {preview,data,target}=await validateAmendment(client,req,type,id,fields);
  if(previewToken!==preview.previewToken)fail(409,'COMMERCIAL_AMENDMENT_PREVIEW_CONFLICT','The authoritative preview changed or is invalid. Preview again before confirming.');
+ if (preview.budgetReview?.required===false && !budgetApprovalId && input.approvalReference===stagedBudgetReference)
+  fail(422,'COMMERCIAL_APPROVAL_REFERENCE_REQUIRED','Enter the direct approval reference and create a new preview.');
  const eventId=`amendment-${randomUUID()}`;
- const row=(await client.query(`insert into commercial_amendments(id,organization_id,legal_entity_id,entity_type,entity_id,contract_id,contract_version_id,sequence,lifecycle_sequence,contract_version,effective_on,starts_on,ends_on,budget,before_value,after_value,reason,approval_reference,actor_id,active_role,correlation_id,operation_id)
- values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,$22) returning *,effective_on::text,starts_on::text,ends_on::text,budget::text`,
+ const row=(await client.query(`insert into commercial_amendments(id,organization_id,legal_entity_id,entity_type,entity_id,contract_id,contract_version_id,sequence,lifecycle_sequence,contract_version,effective_on,starts_on,ends_on,budget,before_value,after_value,reason,approval_reference,actor_id,active_role,correlation_id,operation_id${budgetApprovalId?',budget_approval_id':''})
+ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,$22${budgetApprovalId?',$23':''}) returning *,effective_on::text,starts_on::text,ends_on::text,budget::text`,
  [eventId,...scope(req),type,id,data.contract.id,input.contractVersionId,input.expectedSequence+1,data.lifecycle.sequence,data.contract.latestVersion,input.effectiveOn,input.startsOn,input.endsOn,input.budget,
- JSON.stringify({terms:preview.before,contractTerms:data.contract.versions.find(x=>x.id===preview.before.contractVersionId),lifecycle:data.lifecycle,activationTerms:data.activationTerms}),JSON.stringify({terms:preview.after,contractTerms:target,preview}),input.reason,input.approvalReference,req.user.sub,req.user.activeRole,req.correlationId,req.operationId])).rows[0];
+ JSON.stringify({terms:preview.before,contractTerms:data.contract.versions.find(x=>x.id===preview.before.contractVersionId),lifecycle:data.lifecycle,activationTerms:data.activationTerms}),JSON.stringify({terms:preview.after,contractTerms:target,preview}),input.reason,input.approvalReference,req.user.sub,req.user.activeRole,req.correlationId,req.operationId,...(budgetApprovalId?[budgetApprovalId]:[])])).rows[0];
  await audit(client,req,{module:'Commercial Amendments',action:'Append Amendment',entityType:type,entityId:id,oldValue:{commercialEventId:eventId,snapshot:'before'},
   newValue:{commercialEventId:eventId,snapshot:'after'},reason:'Commercial amendment; protected material evidence retained.',source:'Web',details:'Opaque amendment pointer only. Commercial access is required for material evidence.'});
  return eventDto(row);

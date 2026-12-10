@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
@@ -14,13 +15,22 @@ export const marginQuery=z.object({monthStart,version:z.coerce.number().int().po
 export const portfolioQuery=z.object({monthStart,thresholdPercent,after:z.string().min(1).max(250).optional()}).strict();
 export const marginCommand=z.object({monthStart,expectedToken:z.string().regex(/^[0-9a-f]{64}$/)}).strict();
 export const marginRecordGrant='commercial.service_margin.record';
-async function assertMarginScope(client,req,buildEmployeeScopeWhere) {
+export async function assertMarginScope(client,req,buildEmployeeScopeWhere) {
   for (const grant of ['employees.view','reports.view_utilization','commercial.service_cost.view','commercial.cost_candidates.view','commercial.service_margin.view'])
     await assertCommercialAuthority(client,req,grant);
   const coverage={entityWide:false};
   buildEmployeeScopeWhere(req,[],'worker',coverage);
   if (!coverage.entityWide) fail(403,'MARGIN_DENIED','Engagement-wide worker visibility is required.');
 }
+export async function assertMarginWorkerVisibility(client,req,workers) {
+  const {organizationId,legalEntityId}=req.organizationScope;
+  const ctx={organizationId,legalEntityId,actorId:req.user.sub,activeRole:req.user.activeRole};
+  const {rows:[scope]}=await client.query(
+    'select not exists(select from unnest($1::text[]) w where rate_candidate_worker_visible($2::jsonb,w) is not true) visible',
+    [workers,JSON.stringify(ctx)]);
+  if (!scope.visible) fail(403,'MARGIN_DENIED','Current access to all contributing workers is required.');
+}
+
 export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhere,audit) {
   await assertMarginScope(client,req,buildEmployeeScopeWhere);
   const {organizationId,legalEntityId}=req.organizationScope;
@@ -32,10 +42,7 @@ export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhe
   const report=input.version?saved.report:(await client.query(`select service_margin_report($1,$2,$3,$4::date) report
     where $4::date<=(now() at time zone 'UTC')::date`,args)).rows[0]?.report;
   if (!report) fail(404,'MARGIN_UNAVAILABLE','The selected financial period is unavailable.');
-  const ctx={organizationId,legalEntityId,actorId:req.user.sub,activeRole:req.user.activeRole};
-  const {rows:[scope]}=await client.query(`select not exists(select from unnest($1::text[]) w
-    where not rate_candidate_worker_visible($2::jsonb,w)) visible`,[report.workers,JSON.stringify(ctx)]);
-  if (!scope.visible) fail(403,'MARGIN_DENIED','Current access to all contributing workers is required.');
+  await assertMarginWorkerVisibility(client,req,report.workers);
   const token=createHash('sha256').update(JSON.stringify([...args,report])).digest('hex');
   const data={engagementId:req.params.id,monthStart:input.monthStart,report,token};
   if (input.monthEnd) {
@@ -57,8 +64,9 @@ export async function servicePeriodMargin(client,req,input,buildEmployeeScopeWhe
   await client.query(`insert into commercial_service_margin_versions
     (organization_id,legal_entity_id,engagement_id,month_start,id,version,report,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)`,[...args,id,version,JSON.stringify(report),req.user.sub,req.user.activeRole,req.operationId]);
-  await audit(client,req,{module:'Commercial Drafting',action:'Retain Margin',entityType:'Service Period Margin',entityId:id,
-    oldValue:null,newValue:{engagementId:req.params.id,monthStart:input.monthStart,version},source:'Web',details:'Retained managed-service financial period.'});
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Retain Margin',entityType:'Service Period Margin',entityId:id,
+    oldValue:null,newValue:{engagementId:req.params.id,monthStart:input.monthStart,version},source:'Web',details:'Retained managed-service financial period.'},
+    saved ? {id:saved.id,engagementId:req.params.id,monthStart:input.monthStart,version:saved.version} : null);
   return {...data,version,latestVersion:version};
 }
 

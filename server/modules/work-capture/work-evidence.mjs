@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {normalizeEvidenceUrl, evidenceUrlIsValid} from '../../../shared/work-evidence.mjs';
 import {WorkPolicyError} from './assignment-work-policy.mjs';
+import {checkDuplicateEntries} from './duplicate-entry-check.mjs';
 
 export const evidenceUrlInput = z.union([z.string(), z.null()])
   .refine(evidenceUrlIsValid, 'Use an absolute HTTP or HTTPS evidence URL of at most 2048 characters without embedded credentials.')
@@ -37,6 +38,31 @@ export const resolveWorkEntryMetadataReplacement = async (client, timesheetId, e
 // Retained internal export for existing evidence contract tests/callers.
 export const resolveWorkEvidenceReplacement=resolveWorkEntryMetadataReplacement;
 
-export const readWorkEvidenceAudit = async (client,timesheetId) => timesheetId
-  ? (await client.query('select id,evidence_url,work_reference,source_identity,category_code,category_reference from timesheet_entries where timesheet_id=$1 order by id',[timesheetId])).rows.map(entry=>{if(entry.category_reference)return entry;const{category_code:_code,category_reference:_ref,...legacy}=entry;return legacy;})
-  : [];
+export function workEntryAudit(entries) {
+  // The audit uses persisted quantities and classifications. Free-text remarks and
+  // policy internals belong to the work record and its restricted submission history.
+  const entryEvidence = entries.map(entry => ({
+    id: entry.id,
+    work_date: entry.work_date,
+    work_type: entry.work_type,
+    project_id: entry.project_id,
+    client_name: entry.client_name,
+    category: entry.category,
+    hours: entry.hours,
+    billable: entry.billable,
+    evidence_url: entry.evidence_url,
+    work_reference: entry.work_reference,
+    source_identity: entry.source_identity,
+    ...(entry.category_reference ? {category_code: entry.category_code, category_reference: entry.category_reference} : {}),
+  }));
+  return {entryEvidence, duplicateEntryCheck: checkDuplicateEntries(entries)};
+}
+
+export async function readWorkEntryAudit(client, timesheetId) {
+  if (!timesheetId) return null;
+  const {rows} = await client.query(`
+    select id, work_date::text, work_type, project_id, client_name, category, hours::text,
+           billable, remark, evidence_url, work_reference, source_identity, category_code, category_reference
+    from timesheet_entries where timesheet_id=$1 order by id`, [timesheetId]);
+  return workEntryAudit(rows);
+}

@@ -345,7 +345,7 @@ const MilestoneReview = ({
     ? (selectedPolicy.definition as { evidenceKinds: string[] }).evidenceKinds
     : [];
   const evidence = evidenceKinds.map((kind) => ({ kind, ...references[kind] }));
-  const requestReady = Boolean(selectedSource && selectedPolicy && ownerId.trim() && ownerRole.trim() &&
+  const requestReady = Boolean(selectedSource?.current && selectedPolicy && ownerId.trim() && ownerRole.trim() &&
     requestReason.trim().length >= 3 && validMilestoneEvidence(evidence, evidenceKinds));
   const request = () => {
     if (!requestReady || !selectedPolicy || !selectedSource) return;
@@ -355,6 +355,7 @@ const MilestoneReview = ({
         requestId: crypto.randomUUID(),
         milestoneId: selectedSource.id,
         expectedPolicyId: selectedPolicy.id,
+        ...(selectedSource.sourceTerms ? {expectedSourceTerms:selectedSource.sourceTerms} : {}),
         ownerUserId: ownerId,
         ownerRole,
         evidence,
@@ -599,6 +600,8 @@ const MilestoneReview = ({
                 <section aria-label="Selected milestone terms">
                   <p>{selectedSource.code} · due {selectedSource.dueOn} · {selectedSource.currency} {selectedSource.amount}</p>
                   <p>Contract {selectedSource.contractId} · version {selectedSource.contractVersionId}</p>
+                  {selectedSource.sourceTerms?.contractAmendmentId && <p>Contract amendment {selectedSource.sourceTerms.contractAmendmentId}</p>}
+                  {selectedSource.sourceTerms?.engagementAmendmentId && <p>Engagement amendment {selectedSource.sourceTerms.engagementAmendmentId}</p>}
                 </section>
               )}
               <label>
@@ -712,6 +715,11 @@ const MilestoneReview = ({
                 review {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
                 {chosen?.ownerUserId} ({chosen?.ownerRole}). Completed decisions: {chosen?.state.sequence}.
               </p>
+              {chosen?.sourceTerms && <section aria-label="Retained billing terms">
+                <p>Contract version {chosen.sourceTerms.contractVersionId}</p>
+                {chosen.sourceTerms.contractAmendmentId && <p>Contract amendment {chosen.sourceTerms.contractAmendmentId}</p>}
+                {chosen.sourceTerms.engagementAmendmentId && <p>Engagement amendment {chosen.sourceTerms.engagementAmendmentId}</p>}
+              </section>}
               <ul>
                 {chosen?.evidence.map((e) => (
                   <li key={e.kind}>

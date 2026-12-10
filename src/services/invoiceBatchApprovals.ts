@@ -6,8 +6,10 @@ import {
   invoiceBatchApprovalState,
 } from '../../shared/invoice-batch-approval.mjs';
 import { invoiceDraftTotal } from '../../shared/invoice-batch-draft.mjs';
+import { currentStageDeadline, validStageDeadline } from '../../shared/approval-stage-deadline.mjs';
 import { canonicalHours, compareHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
+import { delegationBindingSchema, validInstanceDelegations, validStageReceipt } from './canonicalDelegations';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
@@ -83,6 +85,17 @@ const serviceLine=milestoneLine.extend({sourceType:z.literal('MANAGED_SERVICE_UN
 const periodLine=milestoneLine.extend({sourceType:z.literal('MANAGED_SERVICE_PERIOD'),evidence:servicePeriodInvoiceEvidence});
 const installmentLine=milestoneLine.extend({sourceType:z.literal('FIXED_FEE_INSTALLMENT'),evidence:fixedFeeLine.shape.evidence});
 const line = z.union([tmLine, milestoneLine, retainerLine,serviceLine,periodLine,installmentLine]);
+const billingSourcePermission = {
+  TM_SNAPSHOT:'commercial.tm_billing.view',
+  MILESTONE_ACCEPTANCE:'commercial.milestone_billing.view',
+  FIXED_FEE_INSTALLMENT:'commercial.fixed_fee_eligibility.issue',
+  RETAINER_PERIOD:'commercial.retainer_eligibility.issue',
+  MANAGED_SERVICE_UNIT:'commercial.service_units.issue',
+  MANAGED_SERVICE_PERIOD:'commercial.service_periods.issue',
+};
+const hasBillingSourceAccess = (kind: keyof typeof billingSourcePermission) =>
+  Object.hasOwn(billingSourcePermission, kind) && hasRatePermission(billingSourcePermission[kind]);
+
 const sourceBase = z
   .object({
     id: uuid,
@@ -107,8 +120,7 @@ const standardSource=sourceBase.refine((v) => {
       const sum = invoiceDraftTotal(v.lines.map((x) => x.amount));
       return (
         v.lines.every((x) => ('sourceType' in x ? x.sourceType : undefined) === v.sourceType) &&
-        (!v.sourceType ||
-          (v.periodBasis === 'ELIGIBLE_DATE' && hasRatePermission(v.sourceType==='FIXED_FEE_INSTALLMENT'?'commercial.fixed_fee_eligibility.issue':v.sourceType==='MANAGED_SERVICE_PERIOD'?'commercial.service_periods.issue':v.sourceType==='MANAGED_SERVICE_UNIT'?'commercial.service_units.issue':v.sourceType==='RETAINER_PERIOD'?'commercial.retainer_eligibility.issue':'commercial.milestone_billing.view'))) &&
+        (!v.sourceType || (v.periodBasis === 'ELIGIBLE_DATE' && hasBillingSourceAccess(v.sourceType))) &&
         v.periodStart <= v.periodEnd &&
         sum.lineCount === v.lineCount &&
         canonicalHours(sum.amount) === canonicalHours(v.total) &&
@@ -149,10 +161,7 @@ const correctionSource=sourceBase.extend({sourceType:z.literal('FULL_LINE_REVERS
         ? l.evidence.approvedBalanceBefore !== undefined && compareHours(l.amount.slice(1),l.evidence.approvedBalanceBefore)<=0
           && compareHours(l.evidence.approvedBalanceBefore,l.evidence.originalAmount)<=0
         : l.evidence.approvedBalanceBefore===undefined && l.amount==='-'+l.evidence.originalAmount) && l.evidence.originalBatchId===first.originalBatchId && l.evidence.artifactSha256===first.artifactSha256
-      && (l.evidence.originalSourceType!=='FIXED_FEE_INSTALLMENT' || hasRatePermission('commercial.fixed_fee_eligibility.issue'))
-      && (l.evidence.originalSourceType!=='MANAGED_SERVICE_PERIOD' || hasRatePermission('commercial.service_periods.issue'))
-      && (l.evidence.originalSourceType!=='MANAGED_SERVICE_UNIT' || hasRatePermission('commercial.service_units.issue'))
-      && (l.evidence.originalSourceType!=='RETAINER_PERIOD' || hasRatePermission('commercial.retainer_eligibility.issue')))
+      && hasBillingSourceAccess(l.evidence.originalSourceType))
     && v.total==='-'+invoiceDraftTotal(v.lines.map(l=>l.amount.slice(1))).amount;
 });
 const source=z.union([standardSource,correctionSource]);
@@ -184,6 +193,7 @@ const policy = z
       requestId: uuid,
       reason,
       createdAt: instant,
+      delegationBindingId: uuid.optional(),
     })
     .strict(),
   cancellation = z
@@ -217,6 +227,12 @@ const approval = z
       })
       .strict(),
     current: z.boolean(),
+    stageDeadline: z.object({ stage: z.number().int().nonnegative(), dueAt: instant, observedAt: instant, overdue: z.boolean() }).strict().optional(),
+    delegations: z.array(delegationBindingSchema).max(10).optional(),
+    stageNoticeDeliveries: z.array(z.object({
+      stage: z.number().int().min(0).max(9), dueAt: instant, kind: z.enum(['Reminder', 'Overdue']), attempts: z.number().int().nonnegative(),
+      status: z.enum(['Pending', 'Delivered', 'Expired', 'Recipient unavailable']),
+    }).strict()).max(20).optional(),
     transitions: z.array(transition).max(10),
     cancellation: cancellation.nullable(),
   })
@@ -225,19 +241,26 @@ const approval = z
     try {
       const d = v.policy.definition as {
           engagementId: string;
+          stageDueMinutes?: number;
+          reminderLeadMinutes?: number;
           stages: Array<{ userId: string; role: string }>;
         },
         state = invoiceBatchApprovalState(d, v.transitions);
       return (
         v.total.startsWith('-') === (v.sourceType==='FULL_LINE_REVERSAL') &&
         d.engagementId === v.policy.engagementId &&
+        validInstanceDelegations(v,d.stages) &&
         v.transitions.every(
           (t) =>
-            d.stages[t.stage]?.userId === t.actorId &&
-            d.stages[t.stage]?.role === t.activeRole &&
+            validStageReceipt(d.stages,v.delegations,t) &&
             t.actorId !== v.requesterUserId,
         ) &&
         v.state.sequence === state.sequence &&
+        (v.stageNoticeDeliveries ?? []).every((entry) => entry.stage < d.stages.length &&
+          (entry.kind === 'Overdue' || d.reminderLeadMinutes !== undefined) &&
+          (entry.stage === 0 || v.transitions[entry.stage-1]?.decision === 'Approved') &&
+          entry.dueAt === currentStageDeadline(d.stageDueMinutes, entry.stage, v.createdAt, v.transitions, entry.dueAt)?.dueAt) &&
+        validStageDeadline(v.stageDeadline, d.stageDueMinutes, v.current ? v.state.currentStage : null, v.createdAt, v.transitions) &&
         (v.cancellation
           ? v.state.status === 'Cancelled' && v.state.currentStage === null && !v.current
           : v.state.status === state.status && v.state.currentStage === state.currentStage)
@@ -257,6 +280,9 @@ const envelope = {
 export type InvoiceBatchPolicy = z.infer<typeof policy>;
 export type InvoiceBatchApproval = z.infer<typeof approval>;
 export type InvoiceApprovalSource = z.infer<typeof source>;
+export const canReadInvoiceApprovalSource = (batch: InvoiceApprovalSource) => batch.sourceType === 'FULL_LINE_REVERSAL'
+  ? batch.lines.every(line => hasBillingSourceAccess(line.evidence.originalSourceType))
+  : hasBillingSourceAccess(batch.sourceType ?? 'TM_SNAPSHOT');
 export type InvoiceApprovalOperation =
   | {
       type: 'policy';
@@ -443,13 +469,16 @@ export const invoiceBatchApprovals = {
       approvalsNext: i.data.nextAfter,
     };
   },
-  page: async (engagementId: string, after: string, c: RateContext | null) => {
-    if (!id.safeParse(engagementId).success || !uuid.safeParse(after).success) return bad();
+  page: async (engagementId: string, after: string | null, c: RateContext | null, overdueOnly = false) => {
+    if (!id.safeParse(engagementId).success || (after !== null && !uuid.safeParse(after).success)) return bad();
+    const params = new URLSearchParams({ engagementId });
+    if (after) params.set('after', after);
+    if (overdueOnly) params.set('timing', 'overdue');
     const out = z
       .object({ ...envelope, approvals: z.array(approval).max(50), nextAfter: uuid.nullable() })
       .strict()
-      .safeParse(await call('GET', '/instances?' + new URLSearchParams({ engagementId, after }), c, 'read'));
-    if (!out.success || out.data.approvals.some((x) => x.policy.engagementId !== engagementId)) return bad();
+      .safeParse(await call('GET', '/instances?' + params, c, 'read'));
+    if (!out.success || out.data.approvals.some((x) => x.policy.engagementId !== engagementId || (overdueOnly && !x.stageDeadline?.overdue))) return bad();
     return out.data;
   },
   correctionDrafts: async(engagementId:string,after:string|null,c:RateContext)=>{

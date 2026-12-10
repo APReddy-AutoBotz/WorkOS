@@ -363,17 +363,18 @@ const InvoiceCsvEngagement = ({
     if (lastRequestId)
       void run(async (c) => {
         const x = await invoiceCsv.notificationStatus(lastRequestId, c);
-        setNotificationStatus(
-          x.state === 'Recorded'
-            ? 'Notification event recorded.'
-            : x.state === 'DeliveryIncomplete'
-              ? 'Notification delivery needs recovery.'
-              : 'Notification event needs recovery.',
-        );
-        if (x.alertOutbox === 'Pending')
-          setNotificationStatus(
-            (t) => t + ' Internal alert route is pending; no external delivery was performed.',
-          );
+        const notification = {
+          Recorded: 'Notification event recorded.',
+          DeliveryIncomplete: 'Notification delivery needs recovery.',
+          EventUnavailable: 'Notification event needs recovery.',
+        }[x.state];
+        const alert = x.alertOutbox ? {
+          Pending: 'Operational alert is queued.',
+          Accepted: 'The operational receiver accepted the alert.',
+          Unconfirmed: 'The operational alert is awaiting receiver confirmation.',
+          RouteUnavailable: 'The configured alert route is unavailable.',
+        }[x.alertOutbox] : '';
+        setNotificationStatus(alert ? `${notification} ${alert}` : notification);
       });
   };
   const canCreate = hasRatePermission('commercial.invoice_export.create');

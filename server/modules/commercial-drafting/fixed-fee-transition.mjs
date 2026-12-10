@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {assertElapsedReadScope} from './fixed-fee-elapsed.mjs';
+import {useScopedFixedFeeAudit} from './fixed-fee-audit.mjs';
 import {policyRevenue} from './fixed-fee-earned-revenue.mjs';
 import {fail} from './contracts.mjs';
 
@@ -28,7 +29,9 @@ export async function approveFixedFeeTransition(client,req,input,scope,audit) {
   await client.query(`insert into commercial_fixed_fee_transition_approvals
     (id,organization_id,legal_entity_id,engagement_id,policy_id,snapshot_id,reason,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,...args,input.policyId,input.snapshotId,input.reason,req.user.sub,req.user.activeRole,req.operationId]);
+  const scopedAudit=await useScopedFixedFeeAudit(client,req);
   await audit(client,req,{module:'Commercial Drafting',entityType:'Fixed Fee Transition',entityId:id,action:'Approved',source:'Web',oldValue:null,
-    newValue:{...proposal,approvalId:id,engagementId:req.params.id,currency:engagement.currency,reason:input.reason},details:'Approved residual fixed-fee valuation schedule.'});
+    newValue:scopedAudit ? {approvalId:id,engagementId:req.params.id,policyId:input.policyId,snapshotId:input.snapshotId}
+      : {...proposal,approvalId:id,engagementId:req.params.id,currency:engagement.currency,reason:input.reason},details:'Approved residual fixed-fee valuation schedule.'});
   return {approvalId:id};
 }

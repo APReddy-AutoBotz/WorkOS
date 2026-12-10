@@ -33,6 +33,18 @@ Installment positions identify previously issued charges across versions and eng
 
 Both the owner and preparer require fixed-fee access in addition to their invoice permissions. To suspend new reservations, withdraw preparation authority while retaining authorized cancellation access. During rollback preserve the migration, historical lines and occupancy records. Fixed-fee batch approval, export, downstream billing confirmation and earned-management policy adoption remain separate delivery gates.
 
+## Configured exchange rates
+
+Organization Profile lets a settings administrator record a directed rate for the selected legal entity, source currency and date. One unit of source currency converts to the stated number of organization base currency units. WorkOS resolves the organization base currency for that date, retains the source reference and reason, and appends any correction as a new revision. A matching request retry retrieves its original revision.
+
+The settings preview uses the selected revision and exact decimal operands. The user chooses zero to four output decimal places and half-up, half-even or toward-zero rounding. A stale revision, a changed target currency or a missing rate prevents conversion. Each date requires its own configured input. The settings preview is read-only.
+
+In the T&M workspace, a preparer can retain an organization-base revision for an inspected native valuation. The source work date identifies the directed rate and organization base currency. The preparer selects precision and rounding for the translated billable value and cost. The calculation subtracts the two rounded amounts to determine organization-base margin. Each immutable revision retains the source valuation and sourced exchange-rate revision, precision, rounding, reason and actor. Current worker scope and financial-period authority govern new revisions. Billing continues to use the original engagement-currency snapshot.
+
+A retained T&M period can also retain an organization-base report. It uses the source period membership and resolves the organization base currency separately for each work date. Entries already in that currency use their native amounts. Other entries require a matching retained conversion. WorkOS shows missing coverage before retention and gives totals only with complete coverage. The report sums rounded entries by currency and calculates margin percentage from each currency’s total billable value and total cost. Each revision records the contributing valuation, dated base profile and applicable conversion and rate versions.
+
+Fixed-fee forecast preparers with current margin access can retain organization-base expected revenue and estimated labor cost at completion for an inspected forecast version. WorkOS matches the directed rate and organization base currency to the forecast’s retained work-through date. The preparer chooses precision and rounding. WorkOS translates and rounds each amount, subtracts the rounded cost from the rounded revenue, and calculates labor-margin percentage to two decimal places when rounded revenue is positive. Both forecast inputs and a matching configured rate are required. Each revision preserves the original forecast, dated rate, reason and actor.
+
 ## Operational earned-management revenue
 
 Operational earned-management revenue is a project-control metric, not statutory accounting recognition. T&M may use the approved-eligible-value profile. For fixed-fee, milestone, retainer and managed-service models the calculation is disabled until an authorized effective-dated profile is selected. Supported profiles include fixed-fee time-elapsed, fixed-fee progress/effort, milestone acceptance, retainer service-period/base/overage and managed-service accepted-unit/period-charge.
@@ -88,6 +100,8 @@ The control rejects:
 - Presentation splitting or partial billing that reuses the same item version.
 
 An identical retry with the same idempotency key and canonical request returns the existing line/membership result. Reusing that key with changed input, using a different key while occupancy exists or racing a concurrent request returns a stable conflict.
+
+A correction draft selected from multiple whole credit items acquires their occupancies in one transaction. If one item is occupied, refuse the request without persisting a new batch, line, occupancy or successful reservation audit for any selected item.
 
 Historical line/membership records are immutable and remain available for audit and reconciliation. They do not replace the current-occupancy control.
 
@@ -208,7 +222,11 @@ Retainer monetary terms may select half-up, half-even or round-down with zero to
 
 An authorized preparer may inspect current period evidence and retain a statement after its inclusive UTC end date. The statement freezes the applicable terms, capacity and pricing policy, approved entry/submission/decision references, source quantities and rate approval, plus rounded monetary components. Carry-forward statements include contributing prior service periods on that version. Each revision pins its predecessor and reviewed evidence hash. Append-only statement preparation grants no billing eligibility. Independent approval remains required.
 
+Closure preflight includes a zero-base period after its inclusive end date when reconciled approved work exceeds the allowance under an adopted hourly overage policy. Prepare and review the statement after resolving any unavailable rate or rounding policy. If an earlier approval recorded a different excess quantity, reconcile the retained evidence before proceeding. Billing registration still requires an independently approved statement and a positive approved amount.
+
 A separately authorized, entity-wide reviewer can approve or reject the latest prepared statement once, with a reason, while its current source hash matches. The reviewer and preparer must be distinct accounts with different active worker identities in the selected entity. A changed preparer link invalidates its identity witness even if restored. A reviewer who changed worker links after preparation must review a later preparation or leave the decision to another authorized reviewer. Rejected statements and statements with an obsolete preparer identity can be prepared again with a predecessor reference. A pending statement can also be renewed with a different reason to establish a fresh review window. Concurrent preparation and review serialize before the reviewer reads its version. Review decisions are immutable and audited.
+
+A scoped retainer reviewer can retain an organization-base report from an independently approved, closed-period statement. The original inclusive service-period end identifies the rate date. The reviewer chooses precision and rounding for the approved base fee and overage. The report adds the two translated and rounded components. Each revision pins the statement, review, exchange-rate revision, rounding, actor and reason. Native statement amounts continue to determine invoice eligibility and charges.
 
 An authorized billing operator may issue a whole closed-period charge from the latest independently approved statement with current evidence. The operator selects a billable retainer engagement covering the period under the adopted terms. Every contributing work entry must belong to that engagement. A prior charge covering any of the same service dates blocks issuance anywhere on the contract. The eligibility event pins the period price, statement, review, contract version, engagement and lifecycle evidence. The open financial period check applies on the UTC issue date.
 
@@ -296,6 +314,14 @@ A gross margin requires accepted evidence, retained cost for every accepted rece
 
 Month retention requires current engagement-wide worker visibility and dedicated financial viewing and recording grants. A preview token binds the submitted command to the inspected sources and amounts. Repeated retention of the same current evidence returns the existing version. Later evidence can produce another immutable version. Each version retains charge and credit IDs, receipt, review and cost IDs, and timesheet entry, submission and decision IDs.
 
+#### Organization-base reporting for retained managed-service months
+
+A scoped finance user may retain a base-currency revision of an exact native month version. The rate date is the UTC date the native version was retained or the last calendar day of the reporting month, whichever is earlier. WorkOS resolves the organization profile and exact directed rate for that date. When the native currency already equals the organization base currency, the conversion uses an identity factor.
+
+The preparer selects precision and rounding. WorkOS rounds the translated signed net billable value and retained worker cost separately. When native coverage supports a gross margin, the translated margin subtracts the rounded cost from the rounded net billable value. The percentage uses the rounded translated amounts and is unavailable when translated billable value is zero or negative. Incomplete native coverage leaves both translated margin fields unavailable.
+
+Each revision retains the native month version, dated base profile, exchange-rate revision where applicable, precision, rounding, actor and reason. Changed rates require a new revision. Reports retain current worker visibility requirements and the native values continue to govern billing and period thresholds.
+
 ### Fixed-fee installment approval identities
 
 At issuance, the schedule author and approver must be separate active accounts linked to distinct active workers in the selected organization and legal entity. The author’s link must be continuous since the contract version was written. Retain the accounts, workers and link generations against the immutable eligibility event. Recheck that evidence on approval retries, invoice item discovery, reservation and reservation retries. Relinking an account away and back invalidates continuity. The register retains the original amount, event and item when verification fails.
@@ -325,6 +351,8 @@ The labor-cost budget is optional for fixed-fee engagement amendments. Amounts u
 Fixed-fee engagement amendments may retain a decimal hours budget with their approval reference and effective date. Omitting hours on a subsequent amendment preserves the effective value. Zero is explicit. The effort variance deducts verified approved work through the report date regardless of worker cost adoption. Missing approval evidence suppresses a favorable status, while verified hours alone can establish an overrun.
 
 Fixed-fee hours and labor-cost forecasts are versioned independently for each engagement and work-through date. A scoped operator records assumptions for remaining work. For each measure the server adds the proposed remaining quantity to verified actuals only when evidence coverage is complete. Native decimal arithmetic preserves exact hours and costs without intermediate rounding. Each version records the currency, effective terms, budgets, actuals, assumptions, source fingerprint, actor, operation and estimates. Financial billing and earned-management decisions remain independent.
+
+New forecast versions retain each observed work entry with its submission, decision and verification state, along with the retained labor-cost receipts used in the forecast. A change in an observed approval identity invalidates the inspected save token. The save and audit receipt commit together, with the audit recording a fingerprint of the retained references. Historical versions keep their original reports and evidence tokens.
 
 A finance operator with forecast recording authority may enter expected total engagement revenue at completion in engagement currency. A blank value means unspecified. The operator supplies the assumption and rationale for each version. Recording it has no earned-management or invoice effect.
 
@@ -408,3 +436,20 @@ An approved fixed-fee installment can reserve a released purchase order in the i
 ### Approved fixed-fee project costs
 
 WOS-COM-007, WOS-COM-011 and WOS-COM-015. Finance uses independently approved project cost entries recorded in WorkOS as actual non-labor cost. Prepare an incurred amount in project currency with its source reference. A separate authorized finance worker approves or rejects it with a reason. Only approved amounts enter gross margin through the selected day. Labor margin remains visible separately. Margin-authorized forecast versions retain the approved cost basis and resulting gross margin. Assign the project cost preparation and decision permissions to the appropriate buyer roles. Existing financial period locks apply. To suspend entry, revoke the two grants and retain previously approved records and forecasts.
+
+### Milestone acceptance earned-management (WOS-COM-011)
+
+A prospective policy revision applies to one scoped engagement on its effective UTC date. A commercial manager must choose contract currency or organization base currency, the required evidence type, precision, rounding and the assigned reviewer and role. A disabled or absent policy prevents valuation. The source is one retained milestone and the matching active engagement and contract version. Internal or client-attested acceptance evidence must carry a reference and a submission reason. The assigned active worker must be independent of the preparer.
+
+Approval qualifies the retained milestone amount once. WorkOS uses the approval's UTC date for recognition, checks the reporting period and rounds the full amount under the effective policy. Base-currency output uses the exact configured rate for that date, or identity conversion when the milestone currency equals base currency. The approval retains the policy, source amount, date, rounded amount and rate evidence. Zero-valued milestones can be accepted, including those under non-billable engagements. Rejected, pending, duplicated and out-of-scope evidence contributes no value. The engagement displays retained totals by output currency. Billing eligibility, invoice readiness and statutory recognition require their own processes.
+
+Reject incorrect pending evidence and submit a replacement. After approval, a preparer can request a reversal or replacement of the current receipt and provide a reason and evidence reference. The assigned reviewer independently confirms the correction using an enabled policy and financial period coverage on the UTC decision date. Each approved correction links to its predecessor. The original receipt retains its approval date, amount and exchange-rate evidence. One approved successor can replace each receipt.
+
+A reversal removes that milestone from current earned totals. It uses the target receipt's retained source and currency, so it can reverse previously approved delivery after a lifecycle close or hold. A replacement revalidates current milestone terms and applies the effective policy and exact rate on the correction date. A replacement can restore a reversed milestone. Current engagement totals use only the current approved receipt for each milestone. Review history exposes the prior amount and decision date. Earlier approvals, financial evidence and billing lineage stay available for historical inspection.
+
+
+### Approved milestone billing under amended terms
+
+Resolve milestone billing terms on the milestone due date. The approved contract and engagement terms must identify the same version, cover the due date and use the milestone's native currency. The contract and engagement must also be active when the review is requested and decided. The requester confirms the displayed amendment references. A change to the applicable terms invalidates a pending review and requires a new request.
+
+The final decision retains the contract version, any applicable contract and engagement amendments, original milestone amount and acceptance evidence. Amended sources use evidence version 2 in the same billing event, approved-unbilled register, invoice line and CSV evidence envelope. Invoice-period selection still uses the eligibility date. Existing version 1 evidence retains its original shape and bytes. The retained amendments identify the approved basis after later amendments are published.

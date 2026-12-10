@@ -146,7 +146,8 @@ await withClientProfileDatabase(async ({pool, databaseUrl}) => {
     const identities = await seedCommercialIdentities(pool), today = await clientProfileToday(pool);
     const governed = await seedGovernedHistory(pool, identities, today);
     const before = await snapshot(pool, [...preservedClientTables, 'audit_logs']);
-    for (const row of before.commercial_contract_versions) Object.assign(row.value, {installments: [], retainer_periods: [], service_dimensions: [], service_period_charges: [], retainer_capacity_policy: null, retainer_overage_policy: null, retainer_rounding: null});
+    for (const row of before.commercial_draft_events) Object.assign(row.value, {import_batch_id: null, source_identifier: null});
+    for (const row of before.commercial_contract_versions) Object.assign(row.value, {installments: [], retainer_periods: [], service_dimensions: [], service_period_charges: [], retainer_capacity_policy: null, retainer_overage_policy: null, retainer_rounding: null, term_review_id: null});
     for(const row of before.project_allocations)row.value.fixed_hours=null;
     for(const row of before.timesheet_entries){row.value.evidence_url=null;row.value.work_reference=null;row.value.source_identity=null;row.value.category_code=null;row.value.category_reference=null;} // additive 047/048 column
     assert.equal(before.project_engagement_mappings.length, 1);assert.ok(before.commercial_draft_events.length >= 3);assert.equal(before.commercial_lifecycle_events.length, 3);
@@ -226,16 +227,28 @@ await withClientProfileDatabase(async ({pool, databaseUrl}) => {
     error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(day(today, -1))}), 409, 'CLIENT_PROFILE_EFFECTIVE_DATE_CONFLICT');
     for (const parentClientId of ['synthetic-missing', f.otherClientId, f.foreignClientId]) error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(today, {parentClientId})}), 404);
     error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(today, {parentClientId: f.clientId})}), 409, 'CLIENT_PROFILE_PARENT_CYCLE');
-    let detail = await profile(request, f.clientId, input(today, {parentClientId: parent}));
+    const mutationReceipts = new Map();
+    const tracedRequest = async (path, options) => {
+      const result = await request(path, options);
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      const operationId = result.response.headers.get('x-operation-id');
+      const correlationId = result.response.headers.get('x-correlation-id');
+      assert.ok(operationId && correlationId);
+      mutationReceipts.set(operationId, correlationId);
+      return result;
+    };
+    let detail = await profile(tracedRequest, f.clientId, input(today, {parentClientId: parent}));
     assert.equal(detail.latestVersion, 1);assert.equal(detail.currentProfile.id, detail.latestProfile.id);assert.equal(detail.currentProfile.effectiveFrom, today);
     assert.equal(detail.currentProfile.parentClientId, parent);assert.equal(detail.currentProfile.defaultCurrency, 'GBP');assert.deepEqual(detail.currentProfile.billingContacts, input(today).billingContacts);
     const first = detail.currentProfile;assert.equal(detail.operationalName, original.operationalName);assert.equal(detail.accountOwnerId, original.accountOwnerId);
     for (const delta of [{expectedVersion: 0}, {expectedVersion: 2}]) error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(future, delta)}), 409);
     error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(future, {expectedVersion: 1, code: 'DIFFERENT-CODE'})}), 409);
     for (const effectiveFrom of [day(today, -1), today]) error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(effectiveFrom, {expectedVersion: 1})}), 409, 'CLIENT_PROFILE_EFFECTIVE_DATE_CONFLICT');
-    detail = await profile(request, f.clientId, input(future, {expectedVersion: 1, legalName: `${marker} future legal`, displayName: null, parentClientId: null, defaultCurrency: null, billingContacts: []}));
+    detail = await profile(tracedRequest, f.clientId, input(future, {expectedVersion: 1, legalName: `${marker} future legal`, displayName: null, parentClientId: null, defaultCurrency: null, billingContacts: []}));
     assert.deepEqual(detail.currentProfile, first);assert.equal(detail.latestVersion, 2);assert.equal(detail.latestProfile.version, 2);assert.equal(detail.latestProfile.defaultCurrency, null);
     assert.equal(detail.latestProfile.displayName, null);assert.deepEqual(detail.latestProfile.billingContacts, []);
+    const second = detail.latestProfile;
+    const clientCode = detail.code;
     const atFuture = await request(`/clients/${f.clientId}?asOf=${future}`);assert.equal(atFuture.body.currentProfile.version, 2);assert.equal(atFuture.body.asOf, future);
     assert.equal((await request(`/clients/${f.clientId}?asOf=${day(today, -1)}`)).body.currentProfile, null);
     for (const effectiveFrom of [future, day(today, 1)]) error(await request(`/clients/${f.clientId}/profiles`, {method: 'POST', body: input(effectiveFrom, {expectedVersion: 2})}), 409, 'CLIENT_PROFILE_EFFECTIVE_DATE_CONFLICT');
@@ -248,7 +261,7 @@ await withClientProfileDatabase(async ({pool, databaseUrl}) => {
     // units. Customer identities must never become buyer legal-entity scopes.
     error(await request(`/clients/${f.clientId}/billing-units`, {method: 'POST', body: unitInput(day(today, -1))}), 409, 'CLIENT_PROFILE_EFFECTIVE_DATE_CONFLICT');
     for (const key of ['legalName', 'displayName', 'defaultCurrency', 'billingContacts', 'reason']) {const body = unitInput(today);delete body[key];error(await request(`/clients/${f.clientId}/billing-units`, {method: 'POST', body}), 400);}
-    detail = await unit(request, f.clientId, unitInput(today));
+    detail = await unit(tracedRequest, f.clientId, unitInput(today));
     const billing = detail.billingUnits.find(row => row.code === 'SYNTHETIC-BILLING');assert.ok(billing);assert.equal(billing.clientId, f.clientId);assert.equal(billing.kind, 'billing_entity');
     const unitFirst = billing.currentProfile;assert.equal(unitFirst.defaultCurrency, 'EUR');
     detail = await unit(request, f.clientId, unitInput(future, {code: 'SYNTHETIC-BUSINESS', kind: 'business_unit', legalName: null, displayName: null, defaultCurrency: null, billingContacts: []}));
@@ -258,8 +271,9 @@ await withClientProfileDatabase(async ({pool, databaseUrl}) => {
     for (const path of [`/clients/${f.clientId}/billing-units/missing/versions`, `/clients/${blank}/billing-units/${billing.id}/versions`, `/clients/${f.otherClientId}/billing-units/${billing.id}/versions`]) error(await request(path, {method: 'POST', body: unitRevision(future)}), 404);
     error(await request(`/clients/${f.clientId}/billing-units/${billing.id}/versions`, {method: 'POST', body: unitRevision(future, {expectedVersion: 0})}), 400);
     for (const delta of [{code: 'CHANGED'}, {kind: 'business_unit'}, {clientId: blank}, {actorId: identities.manager.id}]) error(await request(`/clients/${f.clientId}/billing-units/${billing.id}/versions`, {method: 'POST', body: unitRevision(future, delta)}), 400);
-    detail = await post(request, `/clients/${f.clientId}/billing-units/${billing.id}/versions`, unitRevision(future, {legalName: null, displayName: null, defaultCurrency: null, billingContacts: []}));
+    detail = await post(tracedRequest, `/clients/${f.clientId}/billing-units/${billing.id}/versions`, unitRevision(future, {legalName: null, displayName: null, defaultCurrency: null, billingContacts: []}));
     let revisedUnit = detail.billingUnits.find(row => row.id === billing.id);assert.deepEqual(revisedUnit.currentProfile, unitFirst);assert.equal(revisedUnit.latestVersion, 2);assert.equal(revisedUnit.versions.find(row => row.version === 2).legalName, null);
+    const unitSecond = revisedUnit.versions.find(row => row.version === 2);
     error(await request(`/clients/${f.clientId}/billing-units/${billing.id}/versions`, {method: 'POST', body: unitRevision(later)}), 409);
     error(await request(`/clients/${f.clientId}/billing-units/${billing.id}/versions`, {method: 'POST', body: unitRevision(today, {expectedVersion: 2})}), 409, 'CLIENT_PROFILE_EFFECTIVE_DATE_CONFLICT');
     revisedUnit = (await request(`/clients/${f.clientId}?asOf=${future}`)).body.billingUnits.find(row => row.id === billing.id);assert.equal(revisedUnit.currentProfile.version, 2);assert.equal(revisedUnit.currentProfile.defaultCurrency, null);
@@ -310,20 +324,47 @@ await withClientProfileDatabase(async ({pool, databaseUrl}) => {
     assert.equal(JSON.stringify(generalAudit.body).includes(marker), false);assert.equal(JSON.stringify(generalAudit.body).includes('synthetic-unit@example.test'), false);
     const events = (await pool.query('select * from client_profile_events order by created_at,id')).rows;assert.ok(events.length > 5);
     assert.equal(events.some(event => JSON.stringify(event.after_value).includes(marker)), true);
+    const clientState = profile => ({code: clientCode, profile});
+    const unitState = profile => ({code: billing.code, kind: billing.kind, profile});
+    const expected = [
+      ['ClientProfile', f.clientId, 'Create Profile', null, clientState(first)],
+      ['ClientProfile', f.clientId, 'Append Profile Version', clientState(first), clientState(second)],
+      ['ClientBillingUnit', billing.id, 'Create Profile', null, unitState(unitFirst)],
+      ['ClientBillingUnit', billing.id, 'Append Profile Version', unitState(unitFirst), unitState(unitSecond)],
+    ];
+    const tracedEvents = [...mutationReceipts].map(([operationId, correlationId]) => {
+      const matching = events.filter(event => event.operation_id === operationId);
+      assert.equal(matching.length, 1);
+      const [event] = matching;
+      assert.equal(event.correlation_id, correlationId);
+      assert.deepEqual([event.organization_id, event.legal_entity_id, event.client_id],
+        [f.organizationId, f.legalEntityId, f.clientId]);
+      return [event.entity_type, event.entity_id, event.action, event.before_value, event.after_value];
+    });
+    assert.deepEqual(tracedEvents, expected);
     for (const event of events) {
       assert.equal(event.actor_id, identities.manager.id);assert.equal(event.active_role, 'Admin');assert.equal(event.source, 'Web');
       assert.ok(event.correlation_id);assert.ok(event.operation_id);assert.ok(event.reason.includes(marker));assert.ok(event.after_value);
-      const audits = (await pool.query('select * from audit_logs where new_value::text like $1', [`%${event.id}%`])).rows;
+      const {rows: audits} = await pool.query(
+        'select * from audit_logs where operation_id=$1 and module=$2', [event.operation_id, 'Client Profiles'],
+      );
       assert.equal(audits.length, 1, 'exactly one opaque shared audit links each protected event');
-      assert.equal(audits[0].correlation_id, event.correlation_id);assert.equal(audits[0].operation_id, event.operation_id);
-      assert.equal(JSON.stringify(audits[0]).includes(marker), false);assert.equal(JSON.stringify(audits[0]).includes('synthetic-billing@example.test'), false);
-      assert.ok(Object.keys(audits[0].new_value).length <= 2, 'shared audit carries only an opaque event pointer and optional snapshot side');
+      const [audit] = audits;
+      assert.deepEqual(
+        [audit.organization_id, audit.legal_entity_id, audit.user_id, audit.active_role, audit.source,
+          audit.action, audit.entity_type, audit.entity_id, audit.correlation_id, audit.operation_id],
+        [event.organization_id, event.legal_entity_id, event.actor_id, event.active_role, event.source,
+          event.action, event.entity_type, event.entity_id, event.correlation_id, event.operation_id],
+      );
+      assert.deepEqual(audit.old_value, event.before_value ? {clientProfileEventId: event.id, snapshot: 'before'} : null);
+      assert.deepEqual(audit.new_value, {clientProfileEventId: event.id, snapshot: 'after'});
+      assert.equal(JSON.stringify(audit).includes(marker), false);
+      assert.equal(JSON.stringify(audit).includes('synthetic-billing@example.test'), false);
     }
     // Fail the actual audit insert in PostgreSQL, after service work, to prove
     // creation, profile and unit revisions all roll back in the same transaction.
-    const module = (await pool.query('select module from audit_logs where new_value::text like $1 limit 1', [`%${events[0].id}%`])).rows[0].module;
     await pool.query(`create function synthetic_reject_client_audit() returns trigger language plpgsql as $$ begin
-      if new.module=${"'" + module.replaceAll("'", "''") + "'"} then raise exception 'Synthetic profile audit failure';end if;return new;end $$`);
+      if new.module='Client Profiles' then raise exception 'Synthetic profile audit failure';end if;return new;end $$`);
     await pool.query('create trigger synthetic_client_audit_failure before insert on audit_logs for each row execute function synthetic_reject_client_audit()');
     try {
       const untouched = await seedClient(pool);

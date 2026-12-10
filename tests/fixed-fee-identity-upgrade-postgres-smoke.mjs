@@ -44,8 +44,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const unapplied=await createAmendmentHierarchy(request,'SYN-OLD-UNISSUED',{
       contract:{value:'100',installments:[{dueOn:today,amount:'100'}]}});
     const before=(await pool.query('select to_jsonb(ev) ev from billing_eligibility_events ev order by id')).rows;
+    const historicalReceipts=async()=>(await pool.query(`
+      select to_jsonb(a) as receipt from audit_logs a where action='Approve Installment' order by entity_id
+    `)).rows;
+    const beforeReceipts=await historicalReceipts();
+    assert.equal(beforeReceipts.length,2);
     assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('095_wos06_fixed_fee_installment_identities'));
     assert.deepEqual((await pool.query('select to_jsonb(ev) ev from billing_eligibility_events ev order by id')).rows,before);
+    assert.deepEqual(await historicalReceipts(),beforeReceipts);
     const proof=await pool.query('select event_id,origin,author_worker_id,reviewer_worker_id from fixed_fee_installment_identities');
     assert.deepEqual(proof.rows,[{event_id:verified,origin:'upgrade_continuity',author_worker_id:f.ownerId,reviewer_worker_id:'syn-fixed-review'}]);
     assert.equal((await pool.query('select fixed_fee_identity_current($1) ok',[unresolved])).rows[0].ok,false);

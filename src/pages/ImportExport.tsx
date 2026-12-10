@@ -1,3 +1,4 @@
+import {commercialDraftImportChannel, commercialDraftImportColumns, commercialDraftImportSchema, parseCommercialDraftCsv} from '../../shared/commercial-draft-csv.mjs';
 import {validateImportBillability, parseImportBillable} from '../../shared/import-billability.mjs';
 import {categoryImportKeySuffix} from '../../shared/work-category.mjs';
 import {overlapImportNotice} from '../../shared/assignment-overlap-policy.mjs';
@@ -17,6 +18,7 @@ import {
   Filter
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { authService } from '../services/authService';
 import { allocationService, clientService, employeeService, projectService, timesheetService, adminService } from '../services/api';
 import { Employee, Project, Allocation, ImportExportLog, Client, TimesheetSummary, WorkType } from '../types';
 import { downloadAuditedCsv, downloadReportExport, getReportExportOptions, type CsvExportOutcome } from '../lib/reportExport';
@@ -27,7 +29,7 @@ import { termPluralTitle, termTitle } from '../config/terminology';
 import { getOrganizationScope, type OrganizationScope } from '../services/apiClient';
 import {ImportFailureReferences, readImportFailureReferences, type ImportFailureReferences as FailureReferences} from '../components/imports/ImportFailureReferences';
 
-type ImportChannel = 'employees' | 'clients' | 'projects' | 'allocations' | 'timesheets';
+type ImportChannel = 'employees' | 'clients' | 'projects' | 'allocations' | 'timesheets' | 'commercial-drafts';
 type CsvRow = Record<string, string>;
 type ImportErrorRow = {
   rowNumber: number;
@@ -49,6 +51,7 @@ type PendingImport = {
     schemaVersion: string;
     dryRunKey: string;
     applyKey: string;
+    previewBatchId?: string;
     validationState: 'checking' | 'failed' | 'complete';
     requiresNewImport?: boolean;
   };
@@ -67,6 +70,7 @@ const getImportOptions = (): Array<{ id: ImportChannel; title: string; descripti
   { id: 'projects', title: `${termTitle('project')} Master`, description: `Batch create ${termPluralTitle('project').toLowerCase()}, ${termPluralTitle('manager').toLowerCase()}, clients, and timelines.`, icon: FileText },
   { id: 'allocations', title: 'Allocation Control', description: 'Validate assignment matrix and percentage loads.', icon: FileText },
   { id: 'timesheets', title: `${termTitle('worklog')} Import`, description: `Bulk load weekly time entries with ${termTitle('employee').toLowerCase()}, ${termTitle('project').toLowerCase()}, and date validation.`, icon: FileText },
+  { id: 'commercial-drafts', title: commercialDraftImportChannel, description: 'Import new contracts and engagements for commercial review.', icon: FileText },
 ];
 
 const employeeStatuses: Employee['status'][] = ['Active', 'On Leave', 'Exited'];
@@ -77,6 +81,7 @@ const timesheetStatuses: TimesheetSummary['status'][] = ['Draft', 'Submitted', '
 const workTypes: WorkType[] = ['Project Work', 'Client Misc Task', 'Non-client Work'];
 
 const requiredImportHeaders: Record<ImportChannel, string[]> = {
+  'commercial-drafts': commercialDraftImportColumns,
   employees: ['employeeId', 'name', 'email', 'designation', 'department', 'country', 'region', 'businessUnit', 'reportingManagerId', 'primaryCountryDirectorId', 'mappedCountryDirectorIds', 'utilizationEligible', 'joiningDate', 'exitDate', 'standardWeeklyHours', 'capacityType', 'contractType', 'entraObjectId', 'teamsUserId', 'roles', 'initialPassword', 'status'],
   clients: ['id', 'name', 'industry', 'accountOwnerId', 'countryDirectorIds', 'status'],
   projects: ['projectCode', 'name', 'clientId', 'client', 'managerId', 'startDate', 'endDate', 'status', 'billable', 'projectType', 'country', 'notes'],
@@ -84,6 +89,7 @@ const requiredImportHeaders: Record<ImportChannel, string[]> = {
   timesheets: ['employeeId', 'weekEnding', 'workType', 'projectId', 'clientName', 'category', 'date', 'hours', 'remark', 'billable', 'status', 'rejectionReason'],
 };
 const versionedImportSchemas: Partial<Record<ImportChannel, string>> = {
+  'commercial-drafts': commercialDraftImportSchema,
   employees: 'employee-master/1',
   projects: 'project-master/1',
   clients: 'client-master/1',
@@ -142,7 +148,9 @@ const csvExportNotice = (outcome: CsvExportOutcome, scopeChanged = false) => {
 };
 
 export const ImportExport = () => {
-  const importOptions = getImportOptions();
+  const permissions = authService.getCurrentUser()?.permissions ?? [];
+  const showCommercialImport = permissions.includes('commercial.contracts.view') && permissions.includes('commercial.contracts.manage');
+  const importOptions = getImportOptions().filter(option => option.id !== 'commercial-drafts' || showCommercialImport);
   const exportOptions = getReportExportOptions().map(option => ({ ...option, filters: [option.category, 'Scope'], formats: ['CSV'] }));
   const [activeTab, setActiveTab] = useState<'import' | 'export'>('import');
   const [lastResult, setLastResultText] = useState<string>('');
@@ -214,8 +222,8 @@ export const ImportExport = () => {
     version === importRequestVersion.current && scopeKey === currentImportScopeKey()
   );
   const runVersionedImport = (
-    channel: 'employees' | 'projects' | 'clients' | 'allocations' | 'timesheets',
-    request: {fileName: string; rows: CsvRow[]; clientErrors: ImportErrorRow[]; totalRows: number; dryRun: boolean; idempotencyKey: string},
+    channel: ImportChannel,
+    request: {fileName: string; rows: CsvRow[]; clientErrors: ImportErrorRow[]; totalRows: number; dryRun: boolean; idempotencyKey: string; previewBatchId?: string},
     expectedScope: OrganizationScope | null,
   ) => {
     switch (channel) {
@@ -224,6 +232,7 @@ export const ImportExport = () => {
       case 'clients': return adminService.runVersionedClientImport(request, expectedScope);
       case 'allocations': return adminService.runVersionedAllocationImport(request, expectedScope);
       case 'timesheets': return adminService.runVersionedTimesheetImport(request, expectedScope);
+      case 'commercial-drafts': return adminService.runVersionedCommercialDraftImport(request, expectedScope);
     }
   };
 
@@ -485,6 +494,10 @@ export const ImportExport = () => {
       const outcome = await downloadReportExport(id);
       const notice = csvExportNotice(outcome, !sameOrganizationScope(expectedScope, getOrganizationScope()));
       if (notice) setLastResult(notice);
+    } catch {
+      if (sameOrganizationScope(expectedScope, getOrganizationScope())) {
+        setLastResult('The report export could not be confirmed. Check the export history before retrying.');
+      }
     } finally {
       activeExportCount.current -= 1;
       endTrackedExport();
@@ -504,6 +517,11 @@ export const ImportExport = () => {
     setLastResult(`Reading ${readLabel}…`);
     let csvText: string;
     try {
+      if (id === 'commercial-drafts' && file.size > 1_000_000) {
+        setIsPreviewing(false);
+        setLastResult('Choose a Commercial Drafts CSV under 1 MB.');
+        return;
+      }
       csvText = await file.text();
     } catch {
       if (isCurrentRequest()) {
@@ -513,7 +531,15 @@ export const ImportExport = () => {
       return;
     }
     if (!isCurrentRequest()) return;
-    const { headers, rows } = parseCsv(csvText);
+    let csv: {headers: string[]; rows: CsvRow[]};
+    try {
+      csv = id === 'commercial-drafts' ? parseCommercialDraftCsv(csvText) : parseCsv(csvText);
+    } catch (error) {
+      setIsPreviewing(false);
+      setLastResult(error instanceof Error ? error.message : 'Choose a valid CSV.');
+      return;
+    }
+    const {headers, rows} = csv;
     if (id === 'timesheets' || id === 'allocations' || id === 'projects') {
       try {
         validateImportBillability(rows);
@@ -535,7 +561,7 @@ export const ImportExport = () => {
     try {
       validationResult = structureErrors.length > 0
         ? {validRows: [], errors: []}
-        : await validateRows(id, rows);
+        : id === 'commercial-drafts' ? {validRows: rows, errors: []} : await validateRows(id, rows);
     } catch {
       if (isCurrentRequest()) {
         setIsPreviewing(false);
@@ -609,6 +635,7 @@ export const ImportExport = () => {
         if (result.schemaVersion !== schemaVersion || result.dryRun !== true || result.status !== 'Dry Run') {
           throw new Error('The server did not confirm the expected versioned dry-run result.');
         }
+        if (id === 'commercial-drafts' && !result.log?.id) throw new Error('The commercial preview receipt is missing.');
         const serverErrors = id === 'employees'
           ? redactCredentialEchoes(
             attachPreflightSourceIdentifiers('employees', rows, result.errors),
@@ -623,7 +650,7 @@ export const ImportExport = () => {
           ...basePending,
           validRows: serverValidRows,
           errors: serverErrors,
-          versionedOperation: {...basePending.versionedOperation!, validationState: 'complete'},
+          versionedOperation: {...basePending.versionedOperation!, validationState: 'complete', previewBatchId: result.log?.id},
           ...(id === 'employees' && basePending.employeeImportOperation
             ? {employeeImportOperation: {...basePending.employeeImportOperation, validationState: 'complete'}}
             : {}),
@@ -704,6 +731,7 @@ export const ImportExport = () => {
       if (!result || result.schemaVersion !== snapshot.versionedOperation.schemaVersion || result.dryRun !== true || result.status !== 'Dry Run') {
         throw new Error('The server did not confirm the expected versioned dry-run result.');
       }
+      if (snapshot.id === 'commercial-drafts' && !result.log?.id) throw new Error('The commercial preview receipt is missing.');
       const serverErrors = snapshot.id === 'employees'
         ? redactCredentialEchoes(
           attachPreflightSourceIdentifiers('employees', snapshot.rows, result.errors),
@@ -716,7 +744,7 @@ export const ImportExport = () => {
         ...snapshot,
         validRows,
         errors: serverErrors,
-        versionedOperation: {...snapshot.versionedOperation, validationState: 'complete'},
+        versionedOperation: {...snapshot.versionedOperation, validationState: 'complete', previewBatchId: result.log?.id},
         ...(snapshot.id === 'employees' && snapshot.employeeImportOperation
           ? {employeeImportOperation: {...snapshot.employeeImportOperation, validationState: 'complete'}}
           : {}),
@@ -765,20 +793,21 @@ export const ImportExport = () => {
       setLastResult('Organization or legal-entity scope changed. Choose the CSV again to validate it for the current scope.');
       return;
     }
-    if (pendingImport.versionedOperation && ['projects', 'clients', 'allocations', 'timesheets'].includes(pendingImport.id)) {
+    if (pendingImport.versionedOperation && pendingImport.id !== 'employees') {
       const operation = pendingImport.versionedOperation;
       if (operation.validationState !== 'complete' || operation.requiresNewImport || applyLock.current) return;
       applyLock.current = true;
       setIsApplying(true);
       setFailureReferences(null);
       try {
-        const backendResult = await runVersionedImport(pendingImport.id as 'projects' | 'clients' | 'allocations' | 'timesheets', {
+        const backendResult = await runVersionedImport(pendingImport.id, {
           fileName: pendingImport.fileName,
-          rows: pendingImport.validRows,
+          rows: pendingImport.id === 'commercial-drafts' ? pendingImport.rows : pendingImport.validRows,
           clientErrors: pendingImport.errors,
           totalRows: pendingImport.totalRows,
           dryRun: false,
           idempotencyKey: operation.applyKey,
+          previewBatchId: operation.previewBatchId,
         }, pendingImport.scope);
         if (!isCurrentApply()) {
           if (scopeKey !== currentImportScopeKey()) reportStaleApplyResponse();
@@ -801,7 +830,10 @@ export const ImportExport = () => {
         const code = typeof error === 'object' && error !== null && 'code' in error
           ? String((error as {code?: unknown}).code || '')
           : '';
-        if (code === 'IDEMPOTENCY_KEY_REUSED') {
+        if (code === 'COMMERCIAL_IMPORT_PREVIEW_REQUIRED') {
+          setPendingImport({...pendingImport, versionedOperation: {...operation, requiresNewImport: true}});
+          setImportFailure('The commercial preview could not be confirmed. Choose the CSV again to validate it before applying.', error);
+        } else if (code === 'IDEMPOTENCY_KEY_REUSED') {
           setPendingImport({...pendingImport, versionedOperation: {...operation, requiresNewImport: true}});
           setImportFailure(`The apply key for ${pendingImport.fileName} is tied to different data. Choose the CSV again to start a fresh import.`, error);
         } else {
@@ -1090,6 +1122,18 @@ export const ImportExport = () => {
 
   const handleTemplate = (id: ImportChannel) => {
     const templates: Record<ImportChannel, Record<string, unknown>[]> = {
+      'commercial-drafts': [
+        orderImportRow('commercial-drafts', {
+          recordType: 'contract', identifier: 'SOW-001', name: 'Example agreement', model: 'time_and_materials',
+          clientId: 'client-example', startsOn: '2027-01-01', endsOn: '2027-12-31', effectiveFrom: '2027-01-01',
+          currency: 'USD', amount: '25000.00', billingTerms: 'Monthly in arrears', reason: 'Initial commercial onboarding',
+        }),
+        orderImportRow('commercial-drafts', {
+          recordType: 'engagement', identifier: 'DELIVERY-001', name: 'Example delivery', model: 'time_and_materials',
+          clientId: 'client-example', ownerId: 'EMP-001', contractNumber: 'SOW-001', startsOn: '2027-01-01',
+          endsOn: '2027-06-30', currency: 'USD', amount: '15000.00', reason: 'Initial commercial onboarding',
+        }),
+      ],
       employees: [orderImportRow('employees', {
         employeeId: 'BL-999',
         name: 'Example Consultant',

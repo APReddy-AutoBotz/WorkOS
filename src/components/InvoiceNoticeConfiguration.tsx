@@ -17,6 +17,7 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
     [policies, setPolicies] = useState<NoticePolicy[]>([]),
     [loaded, setLoaded] = useState(false),
     [routeLabel, setRouteLabel] = useState(''),
+    [routeKind, setRouteKind] = useState<'INTERNAL_OUTBOX' | 'OPS_HTTPS'>('INTERNAL_OUTBOX'),
     [routeActive, setRouteActive] = useState(''),
     [routeReason, setRouteReason] = useState(''),
     [routeId, setRouteId] = useState(''),
@@ -49,6 +50,7 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
     setPolicies([]);
     setLoaded(false);
     setRouteLabel('');
+    setRouteKind('INTERNAL_OUTBOX');
     setRouteActive('');
     setRouteReason('');
     setRouteId('');
@@ -132,7 +134,9 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
         if (op.kind === 'route') {
           const result = await invoiceNoticeConfig.route(op.command, c, receipt);
           setRouteId(result.id);
-          setNotice('Internal alert route configuration recorded. No external delivery is enabled.');
+          setNotice(result.routeKind === 'OPS_HTTPS'
+            ? 'Configured HTTPS receiver saved for invoice export alerts.'
+            : 'Internal alert route configuration recorded.');
         } else {
           await invoiceNoticeConfig.policy(op.command, c, receipt);
           setLoaded(false);
@@ -158,6 +162,7 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
         expectedLatestId: null,
         label: routeLabel.trim(),
         active: routeActive === 'yes',
+        ...(routeKind === 'OPS_HTTPS' ? {routeKind} : {}),
         reason: routeReason.trim(),
       },
     });
@@ -213,9 +218,8 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
     <section aria-label="Invoice notification configuration" className="my-4 space-y-3 rounded-xl border p-4">
       <h2>Invoice notification configuration</h2>
       <p>
-        Explicitly identify the finance owner, integration administrator and internal alert route. Templates
-        may use only {'{{sourceRef}}'}. Internal alert routes remain pending for an authorized adapter; no
-        external delivery is performed here.
+        Select the finance owner, integration administrator and alert route. Templates can use {'{{sourceRef}}'}.
+        An HTTPS route uses the receiver configured for this deployment.
       </p>
       {!canRoute && !canPolicy ? <p role="status">Scoped configuration authority is required.</p> : null}
       {notice && <p role="status">{notice}</p>}
@@ -232,7 +236,15 @@ export const InvoiceNoticeConfiguration = ({ choices }: { choices: Choice[] }) =
       )}
       {canRoute && (
         <fieldset disabled={busy || !!pending}>
-          <legend>Register internal alert route</legend>
+          <legend>Register invoice alert route</legend>
+          <label>
+            Delivery route
+            <select aria-label="Invoice alert delivery route" value={routeKind}
+              onChange={(e) => setRouteKind(e.target.value === 'OPS_HTTPS' ? 'OPS_HTTPS' : 'INTERNAL_OUTBOX')}>
+              <option value="INTERNAL_OUTBOX">Internal outbox</option>
+              <option value="OPS_HTTPS">Configured HTTPS receiver</option>
+            </select>
+          </label>
           <label>
             Route label
             <input
