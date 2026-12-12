@@ -137,7 +137,7 @@ const search = () => page.getByPlaceholder('Search forecast...');
 const department = () => page.getByRole('combobox');
 const kpi = title => page.getByText(title, {exact: true}).locator('..');
 const mainChartSvg = '.recharts-wrapper > svg.recharts-surface';
-const chart = () => page.getByRole('heading', {name: 'Capacity vs Demand Horizon', exact: true}).locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " bg-white ")][1]');
+const chart = () => page.getByRole('region', {name:'Capacity vs Demand Horizon'});
 const riskGroup = title => page.getByRole('heading', {name: title, exact: true}).locator('..');
 const flush = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const pending = async (after = 0, horizon = 3) => {
@@ -158,7 +158,7 @@ const expectNoNewEffects = async (before, reason) => {
 };
 const expectNoMeasurements = async () => {
   for (const title of ['Projected Avg. Util.', 'Projects below 100% allocation', 'Overload Risk', 'Future Bench', 'Demand Pressure', 'Active Horizon',
-    'Capacity vs Demand Horizon', 'Horizon Risk Analysis', 'Resource Forecast Ledger', 'Hiring Trigger', 'Future Bench Pool']) {
+    'Capacity vs Demand Horizon', 'Horizon Risk Analysis', 'Employee Forecast Ledger', 'Peak Forecast Pressure', 'Future Bench Watch']) {
     assert.equal(await page.getByText(title, {exact: true}).count(), 0, 'nonready reads hide all report figures and conclusions');
   }
   assert.equal(await table().count(), 0);
@@ -274,12 +274,12 @@ const expectReady = async () => {
 };
 const expectRows = async (tag, horizon = 3, chosen = golden) => {
   const expected = chosen.map(row => ({href: `/employees/${tag}-${row.suffix}`, cells: [
-    ...row.loads.slice(0, horizon + 1).map(percent), percent(Math.max(...row.loads.slice(0, horizon + 1))), row.status,
+    ...row.loads.slice(0, horizon + 1).map(percent), percent(row.horizon[horizon]), percent(Math.max(...row.loads.slice(0, horizon + 1))), row.status,
   ]}));
   await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('table tbody tr')].filter(row => row.querySelector('a')).map(row => ({
     href: row.querySelector('a').getAttribute('href'), cells: [...row.cells].slice(2).map(cell => cell.textContent.trim()),
   }))) === JSON.stringify(expected), expected);
-  assert.deepEqual(await table().locator('thead th').allTextContents(), ['Consultant', 'Department', ...checkpoints.slice(0, horizon + 1), 'Peak', 'Status']);
+  assert.deepEqual(await table().locator('thead th').allTextContents(), ['Employee', 'Department', ...checkpoints.slice(0, horizon + 1), 'Horizon load', 'Peak', 'Status']);
   assert.deepEqual(await table().locator('tbody tr').evaluateAll(rows => rows.filter(row => row.querySelector('a')).map(row => ({
     href: row.querySelector('a').getAttribute('href'), cells: [...row.cells].slice(2).map(cell => cell.textContent.trim()),
   }))), expected, 'eligible employee order, inclusive monthly checkpoints, rounding, peaks and configured status thresholds are unchanged');
@@ -318,8 +318,8 @@ const csv = rows => rows.length ? [Object.keys(rows[0]), ...rows.map(row => Obje
   const text = String(value);
   return `"${(/^[=+\-@]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
 }).join(',')).join('\n') : '';
-const expectedCsv = (tag, horizon = 3, chosen = golden) => {
-  const byId = new Map(employees(tag).map(person => [person.id, person]));
+const expectedCsv = (tag, horizon = 3, chosen = golden, roster = employees(tag)) => {
+  const byId = new Map(roster.map(person => [person.id, person]));
   return csv(chosen.map(row => {
     const person = byId.get(`${tag}-${row.suffix}`);
     return {employeeId: person.employeeId, name: person.name, department: person.department, country: person.country,
@@ -344,8 +344,8 @@ const expectExport = async (name, tag, horizon = 3, chosen = golden, expectedCon
   assert.deepEqual(await effects(), {downloads: before.downloads + 1, writes: before.writes + 1});
   const [history] = await page.evaluate(start => window.forecastHarness.writes.slice(start), before.writes);
   const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
-  const dept = await department().count() ? await department().inputValue() : 'All Departments';
-  const departmentFilter = dept === 'All Departments' ? null : dept;
+  const dept = await department().count() ? await department().locator('option:checked').textContent() : 'All Departments';
+  const departmentFilter = dept === 'All Departments' ? null : dept.replace(/^Department · /, '');
   const query = await search().count() ? await search().inputValue() : '';
   const expectedDigest = createHash('sha256').update(JSON.stringify([
     dates[0], horizon, departmentFilter, query, settings.utilizationThresholdHigh, settings.utilizationThresholdLow,
@@ -408,13 +408,13 @@ try {
   await expectSuccess('baseline');
   await expectKpis(3);
   await expectChart(3);
-  await page.getByText('65.6% in 2026-01-31', {exact: true}).waitFor();
+  await page.getByText('65.6% on 2026-01-31', {exact: true}).waitFor();
   await page.getByText('Allocated demand is within capacity at the measured checkpoints.', {exact: true}).waitFor();
   await page.getByText('Measured allocation pressure is within the 90% review threshold.', {exact: true}).waitFor();
   const rolloffs = riskGroup('Upcoming Roll-offs (3 Months)');
   const rollNames = ['director', 'inactive', 'admin', 'excluded', 'hr'].map(suffix => `Synthetic baseline-${suffix}`);
   await page.waitForFunction(names => {
-    const heading = [...document.querySelectorAll('h6')].find(h => h.textContent === 'Upcoming Roll-offs (3 Months)');
+    const heading = [...document.querySelectorAll('h2')].find(h => h.textContent === 'Upcoming Roll-offs (3 Months)');
     return heading && JSON.stringify([...heading.parentElement.querySelectorAll('a')].map(link => link.textContent)) === JSON.stringify(names);
   }, rollNames);
   assert.deepEqual(await rolloffs.getByRole('link').allTextContents(), rollNames, 'active roll-offs preserve eligibility independence, ascending dates and top-five truncation');
@@ -430,7 +430,7 @@ try {
   await expectRows('baseline', 3, [golden[2]]);
   await expectExport('Forecast Report', 'baseline', 3, [golden[2]]);
   await search().fill('');
-  await department().selectOption('Synthetic Engineering');
+  await department().selectOption({label:'Synthetic Engineering'});
   await expectRows('baseline', 3, [golden[1], golden[2]]);
   await expectExport('Forecast', 'baseline', 3, [golden[1], golden[2]]);
   await search().fill('no-synthetic-match');
@@ -490,7 +490,7 @@ try {
     after = lastId(attempt);
   }
   await search().fill('gamma');
-  await department().selectOption('Synthetic Engineering');
+  await department().selectOption({label:'Synthetic Engineering'});
   await captureExports('before-failures');
   let firstFailure = true;
   for (const reader of readers) {
@@ -515,7 +515,7 @@ try {
   await expectReady();
   await expectRows('after-failures', 3, [golden[2]]);
   assert.equal(await search().inputValue(), 'gamma');
-  assert.equal(await department().inputValue(), 'Synthetic Engineering', 'search and department survive retry/recovery');
+  assert.equal(await department().inputValue(), 'dept:Synthetic Engineering', 'search and department survive retry/recovery');
   const beforeFailureCallbacks = await effects();
   await invokeCaptured(['before-failures-report', 'before-failures-csv']);
   await expectNoNewEffects(beforeFailureCallbacks, 'older handlers remain invalid after new ready evidence');
@@ -563,7 +563,7 @@ try {
   assert.deepEqual(await riskGroup('Future Bench Watch').getByRole('link').locator('p:first-child').allTextContents(),
     [1, 3, 5, 6, 2].map(index => `Synthetic bench-${index}`), 'bench watch uses descending current planned load and top five');
   assert.equal(await kpi('Future Bench').getByText('7', {exact: true}).count(), 1);
-  await page.getByText('40% in 2026-01-31',{exact:true}).waitFor();
+  await page.getByText('40% on 2026-01-31',{exact:true}).waitFor();
   await page.getByRole('status').getByText('No roll-offs inside this horizon', {exact: true}).waitFor();
   assert.equal(await chart().locator(mainChartSvg).count(), 1, 'dated demand keeps its real chart');
 
@@ -572,9 +572,9 @@ try {
   await settle(pressure, {employees: [pressurePerson], projects: [project('pressure', 'steady')], settings,
     allocations: [allocation('pressure', 'steady', 'only', 'steady', 125)], forecast: {...forecastPeriod(3),rows: [{...pressurePerson, plannedUtilization: 125}]}});
   await expectReady();
-  await page.getByText('125% in 2026-01-31', {exact: true}).waitFor();
+  await page.getByText('125% on 2026-01-31', {exact: true}).waitFor();
   await page.getByText('Allocations exceed capacity by 25 allocation percentage points at this checkpoint.', {exact: true}).waitFor();
-  await page.getByText('Peak demand reaches 125% of active capacity; review hiring or project start dates.', {exact: true}).waitFor();
+  await page.getByText('Peak demand exceeds the 90% review threshold. Check assignments and project start dates.', {exact: true}).waitFor();
   assert.equal(await kpi('Demand Pressure').getByText('Above threshold', {exact: true}).count(), 1);
   await page.getByRole('status').getByText('No future bench cases in this horizon', {exact: true}).waitFor();
 
@@ -609,7 +609,7 @@ try {
   const boundaryOne = await pending(lastId(boundary), 1);
   await settle(boundaryOne, {...boundaryData,forecast:{...forecastPeriod(1),rows:[]}});
   await expectReady();
-  await page.waitForFunction(() => [...document.querySelectorAll('h6')].some(h => h.textContent === 'Upcoming Roll-offs (1 Month)'));
+  await page.waitForFunction(() => [...document.querySelectorAll('h2')].some(h => h.textContent === 'Upcoming Roll-offs (1 Month)'));
   assert.deepEqual(await riskGroup('Upcoming Roll-offs (1 Month)').locator('span').allTextContents(), ['31 Jan', '03 Mar']);
   await button('3 Months').click();
   const noRoster = await pending(lastId(boundaryOne));
@@ -733,15 +733,95 @@ try {
   const narrowRecovery = await pending(lastId(narrowFailure));
   await settle(narrowRecovery, bundle('narrow-recovery'));
   await expectSuccess('narrow-recovery');
+  for (const width of [320,390,720,1024,1440]) {
+    await page.setViewportSize({width, height:844});
+    await flush();
+    const overflow = await page.evaluate(() => {
+      const fields = [...document.querySelectorAll('input, select, a, button, tbody td, [aria-label="Allocation checkpoints"] li')];
+      return fields.filter(el => {
+        const rect = el.getBoundingClientRect();
+        if (!rect.width) return false;
+        if (rect.left < -1 || rect.right > innerWidth + 1) return true;
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+          if (getComputedStyle(parent).overflowX === 'visible') continue;
+          const bounds = parent.getBoundingClientRect();
+          if (rect.right > bounds.right + 1 || rect.left < bounds.left - 1) return true;
+        }
+        return false;
+      }).map(el => el.tagName);
+    });
+    assert.deepEqual(overflow, [], 'all forecast cells and controls fit at ' + width);
+  }
+  await page.setViewportSize({width:390,height:844});
+
+  const points = chart().getByRole('list', {name:'Allocation checkpoints'}).getByRole('listitem');
+  assert.deepEqual(await points.locator('time').allTextContents(), dates.map((date, i) => checkpoints[i] + ' · ' + date));
+  assert.deepEqual(await points.locator('p').allTextContents(),
+    ['525.14 demand / 800 capacity', '565.14 demand / 900 capacity', '565.14 demand / 900 capacity', '475.14 demand / 900 capacity']);
+  assert.equal(await points.first().getByText('65.6% pressure').count(), 1);
+  const many = await refresh(lastId(narrowRecovery));
+  const people = Array.from({length:42}, (_, i) => employee('many', String(i), 0, {
+    department:i === 41 ? 'All Departments' : 'Synthetic Delivery',
+  }));
+  const matches = people.slice(0, 41).map((_, index) => ({
+    suffix:String(index), loads:[0,0,0,0], average:{3:0}, horizon:{3:0}, status:'Future Bench',
+  }));
+  await settle(many, {employees:people, projects:[], allocations:[], settings, forecast:{...forecastPeriod(3),rows:people}});
+  await expectReady();
+  await department().selectOption({label:'Department · All Departments'});
+  const namedDepartment = [{...matches[0],suffix:'41'}];
+  await expectRows('many', 3, namedDepartment);
+  await expectExport('Forecast Report', 'many', 3, namedDepartment, expectedCsv('many', 3, namedDepartment, people));
+  await department().selectOption({label:'Synthetic Delivery'});
+  await expectRows('many', 3, matches.slice(0,20));
+  await button('Next page').focus();
+  await page.keyboard.press('Enter');
+  await expectRows('many', 3, matches.slice(20,40));
+  await page.getByText('Rows 21–40 of 41', {exact:true}).waitFor();
+  const content = expectedCsv('many', 3, matches, people);
+  await expectExport('Forecast', 'many', 3, matches, content);
+  await button('Next page').click();
+  await expectRows('many', 3, matches.slice(40));
+  assert.equal(await button('Next page').isDisabled(), true);
+  await expectExport('Forecast Report', 'many', 3, matches, content);
+  await search().fill('many-40');
+  await expectRows('many', 3, matches.slice(40));
+  await search().fill('');
+  await expectRows('many', 3, matches.slice(0,20));
+  await button('Next page').click();
+  await department().selectOption('All Departments');
+  await expectRows('many', 3, matches.slice(0,20));
+  await button('Next page').click();
   await refreshButton().focus();
   await page.keyboard.press('Enter');
   await expectLoading();
-  const narrowEmpty = await pending(lastId(narrowRecovery));
+  const changed = await pending(lastId(many));
+  await settle(changed, bundle('changed'));
+  await expectSuccess('changed');
+  await department().selectOption({label:'Synthetic Engineering'});
+  const refreshed = await refresh(lastId(changed));
+  const newRoster = bundle('changed');
+  newRoster.employees = newRoster.employees.map(worker => worker.department === 'Synthetic Engineering'
+    ? {...worker,department:'Synthetic Delivery'} : worker);
+  await settle(refreshed, newRoster);
+  await expectReady();
+  await table().getByText(filteredEmptyText).waitFor();
+  assert.equal(await department().locator('option:checked').textContent(), 'Synthetic Engineering (unavailable)');
+  await department().selectOption('All Departments');
+  await expectSuccess('changed');
+  const narrowEmpty = await refresh(lastId(refreshed));
   await settle(narrowEmpty, bundle('narrow-empty', 3, {empty: true}));
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status').filter({hasText: emptyText}));
 
-  const partial = await refresh(lastId(narrowEmpty));
+  const hidden = await refresh(lastId(narrowEmpty));
+  const hiddenData = bundle('hidden', 3, {empty:true});
+  hiddenData.forecast.unavailablePlans = [employee('hidden','only',0)];
+  await settle(hidden, hiddenData);
+  await page.getByRole('status').filter({hasText:'Unavailable worker plans: 1'}).waitFor();
+  assert.equal(await page.getByText(emptyText, {exact:true}).count(), 0);
+  await expectNoMeasurements();
+  const partial = await refresh(lastId(hidden));
   const partialData = bundle('partial');
   partialData.forecast.unavailablePlans = [partialData.employees.find(person=>person.id==='partial-gamma')];
   await settle(partial, partialData);
@@ -750,6 +830,10 @@ try {
   await expectRows('partial',3,completeRows);
   await expectExport('Forecast Report','partial',3,completeRows);
 
+  assert.equal(await chart().getByRole('list').count(), 0);
+  await chart().getByText('Capacity and demand require complete project visibility.').waitFor();
+  await search().fill('alpha');
+  await department().selectOption({label:'Synthetic Delivery'});
   const calls = await page.evaluate(() => window.forecastHarness.calls);
   assert.equal(calls.length % 5, 0);
   for (let index = 0; index < calls.length; index += 5) {
@@ -773,6 +857,12 @@ try {
   });
   await expectLoading();
   assert.equal(downloads.length,deliberateExports,'a scoped receipt arriving after the switch cannot download');
+  await page.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-changed')));
+  const switched = await pending(lastId(partial));
+  await settle(switched, bundle('switched'));
+  await expectSuccess('switched');
+  assert.equal(await search().inputValue(), '');
+  assert.equal(await department().inputValue(), '');
   assert.deepEqual(await page.evaluate(() => window.forecastHarness.legacyAuditCalls), [], 'the browser adds no separate audit write');
   assert.equal(await page.evaluate(() => window.forecastHarness.healthReads.length),0,'export needs no additional health or audit call');
   assert.deepEqual(await page.evaluate(() => window.forecastHarness.unexpectedFetches), []);
