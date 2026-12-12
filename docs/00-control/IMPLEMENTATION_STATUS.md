@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Scoped report downloads under review.** Reports Center and Data Exports now share a catalog. It shows the reports permitted by the active role, gives every download a distinct accessible name and prevents overlapping requests in the panel. The audit CSV must match its SHA-256 receipt. The server still authorizes every request, limits the rows and records the export.
+
 **Forecast horizons and capacity under review.** The compatibility report shows the dated allocation checkpoints and the horizon plan in separate columns. The pressure list remains readable on narrow screens. Both exports retain all filtered workers across 20-row pages. Missing project coverage withholds portfolio pressure. The governed percentage forecast remains a separate choice.
 
 **Monthly actual utilization review under review.** The report separates its selected worklog month from the dated plan. Counts replace unsupported claims about approval and billing. Comparison gaps are labeled in percentage points, with year and coverage shown. A single latest-approved lookup feeds the variance metrics. The worklog table uses 20-row pages with distinct full-selection exports.

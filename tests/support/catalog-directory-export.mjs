@@ -153,7 +153,7 @@ export async function verifyCatalogDirectoryExports({pool,page,browserUrl,produc
   const downloads=[];
   for (const report of reports) {
     const button=page.getByRole('heading',{name:report.title,exact:true})
-      .locator('xpath=ancestor::div[button][1]').getByRole('button',{name:'CSV',exact:true});
+      .locator('xpath=ancestor::div[button][1]').getByRole('button',{name:'Download '+report.title+' CSV',exact:true});
     downloads.push(await readDownload(report,button));
   }
   const employee=csvRows(downloads[0]).find(row=>row.id===data.worker);
@@ -185,7 +185,7 @@ export async function verifyCatalogDirectoryExports({pool,page,browserUrl,produc
       ]);
       assert.equal(failure.status(),503);
       assert.equal(Object.hasOwn(await failure.json(),'csv'),false);
-      await page.getByRole('status').getByText('The report export could not be confirmed. Check the export history before retrying.').waitFor();
+      await page.getByRole('alert').filter({hasText:'Export could not be confirmed. Check your access and export history before retrying.'}).waitFor();
     }
     assert.deepEqual(await countHistory(),before);
     assert.equal(unintended,0);

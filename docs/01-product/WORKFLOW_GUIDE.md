@@ -107,6 +107,10 @@ Search by name or ID, then choose a department. **Forecast Report** and **Foreca
 
 ### Check workforce data
 
+In **Reports Center** or **Import / Export → Data Exports**, choose **Download CSV** beside the report name. Both views use the same access checks and file formats. A report requires export access and permission to read its source. The server determines which records you can see.
+
+Wait for the file name, number of rows, source date when available and UTC generation time. If you change organization while waiting, check export history in the original organization before trying again. Ask an authorized administrator to check if you cannot view that history.
+
 Data Quality shows up to 200 exceptions per page. The confidence score and issue counts cover the entire workforce visible to the active role. Authorized users can export the full scoped list from any page.
 
 Data-quality timeline issues are visible for assignments where the viewer can see both the worker and the project. Dashboard counts, workforce warnings and CSV exports use the same visibility rules.
