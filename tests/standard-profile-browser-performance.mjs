@@ -33,7 +33,7 @@ const pages = [
   },
   {
     path: '/timesheets/approval', name: 'Timesheet Approval Desk', role: 'Admin',
-    ready: page => page.getByRole('button', {name: 'Ops Export', exact: true}).and(page.locator('button:enabled')),
+    ready: page => page.getByRole('button', {name: 'Export CSV', exact: true}).and(page.locator('button:enabled')),
   },
 ];
 

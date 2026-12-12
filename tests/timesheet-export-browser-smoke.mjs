@@ -75,13 +75,39 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.goto(`${fixtureServer.url}/tests/fixtures/timesheet-export.html`,{waitUntil:'domcontentloaded',timeout:60000});
    await page.locator('tbody tr').filter({hasText:today}).waitFor();
+   const reviewButton = page.getByRole('button', {name: new RegExp('^Review .* for ' + today + '$')});
+   for (const width of [320, 390, 768, 1440]) {
+     await page.setViewportSize({width, height: 844});
+     await page.locator('#root').evaluate(root => { root.style.padding = '16px'; });
+     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+       'The queue fits at ' + width);
+     await reviewButton.press('Enter');
+     const panel = page.getByRole('region', {name: 'Submission Audit'});
+     await panel.waitFor();
+     assert(await panel.getByRole('heading',{name:'Submission Audit'}).evaluate(el => document.activeElement === el));
+     assert.equal(await panel.getByText('Planned Capacity', {exact:true}).count(), 0);
+     assert.equal(await panel.getByText('Client Effort', {exact:true}).count(), 0);
+     assert.equal(await panel.getByText('Non-billable', {exact:true}).count(),
+       pending.body.rows[0].entries.filter(entry => !entry.billable).length);
+     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+       'The audit panel fits at ' + width);
+     await panel.getByRole('button',{name:'Request changes'}).click();
+     const correction = page.getByRole('dialog');
+     await correction.getByLabel('Rejection reason').waitFor();
+     assert(await correction.evaluate(el => el.scrollWidth <= el.clientWidth));
+     await page.keyboard.press('Escape');
+     await correction.waitFor({state:'hidden'});
+     assert(await panel.getByRole('button',{name:'Request changes'}).evaluate(el => document.activeElement === el));
+     await panel.getByRole('button',{name:'Close submission'}).click();
+     assert(await reviewButton.evaluate(el => document.activeElement === el));
+   }
    await page.locator('select').nth(1).selectOption('Approved');
    await page.locator('tbody tr').filter({hasText:'2020-03-15'}).waitFor();
    assert.equal(await page.locator('tbody tr').filter({hasText:today}).count(),0);
    await page.locator('select').nth(1).selectOption('Submitted');
    await page.locator('tbody tr').filter({hasText:today}).waitFor();
    await page.locator('select').first().selectOption(today);
-   const exportButton = page.getByRole('button',{name:'Ops Export',exact:true});
+   const exportButton = page.getByRole('button',{name:'Export CSV',exact:true});
    const saveFile = async () => {
      const download=page.waitForEvent('download'), pending=exportResponse(page);
      await exportButton.click();
@@ -164,19 +190,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await pool.query('drop trigger synthetic_refuse_ops_audit on audit_logs; drop function synthetic_refuse_ops_audit()');
    }
    assert.deepEqual(await counts(),{history:1,audits:1},'denial and audit rollback leave both receipt counts unchanged');
-   const projectSearch=page.getByPlaceholder('Project or client...');
+   const projectSearch=page.getByPlaceholder('Search by keyword');
    await projectSearch.fill(roots.project.name);
    const filtered=await saveFile();
    assert.equal(filtered.csv,csv);
    assert.equal(filtered.filters.projectSearch,roots.project.name);
    await projectSearch.fill('');
-   await page.getByPlaceholder('Search by consultant name...').fill('synthetic-no-matching-worker');
+   await page.getByPlaceholder('Search by name').fill('synthetic-no-matching-worker');
+   await page.getByText('No matching submissions', {exact:true}).waitFor();
    const empty=await saveFile();
    assert.deepEqual(parseCsv(empty.csv),[headers],'Empty export has headers and no fabricated row');
    assert.equal(empty.filters.workerSearch,'synthetic-no-matching-worker');
    assert.deepEqual(await counts(),{history:3,audits:3});
    assert.deepEqual(await sourceSnapshot(),before,'Export does not modify work or approval evidence');
-   await page.getByPlaceholder('Search by consultant name...').fill('');
+   await page.getByPlaceholder('Search by name').fill('');
    let committed, releaseReceipt, responseReleased;
    const whenCommitted=new Promise(resolve=>{ committed=resolve; });
    const waitForRelease=new Promise(resolve=>{ releaseReceipt=resolve; });
@@ -196,7 +223,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await exportButton.click();
      assert.equal(await whenCommitted,200);
      assert.deepEqual(await counts(),{history:4,audits:4});
-     await page.getByPlaceholder('Search by consultant name...').fill('synthetic-new-filter');
+     await page.getByPlaceholder('Search by name').fill('synthetic-new-filter');
    } finally { releaseReceipt(); }
    await whenReleased;
    await page.unroute(heldRoute);
@@ -228,13 +255,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    `,[largeWorker,roots.project.id]);
    await page.reload();
    await page.locator('tbody tr').filter({hasText:largeWorkerName}).first().waitFor();
-   await page.getByPlaceholder('Search by consultant name...').fill(largeWorkerName);
+   await page.getByPlaceholder('Search by name').fill(largeWorkerName);
    await page.waitForFunction(() => document.querySelector('tbody').rows.length===125);
    const largeDownload=page.waitForEvent('download'), largeAudit=exportResponse(page);
    const responsive = await exportButton.evaluate(button => new Promise(resolve => {
      button.click();
      setTimeout(() => {
-       const input = document.querySelector('input[placeholder="Search by consultant name..."]');
+       const input = document.querySelector('input[placeholder="Search by name"]');
        input.focus();
        resolve(button.disabled && document.activeElement === input);
      }, 0);
@@ -266,7 +293,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await reloadApprovals.click();
    const submittedRow = page.locator('tbody tr').filter({hasText:today});
    await submittedRow.click();
-   await page.getByRole('button',{name:'Flag Review'}).click();
+   await page.getByRole('button',{name:'Request changes'}).click();
    await page.locator('textarea').fill('Synthetic correction');
    let decisions = 0;
    page.on('request', req => { if (req.method()==='PATCH' && new URL(req.url()).pathname.endsWith('/status')) decisions++; });
@@ -327,7 +354,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await teamPage.goto(fixtureServer.url+'/tests/fixtures/timesheet-export.html');
      await teamPage.locator('tbody tr').filter({hasText:today}).click();
      const leadExport=exportResponse(teamPage);
-     await teamPage.getByRole('button',{name:'Ops Export',exact:true}).click();
+     await teamPage.getByRole('button',{name:'Export CSV',exact:true}).click();
      const leadCsv=await leadExport;
      assert.equal(leadCsv.status(),200);
      const leadCommand=leadCsv.request().postDataJSON();

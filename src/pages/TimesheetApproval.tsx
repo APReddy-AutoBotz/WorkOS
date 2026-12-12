@@ -9,7 +9,7 @@ import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
 import {WorkCaptureWarnings} from '../components/WorkCaptureWarnings';
 import {WorkSubmissionHistory} from '../components/WorkSubmissionHistory';
 import { WorkSubmissionAssurance } from '../components/WorkSubmissionAssurance';
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import { timesheetService, employeeService, projectService, adminService, allocationService } from '../services/api';
@@ -24,21 +24,16 @@ import {
   Search,
   Download,
   AlertTriangle,
-  ArrowUpRight,
+  X,
   ChevronRight,
-  Info,
   Layers,
-  LayoutGrid,
-  FileText,
-  ShieldCheck,
-  Send
+  Inbox
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'motion/react';
 import {canonicalHours} from '../../shared/work-hours.mjs';
 const formatHours=(value:number)=>`${canonicalHours(value)}h`;
 
-import { productConfig } from '../config/productConfig';
+import { termTitle } from '../config/terminology';
 const sheetKey = (sheet: TimesheetSummary) => sheet.id || `${sheet.employeeId}:${sheet.weekEnding}`;
 type DecisionResult = {key: string; label: string; status: string; outcome: string};
 const reviewChanged = (error: unknown) => error instanceof ApiClientError && error.code === 'WORK_REVIEW_VERSION_CHANGED';
@@ -70,6 +65,10 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [weekOptions, setWeekOptions] = useState<string[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const correctionDialog = useRef<HTMLDialogElement>(null);
+  const correctionButton = useRef<HTMLButtonElement>(null);
   const [rejectionTarget, setRejectionTarget] = useState<TimesheetSummary | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [rejectionError, setRejectionError] = useState('');
@@ -195,6 +194,25 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const selectedTimesheet = filteredTimesheets.find(t => `${t.employeeId}:${t.weekEnding}` === selectedId);
   const submittedFilteredTimesheets = filteredTimesheets.filter(ts => ts.status === 'Submitted');
 
+  useEffect(() => {
+    if (!selectedId) return;
+    detailHeading.current?.focus({preventScroll: true});
+    detailHeading.current?.scrollIntoView({block: 'nearest'});
+  }, [selectedId]);
+
+  useLayoutEffect(() => {
+    const dialog = correctionDialog.current;
+    if (!dialog || !rejectionTarget) return;
+    dialog.showModal();
+    dialog.querySelector('textarea')?.focus();
+    return () => dialog.close();
+  }, [rejectionTarget]);
+
+  const closeDetails = () => {
+    setSelectedId(null);
+    returnButton.current?.focus();
+  };
+
   const refreshTimesheets = async () => {
     if (!isCurrent()) return false;
     const tsData = await timesheetService.getApprovalDesk(statusFilter, selectedWeek);
@@ -215,6 +233,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       await operation();
     } catch (error) {
       if (isCurrent()) {
+        setRejectionTarget(null);
         setNeedsReload(true);
         setActionNotice(reviewChanged(error) ? 'This timesheet changed after you reviewed it. Reload approvals and review the revised work.' :
           'The latest decision status could not be confirmed. Reload approvals before retrying.');
@@ -252,6 +271,8 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   };
 
   const closeRejectModal = () => {
+    correctionDialog.current?.close();
+    correctionButton.current?.focus();
     setRejectionTarget(null);
     setRejectionReason('');
     setRejectionError('');
@@ -352,8 +373,8 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
 
   if (loading) {
     return (
-      <div className="h-[60vh] flex items-center justify-center">
-        <Clock className="animate-spin text-primary" size={32} />
+      <div role="status" className="flex h-[60vh] items-center justify-center gap-3 text-sm">
+        <Clock aria-hidden="true" className="animate-spin text-primary" size={24} /> Loading approvals
       </div>
     );
   }
@@ -365,33 +386,30 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
     </div>
   );
 
-  const roleTitle = user?.role === 'Admin' ? 'Timesheet Governance' : 'Timesheet Approval Desk';
-  const roleSubtitle = user?.role === 'CountryDirector'
-    ? 'Reviewing timesheets for resources mapped to your region/projects.'
-    : user?.role === 'Admin'
-      ? 'Full oversight of practice-wide effort compliance and audit trail.'
-      : 'Review and approve consultant contributions for the current period.';
+  const roleTitle = `${termTitle('worklog')} approvals`;
+  const roleSubtitle = 'Review submitted work, check the evidence and return entries that need correction.';
+  const filtered = Boolean(searchQuery || projectQuery || selectedWeek || statusFilter !== 'Submitted');
+  const locked = busy || Boolean(preview || rejectionTarget);
 
   return (
     <div className="animate-in fade-in duration-500 pb-12 relative">
       <PageHeader
         title={roleTitle}
         subtitle={roleSubtitle}
-        breadcrumb={['Operations', 'Allocations & Timesheets']}
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex w-full flex-wrap items-center gap-2">
              <button
                 onClick={handleExport}
-                disabled={!canExport || exporting || changingFilter} aria-busy={exporting}
-                className="btn-secondary py-2.5 px-5 flex items-center gap-2"
+                disabled={!canExport || exporting || changingFilter || busy || !!preview || !!rejectionTarget || needsReload} aria-busy={exporting}
+                className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3 text-sm"
              >
-                <Download size={14} /> {exporting ? 'Preparing export…' : 'Ops Export'}
+                <Download size={14} /> {exporting ? 'Preparing export…' : 'Export CSV'}
              </button>
              {ROUTE_ROLES.timesheetApproval.some(role => role === user?.role) && hasPermission(user, 'timesheets.approve') && (
                <button
                   disabled={busy || needsReload || !!preview || !!rejectionTarget || !submittedFilteredTimesheets.length}
                   onClick={() => { if (isCurrent()) { setResults([]); setActionNotice(''); setPreview(submittedFilteredTimesheets); } }}
-                  className="btn-primary py-2.5 px-5 flex items-center gap-2 shadow-lg shadow-primary/20"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-slate-dark px-3 text-sm font-semibold text-white disabled:opacity-50"
                >
                   <CheckCircle2 size={14} /> Bulk Approve
                </button>
@@ -401,18 +419,19 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       />
 
       {preview && (
-        <section aria-label="Bulk approval preview" className="mt-4 rounded-lg border p-4">
+        <section aria-label="Bulk approval preview" className="my-4 space-y-3 rounded-xl border border-border-light bg-white p-5 text-sm [overflow-wrap:anywhere]">
           <p>Approve {preview.length} submitted timesheet{preview.length === 1 ? '' : 's'} from the selected filters?</p>
-          <details><summary>Review selected timesheets</summary><ul>
+          <details className="max-h-56 overflow-auto"><summary className="cursor-pointer font-semibold text-heading">Review selected timesheets</summary><ul>
             {preview.map(ts => <li key={sheetKey(ts)}>{ts.employeeName} · {ts.weekEnding}</li>)}
           </ul></details>
-          <button className="btn-primary" onClick={() => runDecision(handleBulkApprove)}>Confirm bulk approval</button>
-          <button className="btn-secondary" onClick={() => setPreview(null)}>Cancel</button>
+          <button className="btn-primary mr-2" disabled={busy || needsReload} onClick={() => runDecision(handleBulkApprove)}>Confirm bulk approval</button>
+          <button className="btn-secondary" disabled={busy} onClick={() => setPreview(null)}>Cancel</button>
         </section>
       )}
       {actionNotice && (
-        <div className="mt-4 flex items-start justify-between gap-4 rounded-2xl border border-emerald-100 bg-emerald-50 px-5 py-4 text-sm font-semibold text-emerald-800 shadow-sm">
-          <div role="status">{actionNotice}
+        <div className={cn("my-4 flex flex-wrap items-start gap-3 rounded-xl border p-4 text-sm [overflow-wrap:anywhere]",
+          needsReload ? "border-amber-300 bg-amber-50 text-amber-950" : "border-border-light bg-white text-heading")}>
+          <div role="status" className="min-w-0 flex-auto">{actionNotice}
             {results.length > 0 && <details><summary>View individual outcomes</summary><ul>
               {results.map(row => <li key={row.key}>{row.label} · {row.status} · {row.outcome}</li>)}
             </ul></details>}
@@ -424,196 +443,179 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         </div>
       )}
 
-      <div className="mt-8 flex flex-col lg:flex-row gap-8">
-        {/* Main List */}
-        <div className="flex-1 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-border-light shadow-sm">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-              <input
-                type="text"
-                placeholder="Search by consultant name..."
-                value={searchQuery}
-                onChange={(e) => { invalidateExport(); setSearchQuery(e.target.value); }}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-10 pr-4 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Project or client..."
-                value={projectQuery}
-                onChange={(e) => { invalidateExport(); setProjectQuery(e.target.value); }}
-                className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold text-heading outline-none focus:ring-2 focus:ring-primary/20"
-              />
-              <select
-                value={weekFilter}
-                disabled={busy || !!preview || !!rejectionTarget || exporting}
-                onChange={(e) => {
-                  setSelectedId(null);
-                  invalidateExport();
-                  setWeekFilter(e.target.value);
-                }}
-                className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-heading outline-none focus:ring-2 focus:ring-primary/20"
-              >
+      <div className="mt-5 flex flex-col items-start gap-5 xl:flex-row">
+        <section aria-label="Approval queue" className="w-full min-w-0 flex-1 overflow-clip rounded-2xl border border-border-light bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-5">
+            <h2 className="text-base font-semibold">Review queue</h2>
+            <p className="text-sm tabular-nums text-body" aria-live="polite">
+              {changingFilter ? 'Updating queue…' : `${filteredTimesheets.length} shown · ${submittedFilteredTimesheets.length} awaiting review`}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 p-4 min-[400px]:grid-cols-2 sm:p-5">
+            <label className="min-w-0 text-xs font-medium min-[400px]:col-span-2 sm:col-span-1">
+              {termTitle('employee')}
+              <span className="relative mt-1.5 block">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-body" size={16} />
+                <input type="text" placeholder="Search by name" disabled={locked} value={searchQuery}
+                  onChange={e => { setSelectedId(null); invalidateExport(); setSearchQuery(e.target.value); }}
+                  className="approval-filter pl-9" />
+              </span>
+            </label>
+            <label className="min-w-0 text-xs font-medium min-[400px]:col-span-2 sm:col-span-1">
+              {termTitle('project')} or client
+              <input type="text" placeholder="Search by keyword" disabled={locked} value={projectQuery}
+                onChange={e => { setSelectedId(null); invalidateExport(); setProjectQuery(e.target.value); }}
+                className="approval-filter mt-1.5" />
+            </label>
+            <label className="min-w-0 text-xs font-medium">
+              Week ending
+              <select value={weekFilter} disabled={locked || exporting} className="approval-filter mt-1.5"
+                onChange={e => { setSelectedId(null); invalidateExport(); setWeekFilter(e.target.value); }}>
                 <option value="All Weeks">All Weeks</option>
                 {weekOptions.map(week => <option key={week} value={week}>{week}</option>)}
               </select>
-              <select
-                value={statusFilter}
-                disabled={busy || !!preview || !!rejectionTarget || exporting}
-                onChange={(e) => {
-                  setSelectedId(null);
-                  invalidateExport();
-                  setStatusFilter(e.target.value as ApprovalDeskStatus);
-                }}
-                className="bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-heading outline-none focus:ring-2 focus:ring-primary/20"
-              >
+            </label>
+            <label className="min-w-0 text-xs font-medium">
+              Status
+              <select value={statusFilter} disabled={locked || exporting} className="approval-filter mt-1.5"
+                onChange={e => { setSelectedId(null); invalidateExport(); setStatusFilter(e.target.value as ApprovalDeskStatus); }}>
                 <option value="All">All Statuses</option>
                 <option value="Submitted">Pending Review</option>
                 <option value="Approved">Approved</option>
                 <option value="Rejected">Flagged</option>
               </select>
-            </div>
+            </label>
           </div>
 
-          <div className="bg-white border border-border-light rounded-3xl overflow-hidden shadow-sm">
-            <table className="w-full text-left" aria-busy={changingFilter}>
-              <thead className="bg-slate-50 border-b border-border-light">
+          <div className="approval-queue">
+            <table className="w-full text-left text-sm" aria-busy={changingFilter} aria-label="Timesheet submissions">
+              <thead className="border-y border-border-light bg-bg-secondary text-xs text-body">
                 <tr>
-                  <th className="py-5 px-8 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Consultant</th>
-                  <th className="py-5 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Week Ending</th>
-                  <th className="py-5 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Hours</th>
-                  <th className="py-5 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Status</th>
-                  <th className="py-5 px-8 text-[10px] font-bold text-right uppercase tracking-widest">Action</th>
+                  <th scope="col">{termTitle('employee')}</th>
+                  <th scope="col">Week ending</th>
+                  <th scope="col">Hours</th>
+                  <th scope="col">Status</th>
+                  <th scope="col"><span className="sr-only">Review</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-light">
-                {filteredTimesheets.map((ts) => (
-                  <tr
-                    key={`${ts.employeeId}:${ts.weekEnding}`}
-                    className={cn(
-                      "hover:bg-slate-50/50 transition-colors cursor-pointer group",
-                      selectedId === `${ts.employeeId}:${ts.weekEnding}` && "bg-orange-50/30"
-                    )}
-                    onClick={() => {
-                      const key = `${ts.employeeId}:${ts.weekEnding}`;
-                      if (isCurrent()) setSelectedId(selectedId === key ? null : key);
-                    }}
-                  >
-                    <td className="py-5 px-8">
-                       <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center font-bold text-xs text-primary">
-                             {ts.employeeName.split(' ').map(n => n[0]).join('')}
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-heading group-hover:text-primary transition-colors">{ts.employeeName}</p>
-                            <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Practice Unit</p>
-                          </div>
-                       </div>
-                    </td>
-                    <td className="py-5 px-6">
-                      <p className="text-xs font-mono font-medium text-body">{ts.weekEnding}</p>
-                    </td>
-                    <td className="py-5 px-6 text-center">
-                      <div className="flex flex-col items-center">
-                        <span className="text-sm font-bold text-heading">{formatHours(ts.totalHours)}</span>
-                        <span className="text-[10px] text-success font-bold">{formatHours(ts.billableHours)} Billable</span>
-                      </div>
-                    </td>
-                    <td className="py-5 px-6">
-                      <Badge variant={ts.status === 'Submitted' ? 'neutral' : ts.status === 'Approved' ? 'success' : 'danger'}>
-                        {ts.status === 'Submitted' ? 'Pending Approval' : ts.status}
-                      </Badge>
-                    </td>
-                    <td className="py-5 px-8 text-right">
-                       <button className="p-2 text-gray-300 group-hover:text-primary hover:bg-orange-50 rounded-lg transition-all">
-                          <ChevronRight size={18} />
-                       </button>
-                    </td>
-                  </tr>
-                ))}
+                {filteredTimesheets.map(ts => {
+                  const key = `${ts.employeeId}:${ts.weekEnding}`;
+                  const expanded = selectedId === key;
+                  return (
+                    <tr key={key} className={cn("cursor-pointer hover:bg-bg-secondary", expanded && "bg-bg-secondary")}
+                      onClick={event => {
+                        if (locked || !isCurrent()) return;
+                        returnButton.current = event.currentTarget.querySelector('button');
+                        setSelectedId(expanded ? null : key);
+                      }}>
+                      <td>
+                        <p className="font-semibold text-heading [overflow-wrap:anywhere]">{ts.employeeName}</p>
+                      </td>
+                      <td className="tabular-nums">
+                        <span className="approval-field-label">Week ending</span>{ts.weekEnding}
+                      </td>
+                      <td className="tabular-nums">
+                        <span className="font-semibold text-heading">{formatHours(ts.totalHours)}</span>
+                        <span className="block text-xs">{formatHours(ts.billableHours)} billable</span>
+                      </td>
+                      <td>
+                        <Badge variant={ts.status === 'Submitted' ? 'neutral' : ts.status === 'Approved' ? 'success' : 'danger'}>
+                          {ts.status === 'Submitted' ? 'Pending Approval' : ts.status}
+                        </Badge>
+                      </td>
+                      <td>
+                        <button type="button" aria-expanded={expanded} disabled={locked}
+                          aria-controls={expanded ? 'submission-detail' : undefined}
+                          aria-label={`${expanded ? 'Close' : 'Review'} ${ts.employeeName} for ${ts.weekEnding}`}
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-sm font-semibold text-heading hover:bg-white">
+                          <span className="approval-field-label">{expanded ? 'Close' : 'Review'}</span>
+                          <ChevronRight size={17} aria-hidden="true" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+            {!changingFilter && !filteredTimesheets.length && (
+              <div className="space-y-2 px-4 py-10 text-center">
+                <Inbox size={28} className="mx-auto text-body" aria-hidden="true" />
+                <h3 className="font-semibold">{filtered ? 'No matching submissions' : 'No pending submissions'}</h3>
+                <p className="text-sm">{filtered ? 'Change the filters to see more work.' : 'Submitted work in your scope will appear here.'}</p>
+                {filtered && <button type="button" className="btn-secondary text-sm" disabled={locked || exporting}
+                  onClick={() => {
+                    invalidateExport();
+                    setSelectedId(null);
+                    setSearchQuery('');
+                    setProjectQuery('');
+                    setWeekFilter('All Weeks');
+                    setStatusFilter('Submitted');
+                  }}>Reset filters</button>}
+              </div>
+            )}
           </div>
-        </div>
+        </section>
 
-        {/* Review Panel */}
-        <AnimatePresence>
-          {selectedId && selectedTimesheet && (
-            <motion.div
-              initial={{ opacity: 0, x: 50 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 50 }}
-              className="w-full lg:w-[450px] bg-white border border-border-light rounded-3xl shadow-2xl p-8 sticky top-24 self-start h-[calc(100vh-160px)] flex flex-col"
-            >
-              <div className="flex items-center justify-between mb-8">
+        {selectedTimesheet && (
+          <section id="submission-detail" aria-labelledby="submission-title"
+            className="approval-detail w-full min-w-0 rounded-2xl border border-border-light bg-white p-4 shadow-sm [overflow-wrap:anywhere] sm:p-5 xl:w-[26rem] xl:shrink-0"
+            onKeyDown={event => { if (event.key === 'Escape' && !locked) closeDetails(); }}>
+              <div className="mb-4 flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-lg font-bold text-heading">Submission Audit</h3>
-                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">{`${productConfig.terminology.regionalOwner} Review`}</p>
+                  <h2 id="submission-title" tabIndex={-1} ref={detailHeading} className="scroll-mt-4 text-lg font-semibold">Submission Audit</h2>
+                  <p className="mt-1 text-sm font-semibold text-heading">{selectedTimesheet.employeeName}</p>
+                  <p className="mt-0.5 text-xs text-body">Week ending {selectedTimesheet.weekEnding}</p>
                 </div>
-                <button
-                  onClick={() => setSelectedId(null)}
-                  className="p-2 hover:bg-slate-50 rounded-xl transition-colors text-gray-400"
-                >
-                  <ArrowUpRight size={18} />
-                </button>
+                <button type="button" aria-label="Close submission" disabled={locked} onClick={closeDetails}
+                  className="shell-action text-body hover:bg-bg-secondary"><X size={19} /></button>
               </div>
 
-              <div className="space-y-8 overflow-y-auto pr-2 flex-1">
-                <div className="flex items-center gap-4 p-4 bg-slate-50 rounded-2xl border border-border-light">
-                   <div className="w-12 h-12 rounded-xl bg-white border border-border-light flex items-center justify-center font-bold text-primary shadow-sm text-lg">
-                      {selectedTimesheet.employeeName.split(' ').map(n => n[0]).join('')}
-                   </div>
-                   <div>
-                     <WorkCaptureWarnings warnings={selectedTimesheet.captureWarnings}/>
-              <WorkSubmissionAssurance assurance={selectedTimesheet.workAssurance} status={selectedTimesheet.status} entryCheck={selectedTimesheet.duplicateEntryCheck} />
-              {selectedTimesheet.id&&<div key={`${selectedTimesheet.id}:${selectedTimesheet.writeToken}`}><WorkSubmissionHistory timesheetId={selectedTimesheet.id} expectedEmployeeId={selectedTimesheet.employeeId} directReportReview={user?.role === 'TeamLead'}/></div>}
-                     <h4 className="font-bold text-heading">{selectedTimesheet.employeeName}</h4>
-                     <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Period: {selectedTimesheet.weekEnding}</p>
-                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="p-4 rounded-2xl border border-gray-100 space-y-1">
-                    <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">Planned Capacity</p>
-                    <p className="text-xl font-bold text-heading">40.0h</p>
+              <div className="min-h-0 space-y-4 approval-evidence">
+                <dl className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-border-light bg-bg-secondary p-3">
+                    <dt className="text-xs">Logged hours</dt>
+                    <dd className="mt-1 text-xl font-semibold tabular-nums text-heading">{formatHours(selectedTimesheet.totalHours)}</dd>
                   </div>
-                  <div className="p-4 rounded-2xl border border-gray-100 space-y-1">
-                    <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">Logged Effort</p>
-                    <p className="text-xl font-bold text-primary">{formatHours(selectedTimesheet.totalHours)}</p>
+                  <div className="rounded-xl border border-border-light bg-bg-secondary p-3">
+                    <dt className="text-xs">Billable hours</dt>
+                    <dd className="mt-1 text-xl font-semibold tabular-nums text-heading">{formatHours(selectedTimesheet.billableHours)}</dd>
                   </div>
-                </div>
-
+                </dl>
+                <WorkCaptureWarnings warnings={selectedTimesheet.captureWarnings}/>
+                <WorkSubmissionAssurance assurance={selectedTimesheet.workAssurance} status={selectedTimesheet.status} entryCheck={selectedTimesheet.duplicateEntryCheck} />
+                {selectedTimesheet.id && <div key={`${selectedTimesheet.id}:${selectedTimesheet.writeToken}`}>
+                  <WorkSubmissionHistory timesheetId={selectedTimesheet.id} expectedEmployeeId={selectedTimesheet.employeeId} directReportReview={user?.role === 'TeamLead'}/>
+                </div>}
                 <div className="space-y-4">
-                  <h5 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-2">
-                    <Layers size={14} /> Effort Breakdown
-                  </h5>
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-heading">
+                    <Layers size={16} /> Effort Breakdown
+                  </h3>
                   <div className="space-y-3">
                     {selectedTimesheet.entries.map((entry, idx) => (
                       <div key={idx} className="p-4 border border-slate-50 rounded-xl hover:border-border-light transition-all">
-                        <div className="flex justify-between items-start mb-2">
+                        <div className="mb-2 flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-xs font-bold text-heading truncate">
-                                {entry.workType === 'Project Work' ? entry.projectName : (entry as any).clientName || entry.workType}
+                            <p className="text-sm font-semibold text-heading">
+                                {entry.workType === 'Project Work' ? entry.projectName || entry.workType : entry.clientName || entry.workType}
                             </p>
-                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                            <p className="mt-1 text-xs text-body">
                               {entry.workType} {entry.category && `• ${entry.category}`}
                             </p>
                           </div>
-                          <span className="text-xs font-bold text-primary tabular-nums">{formatHours(entry.hours)}</span>
+                          <span className="max-w-[45%] shrink-0 text-sm font-semibold tabular-nums text-heading">{formatHours(entry.hours)}</span>
                         </div>
                         <WorkCategory value={entry.categoryReference} code={entry.categoryCode}/><WorkSourceIdentity value={entry.sourceIdentity}/>
                         {entry.remark && (
                           <div className="mt-2 bg-slate-50 p-3 rounded-lg border border-slate-100 italic">
-                             <p className="text-[10px] text-slate-600 leading-relaxed font-medium">"{entry.remark}"</p>
+                             <p className="whitespace-pre-wrap text-sm leading-relaxed text-body">"{entry.remark}"</p>
                           </div>
                         )}
                         <div className="mt-3 pt-3 border-t border-slate-50 flex items-center justify-between">
-                           <Badge variant="success" className="text-[9px] py-0.5">
-                              Client Effort
+                           <Badge variant={entry.billable ? 'success' : 'neutral'}>
+                              {entry.billable ? 'Billable' : 'Non-billable'}
                            </Badge>
-                           <span className="text-[9px] text-gray-400 font-mono italic">{entry.date}</span>
+                           <span className="text-xs tabular-nums text-body">{entry.date}</span>
                         </div>
                       </div>
                     ))}
@@ -622,16 +624,16 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
               </div>
 
               {selectedTimesheet.status === 'Submitted' ? (
-                <div className="pt-8 border-t border-gray-100 mt-auto grid grid-cols-2 gap-4">
+                <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border-light pt-4 text-sm">
                   <button
-                    disabled={busy || needsReload || !!preview} onClick={() => openRejectModal(selectedTimesheet)}
-                    className="btn-secondary py-3 flex items-center justify-center gap-2 text-danger hover:bg-red-50 hover:border-red-100"
+                    ref={correctionButton} disabled={busy || needsReload || !!preview} onClick={() => openRejectModal(selectedTimesheet)}
+                    className="btn-secondary flex items-center justify-center gap-1 px-2 py-3 text-red-800"
                   >
-                    <XCircle size={16} /> Flag Review
+                    <XCircle size={16} /> Request changes
                   </button>
                   <button
                     disabled={busy || needsReload || !!preview} onClick={() => runDecision(() => handleApprove(selectedTimesheet))}
-                    className="btn-primary py-3 flex items-center justify-center gap-2 shadow-lg shadow-primary/20"
+                    className="flex items-center justify-center gap-1 rounded-lg bg-slate-dark px-2 py-3 font-semibold text-white disabled:opacity-50"
                   >
                     <CheckCircle2 size={16} /> Approve
                   </button>
@@ -643,86 +645,61 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                   </div>
                 </div>
               )}
-            </motion.div>
-          )}
-        </AnimatePresence>
+          </section>
+        )}
       </div>
 
-      {!selectedId && (
-        <div className="mt-12 bg-slate-dark text-white rounded-2xl p-8 flex items-center gap-6 shadow-xl relative overflow-hidden">
-           <div className="absolute top-0 right-0 p-4 opacity-5">
-              <ShieldCheck size={120} />
-           </div>
-           <div className="p-4 bg-primary text-white rounded-2xl shadow-lg relative z-10">
-              <Info size={24} />
-           </div>
-           <div className="relative z-10">
-             <h4 className="text-lg font-bold text-white">Director Approval Governance</h4>
-             <p className="text-sm text-white/60 mt-1 leading-relaxed max-w-2xl font-medium">{`
-               ${productConfig.terminology.regionalOwner}s must review project hours and client miscellaneous tasks. Actual utilization calculations
-               are strictly derived from these approved client efforts. Internal company activities are not tracked in this module.
-             `}</p>
-           </div>
-        </div>
+      {!selectedTimesheet && (
+        <p className="mt-4 text-sm leading-6 text-body">
+          Review the work category, hours and supporting evidence before deciding. Approved work can include non-billable time.
+        </p>
       )}
 
-      <AnimatePresence>
-        {rejectionTarget && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-6 backdrop-blur-sm"
-            onClick={closeRejectModal}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 24, scale: 0.98 }}
-              className="w-full max-w-xl rounded-3xl border border-border-light bg-white p-7 shadow-2xl"
-              onClick={(event) => event.stopPropagation()}
-            >
+      {rejectionTarget && (
+        <dialog ref={correctionDialog} aria-labelledby="correction-heading"
+          onCancel={event => { event.preventDefault(); if (!busy) closeRejectModal(); }}
+          className="fixed inset-0 m-auto max-h-[90dvh] w-[min(32rem,calc(100vw-2rem))] max-w-none overflow-y-auto rounded-2xl bg-white p-5 text-body shadow-xl backdrop:bg-black/50">
               <div className="flex items-start gap-4">
                 <div className="rounded-2xl bg-red-50 p-3 text-danger">
                   <AlertTriangle size={22} />
                 </div>
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-slate-400">Send Back For Correction</p>
-                  <h3 className="mt-1 text-xl font-bold text-heading">{rejectionTarget.employeeName}</h3>
-                  <p className="mt-1 text-sm font-medium text-body">Week ending {rejectionTarget.weekEnding}. The employee will see this reason when correcting the timesheet.</p>
+                  <h3 id="correction-heading" className="mt-1 [overflow-wrap:anywhere] text-xl font-bold text-heading">Return work for {rejectionTarget.employeeName}</h3>
+                  <p className="mt-1 text-sm font-medium text-body">Week ending {rejectionTarget.weekEnding}. The person who submitted this work will see this reason when correcting the timesheet.</p>
                 </div>
               </div>
 
-              <label className="mt-6 block text-[10px] font-bold uppercase tracking-widest text-slate-400">
+              <label htmlFor="correction-reason" className="mt-6 block text-sm font-semibold text-heading">
                 Rejection reason
               </label>
               <textarea
+                id="correction-reason"
+                aria-invalid={Boolean(rejectionError)}
+                aria-describedby={rejectionError ? 'correction-error' : undefined}
                 value={rejectionReason}
                 onChange={(event) => {
                   setRejectionReason(event.target.value);
                   setRejectionError('');
                 }}
                 rows={5}
-                autoFocus
                 className="mt-2 w-full resize-none rounded-2xl border border-border-light bg-slate-50 p-4 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:bg-white focus:ring-4 focus:ring-primary/10"
-                placeholder="Example: Please split the client workshop hours by project and add remarks for the client misc task."
+                placeholder="Describe what needs to change."
               />
               {rejectionError && (
-                <p className="mt-2 text-xs font-semibold text-danger">{rejectionError}</p>
+                <p id="correction-error" role="alert" className="mt-2 text-sm font-semibold text-red-800">{rejectionError}</p>
               )}
 
-              <div className="mt-7 flex items-center justify-end gap-3">
-                <button onClick={closeRejectModal} className="btn-secondary px-5 py-3">
+              <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+                <button disabled={busy} onClick={closeRejectModal} className="btn-secondary px-5 py-3">
                   Cancel
                 </button>
                 <button disabled={busy || needsReload || !!preview} onClick={() => runDecision(confirmReject)} className="btn-primary px-5 py-3 shadow-lg shadow-primary/20">
                   Send Back
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </dialog>
+      )}
     </div>
   );
 };

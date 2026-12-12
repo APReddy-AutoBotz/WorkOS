@@ -2,6 +2,10 @@
 
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
+## Approval queue
+
+- Reviewers can filter by person, project, week and status on narrow screens. Each entry shows its billability. The detail view no longer assumes a 40-hour week or treats all logged work as client work.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.
