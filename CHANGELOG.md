@@ -54,6 +54,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Wrap header actions, improve breadcrumb navigation, scale report summaries to their container and increase status label contrast.
 
+## Dated planned utilization
+
+- Replace the fixed quarter, target and staffing claims with the dated planning band and measured group comparisons. Make each roster control visible on small screens and keep exports complete across pages.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

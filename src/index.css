@@ -159,6 +159,45 @@
     }
   }
 
+  .plan-filter {
+    @apply mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .plan-roster :is(th, td) {
+    @apply px-4 py-3 align-middle [overflow-wrap:anywhere];
+  }
+
+  .plan-label {
+    display: none;
+  }
+
+  @container (width < 42rem) {
+    .plan-roster thead {
+      @apply sr-only;
+    }
+
+    .plan-roster tbody {
+      display: block;
+    }
+
+    .plan-roster tbody tr {
+      @apply grid grid-cols-2 gap-3 p-4;
+    }
+
+    .plan-roster tbody td {
+      @apply min-w-0 p-0 align-top;
+    }
+
+    .plan-roster tbody td:first-child,
+    .plan-roster tbody td:nth-child(2) {
+      @apply col-span-2;
+    }
+
+    .plan-label {
+      @apply mb-1 block text-xs font-medium;
+    }
+  }
+
   .approval-filter {
     @apply block min-h-11 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-base font-normal text-heading disabled:opacity-60 sm:text-sm;
   }

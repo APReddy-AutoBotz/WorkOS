@@ -81,6 +81,10 @@ Legacy approval and delegation checks enforce current delegator authority and re
 
 ### Compare planned and approved utilization
 
+Open **Planned Utilization** and check the UTC date and planning band. The marker on both charts shows 100% allocation. The overload rule uses the configured upper threshold, which can differ from that marker. A person may belong to several groups. Compare their averages separately.
+
+**Filter by overload** selects plans above the band while keeping your other filters. The summary still shows the full scope. Both **Export Plan** and **CSV** include all matching rows in order, even when the table shows only 20. Clear the search and reset the three filters to include all measured plans.
+
 On the dashboard, select **All Regions** and **Review weekly actuals**. In **Current**, compare the UTC cutoff with the actual week endings shown. **View workers** takes you to a searchable list. Select **Not measured** to follow up on missing coverage. Search and coverage filters affect the list only. Use **Open monthly report** for the period’s worklogs and exports. That report counts all approved logs in the period, so its average can differ.
 
 The utilization overview shows how many workers contribute to average current utilization. A worker with approved zero billable hours contributes zero. A worker without a qualifying approved week stays in the population and is excluded from the average and current exceptions.
