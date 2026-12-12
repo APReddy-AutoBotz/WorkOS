@@ -51,6 +51,16 @@ Use the disposable PostgreSQL and browser fixture. Run `node tests/buyer-data-re
 
 Roll back by reverting the dashboard, search placeholder, scoped CSS and browser assertions together and rebuilding the client. No migration or record conversion is required.
 
+## Verify bounded approval history
+
+Use a disposable PostgreSQL instance and Chromium. Run `npm run test:timesheet-export-browser`, `npm run test:work-capture-role-journey`, `npm run test:current-role-postgres` and `npm run test:standard-profile-browser`.
+
+1. Select Approved and All Weeks on the Standard profile. Expect one filtered request and 100 rows. Load more with Enter and confirm 200 rows after two requests.
+2. Search for a worker or project. Filters cover the authorized history. The visible count determines the bulk preview and CSV selection. Load further pages before exporting a larger selection.
+3. If access or matching records change between pages, reload the desk and review the new selection. Check export history before repeating an interrupted export. Reconcile each partial decision from its recorded outcome.
+
+Deploy the server before the web bundle. The POST page reader has no write side effects. Keep the GET reader for compatibility. To roll back, restore the prior client first and then revert the page endpoint. No database change is required. Monitor query latency on larger portfolios because the revision still reads matching headers.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

@@ -18,6 +18,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Show portfolio totals, freshness, data quality and scoped weekly coverage separately. Use consistent regional headcounts, readable follow-ups and narrow-screen controls.
 
+## Bounded approval history
+
+- Filter the approval queue on the server. Load at most 100 detailed sheets per request, retain the ordered CSV selection and limit bulk preview to visible submissions.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

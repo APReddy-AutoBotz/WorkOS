@@ -12,8 +12,8 @@ import { WorkSubmissionAssurance } from '../components/WorkSubmissionAssurance';
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
-import { timesheetService, employeeService, projectService, adminService, allocationService } from '../services/api';
-import type {ApprovalDeskExportFilters, ApprovalDeskStatus} from '../services/api';
+import { timesheetService, adminService } from '../services/api';
+import type {ApprovalCursor, ApprovalDeskExportFilters, ApprovalDeskQuery, ApprovalDeskStatus} from '../services/api';
 import { authService } from '../services/authService';
 import { TimesheetSummary, Employee, Project, Allocation } from '../types';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
@@ -60,8 +60,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadedFilter, setLoadedFilter] = useState<{status: ApprovalDeskStatus; week?: string; localDemo?:true} | null>(null);
+  const [loadedFilter, setLoadedFilter] = useState<{query:ApprovalDeskQuery; localDemo?:true} | null>(null);
   const [weekOptions, setWeekOptions] = useState<string[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -127,37 +126,50 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [weekFilter, setWeekFilter] = useState('All Weeks');
   const [statusFilter, setStatusFilter] = useState<ApprovalDeskStatus>('Submitted');
   const selectedWeek = weekFilter === 'All Weeks' ? undefined : weekFilter;
-  const changingFilter = loadedFilter?.status !== statusFilter || loadedFilter?.week !== selectedWeek;
+  const query = useMemo<ApprovalDeskQuery>(() => ({
+    status:statusFilter, week:selectedWeek, workerSearch:searchQuery, projectSearch:projectQuery,
+  }), [statusFilter, selectedWeek, searchQuery, projectQuery]);
+  const changingFilter = loadedFilter?.query !== query;
+  const [nextCursor, setNextCursor] = useState<ApprovalCursor | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const pageRequest = useRef<AbortController | null>(null);
+  const firstNewRow = useRef<number | null>(null);
+  const queueBody = useRef<HTMLTableSectionElement>(null);
+  const queueHeading = useRef<HTMLHeadingElement>(null);
+
+  const loadFirstPage = useCallback(async (signal?: AbortSignal) => {
+    if (!isCurrent()) return false;
+    const page = await timesheetService.getApprovalDesk(query, null, signal);
+    if (signal?.aborted || !isCurrent()) return false;
+    if (page.localDemo) {
+      setEmployees(page.directory.employees);
+      setProjects(page.directory.projects);
+      setAllocations(page.directory.allocations);
+    }
+    setTimesheets(page.rows);
+    setWeekOptions(page.weeks);
+    setNextCursor(page.nextCursor);
+    setLoadedFilter({query, localDemo:page.localDemo});
+    return true;
+  }, [query, isCurrent]);
 
   useEffect(() => {
     const controller = new AbortController();
-    const fetchData = async () => {
-      try {
-        const [tsData, empData, projData, allocData] = await Promise.all([
-          timesheetService.getApprovalDesk(statusFilter, selectedWeek, controller.signal),
-          employeeService.getDirectory(),
-          projectService.getAll(),
-          allocationService.getAll(),
-        ]);
-        if (controller.signal.aborted || !isCurrent()) return;
-        setTimesheets(tsData.rows);
-        setWeekOptions(tsData.weeks);
-        setLoadedFilter({status:statusFilter, week:selectedWeek, localDemo:tsData.localDemo});
-        setEmployees(empData);
-        setProjects(projData);
-        setAllocations(allocData);
-      } catch {
-        if (!controller.signal.aborted && isCurrent()) setLoadFailed(true);
-      } finally {
-        if (!controller.signal.aborted && isCurrent()) setLoading(false);
-      }
+    const load = () => loadFirstPage(controller.signal).catch(() => {
+      if (!controller.signal.aborted && isCurrent()) setLoadFailed(true);
+    });
+    const timer = query.workerSearch || query.projectSearch ? window.setTimeout(load, 220) : undefined;
+    if (timer === undefined) void load();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      pageRequest.current?.abort();
     };
-    fetchData();
-    return () => controller.abort();
-  }, [isCurrent, statusFilter, selectedWeek]);
+  }, [loadFirstPage, query, isCurrent]);
 
   const filteredTimesheets = useMemo(() => {
     if (changingFilter) return [];
+    if (!loadedFilter?.localDemo) return timesheets;
     const employeesById = new Map<string, Employee>(employees.map(employee => [employee.id, employee]));
     const scopedEmployeeIds = new Set(filterEmployeesByOrgVisibility({
       user,
@@ -189,7 +201,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       const matchesStatus = statusFilter === 'All' || ts.status === statusFilter;
       return matchesWeek && matchesStatus && timesheetApprovalMatchesSearch(ts,searchQuery,projectQuery);
     });
-  }, [timesheets, employees, allocations, projects, searchQuery, projectQuery, weekFilter, statusFilter, user, changingFilter]);
+  }, [timesheets, employees, allocations, projects, searchQuery, projectQuery, weekFilter, statusFilter, user, changingFilter, loadedFilter]);
 
   const selectedTimesheet = filteredTimesheets.find(t => `${t.employeeId}:${t.weekEnding}` === selectedId);
   const submittedFilteredTimesheets = filteredTimesheets.filter(ts => ts.status === 'Submitted');
@@ -214,14 +226,42 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   };
 
   const refreshTimesheets = async () => {
-    if (!isCurrent()) return false;
-    const tsData = await timesheetService.getApprovalDesk(statusFilter, selectedWeek);
-    if (!isCurrent()) return false;
     invalidateExport();
-    setTimesheets(tsData.rows);
-    setWeekOptions(tsData.weeks);
-    return true;
+    return loadFirstPage();
   };
+
+  const loadMore = async () => {
+    if (pageRequest.current || !nextCursor || changingFilter || activeExport.current ||
+        decisionLock.current || preview || rejectionTarget || needsReload || !isCurrent()) return;
+    const controller = new AbortController();
+    pageRequest.current = controller;
+    setLoadingMore(true);
+    invalidateExport();
+    setSelectedId(null);
+    try {
+      const page = await timesheetService.getApprovalDesk(query, nextCursor, controller.signal);
+      if (controller.signal.aborted || !isCurrent()) return;
+      firstNewRow.current = filteredTimesheets.length;
+      setTimesheets(previous => [...previous, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } catch {
+      if (!controller.signal.aborted && isCurrent()) {
+        setTimesheets([]);
+        setNextCursor(null);
+        setLoadFailed(true);
+      }
+    } finally {
+      pageRequest.current = null;
+      if (!controller.signal.aborted && isCurrent()) setLoadingMore(false);
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (loadingMore || firstNewRow.current === null) return;
+    const row = queueBody.current?.rows.item(firstNewRow.current)?.querySelector('button');
+    firstNewRow.current = null;
+    (row ?? queueHeading.current)?.focus();
+  }, [loadingMore]);
 
   const runDecision = async (operation: () => Promise<void>) => {
     if (decisionLock.current || needsReload || !isCurrent()) return;
@@ -327,7 +367,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
 
   const canExport = loadedFilter?.localDemo || hasPermission(user,'reports.export');
   const handleExport = async () => {
-    if (!canExport || activeExport.current || changingFilter
+    if (!canExport || activeExport.current || pageRequest.current || changingFilter
       || observedExportSelection !== exportSelection.current || !isCurrent()) return;
     const scope = getOrganizationScope();
     if (!scope && !loadedFilter?.localDemo) return;
@@ -371,7 +411,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
     }
   };
 
-  if (loading) {
+  if (!loadFailed && !loadedFilter) {
     return (
       <div role="status" className="flex h-[60vh] items-center justify-center gap-3 text-sm">
         <Clock aria-hidden="true" className="animate-spin text-primary" size={24} /> Loading approvals
@@ -389,7 +429,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const roleTitle = `${termTitle('worklog')} approvals`;
   const roleSubtitle = 'Review submitted work, check the evidence and return entries that need correction.';
   const filtered = Boolean(searchQuery || projectQuery || selectedWeek || statusFilter !== 'Submitted');
-  const locked = busy || Boolean(preview || rejectionTarget);
+  const locked = loadingMore || busy || Boolean(preview || rejectionTarget);
 
   return (
     <div className="animate-in fade-in duration-500 pb-12 relative">
@@ -400,14 +440,14 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
           <div className="flex w-full flex-wrap items-center gap-2">
              <button
                 onClick={handleExport}
-                disabled={!canExport || exporting || changingFilter || busy || !!preview || !!rejectionTarget || needsReload} aria-busy={exporting}
+                disabled={!canExport || exporting || changingFilter || locked || needsReload} aria-busy={exporting}
                 className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3 text-sm"
              >
                 <Download size={14} /> {exporting ? 'Preparing export…' : 'Export CSV'}
              </button>
              {ROUTE_ROLES.timesheetApproval.some(role => role === user?.role) && hasPermission(user, 'timesheets.approve') && (
                <button
-                  disabled={busy || needsReload || !!preview || !!rejectionTarget || !submittedFilteredTimesheets.length}
+                  disabled={locked || exporting || needsReload || !submittedFilteredTimesheets.length}
                   onClick={() => { if (isCurrent()) { setResults([]); setActionNotice(''); setPreview(submittedFilteredTimesheets); } }}
                   className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-slate-dark px-3 text-sm font-semibold text-white disabled:opacity-50"
                >
@@ -421,6 +461,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       {preview && (
         <section aria-label="Bulk approval preview" className="my-4 space-y-3 rounded-xl border border-border-light bg-white p-5 text-sm [overflow-wrap:anywhere]">
           <p>Approve {preview.length} submitted timesheet{preview.length === 1 ? '' : 's'} from the selected filters?</p>
+          {nextCursor && <p>Only the submitted records shown in this queue are included. More results are available.</p>}
           <details className="max-h-56 overflow-auto"><summary className="cursor-pointer font-semibold text-heading">Review selected timesheets</summary><ul>
             {preview.map(ts => <li key={sheetKey(ts)}>{ts.employeeName} · {ts.weekEnding}</li>)}
           </ul></details>
@@ -446,7 +487,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       <div className="mt-5 flex flex-col items-start gap-5 xl:flex-row">
         <section aria-label="Approval queue" className="w-full min-w-0 flex-1 overflow-clip rounded-2xl border border-border-light bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-5">
-            <h2 className="text-base font-semibold">Review queue</h2>
+            <h2 ref={queueHeading} tabIndex={-1} className="text-base font-semibold">Review queue</h2>
             <p className="text-sm tabular-nums text-body" aria-live="polite">
               {changingFilter ? 'Updating queue…' : `${filteredTimesheets.length} shown · ${submittedFilteredTimesheets.length} awaiting review`}
             </p>
@@ -456,14 +497,14 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
               {termTitle('employee')}
               <span className="relative mt-1.5 block">
                 <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-body" size={16} />
-                <input type="text" placeholder="Search by name" disabled={locked} value={searchQuery}
+                <input type="text" maxLength={200} placeholder="Search by name" disabled={locked} value={searchQuery}
                   onChange={e => { setSelectedId(null); invalidateExport(); setSearchQuery(e.target.value); }}
                   className="approval-filter pl-9" />
               </span>
             </label>
             <label className="min-w-0 text-xs font-medium min-[400px]:col-span-2 sm:col-span-1">
               {termTitle('project')} or client
-              <input type="text" placeholder="Search by keyword" disabled={locked} value={projectQuery}
+              <input type="text" maxLength={200} placeholder="Search by keyword" disabled={locked} value={projectQuery}
                 onChange={e => { setSelectedId(null); invalidateExport(); setProjectQuery(e.target.value); }}
                 className="approval-filter mt-1.5" />
             </label>
@@ -487,8 +528,13 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
             </label>
           </div>
 
+          {!changingFilter && nextCursor && (
+            <p className="border-t border-border-light bg-bg-secondary px-4 py-3 text-sm sm:px-5">
+              More results available. Bulk approval and CSV export use only the rows shown.
+            </p>
+          )}
           <div className="approval-queue">
-            <table className="w-full text-left text-sm" aria-busy={changingFilter} aria-label="Timesheet submissions">
+            <table className="w-full text-left text-sm" aria-busy={changingFilter || loadingMore} aria-label="Timesheet submissions">
               <thead className="border-y border-border-light bg-bg-secondary text-xs text-body">
                 <tr>
                   <th scope="col">{termTitle('employee')}</th>
@@ -498,7 +544,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                   <th scope="col"><span className="sr-only">Review</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border-light">
+              <tbody ref={queueBody} className="divide-y divide-border-light">
                 {filteredTimesheets.map(ts => {
                   const key = `${ts.employeeId}:${ts.weekEnding}`;
                   const expanded = selectedId === key;
@@ -538,7 +584,15 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                 })}
               </tbody>
             </table>
-            {!changingFilter && !filteredTimesheets.length && (
+            {!changingFilter && nextCursor && (
+              <div className="flex justify-center border-t border-border-light p-4">
+                <button className="btn-secondary min-h-11 px-4 text-sm" type="button"
+                  disabled={locked || exporting || needsReload} onClick={loadMore}>
+                  {loadingMore ? 'Loading more timesheets…' : 'Load more timesheets'}
+                </button>
+              </div>
+            )}
+            {!changingFilter && !nextCursor && !filteredTimesheets.length && (
               <div className="space-y-2 px-4 py-10 text-center">
                 <Inbox size={28} className="mx-auto text-body" aria-hidden="true" />
                 <h3 className="font-semibold">{filtered ? 'No matching submissions' : 'No pending submissions'}</h3>
