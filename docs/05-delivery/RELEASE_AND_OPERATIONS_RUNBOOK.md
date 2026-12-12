@@ -23,6 +23,12 @@ The check compares the fetched merge, ordered parents, head and merge trees, ZIP
 
 The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. Reverting this verification change only removes documentation and tooling. Never run an older migrator against an upgraded database.
 
+## Verify the approval queue
+
+Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-journey` with Chromium and a disposable local PostgreSQL database in `WORKOS_TEST_DATABASE_URL`. At 320, 390, 768 and 1440 CSS pixels, open a submission with Enter. Check logged and billable hours against its entries. Escape closes the correction dialog without sending a decision. A correction needs a reason.
+
+Before a bulk approval, check the count and expand the list of selected submissions. Inspect individual outcomes before retrying any failures. If a submission changed or a decision could not be confirmed, reload the queue and verify its status first. Revert the queue UI and its tests together if necessary. Existing approvals and audit history stay in place.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
