@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Commercial closure checks under review.** The closure check and permanent confirmation show the UTC check date and expected lifecycle sequence. The editor preserves its target until cancellation or submission. Scoped inspection, the authoritative dependency check and the final server decision remain separate. This change does not establish business acceptance of terminal closure.
+
 **Weekly utilization export under review.** The Current view exports the entire scoped weekly roster against the version reviewed. A changed roster requires a refresh. The browser verifies the returned CSV checksum for Utilization Analysis and Planned Utilization. Monthly worklog filters and governed calculations retain their existing export commands.
 
 **Weekly actuals drilldown under review.** The dashboard’s portfolio link opens Current in [Utilization Reports](../../src/pages/UtilizationReports.tsx). The snapshot shows the UTC cutoff and approved weeks used. The worker list keeps measured zeroes, missing weeks and unavailable plans distinct. The monthly report and governed period calculation keep their own rules.

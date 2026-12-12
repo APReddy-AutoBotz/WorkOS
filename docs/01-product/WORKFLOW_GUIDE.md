@@ -151,6 +151,10 @@ Finance can reopen an adopted billing or cost rate to inspect its recorded reaso
 
 ### Check closure obligations
 
+Use **Inspect closure dependencies** for a scoped review. If you manage the lifecycle, select **Check closure** on the specific record. Check its UTC date, lifecycle state and sequence. Resolve blocking dependencies and ask an authorized reviewer to verify missing evidence. **Back to record** returns you to the selected row.
+
+A passing check lets you open the confirmation. Verify the record and sequence again, enter a reason and use **Confirm permanent closure** only when authorized to close it permanently. **Cancel lifecycle editor** returns to the check without submitting a decision. If the outcome is unclear, reload the workspace and inspect history first.
+
 Closure inspection checks whether the engagement owner or project manager is active and their employment covers the service dates in effect on the inspection date. An approved extension can change this result when it takes effect.
 
 **A zero count in a restricted view cannot establish that a project is ready to close.**

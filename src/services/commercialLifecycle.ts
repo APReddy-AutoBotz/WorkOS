@@ -111,7 +111,7 @@ export type LifecycleTransitionInput = {
   expectedSequence: number; state: LifecycleTransitionState; contractVersionId: string | null; reason: string; approvalReference: string | null;
 };
 export type LifecycleClosurePreflight = {
-  state: LifecycleState | null; sequence: number; available: boolean; terminalBlockers: string[]; unresolvedChecks: string[];
+  checkedOn: string; state: LifecycleState | null; sequence: number; available: boolean; terminalBlockers: string[]; unresolvedChecks: string[];
 };
 export type LifecycleClosureInput = {
   expectedSequence: number; requestId: string; reason: string;
@@ -471,7 +471,7 @@ function normalizeClosurePreflight(value: unknown, type: LifecycleEntityType, id
   const unresolvedChecks = rows(item.unresolvedChecks, text);
   if ((state === null) !== (sequence === 0) || (available && (state === null || state === 'Closed' || sequence >= 200
     || terminalBlockers.length > 0 || unresolvedChecks.length > 0))) throw invalid();
-  return {state, sequence, available, terminalBlockers, unresolvedChecks};
+  return {checkedOn: date(item.checkedOn), state, sequence, available, terminalBlockers, unresolvedChecks};
 }
 // Only allowlisted command fields cross the service boundary. No caller-supplied
 // actor, role, scope, status projection, effective date or immutable terms do.

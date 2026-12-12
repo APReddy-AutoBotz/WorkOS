@@ -1,4 +1,5 @@
-import {cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode} from 'react';
+import {ClosureCheckSummary} from './ClosureCheckSummary';
+import {cloneElement, isValidElement, useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent, type ReactNode} from 'react';
 import {termPluralTitle, termTitle} from '../config/terminology';
 import {ApiClientError} from '../services/apiClient';
 import {CommercialAmendmentWorkspace} from './CommercialAmendmentWorkspace';
@@ -48,7 +49,7 @@ function CommercialSourceReviewSummary({reviews}: {reviews:CommercialSourceRevie
 type Entity = {type: LifecycleEntityType; id: string; label: string};
 type TransitionDraft = Entity & {kind: 'transition'; lease: number; expectedSequence: number; state: LifecycleTransitionState;
   contractVersionId: string | null; reason: string; approvalReference: string};
-type ClosureDraft = Entity & {kind: 'closure'; lease: number; expectedSequence: number; requestId: string; reason: string};
+type ClosureDraft = Entity & {kind: 'closure'; checkedOn: string; lease: number; expectedSequence: number; requestId: string; reason: string};
 type ProjectDraft = CreateGovernedProjectInput & {kind: 'project'; lease: number; source: 'new' | 'legacy'; promotionConfirmed: boolean};
 type Draft = TransitionDraft | ClosureDraft | ProjectDraft;
 type Inspection = Entity & {sequence: number; kind: 'history' | 'readiness' | 'preflight'; status: 'loading' | 'ready' | 'error';
@@ -58,7 +59,7 @@ type WorkspaceState = {
   workspace?: LifecycleWorkspace; draft?: Draft; inspection?: Inspection; saving?: boolean; requiresReload?: boolean;
   message?: string; saveError?: string;
 };
-const buttonClass = 'rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
+const buttonClass = 'min-h-11 min-w-0 max-w-full [overflow-wrap:anywhere] rounded-lg bg-white text-heading hover:bg-bg-secondary border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
 const inputClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-heading focus-visible:outline focus-visible:outline-2 disabled:bg-slate-100';
 const panelClass = 'min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6';
 const Field = ({label, children}: {label: string; children: ReactNode}) => {
@@ -254,7 +255,7 @@ function MilestoneBillingSettlement({settlement, scope}: {settlement: MilestoneS
   </section>;
 }
 const nextState = (event: LifecycleEvent | null): LifecycleTransitionState => event?.state === 'Active' ? 'On Hold' : 'Active';
-const closureCheckLabel = (check: string) => check.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, first => first.toUpperCase());
+
 const actionLabel = (event: LifecycleEvent | null) => event?.state === 'Active' ? 'Put on hold' : event ? 'Resume' : 'Activate';
 const errorStatus = (error: unknown) => error instanceof ApiClientError ? error.status : 0;
 const denied = (error: unknown) => [401, 403].includes(errorStatus(error));
@@ -283,6 +284,9 @@ const commandError = (error: unknown) => {
  * lifecycle authority, and each request retains its original session/scope. */
 export const CommercialLifecycleWorkspace = () => {
   const generation = useRef(0); const inspectionSequence = useRef(0); const draftLease = useRef(0); const mounted = useRef(false);
+  const inspectionPanel = useRef<HTMLElement>(null);
+  const checkTrigger = useRef<HTMLButtonElement | null>(null);
+  const closureEditor = useRef<HTMLElement>(null);
   const initial: WorkspaceState = {generation: 0, context: null, status: 'loading'};
   const [state, setState] = useState<WorkspaceState>(initial); const live = useRef(initial);
   const publish = (next: WorkspaceState) => {live.current = next; setState(next);};
@@ -335,6 +339,7 @@ export const CommercialLifecycleWorkspace = () => {
   const inspect = (kind: Inspection['kind'], type: LifecycleEntityType, id: string) => {
     const owner = live.current;
     if (owner.generation !== state.generation || owner.saving || owner.status !== 'ready' || discardStale(owner)) return;
+    if (owner.draft?.kind === 'closure' && kind === 'preflight') return;
     const row = recordExists(owner, type, id); if (!row) return;
     const sequence = ++inspectionSequence.current;
     const inspection: Inspection = {type, id, label: recordLabel(row), sequence, kind, status: 'loading'};
@@ -357,7 +362,7 @@ export const CommercialLifecycleWorkspace = () => {
   const canEdit = (owner: WorkspaceState) => owner.generation === state.generation && owner.status === 'ready'
     && !owner.saving && !owner.requiresReload && Boolean(owner.context?.canManage) && !discardStale(owner);
   const startTransition = (type: LifecycleEntityType, id: string) => {
-    const owner = live.current; if (!canEdit(owner)) return;
+    const owner = live.current; if (!canEdit(owner) || owner.draft?.kind === 'closure') return;
     const row = recordExists(owner, type, id); if (!row || row.lifecycle?.state === 'Closed' || (row.lifecycle?.sequence || 0) >= 200) return;
     const draft: TransitionDraft = {kind: 'transition', lease: ++draftLease.current, type, id, label: recordLabel(row),
       expectedSequence: row.lifecycle?.sequence || 0, state: nextState(row.lifecycle),
@@ -367,14 +372,14 @@ export const CommercialLifecycleWorkspace = () => {
   const startClosure = () => {
     const owner = live.current;
     const inspection = owner.inspection;
-    if (!canEdit(owner) || !inspection?.preflight?.available || inspection.sequence !== state.inspection?.sequence) return;
+    if (!canEdit(owner) || owner.draft || !inspection?.preflight?.available || inspection.sequence !== state.inspection?.sequence) return;
     const {type, id, label, preflight} = inspection;
     const draft: ClosureDraft = {type, id, label, kind: 'closure', lease: ++draftLease.current,
-      expectedSequence: preflight.sequence, requestId: crypto.randomUUID(), reason: ''};
+      checkedOn: preflight.checkedOn, expectedSequence: preflight.sequence, requestId: crypto.randomUUID(), reason: ''};
     publish({...owner, draft, saveError: undefined, message: undefined});
   };
   const startProject = () => {
-    const owner = live.current; if (!canEdit(owner)) return;
+    const owner = live.current; if (!canEdit(owner) || owner.draft?.kind === 'closure') return;
     const draft: ProjectDraft = {kind: 'project', lease: ++draftLease.current, source: 'new', promotionConfirmed: false, engagementId: '', projectId: null,
       code: '', name: '', managerId: '', startsOn: '', endsOn: '', billable: false, budgetAllocation: '0', reason: ''};
     publish({...owner, draft, saveError: undefined, message: undefined});
@@ -401,6 +406,7 @@ export const CommercialLifecycleWorkspace = () => {
     const owner = live.current;
     if (owner.generation !== state.generation || owner.saving || owner.draft?.lease !== state.draft?.lease || discardStale(owner)) return;
     ++draftLease.current; publish({...owner, draft: undefined, saveError: undefined});
+    if (owner.draft?.kind === 'closure') inspectionPanel.current?.focus();
   };
   const save = async (event: FormEvent) => {
     event.preventDefault(); const owner = live.current;
@@ -445,6 +451,19 @@ export const CommercialLifecycleWorkspace = () => {
   const canManage = Boolean(owned && state.context?.canManage);
   const draft = workspace && canManage ? state.draft : undefined;
   const inspection = workspace ? state.inspection : undefined;
+  // Move focus at the user's request only. A delayed response must not steal it back.
+  useLayoutEffect(() => {
+    if (inspection?.kind === 'preflight') {
+      inspectionPanel.current?.focus({preventScroll:true});
+      inspectionPanel.current?.scrollIntoView({block:'start'});
+    }
+  }, [inspection?.sequence, inspection?.kind]);
+  useLayoutEffect(() => {
+    if (draft?.kind === 'closure') {
+      closureEditor.current?.focus({preventScroll:true});
+      closureEditor.current?.scrollIntoView({block:'start'});
+    }
+  }, [draft?.lease, draft?.kind]);
   const projectDraft = draft?.kind === 'project' ? draft : undefined;
   const parent = workspace?.engagements.find(row => row.id === projectDraft?.engagementId);
   const projectTitle = termTitle('project'); const projectPlural = termPluralTitle('project');
@@ -452,16 +471,17 @@ export const CommercialLifecycleWorkspace = () => {
   const managerTitle = termTitle('manager');
   const legacy = projectDraft?.source === 'legacy';
   const busy = Boolean(state.saving || state.requiresReload);
+  const changingRecord = busy || draft?.kind === 'closure';
   const ownerName = (id: string) => workspace?.choices.owners.find(row => row.id === id)?.name || id;
   const transitionTitle = draft?.kind === 'transition'
     ? `${draft.state === 'On Hold' ? 'Put on hold' : draft.expectedSequence ? 'Resume' : 'Activate'} ${draft.label}` : '';
   const draftTitle = draft?.kind === 'closure' ? `Close ${draft.label}` : (transitionTitle ||
     (legacy ? `Promote Proposed ${projectTitle.toLowerCase()}` : `New governed ${projectTitle.toLowerCase()}`));
   const actionButtons = (type: LifecycleEntityType, row: RecordRow) => <div className="mt-3 flex flex-wrap gap-2">
-    {canManage && row.lifecycle?.state !== 'Closed' && <button type="button" className={buttonClass} disabled={busy || (row.lifecycle?.sequence || 0) >= 200}
+    {canManage && row.lifecycle?.state !== 'Closed' && <button type="button" className={buttonClass} disabled={changingRecord || (row.lifecycle?.sequence || 0) >= 200}
       onClick={() => startTransition(type, row.id)}>{row.lifecycle?.state === 'Active' ? `Put ${recordLabel(row)} on hold` : `${actionLabel(row.lifecycle)} ${recordLabel(row)}`}</button>}
-    {canManage && row.lifecycle && row.lifecycle.state !== 'Closed' && <button type="button" className={buttonClass} disabled={busy}
-      onClick={() => inspect('preflight', type, row.id)}>Check closure for {recordLabel(row)}</button>}
+    {canManage && row.lifecycle && row.lifecycle.state !== 'Closed' && <button type="button" className={buttonClass} disabled={changingRecord}
+      onClick={event => { checkTrigger.current = event.currentTarget; inspect('preflight', type, row.id); }}>Check closure for {recordLabel(row)}</button>}
     <button type="button" className={buttonClass} disabled={Boolean(state.saving)} onClick={() => inspect('history', type, row.id)}>View history for {recordLabel(row)}</button>
     <button type="button" className={buttonClass} disabled={Boolean(state.saving)} onClick={() => inspect('readiness', type, row.id)}>Inspect closure dependencies for {recordLabel(row)}</button>
   </div>;
@@ -491,9 +511,9 @@ export const CommercialLifecycleWorkspace = () => {
         <p className="mt-1">Activation and resumption require valid current dates and an Active parent on the exact immutable contract version. Hold active children before their parent. Changes are effective today in UTC; backdating and future-dating are not available.</p>
         {Object.values(workspace.limits.truncated).some(Boolean) && <p role="status" className="mt-2 font-semibold">Some results or choices were truncated at {workspace.limits.pageSize}. These lists are bounded and cannot prove that dependencies are absent.</p>}
       </div>
-      {canManage && <button type="button" className={buttonClass} disabled={busy} onClick={startProject}>New governed {projectTitle.toLowerCase()}</button>}
+      {canManage && <button type="button" className={buttonClass} disabled={changingRecord} onClick={startProject}>New governed {projectTitle.toLowerCase()}</button>}
       {state.requiresReload && !draft && <p role="alert">Reload and inspect current server history before starting another command.</p>}
-      {draft && <section className={panelClass} aria-label="Governed lifecycle editor">
+      {draft && <section ref={closureEditor} tabIndex={-1} className={panelClass + ' scroll-mt-4 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-heading'} aria-label="Governed lifecycle editor">
         <h3 className="mb-3 text-lg font-bold">{draftTitle}</h3>
         {state.saveError && <p role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">{state.saveError}</p>}
         <form onSubmit={save}>
@@ -503,7 +523,12 @@ export const CommercialLifecycleWorkspace = () => {
               <p className="text-sm md:col-span-2">Append {draft.state} at expected sequence {draft.expectedSequence}. Effective date is assigned by the server as today in UTC. This does not modify draft terms, authorize billing, or close the record.</p>
               <p className="break-all text-sm md:col-span-2">Immutable pinned contract version: {draft.contractVersionId || 'None (internal / pre-sales)'}. The pin cannot be changed here.</p>
               <Field label="Approval reference (optional)"><input className={inputClass} maxLength={200} value={draft.approvalReference} onChange={event => edit({approvalReference: event.target.value})} /></Field>
-            </> : draft.kind === 'closure' ? <p className="text-sm md:col-span-2">Closure is permanent. The server checks dependencies again before closing this record and retaining the decision in lifecycle history.</p> : <>
+            </> : draft.kind === 'closure' ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 md:col-span-2">
+              <p className="font-semibold">Closure is permanent.</p>
+              <p className="mt-1">{draft.type === 'Project' ? projectTitle : draft.type === 'Engagement' ? engagementTitle : 'Contract'} · {draft.label} · Sequence {draft.expectedSequence}</p>
+              <p className="mt-1">Checked on {draft.checkedOn} UTC. The server verifies dependencies again before saving your decision in lifecycle history.</p>
+              <p className="mt-1">Cancel this editor to work on another record.</p>
+            </div> : <>
               <Field label={`Parent ${engagementTitle.toLowerCase()}`}><select className={inputClass} required value={draft.engagementId} onChange={event => chooseEngagement(event.target.value)}>
                 <option value="">Select Active {engagementTitle.toLowerCase()}</option>{workspace.engagements.filter(row => row.lifecycle?.state === 'Active').map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
               </select></Field>
@@ -533,24 +558,26 @@ export const CommercialLifecycleWorkspace = () => {
             </>}
             <div className="md:col-span-2"><Field label="Reason"><textarea className={inputClass} required minLength={3} maxLength={1000} rows={3} value={draft.reason} onChange={event => edit({reason: event.target.value})} /></Field></div>
           </fieldset>
-          <div className="mt-5 flex flex-wrap gap-2"><button type="submit" className={buttonClass} disabled={busy}>{state.saving ? 'Saving lifecycle command…' : draft.kind === 'transition' ? 'Confirm lifecycle transition' : draft.kind === 'closure' ? 'Confirm permanent closure' : `${legacy ? 'Promote' : 'Create'} and activate ${projectTitle.toLowerCase()}`}</button>
+          <div className="mt-5 flex flex-wrap gap-2"><button type="submit" className={draft.kind === 'closure'
+            ? 'min-h-11 rounded-lg bg-red-800 px-4 py-2 text-sm font-semibold text-white hover:bg-red-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800 disabled:opacity-50'
+            : buttonClass} disabled={busy}>{state.saving ? 'Saving lifecycle command…' : draft.kind === 'transition' ? 'Confirm lifecycle transition' : draft.kind === 'closure' ? 'Confirm permanent closure' : `${legacy ? 'Promote' : 'Create'} and activate ${projectTitle.toLowerCase()}`}</button>
             <button type="button" className={buttonClass} disabled={Boolean(state.saving)} onClick={dismissDraft}>Cancel lifecycle editor</button></div>
         </form>
       </section>}
-      {inspection && <section className={panelClass} aria-label={inspection.kind === 'history' ? 'Confidential lifecycle history' : inspection.kind === 'preflight' ? 'Closure check' : 'Closure dependency inspection'}>
+      {inspection && <section ref={inspectionPanel} tabIndex={-1} className={panelClass + ' scroll-mt-4 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-heading'} aria-label={inspection.kind === 'history' ? 'Confidential lifecycle history' : inspection.kind === 'preflight' ? 'Closure check' : 'Closure dependency inspection'}>
         <h3 className="text-lg font-bold">{inspection.kind === 'history' ? 'Lifecycle history' : inspection.kind === 'preflight' ? 'Closure check' : 'Closure dependencies'} · {inspection.label}</h3>
         {inspection.status === 'loading' && <p role="status" className="mt-3">Loading {inspection.kind === 'history' ? 'confidential lifecycle history' : 'closure dependencies'}…</p>}
         {inspection.status === 'error' && <p role="alert" className="mt-3">{inspection.accessRequired
-          ? 'Checking closure requires legal-entity-wide access to workers, projects, assignments, timesheets and approvals.'
+          ? `Checking closure requires legal-entity-wide access to workers, ${projectPlural.toLowerCase()}, assignments, ${termPluralTitle('worklog').toLowerCase()} and approvals.`
           : 'The inspection could not be confirmed. Select the inspection again to retry.'}</p>}
-        {inspection.preflight && <div className="mt-3 space-y-3 text-sm">
-          <p>{inspection.preflight.available ? 'This record passed the closure check.' : 'This record cannot close yet.'}</p>
-          {([['Blocking dependencies', inspection.preflight.terminalBlockers], ['Checks requiring evidence', inspection.preflight.unresolvedChecks]] as const)
-            .map(([heading, checks]) => checks.length > 0 && <div key={heading}>
-              <h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{checks.map(check => <li key={check}>{closureCheckLabel(check)}</li>)}</ul>
-            </div>)}
-          {canManage && inspection.preflight.available && !draft && <button type="button" className={buttonClass} disabled={busy}
-            onClick={startClosure}>Close {inspection.label}…</button>}
+        {inspection.preflight && <ClosureCheckSummary check={inspection.preflight} />}
+        {inspection.kind === 'preflight' && draft?.kind !== 'closure' && <div className="mt-4 flex flex-wrap gap-2">
+          {canManage && inspection.preflight?.available && !draft && <button type="button"
+            className="min-h-11 rounded-lg bg-slate-dark px-4 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-50"
+            disabled={busy} onClick={startClosure}>Close {inspection.label}…</button>}
+          <button type="button" className={buttonClass} onClick={() => checkTrigger.current?.focus()}>
+            Back to record
+          </button>
         </div>}
         {inspection.history && (inspection.history.events.length ? <ol className="mt-4 space-y-3" aria-label="Lifecycle events, newest first">{inspection.history.events.map(event => <li key={event.id} className="rounded-xl border border-slate-200 p-3 text-sm">
           <p className="font-semibold">Sequence {event.sequence} · {event.state} · {event.effectiveOn} UTC</p>

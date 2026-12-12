@@ -34,7 +34,7 @@ const readiness = {entityType: 'Project', entityId: project.id, available: false
 const transition = {expectedSequence: 0, state: 'Active', contractVersionId: 'terms-a', reason: event.reason, approvalReference: event.approvalReference};
 const closureInput = {expectedSequence: 1, requestId: 'b4e98f99-cb52-4509-85c0-206872c8cb55', reason: 'Synthetic closure reason'};
 const closedEvent = {...event, id: 'event-closed', sequence: 2, state: 'Closed', reason: closureInput.reason, approvalReference:null};
-const readyToClose = {state: 'Active', sequence: 1, available: true, terminalBlockers: [], unresolvedChecks: []};
+const readyToClose = {checkedOn:'2026-11-22', state: 'Active', sequence: 1, available: true, terminalBlockers: [], unresolvedChecks: []};
 const preflightResult = {...readyToClose, entityType: 'Project', entityId: project.id};
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
@@ -140,7 +140,8 @@ const clone = value => structuredClone(value);
 reset();payload=preflightResult;
 assert.deepEqual(await service.getClosurePreflight('Project',project.id,capture()),readyToClose);
 assertRequest({name:'closure preflight',method:'GET',path:`${prefix}/Project/project%2Fa%20%3F/preflight`});
-for (const delta of [{entityId:'foreign-record'},{state:'Closed'},{sequence:0},{terminalBlockers:['openAssignments']},{unresolvedChecks:['registeredBilling']}]) {
+for (const delta of [{checkedOn:undefined},{checkedOn:'2026-02-30'},{checkedOn:'2026-11-22T12:00:00Z'},
+  {entityId:'foreign-record'},{state:'Closed'},{sequence:0},{terminalBlockers:['openAssignments']},{unresolvedChecks:['registeredBilling']}]) {
   reset();payload={...preflightResult,...delta};await assert.rejects(service.getClosurePreflight('Project',project.id,capture()),invalid);
 }
 reset();setUser({...user,permissions:['commercial.contracts.view']});
