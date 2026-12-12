@@ -3161,23 +3161,20 @@ export const dashboardService = {
         pendingTimesheets: timesheets.filter(sheet => sheet.status === 'Submitted').length};
     }
 
-    const [[employees, projects, directors, settings], rawAllocations, overview, dashboardReport] = await Promise.all([
+    const [[employees, projects, directors, settings], rawAllocations, dashboardReport] = await Promise.all([
       common,
       api.get<Record<string, unknown>[]>('/api/allocations'),
-      api.get<{pending_timesheets: number; latest_approved: Array<{employee_id: string; week_ending: string; billable_hours: number}>}>('/api/v1/timesheets/overview'),
-      dashboardService.getReport().catch(() => null),
+      dashboardService.getReport(),
     ]);
+    if (!dashboardReport) throw new Error('Dashboard report unavailable');
     const projectsById = new Map(projects.map(project => [project.id, project]));
     const allocations = rawAllocations.map(row => normalizeAllocation(row, projectsById));
-    const latestApproved = overview.latest_approved.map(row => ({
-      employeeId: row.employee_id,
-      weekEnding: row.week_ending,
-      billableHours: Number(row.billable_hours),
-      status: 'Approved' as const,
-    }));
-    return {employees: enrichEmployees(employees, allocations, projects, latestApproved, settings),
+    const today = todayIso();
+    return {employees: employees.map(employee => ({
+        ...employee, plannedUtilization: getAllocationLoad(employee.id, allocations, projects, today, today),
+      })),
       projects, allocations, directors, settings, dashboardReport,
-      pendingTimesheets: dashboardReport?.pendingTimesheets ?? overview.pending_timesheets};
+      pendingTimesheets: dashboardReport.pendingTimesheets};
   },
 };
 

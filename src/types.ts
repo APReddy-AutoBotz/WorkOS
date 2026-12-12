@@ -253,7 +253,19 @@ export interface DataQualityReport {
   generatedAt: string;
 }
 
+export interface WeeklyCoverage {
+  eligible: number;
+  measured: number;
+  average: number | null;
+}
+
 export interface DashboardReport {
+  weeklyActuals: {
+    sourceDate: string;
+    expectedWeeklyHours: number;
+    overall: WeeklyCoverage;
+    regions: (WeeklyCoverage & {id: string})[];
+  } | null;
   generatedAt: string;
   settings: Record<string, unknown>;
   workforce: {

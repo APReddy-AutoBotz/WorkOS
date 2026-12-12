@@ -1,51 +1,66 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { motion } from 'motion/react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Card } from '../components/ui/Card';
-import { Badge } from '../components/ui/Badge';
 import { ClientDeployment } from '../components/ClientDeployment';
 import { MissingSubmissionReview } from '../components/MissingSubmissionReview';
 import { dashboardService } from '../services/api';
+import { ApiClientError, resetBackendCheck } from '../services/apiClient';
+import { captureRateContext, isRateContextCurrent } from '../services/rateCandidates';
 import { authService } from '../services/authService';
-import type { Allocation, Employee, Project } from '../types';
+import type { Allocation, Employee, Project, WeeklyCoverage } from '../types';
 import { Link } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import {
   TrendingUp,
   Loader2,
   RefreshCcw,
-  Clock,
   AlertCircle,
   ArrowUpRight,
-  Target,
-  Users,
   Briefcase,
   ShieldCheck,
   MapPin,
-  Info
 } from 'lucide-react';
 import { isProjectAvailableForPlanning, overlapsDateRange, getUtilizationEligibleEmployees } from '../services/calculations';
 
 import { productConfig } from '../config/productConfig';
+
+const weeklyPercent = (coverage?: WeeklyCoverage) =>
+  coverage?.average == null ? 'Unavailable' : `${coverage.average}%`;
+
 export const Dashboard = () => {
   const [data, setData] = useState<Awaited<ReturnType<typeof dashboardService.getWorkspace>> | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'denied' | 'unavailable'>('loading');
+  const generation = useRef(0);
   const [selectedCDId, setSelectedCDId] = useState<string>('all');
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const currentUser = authService.getCurrentUser();
 
   const fetchData = async () => {
-    setLoading(true);
-    const workspace = await dashboardService.getWorkspace();
-    const session = authService.getCurrentUser();
-    setData(workspace);
-    setCurrentUser(session);
-    if (session?.role === 'CountryDirector' && session.cdId) {
-      setSelectedCDId(session.cdId);
+    const request = ++generation.current;
+    const context = captureRateContext();
+    setStatus('loading');
+    setData(null);
+    try {
+      const workspace = await dashboardService.getWorkspace();
+      if (request !== generation.current) return;
+      if (context && !isRateContextCurrent(context)) {
+        setStatus('denied');
+        return;
+      }
+      setData(workspace);
+      if (currentUser?.role === 'CountryDirector' && currentUser.cdId) {
+        setSelectedCDId(currentUser.cdId);
+      } else {
+        setSelectedCDId(id => workspace.directors.some(d => d.id === id) ? id : 'all');
+      }
+      setStatus('ready');
+    } catch (error) {
+      if (request !== generation.current) return;
+      setStatus(error instanceof ApiClientError && [401, 403].includes(error.status) ? 'denied' : 'unavailable');
     }
-    setLoading(false);
   };
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
+    return () => { generation.current++; };
   }, []);
 
   const stats = useMemo(() => {
@@ -109,7 +124,7 @@ export const Dashboard = () => {
           cdClients.add(project.client);
         });
       const avgPlanned = cdEmps.length > 0 ? cdEmps.reduce((s, e) => s + e.plannedUtilization, 0) / cdEmps.length : 0;
-      const avgActual = cdEmps.length > 0 ? cdEmps.reduce((s, e) => s + (e.actualUtilization || 0), 0) / cdEmps.length : 0;
+      const weekly = data.dashboardReport?.weeklyActuals;
       return {
         id: cd.id,
         name: cd.name,
@@ -118,7 +133,8 @@ export const Dashboard = () => {
         totalPeople: cdPeople.length,
         governanceUsers: cdPeople.length - cdEmps.length,
         avgUtil: Math.round(avgPlanned),
-        avgActual: Math.round(avgActual),
+        actual: weekly ? weekly.regions.find(region => region.id === cd.id)
+          ?? {eligible: 0, measured: 0, average: null} : undefined,
         overCount: cdEmps.filter(e => e.plannedUtilization > data.settings.utilizationThresholdHigh).length,
         underCount: cdEmps.filter(e => e.plannedUtilization < data.settings.utilizationThresholdLow).length,
         projectCount: cdProjectIds.size,
@@ -174,10 +190,27 @@ export const Dashboard = () => {
     return data?.directors.find(d => d.id === selectedCDId);
   }, [data, selectedCDId]);
 
-  if (loading || !data || !stats) {
+  if (status === 'unavailable' || status === 'denied') {
+    const denied = status === 'denied';
     return (
-      <div className="h-[60vh] flex items-center justify-center">
-        <Loader2 className="animate-spin text-primary" size={32} />
+      <section role="alert" className="mx-auto my-16 max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <AlertCircle aria-hidden="true" size={24} className="mb-4 text-primary" />
+        <h1 className="text-lg font-semibold text-heading">{denied ? 'Dashboard access restricted' : 'Dashboard unavailable'}</h1>
+        <p className="mt-2 text-sm leading-6 text-body">
+          {denied ? 'Check your active role and organization before trying again.' : 'We could not load the latest report. Try again to refresh all dashboard figures.'}
+        </p>
+        <button type="button" className="btn-primary mt-5 inline-flex items-center gap-2"
+          onClick={() => { resetBackendCheck(); void fetchData(); }}>
+          <RefreshCcw aria-hidden="true" size={16} /> Try again
+        </button>
+      </section>
+    );
+  }
+
+  if (status === 'loading' || !data || !stats) {
+    return (
+      <div role="status" className="h-[60vh] flex items-center justify-center gap-3 text-sm text-body">
+        <Loader2 aria-hidden="true" className="animate-spin text-primary" size={24} /> Loading dashboard
       </div>
     );
   }
@@ -193,11 +226,8 @@ export const Dashboard = () => {
   const selectedScopeName = selectedRegionStats?.name || 'Consolidated View';
   const selectedScopeRegion = selectedRegionStats?.region || 'Global Portfolio';
   const selectedScopeUtil = selectedRegionStats?.avgUtil ?? Math.round(stats.globalStats.avgPlanned);
-  const selectedScopeActual = selectedRegionStats?.avgActual ?? Math.round(
-    stats.filteredEmployees.length
-      ? stats.filteredEmployees.reduce((sum, employee) => sum + employee.actualUtilization, 0) / stats.filteredEmployees.length
-      : 0
-  );
+  const weekly = data.dashboardReport?.weeklyActuals;
+  const selectedScopeActual = selectedCDId === 'all' ? weekly?.overall : selectedRegionStats?.actual;
   const selectedScopeRisk = selectedRegionStats?.overCount ?? stats.globalStats.overloadedCount;
   const selectedScopeTeam = selectedRegionStats?.teamSize ?? stats.globalStats.totalEmployees;
   const selectedScopeProjects = selectedRegionStats?.projectCount ?? stats.filteredProjects.filter(project => project.status !== 'Completed').length;
@@ -230,9 +260,9 @@ export const Dashboard = () => {
   const staffingGapProjects = stats.filteredProjects.filter(project => getProjectResourceRows(project).length === 0);
 
   return (
-    <div className="space-y-8 pb-20">
+    <div className="space-y-5 pb-20">
       {/* HEADER SECTION */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-heading">Operations Dashboard</h1>
           <p className="text-xs text-body opacity-60">Connected as {currentUser?.name} • {currentUser?.role}</p>
@@ -248,7 +278,7 @@ export const Dashboard = () => {
       </div>
 
       {data.dashboardReport && (
-        <div className="flex items-center justify-between rounded-2xl border border-orange-100 bg-orange-50/70 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
           <div>
             <p className="text-[10px] font-black uppercase tracking-widest text-primary">Production Evidence</p>
             <p className="mt-1 text-xs font-bold text-heading">
@@ -273,12 +303,12 @@ export const Dashboard = () => {
             { label: 'Staffing Gaps', value: stats.globalStats.projectsAtRisk, sub: 'Projects without staff', color: 'rose' }
           ].map((kpi, i) => (
             <div key={i} className="bg-white border border-slate-200 p-4 rounded-xl shadow-sm">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-2">{kpi.label}</p>
+              <p className="mb-1 text-xs font-medium text-body">{kpi.label}</p>
               <h3 className={cn(
                 "text-2xl font-black tabular-nums",
                 (kpi.color === 'rose' || kpi.color === 'orange') && kpi.value > 0 ? "text-rose-600" : "text-heading"
               )}>{kpi.value}</h3>
-              <p className="text-[9px] font-medium text-slate-400 mt-1">{kpi.sub}</p>
+              <p className="mt-1 text-xs text-body">{kpi.sub}</p>
             </div>
           ))}
         </div>
@@ -286,49 +316,35 @@ export const Dashboard = () => {
 
       {/* ROW 2 - REGION / COUNTRY DIRECTOR VIEW */}
       <section className="bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
-        <div className="grid grid-cols-1 xl:grid-cols-12">
-          <div className="xl:col-span-3 bg-slate-dark text-white p-5 flex flex-col justify-between min-h-[260px]">
-            <div>
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2 text-primary">
-                  <MapPin size={15} />
-                  <span className="text-[9px] font-bold uppercase tracking-[0.18em]">Regional Portfolio</span>
-                </div>
-                <button
-                  onClick={() => setSelectedCDId('all')}
-                  className={cn(
-                    "text-[9px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-lg border transition-all",
-                    selectedCDId === 'all' ? "bg-white text-slate-dark border-white" : "border-white/15 text-white/60 hover:text-white"
-                  )}
-                >
-                  Global
-                </button>
+        <div>
+          <div className="grid items-center gap-6 bg-slate-dark p-5 text-white xl:grid-cols-[1fr_1.45fr_1.25fr] xl:p-6">
+            <div className="min-w-0">
+              <p className="flex items-center gap-2 text-xs font-medium text-white/80">
+                <MapPin size={15} aria-hidden="true" /> {selectedScopeRegion}
+              </p>
+              <h2 className="mt-2 break-words text-xl font-semibold tracking-tight">{selectedScopeName}</h2>
+              <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
+                <span className="inline-flex items-center gap-2">
+                  <span className={cn("size-2 rounded-full", selectedScopeHealth === 'Healthy' ? "bg-success" : selectedScopeHealth === 'Watch' ? "bg-primary" : "bg-danger")} />
+                  {selectedScopeHealth}
+                </span>
+                <Link to="/allocations" className="inline-flex items-center gap-1 font-semibold underline underline-offset-4">
+                  Review load <ArrowUpRight size={14} aria-hidden="true" />
+                </Link>
               </div>
-
-              <div className="mt-5 min-w-0">
-                <p className="text-[9px] font-bold uppercase tracking-widest text-white/70">{selectedScopeRegion}</p>
-                <h2 className="mt-1.5 break-words text-xl font-black leading-tight tracking-tight text-white">{selectedScopeName}</h2>
-                <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-2.5 py-1">
-                  <span className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    selectedScopeHealth === 'Healthy' ? "bg-success" : selectedScopeHealth === 'Watch' ? "bg-primary" : "bg-danger"
-                  )}></span>
-                  <span className="text-[9px] font-bold uppercase tracking-widest text-white/70">{selectedScopeHealth}</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 mt-5">
+            </div>
+            <div className="grid grid-cols-2 gap-2">
                 {[
                   { label: 'Planned', value: `${selectedScopeUtil}%`, href: null },
-                  { label: 'Actual', value: `${selectedScopeActual}%`, href: null },
+                  { label: 'Weekly actual', value: weeklyPercent(selectedScopeActual), href: null },
                   { label: 'People', value: selectedScopeTeam, href: selectedCDId === 'all' ? '/employees' : `/employees?countryDirectorId=${selectedCDId}` },
                   { label: 'Projects', value: selectedScopeProjects, href: selectedCDId === 'all' ? '/projects' : `/projects?countryDirectorId=${selectedCDId}` },
                 ].map(metric => {
                   const content = (
                     <>
-                      <p className="text-[9px] font-bold uppercase tracking-widest text-white/65">{metric.label}</p>
+                      <p className="text-xs font-medium text-white/80">{metric.label}</p>
                       <p className={cn(
-                        "text-xl font-black mt-0.5 tabular-nums",
+                        "font-bold mt-0.5 tabular-nums", metric.value === 'Unavailable' ? "text-sm" : "text-xl",
                         metric.href && "underline decoration-primary/40 underline-offset-4"
                       )}>{metric.value}</p>
                     </>
@@ -348,73 +364,55 @@ export const Dashboard = () => {
                     </div>
                   );
                 })}
+            </div>
+            {weekly && selectedScopeActual ? (
+              <div className="text-xs leading-5 text-white/80">
+                <p className="mb-1 font-semibold text-white">{selectedScopeActual.measured} of {selectedScopeActual.eligible} measured</p>
+                <p>{weekly.expectedWeeklyHours > 0
+                  ? `Average billable share of a ${weekly.expectedWeeklyHours}-hour week, using each person's latest approved timesheet.`
+                  : 'Weekly hours must be positive to measure utilization.'}</p>
+                <p>Weeks ending by {weekly.sourceDate} UTC</p>
+                {selectedCDId === 'all' && <Link className="mt-2 inline-flex items-center gap-1 font-semibold text-white underline underline-offset-4" to="/reports/utilization/actual">
+                  Review weekly actuals <ArrowUpRight size={14} aria-hidden="true" />
+                </Link>}
               </div>
-            </div>
-
-            <div className="mt-5 grid grid-cols-3 gap-2">
-              <Link
-                to={selectedCDId === 'all' ? '/employees' : `/employees?countryDirectorId=${selectedCDId}`}
-                className="rounded-lg bg-white text-slate-dark px-2 py-2 text-[9px] font-bold uppercase tracking-widest flex items-center justify-center gap-1.5"
-              >
-                <Users size={12} /> People
-              </Link>
-              <Link to="/allocations" className="rounded-lg bg-primary text-white px-2 py-2 text-[9px] font-bold uppercase tracking-widest flex items-center justify-center gap-1.5">
-                <Target size={12} /> Load
-              </Link>
-              <Link to="/projects" className="rounded-lg border border-white/15 px-2 py-2 text-[9px] font-bold uppercase tracking-widest text-white/75 hover:text-white flex items-center justify-center gap-1.5">
-                <Briefcase size={12} /> Work
-              </Link>
-            </div>
+            ) : (
+              <p className="text-sm text-white/80">Weekly coverage is unavailable for this view.</p>
+            )}
           </div>
 
-          <div className="xl:col-span-9 p-4 lg:p-5">
-            <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 mb-3">
+          <div className="p-4 lg:p-5">
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 mb-3">
               <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-black text-heading uppercase tracking-widest">{`${productConfig.terminology.regionalOwner} Portfolio`}</h3>
-                  <div className="group relative z-50">
-                    <Info size={14} className="text-slate-300 cursor-help" />
-                    <div className="absolute left-0 top-full mt-2 w-72 p-3 bg-slate-800 text-white text-[10px] rounded-xl shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 font-medium leading-relaxed">{`
-                      Employees mapped to multiple ${productConfig.terminology.regionalOwner}s may appear in more than one CD view. Global totals count each employee once.
-                    `}</div>
-                  </div>
-                </div>
-                <p className="hidden md:block text-[10px] text-body/55 mt-1">Ranked by load health, delivery footprint, and utilization.</p>
+                <h3 className="font-semibold text-heading">{productConfig.terminology.regionalOwner} portfolio</h3>
+                <p className="mt-1 text-xs text-body">Select a region to review its figures. Global totals count people in multiple regions once.</p>
               </div>
-              <div className="flex items-center gap-1.5 rounded-2xl bg-slate-50 border border-slate-100 p-1">
+              <div className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-slate-50 border border-slate-100 p-1">
                 <button
+                  aria-pressed={selectedCDId === 'all'}
                   onClick={() => setSelectedCDId('all')}
                   className={cn(
-                    "px-3 py-1.5 rounded-xl text-[9px] font-bold uppercase tracking-widest transition-all",
+                    "px-3 py-1.5 rounded-xl text-xs font-semibold transition-all",
                     selectedCDId === 'all' ? "bg-white text-primary shadow-sm" : "text-slate-400 hover:text-heading"
                   )}
                 >
                   All Regions
                 </button>
-                <Link to="/employees" className="px-3 py-1.5 rounded-xl text-[9px] font-bold uppercase tracking-widest text-slate-400 hover:text-heading">
+                <Link to="/employees" className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-heading">
                   Directory
                 </Link>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
               {sortedRegionStats.map(region => {
                 const isSelected = selectedCDId === region.id;
                 const health = region.overCount > 2 ? 'Needs Action' : region.overCount > 0 || region.avgUtil < data.settings.utilizationThresholdLow ? 'Watch' : 'Healthy';
                 return (
                   <div
                     key={region.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setSelectedCDId(region.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setSelectedCDId(region.id);
-                      }
-                    }}
                     className={cn(
-                      "group text-left rounded-xl border p-3 transition-all min-h-[118px] cursor-pointer",
+                      "group relative rounded-xl border p-4 transition-all",
                       isSelected
                         ? "border-primary bg-orange-50/70 shadow-sm"
                         : "border-slate-200 bg-white hover:border-primary/40 hover:bg-slate-50"
@@ -422,42 +420,46 @@ export const Dashboard = () => {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{region.region}</p>
-                        <h4 className="text-sm font-black text-heading mt-0.5">{region.name}</h4>
+                        <p className="text-xs font-medium text-body">{region.region}</p>
+                        <h4 className="mt-1 text-sm font-semibold text-heading">
+                          <button type="button" aria-pressed={isSelected} onClick={() => setSelectedCDId(region.id)}
+                            className="text-left after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-primary">
+                            {region.name}
+                          </button>
+                        </h4>
                       </div>
                       <div className={cn(
-                        "rounded-full px-2 py-0.5 text-[8px] font-bold uppercase tracking-widest",
+                        "rounded-full px-2 py-0.5 text-xs font-semibold",
                         health === 'Healthy' ? "bg-green-50 text-success" : health === 'Watch' ? "bg-orange-50 text-primary" : "bg-rose-50 text-danger"
                       )}>
                         {health}
                       </div>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-4 gap-2">
+                    <div className="mt-4 grid grid-cols-[1fr_1.5fr_1fr_1fr] gap-2">
                       <div>
-                        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400">Plan</p>
+                        <p className="text-xs font-medium text-body">Plan</p>
                         <p className="text-sm font-black text-heading tabular-nums">{region.avgUtil}%</p>
                       </div>
                       <div>
-                        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400">Actual</p>
-                        <p className="text-sm font-black text-heading tabular-nums">{region.avgActual}%</p>
+                        <p className="text-xs font-medium text-body">Actual</p>
+                        <p className="text-sm font-bold text-heading tabular-nums">{region.actual?.average == null
+                          ? <span aria-label="Unavailable">—</span> : weeklyPercent(region.actual)}</p>
                       </div>
                       <Link
                         to={`/employees?countryDirectorId=${region.id}`}
-                        onClick={(event) => event.stopPropagation()}
-                        className="rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                        className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
                         title={`Open employees mapped to ${region.name}`}
                       >
-                        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400 group-hover:text-primary">People</p>
+                        <p className="text-xs font-medium text-body group-hover:text-primary">People</p>
                         <p className="text-sm font-black text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.teamSize}</p>
                       </Link>
                       <Link
                         to={`/projects?countryDirectorId=${region.id}`}
-                        onClick={(event) => event.stopPropagation()}
-                        className="rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                        className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
                         title={`Open projects associated with ${region.name}`}
                       >
-                        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400 group-hover:text-primary">Projects</p>
+                        <p className="text-xs font-medium text-body group-hover:text-primary">Projects</p>
                         <p className="text-sm font-black text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.projectCount}</p>
                       </Link>
                     </div>
@@ -469,17 +471,16 @@ export const Dashboard = () => {
                           style={{ width: `${Math.min(region.avgUtil, 100)}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[8px] font-bold uppercase tracking-widest text-slate-400">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-body">
                         <Link
                           to={`/clients?countryDirectorId=${region.id}`}
-                          onClick={(event) => event.stopPropagation()}
-                          className="inline-flex items-center gap-1 rounded-lg -mx-1 px-1.5 py-1 text-primary hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                          className="relative inline-flex items-center gap-1 rounded-lg -mx-1 px-1.5 py-1 text-primary hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
                           title={`Open clients associated with ${region.name}`}
                         >
                           {region.clientCount} client{region.clientCount === 1 ? '' : 's'} in scope
                           <ArrowUpRight size={11} />
                         </Link>
-                        <span className="text-slate-300 group-hover:text-slate-400 transition-colors">Current active</span>
+                        {region.actual && <span>{region.actual.measured} of {region.actual.eligible} measured</span>}
                       </div>
                     </div>
                   </div>

@@ -23,6 +23,14 @@ The check compares the fetched merge, ordered parents, head and merge trees, ZIP
 
 The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. Reverting this verification change only removes documentation and tooling. Never run an older migrator against an upgraded database.
 
+## Check dashboard weekly coverage
+
+Use **All Regions** on the operations dashboard. Record the UTC cutoff, organization, entity and role. Compare the percentage and measured count with the actual utilization overview for the same scope and date. In the global weekly export, include approved zeroes and exclude blanks. Average the measured worker percentages to one decimal place. A worker can appear in multiple regions, so use the global roster for reconciliation.
+
+If coverage is missing, check dashboard, data quality, employee, timesheet and utilization permissions, the approved week and positive expected weekly hours. A restricted or unavailable dashboard clears prior figures. Retry after restoring access or service. Do not replace missing values with zero. Older servers omit coverage and require the matching API build.
+
+Run `npm run test:utilization-overview`. With disposable local PostgreSQL in `WORKOS_TEST_DATABASE_URL` and Chromium installed, run `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs` and `npm run test:native-forecast-postgres`. Roll back the application and API together. No migration or stored financial value changes.
+
 ## Reconcile a catalogue export
 
 Download Employee Master, Project Master or Allocation Matrix in Reports Center or the Data Exports tab of Import / Export. Match the filename, scope, UTC source date, row count and SHA-256 to the corresponding history entry and audit receipt. A blank Employee Master total can indicate incomplete row scope. If a scope switch interrupts delivery, check the original scope for its history before retrying. An audit failure rolls back export history. The catalogue routes require no migration.

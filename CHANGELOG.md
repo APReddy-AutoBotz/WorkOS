@@ -2,6 +2,10 @@
 
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
+## Dashboard reporting
+
+- Weekly actuals now show how many workers have approved hours in the portfolio and each region. An approved zero counts. Missing weeks stay unmeasured. Failed dashboard requests offer a retry and clear old figures.
+
 ## Release verification
 
 - Operators can check the engineering ZIP against its exact GitHub merge and distinguish it from Finance and buyer evidence. See the [runbook](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence).

@@ -89,7 +89,7 @@
     "test:audit-provenance": "node --import tsx tests/audit-provenance-smoke.mjs",
     "test:import-audit-harness": "node tests/import-audit-journey-harness-smoke.mjs",
     "test:import-audit-journey": "node tests/import-audit-journey-browser-smoke.mjs",
-    "test:utilization-overview": "node --import tsx tests/utilization-overview-read-smoke.mjs",
+    "test:utilization-overview": "node --import tsx tests/utilization-overview-read-smoke.mjs && node --import tsx --test tests/dashboard-coverage-smoke.mjs",
     "test:utilization-overview-browser": "node tests/utilization-reports-browser-smoke.mjs",
     "test:planned-utilization-read": "node --import tsx tests/planned-utilization-read-smoke.mjs",
     "test:planned-utilization-browser": "node tests/planned-utilization-browser-smoke.mjs",

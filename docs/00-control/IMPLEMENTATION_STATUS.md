@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Dashboard reporting under review.** The dashboard now shares weekly coverage with the utilization report. The buyer import journey checks the transition from submitted work to measured work, legal entity isolation, report failures and recovery. [Verification steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-dashboard-weekly-coverage)
+
 **12 December 2026.** [Release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) separates engineering integration, the Finance selection and buyer acceptance. Historical checks below apply to their recorded revisions. This reconciliation awards no programme credit.
 
 **Hosted verification scheduling (WOS-OPS-007).** Work approval, buyer import and milestone tests run in jobs with shorter measured durations. The full matrix still requires the existing job results for release publication. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#retrying-approval-browser-checks)
