@@ -181,7 +181,6 @@ export const Sidebar = ({onDismiss}: {onDismiss?: () => void}) => {
                 end={item.path === '/timesheets'}
                 aria-label={item.name}
                 title={isCollapsed ? item.name : undefined}
-                onClick={onDismiss}
                 className={({isActive}) => cn(
                   "relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm leading-5 transition-colors",
                   mobile ? "min-h-11" : "min-h-10",

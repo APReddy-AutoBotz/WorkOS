@@ -24,9 +24,14 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
     return () => desktop.removeEventListener('change', closeOnDesktop);
   }, []);
 
+  // Dismiss after the route commits, including a repeat visit to the same URL.
+  // Closing from the link click can dismiss a newly reopened drawer on slow routes.
+  useLayoutEffect(() => {
+    drawer.current?.close();
+  }, [location.key]);
+
   useLayoutEffect(() => {
     const main = mainRef.current;
-    drawer.current?.close();
     let targetHash = location.hash.slice(1);
     try { targetHash = decodeURIComponent(targetHash); } catch { /* Literal fragment. */ }
 

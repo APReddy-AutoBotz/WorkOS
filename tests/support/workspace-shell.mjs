@@ -72,6 +72,9 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
     await page.waitForURL('**/action-center');
     await drawer.waitFor({state: 'hidden'});
     await opener.click();
+    await nav.getByRole('link', {name: 'Action Center', exact: true}).click();
+    await drawer.waitFor({state: 'hidden'});
+    await opener.click();
     await drawer.waitFor();
     await page.setViewportSize({width: 1440, height: 900});
     await drawer.waitFor({state: 'hidden'});
