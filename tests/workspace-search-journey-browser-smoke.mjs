@@ -4,6 +4,7 @@ import {chromium} from 'playwright';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase} from './support/commercial-drafting-test.mjs';
 import {seedDirectory} from './support/workforce-directory-test.mjs';
+import {verifyWorkspaceShell} from './support/workspace-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const path = '/api/v1/workspace-search';
@@ -58,7 +59,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.deepEqual(await search('100%_', {identity:identities.denied}), [], 'Revocation must be effective during the existing session');
     await pool.query(`update role_permissions set enabled=true where role_name='TeamLead' and permission_key='employees.view'`);
 
-    const fixture = await startFixtureServer({root, fixtures:['workspace-search'], apiUrl:baseUrl});
+    const fixture = await startFixtureServer({root, fixtures:['workspace-search'], apiUrl:baseUrl, application:true});
     let browser;
     try {
       browser = await chromium.launch({headless:true});
@@ -126,6 +127,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await input.press('Enter');
       await page.waitForURL(`**/employees/${other}`);
       assert.deepEqual(requests.filter(request => legacyLists.has(request)), []);
+      await verifyWorkspaceShell({browser, url: fixture.url, identities, request, tokenFor});
     } finally {
       await browser?.close();
       await fixture.close();

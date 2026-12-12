@@ -2,6 +2,10 @@
 
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
+## Workspace navigation
+
+- Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.
+
 ## Dashboard reporting
 
 - Weekly actuals now show how many workers have approved hours in the portfolio and each region. An approved zero counts. Missing weeks stay unmeasured. Failed dashboard requests offer a retry and clear old figures.

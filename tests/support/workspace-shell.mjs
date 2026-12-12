@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import {commercialFixture as f} from './commercial-drafting-test.mjs';
+
+export async function verifyWorkspaceShell({browser, url, identities, request, tokenFor}) {
+  for (const identity of [identities.manager, identities.reader]) {
+    const {status, body: user} = await request('/api/auth/me', {identity});
+    assert.equal(status, 200);
+    const admin = user.activeRole === 'Admin';
+    assert.equal(user.activeRole, identity === identities.manager ? 'Admin' : 'Employee');
+    const page = await browser.newPage({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'});
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(({session, scope, token}) => {
+      sessionStorage.setItem('workos_session', JSON.stringify(session));
+      sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+      sessionStorage.setItem('workos_api_token', token);
+    }, {
+      session: {
+        id: user.employeeRecordId || user.employeeId || user.id, userName: user.username,
+        employeeId: user.employeeId, name: user.name || user.username, role: user.activeRole,
+        availableRoles: user.roles, permissions: user.permissions, permissionRole: user.permissionRole || user.activeRole,
+      },
+      scope: {organizationId: f.organizationId, legalEntityId: f.legalEntityId},
+      token: tokenFor(identity),
+    });
+    // Resolve the first configuration request while the operator is using navigation.
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    const terminology = '**/api/organization-setup/terminology?*';
+    await page.route(terminology, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      const json = await response.json();
+      await held;
+      await route.fulfill({response, json: {...json, terms: {...json.terms, worklog: 'activity record'}}});
+    });
+    await page.goto(url + '/timesheets');
+    const header = page.getByRole('banner').first();
+    const opener = page.getByRole('button', {name: 'Open navigation'});
+    const drawer = page.getByRole('dialog', {name: 'Workspace navigation'});
+    const main = page.getByRole('main', {name: 'Workspace content'});
+    const nav = page.getByRole('navigation', {name: 'Primary'});
+    const account = header.getByRole('button', {name: /Account menu/});
+    await opener.waitFor();
+    if (admin) await header.getByLabel('Organization context').waitFor();
+    for (const width of [320, 390, 768]) {
+      await page.setViewportSize({width, height: 844});
+      assert.equal(await main.evaluate(el => el.clientWidth), width);
+      assert(await header.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.equal(await nav.count(), 0);
+      await opener.press('Enter');
+      await drawer.waitFor();
+      release();
+      const work = nav.getByRole('link', {name: 'My Activity Record', exact: true});
+      await work.waitFor();
+      const close = drawer.getByRole('button', {name: 'Close navigation'});
+      assert(await close.evaluate(el => document.activeElement === el));
+      assert.equal(await work.getAttribute('aria-current'), 'page');
+      assert.equal(await nav.getByRole('link', {name: 'Activity Record Approval', exact: true}).count(), admin ? 1 : 0);
+      assert.equal(await nav.getByRole('link', {name: 'Approvals Inbox', exact: true}).count(), admin ? 1 : 0);
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({state: 'hidden'});
+      assert(await opener.evaluate(el => document.activeElement === el));
+    }
+    await account.click();
+    await header.getByText('Signed in as', {exact: true}).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await header.getByText('Signed in as', {exact: true}).count(), 0);
+    await opener.click();
+    await nav.getByRole('link', {name: 'Action Center', exact: true}).click();
+    await page.waitForURL('**/action-center');
+    await drawer.waitFor({state: 'hidden'});
+    await opener.click();
+    await drawer.waitFor();
+    await page.setViewportSize({width: 1440, height: 900});
+    await drawer.waitFor({state: 'hidden'});
+    const names = await nav.getByRole('link').evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
+    assert(names.length > 0 && names.every(Boolean));
+    await page.getByRole('button', {name: 'Collapse navigation'}).click();
+    assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(item => item.title)), names);
+    await page.getByRole('button', {name: 'Expand navigation'}).click();
+    await page.unrouteAll({behavior: 'wait'});
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log('Responsive navigation, focus, scope selection, profile dismissal and role filtering passed.');
+}

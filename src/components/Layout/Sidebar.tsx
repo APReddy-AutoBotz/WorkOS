@@ -17,6 +17,9 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
+  Clock3,
+  ListChecks,
+  X,
   LogOut
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -41,7 +44,8 @@ interface SidebarGroup {
   items: SidebarItem[];
 }
 
-export const Sidebar = () => {
+export const Sidebar = ({onDismiss}: {onDismiss?: () => void}) => {
+  const mobile = Boolean(onDismiss);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const navigate = useNavigate();
   const user = authService.getCurrentUser();
@@ -53,6 +57,15 @@ export const Sidebar = () => {
         { name: 'Overview Dashboard', path: '/', icon: LayoutDashboard, roles: ROUTE_ROLES.dashboard },
         { name: `My ${productConfig.productName} Hub`, path: '/ess', icon: LayoutDashboard, roles: ROUTE_ROLES.employeeWorkspace, navRoles: ['Employee'] },
         { name: 'PM Workspace', path: '/pm-workspace', icon: LayoutDashboard, roles: ROUTE_ROLES.projectManagerWorkspace },
+      ]
+    },
+    {
+      group: 'Work and approvals',
+      items: [
+        { name: `My ${termTitle('worklog')}`, path: '/timesheets', icon: Clock3, roles: ROUTE_ROLES.timesheets, navRoles: ['Employee', 'TeamLead', 'ProjectManager', 'HR', 'Admin'] },
+        { name: `${termTitle('worklog')} Approval`, path: '/timesheets/approval', icon: ListChecks, roles: ROUTE_ROLES.timesheetApproval },
+        { name: 'Approvals Inbox', path: '/approvals', icon: ClipboardCheck, roles: ROUTE_ROLES.approvals },
+        { name: 'Action Center', path: '/action-center', icon: CheckCircle2, roles: ROUTE_ROLES.actionCenter },
       ]
     },
     {
@@ -90,12 +103,6 @@ export const Sidebar = () => {
       ]
     },
     {
-      group: 'Action Center',
-      items: [
-        { name: 'Action Center', path: '/action-center', icon: CheckCircle2, roles: ROUTE_ROLES.actionCenter },
-      ]
-    },
-    {
       group: 'Governance',
       items: [
         { name: 'Data Quality', path: '/reports/data-quality', icon: ShieldCheck, roles: ROUTE_ROLES.dataQuality },
@@ -117,7 +124,8 @@ export const Sidebar = () => {
         { name: 'Organization Profile', path: '/admin/organization-profile', icon: Settings, roles: ROUTE_ROLES.adminSettings },
       ]
     },
-  ], [user?.role, productConfig.terminology.employee, productConfig.terminology.project]);
+  ], [user?.role, productConfig.productName, productConfig.terminology.employee, productConfig.terminology.project,
+    productConfig.terminology.worklog, isEnterpriseFeatureEnabled('planning')]);
 
   const filteredGroups = useMemo(() => {
     if (!user) return [];
@@ -143,108 +151,75 @@ export const Sidebar = () => {
   if (!user) return null;
 
   return (
-    <div
-      className={cn(
-        "h-screen bg-slate-dark text-white transition-all duration-300 flex flex-col z-20 shrink-0 shadow-2xl",
-        isCollapsed ? "w-16" : "w-[260px]"
-      )}
-    >
-      <div className="flex items-center p-4 border-b border-sidebar-border h-16 shrink-0">
-        {isCollapsed ? (
-          <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center shrink-0 shadow-lg shadow-black/10">
-            <img src={productConfig.compactMarkUrl} alt={productConfig.productName} className="w-7 h-7 object-contain" />
-          </div>
-        ) : (
-          <div className="h-11 w-full rounded-xl bg-white px-3 py-2 flex items-center shadow-lg shadow-black/10">
-            <img src={productConfig.logoUrl} alt={productConfig.productName} className="h-full w-full object-contain" />
-          </div>
-        )}
+    <aside aria-label="Workspace" className={cn(
+      "workspace-navigation h-full min-h-0 shrink-0 flex-col bg-slate-dark text-white",
+      mobile ? "flex w-full" : "hidden lg:flex", !mobile && (isCollapsed ? "w-[4.5rem]" : "w-64")
+    )}>
+      <div className={cn("flex h-16 shrink-0 items-center gap-3 border-b border-white/15", isCollapsed ? "justify-center" : "px-4")}>
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white p-1.5">
+          <img src={isCollapsed ? productConfig.compactMarkUrl : productConfig.logoUrl}
+            alt={isCollapsed ? productConfig.productName : ''} className="size-full object-contain" />
+        </div>
+        {!isCollapsed && <span className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight" title={productConfig.productName}>
+          {productConfig.productName}
+        </span>}
+        {mobile && <button type="button" autoFocus aria-label="Close navigation" className="shell-action hover:bg-white/10" onClick={onDismiss}>
+          <X size={20} aria-hidden="true" />
+        </button>}
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-6 scrollbar-hide">
-        {filteredGroups.map((group, gIdx) => (
-          <div key={group.group} className={cn(gIdx > 0 && "mt-8")}>
-            <div className="px-6 mb-3">
-              {!isCollapsed && (
-                <span className="text-white/40 text-[10px] uppercase font-bold tracking-[0.15em]">
-                  {group.group}
-                </span>
-              )}
-            </div>
-            {group.items.map((item) => (
+      <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4">
+        {filteredGroups.map((group, index) => (
+          <div key={group.group} className={cn("space-y-1", index > 0 && (isCollapsed ? "mt-3 border-t border-white/15 pt-3" : "mt-5"))}>
+            {!isCollapsed && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/70">
+              {group.group}
+            </p>}
+            {group.items.map(item => (
               <NavLink
                 key={item.path}
                 to={item.path}
-                className={({ isActive }) => cn(
-                  "flex items-center px-6 py-2.5 text-sm transition-all duration-300 group relative",
-                  isActive
-                    ? "text-white bg-white/15 font-bold"
-                    : "text-white/60 hover:text-white hover:bg-white/5"
+                end={item.path === '/timesheets'}
+                aria-label={item.name}
+                title={isCollapsed ? item.name : undefined}
+                onClick={onDismiss}
+                className={({isActive}) => cn(
+                  "relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm leading-5 transition-colors",
+                  mobile ? "min-h-11" : "min-h-10",
+                  isCollapsed && "justify-center",
+                  isActive ? "bg-white/15 font-semibold text-white" : "text-white/80 hover:bg-white/10 hover:text-white"
                 )}
               >
-                {({ isActive }) => (
-                  <>
-                    {isActive && (
-                      <div className="absolute left-0 top-0 bottom-0 w-1 bg-primary shadow-[0_0_12px_rgba(239,125,0,0.5)]" />
-                    )}
-                    <item.icon className={cn(
-                      "shrink-0 transition-colors",
-                      isActive ? "text-white" : "group-hover:text-white",
-                      isCollapsed ? "mx-auto" : "mr-4"
-                    )} size={18} />
-                    {!isCollapsed && <span>{item.name}</span>}
-                  </>
-                )}
+                {({isActive}) => <>
+                  {isActive && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-primary" />}
+                  <item.icon className="shrink-0" size={18} aria-hidden="true" />
+                  {!isCollapsed && <span className="break-words">{item.name}</span>}
+                </>}
               </NavLink>
             ))}
           </div>
         ))}
       </nav>
 
-      <div className="mt-auto border-t border-sidebar-border bg-black/10">
-        {!isCollapsed ? (
-          <div className="p-4">
-            <div className="flex items-center gap-3 p-2 rounded-lg bg-white/5 border border-white/5 mb-4 group/user">
-              <div className="w-9 h-9 rounded bg-white/10 border border-white/20 flex items-center justify-center text-white font-bold text-xs">
-                {getInitials(user.name)}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold text-white truncate">{user.name}</p>
-                <p className="text-[10px] text-white/40 font-mono truncate uppercase">{user.role}</p>
-              </div>
-              <button
-                onClick={handleLogout}
-                className="opacity-0 group-hover/user:opacity-100 transition-opacity p-1.5 hover:bg-white/10 rounded-md text-white/40 hover:text-white"
-                title="Logout"
-              >
-                <LogOut size={14} />
-              </button>
+      <div className="shrink-0 border-t border-white/15 p-3">
+        <div className="flex items-center justify-center gap-2">
+          {!isCollapsed && <>
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 text-xs font-semibold" aria-hidden="true">{getInitials(user.name)}</span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold">{user.name}</p>
+              <p className="truncate text-xs text-white/75">{user.role}</p>
             </div>
-            <button
-              onClick={() => setIsCollapsed(true)}
-              className="flex items-center gap-3 w-full px-2 py-2 text-white/40 text-[10px] uppercase font-bold tracking-widest hover:text-white transition-colors"
-            >
-              <ChevronLeft size={16} /> Hide Navigation
-            </button>
-          </div>
-        ) : (
-          <div className="p-4 space-y-4">
-             <button
-              onClick={handleLogout}
-              className="w-8 h-8 flex items-center justify-center text-white/40 hover:text-white mx-auto transition-colors hover:bg-white/10 rounded"
-              title="Logout"
-            >
-              <LogOut size={16} />
-            </button>
-            <button
-              onClick={() => setIsCollapsed(false)}
-              className="w-8 h-8 flex items-center justify-center text-white/40 hover:text-white mx-auto transition-colors bg-white/5 rounded"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        )}
+          </>}
+          <button type="button" onClick={handleLogout} aria-label="Sign out" title="Sign out" className="shell-action hover:bg-white/10">
+            <LogOut size={17} aria-hidden="true" />
+          </button>
+        </div>
+        {!mobile && <button type="button" onClick={() => setIsCollapsed(value => !value)}
+          aria-expanded={!isCollapsed} aria-label={isCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+          title={isCollapsed ? 'Expand navigation' : undefined}
+          className={cn("mt-2 flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white", isCollapsed && "justify-center")}>
+          {isCollapsed ? <ChevronRight size={18} /> : <><ChevronLeft size={18} /> Collapse navigation</>}
+        </button>}
       </div>
-    </div>
+    </aside>
   );
 };
