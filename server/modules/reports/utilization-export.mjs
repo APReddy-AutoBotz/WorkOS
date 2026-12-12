@@ -24,7 +24,7 @@ const measurements = (row, weeklyHours) => [
 ];
 const commonCells = row => [row.employee_id, row.name, row.department, row.country];
 
-export function plannedUtilizationToken(report, req) {
+export function utilizationRosterToken(report, req) {
   const {organizationId, legalEntityId} = req.organizationScope;
   const {sourceDate, expectedWeeklyHours, thresholds, rows} = report;
   const roster = rows.map(row => [
@@ -33,10 +33,14 @@ export function plannedUtilizationToken(report, req) {
     row.country_director_name, ...measurements(row, expectedWeeklyHours), approvedWeek(row),
   ]);
   return digest(JSON.stringify([organizationId, legalEntityId, req.user.sub, req.user.activeRole,
-    sourceDate, expectedWeeklyHours, thresholds, roster]));
+    sourceDate, expectedWeeklyHours, thresholds, roster,
+    // Keep planned report tokens stable while separating the weekly report.
+    ...(report.mode === 'actual' ? ['latest-approved-week/1'] : [])]));
 }
 
-async function analysisFile(client, req, report, _command, generatedDate) {
+async function analysisFile(client, req, report, command, generatedDate) {
+  const {expectedWeeklyToken} = command;
+  if (expectedWeeklyToken && utilizationRosterToken(report, req) !== expectedWeeklyToken) return null;
   const {sourceDate, expectedWeeklyHours} = report;
   const profile = await readOrganizationReportBranding(client, req.organizationScope.organizationId, generatedDate);
   return {
@@ -48,13 +52,15 @@ async function analysisFile(client, req, report, _command, generatedDate) {
       ...commonCells(row), ...measurements(row, expectedWeeklyHours), row.status,
       sourceDate, approvedWeek(row), expectedWeeklyHours,
     ]),
-    filters: {date: sourceDate, roster: 'scoped eligible workers'},
+    filters: {date: sourceDate, roster: 'scoped eligible workers',
+      ...(expectedWeeklyToken ? {basis: 'latest approved week'} : {})},
+    reportToken: expectedWeeklyToken,
   };
 }
 
 function plannedFile(_client, req, report, command) {
   const {sourceDate, expectedWeeklyHours, rows} = report;
-  if (plannedUtilizationToken(report, req) !== command.expectedToken) return null;
+  if (utilizationRosterToken(report, req) !== command.expectedToken) return null;
   const available = new Map(rows.filter(row =>
     row.planned_utilization !== null && row.active_project_count !== null).map(row => [row.id, row]));
   if (command.workerIds.some(id => !available.has(id))) return null;
@@ -81,13 +87,14 @@ export const exportUtilization = (options, readFile) => scopedCsvExport({
   label:'Utilization',
 }, readFile);
 
-function exportPlannedReport(options, makeFile) {
+function exportRoster(options, makeFile) {
   return exportUtilization(options, async (client, req, command, generatedDate) => {
-    const report = await options.readUtilizationReport(client, req, 'planned', {date:command.date ?? generatedDate});
+    const mode = command.expectedWeeklyToken ? 'actual' : 'planned';
+    const report = await options.readUtilizationReport(client, req, mode, {date:command.date ?? generatedDate});
     const file = await makeFile(client, req, report, command, generatedDate);
     return file && {...file, sourceDate:report.sourceDate, expectedWeeklyHours:report.expectedWeeklyHours};
   });
 }
 
-export const utilizationAnalysisExport = options => exportPlannedReport(options, analysisFile);
-export const plannedUtilizationExport = options => exportPlannedReport(options, plannedFile);
+export const utilizationAnalysisExport = options => exportRoster(options, analysisFile);
+export const plannedUtilizationExport = options => exportRoster(options, plannedFile);

@@ -93,7 +93,13 @@ Run `npm run test:release-baseline` to check the release evidence pointers and n
 
 Run `npm run test:utilization-overview`, the `utilization-reports` fixture through `npm run test:utilization-overview-browser` and `npm run test:buyer-reconciliation` on an isolated database. With all regions selected on the dashboard, use **Review weekly actuals**. Compare the Current average, measured count, eligible population and UTC source date on an unchanged scope. Check the actual week endings separately. A new approval, access change or UTC rollover can change this fresh read. Refresh both views before investigating discrepancies.
 
-**View workers** focuses the list. Filtering and moving between pages leave the snapshot unchanged. The monthly report uses a different population and must be reconciled separately. The list renders up to 20 at a time from the existing authorized report response. No new export or storage is involved. To roll back, restore the dashboard link, overview, layout subscription and their tests together. No database action is needed.
+**View workers** focuses the list. Filtering and moving between pages leave the snapshot unchanged. The monthly report uses a different population and must be reconciled separately. The list renders up to 20 at a time from the existing authorized report response. For CSV verification, see [weekly utilization export](#verify-weekly-utilization-export). To roll back the drilldown, restore the dashboard link, overview, layout subscription and their tests together after reverting dependent changes. No database action is needed.
+
+## Verify weekly utilization export
+
+Use **Current → Export weekly CSV** with utilization and export rights. Compare the UTC date, weekly denominator and total rows with the reviewed snapshot. The list search, coverage filter and current page do not constrain the file. Average only nonblank actual percentages, including measured zeroes. Each measured worker contributes one latest qualifying week. Compare the file’s SHA-256 with the **Export Utilization Analysis** audit receipt and match its history reference. A stale report requires a fresh read. After a transport or checksum failure, inspect history before retrying because the server may have committed the receipt.
+
+Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm run test:native-forecast-postgres` and `npm run test:standard-profile` against synthetic data. Confirm the original Reports Center and selected-plan downloads as well. Roll back the web client and API together. Existing file versions, history and receipts remain readable. No migration or correction to past exports is required.
 
 ## Verify workspace navigation
 

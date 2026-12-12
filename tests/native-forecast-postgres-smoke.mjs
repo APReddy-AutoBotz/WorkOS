@@ -227,10 +227,52 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
  assert.equal((await prepareExport(today,scoped)).status,403);
  await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
+ // The Current overview submits the exact worker snapshot it reviewed.
+ const weeklyReport=await request('/api/reports/actual-utilization?date='+today);
+ assert.equal(weeklyReport.status,200);
+ assert.equal(weeklyReport.response.headers.get('cache-control'),'no-store');
+ assert.match(weeklyReport.body.exportToken,/^[a-f0-9]{64}$/);
+ const weeklyCommand={date:today,expectedWeeklyToken:weeklyReport.body.exportToken};
+ const weeklyExport=(body=weeklyCommand,options={})=>request(utilizationExport,{method:'POST',body,...options});
+ const weeklyFile=await weeklyExport();
+ assert.equal(weeklyFile.status,200,JSON.stringify(weeklyFile.body));
+ assert.equal(weeklyFile.body.sha256,sha(weeklyFile.body.csv));
+ assert.equal(weeklyFile.body.recordCount,weeklyReport.body.summary.rows);
+ const weeklyLines=weeklyFile.body.csv.split('\n').slice(1);
+ assert.deepEqual(weeklyLines,weeklyReport.body.rows.map(row=>[
+   row.employee_id,row.name,row.department,row.country,
+   row.planned_utilization===null?'':canonicalHours(row.planned_utilization),
+   row.latest_approved_week && weeklyReport.body.expectedWeeklyHours>0?canonicalHours(row.actual_utilization):'',
+   row.active_project_count,row.status,today,row.latest_approved_week?.slice(0,10),weeklyReport.body.expectedWeeklyHours,
+ ].map(quoteCsvCell).join(',')));
+ const {rows:[weeklyReceipt]}=await pool.query(
+   "select new_value from audit_logs where action='Export Utilization Analysis' and correlation_id=$1",
+   [weeklyFile.response.headers.get('x-correlation-id')]);
+ assert.equal(weeklyReceipt.new_value.reportToken,weeklyCommand.expectedWeeklyToken);
+ assert.equal(weeklyReceipt.new_value.sha256,weeklyFile.body.sha256);
+ assert.deepEqual(weeklyReceipt.new_value.filters,{date:today,roster:'scoped eligible workers',basis:'latest approved week'});
+ const weeklyHistory=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Utilization Analysis'")).rows[0].n;
+ const weeklyHistoryCount=await weeklyHistory();
+ assert.equal((await weeklyExport({expectedWeeklyToken:weeklyCommand.expectedWeeklyToken})).status,400);
+ assert.equal((await weeklyExport({...weeklyCommand,expectedWeeklyToken:weeklyCommand.expectedWeeklyToken.slice(1)})).status,400);
+ assert.equal((await weeklyExport({...weeklyCommand,date:'2020-04-05'})).status,409);
+ assert.equal((await weeklyExport(weeklyCommand,scoped)).status,409);
+ const leadWeekly = await request('/api/reports/actual-utilization?date='+today,scoped);
+ const leadCommand = {date:today,expectedWeeklyToken:leadWeekly.body.exportToken};
+ await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
+ try {
+   const deniedWeekly=await weeklyExport(leadCommand,scoped);
+   assert.equal(deniedWeekly.status,403);
+   assert.equal(deniedWeekly.body.csv,undefined);
+ } finally {
+   await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
+ }
+ assert.equal((await weeklyExport(weeklyCommand,{authenticated:false})).status,401);
  const selectedPath = '/api/reports/planned-utilization/export';
  const fullReport = await request('/api/reports/planned-utilization?date='+today);
  assert.equal(fullReport.status,200,JSON.stringify(fullReport.body));
  assert.match(fullReport.body.exportToken,/^[a-f0-9]{64}$/);
+ assert.equal((await weeklyExport({...weeklyCommand,expectedWeeklyToken:fullReport.body.exportToken})).status,409);
  const availableRows=fullReport.body.rows.filter(row=>row.planned_utilization!==null).slice(0,2).reverse();
  assert.equal(availableRows.length,2);
  const selection={date:today,expectedToken:fullReport.body.exportToken,workerIds:availableRows.map(row=>row.id)};
@@ -270,6 +312,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const worker=availableRows[0];
  await pool.query('update employees set name=$2 where id=$1',[worker.id,'Synthetic changed planned worker']);
  try {
+   const staleWeekly=await weeklyExport();
+   assert.equal(staleWeekly.status,409);
+   assert.equal(staleWeekly.body.csv,undefined);
+   assert.equal(await weeklyHistory(),weeklyHistoryCount);
    const stale=await selectExport();
    assert.equal(stale.status,409,JSON.stringify(stale.body));
    assert.equal(stale.body.csv,undefined);
@@ -423,6 +469,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    const refused=await prepareExport(today,scoped);
    assert.equal(refused.status,503);
    assert.equal(refused.body.csv,undefined);
+   const refusedWeekly=await weeklyExport();
+   assert.equal(refusedWeekly.status,503,JSON.stringify(refusedWeekly.body));
+   assert.equal(refusedWeekly.body.csv,undefined);
    const refusedSelection=await selectExport();
    assert.equal(refusedSelection.status,503,JSON.stringify(refusedSelection.body));
    assert.equal(refusedSelection.body.csv,undefined);

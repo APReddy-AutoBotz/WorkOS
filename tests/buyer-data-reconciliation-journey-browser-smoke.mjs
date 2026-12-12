@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomBytes, randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {journeyFixture as fixture, withImportAuditJourney} from './support/import-audit-journey.mjs';
 import {verifyDashboardStaffing} from './support/dashboard-staffing.mjs';
@@ -233,6 +234,42 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     await worker.getByText('10%', {exact: true}).waitFor();
     await page.getByRole('heading', {name: 'Current Snapshot'}).waitFor();
     await page.getByText(`1 of ${weekly.overall.eligible} measured`, {exact: true}).first().waitFor();
+    const weeklyExport = page.getByRole('button', {name:'Export weekly CSV', exact:true});
+    await roster.getByRole('searchbox').fill('no matches expected');
+    await roster.getByText('No workers match these filters.').waitFor();
+    const weeklyPath = '/api/reports/utilization-analysis/export';
+    const [download, receipt] = await Promise.all([
+      page.waitForEvent('download'),
+      page.waitForResponse(response => new URL(response.url()).pathname === weeklyPath),
+      weeklyExport.press('Enter'),
+    ]);
+    assert.equal(receipt.status(), 200);
+    const file = await receipt.json();
+    const bytes = await readFile(await download.path());
+    assert.equal(download.suggestedFilename(),file.fileName);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),file.sha256);
+    assert.equal(file.recordCount, weekly.overall.eligible);
+    assert.equal(file.sourceDate,weekly.sourceDate);
+    const line = bytes.toString('utf8').split('\n').find(row => row.includes(employeeCode));
+    assert.ok(line?.includes(firstWeek) && line.includes('"10"'), 'download includes the measured worker even when filtered out');
+    const command = receipt.request().postDataJSON();
+    assert.deepEqual(Object.keys(command).sort(), ['date','expectedWeeklyToken']);
+    assert.equal(command.date, weekly.sourceDate);
+    assert.equal((await request(weeklyPath, {method:'POST',body:command,identity:reviewer})).response.status,409,
+      'another actor with the same role and entity cannot reuse a report token');
+    assert.equal((await request(weeklyPath, {method:'POST',body:command,...otherScope})).response.status,409);
+    await pool.query('update employees set name=$1 where id=$2', ['Synthetic weekly revision',employee.id]);
+    try {
+      await weeklyExport.click();
+      await page.getByRole('alert').filter({hasText:'Weekly actuals changed'}).waitFor();
+      assert.equal(await weeklyExport.isDisabled(),true);
+    } finally {
+      await pool.query('update employees set name=$1 where id=$2', [employeeName,employee.id]);
+    }
+    const {rows:exports} = await pool.query("select new_value from audit_logs where action='Export Utilization Analysis'");
+    assert.equal(exports.length,1);
+    assert.equal(exports[0].new_value.sha256,file.sha256);
+    assert.equal(exports[0].new_value.reportToken,command.expectedWeeklyToken);
     await page.goBack();
     await weeklyTile.getByText('10%', {exact: true}).waitFor();
     const region = page.getByRole('button', {name: 'Synthetic journey director', exact: true});
@@ -286,7 +323,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     assert.equal(await page.locator('#directory-status').inputValue(), 'Active');
     await page.locator('select:has(option[value="director-journey"]:checked)').waitFor();
     await verifyDashboardStaffing({pool, page, request, browserUrl, otherScope, projectId: project.id, employeeId: employee.id});
-    console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped receipts.');
+    console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped import receipts and a snapshot-bound weekly CSV.');
   } finally {
     await browser.close();
   }

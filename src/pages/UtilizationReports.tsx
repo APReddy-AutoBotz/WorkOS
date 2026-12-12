@@ -3,6 +3,8 @@ import { ArrowUpRight, BarChart3, Loader2, PieChart, RefreshCw, TrendingUp } fro
 import { Link, useLocation } from 'react-router-dom';
 import { TerminologyRevision } from '../config/RuntimeTerminology';
 import { termPlural } from '../config/terminology';
+import { captureRateContext, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { WeeklyActualExport } from '../components/WeeklyActualExport';
 import { WeeklyActualRoster } from '../components/WeeklyActualRoster';
 import { Card } from '../components/ui/Card';
 import { utilizationReportService } from '../services/api';
@@ -77,7 +79,7 @@ const getExceptionCount = (lens: ReportLens, report?: UtilizationReport) => {
 };
 
 type OverviewStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type OverviewResult = { status: OverviewStatus; reports: Partial<Record<ReportLens, UtilizationReport>> };
+type OverviewResult = { status: OverviewStatus; context?: RateContext | null; reports: Partial<Record<ReportLens, UtilizationReport>> };
 
 // Keep successful reports, normalizers and calculations on their existing service path.
 export const readUtilizationOverview = async () => {
@@ -130,8 +132,14 @@ export const UtilizationReports = () => {
     const request = ++requestVersion.current;
     setResult({ status: 'loading', reports: {} });
     const current = () => mounted.current && request === requestVersion.current;
+    const context = captureRateContext(current);
     void Promise.resolve().then(() => current() ? readUtilizationOverview() : null).then(reports => {
-      if (current() && reports) setResult({ status: 'ready', reports });
+      if (!current() || !reports) return;
+      if (context && !isRateContextCurrent(context)) {
+        setResult({ status: 'access', reports: {} });
+        return;
+      }
+      setResult({ status: 'ready', reports, context });
     }).catch(error => {
       if (!current()) return;
       const status = error instanceof ApiClientError
@@ -292,6 +300,7 @@ export const UtilizationReports = () => {
                 Reports Center
               </Link>
             </div>
+            {selectedLens === 'actual' && <WeeklyActualExport report={selectedReport} context={result.context} />}
           </Card>
 
           <Card title={`${selectedConfig.title} Exceptions`} className="min-w-0 rounded-xl">
