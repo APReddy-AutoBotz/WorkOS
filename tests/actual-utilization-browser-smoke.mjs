@@ -84,7 +84,7 @@ const table = () => page.getByRole('table');
 const search = () => page.getByPlaceholder('Search consultant...');
 const period = () => page.getByRole('combobox', {name: 'Select actual utilization period', exact: true});
 const statusFilter = () => page.getByRole('combobox', {name: 'Filter actual utilization logs', exact: true});
-const kpi = title => page.locator('p').filter({hasText: title}).locator('..');
+const kpi = title => page.locator('dt').filter({hasText: title}).locator('..');
 const section = title => page.getByRole('heading', {name: title, exact: true}).locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " bg-white ")][1]');
 const reconciliation = () => section('Actual vs Planned Reconciliation');
 const watchlist = () => section('Variance Watchlist');

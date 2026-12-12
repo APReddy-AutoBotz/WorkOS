@@ -115,6 +115,12 @@ Use a synthetic settings administrator. Open Organization profile and set the pr
 
 Run `npm run test:organization-setup`, `npm run test:organization-profile-dates` and the hosted organization profile and terminology configuration browser journeys. Verify a second scope never inherits a rejected override. A missing or invalid accent falls back to the default for that role. Correct persisted settings through a governed profile save. To roll back the UI and validator, restore the previous client, server and shared module together. Preserve profile versions and audit records.
 
+## Verify shared report summaries
+
+In the hosted Planned, Actual and Forecast browser journeys, verify that keyboard users can reach the parent report link and refresh the report. Check labels and values in the summary, including an unavailable value. Narrow the content panel independently of the viewport. At 280, 320, 710 and 1,080 pixels the six metrics should occupy one, two, three and six columns respectively. Inspect a status badge and check that the meaning remains clear without the color.
+
+Review approval and entry screens at phone and desktop widths after changing shared headings. For rollback, restore the previous frontend bundle. No server or data changes are required.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

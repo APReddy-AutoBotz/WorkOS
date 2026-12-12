@@ -228,6 +228,38 @@ try {
   const recovered = await pending(lastId(initial));
   await settle(recovered);
   await expectSuccess('baseline');
+  const crumb = page.getByRole('navigation', {name:'Breadcrumb'});
+  assert.equal(await crumb.locator('[aria-current="page"]').count(), 1);
+  await crumb.getByRole('link', {name:'Reports'}).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await refreshButton().evaluate(el => el === document.activeElement), true);
+  const metrics = page.locator('dl[aria-label="Report summary"]');
+  assert.equal(await metrics.locator('dt').count(), 6);
+  assert.equal(await metrics.locator('dd').count(), 6);
+  // Constrain the parent independently of the viewport, as the desktop sidebar does.
+  for (const [width, columns] of [[280,1],[320,2],[710,3],[1080,6]]) {
+    await page.evaluate(size => document.getElementById('root').style.width = size + 'px', width);
+    await flush();
+    const observed = await metrics.evaluate(list => {
+      const cells = Array.from(list.children);
+      return {
+        columns: new Set(cells.map(cell => cell.getBoundingClientRect().left)).size,
+        readable: cells.every(cell => parseFloat(getComputedStyle(cell.querySelector('dt')).fontSize) >= 12),
+        fits: [list, ...cells].every(el => el.scrollWidth <= el.clientWidth + 1),
+      };
+    });
+    assert.deepEqual(observed, {columns, readable:true, fits:true}, 'report summary within ' + width + 'px');
+    const fits = await page.locator('header').evaluate(header => {
+      const bounds = header.getBoundingClientRect();
+      return [...header.querySelectorAll('h1, a, button')].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+      });
+    });
+    assert.ok(fits, 'header actions and navigation reflow at ' + width + 'px');
+  }
+  await page.evaluate(() => document.getElementById('root').style.removeProperty('width'));
+  await flush();
   for (const [title,delta] of [['Overloaded','2%'],['Underutilized','3%']]) {
     assert.equal(await kpi(title).locator('..').getByText(delta,{exact:true}).count(),0);
   }
