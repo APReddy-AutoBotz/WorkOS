@@ -4,7 +4,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
 import {TerminologyConfigurationEditor} from '../../src/pages/TerminologyConfigurationEditor.tsx';
-import {RuntimeTerminology} from '../../src/config/RuntimeTerminology.tsx';
+import {RuntimeTerminology, TerminologyRevision} from '../../src/config/RuntimeTerminology.tsx';
 import {brandedReportFilename} from '../../src/lib/reportExport.ts';
 import {productConfig,getTerminologyValue} from '../../src/config/productConfig.ts';
 import {resetBackendCheck} from '../../src/services/apiClient.ts';
@@ -74,6 +74,11 @@ const invoke = labels => {
   }
 };
 const snapshot = () => Object.fromEntries(['employee', 'project', 'worklog'].map(key => [key, {...getTerminologyValue(key)}]));
+// Mirror AppLayout's page boundary. The shell stays mounted when the same
+// owner refreshes labels, while the editor and its consumers remount.
+const WorkspacePage = ({children}) => React.createElement(
+  React.Fragment, {key: React.useContext(TerminologyRevision)}, children,
+);
 const RuntimeSurface = () => {
   React.useEffect(() => { mounts += 1; }, []);
   // Real runtime helpers, not draft props, supply these representative consumers.
@@ -85,7 +90,9 @@ const RuntimeSurface = () => {
 const render = () => {
   const content = React.createElement(React.Fragment, null, React.createElement(RuntimeSurface), React.createElement(TerminologyConfigurationEditor));
   root.render(React.createElement(params.get('strict') === '1' ? React.StrictMode : React.Fragment, null,
-    React.createElement(BrowserRouter, null, params.get('runtime') === '1' ? React.createElement(RuntimeTerminology, null, content) : content)));
+    React.createElement(BrowserRouter, null, params.get('runtime') === '1'
+      ? React.createElement(RuntimeTerminology, null, React.createElement(WorkspacePage, null, content))
+      : content)));
 };
 window.terminologyConfigurationHarness = {
   pending, calls, unexpectedFetches, initialScope, syntheticToken: token,
