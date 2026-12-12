@@ -30,6 +30,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Restore browser and operations checks, expose the synthetic buyer reconciliation journey and check script references in the default test suite. Retire three unavailable commands and document the buyer checks they cannot establish.
 
+## Workflow documentation
+
+- Replace the long repository overview with a short setup and navigation page. Group planning, approvals, commercial, invoicing and administration instructions in one workflow guide. Check links and encoding with the release evidence tests.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

@@ -83,6 +83,12 @@ The browser and operations suites need a disposable local PostgreSQL instance. S
 
 The retained product baseline describes historical commands. Use this table for the commercial checkout. A missing dependency or failing command leaves its evidence open. When replacing commands, update this table, the package manifest and CI together. To roll back, revert these files and the package-command test. The prior five paths will again be unavailable. No database or application rollback is involved.
 
+## Maintain workflow documentation
+
+Use the [README](../../README.md) for setup and orientation, the [workflow guide](../01-product/WORKFLOW_GUIDE.md) for user tasks, and this runbook for deployment, verification and recovery. Record accepted scope in the [programme checkpoint](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint) and record changes in the [changelog](../../CHANGELOG.md). Keep historical product briefs intact.
+
+Run `npm run test:release-baseline` to check the release evidence pointers and navigation. The check follows local links and plain Markdown headings in both entry documents and checks UTF-8 decoding in the six current programme folders. It does not contact external systems or certify hosted artifacts. Review external receipts at the pinned revision. To roll back the reorganization, restore the previous README and its matching documentation links and tests together. No application or database changes are needed.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
