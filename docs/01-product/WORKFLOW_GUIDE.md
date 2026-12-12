@@ -81,6 +81,8 @@ Legacy approval and delegation checks enforce current delegator authority and re
 
 ### Compare planned and approved utilization
 
+On the dashboard, select **All Regions** and **Review weekly actuals**. In **Current**, compare the UTC cutoff with the actual week endings shown. **View workers** takes you to a searchable list. Select **Not measured** to follow up on missing coverage. Search and coverage filters affect the list only. Use **Open monthly report** for the period’s worklogs and exports. That report counts all approved logs in the period, so its average can differ.
+
 The utilization overview shows how many workers contribute to average current utilization. A worker with approved zero billable hours contributes zero. A worker without a qualifying approved week stays in the population and is excluded from the average and current exceptions.
 
 When you select a report date, planning and utilization reports use the latest currently approved timesheet week ending on or before that date. A longer forecast horizon does not bring later work into the actual utilization figure.

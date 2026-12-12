@@ -354,7 +354,7 @@ export const Dashboard = () => {
                   ? `Average billable share of a ${weekly.expectedWeeklyHours}-hour week, using each person's latest approved timesheet.`
                   : 'Weekly hours must be positive to measure utilization.'}</p>
                 <p>Weeks ending by {weekly.sourceDate} UTC</p>
-                {selectedCDId === 'all' && <Link className="mt-2 inline-flex items-center gap-1 font-semibold text-white underline underline-offset-4" to="/reports/utilization/actual">
+                {selectedCDId === 'all' && <Link className="mt-2 inline-flex items-center gap-1 font-semibold text-white underline underline-offset-4" to="/reports/utilization?lens=actual">
                   Review weekly actuals <ArrowUpRight size={14} aria-hidden="true" />
                 </Link>}
               </div>
