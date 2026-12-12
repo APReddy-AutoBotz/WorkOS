@@ -25,6 +25,9 @@ export async function verifyReportExportIsolation(pool, request) {
   assert.equal(planned.status,200,JSON.stringify(planned.body));
   const plannedWorker=planned.body.rows.find(row=>row.planned_utilization!==null);
   assert.ok(plannedWorker);
+  const weekly=await request('/api/reports/actual-utilization?date=2024-02-01');
+  assert.equal(weekly.status,200,JSON.stringify(weekly.body));
+  assert.match(weekly.body.exportToken,/^[a-f0-9]{64}$/);
   const actualFilters={sourceDate:planned.body.sourceDate,month:'2099-12',status:'Consolidated',mode:'global'};
   const actualEmpty=actualWorklogSelection([],actualFilters,planned.body.expectedWeeklyHours);
   const forecastFilters={sourceDate:planned.body.sourceDate,horizonMonths:3,department:null,search:'Synthetic unmatched forecast export'};
@@ -58,6 +61,9 @@ export async function verifyReportExportIsolation(pool, request) {
     ...[['employee-directory','Employee Master'],['project-master','Project Master'],['allocation-matrix','Allocation Matrix']]
       .map(([resource,channel])=>({path:'/api/reports/'+resource+'/export',method:'POST',body:()=>({}),
         action:'Export '+channel,status:200,digestField:'sha256',minCount:1})),
+    {path: '/api/reports/utilization-analysis/export', method: 'POST',
+      body: () => ({date:weekly.body.sourceDate,expectedWeeklyToken:weekly.body.exportToken}),
+      action: 'Export Utilization Analysis', status: 200, digestField: 'sha256', minCount: weekly.body.summary.rows},
     {path: '/api/reports/utilization-analysis/export', method: 'POST', body: () => ({date:'2024-02-01'}), action: 'Export Utilization Analysis',
       status: 200, digestField: 'sha256'},
     {path: '/api/reports/planned-utilization/export', method: 'POST',

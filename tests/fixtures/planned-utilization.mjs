@@ -72,7 +72,8 @@ window.fetch = async (url, init = {}) => {
     const csv = [columns,...selected].map(row => row.map(quoteCsvCell).join(',')).join('\n');
     return Response.json({fileName:'planned-utilization-export.csv',formatVersion:'workos.planned-utilization/1',
       sourceDate:report.sourceDate,generatedAt:'2026-10-20T00:00:00.000Z',recordCount:selected.length,
-      sha256:'a'.repeat(64),csv});
+      sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(csv))),
+        byte => byte.toString(16).padStart(2,'0')).join(''),csv});
   }
   unexpectedFetches.push({url: String(url), method: init.method || 'GET'});
   throw new Error('Unexpected network request in synthetic planned fixture');

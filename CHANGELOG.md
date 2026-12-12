@@ -38,6 +38,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Review the workers and approved week endings behind portfolio weekly actuals. Keep monthly and governed reports separate.
 
+## Weekly utilization export
+
+- Export the reviewed weekly roster with its cutoff and approval evidence. Reject changed reports and verify the CSV checksum before downloading utilization analysis and selected plans.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

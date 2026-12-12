@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import {syntheticCredential} from './support/synthetic-values.mjs';
+import {syntheticCredential, syntheticHexDigest} from './support/synthetic-values.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {adminService} from '../src/services/api.ts';
+import {adminService, utilizationReportService} from '../src/services/api.ts';
+import {captureRateContext} from '../src/services/rateCandidates.ts';
 import {resetBackendCheck} from '../src/services/apiClient.ts';
 import {filterAcceptedImportRows, redactCredentialEchoes} from '../src/lib/importOperation.ts';
 import {downloadAuditedCsv, downloadReportExport} from '../src/lib/reportExport.ts';
@@ -37,6 +38,7 @@ let controlledUtilizationExport;
 let controlledCatalogExport;
 let catalogResponseStarted;
 let mismatchedCatalogDigest = false;
+let mismatchedUtilizationDigest = false;
 const employeeCsv = 'id,name\nsynthetic-worker,Synthetic Employee';
 const utilizationCsv = '"employeeId","sourceDate"\n"SYN-1","2026-12-08"';
 globalThis.document = {createElement: () => ({
@@ -85,7 +87,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (controlledUtilizationExport) await controlledUtilizationExport;
     return Response.json({formatVersion:'workos.utilization-analysis/1', fileName:'Synthetic-utilization-report.csv',
       sourceDate:'2026-12-08', generatedAt:'2026-12-08T15:00:00.000Z', recordCount:1,
-      sha256:'0'.repeat(64), csv:utilizationCsv});
+      sha256:mismatchedUtilizationDigest ? '0'.repeat(64) : createHash('sha256').update(utilizationCsv).digest('hex'), csv:utilizationCsv});
   }
   if (url === '/api/import-export-logs' && failNextAuditWrite) {
     failNextAuditWrite = false;
@@ -397,6 +399,30 @@ assert.equal(utilizationCalls().length,2);
 sessionValues.set('workos_organization_scope',JSON.stringify({organizationId:'org-next',legalEntityId:'scope-next'}));
 releaseUtilization();
 assert.equal(await switchedUtilization,'cancelled');
+assert.equal(downloadedFiles.length,oldDownloadCount);
+
+sessionValues.set('workos_organization_scope',JSON.stringify(originalScope));
+controlledUtilizationExport = undefined;
+mismatchedUtilizationDigest = true;
+await assert.rejects(downloadReportExport('util_report'), /Utilization export response/);
+assert.equal(downloadedFiles.length,oldDownloadCount,'mismatched utilization export must not be downloaded');
+
+mismatchedUtilizationDigest = false;
+const weeklyContext = captureRateContext();
+assert.ok(weeklyContext);
+const weekly = {date:'2026-12-08',expectedWeeklyToken:syntheticHexDigest()};
+await assert.rejects(utilizationReportService.exportWeekly({...weekly,date:'2026-12-07'},1,weeklyContext), /Utilization export response/);
+await assert.rejects(utilizationReportService.exportWeekly(weekly,2,weeklyContext), /Weekly report count/);
+controlledUtilizationExport = new Promise(resolve => {releaseUtilization=resolve;});
+const pendingWeekly = utilizationReportService.exportWeekly(weekly,1,weeklyContext);
+await Promise.resolve();
+assert.deepEqual(utilizationCalls().at(-1).body,weekly);
+sessionValues.set('workos_organization_scope',JSON.stringify({organizationId:'org-next',legalEntityId:'scope-next'}));
+releaseUtilization();
+assert.equal(await pendingWeekly,null);
+const weeklyCount = utilizationCalls().length;
+assert.equal(await utilizationReportService.exportWeekly(weekly,1,weeklyContext),null);
+assert.equal(utilizationCalls().length,weeklyCount);
 assert.equal(downloadedFiles.length,oldDownloadCount);
 
 URL.createObjectURL = originalCreateObjectURL;

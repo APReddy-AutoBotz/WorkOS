@@ -2997,6 +2997,7 @@ const getBackendUtilizationReport = async (path: string): Promise<UtilizationRep
 };
 
 type PlannedUtilizationSelection = {date:string; expectedToken:string; workerIds:string[]};
+type WeeklyUtilizationSelection = {date:string; expectedWeeklyToken:string};
 export type ActualWorklogFilters = {sourceDate:string;month:string;status:'Consolidated'|'Approved Only'|'Pending Review'}
   & ({mode:'global'} | {mode:'visible';search:string});
 export type ForecastUtilizationFilters = {
@@ -3053,20 +3054,21 @@ export const exportOperationalRegister = async (
 
 const readUtilizationExport = async (
   resource: 'utilization-analysis' | 'planned-utilization',
-  command: PlannedUtilizationSelection | null,
+  command: PlannedUtilizationSelection | WeeklyUtilizationSelection | null,
   context: ApiRequestContext,
 ) => {
   const result = await api.requestWithContext<ScopedCsvExportResponse>(
     'POST', `/api/reports/${resource}/export`, command ?? {}, context);
-  const validFile = command
+  const validFile = resource === 'planned-utilization'
     ? result?.fileName === 'planned-utilization-export.csv'
     : /^(?:[\p{L}\p{N}_-]+-)?utilization-report\.csv$/u.test(result?.fileName);
   if (result?.formatVersion !== `workos.${resource}/1`
     || !validFile || !/^\d{4}-\d{2}-\d{2}$/.test(result.sourceDate)
     || !Number.isFinite(Date.parse(result.generatedAt))
     || !Number.isSafeInteger(result.recordCount) || result.recordCount < 0
-    || (command && (result.sourceDate !== command.date || result.recordCount !== command.workerIds.length))
-    || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.csv !== 'string' || !result.csv) {
+    || (command && (result.sourceDate !== command.date || ('workerIds' in command && result.recordCount !== command.workerIds.length)))
+    || typeof result.csv !== 'string' || !result.csv || !/^[a-f0-9]{64}$/.test(result.sha256)
+    || await sha256(result.csv) !== result.sha256) {
     throw new ApiClientError('Utilization export response is unavailable. Check export history before retrying.', {status:503});
   }
   return result;
@@ -3074,6 +3076,15 @@ const readUtilizationExport = async (
 
 export const utilizationReportService = {
   exportAnalysis: (context: ApiRequestContext) => readUtilizationExport('utilization-analysis', null, context),
+  exportWeekly: async (command: WeeklyUtilizationSelection, expectedRows: number, context: RateContext) => {
+    if (!isRateContextCurrent(context)) return null;
+    const result = await readUtilizationExport('utilization-analysis', command, context);
+    if (!isRateContextCurrent(context)) return null;
+    if (result.recordCount !== expectedRows) {
+      throw new ApiClientError('Weekly report count changed. Check export history before retrying.', {status:503});
+    }
+    return result;
+  },
   exportPlanned: (command: PlannedUtilizationSelection, context: ApiRequestContext) =>
     readUtilizationExport('planned-utilization', command, context),
   exportActual: async (filters: ActualWorklogFilters, selection: {observation:string;csv:string;ids:unknown[]}, context: RateContext) => {

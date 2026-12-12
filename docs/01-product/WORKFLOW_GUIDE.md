@@ -91,7 +91,7 @@ The compatibility utilization report distinguishes approved zero billable hours 
 
 Actual Utilization reconciles approved hours against eligible capacity for a selected worker and period. The report shows excluded hours, unresolved classifications and the sources behind its percentage. [Actual work reconciliation](../tasks/WOS-04-ACTUAL-WORK-RECONCILIATION.md)
 
-Utilization reports apply project visibility to the selected date and across the forecast horizon. Planned and forecast detail exports include workers with complete plan coverage. The Utilization Analysis CSV leaves unavailable plan fields blank. Approved actuals remain separately available under workforce scope.
+Utilization reports apply project visibility to the selected date and across the forecast horizon. Planned and forecast detail exports include workers with complete plan coverage. In **Current**, **Export weekly CSV** includes the whole eligible population, even when the worker list is filtered. Compare the week endings and source date before using the file. If the report changed, refresh and review the new figures. The Utilization Analysis CSV leaves unavailable plan fields blank. Approved actuals remain separately available under workforce scope.
 
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity. Utilization and resource planning reports honor a configured 0% threshold. With a 0% bench threshold, only workers with zero planned utilization count as bench.
 

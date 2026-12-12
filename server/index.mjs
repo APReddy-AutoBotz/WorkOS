@@ -133,7 +133,7 @@ import {catalogDirectoryExport} from './modules/reports/catalog-directory-export
 import {allocationDirectoryQuery,employeeDirectoryQuery,projectDirectoryQuery} from './modules/directory-queries.mjs';
 import {clientDirectoryQuery} from './modules/clients/client-directory.mjs';
 import {
-  plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
+  plannedUtilizationExport, utilizationRosterToken, utilizationAnalysisExport,
 } from './modules/reports/utilization-export.mjs';
 import {actualUtilizationExport} from './modules/reports/actual-utilization-export.mjs';
 import {dashboardWeeklyActuals, weeklyCoverage} from './modules/reports/weekly-actuals.mjs';
@@ -5080,8 +5080,8 @@ const getUtilizationReport = async (req, res, mode) => {
   if (!parsed.success) return res.status(400).json({error:parsed.error.flatten()});
   try {
     const report = await readUtilizationReport(pool, req, mode, parsed.data);
-    if (mode === 'planned') {
-      report.exportToken = plannedUtilizationToken(report, req);
+    if (mode === 'planned' || mode === 'actual') {
+      report.exportToken = utilizationRosterToken(report, req);
       res.set('Cache-Control','no-store');
     }
     res.json(report);
@@ -5098,7 +5098,10 @@ const utilizationExportOptions = {
 app.post('/api/reports/utilization-analysis/export', requireDatabase, requireAuth,
   requirePermission('reports.view_utilization'), requirePermission('reports.export'),
   utilizationAnalysisExport({...utilizationExportOptions,
-    commandSchema:z.object({date:strictIsoDateSchema.optional()}).strict()}));
+    commandSchema:z.union([
+      z.object({date:strictIsoDateSchema.optional()}).strict(),
+      z.object({date:strictIsoDateSchema,expectedWeeklyToken:z.string().regex(/^[a-f0-9]{64}$/)}).strict(),
+    ])}));
 app.post('/api/reports/planned-utilization/export', requireDatabase, requireAuth,
   requirePermission('reports.view_utilization'), requirePermission('reports.export'),
   plannedUtilizationExport({...utilizationExportOptions, commandSchema:z.object({
