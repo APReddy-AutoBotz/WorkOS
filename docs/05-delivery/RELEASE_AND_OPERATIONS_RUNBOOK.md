@@ -153,6 +153,12 @@ Confirm a failed initial choice keeps scoped content closed and offers a fresh a
 
 Rollback restores the last compatible frontend. It does not restore access grants, unsaved edits or expired sessions. Keep the existing API controls and session revocation checks in force.
 
+## Verify Data Quality review
+
+Run `node tests/data-quality-export-browser-smoke.mjs` with a disposable local PostgreSQL service and Chromium. Verify that filters apply before paging, totals stay scope-wide and the score is unavailable for an empty workforce. Test a failed refresh and retry. Check that an invalid receipt or workspace change prevents file delivery. For a successful filtered export, compare issue IDs, filter, UTC generation time and SHA-256 of the downloaded bytes against the audit record. Audit shows generation, which can precede a cancelled or failed download.
+
+Release the API before the browser because older responses omit `sha256`. Roll back the browser first, then the additive API field if necessary. Retain audit records. No database conversion is required.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

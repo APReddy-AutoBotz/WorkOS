@@ -45,13 +45,19 @@ export const KPIStrip = ({ kpis }: KPIStripProps) => {
 
   return (
     <div className="@container mb-6">
-      <dl aria-label="Report summary" className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border-light bg-border-light shadow-sm @[19rem]:grid-cols-2 @[34rem]:grid-cols-3 @[63rem]:grid-cols-6">
+      <dl aria-label="Report summary" className={cn(
+        'grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border-light bg-border-light shadow-sm @[34rem]:grid-cols-3',
+        kpis.length > 3 && '@[19rem]:grid-cols-2 @[63rem]:grid-cols-6'
+      )}>
         {kpis.map(kpi => {
           const Icon = iconMap[kpi.icon] || Circle;
           const direction = kpi.changeType;
           const Trend = direction === 'increase' ? TrendingUp : direction === 'decrease' ? TrendingDown : Minus;
           return (
-            <div key={kpi.title} className="flex min-w-0 flex-col justify-between gap-3 bg-white p-4 [overflow-wrap:anywhere]">
+            <div key={kpi.title} className={cn(
+              'flex min-w-0 justify-between gap-3 bg-white p-4 [overflow-wrap:anywhere]',
+              kpis.length <= 3 ? 'items-center py-3 @[34rem]:flex-col @[34rem]:items-start @[34rem]:py-4' : 'flex-col'
+            )}>
               <dt className="flex items-start gap-2 text-sm font-medium leading-5 text-body">
                 <Icon aria-hidden="true" size={16} className="mt-0.5 hidden shrink-0 text-primary-strong @[34rem]:block" />
                 {kpi.title}

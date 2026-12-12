@@ -113,11 +113,11 @@ In **Reports Center** or **Import / Export → Data Exports**, choose **Download
 
 Wait for the file name, number of rows, source date when available and UTC generation time. If you change organization while waiting, check export history in the original organization before trying again. Ask an authorized administrator to check if you cannot view that history.
 
-Data Quality shows up to 200 exceptions per page. The confidence score and issue counts cover the entire workforce visible to the active role. Authorized users can export the full scoped list from any page.
+Data Quality shows up to 200 exceptions per page. Choose a frequent issue or use **Issue type** to narrow the list. Select the same frequent issue again to clear it. Expand an exception’s evidence for the underlying deadline, approval or rate reference where available. The score and headline counts cover the entire visible scope. A score requires at least one employee. Even a high score can include unresolved exceptions.
 
 Data-quality timeline issues are visible for assignments where the viewer can see both the worker and the project. Dashboard counts, workforce warnings and CSV exports use the same visibility rules.
 
-The Data Quality page exports a fresh snapshot for the signed-in reviewer’s employee scope. Production downloads require both Data Quality access and report export permission. The audit records the generation time, record and issue counts, and CSV checksum.
+**Export CSV** generates a fresh file of all current matches across pages. It can differ from an earlier screen if the data changed. Production downloads require both Data Quality access and report export permission. The audit records the generation time, filter, counts and checksum. If verification fails, check the workspace and refresh before retrying.
 
 Data Quality flags active employees who need a Teams link, including people with a pending or disabled link. Administrators can reconcile the finding with Integration Health before enabling Teams workflows.
 

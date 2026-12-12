@@ -33,14 +33,15 @@ export function dataQualityExport({pool, getDataQualityPayload, audit}) {
       const records = issueType ? [[...headers,'filterIssueType'],...rows.map(row => [...row,issueType])] : [headers,...rows];
       const csv = records.map(row => row.map(quoteCsvCell).join(',')).join('\n');
       const fileName = 'data-quality-report-' + generatedAt.slice(0,10) + '.csv';
+      const sha256 = createHash('sha256').update(csv).digest('hex');
       await audit(client,req,{
         action:'Export Data Quality', module:'Reports', entityType:'Data quality report', entityId:req.operationId,
         details:'Generated scoped data-quality CSV', source:'Web',
         newValue:{generatedAt, fileName, issueCount, totalRecords:report.totalRecords, score, filters:{issueType},
-          sha256:createHash('sha256').update(csv).digest('hex'), bytes:Buffer.byteLength(csv)},
+          sha256, bytes:Buffer.byteLength(csv)},
       });
       await client.query('commit');
-      res.set('Cache-Control','no-store').json({fileName,generatedAt,issueCount,csv});
+      res.set('Cache-Control','no-store').json({fileName,generatedAt,issueCount,sha256,csv});
     } catch (error) {
       if (client) await client.query('rollback').catch(() => {});
       next(error);

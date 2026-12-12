@@ -471,6 +471,54 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
 };
 
 const count = z.number().int().nonnegative();
+// Only the paged report carries the full summary and this many matching rows.
+// Dashboard and command center intentionally request shorter projections.
+export const qualityPageSize = 200;
+const qualityType = z.string().max(96).regex(/^[A-Za-z][A-Za-z0-9/-]*(?: [A-Za-z0-9/-]+)*$/);
+const qualityPage = z.object({
+  generatedAt: z.string().datetime(),
+  totalRecords: count.safe(),
+  issueCount: count.safe(),
+  score: count.max(100),
+  byType: z.record(qualityType, count.safe().positive()),
+  issues: z.array(z.object({
+    issue_type: qualityType,
+    entity_type: z.string().min(1),
+    entity_id: z.string().min(1),
+    entity: z.string(),
+    owner: z.string(),
+    impact: z.string().min(1),
+    suggested_action: z.string().min(1),
+    evidence: z.record(z.string(), z.unknown()).optional(),
+  })).max(qualityPageSize),
+});
+
+export function readDataQualityPage(raw: unknown, page: number, filter: string): DataQualityReport {
+  const data = qualityPage.parse(raw);
+  const remaining = new Map(Object.entries(data.byType));
+  const matches = filter ? remaining.get(filter) ?? 0 : data.issueCount;
+  const expected = Math.min(qualityPageSize, Math.max(0, matches - (page - 1) * qualityPageSize));
+  if (Object.values(data.byType).reduce((sum, n) => sum + n, 0) !== data.issueCount
+    || data.issues.length !== expected) throw new Error('Inconsistent exception totals');
+  const keys = new Set<string>();
+  for (const row of data.issues) {
+    const key = JSON.stringify([row.entity_type, row.entity_id, row.issue_type]);
+    const left = remaining.get(row.issue_type);
+    if (!left || (filter && filter !== row.issue_type) || keys.has(key)) throw new Error('Unexpected exception');
+    keys.add(key);
+    remaining.set(row.issue_type, left - 1);
+  }
+  const report = normalizeDataQualityReport(data);
+  for (const issue of report.issues) {
+    if ((issue.issueType === 'Missing timesheet submission' && !issue.submissionPeriodEvidence)
+      || (issue.issueType === 'Submitted work awaiting approval' && !issue.approvalEvidence)
+      || (/^(Missing|Conflicting) (billing|cost) rates?$/.test(issue.issueType) && !issue.rateEvidence)) {
+      throw new Error('Missing exception evidence');
+    }
+  }
+  return report;
+}
+
 const coverage = z.object({eligible: count, measured: count, average: z.number().finite().nullable()});
 const dashboardSnapshot = z.object({
   staffing: z.object({

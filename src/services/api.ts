@@ -2851,6 +2851,19 @@ export const adminService = {
     const s = authService.getCurrentUser();
     DataStorage.logAction(s?.id || 'sys', s?.name || 'System', s?.role || 'Admin', action, module, details);
   },
+  exportDataQuality: async (issueType: string, context: RateContext) => {
+    if (!isRateContextCurrent(context)) throw new Error('Report expired');
+    const result = await api.requestWithContext<{
+      fileName: string; generatedAt: string; issueCount: number; sha256: string; csv: string;
+    }>('POST', '/api/reports/data-quality/export', issueType ? {issueType} : {}, context);
+    if (typeof result.generatedAt !== 'string' || !Number.isFinite(Date.parse(result.generatedAt))
+      || !/^data-quality-report-\d{4}-\d{2}-\d{2}\.csv$/.test(result.fileName)
+      || result.fileName !== 'data-quality-report-' + result.generatedAt.slice(0, 10) + '.csv'
+      || !Number.isSafeInteger(result.issueCount) || result.issueCount < 0
+      || typeof result.csv !== 'string' || !result.csv || await sha256(result.csv) !== result.sha256
+      || !isRateContextCurrent(context)) throw new Error('Invalid or expired Data Quality export');
+    return result;
+  },
   getDataQualityReport: async (): Promise<DataQualityReport> => {
     if (await checkBackend()) {
       return normalizeDataQualityReport(await api.get<Record<string, unknown>>('/api/reports/data-quality'));

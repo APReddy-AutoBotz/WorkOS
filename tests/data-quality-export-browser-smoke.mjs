@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 import {withImportAuditJourney,journeyFixture} from './support/import-audit-journey.mjs';
 import {verifyClientMasterExport} from './support/client-master-export.mjs';
 import {verifyCatalogDirectoryExports} from './support/catalog-directory-export.mjs';
+import {verifyQualityReview} from './support/data-quality-review.mjs';
 import {parseCsv} from './support/csv-output-test.mjs';
 
 await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewer}) => {
@@ -47,7 +48,7 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
       assignmentSnapshots:[{workerId:'quality-2',projectId,status:'Active',startsOn:'2023-01-02',endsOn:'2023-01-02'}],
     }]),producerId]);
 
-  const browser = await chromium.launch({headless:true});
+  const browser = await chromium.launch({headless:true, executablePath:process.env.WORKOS_CHROMIUM_PATH || undefined});
   try {
     const page = await browser.newPage({acceptDownloads:true});
     await page.addInitScript(({token,session,scope}) => {
@@ -71,6 +72,8 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await page.getByRole('row').filter({hasText:'Synthetic shared name (week ending 2023-01-08)'})
       .getByText(lateIssue,{exact:true}).waitFor();
     assert.ok(first.issueCount > 200 && first.issueCount <= 400);
+    await verifyQualityReview(page, first);
+    assert.equal(downloads.length, 0);
     const [next] = await Promise.all([reportPage(2),page.getByRole('button',{name:'Next page'}).click()]);
     const second = await next.json();
     assert.equal(second.score,first.score);
@@ -327,6 +330,7 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.deepEqual(csvIssues.map(row=>[row[entity],row[grace]]).sort(),
       expectedIds.map(id=>[id,today+'T00:00:00Z']));
     const digest=createHash('sha256').update(overdueBytes).digest('hex');
+    assert.equal(overdueExport.sha256,digest);
     const filteredReceipts=await pool.query("select new_value from audit_logs where action='Export Data Quality' "+
       "and user_id=$1 and new_value->>'sha256'=$2",[producerId,digest]);
     assert.equal(filteredReceipts.rowCount,1);
