@@ -1,3 +1,4 @@
+import {isAccessibleAccent} from '../../shared/brand-colors.mjs';
 import {frontendEnv} from './frontendEnvironment';
 
 const valueOr = (key: string, fallback: string) => {
@@ -79,7 +80,7 @@ export function applyRuntimeBrand(brand: RuntimeBrand = {}) {
   effectiveBrand = brand;
   if (typeof document === 'undefined') return;
   for (const [token,color] of [['--color-primary',brand.primaryAccent],['--color-heading',brand.secondaryAccent]] as const) {
-    if (color) document.documentElement.style.setProperty(token,color);
+    if (color && isAccessibleAccent(color)) document.documentElement.style.setProperty(token,color);
     else document.documentElement.style.removeProperty(token);
   }
   document.title = productConfig.productName;

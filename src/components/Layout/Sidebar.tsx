@@ -189,7 +189,7 @@ export const Sidebar = ({onDismiss}: {onDismiss?: () => void}) => {
                 )}
               >
                 {({isActive}) => <>
-                  {isActive && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-primary" />}
+                  {isActive && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-primary-on-dark" />}
                   <item.icon className="shrink-0" size={18} aria-hidden="true" />
                   {!isCollapsed && <span className="break-words">{item.name}</span>}
                 </>}

@@ -302,7 +302,7 @@ export const Dashboard = () => {
               <h2 className="mt-2 text-xl font-semibold tracking-tight text-white" aria-live="polite">{selectedScopeName}</h2>
               <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
                 <span className="inline-flex items-center gap-2">
-                  <span className={cn("size-2 rounded-full", selectedScopeRisk ? "bg-primary" : "bg-emerald-300")} />
+                  <span className={cn("size-2 rounded-full", selectedScopeRisk ? "bg-primary-on-dark" : "bg-emerald-300")} />
                   {selectedScopeRisk} overloaded
                 </span>
                 <Link to="/allocations" className="inline-flex items-center gap-1 font-semibold underline underline-offset-4">
@@ -322,7 +322,7 @@ export const Dashboard = () => {
                       <p className="text-xs font-medium text-white/80">{metric.label}</p>
                       <p className={cn(
                         "font-bold mt-0.5 tabular-nums", metric.value === 'Unavailable' ? "text-sm" : "text-xl",
-                        metric.href && "underline decoration-primary/40 underline-offset-4"
+                        metric.href && "underline decoration-primary-on-dark/70 underline-offset-4"
                       )}>{metric.value}</p>
                     </>
                   );
@@ -330,7 +330,7 @@ export const Dashboard = () => {
                     <Link
                       key={metric.label}
                       to={metric.href}
-                      className="rounded-xl border border-white/10 bg-white/[0.04] p-3 transition-all hover:border-primary/50 hover:bg-white/[0.08] focus:outline-none focus:ring-2 focus:ring-primary/30"
+                      className="rounded-xl border border-white/10 bg-white/[0.04] p-3 transition-all hover:border-primary-on-dark/70 hover:bg-white/[0.08] focus:outline-none focus:ring-2 focus:ring-primary-on-dark"
                       title={`Open ${metric.label.toLowerCase()} for ${selectedScopeName}`}
                     >
                       {content}
@@ -347,7 +347,7 @@ export const Dashboard = () => {
                 <p className="font-semibold text-white">{selectedScopeActual.measured} of {selectedScopeActual.eligible} measured</p>
                 {selectedScopeActual.eligible > 0 && (
                   <div className="my-3 h-1.5 overflow-hidden rounded-full bg-white/20" aria-hidden="true">
-                    <div className="h-full rounded-full bg-primary" style={{width:`${100 * selectedScopeActual.measured / selectedScopeActual.eligible}%`}} />
+                    <div className="h-full rounded-full bg-primary-on-dark" style={{width:`${100 * selectedScopeActual.measured / selectedScopeActual.eligible}%`}} />
                   </div>
                 )}
                 <p>{weekly.expectedWeeklyHours > 0

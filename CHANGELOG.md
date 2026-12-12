@@ -46,6 +46,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Show dated evidence, unresolved checks and blocking dependencies before permanent closure. Keep the target visible, support keyboard review and discard stale results after access changes.
 
+## Accessible brand accents
+
+- Show contrast and color previews before saving a brand. Reject unreadable overrides and keep primary actions legible with the default and buyer palettes.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

@@ -109,6 +109,12 @@ For a passing synthetic case, open the confirmation, verify the record and cance
 
 Roll back the presentation and service normalizer together. This does not undo any accepted closure. Preserve the lifecycle and audit records. Do not change a closed project through the legacy editor.
 
+## Verify brand accents
+
+Use a synthetic settings administrator. Open Organization profile and set the primary accent to `#777777`. Expect 4.47:1 against white and a blocked save. Change to `#767676` and clear the secondary accent. The primary override should pass and the secondary preview should use the packaged default. Confirm that drafts leave the surrounding theme unchanged. Check the current effective profile after a reload. Future versions take effect on their scheduled date.
+
+Run `npm run test:organization-setup`, `npm run test:organization-profile-dates` and the hosted organization profile and terminology configuration browser journeys. Verify a second scope never inherits a rejected override. A missing or invalid accent falls back to the default for that role. Correct persisted settings through a governed profile save. To roll back the UI and validator, restore the previous client, server and shared module together. Preserve profile versions and audit records.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

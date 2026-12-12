@@ -530,6 +530,9 @@ try {
     assert.deepEqual(await page.evaluate(()=>window.terminologyConfigurationHarness.runtimeBrand()),
       [b.productName,b.organizationName,b.logoUrl,b.compactMarkUrl,b.faviconUrl,b.primaryAccent,b.secondaryAccent,'Report-'+id+'-hours.csv']);
   };
+  await bootRuntime(original,{...buyerBrand('A'),primaryAccent:'#ffffff',secondaryAccent:'inherit'});
+  assert.deepEqual((await page.evaluate(() => window.terminologyConfigurationHarness.runtimeBrand())).slice(5,7),
+    ['', ''], 'invalid persisted accents leave the neutral theme in effect');
   await bootRuntime(original,buyerBrand('A'));
   await expectBuyer('A');
   await save().click();

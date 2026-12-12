@@ -4,8 +4,13 @@
   --font-sans: "Open Sans", "Helvetica", "Arial", "Verdana", sans-serif;
   --font-poppins: "Poppins", "Helvetica", "Arial", sans-serif;
 
-  --color-primary: #EF7D00;
-  --color-heading: #003761;
+  --color-default-primary: #ad4700;
+  --color-default-heading: #003761;
+  --color-primary: var(--color-default-primary);
+  --color-heading: var(--color-default-heading);
+  --color-primary-strong: color-mix(in srgb, var(--color-primary) 82%, black);
+  --color-primary-soft: color-mix(in srgb, var(--color-primary) 7%, white);
+  --color-primary-on-dark: color-mix(in srgb, var(--color-primary) 35%, white);
   --color-slate-dark: #003761;
   --color-sidebar-border: #002240;
   --color-sidebar-label: #002240;
@@ -246,7 +251,7 @@
   }
 
   .btn-primary {
-    @apply bg-primary hover:bg-orange-600 text-white font-medium px-4 py-2 rounded-md transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply bg-primary hover:bg-primary-strong text-white font-semibold px-4 py-2 rounded-lg transition-colors motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-secondary {
