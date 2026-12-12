@@ -29,12 +29,13 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       const page = await browser.newPage();
       await page.bringToFront();
       page.setDefaultTimeout(15000);
+      const signOut = page.getByRole('button',{name:'Sign out',exact:true});
       const login = async passwordToUse => {
         await page.goto(`${origin}/login`);
         await page.getByLabel('Username',{exact:true}).fill(identities.manager.username);
         await page.getByLabel('Password',{exact:true}).fill(passwordToUse);
         await page.getByRole('button',{name:'Open Workspace',exact:true}).click();
-        await page.getByTitle('Logout',{exact:true}).first().waitFor();
+        await signOut.waitFor();
         return page.evaluate(() => sessionStorage.getItem('workos_api_token'));
       };
       const first = await login(password);
@@ -101,7 +102,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       // server transaction finishes. Observe its acknowledgement before replay.
       const logoutResponse = page.waitForResponse(response => response.url() === `${origin}/api/auth/logout`
         && response.request().method() === 'POST');
-      await page.getByTitle('Logout',{exact:true}).first().click();
+      await signOut.click();
       await logoutObserved;
       assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_api_token')),null,
         'device credentials clear before server acknowledgement');
@@ -130,7 +131,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await page.evaluate(() => {window.syntheticPendingRefresh = import('/tests/fixtures/authService.js').then(({authService}) => authService.refreshSession());});
       await refreshObserved;
       await page.route('**/api/auth/logout',route=>route.abort('connectionfailed'));
-      await page.getByTitle('Logout',{exact:true}).first().click();
+      await signOut.click();
       await page.waitForURL(`${origin}/login?logout=unconfirmed`);
       await page.getByText('Signed out on this device',{exact:true}).waitFor();
       await page.getByText('Server sign-out could not be confirmed. Your server session may remain active until it expires.',{exact:true}).waitFor();
