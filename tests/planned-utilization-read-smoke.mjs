@@ -28,8 +28,9 @@ const settings = [
   {key: 'expectedWeeklyHours', value: 37.5},
 ];
 let empty = false;
+let sourceDate = '2026-10-20';
 const rawReport = () => ({
-  mode: 'planned', asOfDate: '2026-10-20', sourceDate: '2026-10-20', forecastMonths: null, expectedWeeklyHours: 37.5,
+  mode: 'planned', asOfDate: '2026-10-20', sourceDate, forecastMonths: null, expectedWeeklyHours: 37.5,
   thresholds: {high: 110, low: 75, bench: 15},
   summary: {rows: empty ? 0 : 2, averagePlanned: empty ? 0 : 96.5, averageActual: empty ? 0 : 63.5, overloaded: empty ? 0 : 1, underutilized: empty ? 0 : 1, bench: 0},
   rows: empty ? [] : [
@@ -93,6 +94,12 @@ for (const path of paths) {
 failedPath = null;
 failureStatus = null;
 
+for (const date of [undefined, '2026-02-29', '2026-13-01', 'yesterday']) {
+  sourceDate = date;
+  await assert.rejects(readPlannedUtilization(), TypeError, 'the planning date must be present and valid');
+}
+sourceDate = '2026-10-20';
+
 let releaseSettings;
 settingsGate = new Promise(resolve => { releaseSettings = resolve; });
 let completed = false;
@@ -122,7 +129,7 @@ const messages = {
 };
 for (const status of ['loading', 'access', 'unavailable', 'error', 'ready']) {
   const html = renderToStaticMarkup(createElement(PlannedUtilizationStatus, {status, retry: () => {}}));
-  for (const unsupportedClaim of [privateMessage, 'No critical overload', 'No resources match defined criteria', '0%']) assert(!html.includes(unsupportedClaim));
+  for (const unsupportedClaim of [privateMessage, 'No critical overload', 'No plans match these filters.', '0%']) assert(!html.includes(unsupportedClaim));
   if (status === 'ready') assert.equal(html, '');
   else {
     assert(html.includes(messages[status]));
@@ -139,6 +146,6 @@ const initialMarkup = renderToStaticMarkup(createElement(MemoryRouter, null, cre
 assert(initialMarkup.includes('Loading planned utilization…'));
 assert(initialMarkup.includes('aria-label="Refresh planned utilization"'));
 assert.match(initialMarkup, /<button[^>]*disabled=""[^>]*>[\s\S]*?Export Plan<\/button>/);
-for (const unsupportedClaim of ['No critical overload', 'No resources match defined criteria', 'No planned utilization data was returned.', 'Avg. Planned Util.', 'Resource Planning Drill-down']) assert(!initialMarkup.includes(unsupportedClaim));
+for (const unsupportedClaim of ['No critical overload', 'No plans match these filters.', 'No planned utilization data was returned.', 'Average planned', 'Plan details']) assert(!initialMarkup.includes(unsupportedClaim));
 
 console.log('Planned utilization production-reader failures for each dependency, cached-health recovery, atomic completion, genuine empty, successful parity, GET-only calls and safe announced status checks passed.');

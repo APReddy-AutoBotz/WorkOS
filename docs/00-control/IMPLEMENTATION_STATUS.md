@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Dated planned utilization under review.** The report shows its UTC date and planning thresholds in place of browser-quarter and fixed-target labels. Measured group averages replace the overlapping pie slices and static regional claims. The responsive 20-row table and active filters retain the complete ordered selection for both exports. This is a presentation and selection change with the existing scoped API.
+
 **Responsive page headings and report summaries under review.** Shared workspace headings wrap actions onto a new line when needed. Breadcrumbs identify the current page and expose a named navigation list. Planned, Actual and Forecast report summaries now pair labels with values in a definition list, with columns determined by available space. Shared status badges have higher contrast. Individual report charts, filters and tables still need their own review.
 
 **Accessible brand accents under review.** Profile editing now reports contrast against white before a save. The editor, API and runtime use the same six-digit sRGB rule. Draft colors stay inside the preview. The default primary button, shell accents and non-destructive confirmation actions use palette tokens. This covers the affected surfaces only. A product-wide accessibility assessment remains open.
