@@ -7,7 +7,7 @@ export async function verifyQualityReview(page, report) {
   const refresh = main.getByRole('button', {name:'Refresh', exact:true});
   const retry = main.getByRole('button', {name:'Reload report'});
   const download = main.getByRole('button', {name:'Export CSV'});
-  const endpoint = /\/api\/reports\/data-quality\?/;
+  const endpoint = url => url.pathname === '/api/reports/data-quality' && url.searchParams.has('page');
   const flush = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await filter.waitFor();
