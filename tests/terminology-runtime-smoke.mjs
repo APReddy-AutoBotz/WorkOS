@@ -61,7 +61,9 @@ assert.deepEqual(resolveTerminologyValue({ VITE_TERM_EMPLOYEE:'person', VITE_TER
   { singular:'person', plural:'people', helpText:'Approved label.' }, 'explicit plural and help environment overrides are authoritative');
 
 applyPersistedTerminology(synthetic);
+setRuntimeUser({...runtimeUser,permissions:['reports.export','employees.view','projects.view','timesheets.submit']});
 const reports = getReportExportOptions();
+setRuntimeUser(runtimeUser);
 assert.match(reports.find(option => option.id === 'master_emp').title, /Scope Alpha Employee 0/);
 assert.match(reports.find(option => option.id === 'master_prj').description, /scope alpha engagement 6/);
 assert.match(reports.find(option => option.id === 'timesheet_logs').title, /Scope Alpha Worklog 8/);

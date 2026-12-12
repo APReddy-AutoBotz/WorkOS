@@ -2017,7 +2017,8 @@ export const adminService = {
     if (!/^audit-logs-\d{4}-\d{2}-\d{2}\.csv$/.test(result?.fileName)
       || !Number.isInteger(result.recordCount) || result.recordCount < 0 || result.recordCount > 500
       || ('rowIds' in selection && result.recordCount !== selection.rowIds.length) || !/^[a-f0-9]{64}$/.test(result.sha256)
-      || typeof result.csv !== 'string' || !result.csv) {
+      || !Number.isFinite(Date.parse(result.generatedAt))
+      || typeof result.csv !== 'string' || !result.csv || await sha256(result.csv) !== result.sha256) {
       throw new ApiClientError('Audit export response is unavailable.', {status: 503});
     }
     return result;

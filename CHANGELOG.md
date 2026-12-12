@@ -66,6 +66,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Forecast Utilization separates checkpoint loads from the reported horizon plan, shows pressure at each UTC date and pages the ledger without limiting either download.
 
+## Scoped report downloads
+
+- Reports Center and Data Exports share permission-aware CSV actions and display the actual file name, record count and UTC generation time. Removed the inactive format selector. The client now verifies the audit CSV checksum before releasing a file.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

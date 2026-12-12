@@ -6,7 +6,7 @@ import {adminService, utilizationReportService} from '../src/services/api.ts';
 import {captureRateContext} from '../src/services/rateCandidates.ts';
 import {resetBackendCheck} from '../src/services/apiClient.ts';
 import {filterAcceptedImportRows, redactCredentialEchoes} from '../src/lib/importOperation.ts';
-import {downloadAuditedCsv, downloadReportExport} from '../src/lib/reportExport.ts';
+import {downloadAuditedCsv, downloadReportExport, getReportExportOptions} from '../src/lib/reportExport.ts';
 
 const sessionValues = new Map([
   ['workos_api_token', 'synthetic-api-token'],
@@ -39,6 +39,7 @@ let controlledCatalogExport;
 let catalogResponseStarted;
 let mismatchedCatalogDigest = false;
 let mismatchedUtilizationDigest = false;
+let mismatchedAuditDigest = false;
 const employeeCsv = 'id,name\nsynthetic-worker,Synthetic Employee';
 const utilizationCsv = '"employeeId","sourceDate"\n"SYN-1","2026-12-08"';
 globalThis.document = {createElement: () => ({
@@ -74,6 +75,11 @@ globalThis.fetch = async (url, init = {}) => {
   }
   const body = JSON.parse(init.body);
   calls.push({url, init, body});
+  if (url === '/api/v1/audit-logs/export') {
+    const csv = '"timestamp","action"\n"2026-12-08","Synthetic action"';
+    return Response.json({fileName:'audit-logs-2026-12-08.csv',generatedAt:'2026-12-08T15:00:00.000Z',
+      recordCount:1,sha256:createHash('sha256').update(csv).digest('hex'),csv:mismatchedAuditDigest ? csv + 'changed' : csv});
+  }
   if (url === '/api/reports/employee-directory/export') {
     if (controlledCatalogExport) {
       catalogResponseStarted();
@@ -349,8 +355,26 @@ assert.equal(await unconfirmedCsvExport, 'history-unconfirmed',
 assert.deepEqual(downloadedFiles, ['scope-bound-export.csv', 'audit-unconfirmed-export.csv', 'unconfirmed-export.csv']);
 
 sessionValues.set('workos_organization_scope', JSON.stringify(originalScope));
-sessionValues.set('workos_session', JSON.stringify({id:'synthetic-user',userName:'synthetic-exporter',
-  role:'Admin',permissionRole:'Admin',permissions:['reports.view_utilization','reports.export']}));
+const setPermissions = permissions => sessionValues.set('workos_session', JSON.stringify({
+  id:'synthetic-user',userName:'synthetic-exporter',role:'Admin',permissionRole:'Admin',permissions,
+}));
+const available = (...permissions) => {
+  setPermissions(permissions);
+  return getReportExportOptions().map(option => option.id);
+};
+const beforeDenied = calls.length;
+assert.deepEqual(available('audit.view','employees.view','clients.view','timesheets.submit','projects.view'), []);
+assert.deepEqual(available('reports.export'), []);
+await assert.rejects(downloadReportExport('master_emp'));
+assert.equal(calls.length,beforeDenied,'missing source permissions never start an export request');
+assert.deepEqual(available('reports.export','projects.view'), ['master_prj']);
+assert.deepEqual(available('reports.export','projects.view','timesheets.submit'), ['master_prj','alloc_matrix']);
+assert.deepEqual(available('reports.export','clients.view'), ['master_client']);
+assert.deepEqual(available('reports.export','timesheets.submit','employees.view'), ['timesheet_logs']);
+assert.deepEqual(available('reports.export','reports.view_utilization'), ['util_report']);
+assert.deepEqual(available('reports.export','audit.view'), ['system_audit']);
+const catalogPermissions = ['reports.view_utilization','reports.export','employees.view','projects.view','timesheets.submit'];
+setPermissions(catalogPermissions);
 const startedCatalogExport = new Promise(resolve=>{ catalogResponseStarted=resolve; });
 let releaseCatalogExport;
 controlledCatalogExport = new Promise(resolve=>{ releaseCatalogExport=resolve; });
@@ -408,6 +432,15 @@ await assert.rejects(downloadReportExport('util_report'), /Utilization export re
 assert.equal(downloadedFiles.length,oldDownloadCount,'mismatched utilization export must not be downloaded');
 
 mismatchedUtilizationDigest = false;
+setPermissions(['audit.view','reports.export']);
+mismatchedAuditDigest = true;
+await assert.rejects(downloadReportExport('system_audit'), /Audit export response/);
+assert.equal(downloadedFiles.length,oldDownloadCount,'a changed audit file must not be released');
+mismatchedAuditDigest = false;
+const auditContext = captureRateContext();
+const auditFile = await adminService.exportScopedAuditHistory({mode:'traceability'},auditContext);
+assert.equal(auditFile.sha256,createHash('sha256').update(auditFile.csv).digest('hex'));
+setPermissions(catalogPermissions);
 const weeklyContext = captureRateContext();
 assert.ok(weeklyContext);
 const weekly = {date:'2026-12-08',expectedWeeklyToken:syntheticHexDigest()};

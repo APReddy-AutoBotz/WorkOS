@@ -138,7 +138,7 @@ export async function verifyWorklogAuditExport({pool,request,tokenFor,identities
     };
     await page.goto(browserUrl+'/reports/center',{waitUntil:'networkidle'});
     const button=page.getByRole('heading',{name:/Worklog Audit Export/i})
-      .locator('xpath=ancestor::div[button][1]').getByRole('button',{name:'CSV',exact:true});
+      .locator('xpath=ancestor::div[button][1]').getByRole('button',{name:'Download Worklog Audit Export CSV',exact:true});
     const first = await readFileAndReceipt(button);
     await page.goto(browserUrl+'/import-export',{waitUntil:'networkidle'});
     await page.getByRole('button',{name:'Data Exports',exact:true}).click();
@@ -156,7 +156,7 @@ export async function verifyWorklogAuditExport({pool,request,tokenFor,identities
       ]);
       assert.equal(failure.status(),503);
       assert.equal(Object.hasOwn(await failure.json(),'csv'),false);
-      await page.getByRole('status').getByText('The report export could not be confirmed. Check the export history before retrying.').waitFor();
+      await page.getByRole('alert').filter({hasText:'Export could not be confirmed. Check your access and export history before retrying.'}).waitFor();
       assert.equal(produced,2);
       assert.deepEqual(await exportCount(),before);
     } finally {

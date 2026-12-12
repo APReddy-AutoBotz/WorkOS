@@ -426,8 +426,8 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
       assert.equal(receipt.sha256,createHash('sha256').update(body.csv).digest('hex'));
     };
     await producerPage.goto(browserUrl+'/reports/center');
-    const report = producerPage.locator('.dashboard-card').filter({has:producerPage.getByRole('heading',{name:'Full Traceability Audit'})});
-    await assertTraceability(report.getByRole('button',{name:'CSV',exact:true}));
+    const report = producerPage.getByRole('region',{name:'Available reports'});
+    await assertTraceability(report.getByRole('button',{name:'Download Full Traceability Audit CSV',exact:true}));
     const activation=await fetch(browserUrl+'/api/organization-setup/module-releases/entra',{
       method:'PUT',headers:{Authorization:`Bearer ${producer.token}`,'Content-Type':'application/json',
         'X-Organization-Id':f.organizationId,'X-Legal-Entity-Id':f.legalEntityId},

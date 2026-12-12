@@ -139,6 +139,12 @@ Run `npm run test:forecast-utilization-read` and `npm run test:forecast-utilizat
 
 To roll back, restore the previous report bundle and its matching styles. Keep recorded exports and history. The server contract and database are unchanged.
 
+## Verify scoped report downloads
+
+Run `npm run test:project-import-ui`, `npm run test:terminology-runtime` and `npm run test:project-import-ui-browser` with compiled fixtures. On an isolated PostgreSQL instance run `npm run test:import-audit-journey`, `node tests/data-quality-export-browser-smoke.mjs` and `npm run test:timesheet-export-browser`. Compare the choices in Reports Center and Data Exports for the same user. Try a report with and without source access. Verify a delayed download cannot start a second report, survives a tab change and withholds the file on organization change. The audit CSV checksum must match the bytes. Check original-scope history before repeating an uncertain export.
+
+Rollback restores the previous frontend bundle without changing records. Preserve all issued receipts. A previous client may omit checksum verification for audit CSV files, so verify those files against the server receipt before use.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

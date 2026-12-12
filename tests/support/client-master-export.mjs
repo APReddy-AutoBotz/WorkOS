@@ -43,7 +43,7 @@ export async function verifyClientMasterExport({pool,page,browserUrl,producerId,
   const downloads=[];
   await page.goto(browserUrl+'/reports/center',{waitUntil:'networkidle'});
   const reportsButton=page.getByRole('heading',{name:'Client Master Export',exact:true})
-    .locator('xpath=ancestor::div[button][1]').getByRole('button',{name:'CSV',exact:true});
+    .locator('xpath=ancestor::div[button][1]').getByRole('button',{name:'Download Client Master Export CSV',exact:true});
   const checkDownload=async button => {
     const [response,file]=await Promise.all([
       page.waitForResponse(response=>new URL(response.url()).pathname===route),
@@ -99,7 +99,7 @@ export async function verifyClientMasterExport({pool,page,browserUrl,producerId,
     const response=await failed;
     assert.equal(response.status(),503);
     assert.equal(Object.hasOwn(await response.json(),'csv'),false);
-    await page.getByRole('status').getByText('The report export could not be confirmed. Check the export history before retrying.').waitFor();
+    await page.getByRole('alert').filter({hasText:'Export could not be confirmed. Check your access and export history before retrying.'}).waitFor();
     assert.equal(downloads.length,2);
     assert.equal((await audit()).length,2);
     assert.equal((await history()).length,2);

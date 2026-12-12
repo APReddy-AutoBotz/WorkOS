@@ -31,6 +31,8 @@ const assertNoFailureReferences = async () => {
 };
 const syntheticHistoryByScope = new Map();
 let deferNextCatalogExport = false;
+let rejectCatalogExport = false;
+const exportPaths = [];
 let releaseCatalogExport;
 let catalogExportGate = Promise.resolve();
 let deferNextScopeValidation = false;
@@ -63,7 +65,7 @@ await page.addInitScript(() => {
   sessionStorage.setItem('workos_api_token', 'synthetic-token');
   sessionStorage.setItem('workos_session', JSON.stringify({id:'synthetic-import-user',userName:'synthetic-import-user',
     name:'Synthetic import operator',email:'synthetic-import-operator@example.test',availableRoles:['Admin'],
-    role:'Admin',permissionRole:'Admin',permissions:['imports.manage','reports.export']}));
+    role:'Admin',permissionRole:'Admin',permissions:['imports.manage','reports.export','employees.view','projects.view','timesheets.submit']}));
   if (!sessionStorage.getItem('workos_organization_scope')) {
     sessionStorage.setItem('workos_organization_scope', JSON.stringify({organizationId: 'org-synthetic', legalEntityId: 'entity-synthetic'}));
   }
@@ -107,6 +109,7 @@ const operationResult = (body, {validRows = 1, errors = []} = {}) => ({
 await page.route('**/api/**', async route => {
   const request = route.request();
   const path = new URL(request.url()).pathname;
+  if (path.endsWith('/export')) exportPaths.push(path);
   if (path === '/api/health') {
     await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({database: 'connected'})});
     return;
@@ -169,6 +172,11 @@ await page.route('**/api/**', async route => {
   }
   if (path === '/api/reports/employee-directory/export' && request.method() === 'POST') {
     assert.deepEqual(request.postDataJSON(), {});
+    if (rejectCatalogExport) {
+      rejectCatalogExport = false;
+      await route.fulfill({status:403,json:{error:{code:'FORBIDDEN',message:'Synthetic private diagnostic'}}});
+      return;
+    }
     const entity = request.headers()['x-legal-entity-id'];
     const csv = 'id,name\n' + entity + ',Synthetic employee';
     const file = {fileName:'employees.csv',formatVersion:'workos.employee-directory/1',
@@ -743,7 +751,10 @@ try {
     'a stale apply error does not expose server error details in the new scope');
   assert.equal(await page.getByRole('button', {name: 'Apply Valid Rows'}).count(), 0,
     'a stale apply error does not restore the old-scope apply control');
-  await page.locator('input[type="file"]').nth(2).waitFor({state: 'visible'});
+  const projectPicker = page.getByLabel('Dry run CSV for Project Master', {exact:true});
+  await projectPicker.waitFor({state:'visible'});
+  await projectPicker.focus();
+  assert.equal(await projectPicker.evaluate(input => document.activeElement === input && getComputedStyle(input.closest('label')).outlineStyle !== 'none'),true);
   assert.equal(await page.locator('input[type="file"]').nth(2).isDisabled(), false,
     'file selection becomes available once the stale error response finishes');
 
@@ -786,6 +797,26 @@ try {
   await page.getByText('The previous-scope import apply may have completed. Switch back to the original scope and check Import History before retrying.', {exact: true}).waitFor();
   await page.getByRole('region', {name: 'Import / Export History'}).getByText('projects-scope-pending.csv', {exact: true}).waitFor();
   await page.getByRole('button', {name: 'Data Exports'}).click();
+  const reportList = page.getByRole('region', {name:'Available reports'});
+  const reportButton = reportList.getByRole('button',{name:'Download Employee Master Export CSV',exact:true});
+  const verifyCatalog = async () => {
+    await reportButton.waitFor();
+    assert.equal(await reportList.getByRole('combobox').count(),0,'no unimplemented format choices');
+    assert.deepEqual(await reportList.getByRole('button').evaluateAll(nodes => nodes.map(el => el.getAttribute('aria-label'))), [
+      'Download Employee Master Export CSV','Download Project Master Export CSV',
+      'Download Worklog Audit Export CSV','Download Allocation Matrix CSV',
+    ],'every export has a unique action and hidden reports require their own source permissions');
+    for (const width of [320,390,768,1024,1440]) {
+      await page.setViewportSize({width,height:844});
+      assert.equal(await reportList.evaluate(root => [root,...root.querySelectorAll('li, button, h3, p')].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+          && (el.tagName !== 'BUTTON' || rect.height >= 44);
+      })), true, 'report list fits at ' + width);
+    }
+    await page.setViewportSize({width:1100,height:900});
+  };
+  await verifyCatalog();
   const catalogueDownloads = [];
   page.on('download',file=>catalogueDownloads.push(file));
   prepareDeferredCatalogExport();
@@ -797,6 +828,12 @@ try {
   const firstCatalogRequest = catalogRequest();
   await page.getByTitle('Download Employee Master Export').click();
   assert.equal((await firstCatalogRequest).headers()['x-legal-entity-id'], originalCatalogScope.split(':')[1]);
+  await page.getByRole('button',{name:'Bulk Imports'}).click();
+  await page.getByRole('button',{name:'Data Exports'}).click();
+  assert.equal(await reportButton.getAttribute('aria-busy'), 'true');
+  assert.equal(await reportList.getByRole('button',{disabled:true}).count(),4);
+  await reportList.getByRole('button').nth(1).evaluate(el => el.click());
+  assert.deepEqual(exportPaths,['/api/reports/employee-directory/export']);
   const scopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
   await scopeSelector.selectOption(alternateCatalogScope);
   await scopeReload;
@@ -808,20 +845,44 @@ try {
   await page.goto(`${baseUrl}/tests/fixtures/project-import-ui.html?view=reports`);
   await page.getByLabel('Organization context').waitFor();
   prepareDeferredCatalogExport();
+  await verifyCatalog();
   const secondCatalogRequest = catalogRequest();
-  await page.getByRole('button', {name: 'CSV'}).first().click();
+  await reportButton.focus();
+  await page.keyboard.press('Enter');
   assert.equal((await secondCatalogRequest).headers()['x-legal-entity-id'], alternateCatalogScope.split(':')[1]);
-  const reportScopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
+  prepareDeferredScopeValidation();
   await scopeSelector.selectOption(originalCatalogScope);
-  await reportScopeReload;
+  await scopeValidationStarted;
   releaseCatalogExport();
+  await reportList.locator('button[aria-busy="true"]').waitFor({state:'detached'});
+  assert.equal(catalogueDownloads.length,0,'a response during scope validation stays in the original scope');
+  assert.equal(await reportButton.isDisabled(),true);
+  const reportScopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
+  releaseScopeValidation();
+  await reportScopeReload;
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_import_export_scope_switch_notice')), null,
     'the Reports Center export warning survives the real organization selector reload and is consumed');
+  rejectCatalogExport = true;
+  await reportButton.click();
+  await reportList.getByRole('alert').filter({hasText:/Export could not be confirmed/}).waitFor();
+  assert.equal((await page.locator('body').innerText()).includes('Synthetic private diagnostic'), false);
+  assert.equal(catalogueDownloads.length,0);
   const nextDownload = page.waitForEvent('download', {timeout: 5000});
-  await page.getByRole('button', {name: 'CSV'}).first().click();
+  await reportButton.focus();
+  await page.keyboard.press('Space');
   assert.equal((await nextDownload).suggestedFilename(), 'employees.csv');
+  await reportList.getByRole('status').filter({hasText:'Download started for employees.csv · 1 row · As of 2026-01-01 · Generated 2026-01-01 00:00:00 UTC'}).waitFor();
+  assert.equal(await reportList.getByRole('alert').count(),0);
   assert.equal(catalogueDownloads.length, 1, 'only the new-scope export reaches the browser');
+  assert.equal(exportPaths.length,4);
+  await page.evaluate(() => {
+    const user = JSON.parse(sessionStorage.getItem('workos_session'));
+    sessionStorage.setItem('workos_session',JSON.stringify({...user,permissions:['reports.export']}));
+    window.dispatchEvent(new Event('workos:organization-scope-changed'));
+  });
+  await reportList.getByText('No reports are available for this role. Check your export and report access.').waitFor();
+  assert.equal(await reportList.getByRole('button').count(),0);
   assert.equal(genericLogWrites, 0, 'server exports already recorded history');
   assert.deepEqual(pageErrors, []);
   console.log('Employee, project, client, allocation, and timesheet import browser smoke passed: first-result Employee retries, server preview gates, stable retries, fresh keys, saved diagnostics, and invalid-row no-apply cases.');
