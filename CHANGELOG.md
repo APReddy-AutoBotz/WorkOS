@@ -62,6 +62,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Show the plan date and hours basis beside monthly logs, replace fixed approval language with measured counts and keep the worklog table usable on narrow screens.
 
+## Forecast horizons and capacity
+
+- Forecast Utilization separates checkpoint loads from the reported horizon plan, shows pressure at each UTC date and pages the ledger without limiting either download.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

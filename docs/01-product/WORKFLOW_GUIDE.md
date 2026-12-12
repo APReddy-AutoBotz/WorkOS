@@ -101,7 +101,9 @@ Utilization reports apply project visibility to the selected date and across the
 
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity. Utilization and resource planning reports honor a configured 0% threshold. With a 0% bench threshold, only workers with zero planned utilization count as bench.
 
-Forecast checkpoints and roll-offs use the UTC source date returned by the report. The chart labels individual checkpoint dates and the audited CSV includes the source and horizon end dates.
+Forecast checkpoints and roll-offs start on the UTC date shown beside the horizon. Compare demand and capacity at each date. The **Horizon load** column uses the reported plan, even when it is zero and the last checkpoint is higher. If a successful report omits a worker, the last checkpoint supplies that value. **Peak** is the highest checkpoint load. Open a name to inspect the worker profile.
+
+Search by name or ID, then choose a department. **Forecast Report** and **Forecast** both download all matching pages with source and horizon dates. A refresh keeps the filters. If a department disappears, choose **All Departments** to see the new roster. Changing organization clears the filters.
 
 ### Check workforce data
 

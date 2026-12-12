@@ -167,6 +167,22 @@
     @apply px-4 py-3 align-middle [overflow-wrap:anywhere];
   }
 
+  .forecast-roster :is(th, td) {
+    @apply px-1.5;
+  }
+
+  @container (min-width: 42rem) {
+    .forecast-roster :is(th, td):first-child {
+      @apply pl-4;
+    }
+  }
+
+  @container (min-width: 57rem) {
+    .forecast-roster :is(th, td) {
+      @apply px-2.5;
+    }
+  }
+
   .report-label {
     display: none;
   }

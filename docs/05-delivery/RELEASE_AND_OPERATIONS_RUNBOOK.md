@@ -133,6 +133,12 @@ Run `npm run test:actual-utilization-read`, the hosted Actual and Planned browse
 
 If restoring the prior frontend, restore shared report styles and both report pages together. Keep approved records and export history. Check history before retrying an interrupted export.
 
+## Verify forecast horizons
+
+Run `npm run test:forecast-utilization-read` and `npm run test:forecast-utilization-browser` with the compiled fixtures. Use the isolated PostgreSQL harness for `npm run test:native-forecast-journey` and `npm run test:native-forecast-postgres`. At desktop and 320px, check that the UTC dates and checkpoint demand remain legible. Compare a reported zero with a nonzero last checkpoint. Confirm both export controls include every filtered page. A change of scope must clear the search and department and suppress any late download. Missing project coverage must suppress portfolio pressure.
+
+To roll back, restore the previous report bundle and its matching styles. Keep recorded exports and history. The server contract and database are unchanged.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

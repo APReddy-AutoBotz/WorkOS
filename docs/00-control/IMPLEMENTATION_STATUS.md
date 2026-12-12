@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Forecast horizons and capacity under review.** The compatibility report shows the dated allocation checkpoints and the horizon plan in separate columns. The pressure list remains readable on narrow screens. Both exports retain all filtered workers across 20-row pages. Missing project coverage withholds portfolio pressure. The governed percentage forecast remains a separate choice.
+
 **Monthly actual utilization review under review.** The report separates its selected worklog month from the dated plan. Counts replace unsupported claims about approval and billing. Comparison gaps are labeled in percentage points, with year and coverage shown. A single latest-approved lookup feeds the variance metrics. The worklog table uses 20-row pages with distinct full-selection exports.
 
 **Dated planned utilization under review.** The report shows its UTC date and planning thresholds in place of browser-quarter and fixed-target labels. Measured group averages replace the overlapping pie slices and static regional claims. The responsive 20-row table and active filters retain the complete ordered selection for both exports. This is a presentation and selection change with the existing scoped API.
