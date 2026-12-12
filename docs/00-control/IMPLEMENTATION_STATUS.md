@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Weekly work entry under review.** The employee view keeps draft and submission actions reachable at narrow widths. It uses the returned status and separates project, miscellaneous client and non-client work. Daily remarks use the existing evidence fields. The unused overall notes input has been removed. Formal acceptance and server policies are unchanged.
+
 **Approval queue under review.** Reviewers can compare logged and billable hours, inspect individual entries and request corrections with a reason. The queue adapts to the space beside the audit panel. The server still validates every decision and export. Formal acceptance is unchanged.
 
 **Responsive navigation under review.** The shared layout provides a keyboard-accessible drawer below 64rem and a named compact navigation rail on desktop. The [workspace checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-navigation) cover the shared shell. Each feature still needs its own narrow-screen acceptance.
