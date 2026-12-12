@@ -25,7 +25,7 @@ const scope = {
 const pages = [
   {
     path: '/', name: 'Operations Dashboard', role: 'Admin',
-    ready: page => page.getByText('Production Evidence', {exact: true}),
+    ready: page => page.getByRole('region', {name: 'Data confidence', exact: true}),
   },
   {
     path: '/timesheets', name: 'My Timesheet', role: 'Employee',

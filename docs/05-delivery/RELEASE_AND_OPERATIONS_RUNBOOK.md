@@ -41,6 +41,16 @@ Run `npm run test:utilization-overview` and `node tests/buyer-data-reconciliatio
 
 An unavailable section can mean missing dashboard, project or assignment permissions, or an older reporting API. Check the current role, selected legal entity and service version. A failed query requires a dashboard retry. Keep the dated view separate from the compatibility count. Revert the component and service together to roll back. There is no schema or stored data change.
 
+## Verify portfolio review
+
+Use the disposable PostgreSQL and browser fixture. Run `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs`, `node tests/workspace-search-journey-browser-smoke.mjs`, `node tests/data-quality-export-browser-smoke.mjs` and `npm run test:standard-profile-browser`. Keep browser artifacts outside the checkout.
+
+1. Select a region with Enter. Both active people links should have the same headcount and open the directory with Active and the selected region applied. With one eligible worker and one active governance user the count is two. Weekly coverage can be one of one.
+2. Check planned load, weekly coverage, overloaded count, missing submissions and client deployment in the chosen scope. Portfolio totals and dated staffing remain global to the viewer. Restore All Regions with Space.
+3. At 320 px, check date controls and the regional links. The deployment table can scroll independently. On report failure, verify that old totals disappear and Try again reloads the report.
+
+Roll back by reverting the dashboard, search placeholder, scoped CSS and browser assertions together and rebuilding the client. No migration or record conversion is required.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

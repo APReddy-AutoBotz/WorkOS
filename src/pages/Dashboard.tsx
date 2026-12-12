@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Card } from '../components/ui/Card';
 import { ClientDeployment } from '../components/ClientDeployment';
 import { MissingSubmissionReview } from '../components/MissingSubmissionReview';
 import { dashboardService } from '../services/api';
@@ -17,12 +16,15 @@ import {
   ArrowUpRight,
   Briefcase,
   ShieldCheck,
+  Users,
+  UserRoundCheck,
+  ClipboardList,
+  ChartNoAxesColumn,
   MapPin,
 } from 'lucide-react';
 import { isProjectAvailableForPlanning, overlapsDateRange, getUtilizationEligibleEmployees } from '../services/calculations';
 
-import { productConfig } from '../config/productConfig';
-import { termPlural } from '../config/terminology';
+import { termPlural, termTitle } from '../config/terminology';
 
 function StaffingSummary({staffing}: {staffing: DashboardReport['staffing']}) {
   return (
@@ -59,6 +61,10 @@ function StaffingSummary({staffing}: {staffing: DashboardReport['staffing']}) {
     </section>
   );
 }
+
+const activeDirectory = (regionId: string) => regionId === 'all'
+  ? '/employees?status=Active'
+  : `/employees?status=Active&countryDirectorId=${encodeURIComponent(regionId)}`;
 
 const weeklyPercent = (coverage?: WeeklyCoverage) =>
   coverage?.average == null ? 'Unavailable' : `${coverage.average}%`;
@@ -108,8 +114,6 @@ export const Dashboard = () => {
 
     // ROW 1: Global metrics (Always visible, non-filtered)
     const globalOverloaded = utilizationEmps.filter(e => e.plannedUtilization > data.settings.utilizationThresholdHigh);
-    const globalUnderutilized = utilizationEmps.filter(e => e.plannedUtilization < data.settings.utilizationThresholdLow && e.plannedUtilization > data.settings.benchThreshold);
-    const globalBench = utilizationEmps.filter(e => e.plannedUtilization <= data.settings.benchThreshold);
     const currentDate = new Date().toISOString().split('T')[0];
     const projectsById = new Map<string, Project>(data.projects.map(project => [project.id, project]));
     const globalAvgPlanned = utilizationEmps.length > 0
@@ -122,7 +126,6 @@ export const Dashboard = () => {
       governanceUsers: data.dashboardReport?.workforce.governanceUsers ?? activeEmps.length - utilizationEmps.length,
       avgPlanned: globalAvgPlanned,
       overloadedCount: globalOverloaded.length,
-      underutilizedCount: globalUnderutilized.length + globalBench.length,
       pendingTimesheets: data.pendingTimesheets,
       dataQualityScore: data.dashboardReport?.dataQuality.score,
       dataQualityIssues: data.dashboardReport?.dataQuality.issueCount,
@@ -151,9 +154,7 @@ export const Dashboard = () => {
         id: cd.id,
         name: cd.name,
         region: cd.region,
-        teamSize: cdEmps.length,
         totalPeople: cdPeople.length,
-        governanceUsers: cdPeople.length - cdEmps.length,
         avgUtil: Math.round(avgPlanned),
         actual: weekly ? weekly.regions.find(region => region.id === cd.id)
           ?? {eligible: 0, measured: 0, average: null} : undefined,
@@ -177,33 +178,13 @@ export const Dashboard = () => {
     const filteredUnderutilized = filteredEmployees.filter(e => e.plannedUtilization < data.settings.utilizationThresholdLow && e.plannedUtilization > data.settings.benchThreshold);
     const filteredBench = filteredEmployees.filter(e => e.plannedUtilization <= data.settings.benchThreshold);
 
-    // Project Health (Row 5)
-    let filteredProjects = data.projects;
-    if (selectedCDId !== 'all') {
-      const filteredEmpIds = new Set(filteredEmployees.map(e => e.id));
-      const filteredAllocations = data.allocations.filter(a =>
-        filteredEmpIds.has(a.employeeId) &&
-        a.status === 'Active' &&
-        overlapsDateRange(a.startDate, a.endDate, currentDate, currentDate)
-      );
-      const activeProjIds = new Set(filteredAllocations.map(a => a.projectId));
-      filteredProjects = data.projects.filter(p => activeProjIds.has(p.id) && isProjectAvailableForPlanning(p, currentDate, currentDate));
-    }
-
-    const avgPlanned = filteredEmployees.length > 0
-      ? filteredEmployees.reduce((sum, e) => sum + e.plannedUtilization, 0) / filteredEmployees.length
-      : 0;
-
     return {
       globalStats,
       regionStats,
-      filteredEmployees,
       filteredOverloaded,
       filteredUnderutilized,
       filteredBench,
-      filteredProjects,
-      avgPlanned,
-      activeProjectsCount: filteredProjects.length
+      openProjects: data.projects.filter(project => project.status !== 'Completed').length,
     };
   }, [data, selectedCDId]);
 
@@ -251,94 +232,88 @@ export const Dashboard = () => {
   const weekly = data.dashboardReport?.weeklyActuals;
   const selectedScopeActual = selectedCDId === 'all' ? weekly?.overall : selectedRegionStats?.actual;
   const selectedScopeRisk = selectedRegionStats?.overCount ?? stats.globalStats.overloadedCount;
-  const selectedScopeTeam = selectedRegionStats?.teamSize ?? stats.globalStats.totalEmployees;
-  const selectedScopeProjects = selectedRegionStats?.projectCount ?? stats.filteredProjects.filter(project => project.status !== 'Completed').length;
-  const selectedScopeHealth = selectedScopeRisk > 3
-    ? 'Needs Action'
-    : selectedScopeRisk > 0 || selectedScopeUtil < data.settings.utilizationThresholdLow
-      ? 'Watch'
-      : 'Healthy';
+  const selectedScopeTeam = selectedRegionStats?.totalPeople ?? stats.globalStats.totalEmployees;
+  const selectedScopeProjects = selectedRegionStats?.projectCount ?? stats.openProjects;
+  const followUps = [
+    {heading: 'Overloaded', people: stats.filteredOverloaded, Icon: AlertCircle, detail: 'View profile', profile: true},
+    {heading: 'Underutilized', people: [...stats.filteredUnderutilized, ...stats.filteredBench], Icon: TrendingUp, detail: 'View allocations', profile: false},
+  ];
   return (
-    <div className="space-y-5 pb-20">
-      {/* HEADER SECTION */}
+    <div className="operations-dashboard space-y-5 pb-12 text-sm text-body [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-heading">Operations Dashboard</h1>
-          <p className="text-xs text-body opacity-60">Connected as {currentUser?.name} • {currentUser?.role}</p>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Operations Dashboard</h1>
+          {data.dashboardReport && (
+            <p className="mt-1 text-sm">
+              Updated <time dateTime={data.dashboardReport.generatedAt}>
+                {new Date(data.dashboardReport.generatedAt).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'})}
+              </time>
+            </p>
+          )}
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={fetchData}
-            className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-[10px] font-bold text-heading hover:bg-slate-50 transition-all"
-          >
-            <RefreshCcw size={14} /> Refresh Dashboard
-          </button>
-        </div>
+        <button onClick={fetchData} className="btn-secondary inline-flex min-h-11 items-center gap-2 px-4">
+          <RefreshCcw size={16} aria-hidden="true" /> Refresh Dashboard
+        </button>
       </div>
 
-      {data.dashboardReport && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Production Evidence</p>
-            <p className="mt-1 text-xs font-bold text-heading">
-              Data confidence {stats.globalStats.dataQualityScore ?? 0}% with {stats.globalStats.dataQualityIssues ?? 0} open issue{stats.globalStats.dataQualityIssues === 1 ? '' : 's'}.
-              {' '}Generated {new Date(data.dashboardReport.generatedAt).toLocaleString()}.
-            </p>
-          </div>
-          <Link to="/reports/data-quality" className="btn-primary flex items-center gap-2 px-4 py-2.5 text-xs">
-            <ShieldCheck size={14} /> Data Quality
-          </Link>
-        </div>
-      )}
-
-      {/* ROW 1 — GLOBAL COMPANY METRICS */}
-      <section>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <section aria-label="Portfolio totals" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
+        <dl className="grid grid-cols-2 gap-px bg-border-light md:grid-cols-4">
           {[
-            { label: 'Active People', value: stats.globalStats.totalEmployees, sub: `${stats.globalStats.governanceUsers} governance`, color: 'slate' },
-            { label: 'Delivery people', value: stats.globalStats.utilizationEligibleEmployees, sub: 'Utilization population', color: 'slate' },
-            { label: 'Avg Planned', value: `${stats.globalStats.avgPlanned.toFixed(1)}%`, sub: 'Delivery load', color: 'slate' },
-            { label: 'Pending Logs', value: stats.globalStats.pendingTimesheets, sub: 'Timesheets needing action', color: 'orange' },
-          ].map((kpi, i) => (
-            <div key={i} className="bg-white border border-slate-200 p-4 rounded-xl shadow-sm">
-              <p className="mb-1 text-xs font-medium text-body">{kpi.label}</p>
-              <h3 className={cn(
-                "text-2xl font-black tabular-nums",
-                kpi.color === 'orange' && Number(kpi.value) > 0 ? "text-rose-600" : "text-heading"
-              )}>{kpi.value}</h3>
-              <p className="mt-1 text-xs text-body">{kpi.sub}</p>
+            {label:'Active people', value:stats.globalStats.totalEmployees, detail:`${stats.globalStats.governanceUsers} in governance`, Icon:Users},
+            {label:'Eligible people', value:stats.globalStats.utilizationEligibleEmployees, detail:'Utilization reporting', Icon:UserRoundCheck},
+            {label:'Average plan', value:`${stats.globalStats.avgPlanned.toFixed(1)}%`, detail:'Planned delivery load', Icon:ChartNoAxesColumn},
+            {label:'Awaiting approval', value:stats.globalStats.pendingTimesheets, detail:`Submitted ${termPlural('worklog')}`, Icon:ClipboardList},
+          ].map(({label, value, detail, Icon}) => (
+            <div key={label} className="min-w-0 bg-white p-4 sm:p-5">
+              <dt className="flex flex-wrap items-center gap-2 font-medium text-heading">
+                <Icon size={17} aria-hidden="true" className="hidden lg:block" />{label}
+              </dt>
+              <dd className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-heading sm:text-3xl">{value}</dd>
+              <dd className="mt-1 text-xs leading-5">{detail}</dd>
             </div>
           ))}
-        </div>
+        </dl>
+        {data.dashboardReport && (
+          <section aria-label="Data confidence" className="flex flex-wrap items-center justify-between gap-x-4 border-t border-border-light bg-bg-secondary px-4 py-2 sm:px-5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-2 font-semibold text-heading">
+                <ShieldCheck aria-hidden="true" size={17} />Data confidence {stats.globalStats.dataQualityScore}%
+              </span>
+              <span>{stats.globalStats.dataQualityIssues} open issue{stats.globalStats.dataQualityIssues === 1 ? '' : 's'}</span>
+            </div>
+            <Link to="/reports/data-quality" className="inline-flex min-h-11 items-center gap-1 font-semibold text-heading underline underline-offset-4">
+              Review data quality <ArrowUpRight aria-hidden="true" size={15} />
+            </Link>
+          </section>
+        )}
       </section>
 
       <StaffingSummary staffing={data.dashboardReport?.staffing ?? null} />
 
-      {/* ROW 2 - REGION / COUNTRY DIRECTOR VIEW */}
-      <section className="bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
+      <section aria-label="Portfolio review" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
         <div>
-          <div className="grid items-center gap-6 bg-slate-dark p-5 text-white xl:grid-cols-[1fr_1.45fr_1.25fr] xl:p-6">
+          <div className="grid items-center gap-5 bg-slate-dark p-4 text-white sm:p-6 xl:grid-cols-[1fr_1.45fr_1.25fr]">
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-xs font-medium text-white/80">
                 <MapPin size={15} aria-hidden="true" /> {selectedScopeRegion}
               </p>
-              <h2 className="mt-2 break-words text-xl font-semibold tracking-tight">{selectedScopeName}</h2>
+              <h2 className="mt-2 text-xl font-semibold tracking-tight text-white" aria-live="polite">{selectedScopeName}</h2>
               <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
                 <span className="inline-flex items-center gap-2">
-                  <span className={cn("size-2 rounded-full", selectedScopeHealth === 'Healthy' ? "bg-success" : selectedScopeHealth === 'Watch' ? "bg-primary" : "bg-danger")} />
-                  {selectedScopeHealth}
+                  <span className={cn("size-2 rounded-full", selectedScopeRisk ? "bg-primary" : "bg-emerald-300")} />
+                  {selectedScopeRisk} overloaded
                 </span>
                 <Link to="/allocations" className="inline-flex items-center gap-1 font-semibold underline underline-offset-4">
                   Review load <ArrowUpRight size={14} aria-hidden="true" />
                 </Link>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-2">
                 {[
                   { label: 'Planned', value: `${selectedScopeUtil}%`, href: null },
                   { label: 'Weekly actual', value: weeklyPercent(selectedScopeActual), href: null },
-                  { label: 'People', value: selectedScopeTeam, href: selectedCDId === 'all' ? '/employees' : `/employees?countryDirectorId=${selectedCDId}` },
-                  { label: 'Projects', value: selectedScopeProjects, href: selectedCDId === 'all' ? '/projects' : `/projects?countryDirectorId=${selectedCDId}` },
+                  { label: 'Active people', value: selectedScopeTeam, href: activeDirectory(selectedCDId) },
+                  { label: 'Projects', value: selectedScopeProjects, href: selectedCDId === 'all' ? '/projects' : `/projects?countryDirectorId=${encodeURIComponent(selectedCDId)}` },
                 ].map(metric => {
                   const content = (
                     <>
@@ -366,8 +341,13 @@ export const Dashboard = () => {
                 })}
             </div>
             {weekly && selectedScopeActual ? (
-              <div className="text-xs leading-5 text-white/80">
-                <p className="mb-1 font-semibold text-white">{selectedScopeActual.measured} of {selectedScopeActual.eligible} measured</p>
+              <div className="text-sm leading-5 text-white/90">
+                <p className="font-semibold text-white">{selectedScopeActual.measured} of {selectedScopeActual.eligible} measured</p>
+                {selectedScopeActual.eligible > 0 && (
+                  <div className="my-3 h-1.5 overflow-hidden rounded-full bg-white/20" aria-hidden="true">
+                    <div className="h-full rounded-full bg-primary" style={{width:`${100 * selectedScopeActual.measured / selectedScopeActual.eligible}%`}} />
+                  </div>
+                )}
                 <p>{weekly.expectedWeeklyHours > 0
                   ? `Average billable share of a ${weekly.expectedWeeklyHours}-hour week, using each person's latest approved timesheet.`
                   : 'Weekly hours must be positive to measure utilization.'}</p>
@@ -384,21 +364,21 @@ export const Dashboard = () => {
           <div className="p-4 lg:p-5">
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 mb-3">
               <div>
-                <h3 className="font-semibold text-heading">{productConfig.terminology.regionalOwner} portfolio</h3>
+                <h3 className="font-semibold text-heading">{termTitle('regionalOwner')} portfolio</h3>
                 <p className="mt-1 text-xs text-body">Select a region to review its figures. Global totals count people in multiple regions once.</p>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-slate-50 border border-slate-100 p-1">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-slate-50 border border-slate-100 p-1">
                 <button
                   aria-pressed={selectedCDId === 'all'}
                   onClick={() => setSelectedCDId('all')}
                   className={cn(
-                    "px-3 py-1.5 rounded-xl text-xs font-semibold transition-all",
-                    selectedCDId === 'all' ? "bg-white text-primary shadow-sm" : "text-slate-400 hover:text-heading"
+                    "px-3 py-1.5 rounded-xl text-sm font-semibold transition-colors",
+                    selectedCDId === 'all' ? "bg-slate-dark text-white shadow-sm" : "text-body hover:text-heading"
                   )}
                 >
                   All Regions
                 </button>
-                <Link to="/employees" className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-heading">
+                <Link to="/employees" className="inline-flex items-center rounded-xl px-3 text-sm font-semibold text-heading hover:underline">
                   Directory
                 </Link>
               </div>
@@ -407,74 +387,73 @@ export const Dashboard = () => {
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
               {sortedRegionStats.map(region => {
                 const isSelected = selectedCDId === region.id;
-                const health = region.overCount > 2 ? 'Needs Action' : region.overCount > 0 || region.avgUtil < data.settings.utilizationThresholdLow ? 'Watch' : 'Healthy';
                 return (
                   <div
                     key={region.id}
                     className={cn(
-                      "group relative rounded-xl border p-4 transition-all",
+                      "@container relative min-w-0 rounded-xl border p-4 transition-colors",
                       isSelected
-                        ? "border-primary bg-orange-50/70 shadow-sm"
+                        ? "border-heading bg-slate-50 ring-1 ring-heading"
                         : "border-slate-200 bg-white hover:border-primary/40 hover:bg-slate-50"
                     )}
                   >
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="text-xs font-medium text-body">{region.region}</p>
                         <h4 className="mt-1 text-sm font-semibold text-heading">
                           <button type="button" aria-pressed={isSelected} onClick={() => setSelectedCDId(region.id)}
-                            className="text-left after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-primary">
+                            className="text-left hover:underline after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-primary">
                             {region.name}
                           </button>
                         </h4>
                       </div>
                       <div className={cn(
-                        "rounded-full px-2 py-0.5 text-xs font-semibold",
-                        health === 'Healthy' ? "bg-green-50 text-success" : health === 'Watch' ? "bg-orange-50 text-primary" : "bg-rose-50 text-danger"
+                        "rounded-md px-2 py-1 text-xs font-semibold",
+                        region.overCount ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-heading"
                       )}>
-                        {health}
+                        {region.overCount} overloaded
                       </div>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-[1fr_1.5fr_1fr_1fr] gap-2">
+                    <div className="mt-3 grid grid-cols-2 gap-3 @lg:grid-cols-4">
                       <div>
-                        <p className="text-xs font-medium text-body">Plan</p>
-                        <p className="text-sm font-black text-heading tabular-nums">{region.avgUtil}%</p>
+                        <p className="text-xs font-medium text-body">Planned</p>
+                        <p className="text-base font-semibold text-heading tabular-nums">{region.avgUtil}%</p>
                       </div>
                       <div>
-                        <p className="text-xs font-medium text-body">Actual</p>
-                        <p className="text-sm font-bold text-heading tabular-nums">{region.actual?.average == null
+                        <p className="text-xs font-medium text-body">Weekly actuals</p>
+                        <p className="text-base font-semibold text-heading tabular-nums">{region.actual?.average == null
                           ? <span aria-label="Unavailable">—</span> : weeklyPercent(region.actual)}</p>
                       </div>
                       <Link
-                        to={`/employees?countryDirectorId=${region.id}`}
-                        className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                        to={activeDirectory(region.id)}
+                        className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm"
                         title={`Open employees mapped to ${region.name}`}
                       >
-                        <p className="text-xs font-medium text-body group-hover:text-primary">People</p>
-                        <p className="text-sm font-black text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.teamSize}</p>
+                        <p className="text-xs font-medium text-body">Active people</p>
+                        <p className="text-base font-semibold text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.totalPeople}</p>
                       </Link>
                       <Link
-                        to={`/projects?countryDirectorId=${region.id}`}
-                        className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                        to={`/projects?countryDirectorId=${encodeURIComponent(region.id)}`}
+                        className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm"
                         title={`Open projects associated with ${region.name}`}
                       >
-                        <p className="text-xs font-medium text-body group-hover:text-primary">Projects</p>
-                        <p className="text-sm font-black text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.projectCount}</p>
+                        <p className="text-xs font-medium text-body">Projects</p>
+                        <p className="text-base font-semibold text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.projectCount}</p>
                       </Link>
                     </div>
 
                     <div className="mt-3 space-y-1.5">
-                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div aria-hidden="true" className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className={cn("h-full rounded-full", region.avgUtil > data.settings.utilizationThresholdHigh ? "bg-danger" : "bg-primary")}
+                          className={cn("h-full rounded-full", region.avgUtil > data.settings.utilizationThresholdHigh ? "bg-danger" : "bg-slate-dark")}
                           style={{ width: `${Math.min(region.avgUtil, 100)}%` }}
                         />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-body">
                         <Link
-                          to={`/clients?countryDirectorId=${region.id}`}
-                          className="relative inline-flex items-center gap-1 rounded-lg -mx-1 px-1.5 py-1 text-primary hover:bg-white hover:shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                          to={`/clients?countryDirectorId=${encodeURIComponent(region.id)}`}
+                          className="relative inline-flex items-center gap-1 rounded-lg -mx-1 px-1.5 py-1 text-heading underline underline-offset-4 hover:bg-white"
                           title={`Open clients associated with ${region.name}`}
                         >
                           {region.clientCount} client{region.clientCount === 1 ? '' : 's'} in scope
@@ -491,61 +470,46 @@ export const Dashboard = () => {
         </div>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* ROW 3 — ACTION QUEUE */}
-        <div className="lg:col-span-12">
-          <Card
-            title="Action Queue"
-            subtitle={selectedCD ? `People and delivery follow-ups for ${selectedCD.region}` : "People and delivery follow-ups for All Regions"}
-          >
-            <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-3">
-              {/* Overloaded */}
-              <div className="space-y-3">
-                <p className="text-[10px] font-extrabold text-rose-500 uppercase tracking-widest flex items-center gap-1.5 border-b border-rose-100 pb-2">
-                  <AlertCircle size={12} /> Overloaded
-                </p>
-                {stats.filteredOverloaded.slice(0, 3).map(e => (
-                  <div key={e.id} className="p-3 bg-white border border-slate-100 rounded-xl flex items-center justify-between">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-heading truncate">{e.name}</p>
-                      <p className="text-[9px] font-bold text-rose-600">{e.plannedUtilization}% Load</p>
-                    </div>
-                    <Link to={`/employees/${e.id}`} className="text-[9px] font-bold text-rose-600 hover:underline">REASSIGN</Link>
-                  </div>
+      <section aria-labelledby="follow-ups" className="rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
+        <h2 id="follow-ups" className="text-lg font-semibold">Action queue</h2>
+        <p className="mt-1">Planned load and weekly submissions for {selectedCD?.name ?? 'all regions'}.</p>
+        <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-6">
+          {followUps.map(({heading, people, Icon, detail, profile}) => (
+            <div key={heading} className="min-w-0">
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <Icon size={16} aria-hidden="true" />
+                {heading}
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 tabular-nums">{people.length}</span>
+              </h3>
+              {people.length === 0 && <p className="mt-3">No one in this group.</p>}
+              {people.length > 3 && <p className="mt-2 text-xs">Showing 3 of {people.length}</p>}
+              <ul className="mt-2 divide-y divide-border-light">
+                {people.slice(0, 3).map(person => (
+                  <li key={person.id}>
+                    <Link to={profile ? `/employees/${encodeURIComponent(person.id)}` : '/allocations'}
+                      className="flex items-center justify-between gap-2 rounded-lg py-3 hover:bg-bg-secondary">
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-heading">{person.name}</span>
+                        <span className="text-xs underline underline-offset-2">{detail}</span>
+                      </span>
+                      <span className={cn('shrink-0 font-semibold tabular-nums', profile ? 'text-rose-800' : 'text-amber-900')}>
+                        {person.plannedUtilization}%
+                      </span>
+                    </Link>
+                  </li>
                 ))}
-                {stats.filteredOverloaded.length === 0 && <p className="text-[10px] italic text-slate-300">Clear.</p>}
-              </div>
-
-              {/* Underutilized */}
-              <div className="space-y-3">
-                <p className="text-[10px] font-extrabold text-orange-500 uppercase tracking-widest flex items-center gap-1.5 border-b border-orange-100 pb-2">
-                  <TrendingUp size={12} /> Underutilized
-                </p>
-                {[...stats.filteredUnderutilized, ...stats.filteredBench].slice(0, 3).map(e => (
-                  <div key={e.id} className="p-3 bg-white border border-slate-100 rounded-xl flex items-center justify-between">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-heading truncate">{e.name}</p>
-                      <p className="text-[9px] font-bold text-orange-600">{e.plannedUtilization}% Util</p>
-                    </div>
-                    <Link to={`/allocations`} className="text-[9px] font-bold text-orange-600 hover:underline">ALLOCATE</Link>
-                  </div>
-                ))}
-              </div>
-
-                <MissingSubmissionReview directorId={selectedCDId}/>
+              </ul>
             </div>
-          </Card>
+          ))}
+          <MissingSubmissionReview directorId={selectedCDId} />
         </div>
+      </section>
 
-        <div className="lg:col-span-12">
-          <Card
-            title="Client Deployment"
-            subtitle="Eligible planned hours by client">
-            <ClientDeployment directorId={selectedCDId}/>
-          </Card>
-        </div>
-
-      </div>
+      <section aria-labelledby="deployment" className="rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
+        <h2 id="deployment" className="text-lg font-semibold">Client deployment</h2>
+        <p className="mb-4 mt-1">Eligible planned hours by client for {selectedCD?.name ?? 'all regions'}.</p>
+        <ClientDeployment directorId={selectedCDId} />
+      </section>
     </div>
   );
 };
