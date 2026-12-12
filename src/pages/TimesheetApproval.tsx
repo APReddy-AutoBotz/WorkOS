@@ -9,7 +9,8 @@ import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
 import {WorkCaptureWarnings} from '../components/WorkCaptureWarnings';
 import {WorkSubmissionHistory} from '../components/WorkSubmissionHistory';
 import { WorkSubmissionAssurance } from '../components/WorkSubmissionAssurance';
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
+import { useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import { timesheetService, adminService } from '../services/api';
@@ -44,6 +45,7 @@ function approvalContext() {
   return JSON.stringify([getToken(), user?.id, user?.role, user?.permissionRole, scope?.organizationId, scope?.legalEntityId]);
 }
 export const TimesheetApproval = () => {
+  useContext(TerminologyRevision);
   const [stale, setStale] = useState(false);
   const invalidate = useCallback(() => setStale(true), []);
   if (stale) return (

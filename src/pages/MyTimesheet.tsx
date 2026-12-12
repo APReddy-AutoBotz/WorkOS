@@ -13,7 +13,8 @@ import {canonicalHours,sumHours,compareHours} from '../../shared/work-hours.mjs'
 import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,captureUtcDate,captureHeaderMonday,captureCellText,captureCellHours,captureCellPresent,setCaptureRowHours,patchVisibleCaptureRow,removeVisibleCaptureRow} from '../services/workCaptureGrid';
 import type {TimesheetEntry,DuplicateEntryCheck,OvertimeWarning} from '../types';
 import {getOrganizationScope,getToken,ApiClientError,resetBackendCheck} from '../services/apiClient';
-import { Fragment, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
+import { Fragment, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -63,6 +64,7 @@ const currentOwner = () => {
 };
 
 export const MyTimesheet = () => {
+  useContext(TerminologyRevision);
   const [params] = useSearchParams();
   const savedWeek = params.get('savedWeek');
   if (savedWeek !== null && (!validCapabilityDate(savedWeek) || new Date(`${savedWeek}T00:00:00Z`).getUTCDay() !== 5)) {

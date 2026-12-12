@@ -61,6 +61,12 @@ Use a disposable PostgreSQL instance and Chromium. Run `npm run test:timesheet-e
 
 Deploy the server before the web bundle. The POST page reader has no write side effects. Keep the GET reader for compatibility. To roll back, restore the prior client first and then revert the page endpoint. No database change is required. Monitor query latency on larger portfolios because the revision still reads matching headers.
 
+## Verify label refreshes during work
+
+Run `npm run test:standard-profile-browser` with disposable fixtures. Delay the terminology response, select a region, type a client name into a new entry or search the approval queue. Release the response. Expect the updated label with the same selection, input and focus. Check that the dashboard report and initial approval page each load once.
+
+Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. The three workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

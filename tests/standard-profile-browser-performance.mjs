@@ -37,6 +37,60 @@ const pages = [
   },
 ];
 
+async function verifyDelayedLabels(page, spec) {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const pattern = '**/api/organization-setup/terminology?*';
+  const reads = [];
+  const observe = request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/reports/dashboard' || path === '/api/v1/timesheets/approval-desk') reads.push(path);
+  };
+  page.on('request',observe);
+  await page.route(pattern, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await held;
+    await route.fulfill({response, json:{...json, terms:{...json.terms, worklog:'activity record'}}});
+  });
+  try {
+    await page.reload({waitUntil:'commit'});
+    await spec.ready(page).waitFor();
+    const main = page.getByRole('main');
+    let input;
+    if (spec.path === '/timesheets') {
+      await main.getByRole('button',{name:'Add Client Misc Task'}).click();
+      input = main.getByLabel(/^Client for entry /).last();
+      await input.fill('Unsaved task');
+    } else if (spec.path === '/timesheets/approval') {
+      input = main.getByPlaceholder('Search by name');
+      await input.fill('Synthetic worker');
+      await main.getByText('No matching submissions',{exact:true}).waitFor();
+    } else {
+      input = main.getByRole('button',{name:'Synthetic commercial director',exact:true});
+      await input.press('Enter');
+      assert.equal(await input.getAttribute('aria-pressed'),'true');
+    }
+    await input.focus();
+    release();
+    if (spec.path === '/') {
+      await main.getByText('Submitted activity records',{exact:true}).waitFor();
+      assert.equal(await input.getAttribute('aria-pressed'),'true');
+      assert.deepEqual(reads,['/api/reports/dashboard']);
+    } else {
+      const entry = spec.path === '/timesheets';
+      await main.getByRole('heading',{name:entry ? 'My Activity Record' : 'Activity Record approvals',exact:true}).waitFor();
+      assert.equal(await input.inputValue(),entry ? 'Unsaved task' : 'Synthetic worker');
+      if (!entry) assert.equal(reads.length,2,'Only initial and filtered reads are expected');
+    }
+    assert.ok(await input.evaluate(el => document.activeElement === el),'Refreshing labels preserves focus');
+  } finally {
+    release();
+    page.off('request',observe);
+    await page.unroute(pattern);
+  }
+}
+
 async function measurePage({browser, baseUrl, spec, session, token}) {
   const context = await browser.newContext({viewport: profile.viewport, timezoneId: 'UTC'});
   try {
@@ -103,8 +157,8 @@ async function measurePage({browser, baseUrl, spec, session, token}) {
       }
       if (spec.path === '/timesheets/approval') {
         assert.equal(result.legacyTimesheetRequests, 0, 'Approval Desk must avoid the full history route on startup');
-        assert.ok(result.approvalDeskStatuses.length > 0 && result.approvalDeskStatuses.every(status => status === 'Submitted'),
-          'Approval Desk must fetch only its starting status');
+        assert.deepEqual(result.approvalDeskStatuses, ['Submitted'],
+          'The approval desk must request its initial page once');
       }
       return result;
     };
@@ -137,6 +191,7 @@ async function measurePage({browser, baseUrl, spec, session, token}) {
       assert.ok(history[1]?.id);
       assert.equal(await rows.count(),200);
     }
+    await verifyDelayedLabels(page, spec);
     assert.deepEqual(failures, [], spec.name + ' must load without browser, API or asset errors');
     return {name: spec.name, role: spec.role, cold, warm, maxWarmMs: Math.max(...warm.map(item => item.milliseconds))};
   } finally {

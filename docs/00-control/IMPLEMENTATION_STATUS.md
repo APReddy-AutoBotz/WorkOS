@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Preserve work during label refreshes under review.** Updated organization labels render without reopening the dashboard, work entry or approval queue for the same session. The scope and session reset remains in force. Settings editors retain their existing reload boundary.
+
 **Bounded approval history under review.** The approval desk requests at most 100 detailed sheets at a time and scopes name and project searches on the server. Reviewers can load more explicitly. The live desk no longer downloads entire employee, allocation or project lists to filter the queue. The compatibility GET reader remains available.
 
 **Portfolio review under review.** The dashboard separates active headcount from utilization coverage. Global indicators and staffing stay portfolio-wide when a region is selected. The selected region controls load, weekly figures, follow-ups and planned client hours. A count of overloaded people replaces conflicting regional health badges.

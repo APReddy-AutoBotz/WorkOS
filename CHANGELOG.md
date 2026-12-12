@@ -22,6 +22,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Filter the approval queue on the server. Load at most 100 detailed sheets per request, retain the ordered CSV selection and limit bulk preview to visible submissions.
 
+## Preserve work during label refreshes
+
+- Preserve unsaved work entry, approval searches, regional selections and focus when the current session receives its labels. Keep the reset on identity or scope change.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.
