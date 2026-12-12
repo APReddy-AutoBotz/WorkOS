@@ -347,10 +347,10 @@ export const PlannedUtilization = () => {
           <div onChange={() => setOffset(0)} className="grid min-w-0 gap-3 px-4 pb-4 text-sm font-medium text-heading sm:px-5 sm:pb-5 @[32rem]:grid-cols-2 @[58rem]:grid-cols-4">
             <label className="min-w-0">Name or ID
               <input type="search" value={searchQuery} onChange={event => setSearchQuery(event.target.value)}
-                className="plan-filter" placeholder="Search plans" />
+                className="report-filter" placeholder="Search plans" />
             </label>
             <label className="min-w-0">Department
-              <select value={deptFilter} onChange={event => setDeptFilter(event.target.value)} className="plan-filter">
+              <select value={deptFilter} onChange={event => setDeptFilter(event.target.value)} className="report-filter">
                 <option>All Departments</option>
                 {deptFilter !== 'All Departments' && !departments.some(group => group.id === deptFilter) &&
                   <option value={deptFilter}>Unavailable department</option>}
@@ -358,7 +358,7 @@ export const PlannedUtilization = () => {
               </select>
             </label>
             <label className="min-w-0 [overflow-wrap:anywhere]">{termTitle('regionalOwner')}
-              <select value={cdFilter} onChange={event => setCdFilter(event.target.value)} className="plan-filter">
+              <select value={cdFilter} onChange={event => setCdFilter(event.target.value)} className="report-filter">
                 <option value="All Directors">All {termPlural('regionalOwner')}</option>
                 {cdFilter !== 'All Directors' && !directors.some(owner => owner.id === cdFilter) &&
                   <option value={cdFilter}>Unavailable {term('regionalOwner')}</option>}
@@ -366,7 +366,7 @@ export const PlannedUtilization = () => {
               </select>
             </label>
             <label className="min-w-0">Planned load
-              <select ref={bandInput} value={bandFilter} onChange={event => setBandFilter(event.target.value)} className="plan-filter">
+              <select ref={bandInput} value={bandFilter} onChange={event => setBandFilter(event.target.value)} className="report-filter">
                 <option>All Bands</option>
                 <option value="above">Over {settings.utilizationThresholdHigh}%</option>
                 <option value="within">{settings.utilizationThresholdLow}–{settings.utilizationThresholdHigh}%</option>
@@ -375,7 +375,7 @@ export const PlannedUtilization = () => {
             </label>
           </div>
           <ReportPagination start={offset} total={filteredEmployees.length} onChange={setOffset} />
-          <table aria-label="Filtered plans" className="plan-roster w-full table-fixed text-left text-sm">
+          <table aria-label="Filtered plans" className="report-roster w-full table-fixed text-left text-sm">
             <thead className="bg-bg-secondary text-xs font-semibold text-body">
               <tr>
                 <th scope="col" className="w-[32%]">{termTitle('employee')}</th>
@@ -395,17 +395,17 @@ export const PlannedUtilization = () => {
                     </Link>
                   </td>
                   <td>
-                    <span className="plan-label" aria-hidden="true">Department</span>
+                    <span className="report-label" aria-hidden="true">Department</span>
                     <span className="block text-heading">{emp.department}</span>
                     <span className="text-xs">{emp.country}</span>
                   </td>
                   <td>
-                    <span className="plan-label" aria-hidden="true">Planned load</span>
+                    <span className="report-label" aria-hidden="true">Planned load</span>
                     <span className="font-semibold tabular-nums text-heading">{formatPercent(emp.plannedUtilization)}</span>
                     {emp.plannedUtilization > settings.utilizationThresholdHigh && <span className="block text-xs font-medium text-red-800">Over band</span>}
                   </td>
                   <td>
-                    <span className="plan-label" aria-hidden="true">{termPluralTitle('project')}</span>
+                    <span className="report-label" aria-hidden="true">{termPluralTitle('project')}</span>
                     <span className="tabular-nums text-heading">{emp.activeProjectCount} active</span>
                   </td>
                 </tr>

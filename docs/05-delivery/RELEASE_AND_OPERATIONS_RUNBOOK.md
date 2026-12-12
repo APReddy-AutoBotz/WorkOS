@@ -127,6 +127,12 @@ Run `npm run test:planned-utilization-read`, the hosted Planned Utilization brow
 
 A changed report requires a refresh. Check history before retrying an unconfirmed export. Roll back the frontend as one bundle. The existing API, authorization and export receipts remain unchanged.
 
+## Verify monthly actual utilization
+
+Run `npm run test:actual-utilization-read`, the hosted Actual and Planned browser fixtures, `npm run test:actual-work-journey` and `npm run test:native-forecast-postgres` in a synthetic environment. Compare the monthly selection with the plan date. Check empty, submitted-only and mixed reviews, zero billable hours and missing capacity. A 44-log selection with 43 matching names must export 44 in Global Report and 43 in Audit Trail from any page. Verify CSV order and scope. Confirm the governed report still opens separately.
+
+If restoring the prior frontend, restore shared report styles and both report pages together. Keep approved records and export history. Check history before retrying an interrupted export.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
