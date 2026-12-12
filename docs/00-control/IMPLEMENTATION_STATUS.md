@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Delivery command verification under review.** Browser UX and operations commands run maintained suites. The buyer reconciliation command uses synthetic data. The release runbook maps the retired cutover, credential and live-provider names to executable checks and separate buyer evidence. The package test checks Node files and npm aliases before the default suite.
+
 **Preserve work during label refreshes under review.** Updated organization labels render without reopening the dashboard, work entry or approval queue for the same session. The scope and session reset remains in force. Settings editors retain their existing reload boundary.
 
 **Bounded approval history under review.** The approval desk requests at most 100 detailed sheets at a time and scopes name and project searches on the server. Reviewers can load more explicitly. The live desk no longer downloads entire employee, allocation or project lists to filter the queue. The compatibility GET reader remains available.

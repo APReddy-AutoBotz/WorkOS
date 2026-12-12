@@ -10,6 +10,8 @@ Start with [release evidence](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md
 
 The [Gate C finance worksheet](docs/04-quality/GATE_C_FINANCE_REVIEW.md) gives reviewers six synthetic transactions to recalculate and identifies the historical archive used to derive the figures.
 
+Use the [delivery command guide](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-delivery-commands) for local prerequisites, maintained test suites and the buyer evidence needed for handover.
+
 ## Workforce and approvals
 
 Reopening a completed project requires an active client in the project’s legal entity. Older projects with only a client name require an exact local match. Reopening preserves ended assignments and submitted work history.
