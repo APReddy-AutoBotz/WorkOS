@@ -74,6 +74,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Workspace selection now reports a failed check, offers recovery and ignores responses belonging to a replaced session, role or scope.
 
+## Data Quality review
+
+- Review exceptions by frequency or type on small and large screens. Inconsistent data now prompts a retry and every server CSV from Data Quality is checked against its returned SHA-256 digest.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

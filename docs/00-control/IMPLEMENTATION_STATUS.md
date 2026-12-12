@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Data Quality review under review.** The exception report distinguishes missing evidence, an empty workforce and zero matches. The browser checks the server’s CSV digest and current workspace before delivering a file. This preserves the existing operational score and fresh export policy. No change to formal acceptance.
+
 **Workspace selection recovery under review.** An unavailable workspace list or rejected choice now shows a safe recovery action. A validated switch uses the fresh server labels. Stale responses cannot publish choices or sign out a replacement session. Previously invalidated work and exports remain closed. The header warns that reloading can discard edits.
 
 **Scoped report downloads under review.** Reports Center and Data Exports now share a catalog. It shows the reports permitted by the active role, gives every download a distinct accessible name and prevents overlapping requests in the panel. The audit CSV must match its SHA-256 receipt. The server still authorizes every request, limits the rows and records the export.
