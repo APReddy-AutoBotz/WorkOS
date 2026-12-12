@@ -237,7 +237,7 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
                         key={result.id}
                         onMouseDown={event => event.preventDefault()}
                         onClick={() => goToResult(result.path)}
-                        className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-orange-50 text-left transition-colors group/result"
+                        className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-primary-soft text-left transition-colors group/result"
                       >
                         <span className="w-9 h-9 rounded-xl bg-bg-secondary text-primary flex items-center justify-center group-hover/result:bg-primary group-hover/result:text-white transition-colors">
                           <Icon size={16} />
@@ -330,7 +330,7 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
                         type="button"
                         onClick={() => handleRoleSwitch(role)}
                         disabled={switchingRole !== null || role === user.role}
-                        className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-bold transition-colors ${role === user.role ? 'bg-orange-50 text-primary' : 'text-heading hover:bg-bg-secondary'} disabled:cursor-not-allowed disabled:opacity-70`}
+                        className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-bold transition-colors ${role === user.role ? 'bg-primary-soft text-primary-strong' : 'text-heading hover:bg-bg-secondary'} disabled:cursor-not-allowed disabled:opacity-70`}
                       >
                         {switchingRole === role ? 'Switching...' : role}
                       </button>
@@ -385,7 +385,7 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
           <form ref={passwordForm} onSubmit={submitPasswordChange} className="w-full max-w-md overflow-hidden rounded-3xl border border-border-light bg-white shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-6">
               <div className="flex items-start gap-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-primary">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary-strong">
                   <KeyRound size={20} />
                 </div>
                 <div>
@@ -448,7 +448,7 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
               <button
                 type="submit"
                 disabled={isChangingPassword}
-                className="rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-200 transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-primary/15 transition-colors hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isChangingPassword ? 'Updating...' : 'Update Password'}
               </button>

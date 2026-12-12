@@ -5,6 +5,7 @@ import {asyncHandler} from './api/async-handler.mjs';
 import {lockCommercialLifecycle} from './modules/commercial-drafting/project-mutation.mjs';
 import { Router } from 'express';
 import { z } from 'zod';
+import {isAccessibleAccent} from '../shared/brand-colors.mjs';
 import { auditLinkedWorkerAccess, disableLinkedWorkerIdentity, lockLinkedWorkerAccess, restoreLinkedWorkerIdentity, workerHistoryClosureAudit } from './worker-lifecycle.mjs';
 import { canTransitionReportingPeriod, REPORTING_PERIOD_FREQUENCIES, REPORTING_PERIOD_STATES } from './reporting-periods.mjs';
 import { buildSetupReadiness } from './setup-readiness.mjs';
@@ -107,15 +108,7 @@ const isSupportContact = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || ((
 const currency = z.string().trim().regex(/^[A-Z]{3}$/);
 const assetPath = z.string().trim().max(512).regex(/^\/(?!\/)[a-zA-Z0-9_./-]+\.(?:svg|png|jpe?g|webp|gif|ico)$/i)
   .refine(value => !value.split('/').some(part => part === '.' || part === '..'));
-// Both accent roles appear beside white text or backgrounds in the workspace.
-const brandColor = z.string().regex(/^#[\da-fA-F]{6}$/).refine(hex => {
-  const channels = [1,3,5].map(start => {
-    const value = parseInt(hex.slice(start,start+2),16)/255;
-    return value <= 0.04045 ? value/12.92 : ((value+0.055)/1.055)**2.4;
-  });
-  const luminance = 0.2126*channels[0]+0.7152*channels[1]+0.0722*channels[2];
-  return 1.05/(luminance+0.05) >= 4.5;
-},'Use an accent with at least 4.5:1 contrast against white.');
+const brandColor = z.string().refine(isAccessibleAccent, 'Use six hexadecimal digits after # and at least 4.5:1 contrast against white.');
 const brandingSchema = z.object({
   logoUrl:assetPath.optional(), compactMarkUrl:assetPath.optional(), faviconUrl:assetPath.optional(),
   primaryAccent:brandColor.optional(), secondaryAccent:brandColor.optional(),

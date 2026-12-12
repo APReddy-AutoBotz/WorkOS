@@ -125,6 +125,11 @@ const validProfile = { name:'Synthetic Organization',legalName:'Synthetic Organi
   fiscalYearStart:'04-01',defaultWeekStart:1,effectiveFrom:'2026-01-01' };
 assert.equal(validateOrganizationProfile(validProfile).success,true,'the complete bounded organization profile must validate');
 assert(validateOrganizationProfile({...validProfile,branding:{logoUrl:'/brand/logo.svg',primaryAccent:'#334455'}}).success);
+for (const role of ['primaryAccent','secondaryAccent']) {
+  const accepts = color => validateOrganizationProfile({...validProfile,branding:{[role]:color}}).success;
+  assert.equal(accepts('#767676'),true);
+  for (const color of ['#777777','#ffffff','#333','#12345678','navy','#12345z',null]) assert.equal(accepts(color),false);
+}
 for (const branding of [{logoUrl:'//example.invalid/logo.svg'},{faviconUrl:'/../internal'},
   {primaryAccent:'#ffffff'},{privateField:'hidden'}]) {
   assert.equal(validateOrganizationProfile({...validProfile,branding}).success,false);

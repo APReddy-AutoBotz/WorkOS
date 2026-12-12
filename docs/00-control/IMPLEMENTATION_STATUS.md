@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Accessible brand accents under review.** Profile editing now reports contrast against white before a save. The editor, API and runtime use the same six-digit sRGB rule. Draft colors stay inside the preview. The default primary button, shell accents and non-destructive confirmation actions use palette tokens. This covers the affected surfaces only. A product-wide accessibility assessment remains open.
+
 **Commercial closure checks under review.** The closure check and permanent confirmation show the UTC check date and expected lifecycle sequence. The editor preserves its target until cancellation or submission. Scoped inspection, the authoritative dependency check and the final server decision remain separate. This change does not establish business acceptance of terminal closure.
 
 **Weekly utilization export under review.** The Current view exports the entire scoped weekly roster against the version reviewed. A changed roster requires a refresh. The browser verifies the returned CSV checksum for Utilization Analysis and Planned Utilization. Monthly worklog filters and governed calculations retain their existing export commands.
