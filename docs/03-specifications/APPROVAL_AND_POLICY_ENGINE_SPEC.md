@@ -12,6 +12,12 @@ A policy defines entity type, organization/legal entity, optional engagement/pro
 
 An approval instance records source entity/version, requester, current stage, status, due date and immutable decision history.
 
+## Timesheet queue paging
+
+The browser reads one page through `POST /api/v1/timesheets/approval-desk?status=Submitted`. Optional `week` is an exact ISO week-ending date. The JSON body carries literal worker and project or client searches plus a nullable cursor. The server applies the current permissions, legal entity, reviewer relationship and filters before selecting up to 100 headers. Sort by week ending and update time descending, then ID ascending. Only selected rows receive detailed work evidence. The existing GET reader remains available for compatibility and decision reconciliation.
+
+Load more appends one page. A changed header selection, missing cursor row or access failure closes the queue until a fresh read. The revision covers ordered visible headers and their displayed names. It cannot authorize a decision or guarantee individual entries remain unchanged. Each decision still checks its reviewed version and authority. Bulk preview and CSV inspection use only the ordered records shown. Changing a filter starts a new selection. The server independently verifies the inspected export against its source.
+
 ## Shared commercial approval records
 
 The Approvals workspace can retrieve one page of shared records for an exact engagement or project budget, purchase order, contract, or T&M engagement. The record links the retained proposal and policy to its source. It includes the canonical state, stage and deadline, the ordered actor and decision history, and an application or retirement reference when applicable. Applied reviews report Approved with their application reference. Withdrawn and superseded reviews report Cancelled with a separate retirement receipt and retained earlier decisions.

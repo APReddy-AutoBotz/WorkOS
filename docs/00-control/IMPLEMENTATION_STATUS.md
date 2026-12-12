@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Bounded approval history under review.** The approval desk requests at most 100 detailed sheets at a time and scopes name and project searches on the server. Reviewers can load more explicitly. The live desk no longer downloads entire employee, allocation or project lists to filter the queue. The compatibility GET reader remains available.
+
 **Portfolio review under review.** The dashboard separates active headcount from utilization coverage. Global indicators and staffing stay portfolio-wide when a region is selected. The selected region controls load, weekly figures, follow-ups and planned client hours. A count of overloaded people replaces conflicting regional health badges.
 
 **Dashboard staffing under review.** The dashboard uses one dated project and assignment snapshot for its portfolio count and links. A proposed project or a project on hold cannot create a current staffing gap. Missing permissions leave the section unavailable. Existing API consumers retain the undated aggregate. Formal acceptance is unchanged.

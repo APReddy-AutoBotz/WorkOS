@@ -115,6 +115,28 @@ async function measurePage({browser, baseUrl, spec, session, token}) {
     }
     assert.equal(cold.cached, 0, spec.name + ' must start with an uncached browser context');
     assert.ok(warm.every(item => item.cached === item.assets), spec.name + ' must use cached frontend assets');
+    if (spec.path === '/timesheets/approval') {
+      const history = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/v1/timesheets/approval-desk' && url.searchParams.get('status') === 'Approved') {
+          history.push(request.postDataJSON()?.cursor);
+        }
+      });
+      const queue = page.getByRole('region', {name:'Approval queue'});
+      await queue.getByRole('combobox', {name:'Status'}).selectOption('Approved');
+      const more = queue.getByRole('button', {name:'Load more timesheets'});
+      await more.waitFor();
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(history,[null],'All Weeks with Approved must fetch just the first page');
+      const rows = queue.locator('tbody tr');
+      assert.equal(await rows.count(),100);
+      await more.press('Enter');
+      await rows.nth(199).waitFor();
+      assert.equal(history.length,2);
+      assert.ok(history[1]?.id);
+      assert.equal(await rows.count(),200);
+    }
     assert.deepEqual(failures, [], spec.name + ' must load without browser, API or asset errors');
     return {name: spec.name, role: spec.role, cold, warm, maxWarmMs: Math.max(...warm.map(item => item.milliseconds))};
   } finally {

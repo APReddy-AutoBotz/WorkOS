@@ -55,6 +55,45 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const crossScope=await request(approvalDesk+'?ids='+saved.body.id,{scope:otherScope});
   assert.equal(crossScope.status,200);
   assert.deepEqual(crossScope.body,{rows:[],weeks:[],nextCursor:null});
+  const readPage=(change={},options={},query='status=Submitted') => request(approvalDesk+'?'+query,{
+    ...options,method:'POST',body:{workerSearch:'',projectSearch:'',cursor:null,...change},
+  });
+  const firstPage=await readPage();
+  assert.equal(firstPage.status,200,JSON.stringify(firstPage.body).slice(0,300));
+  assert.deepEqual(firstPage.body.rows.map(row=>row.id),[saved.body.id]);
+  assert.deepEqual(firstPage.body.weeks,pending.body.weeks);
+  assert.equal(firstPage.body.nextCursor,null);
+  assert.deepEqual((await readPage({projectSearch:roots.project.name.toUpperCase()})).body.rows.map(row=>row.id),[saved.body.id]);
+  for (const filter of [{workerSearch:'%'},{projectSearch:'%'},{projectSearch:'synthetic missing project'}]) {
+    assert.deepEqual((await readPage(filter)).body.rows,[]);
+  }
+  for (const filter of [{workerSearch:['x']},{projectSearch:'x'.repeat(201)},{cursor:{id:saved.body.id}},{ids:[saved.body.id]}]) {
+    assert.equal((await readPage(filter)).status,400);
+  }
+  for (const query of ['status=Draft','status=Approved&week=2025-02-29','status=Submitted&after='+saved.body.id]) {
+    assert.equal((await readPage({}, {}, query)).status,400);
+  }
+  assert.equal((await readPage({}, {identity:identities.reader})).status,403);
+  assert.deepEqual((await readPage({}, {scope:otherScope})).body,{rows:[],weeks:[],nextCursor:null});
+  // Use the worker linked to the managed project and the synthetic regional owner.
+  for (const role of ['CountryDirector','ProjectManager']) {
+    await pool.query('insert into roles(name) values($1) on conflict(name) do nothing',[role]);
+    await pool.query('insert into user_roles(user_id,role_id) select $1,id from roles where name=$2',[identities.reader.id,role]);
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+      select $1,key,true from unnest($2::text[]) key on conflict(role_name,permission_key) do update set enabled=true`,
+    [role,['timesheets.submit','employees.view','projects.view']]);
+    if (role==='CountryDirector') {
+      const unassigned=await readPage({}, {identity:identities.reader,role});
+      assert.deepEqual(unassigned.body,{rows:[],weeks:[],nextCursor:null});
+      await pool.query("update employees set designation='Regional Lead' where id=$1",[f.ownerId]);
+    }
+    const scoped=await readPage({}, {identity:identities.reader,role});
+    assert.equal(scoped.status,200,JSON.stringify(scoped.body).slice(0,200));
+    assert.deepEqual(scoped.body.rows.map(row=>row.id),[saved.body.id],role);
+    if (role==='CountryDirector') await pool.query("update employees set designation='Manager' where id=$1",[f.ownerId]);
+    await pool.query('delete from user_roles where user_id=$1 and role_id in (select id from roles where name=$2)',[identities.reader.id,role]);
+    assert.equal((await readPage({}, {identity:identities.reader,role})).status,403);
+  }
   const sourceSnapshot=async()=>{
    const rows={};for(const table of ['timesheets','timesheet_entries','work_submission_evidence'])
     rows[table]=(await pool.query(`select to_jsonb(t) value from ${table} t order by to_jsonb(t)::text`)).rows;
@@ -73,6 +112,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
    },{identity:identities.manager,token:tokenFor(identities.manager),scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},permissions:workPermissions});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+   const directoryRequests=[];
+   page.on('request', req=>{
+     const path=new URL(req.url()).pathname;
+     if (['/api/employees','/api/projects','/api/allocations'].includes(path)) directoryRequests.push(path);
+   });
    await page.goto(`${fixtureServer.url}/tests/fixtures/timesheet-export.html`,{waitUntil:'domcontentloaded',timeout:60000});
    await page.locator('tbody tr').filter({hasText:today}).waitFor();
    const reviewButton = page.getByRole('button', {name: new RegExp('^Review .* for ' + today + '$')});
@@ -253,10 +297,48 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      cross join lateral (select n as position, ((date '2022-10-30'-t.week_ending)/7)*80+n as entry_number) e
      where t.employee_id=$1
    `,[largeWorker,roots.project.id]);
+   const largeFilter={workerSearch:largeWorkerName};
+   const firstHundred=await readPage(largeFilter);
+   assert.equal(firstHundred.status,200,JSON.stringify(firstHundred.body).slice(0,250));
+   assert.equal(firstHundred.body.rows.length,100);
+   const {nextCursor}=firstHundred.body;
+   assert.equal(nextCursor.id,firstHundred.body.rows.at(-1).id);
+   const continuation={...largeFilter,cursor:nextCursor};
+   assert.equal((await readPage(continuation,{scope:otherScope})).status,409);
+   assert.equal((await readPage({...continuation,workerSearch:''})).status,409);
+   assert.equal((await readPage({...continuation,cursor:{...nextCursor,id:saved.body.id}})).status,409);
+   const sorted=(await pool.query('select id from timesheets where employee_id=$1 order by week_ending desc',[largeWorker])).rows.map(row=>row.id);
+   const remainder=await readPage(continuation);
+   assert.equal(remainder.status,200);
+   assert.equal(remainder.body.nextCursor,null);
+   assert.deepEqual([...firstHundred.body.rows,...remainder.body.rows].map(row=>row.id),sorted);
+   await pool.query('update timesheets set updated_at=updated_at+interval \'1 second\' where id=$1',[sorted[0]]);
+   const stalePage=await readPage(continuation);
+   assert.equal(stalePage.status,409);
+   assert.equal(stalePage.body.rows,undefined);
+
    await page.reload();
    await page.locator('tbody tr').filter({hasText:largeWorkerName}).first().waitFor();
+   const searchComplete=page.waitForResponse(r=>new URL(r.url()).pathname===approvalDesk &&
+     r.request().method()==='POST' && r.request().postDataJSON().workerSearch===largeWorkerName);
    await page.getByPlaceholder('Search by name').fill(largeWorkerName);
+   assert.equal((await searchComplete).status(),200);
+   const more=page.getByRole('button',{name:'Load more timesheets',exact:true});
+   await more.waitFor();
+   await page.getByRole('button',{name:'Bulk Approve',exact:true}).click();
+   const firstSelection=page.getByRole('region',{name:'Bulk approval preview'});
+   await firstSelection.getByText(/Only the submitted records shown/).waitFor();
+   assert.equal(await firstSelection.locator('li').count(),100);
+   assert.equal(await more.isDisabled(),true);
+   await firstSelection.getByRole('button',{name:'Cancel'}).click();
+   const firstFile=await saveFile();
+   assert.deepEqual(firstFile.filters.timesheetIds,sorted.slice(0,100));
+   assert.equal(firstFile.result.recordCount,8000);
+   await more.press('Enter');
    await page.waitForFunction(() => document.querySelector('tbody').rows.length===125);
+   assert.equal(await more.count(),0);
+   assert.deepEqual(directoryRequests,[],'Approval pages must not download entire directories');
+   assert.ok(await page.locator('tbody tr').nth(100).locator('button').evaluate(button=>button===document.activeElement));
    const largeDownload=page.waitForEvent('download'), largeAudit=exportResponse(page);
    const responsive = await exportButton.evaluate(button => new Promise(resolve => {
      button.click();
@@ -269,6 +351,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(responsive, true, 'The browser accepts input while confirming a large export');
    const largeResponse=await largeAudit, largeResult=await largeResponse.json();
    assert.equal(largeResponse.status(),200,JSON.stringify(largeResult).slice(0,500));
+   assert.deepEqual(largeResponse.request().postDataJSON().timesheetIds,sorted);
    const largeCsv=await readFile(await (await largeDownload).path(),'utf8');
    const largeRows=parseCsv(largeCsv);
    assert.deepEqual(largeRows[0],headers);
@@ -289,6 +372,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await exportButton.count(),0);
    assert.equal(cancelledDownloads,0);
    assert.deepEqual(await counts(),beforeCancel);
+   await reloadApprovals.click();
+   await more.waitFor();
+   await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='employees.view'");
+   try {
+     const revoked=page.waitForResponse(r=>new URL(r.url()).pathname===approvalDesk);
+     await more.click();
+     assert.equal((await revoked).status(),403);
+     await page.getByText('Approval records could not be loaded.').waitFor();
+     assert.equal(await page.locator('tbody tr').count(),0);
+     assert.equal(await exportButton.count(),0);
+     assert.equal(await page.getByRole('button',{name:'Bulk Approve',exact:true}).count(),0);
+   } finally {
+     await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='employees.view'");
+   }
    await pool.query('delete from timesheets where employee_id=$1',[largeWorker]);
    await reloadApprovals.click();
    const submittedRow = page.locator('tbody tr').filter({hasText:today});
@@ -371,6 +468,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      const emptyDesk = await request(approvalDesk+'?status=All',{identity:lead});
      assert.equal(emptyDesk.status,200);
      assert.deepEqual(emptyDesk.body,{rows:[],weeks:[],nextCursor:null});
+     assert.deepEqual((await readPage({}, {identity:lead})).body,{rows:[],weeks:[],nextCursor:null});
      const lostScope=await exportRequest(leadCommand,{identity:lead});
      assert.equal(lostScope.status,409);
      assert.equal(lostScope.body.csv,undefined);
@@ -403,6 +501,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='timesheets.approve'");
      assert.equal((await request(historyPath,{identity:lead})).status,403);
      assert.equal((await request(approvalDesk,{identity:lead})).status,403);
+     assert.equal((await readPage({}, {identity:lead})).status,403);
      assert.equal((await exportRequest(leadCommand,{identity:lead})).status,403);
    } finally { await leadContext.close(); }
    const previousWeek = (await pool.query("select to_char(ends_on,'YYYY-MM-DD') as day from reporting_periods where id='period-work-previous'")).rows[0].day;

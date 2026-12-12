@@ -660,10 +660,12 @@ export type ApprovalDeskExportFilters = {
   status:ApprovalDeskStatus; week:string|null; workerSearch:string; projectSearch:string; timesheetIds:string[];
 };
 const approvalDeskPath = '/api/v1/timesheets/approval-desk';
+export type ApprovalDeskQuery = {status:ApprovalDeskStatus; week?:string; workerSearch:string; projectSearch:string};
+export type ApprovalCursor = {id:string; revision:string};
 type ApprovalDeskResponse = {rows: Record<string, unknown>[]; weeks: string[]; nextCursor: string | null};
 
 export const timesheetService = {
-  getApprovalDesk: async (status: ApprovalDeskStatus, week?: string, signal?: AbortSignal) => {
+  getApprovalDesk: async ({status,week,workerSearch,projectSearch}: ApprovalDeskQuery, cursor: ApprovalCursor | null = null, signal?: AbortSignal) => {
     const scope = getOrganizationScope();
     const token = getToken();
     const backend = await checkBackend();
@@ -671,26 +673,25 @@ export const timesheetService = {
     if (!backend) {
       const rows = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
       return {rows: rows.filter(row => (status === 'All' || row.status === status) && (!week || row.weekEnding === week)),
-        weeks: Array.from(new Set(rows.map(row => row.weekEnding))).sort().reverse(), localDemo:true as const};
+        weeks: Array.from(new Set(rows.map(row => row.weekEnding))).sort().reverse(), nextCursor:null,
+        localDemo:true as const, directory:{
+          employees:DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []),
+          projects:DataStorage.get<Project[]>(STORAGE_KEYS.PROJECTS, []),
+          allocations:DataStorage.get<Allocation[]>(STORAGE_KEYS.ALLOCATIONS, []),
+        }};
     }
     if (!scope) throw new ApiClientError('Select an organization scope before reviewing approvals.', {status: 403});
-    const rows: TimesheetSummary[] = [];
-    const employeeMap = new Map<string, Employee>();
     const query = new URLSearchParams({status});
     if (week) query.set('week', week);
-    let weeks: string[] = [];
-    while (!signal?.aborted) {
-      const page = await api.requestWithContext<ApprovalDeskResponse>('GET',
-        approvalDeskPath + '?' + query, undefined, {scope, token}, signal);
-      rows.push(...page.rows.map(row => normalizeTimesheetSummary(row, employeeMap)));
-      if (!query.has('after')) weeks = page.weeks;
-      if (!page.nextCursor) break;
-      query.set('after', page.nextCursor);
-    }
+    const page = await api.requestWithContext<Omit<ApprovalDeskResponse,'nextCursor'> & {nextCursor:ApprovalCursor | null}>(
+      'POST', approvalDeskPath + '?' + query, {workerSearch,projectSearch,cursor}, {scope, token}, signal);
     signal?.throwIfAborted();
-    rows.sort((a, b) => b.weekEnding.localeCompare(a.weekEnding) ||
-      (b.updatedAt || '').localeCompare(a.updatedAt || '') || (a.id || '').localeCompare(b.id || ''));
-    return {rows, weeks};
+    const employeeMap = new Map<string, Employee>();
+    const rows = page.rows.map(row => {
+      const sheet = normalizeTimesheetSummary(row, employeeMap);
+      return {...sheet, employeeName:typeof row.worker_name === 'string' ? row.worker_name : sheet.employeeName};
+    });
+    return {rows, weeks:page.weeks, nextCursor:page.nextCursor};
   },
   exportApprovalDesk: async (filters: ApprovalDeskExportFilters, inspected: {blob:Blob; rowCount:number},
     context: ApiRequestContext, signal: AbortSignal) => {

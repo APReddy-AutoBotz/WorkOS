@@ -68,6 +68,7 @@ import {authorizeDirectReportReview} from './modules/work-capture/timesheet-read
 import {
   approvalDeskStatuses,createTimesheetApprovalDeskHandler,createTimesheetListHandler,requireApprovalDeskAccess,timesheetListQuery,
 } from './modules/work-capture/timesheet-approval-desk.mjs';
+import {createApprovalPageHandler} from './modules/work-capture/timesheet-approval-page.mjs';
 import {timesheetApprovalExport} from './modules/work-capture/timesheet-approval-export.mjs';
 import {createTimesheetOverviewHandler} from './modules/work-capture/timesheet-overview.mjs';
 import {createWorkHistoryRouter} from './modules/work-capture/work-history-router.mjs';
@@ -2836,6 +2837,9 @@ app.get('/api/timesheets', requireDatabase, requireAuth, requirePermission('time
   authorizeDirectReportReview, createTimesheetListHandler(run));
 app.get('/api/v1/timesheets/approval-desk', requireDatabase, requireAuth, requirePermission('timesheets.submit'),
   createTimesheetApprovalDeskHandler(run, isStrictIsoDate));
+app.post('/api/v1/timesheets/approval-desk', requireDatabase, requireAuth,
+  requirePermission('timesheets.submit'), requireApprovalDeskAccess, requirePermission('employees.view'),
+  requirePermission('projects.view'), createApprovalPageHandler(run, isStrictIsoDate, employeeDirectoryScope));
 app.post('/api/v1/timesheets/approval-desk/export', requireDatabase, requireAuth,
   requirePermission('timesheets.submit'), requireApprovalDeskAccess, requirePermission('employees.view'),
   requirePermission('projects.view'), requirePermission('reports.export'),
