@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Portfolio review under review.** The dashboard separates active headcount from utilization coverage. Global indicators and staffing stay portfolio-wide when a region is selected. The selected region controls load, weekly figures, follow-ups and planned client hours. A count of overloaded people replaces conflicting regional health badges.
+
 **Dashboard staffing under review.** The dashboard uses one dated project and assignment snapshot for its portfolio count and links. A proposed project or a project on hold cannot create a current staffing gap. Missing permissions leave the section unavailable. Existing API consumers retain the undated aggregate. Formal acceptance is unchanged.
 
 **Weekly work entry under review.** The employee view keeps draft and submission actions reachable at narrow widths. It uses the returned status and separates project, miscellaneous client and non-client work. Daily remarks use the existing evidence fields. The unused overall notes input has been removed. Formal acceptance and server policies are unchanged.

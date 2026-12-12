@@ -214,7 +214,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
       ? route.fulfill({status: outcome, json: {error: 'Synthetic failure'}}) : route.continue());
     await page.goto(browserUrl + '/');
     await page.getByRole('heading', {name: 'Dashboard unavailable'}).waitFor();
-    assert.equal(await page.getByText('Production Evidence', {exact: true}).count(), 0);
+    assert.equal(await page.getByRole('region', {name: 'Data confidence', exact: true}).count(), 0);
     outcome = 403;
     await page.getByRole('button', {name: 'Try again'}).click();
     await page.getByRole('heading', {name: 'Dashboard access restricted'}).waitFor();
@@ -253,6 +253,27 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     assert.equal(otherQuality.response.status, 200);
     assert.equal(otherQuality.body.totalRecords, 0);
     assert.deepEqual(otherQuality.body.issues, []);
+    await pool.query('update employees set utilization_eligible=false where id=$1', [fixture.managerId]);
+    await page.goto(browserUrl + '/');
+    const portfolio = page.getByRole('region', {name: 'Portfolio review'});
+    const people = portfolio.getByRole('link', {name: 'Active people 2', exact: true});
+    await portfolio.getByText('1 of 1 measured', {exact: true}).first().waitFor();
+    assert.equal(await people.first().getAttribute('href'), '/employees?status=Active');
+    await region.press('Enter');
+    assert.equal(await people.count(), 2, 'selected scope and region both count active people including governance');
+    for (const link of await people.all()) {
+      assert.equal(await link.getAttribute('href'), '/employees?status=Active&countryDirectorId=director-journey');
+    }
+    await weeklyTile.getByText('10%', {exact: true}).waitFor();
+    for (const width of [320, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({width, height: 820});
+      assert.ok(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth),
+        'dashboard fits at ' + width);
+    }
+    await people.last().press('Enter');
+    await page.getByRole('combobox', {name: 'Status', exact: true}).waitFor();
+    assert.equal(await page.locator('#directory-status').inputValue(), 'Active');
+    await page.locator('select:has(option[value="director-journey"]:checked)').waitFor();
     await verifyDashboardStaffing({pool, page, request, browserUrl, otherScope, projectId: project.id, employeeId: employee.id});
     console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped receipts.');
   } finally {

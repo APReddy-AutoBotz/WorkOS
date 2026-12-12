@@ -77,7 +77,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       page.on('request', request => requests.push(new URL(request.url()).pathname));
       page.setDefaultTimeout(12000);
       await page.goto(`${fixture.url}/tests/fixtures/workspace-search.html`);
-      const input = page.getByPlaceholder('Search resources, projects or insights...');
+      const input = page.getByRole('textbox', {name: 'Search workspace', exact: true});
       const selector = page.getByLabel('Organization context');
       await selector.waitFor();
       await input.click();

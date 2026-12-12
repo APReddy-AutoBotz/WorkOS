@@ -65,15 +65,16 @@ export const EmployeeMaster = () => {
   const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
   const [countryOptions, setCountryOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showFilters, setShowFilters] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
+  const activeDirectory = searchParams.get('status') === 'Active';
+  const [showFilters, setShowFilters] = useState(activeDirectory);
   const [employeeToDeactivate, setEmployeeToDeactivate] = useState<Employee | null>(null);
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('All Departments');
   const [countryFilter, setCountryFilter] = useState('All Countries');
-  const [statusFilter, setStatusFilter] = useState('All Statuses');
+  const [statusFilter, setStatusFilter] = useState(activeDirectory ? 'Active' : 'All Statuses');
   const [assignFilter, setAssignFilter] = useState('All Assignments');
   const [utilFilter, setUtilFilter] = useState('Any');
   const [cdFilter, setCdFilter] = useState('All Directors');
@@ -118,6 +119,13 @@ export const EmployeeMaster = () => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (activeDirectory) {
+      setStatusFilter('Active');
+      setShowFilters(true);
+    }
+  }, [activeDirectory]);
 
   useEffect(() => {
     const directorId = searchParams.get('countryDirectorId');
@@ -366,8 +374,9 @@ export const EmployeeMaster = () => {
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Status</label>
+              <label htmlFor="directory-status" className="text-xs font-semibold text-body">Status</label>
               <select
+                id="directory-status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="w-full bg-bg-secondary border border-border-light rounded-lg px-3 py-2 text-xs outline-none focus:border-primary"

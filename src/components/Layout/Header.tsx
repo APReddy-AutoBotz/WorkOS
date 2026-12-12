@@ -214,7 +214,7 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
             ref={searchInput}
             aria-label="Search workspace"
             type="text"
-            placeholder="Search resources, projects or insights..."
+            placeholder="Search"
             maxLength={120}
             value={searchQuery}
             onChange={(event) => {

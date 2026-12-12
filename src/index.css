@@ -34,6 +34,46 @@
 }
 
 @layer components {
+  .operations-dashboard :is(a, button) {
+    @apply min-h-11;
+  }
+
+  .operations-dashboard :is([aria-label="Weekly missing timesheets"], [aria-label="Client planned hours"]) {
+    @apply min-w-0 text-sm;
+  }
+
+  .operations-dashboard :is([aria-label="Weekly missing timesheets"], [aria-label="Client planned hours"]) > label {
+    @apply mr-2 inline-flex max-w-full flex-wrap items-center gap-2 font-medium text-heading;
+  }
+
+  .operations-dashboard input[type="date"] {
+    @apply min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-heading sm:text-sm;
+  }
+
+  .operations-dashboard :is([aria-label="Weekly missing timesheets"], [aria-label="Client planned hours"]) > button {
+    @apply m-0 rounded-lg px-2 font-semibold text-heading underline-offset-4 hover:bg-bg-secondary;
+  }
+
+  .operations-dashboard table {
+    @apply mt-3 min-w-[36rem] tabular-nums;
+  }
+
+  .operations-dashboard :is(th, td) {
+    @apply border-b border-border-light px-3 py-2 text-right;
+  }
+
+  .operations-dashboard th:first-child {
+    @apply text-left;
+  }
+
+  .operations-dashboard thead {
+    @apply bg-bg-secondary text-heading;
+  }
+
+  .operations-dashboard tbody a {
+    @apply inline-flex items-center text-heading underline underline-offset-4;
+  }
+
   .work-entry {
     container-type: inline-size;
   }
