@@ -6,7 +6,7 @@ import { dashboardService } from '../services/api';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import { captureRateContext, isRateContextCurrent } from '../services/rateCandidates';
 import { authService } from '../services/authService';
-import type { Allocation, Employee, Project, WeeklyCoverage } from '../types';
+import type { DashboardReport, Project, WeeklyCoverage } from '../types';
 import { Link } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import {
@@ -22,6 +22,43 @@ import {
 import { isProjectAvailableForPlanning, overlapsDateRange, getUtilizationEligibleEmployees } from '../services/calculations';
 
 import { productConfig } from '../config/productConfig';
+import { termPlural } from '../config/terminology';
+
+function StaffingSummary({staffing}: {staffing: DashboardReport['staffing']}) {
+  return (
+    <section aria-label="Staffing gaps" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
+      <div className="min-w-0 flex-1 basis-64 space-y-1">
+        <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+          <Briefcase size={17} aria-hidden="true" /> Staffing gaps
+          {staffing && <span className={cn('rounded-md px-2 py-0.5 text-sm tabular-nums',
+            staffing.unassignedCount ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900')}>
+            {staffing.unassignedCount}
+          </span>}
+        </h2>
+        <p className="text-sm leading-6 text-body">
+          {staffing ? `Active ${termPlural('project')} with no active assignment visible in your scope on ${staffing.sourceDate} UTC.`
+            : 'Staffing details are unavailable for this view.'}
+        </p>
+      </div>
+      {staffing && staffing.projects.length > 0 && (
+        <div className="min-w-0 flex-1 basis-72">
+          <p className="text-xs font-medium text-body">Showing {staffing.projects.length} of {staffing.unassignedCount} in your portfolio</p>
+          <ul className="mt-1 divide-y divide-border-light">
+            {staffing.projects.map(project => (
+              <li key={project.id}>
+                <Link className="flex min-h-11 items-center justify-between gap-2 text-sm font-semibold text-heading hover:underline"
+                  to={`/projects/${encodeURIComponent(project.id)}`}>
+                  <span className="[overflow-wrap:anywhere]">{project.name}</span>
+                  <ArrowUpRight className="shrink-0" aria-hidden="true" size={16} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
 
 const weeklyPercent = (coverage?: WeeklyCoverage) =>
   coverage?.average == null ? 'Unavailable' : `${coverage.average}%`;
@@ -75,20 +112,6 @@ export const Dashboard = () => {
     const globalBench = utilizationEmps.filter(e => e.plannedUtilization <= data.settings.benchThreshold);
     const currentDate = new Date().toISOString().split('T')[0];
     const projectsById = new Map<string, Project>(data.projects.map(project => [project.id, project]));
-    const currentStaffedProjectIds = new Set(data.allocations
-      .filter(allocation => {
-        const project = projectsById.get(allocation.projectId);
-        return allocation.status === 'Active' &&
-          project?.status === 'Active' &&
-          isProjectAvailableForPlanning(project, currentDate, currentDate) &&
-          overlapsDateRange(allocation.startDate, allocation.endDate, currentDate, currentDate);
-      })
-      .map(allocation => allocation.projectId));
-    const globalProjectsAtRisk = data.projects.filter(p =>
-      p.status === 'On Hold' ||
-      (p.status === 'Active' && isProjectAvailableForPlanning(p, currentDate, currentDate) && !currentStaffedProjectIds.has(p.id))
-    );
-
     const globalAvgPlanned = utilizationEmps.length > 0
       ? utilizationEmps.reduce((sum, e) => sum + e.plannedUtilization, 0) / utilizationEmps.length
       : 0;
@@ -101,7 +124,6 @@ export const Dashboard = () => {
       overloadedCount: globalOverloaded.length,
       underutilizedCount: globalUnderutilized.length + globalBench.length,
       pendingTimesheets: data.pendingTimesheets,
-      projectsAtRisk: data.dashboardReport?.projectStaffingRisks ?? globalProjectsAtRisk.length,
       dataQualityScore: data.dashboardReport?.dataQuality.score,
       dataQualityIssues: data.dashboardReport?.dataQuality.issueCount,
     };
@@ -236,29 +258,6 @@ export const Dashboard = () => {
     : selectedScopeRisk > 0 || selectedScopeUtil < data.settings.utilizationThresholdLow
       ? 'Watch'
       : 'Healthy';
-  const dashboardDate = new Date().toISOString().split('T')[0];
-  const dashboardEmployeesById = new Map(data.employees.map(employee => [employee.id, employee]));
-  const getProjectResourceRows = (project: Project) => {
-    if (!isProjectAvailableForPlanning(project, dashboardDate, dashboardDate)) return [];
-
-    return data.allocations
-      .filter(allocation =>
-        allocation.projectId === project.id &&
-        allocation.status === 'Active' &&
-        overlapsDateRange(allocation.startDate, allocation.endDate, dashboardDate, dashboardDate)
-      )
-      .map(allocation => {
-        const employee = dashboardEmployeesById.get(allocation.employeeId);
-        return employee ? { allocation, employee } : null;
-      })
-      .filter(Boolean)
-      .sort((a, b) => b!.allocation.percentage - a!.allocation.percentage || a!.employee.name.localeCompare(b!.employee.name)) as {
-        allocation: Allocation;
-        employee: Employee;
-      }[];
-  };
-  const staffingGapProjects = stats.filteredProjects.filter(project => getProjectResourceRows(project).length === 0);
-
   return (
     <div className="space-y-5 pb-20">
       {/* HEADER SECTION */}
@@ -294,25 +293,26 @@ export const Dashboard = () => {
 
       {/* ROW 1 — GLOBAL COMPANY METRICS */}
       <section>
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {[
             { label: 'Active People', value: stats.globalStats.totalEmployees, sub: `${stats.globalStats.governanceUsers} governance`, color: 'slate' },
             { label: 'Delivery people', value: stats.globalStats.utilizationEligibleEmployees, sub: 'Utilization population', color: 'slate' },
             { label: 'Avg Planned', value: `${stats.globalStats.avgPlanned.toFixed(1)}%`, sub: 'Delivery load', color: 'slate' },
             { label: 'Pending Logs', value: stats.globalStats.pendingTimesheets, sub: 'Timesheets needing action', color: 'orange' },
-            { label: 'Staffing Gaps', value: stats.globalStats.projectsAtRisk, sub: 'Projects without staff', color: 'rose' }
           ].map((kpi, i) => (
             <div key={i} className="bg-white border border-slate-200 p-4 rounded-xl shadow-sm">
               <p className="mb-1 text-xs font-medium text-body">{kpi.label}</p>
               <h3 className={cn(
                 "text-2xl font-black tabular-nums",
-                (kpi.color === 'rose' || kpi.color === 'orange') && kpi.value > 0 ? "text-rose-600" : "text-heading"
+                kpi.color === 'orange' && Number(kpi.value) > 0 ? "text-rose-600" : "text-heading"
               )}>{kpi.value}</h3>
               <p className="mt-1 text-xs text-body">{kpi.sub}</p>
             </div>
           ))}
         </div>
       </section>
+
+      <StaffingSummary staffing={data.dashboardReport?.staffing ?? null} />
 
       {/* ROW 2 - REGION / COUNTRY DIRECTOR VIEW */}
       <section className="bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
@@ -498,7 +498,7 @@ export const Dashboard = () => {
             title="Action Queue"
             subtitle={selectedCD ? `People and delivery follow-ups for ${selectedCD.region}` : "People and delivery follow-ups for All Regions"}
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mt-4">
+            <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-3">
               {/* Overloaded */}
               <div className="space-y-3">
                 <p className="text-[10px] font-extrabold text-rose-500 uppercase tracking-widest flex items-center gap-1.5 border-b border-rose-100 pb-2">
@@ -528,22 +528,6 @@ export const Dashboard = () => {
                       <p className="text-[9px] font-bold text-orange-600">{e.plannedUtilization}% Util</p>
                     </div>
                     <Link to={`/allocations`} className="text-[9px] font-bold text-orange-600 hover:underline">ALLOCATE</Link>
-                  </div>
-                ))}
-              </div>
-
-              {/* Staffing Gaps */}
-              <div className="space-y-3">
-                <p className="text-[10px] font-extrabold text-blue-500 uppercase tracking-widest flex items-center gap-1.5 border-b border-blue-100 pb-2">
-                  <Briefcase size={12} /> Staffing Gaps
-                </p>
-                {staffingGapProjects.slice(0, 3).map(p => (
-                  <div key={p.id} className="p-3 bg-white border border-slate-100 rounded-xl flex items-center justify-between">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-heading truncate">{p.name}</p>
-                      <p className="text-[9px] font-bold text-blue-600">No resources</p>
-                    </div>
-                    <Link to={`/projects/${p.id}`} className="text-[9px] font-bold text-blue-600 hover:underline">VIEW</Link>
                   </div>
                 ))}
               </div>

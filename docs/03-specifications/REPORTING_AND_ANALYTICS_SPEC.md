@@ -26,6 +26,14 @@ The compatibility utilization report distinguishes approved zero billable hours 
 
 Scoped operational and commercial read models explain workforce, utilization, delivery, billable value, optional non-statutory operational earned-management revenue, margin, invoice readiness, data quality and leakage with control totals and auditable exports.
 
+### Dashboard staffing gaps
+
+The dashboard's `staffing` field measures active projects in term on the UTC source date with no visible active assignment covering that day. Both date bounds are inclusive. Proposed, completed and on-hold projects are excluded. This is a presence check. It does not measure unmet hours or capacity. A restricted scope can omit assignments that another role can see.
+
+The count and first three projects ordered by name and ID come from one database statement. The portfolio follows the current legal entity and authorized project and assignment scopes. Selecting a workforce region does not reassign responsibility for unstaffed projects. Dashboard and project visibility, allocation viewing and the allocation directory read permission are required in addition to dashboard report access. A missing grant produces an unavailable view.
+
+The pre-existing `projectStaffingRisks` field remains an undated compatibility count of active or proposed projects with no active assignment record. The dashboard uses only the dated result.
+
 ## Report groups
 
 - Operational dashboard: active workforce, capacity, staffing risk, pending work/approvals and data confidence.

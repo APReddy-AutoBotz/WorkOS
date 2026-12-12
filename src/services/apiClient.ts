@@ -431,6 +431,13 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
 const count = z.number().int().nonnegative();
 const coverage = z.object({eligible: count, measured: count, average: z.number().finite().nullable()});
 const dashboardSnapshot = z.object({
+  staffing: z.object({
+    sourceDate: z.string().date(),
+    unassignedCount: count,
+    projects: z.array(z.object({id: z.string().min(1), name: z.string().min(1)})).max(3),
+  }).refine(({unassignedCount, projects}) =>
+    projects.length === Math.min(3, unassignedCount) && new Set(projects.map(p => p.id)).size === projects.length
+  ).nullable().default(null),
   generatedAt: z.string().datetime(),
   workforce: z.object({active_people: count, utilization_eligible_fte: count, governance_users: count}),
   projectStaffingRisks: count,
@@ -453,6 +460,7 @@ export const normalizeDashboardReport = (r: Record<string, unknown>): DashboardR
   const {workforce} = snapshot;
   return {
     weeklyActuals: snapshot.weeklyActuals as DashboardReport['weeklyActuals'],
+    staffing: snapshot.staffing as DashboardReport['staffing'],
     generatedAt: snapshot.generatedAt,
     settings: r.settings && typeof r.settings === 'object' ? r.settings as Record<string, unknown> : {},
     workforce: {

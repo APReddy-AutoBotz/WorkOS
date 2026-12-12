@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {journeyFixture as fixture, withImportAuditJourney} from './support/import-audit-journey.mjs';
+import {verifyDashboardStaffing} from './support/dashboard-staffing.mjs';
 
 const employeeCode = 'SYN-PILOT-IMPORT-WORKER';
 const employeeName = 'Synthetic buyer import worker';
@@ -252,6 +253,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     assert.equal(otherQuality.response.status, 200);
     assert.equal(otherQuality.body.totalRecords, 0);
     assert.deepEqual(otherQuality.body.issues, []);
+    await verifyDashboardStaffing({pool, page, request, browserUrl, otherScope, projectId: project.id, employeeId: employee.id});
     console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped receipts.');
   } finally {
     await browser.close();

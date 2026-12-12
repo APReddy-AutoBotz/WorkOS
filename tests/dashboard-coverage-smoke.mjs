@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {dashboardWeeklyActuals, weeklyCoverage} from '../server/modules/reports/weekly-actuals.mjs';
+import {readDashboardStaffing} from '../server/modules/reports/dashboard-staffing.mjs';
 import {normalizeDashboardReport} from '../src/services/apiClient.ts';
 
 const rights = ['dashboard.view', 'reports.view_utilization', 'employees.view', 'timesheets.submit'];
@@ -49,10 +50,26 @@ test('invalid responses cannot render fabricated totals or inconsistent coverage
   };
   assert.deepEqual(normalizeDashboardReport(snapshot).weeklyActuals, weeklyActuals);
   assert.equal(normalizeDashboardReport({...snapshot, weeklyActuals: null}).weeklyActuals, null);
+  assert.equal(normalizeDashboardReport(snapshot).staffing, null);
+  const staffing = {sourceDate: report.sourceDate, unassignedCount: 1, projects: [{id: 'p1', name: 'Synthetic'}]};
+  assert.deepEqual(normalizeDashboardReport({...snapshot, staffing}).staffing, staffing);
+  for (const patch of [{unassignedCount: 0}, {unassignedCount: 2}, {sourceDate: 'yesterday'},
+    {unassignedCount: 2, projects: [...staffing.projects, ...staffing.projects]}]) {
+    assert.throws(() => normalizeDashboardReport({...snapshot, staffing: {...staffing, ...patch}}));
+  }
   assert.throws(() => normalizeDashboardReport({}));
   for (const patch of [{measured: 3}, {average: null}, {measured: 0}, {eligible: -1}]) {
     assert.throws(() => normalizeDashboardReport({...snapshot, weeklyActuals: {
       ...weeklyActuals, overall: {...weeklyActuals.overall, ...patch},
     }}));
+  }
+});
+
+test('staffing details require both directory permissions and dashboard access before querying', async () => {
+  const grants = ['dashboard.view', 'projects.view', 'allocations.view', 'timesheets.submit'];
+  for (const missing of grants) {
+    const user = {permissions: grants.filter(permission => permission !== missing)};
+    const unexpected = () => assert.fail('no staffing read without ' + missing);
+    assert.equal(await readDashboardStaffing({query: unexpected}, {user}, unexpected), null);
   }
 });
