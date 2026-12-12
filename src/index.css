@@ -34,6 +34,86 @@
 }
 
 @layer components {
+  .work-entry {
+    container-type: inline-size;
+  }
+
+  .entry-control {
+    @apply block min-h-11 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .entry-add {
+    @apply inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-light bg-white px-3 text-sm font-semibold text-heading hover:bg-bg-secondary;
+  }
+
+  .entry-submit {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-slate-dark px-4 text-sm font-semibold text-white shadow-sm hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .work-entry [aria-label="Submission timing preview"] {
+    @apply flex flex-wrap items-center justify-between gap-x-3 text-sm;
+  }
+
+  .work-entry [aria-label="Submission timing preview"] button {
+    @apply min-h-11 text-sm font-medium text-heading underline underline-offset-4;
+  }
+
+  .entry-label,
+  .entry-total::before {
+    @apply mb-1.5 block text-xs font-medium text-body;
+  }
+
+  .entry-total::before {
+    content: "Row hours";
+  }
+
+  .entry-row {
+    @apply grid grid-cols-1 gap-3;
+  }
+
+  .entry-row td {
+    @apply min-w-0;
+  }
+
+  .entry-day {
+    @apply border-t border-border-light pt-3;
+  }
+
+  .entry-day select {
+    @apply mt-1 min-h-11 min-w-0 rounded-lg border-border-light bg-white text-sm text-heading;
+  }
+
+  @container (min-width: 32rem) {
+    .entry-row {
+      grid-template-columns: repeat(10, minmax(0, 1fr));
+    }
+    .entry-kind {
+      grid-column: span 3;
+    }
+    .entry-context {
+      grid-column: span 5;
+    }
+    .entry-total {
+      grid-area: 1 / 9 / 2 / 11;
+    }
+    .entry-day {
+      grid-column: 1 / -1;
+      @apply grid grid-cols-2 items-start gap-x-4 gap-y-2;
+    }
+    .entry-day > .entry-label {
+      @apply col-span-2 mb-0;
+    }
+  }
+
+  @container (min-width: 50rem) {
+    .entry-day:not(.entry-single-day) {
+      @apply col-span-2 block;
+    }
+    .entry-day:not(.entry-single-day) > .entry-label {
+      @apply mb-1.5;
+    }
+  }
+
   .approval-filter {
     @apply block min-h-11 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-base font-normal text-heading disabled:opacity-60 sm:text-sm;
   }

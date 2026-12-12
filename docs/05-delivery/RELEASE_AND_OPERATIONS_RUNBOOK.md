@@ -29,6 +29,12 @@ Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-
 
 Before a bulk approval, check the count and expand the list of selected submissions. Inspect individual outcomes before retrying any failures. If a submission changed or a decision could not be confirmed, reload the queue and verify its status first. Revert the queue UI and its tests together if necessary. Existing approvals and audit history stay in place.
 
+## Verify weekly work entry
+
+With Chromium and a disposable local `WORKOS_TEST_DATABASE_URL`, run `npm run test:work-capture-role-journey`, `npm run test:work-capture-modes-journey` and `npm run test:work-reference-journey`. Verify draft actions at 320, 390, 768 and 1440 CSS pixels. A daily edit belongs to the same week as the weekly grid. The weekly total includes retained entries and dates outside the current view. The daily totals below the grid summarize visible rows.
+
+Use the button beside a day to enter its remark, reference and evidence. Closing the editor keeps the edit in the page until the week is saved. A remark alone cannot create an entry. If a warning names another date, return to that day and add hours or remove the remark. For a changed scope or an unconfirmed save, reload work and verify the saved version before retrying. Revert this UI and its tests together if necessary. No data conversion or access changes are required.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
