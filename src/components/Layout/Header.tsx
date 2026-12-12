@@ -10,7 +10,7 @@ import type { UserRole } from '../../types';
 
 import { productConfig } from '../../config/productConfig';
 import { term, termPluralTitle, termTitle } from '../../config/terminology';
-import { api, getOrganizationScope, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
+import { readOrganizationScopes, getOrganizationScope, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
 type SearchResult = {
   id: string;
   title: string;
@@ -40,13 +40,24 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
   const [organizationScopes, setOrganizationScopes] = useState<OrganizationScope[]>([]);
   const [organizationScope, setOrganizationScopeState] = useState(getOrganizationScope());
   const [switchingScope, setSwitchingScope] = useState(false);
+  const [scopeError, setScopeError] = useState('');
+  const scopeRequest = useRef(0);
   const user = authService.getCurrentUser();
   const navigate = useNavigate();
   const isPasswordChangeRequired = Boolean(user?.mustChangePassword);
   const {results: entityMatches, status: searchStatus} = useWorkspaceSearch(searchQuery.trim(),
     isSearchOpen && !switchingRole && !switchingScope && !isPasswordChangeRequired);
 
-  useEffect(() => { api.get<OrganizationScope[]>('/api/auth/organization-scopes').then(setOrganizationScopes).catch(() => setOrganizationScopes([])); }, []);
+  useEffect(() => {
+    const version = ++scopeRequest.current;
+    const current = () => version === scopeRequest.current;
+    void readOrganizationScopes(current).then(scopes => {
+      if (current() && scopes) setOrganizationScopes(scopes);
+    }).catch(() => {
+      if (current()) setScopeError('Could not load the available workspaces.');
+    });
+    return () => { ++scopeRequest.current; };
+  }, []);
 
   useEffect(() => {
     if (isPasswordChangeRequired) {
@@ -267,18 +278,28 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
           value={organizationScope ? `${organizationScope.organizationId}:${organizationScope.legalEntityId}` : ''}
           onChange={async event => {
             const next = organizationScopes.find(scope => `${scope.organizationId}:${scope.legalEntityId}` === event.target.value);
-            if (!next) return;
+            if (!next || switchingScope) return;
+            const version = ++scopeRequest.current;
+            const current = () => version === scopeRequest.current;
+            setScopeError('');
             setIsSearchOpen(false);
             setSwitchingScope(true);
             try {
-              await selectOrganizationScope(next);
-              setOrganizationScopeState(next);
+              const verified = await selectOrganizationScope(next, current);
+              if (!current()) return;
+              if (!verified) {
+                setScopeError('Your session changed while checking access.');
+                return;
+              }
+              setOrganizationScopeState(verified);
               window.location.reload();
+            } catch {
+              if (current()) setScopeError('Could not switch workspaces. Check recent actions before trying again.');
             } finally {
-              setSwitchingScope(false);
+              if (current()) setSwitchingScope(false);
             }
           }}
-          className="order-last h-10 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-sm text-heading md:order-none md:w-48 xl:w-64">
+          className="order-last min-h-11 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-sm text-heading md:order-none md:w-48 xl:w-64">
           <option value="" disabled>Select organization</option>{organizationScopes.map(scope=><option key={`${scope.organizationId}:${scope.legalEntityId}`} value={`${scope.organizationId}:${scope.legalEntityId}`}>{scope.organizationName || scope.organizationId} / {scope.legalEntityName || scope.legalEntityId}</option>)}
         </select>}
       <div className="flex items-center gap-1 sm:gap-3">
@@ -379,6 +400,12 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
           )}
         </div>
         </div>
+        {scopeError && (
+          <div role="alert" className="order-last flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <p className="min-w-0 flex-1 basis-72">{scopeError} Reload to verify access. Unsaved changes may be lost.</p>
+            <button type="button" className="btn-secondary min-h-11" onClick={() => window.location.reload()}>Reload workspace</button>
+          </div>
+        )}
       </header>
       {isPasswordOpen && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-dark/60 p-4 backdrop-blur-sm">

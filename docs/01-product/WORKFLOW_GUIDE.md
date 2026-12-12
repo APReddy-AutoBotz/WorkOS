@@ -2,6 +2,8 @@
 
 Choose a task below. Your active role, permissions and selected legal entity determine which records and actions are available. Your organization may use different labels for people, projects or worklogs.
 
+Save your work before changing the organization or legal entity. If the initial selection fails, choose **Try again** to refresh your choices. If the switch in the header fails, **Reload workspace** checks your access again and can discard unsaved changes. Confirm the selected workspace and check the original history before repeating an approval, import or download.
+
 | Task | Start here |
 | --- | --- |
 | Enter hours or review submissions | [Record work](#record-work-and-follow-up) · [Review a submission](#review-a-submission) · [Delegation](#delegate-decisions-and-track-deadlines) |

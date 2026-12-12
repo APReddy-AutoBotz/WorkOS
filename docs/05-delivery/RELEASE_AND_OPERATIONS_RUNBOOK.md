@@ -145,6 +145,14 @@ Run `npm run test:project-import-ui`, `npm run test:terminology-runtime` and `np
 
 Rollback restores the previous frontend bundle without changing records. Preserve all issued receipts. A previous client may omit checksum verification for audit CSV files, so verify those files against the server receipt before use.
 
+## Verify workspace selection recovery
+
+Run `npm run test:organization-setup`, `npm run test:identity-access`, `npm run test:terminology-runtime` and the compiled `npm run test:project-import-ui-browser` fixture. Run `node tests/workspace-search-journey-browser-smoke.mjs`, `node tests/current-role-authority-postgres-smoke.mjs`, `node tests/session-revocation-postgres-smoke.mjs` and `npm run test:notification-diagnostics-browser` with isolated PostgreSQL.
+
+Confirm a failed initial choice keeps scoped content closed and offers a fresh access check. After a failed header switch, use **Reload workspace** to revalidate the stored selection. Verify the organization and legal entity before acting. Check prior receipts before repeating any operation. A replacement session must ignore late responses, including unauthorized responses. A current unauthorized response must still trigger sign-in.
+
+Rollback restores the last compatible frontend. It does not restore access grants, unsaved edits or expired sessions. Keep the existing API controls and session revocation checks in force.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.

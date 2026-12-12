@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Workspace selection recovery under review.** An unavailable workspace list or rejected choice now shows a safe recovery action. A validated switch uses the fresh server labels. Stale responses cannot publish choices or sign out a replacement session. Previously invalidated work and exports remain closed. The header warns that reloading can discard edits.
+
 **Scoped report downloads under review.** Reports Center and Data Exports now share a catalog. It shows the reports permitted by the active role, gives every download a distinct accessible name and prevents overlapping requests in the panel. The audit CSV must match its SHA-256 receipt. The server still authorizes every request, limits the rows and records the export.
 
 **Forecast horizons and capacity under review.** The compatibility report shows the dated allocation checkpoints and the horizon plan in separate columns. The pressure list remains readable on narrow screens. Both exports retain all filtered workers across 20-row pages. Missing project coverage withholds portfolio pressure. The governed percentage forecast remains a separate choice.

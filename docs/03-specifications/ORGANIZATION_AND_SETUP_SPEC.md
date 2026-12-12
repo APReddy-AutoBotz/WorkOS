@@ -34,6 +34,8 @@ Readiness is server-derived from completed records and validated provider/config
 
 ## Authorization and audit
 
+The initial chooser and header verify the organization and legal entity together against a current server response. Only the active selection for the initiating session can replace the stored pair. A failed choice at sign-in offers a new access check. A failed header switch offers an explicit reload, preserving the earlier stored selection for revalidation unless the session has expired. Neither path replays a write or resumes an invalidated export. Separately designated audit readers retain their existing scope-free read path.
+
 Organization configuration, legal entities, permission templates and release settings use separate protected permissions. Reads/writes are organization scoped. Audit captures actor, active role, prior/new version and reason for high-risk changes.
 
 Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.

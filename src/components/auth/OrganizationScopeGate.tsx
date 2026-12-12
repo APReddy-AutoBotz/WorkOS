@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { api, checkBackend, clearOrganizationScope, getOrganizationScope, resetBackendCheck, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { readOrganizationScopes, checkBackend, clearOrganizationScope, getOrganizationScope, resetBackendCheck, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
 import { authService } from '../../services/authService';
 
 type GateStatus = 'checking' | 'choosing' | 'ready' | 'empty' | 'error';
@@ -20,14 +20,17 @@ export const OrganizationScopeGate = ({
   const [selectingKey, setSelectingKey] = useState('');
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const request = useRef(0);
 
   useEffect(() => {
     let active = true;
+    ++request.current;
     const resolveScope = async () => {
       setStatus('checking');
       setError('');
       try {
         const backendConnected = await checkBackend();
+        if (!active) return;
         if (!backendConnected) {
           if (allowAuditWithoutScope) {
             clearOrganizationScope();
@@ -41,8 +44,13 @@ export const OrganizationScopeGate = ({
           return;
         }
 
-        const available = await api.get<OrganizationScope[]>('/api/auth/organization-scopes');
+        const available = await readOrganizationScopes(() => active);
         if (!active) return;
+        if (!available) {
+          setError('Your session changed. Check access again.');
+          setStatus('error');
+          return;
+        }
         setScopes(available);
         const current = getOrganizationScope();
         const authorizedCurrent = current && available.find(item => sameScope(current, item));
@@ -57,40 +65,54 @@ export const OrganizationScopeGate = ({
         if (available.length === 0) {
           setStatus('empty');
         } else if (available.length === 1) {
-          await selectOrganizationScope(available[0]);
-          if (active) {
-            setSelectedScope(available[0]);
-            setStatus('ready');
+          const verified = await selectOrganizationScope(available[0], () => active);
+          if (!active) return;
+          if (!verified) {
+            setError('Your session changed. Check access again.');
+            setStatus('error');
+            return;
           }
+          setSelectedScope(verified);
+          setStatus('ready');
         } else {
           setStatus('choosing');
         }
-      } catch (cause) {
+      } catch {
         if (!active) return;
         if (allowAuditWithoutScope) {
           clearOrganizationScope();
           setSelectedScope(null);
         }
-        setError(cause instanceof Error ? cause.message : 'Unable to load available organization scopes.');
+        setError('Could not confirm organization access. Check your connection and try again.');
         setStatus('error');
       }
     };
     void resolveScope();
-    return () => { active = false; };
+    return () => { active = false; ++request.current; };
   }, [retry, allowAuditWithoutScope]);
 
   const chooseScope = async (scope: OrganizationScope) => {
     const key = `${scope.organizationId}:${scope.legalEntityId}`;
+    const version = ++request.current;
+    const current = () => version === request.current;
     setSelectingKey(key);
     setError('');
     try {
-      await selectOrganizationScope(scope);
-      setSelectedScope(scope);
+      const verified = await selectOrganizationScope(scope, current);
+      if (!current()) return;
+      if (!verified) {
+        setError('Your session changed. Check access again.');
+        setStatus('error');
+        return;
+      }
+      setSelectedScope(verified);
       setStatus('ready');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'That organization scope could not be selected.');
+    } catch {
+      if (!current()) return;
+      setError('Could not confirm this workspace. Check access again to refresh your choices.');
+      setStatus('error');
     } finally {
-      setSelectingKey('');
+      if (current()) setSelectingKey('');
     }
   };
 
@@ -107,7 +129,7 @@ export const OrganizationScopeGate = ({
     );
   }
 
-  if (allowAuditWithoutScope && status !== 'checking') {
+  if (allowAuditWithoutScope && status !== 'checking' && !getOrganizationScope()) {
     return (
       <div className="contents" data-testid="audit-without-organization-scope">
         {children}
@@ -117,11 +139,11 @@ export const OrganizationScopeGate = ({
 
   if (status === 'empty') {
     return (
-      <main className="min-h-screen bg-bg-secondary px-6 py-16" data-testid="organization-scope-empty">
-        <section className="mx-auto max-w-xl rounded-2xl border border-border-light bg-white p-8 shadow-sm">
+      <main className="min-h-screen bg-bg-secondary px-4 py-8 sm:py-16" data-testid="organization-scope-empty">
+        <section className="mx-auto max-w-xl rounded-2xl border border-border-light bg-white p-5 shadow-sm [overflow-wrap:anywhere] sm:p-8">
           <h1 className="text-2xl font-black text-heading">No active organization access</h1>
-          <p className="mt-3 text-sm text-body/70">Your account does not have an active organization and legal-entity scope. Contact your administrator to request access.</p>
-          <button type="button" className="btn-primary mt-6 px-5 py-2.5" onClick={() => { void authService.logout().then(result => { window.location.href = result.serverRevoked ? '/login' : '/login?logout=unconfirmed'; }); }}>
+          <p className="mt-3 text-sm text-body">Your account does not have an active organization and legal-entity scope. Contact your administrator to request access.</p>
+          <button type="button" className="btn-primary mt-6 min-h-11 px-5 py-2.5" onClick={() => { void authService.logout().then(result => { window.location.href = result.serverRevoked ? '/login' : '/login?logout=unconfirmed'; }); }}>
             Sign out
           </button>
         </section>
@@ -130,13 +152,13 @@ export const OrganizationScopeGate = ({
   }
 
   return (
-    <main className="min-h-screen bg-bg-secondary px-6 py-16" data-testid="organization-scope-gate">
-      <section className="mx-auto max-w-xl rounded-2xl border border-border-light bg-white p-8 shadow-sm" aria-labelledby="organization-scope-title">
+    <main className="min-h-screen bg-bg-secondary px-4 py-8 sm:py-16" data-testid="organization-scope-gate">
+      <section className="mx-auto max-w-xl rounded-2xl border border-border-light bg-white p-5 shadow-sm [overflow-wrap:anywhere] sm:p-8" aria-labelledby="organization-scope-title">
         <p className="text-xs font-bold uppercase tracking-widest text-primary">Secure workspace access</p>
         <h1 id="organization-scope-title" className="mt-2 text-2xl font-black text-heading">Select organization and legal entity</h1>
-        <p className="mt-3 text-sm text-body/70">Choose the workspace you are authorized to use. No organization data is loaded until you select a scope.</p>
+        <p className="mt-3 text-sm text-body">Choose the workspace you are authorized to use. No organization data is loaded until you select a scope.</p>
 
-        {status === 'checking' && <p className="mt-6 text-sm font-medium text-body/70" role="status">Checking your organization access…</p>}
+        {status === 'checking' && <p className="mt-6 text-sm font-medium text-body" role="status">Checking your organization access…</p>}
 
         {status === 'choosing' && (
           <div className="mt-6 grid gap-3" role="group" aria-label="Available organization scopes">
@@ -148,13 +170,13 @@ export const OrganizationScopeGate = ({
                   key={key}
                   type="button"
                   data-testid={`organization-scope-option-${testKey}`}
-                  className="rounded-xl border border-border-light bg-white px-4 py-4 text-left transition hover:border-primary hover:bg-primary/5 focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="rounded-xl border border-border-light bg-white px-4 py-4 text-left transition hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-heading"
                   disabled={Boolean(selectingKey)}
                   onClick={() => void chooseScope(scope)}
                 >
                   <span className="block font-bold text-heading">{scope.organizationName || scope.organizationId}</span>
-                  <span className="mt-1 block text-sm text-body/70">{scope.legalEntityName || scope.legalEntityId}</span>
-                  {selectingKey === key && <span className="mt-2 block text-xs text-body/60" role="status">Verifying scope…</span>}
+                  <span className="mt-1 block text-sm text-body">{scope.legalEntityName || scope.legalEntityId}</span>
+                  {selectingKey === key && <span className="mt-2 block text-sm text-body" role="status">Verifying scope…</span>}
                 </button>
               );
             })}
@@ -163,15 +185,14 @@ export const OrganizationScopeGate = ({
 
         {status === 'error' && (
           <div className="mt-6" role="alert">
-            <p className="text-sm text-danger">{error || 'Unable to load your organization access.'}</p>
-            <button type="button" className="btn-primary mt-4 px-5 py-2.5" onClick={() => {
+            <p className="text-sm text-red-800">{error || 'Unable to load your organization access.'}</p>
+            <button type="button" className="btn-primary mt-4 min-h-11 px-5 py-2.5" onClick={() => {
               resetBackendCheck();
               setRetry(value => value + 1);
             }}>Try again</button>
           </div>
         )}
       </section>
-      {selectedScope && status !== 'ready' && <span className="sr-only">Previously selected scope is no longer authorized.</span>}
     </main>
   );
 };
