@@ -2,47 +2,43 @@
 
 ## Launch acceptance checkpoint
 
-**Data Quality review under review.** The exception report distinguishes missing evidence, an empty workforce and zero matches. The browser checks the server’s CSV digest and current workspace before delivering a file. This preserves the existing operational score and fresh export policy. No change to formal acceptance.
+**Formal acceptance covers 18% of the [programme weight](PROGRAM_CHARTER.md#10-weighted-programme-plan).** Eight workstreams still need implementation, integration or independent acceptance. Passing engineering checks alone does not change this figure.
 
-**Workspace selection recovery under review.** An unavailable workspace list or rejected choice now shows a safe recovery action. A validated switch uses the fresh server labels. Stale responses cannot publish choices or sign out a replacement session. Previously invalidated work and exports remain closed. The header warns that reloading can discard edits.
+| Decision | Workstreams | Weight | Evidence or next step |
+| --- | --- | ---: | --- |
+| Accepted | WOS-00, WOS-02 | 18% | Blueprint and control system, organization and legal entity setup. |
+| Open | WOS-01, WOS-03 | 20% | Reconcile source, branding and platform acceptance with the merged implementation. |
+| Open | WOS-04, WOS-05 | 24% | Close outstanding capture, approval and period-policy criteria across roles. |
+| Open | WOS-06, WOS-07 | 26% | Reconcile commercial controls and totals, complete risk reporting and delivery, and obtain Gate C acceptance. |
+| Open | WOS-08, WOS-09 | 12% | Verify security, operations and recovery on the selected release, then complete role UAT and Gate D. |
 
-**Scoped report downloads under review.** Reports Center and Data Exports now share a catalog. It shows the reports permitted by the active role, gives every download a distinct accessible name and prevents overlapping requests in the panel. The audit CSV must match its SHA-256 receipt. The server still authorizes every request, limits the rows and records the export.
+### Release decisions
 
-**Forecast horizons and capacity under review.** The compatibility report shows the dated allocation checkpoints and the horizon plan in separate columns. The pressure list remains readable on narrow screens. Both exports retain all filtered workers across 20-row pages. Missing project coverage withholds portfolio pressure. The governed percentage forecast remains a separate choice.
+1. **Engineering integration.** Start with the [candidate record](engineering-candidate.json) and [archive verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). Review the exact proposed revision and all required checks before integration. Follow the [merge policy](../05-delivery/PR_REVIEW_AND_MERGE_POLICY.md) and verify the resulting main build. Later drafts need their own evidence.
+2. **Commercial acceptance.** The [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) identifies the selected revision and the older calculation baseline. Complete independent PR-012 review, required merges and the product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). Keep that decision separate from engineering checks.
+3. **Buyer acceptance.** The pilot buyer is awaiting assignment according to the [last recorded decision](#evidence-history). Record the buyer, UAT owner, environment, approved tag, revision and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). Use the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) for Gate D.
 
-**Monthly actual utilization review under review.** The report separates its selected worklog month from the dated plan. Counts replace unsupported claims about approval and billing. Comparison gaps are labeled in percentage points, with year and coverage shown. A single latest-approved lookup feeds the variance metrics. The worklog table uses 20-row pages with distinct full-selection exports.
+See [work by accountable role](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role), [security decisions](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md) and [release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) for ownership and evidence requirements.
 
-**Dated planned utilization under review.** The report shows its UTC date and planning thresholds in place of browser-quarter and fixed-target labels. Measured group averages replace the overlapping pie slices and static regional claims. The responsive 20-row table and active filters retain the complete ordered selection for both exports. This is a presentation and selection change with the existing scoped API.
+## Changes under review
 
-**Responsive page headings and report summaries under review.** Shared workspace headings wrap actions onto a new line when needed. Breadcrumbs identify the current page and expose a named navigation list. Planned, Actual and Forecast report summaries now pair labels with values in a definition list, with columns determined by available space. Shared status badges have higher contrast. Individual report charts, filters and tables still need their own review.
+These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md) describes behavior. [Requirements traceability](REQUIREMENTS_TRACEABILITY.md) links implementation and tests. Use the runbook procedures below to check the affected roles and roll back a change.
 
-**Accessible brand accents under review.** Profile editing now reports contrast against white before a save. The editor, API and runtime use the same six-digit sRGB rule. Draft colors stay inside the preview. The default primary button, shell accents and non-destructive confirmation actions use palette tokens. This covers the affected surfaces only. A product-wide accessibility assessment remains open.
+| Area | Verification procedures |
+| --- | --- |
+| Workspace | [Navigation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-navigation) · [Selection recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-selection-recovery) · [Label refresh](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-label-refreshes-during-work) · [Brand contrast](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-brand-accents) |
+| Work and decisions | [Weekly entry](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-work-entry) · [Approval queue](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approval-queue) · [Approval history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-bounded-approval-history) · [Commercial closure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-commercial-closure-checks) |
+| Dashboard | [Weekly coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-dashboard-weekly-coverage) · [Staffing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dashboard-staffing) · [Portfolio](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-portfolio-review) |
+| Utilization | [Summary layout](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-shared-report-summaries) · [Planned](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dated-planned-utilization) · [Weekly](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-actuals-drilldown) · [Monthly](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-monthly-actual-utilization) · [Forecast](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-forecast-horizons) |
+| Exports and exceptions | [Weekly CSV](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-utilization-export) · [Report downloads](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-downloads) · [Data Quality](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-data-quality-review) |
+| Delivery | [Command checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-delivery-commands) · [Documentation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#maintain-workflow-documentation) |
 
-**Commercial closure checks under review.** The closure check and permanent confirmation show the UTC check date and expected lifecycle sequence. The editor preserves its target until cancellation or submission. Scoped inspection, the authoritative dependency check and the final server decision remain separate. This change does not establish business acceptance of terminal closure.
+## Evidence history
 
-**Weekly utilization export under review.** The Current view exports the entire scoped weekly roster against the version reviewed. A changed roster requires a refresh. The browser verifies the returned CSV checksum for Utilization Analysis and Planned Utilization. Monthly worklog filters and governed calculations retain their existing export commands.
+These records describe specific revisions and dates. Earlier plans, permissions to integrate and references to “current” or “next” work apply only to their original checkpoints. Use the decisions above for release planning.
 
-**Weekly actuals drilldown under review.** The dashboard’s portfolio link opens Current in [Utilization Reports](../../src/pages/UtilizationReports.tsx). The snapshot shows the UTC cutoff and approved weeks used. The worker list keeps measured zeroes, missing weeks and unavailable plans distinct. The monthly report and governed period calculation keep their own rules.
-
-**Workflow documentation under review.** The [README](../../README.md) points to setup, product scope and decision owners. The [workflow guide](../01-product/WORKFLOW_GUIDE.md) groups day-to-day steps by task. The operations runbook retains environment-specific verification, recovery and release procedures. Earlier engineering checkpoints remain in this status history.
-
-**Delivery command verification under review.** Browser UX and operations commands run maintained suites. The buyer reconciliation command uses synthetic data. The release runbook maps the retired cutover, credential and live-provider names to executable checks and separate buyer evidence. The package test checks Node files and npm aliases before the default suite.
-
-**Preserve work during label refreshes under review.** Updated organization labels render without reopening the dashboard, work entry or approval queue for the same session. The scope and session reset remains in force. Settings editors retain their existing reload boundary.
-
-**Bounded approval history under review.** The approval desk requests at most 100 detailed sheets at a time and scopes name and project searches on the server. Reviewers can load more explicitly. The live desk no longer downloads entire employee, allocation or project lists to filter the queue. The compatibility GET reader remains available.
-
-**Portfolio review under review.** The dashboard separates active headcount from utilization coverage. Global indicators and staffing stay portfolio-wide when a region is selected. The selected region controls load, weekly figures, follow-ups and planned client hours. A count of overloaded people replaces conflicting regional health badges.
-
-**Dashboard staffing under review.** The dashboard uses one dated project and assignment snapshot for its portfolio count and links. A proposed project or a project on hold cannot create a current staffing gap. Missing permissions leave the section unavailable. Existing API consumers retain the undated aggregate. Formal acceptance is unchanged.
-
-**Weekly work entry under review.** The employee view keeps draft and submission actions reachable at narrow widths. It uses the returned status and separates project, miscellaneous client and non-client work. Daily remarks use the existing evidence fields. The unused overall notes input has been removed. Formal acceptance and server policies are unchanged.
-
-**Approval queue under review.** Reviewers can compare logged and billable hours, inspect individual entries and request corrections with a reason. The queue adapts to the space beside the audit panel. The server still validates every decision and export. Formal acceptance is unchanged.
-
-**Responsive navigation under review.** The shared layout provides a keyboard-accessible drawer below 64rem and a named compact navigation rail on desktop. The [workspace checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-navigation) cover the shared shell. Each feature still needs its own narrow-screen acceptance.
-
-**Dashboard reporting under review.** The dashboard now shares weekly coverage with the utilization report. The buyer import journey checks the transition from submitted work to measured work, legal entity isolation, report failures and recovery. [Verification steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-dashboard-weekly-coverage)
+<details>
+<summary>Implementation notes, historical candidate receipts and programme decisions</summary>
 
 **12 December 2026.** [Release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) separates engineering integration, the Finance selection and buyer acceptance. Historical checks below apply to their recorded revisions. This reconciliation awards no programme credit.
 
@@ -102,8 +98,6 @@ The downloaded archive measured 88,267,687 bytes and matched GitHub’s SHA-256 
 
 **Engineering since the packaged candidate.** Assignment and leave now have automatic overdue escalation and localized delivery history. Entra group mapping changes retain the committed audit history under concurrent saves. Permission administration rechecks the active administrator before committing a change. Each PR passed its full pre-merge checks. The release owner records the selected revision for Finance and buyer acceptance. [Escalation](https://github.com/APReddy-AutoBotz/WorkOS/pull/420) · [Localized notifications](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Identity audit](https://github.com/APReddy-AutoBotz/WorkOS/pull/422) · [Permission administration](https://github.com/APReddy-AutoBotz/WorkOS/pull/423)
 
-Two of ten programme workstreams are formally accepted (WOS-00 and WOS-02). They account for 18% of the charter weight. Eight workstreams remain open and have different amounts of implementation and acceptance work outstanding. The previous engineering percentage was an estimate. [Programme weights](PROGRAM_CHARTER.md#10-weighted-programme-plan) and [open work by owner](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role).
-
 **Earlier engineering candidate.** Main revision `6c70d15bda7e32b6a06d9d2ca5bbc7f61d5a2eb5` includes the invoice reservation and credit lineage fixes through #392. All four CI jobs passed, including all 124 application and deployment steps. Reviewers can trace adopted rates through eligibility (step 90), reconciliation and export (91–96), reservation and approval (97–99), and the commercial database and browser journeys (101–102). [Application job](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46069128806/job/140741702509)
 
 The downloaded handover archive measured 88,263,137 bytes and matched GitHub’s SHA-256 `90e3333039f0b952fe29cd36bcfe84fb072f518561377874b5a205768f5a3bb6`. All seven file checksums matched. The ten image layers matched their content digests, the image configuration matched `sha256:2d7d6a3da081eab160bfe81c460752e3841e9488517088319c123cd93965ff61`, and its revision label matched the source record. GitHub retention for this archive ends 4 December 2026 at 21:43 UTC. The independent reviewer should identify the assessed revision when recording conclusions. [Tested archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46069128806/artifacts/15233044043)
@@ -112,16 +106,14 @@ The downloaded handover archive measured 88,263,137 bytes and matched GitHub’s
 
 **Release decisions.** Finance selected independently approved WorkOS cost entries as the source of actual non-labor project costs. Security recorded the disposition of the five historical fingerprints in #378 and the integrated full-history scan passed. Gate C requires independent PR-012 review, the required merges and product-owner acceptance. Gate D requires buyer assignment, role UAT and sign-off. [Commercial acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/8), [security disposition](https://github.com/APReddy-AutoBotz/WorkOS/issues/10) and [buyer handover](https://github.com/APReddy-AutoBotz/WorkOS/issues/11).
 
-| Open workstreams | Weight | What remains to verify for launch |
-|---|---:|---|
-| Source and branding, platform | 20% | Reconcile source, branding and platform acceptance records with the merged implementation. |
-| Work capture, approvals | 24% | Close the outstanding capture, approval and period-policy criteria across roles. |
-| Commercial, reporting and integrations | 26% | Reconcile commercial controls and totals, complete outstanding risk reporting and delivery, and obtain Gate C acceptance. |
-| Security and operations, buyer handover | 12% | Verify the selected release and recovery on buyer infrastructure, complete role UAT and record Gate D. |
-
 The product owner confirmed on 24 November 2026 that the pilot buyer is awaiting assignment. The first delivery milestone is an engineering release candidate with a named revision, artifact digest and completed product-owned evidence. Buyer-specific configuration, UAT and Gate D sign-off follow assignment.
 
 Record buyer decisions against a named release and artifact using the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) and [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md).
+
+</details>
+
+<details>
+<summary>Delivery, utilization, packaging and commercial checkpoints</summary>
 
 ## Delivery acceleration
 
@@ -170,6 +162,11 @@ The verified baseline for this update is main commit `72fec6948a71017dd9d10a81f3
 | Buyer acceptance | The handover checklist identifies the buyer decisions and rehearsals. | Complete identity and provider configuration, reconcile imported data and commercial balances, obtain role UAT and record final acceptance. |
 
 The [delivery roadmap](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md), [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer handover checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) track the remaining gates.
+
+</details>
+
+<details>
+<summary>Integration history, draft observations, work capture and workforce checks</summary>
 
 ## Historical integration checkpoints
 
@@ -323,6 +320,11 @@ Corrected local locked installation, type/lint/full aggregate, real PostgreSQL/A
 
 Documentation PR160 merged at `8f8e6957e91651a7a6ddef5bd0150ba511460d0a` after exact-head CI43649892251 passed. Its main run43650857634 was cancelled when superseded, not passed; subsequent PR69 main acceptance includes those documents. This checkpoint addresses WOS-GOV-005 reporting and does not authorize deployment.
 
+</details>
+
+<details>
+<summary>Earlier release plan, identity, access and operational checks</summary>
+
 ## Remaining release work
 
 - Integrate and verify the completed frozen-source security audit's findings against the intended release head; do not transfer fix evidence from unrelated revisions or interpret a clean bounded diff as a clean product.
@@ -419,3 +421,5 @@ This independent revision implements [legacy approval/delegation ownership and s
 Accepted main remains PR169 merge `88262c87a260529c00a680b22d2f021ff7d8cba4`, with candidate/main CI both passing 83 steps. PR170 notification diagnostics and PR171 legacy delegation are independent drafts. PR171 runtime `16d9694fe6fb91d66161700d989b80c85b6d2edd` passed local functional/production checks and a 21-path independent security review with no reportable findings; hosted CI44139919944 completed with 81 passed, one failed dependency-audit step and four skipped steps (Compose, container build/startup and Node post-step). The shared full dependency audit flags four high entries in the unpatched picomatch chain. No waiver, unsafe downgrade, merge or production deployment is claimed for those drafts.
 
 The next independent package is [settings persistence outcomes](../tasks/WOS-02-SETTINGS-SAVE-OUTCOMES.md). Baseline browser execution reproduced false success before server acknowledgement and missing failed-load recovery. Scope is truthful save status, retained edits, duplicate prevention, newer-edit distinction, unmount suppression and load retry. Current validation remains required before publication/acceptance. Commercial source authorization, remaining security reconciliation, persistent throttling and buyer/release evidence remain separate.
+
+</details>

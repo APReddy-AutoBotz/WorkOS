@@ -87,7 +87,9 @@ The retained product baseline describes historical commands. Use this table for 
 
 Use the [README](../../README.md) for setup and orientation, the [workflow guide](../01-product/WORKFLOW_GUIDE.md) for user tasks, and this runbook for deployment, verification and recovery. Record accepted scope in the [programme checkpoint](../00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint) and record changes in the [changelog](../../CHANGELOG.md). Keep historical product briefs intact.
 
-Run `npm run test:release-baseline` to check the release evidence pointers and navigation. The check follows local links and plain Markdown headings in both entry documents and checks UTF-8 decoding in the six current programme folders. It does not contact external systems or certify hosted artifacts. Review external receipts at the pinned revision. To roll back the reorganization, restore the previous README and its matching documentation links and tests together. No application or database changes are needed.
+Use the [verification index](../00-control/IMPLEMENTATION_STATUS.md#changes-under-review) to find checks by task. Link a procedure from the relevant row when a draft changes behavior. Keep feature descriptions in the changelog. Update the acceptance table and headline only on a recorded decision. Preserve each historical receipt with its original scope and revision.
+
+Run `npm run test:release-baseline` to check the release evidence pointers and navigation. The check reconciles the headline and grouped workstream weights against the charter. It checks UTF-8 decoding, local inline links and plain Markdown headings in the README, changelog and six current programme folders. It does not contact external systems or certify hosted artifacts. Review external receipts at the pinned revision. To roll back the reorganization, restore the affected navigation documents, links and tests together. Preserve any later acceptance decisions. No application or database changes are needed.
 
 ## Verify weekly actuals drilldown
 

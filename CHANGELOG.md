@@ -1,6 +1,10 @@
 # Changelog
 
-All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
+For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
+
+## Release checkpoint navigation
+
+- Find acceptance decisions, open work and verification procedures at the top of the status document. Historical receipts remain available by topic. Documentation checks cover local links and reconcile the reported weights against the programme charter.
 
 ## Approval queue
 
