@@ -1,7 +1,8 @@
-import { ReactNode, useLayoutEffect, useRef } from 'react';
+import { ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { TerminologyRevision } from '../../config/RuntimeTerminology';
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -9,13 +10,32 @@ interface AppLayoutProps {
 
 export const AppLayout = ({ children }: AppLayoutProps) => {
   const location = useLocation();
+  const revision = useContext(TerminologyRevision);
   const mainRef = useRef<HTMLElement | null>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 64rem)');
+    const closeOnDesktop = () => {
+      if (desktop.matches) drawer.current?.close();
+    };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, []);
+
+  // Dismiss after the route commits, including a repeat visit to the same URL.
+  // Closing from the link click can dismiss a newly reopened drawer on slow routes.
+  useLayoutEffect(() => {
+    drawer.current?.close();
+  }, [location.key]);
 
   useLayoutEffect(() => {
     const main = mainRef.current;
-    const targetHash = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+    let targetHash = location.hash.slice(1);
+    try { targetHash = decodeURIComponent(targetHash); } catch { /* Literal fragment. */ }
 
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       if (targetHash) {
         const target = document.getElementById(targetHash);
         if (target) {
@@ -26,22 +46,35 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
 
       main?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-      main?.focus({ preventScroll: true });
+      if (!drawer.current?.open) main?.focus({ preventScroll: true });
     });
+    return () => cancelAnimationFrame(frame);
   }, [location.pathname, location.search, location.hash]);
 
   return (
-    <div className="flex bg-white min-h-screen">
+    <div className="workspace-shell flex h-dvh min-w-0 overflow-hidden bg-white">
+      <a href="#workspace-main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3 focus:text-heading"
+        onClick={event => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to workspace</a>
       <Sidebar />
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
-        <Header />
+      <dialog ref={drawer} id="workspace-drawer" aria-label="Workspace navigation"
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(21rem,calc(100vw-2rem))] max-w-none bg-slate-dark p-0 shadow-2xl backdrop:bg-black/45"
+        onClose={event => { if (!event.currentTarget.open) setOpen(false); }}
+        onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
+        {open && <Sidebar onDismiss={() => drawer.current?.close()} />}
+      </dialog>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Header navigationOpen={open} onOpenNavigation={() => {
+          setOpen(true);
+          drawer.current?.showModal();
+        }} />
         <main
+          id="workspace-main"
           ref={mainRef}
           tabIndex={-1}
           aria-label="Workspace content"
-          className="flex-1 overflow-y-auto bg-bg-secondary p-8 focus:outline-none"
+          className="min-h-0 min-w-0 flex-1 overflow-auto bg-bg-secondary p-4 sm:p-5 lg:p-6 xl:p-8 focus:outline-none"
         >
-          <div className="max-w-[1440px] mx-auto">
+          <div key={revision} className="max-w-[1440px] mx-auto">
             {children}
           </div>
         </main>

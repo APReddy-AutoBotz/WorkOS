@@ -23,6 +23,12 @@ The check compares the fetched merge, ordered parents, head and merge trees, ZIP
 
 The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. Reverting this verification change only removes documentation and tooling. Never run an older migrator against an upgraded database.
 
+## Verify workspace navigation
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
+
+Work entry and approval links follow the current permissions and configured worklog label. The notification link needs both module release and permission. Verify these conditions before diagnosing a missing link. Revert the shell and terminology provider together if needed. No buyer settings or schema changes are required.
+
 ## Check dashboard weekly coverage
 
 Use **All Regions** on the operations dashboard. Record the UTC cutoff, organization, entity and role. Compare the percentage and measured count with the actual utilization overview for the same scope and date. In the global weekly export, include approved zeroes and exclude blanks. Average the measured worker percentages to one decimal place. A worker can appear in multiple regions, so use the global roster for reconciliation.

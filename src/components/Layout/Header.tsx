@@ -1,7 +1,8 @@
 import { Search, Bell, User, Settings as SettingsIcon, LogOut, Users, BriefcaseBusiness, Building2, BarChart3, ShieldCheck, Database, KeyRound, X, ClipboardCheck, CalendarDays, CheckCircle2, MailCheck, Link as LinkIcon, Download, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { authService } from '../../services/authService';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { Menu, ChevronDown } from 'lucide-react';
 import { hasRouteRole, ROUTE_ROLES } from '../../services/accessControl';
 import { EnterpriseFeatureFlag, isEnterpriseFeatureEnabled } from '../../config/featureFlags';
 import { useWorkspaceSearch } from '../../services/workspaceSearch';
@@ -20,7 +21,14 @@ type SearchResult = {
 
 
 
-export const Header = () => {
+interface HeaderProps {
+  onOpenNavigation?: () => void;
+  navigationOpen?: boolean;
+}
+
+export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
+  const accountButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -65,6 +73,8 @@ export const Header = () => {
       { id: 'page-dashboard', title: 'Overview Dashboard', subtitle: 'Company and regional utilization command center', path: '/', icon: BarChart3, keywords: 'dashboard overview kpi country director clients operations', roles: ROUTE_ROLES.dashboard },
       { id: 'page-pm-workspace', title: 'PM Workspace', subtitle: 'Managed projects, team allocation, approvals, and risks', path: '/pm-workspace', icon: BriefcaseBusiness, keywords: 'pm workspace project manager team allocation approvals risks', roles: ROUTE_ROLES.projectManagerWorkspace },
       { id: 'page-planning-workspace', title: 'Planning Workspace', subtitle: 'Capacity signals and embedded allocation controls', path: '/planning', icon: ClipboardCheck, keywords: 'planning workspace resource allocation capacity availability bench roll off overload underload', roles: ROUTE_ROLES.planningWorkspace, feature: 'planning' },
+      { id: 'page-work-entry', title: `My ${termTitle('worklog')}`, subtitle: 'Record and submit work', path: '/timesheets', icon: CalendarDays, keywords: 'timesheet hours worklog', roles: ROUTE_ROLES.timesheets },
+      { id: 'page-work-approval', title: `${termTitle('worklog')} Approval`, subtitle: 'Review submitted work', path: '/timesheets/approval', icon: ClipboardCheck, keywords: 'timesheet approve worklog', roles: ROUTE_ROLES.timesheetApproval },
       { id: 'page-action-center', title: 'Action Center', subtitle: 'Timesheets, approvals, governance actions, and notifications', path: '/action-center', icon: CheckCircle2, keywords: 'action center timesheets approvals notifications workflow', roles: ROUTE_ROLES.actionCenter },
       { id: 'page-ess', title: `My ${productConfig.productName} Hub`, subtitle: 'Employee self-service profile, work, timesheet, leave, and notifications hub', path: '/ess', icon: Users, keywords: 'ess my workos hub employee self service profile work assignments utilization timesheet leave notifications', roles: ROUTE_ROLES.ess },
       { id: 'page-my-leave', title: 'My Leave', subtitle: 'Leave requests, balances, and approval status', path: '/leave/my', icon: CalendarDays, keywords: 'leave request balance holiday calendar availability', roles: ROUTE_ROLES.leaveSelfService, feature: 'leave' },
@@ -90,7 +100,7 @@ export const Header = () => {
       { id: 'page-admin', title: 'Admin Settings', subtitle: 'Roles, directors, thresholds, policies', path: '/admin', icon: SettingsIcon, keywords: 'admin settings roles country directors thresholds', roles: ['Admin', 'HR'] },
     ];
 
-    const visiblePages = pages.filter(page => canAccess(page.roles) && (!page.feature || isEnterpriseFeatureEnabled(page.feature)));
+    const visiblePages = pages.filter(page => (page.id !== 'page-work-entry' || user?.role !== 'CountryDirector') && canAccess(page.roles) && (!page.feature || isEnterpriseFeatureEnabled(page.feature)));
     if (!query) return visiblePages.slice(0, 6);
     const filteredPages = visiblePages.filter(page => [page.title, page.subtitle, page.keywords].some(text => text.toLowerCase().includes(query)));
     const records = entityMatches.map(match => {
@@ -178,18 +188,31 @@ export const Header = () => {
 
   return (
     <>
-      <header className="h-16 bg-white border-b border-border-light flex items-center justify-between px-10 shrink-0 sticky top-0 z-10">
-      <div className="flex items-center flex-1">
+      <header className="relative z-10 flex min-h-16 shrink-0 flex-wrap items-center gap-2 border-b border-border-light bg-white px-3 py-2 sm:gap-4 sm:px-5 lg:px-6 xl:px-8">
+      {onOpenNavigation && <button type="button" aria-expanded={navigationOpen} aria-controls="workspace-drawer"
+        aria-label="Open navigation" onClick={onOpenNavigation} className="shell-action text-heading hover:bg-bg-secondary lg:hidden">
+        <Menu size={21} aria-hidden="true" />
+      </button>}
+      <div className="flex min-w-0 flex-1 items-center">
         <div
-          className="relative group"
+          className="w-full max-w-lg lg:relative"
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              searchInput.current?.focus();
+              setIsSearchOpen(false);
+            }
+          }}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
               setIsSearchOpen(false);
             }
           }}
         >
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-primary transition-colors" size={15} />
+          <div className="relative">
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-body" size={17} />
           <input
+            ref={searchInput}
+            aria-label="Search workspace"
             type="text"
             placeholder="Search resources, projects or insights..."
             maxLength={120}
@@ -200,10 +223,11 @@ export const Header = () => {
             }}
             onFocus={() => setIsSearchOpen(true)}
             onKeyDown={handleSearchKeyDown}
-            className="w-96 bg-white border border-primary/20 rounded-xl py-2.5 pl-10 pr-4 text-xs font-medium text-heading placeholder:text-body/45 focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all shadow-sm"
+            className="h-11 w-full min-w-0 rounded-xl border border-border-light bg-bg-secondary pl-10 pr-3 text-base text-heading placeholder:text-body focus:bg-white sm:text-sm"
           />
+          </div>
           {isSearchOpen && (
-            <div className="absolute left-0 top-11 w-[28rem] max-w-[calc(100vw-2rem)] bg-white border border-border-light rounded-2xl shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+            <div className="absolute inset-x-2 top-full z-50 mt-1 max-h-[min(30rem,60dvh)] overflow-y-auto overscroll-contain rounded-2xl border border-border-light bg-white p-2 shadow-xl lg:inset-x-0">
               {searchResults.length > 0 ? (
                 <div className="space-y-1">
                   {searchResults.map(result => {
@@ -211,10 +235,7 @@ export const Header = () => {
                     return (
                       <button
                         key={result.id}
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                          goToResult(result.path);
-                        }}
+                        onMouseDown={event => event.preventDefault()}
                         onClick={() => goToResult(result.path)}
                         className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-orange-50 text-left transition-colors group/result"
                       >
@@ -242,7 +263,6 @@ export const Header = () => {
         </div>
       </div>
 
-      <div className="flex items-center gap-8">
         {organizationScopes.length > 1 && <select aria-label="Organization context" disabled={switchingScope}
           value={organizationScope ? `${organizationScope.organizationId}:${organizationScope.legalEntityId}` : ''}
           onChange={async event => {
@@ -258,30 +278,44 @@ export const Header = () => {
               setSwitchingScope(false);
             }
           }}
-          className="rounded-lg border border-border-light bg-white px-3 py-2 text-xs font-semibold">
+          className="order-last h-10 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-sm text-heading md:order-none md:w-48 xl:w-64">
           <option value="" disabled>Select organization</option>{organizationScopes.map(scope=><option key={`${scope.organizationId}:${scope.legalEntityId}`} value={`${scope.organizationId}:${scope.legalEntityId}`}>{scope.organizationName || scope.organizationId} / {scope.legalEntityName || scope.legalEntityId}</option>)}
         </select>}
-        <button className="relative text-heading hover:text-primary transition-colors p-2 rounded-full hover:bg-bg-secondary group">
-          <Bell size={18} />
-          <div className="absolute top-2 right-2 w-2 h-2 bg-primary rounded-full border-2 border-white group-hover:scale-110 transition-transform"></div>
-        </button>
-
-        <div className="relative">
+      <div className="flex items-center gap-1 sm:gap-3">
+        {isEnterpriseFeatureEnabled('notifications') && hasRouteRole(user, ROUTE_ROLES.notifications) &&
+          <Link className="shell-action text-heading hover:bg-bg-secondary" aria-label="Notifications" to="/notifications">
+            <Bell size={19} aria-hidden="true" />
+          </Link>}
+        <div className="relative"
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsProfileOpen(false);
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              setIsProfileOpen(false);
+              accountButton.current?.focus();
+            }
+          }}>
           <button
+            ref={accountButton}
+            type="button"
+            aria-label={`Account menu for ${user?.name || 'Guest User'}`}
+            aria-expanded={isProfileOpen}
             onClick={() => setIsProfileOpen(!isProfileOpen)}
-            className="flex items-center gap-3 hover:opacity-80 transition-all pl-6 border-l border-border-light"
+            className="flex min-h-11 min-w-11 items-center justify-center gap-3 rounded-lg text-heading hover:bg-bg-secondary sm:px-2"
           >
-            <div className="text-right hidden sm:block">
-              <div className="text-xs font-bold text-heading">{user?.name || 'Guest User'}</div>
-              <div className="text-[10px] text-body uppercase tracking-[0.1em] font-medium opacity-60">{user?.role || 'User'}</div>
+            <div className="hidden max-w-40 text-right lg:block">
+              <div className="truncate text-sm font-semibold">{user?.name || 'Guest User'}</div>
+              <div className="truncate text-xs text-body">{user?.role || 'User'}</div>
             </div>
-            <div className="w-9 h-9 rounded bg-bg-secondary border border-border-light flex items-center justify-center font-bold text-heading text-xs shadow-sm">
+            <div className="grid size-9 place-items-center rounded-full bg-slate-dark text-xs font-semibold text-white">
                {user ? getInitials(user.name) : '??'}
             </div>
+            <ChevronDown className="hidden lg:block" size={15} aria-hidden="true" />
           </button>
 
           {isProfileOpen && (
-            <div className="absolute right-0 top-12 w-52 bg-white border border-border-light rounded-lg shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="absolute right-0 top-12 z-50 max-h-[calc(100dvh-5rem)] w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border-light bg-white py-2 shadow-xl">
               <div className="px-4 py-2 border-b border-border-light mb-1">
                 <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Signed in as</p>
                 <p className="text-xs font-bold text-heading truncate">{user?.email}</p>
