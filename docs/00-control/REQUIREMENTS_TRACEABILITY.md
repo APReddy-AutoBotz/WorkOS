@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-GOV-005, WOS-OPS-007/008/010 and WOS-NFR-RELSE-002/003/004/005. [WOS-09 #11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11) tracks handover. The [engineering record](engineering-candidate.json), [verification command](../../scripts/verify-release-baseline.mjs) and [offline regression](../../tests/release-baseline-smoke.mjs) bind the [candidate PR and archive](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) to exact revisions. [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) retains the separate commercial decision. Acceptance remains open.
+
 WOS-OPS-001/003/008/010. The release Compose profile resolves the migration and app services to the same verified local image and fails when the selected image is unavailable. The hosted regression checks the created container image IDs and the database readiness and migration-success dependencies. [Release Compose regression](../../tests/release-image-compose-smoke.mjs) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container)
 
 WOS-IAM-007 and WOS-NFR-REL-003. Permission Settings applies committed role and grant values and reloads current permissions after an interrupted response. The Chromium regression checks sparse role settings, a refused removal, an interrupted acknowledgement and eventual read recovery. [Chromium and PostgreSQL regression](../../tests/permission-preview-journey-browser-smoke.mjs)

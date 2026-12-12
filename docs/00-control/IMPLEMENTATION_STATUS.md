@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**12 December 2026.** [Release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) separates engineering integration, the Finance selection and buyer acceptance. Historical checks below apply to their recorded revisions. This reconciliation awards no programme credit.
+
 **Hosted verification scheduling (WOS-OPS-007).** Work approval, buyer import and milestone tests run in jobs with shorter measured durations. The full matrix still requires the existing job results for release publication. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#retrying-approval-browser-checks)
 
 **Base runtime release evidence (WOS-OPS-008/010).** Release packaging records the installed Alpine package declarations and shipped Node.js license in the checksummed archive. The verifier regenerates the inventory from the saved image before accepting it. The legacy archive verifier and tamper regression passed locally on the direct-main candidate package. [Release runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container)
@@ -77,7 +79,7 @@ The downloaded handover archive measured 88,263,137 bytes and matched GitHub’s
 
 The product owner confirmed on 24 November 2026 that the pilot buyer is awaiting assignment. The first delivery milestone is an engineering release candidate with a named revision, artifact digest and completed product-owned evidence. Buyer-specific configuration, UAT and Gate D sign-off follow assignment.
 
-The buyer handover template contains 44 unchecked items across eight areas. Record buyer decisions against a named release and artifact before declaring handover complete. [Release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) · [Buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md)
+Record buyer decisions against a named release and artifact using the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) and [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md).
 
 ## Delivery acceleration
 
