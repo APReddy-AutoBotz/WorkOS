@@ -58,6 +58,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Replace the fixed quarter, target and staffing claims with the dated planning band and measured group comparisons. Make each roster control visible on small screens and keep exports complete across pages.
 
+## Monthly actual utilization review
+
+- Show the plan date and hours basis beside monthly logs, replace fixed approval language with measured counts and keep the worklog table usable on narrow screens.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

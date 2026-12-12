@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Monthly actual utilization review under review.** The report separates its selected worklog month from the dated plan. Counts replace unsupported claims about approval and billing. Comparison gaps are labeled in percentage points, with year and coverage shown. A single latest-approved lookup feeds the variance metrics. The worklog table uses 20-row pages with distinct full-selection exports.
+
 **Dated planned utilization under review.** The report shows its UTC date and planning thresholds in place of browser-quarter and fixed-target labels. Measured group averages replace the overlapping pie slices and static regional claims. The responsive 20-row table and active filters retain the complete ordered selection for both exports. This is a presentation and selection change with the existing scoped API.
 
 **Responsive page headings and report summaries under review.** Shared workspace headings wrap actions onto a new line when needed. Breadcrumbs identify the current page and expose a named navigation list. Planned, Actual and Forecast report summaries now pair labels with values in a definition list, with columns determined by available space. Shared status badges have higher contrast. Individual report charts, filters and tables still need their own review.
