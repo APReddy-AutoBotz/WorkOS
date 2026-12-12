@@ -466,7 +466,8 @@ assert.match(header, /id: 'page-audit',[\s\S]*path: '\/audit-trail',[\s\S]*roles
 assert.match(header, /useWorkspaceSearch\(searchQuery\.trim\(\),\s*isSearchOpen/, 'the application header searches only when the search control is open');
 assert.match(workspaceSearch, /canFetchScopedWorkspaceData\(user, Boolean\(scope\), isDemoFallbackAllowed\(\)\)/, 'record search must use the selected scope and controlled demo mode rules');
 assert.match(workspaceSearch, /if \(!enabled\) return;[\s\S]*if \(!context\.scope\) return publish\(\[\], 'unavailable'\);[\s\S]*api\.requestWithContext/, 'search must omit backend requests without the selected scope');
-assert.match(scopeGate, /\/api\/auth\/organization-scopes[\s\S]*status === 'choosing'[\s\S]*data-testid=\{`organization-scope-option-/, 'the scope gate must render authorized choices before mounting protected application content');
+assert.match(apiClient, /readOrganizationScopes[\s\S]*\/api\/auth\/organization-scopes/, 'workspace choices come from the authorized server list');
+assert.match(scopeGate, /await readOrganizationScopes[\s\S]*status === 'choosing'[\s\S]*data-testid=\{`organization-scope-option-/, 'the scope gate must render authorized choices before mounting protected application content');
 assert.match(scopeGate, /No active organization access/, 'users with no currently authorized scope must fail closed');
 assert.match(runtimeTerminology, /if \(!getOrganizationScope\(\)\)[\s\S]*applyPersistedTerminology\(\{\}\)/, 'runtime profile data must not be requested before a scope is chosen');
 assert.match(workerLifecycle, /select e\.id, \$2, \$3, \$4::date, \$5::text,[\s\S]*jsonb_build_object\('status', \$5::text, 'reason', \$6::text, 'source', \$7::text, 'previousStatus', \$8::text[\s\S]*e\.status=\$5::text/, 'reactivation insert parameters used by polymorphic JSON and INSERT SELECT must have explicit PostgreSQL types');

@@ -884,6 +884,58 @@ try {
   await reportList.getByText('No reports are available for this role. Check your export and report access.').waitFor();
   assert.equal(await reportList.getByRole('button').count(),0);
   assert.equal(genericLogWrites, 0, 'server exports already recorded history');
+  // Exercise the real access gate before any workspace child is present.
+  const gateUrl = baseUrl + '/tests/fixtures/project-import-ui.html?view=gate';
+  const deniedDetails = 'Synthetic private organization validation detail';
+  const scopeAccessUrl = '**/api/auth/organization-scopes';
+  const failDiscovery = () => page.route(scopeAccessUrl, route => route.fulfill({status:503,json:{error:deniedDetails}}), {times:1});
+  await page.setViewportSize({width:320,height:844});
+  await failDiscovery();
+  await page.goto(gateUrl);
+  const gateError = page.getByTestId('organization-scope-gate').getByRole('alert');
+  await gateError.waitFor();
+  assert.equal((await gateError.innerText()).includes(deniedDetails),false);
+  const retryAccess = gateError.getByRole('button',{name:'Try again'});
+  await retryAccess.focus();
+  await page.keyboard.press('Enter');
+  const choose = page.getByTestId('organization-scope-option-org-synthetic-next-entity-synthetic-next');
+  await choose.waitFor();
+  await failDiscovery();
+  await choose.focus();
+  await page.keyboard.press('Space');
+  await gateError.waitFor();
+  assert.equal((await gateError.innerText()).includes(deniedDetails),false);
+  assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
+  await retryAccess.click();
+  await choose.waitFor();
+  await page.route(scopeAccessUrl, route => route.fulfill({status:200,json:[{
+    organizationId:'org-synthetic-next', legalEntityId:'entity-synthetic-next',
+    organizationName:'Synthetic verified name', legalEntityName:'Synthetic verified entity',
+  }]}), {times:1});
+  await choose.click();
+  await page.getByTestId('organization-scope-selected').waitFor();
+  assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('workos_organization_scope')).organizationName),
+    'Synthetic verified name','use the server-confirmed label, not the stale option');
+  const selected = await scopeSelector.inputValue();
+  await failDiscovery();
+  await scopeSelector.selectOption('org-synthetic:entity-synthetic');
+  const recovery = page.getByRole('alert').filter({hasText:'Could not switch workspaces'});
+  await recovery.waitFor();
+  assert.equal((await page.locator('body').innerText()).includes(deniedDetails),false);
+  assert.equal(await scopeSelector.inputValue(),selected);
+  assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('workos_organization_scope')).legalEntityId),
+    'entity-synthetic-next');
+  assert.equal(await reportButton.isDisabled(),true,'invalidation remains effective after failed validation');
+  const reload = recovery.getByRole('button',{name:'Reload workspace'});
+  const rect = await reload.boundingBox();
+  assert(rect && rect.x >= 0 && rect.x + rect.width <= 320 && rect.height >= 44);
+  await reload.focus();
+  await Promise.all([page.waitForNavigation(),page.keyboard.press('Enter')]);
+  await reportButton.waitFor();
+  assert.equal(await reportButton.isEnabled(),true);
+  assert.equal(await scopeSelector.inputValue(),selected);
+  assert.equal(exportPaths.length,4,'recovery does not replay a prior export');
   assert.deepEqual(pageErrors, []);
   console.log('Employee, project, client, allocation, and timesheet import browser smoke passed: first-result Employee retries, server preview gates, stable retries, fresh keys, saved diagnostics, and invalid-row no-apply cases.');
 } finally {

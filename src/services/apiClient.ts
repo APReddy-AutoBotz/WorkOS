@@ -68,26 +68,68 @@ export const resetBackendCheck = () => {
 
 const TOKEN_KEY = 'workos_api_token';
 const SCOPE_KEY = 'workos_organization_scope';
+let selectionVersion = 0;
 export type OrganizationScope = { organizationId: string; legalEntityId: string; organizationName?: string; legalEntityName?: string };
 export type ApiRequestContext = Readonly<{scope: OrganizationScope; token: string | null}>;
 export const storeToken = (token: string) => sessionStorage.setItem(TOKEN_KEY, token);
-export const clearToken = () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(SCOPE_KEY); };
+export const clearToken = () => {
+  ++selectionVersion;
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(SCOPE_KEY);
+};
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
 export const getOrganizationScope = (): OrganizationScope | null => {
   try { return JSON.parse(sessionStorage.getItem(SCOPE_KEY) || 'null'); } catch { return null; }
 };
 export const clearOrganizationScope = () => {
+  ++selectionVersion;
   try { sessionStorage.removeItem(SCOPE_KEY); } catch { /* server-side rendering has no session storage */ }
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('workos:organization-scope-changed'));
 };
-export const selectOrganizationScope = async (scope: OrganizationScope) => {
-  // Let long-running scoped operations retain a warning before authorization
-  // validation completes and the scope-change event triggers a full-page reload.
+const scopeList = z.array(z.object({
+  organizationId: z.string().min(1),
+  legalEntityId: z.string().min(1),
+  organizationName: z.string().optional(),
+  legalEntityName: z.string().optional(),
+}));
+
+// A late response must neither authorize a new workspace nor sign out a
+// replacement session. Only the initiating view can use this result.
+export const readOrganizationScopes = async (current = () => true): Promise<OrganizationScope[] | null> => {
+  const version = selectionVersion;
+  const context = {token:getToken(), scope:getOrganizationScope()};
+  const user = sessionStorage.getItem('workos_session');
+  const ownsRequest = () => {
+    const selected = getOrganizationScope();
+    return current() && version === selectionVersion
+      && context.token === getToken() && user === sessionStorage.getItem('workos_session')
+      && context.scope?.organizationId === selected?.organizationId
+      && context.scope?.legalEntityId === selected?.legalEntityId;
+  };
+  try {
+    const result = await api.requestWithContext<unknown>('GET', '/api/auth/organization-scopes', undefined, context);
+    return ownsRequest() ? scopeList.parse(result) : null;
+  } catch (error) {
+    if (!ownsRequest()) return null;
+    if (error instanceof ApiClientError && error.status === 401) {
+      clearToken();
+      if (window.location.pathname !== '/login') window.location.href = '/login';
+    }
+    throw error;
+  }
+};
+
+export const selectOrganizationScope = async (scope: OrganizationScope, current = () => true) => {
+  const version = ++selectionVersion;
+  const active = () => version === selectionVersion && current();
   window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
-  const scopes = await apiFetch<OrganizationScope[]>('GET', '/api/auth/organization-scopes');
-  if (!scopes.some(item => item.organizationId === scope.organizationId && item.legalEntityId === scope.legalEntityId)) throw new Error('Organization scope is not authorized');
-  sessionStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
+  const scopes = await readOrganizationScopes(active);
+  if (!scopes || !active()) return null;
+  const verified = scopes.find(item => item.organizationId === scope.organizationId && item.legalEntityId === scope.legalEntityId);
+  if (!verified) throw new Error('Organization scope is not authorized');
+  sessionStorage.setItem(SCOPE_KEY, JSON.stringify(verified));
   window.dispatchEvent(new Event('workos:organization-scope-changed'));
+  return verified;
 };
 
 // ─── Core fetch wrapper ───────────────────────────────────────────────────────
