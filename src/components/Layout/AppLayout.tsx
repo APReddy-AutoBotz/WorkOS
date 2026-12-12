@@ -1,5 +1,5 @@
 import { ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { matchPath, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { TerminologyRevision } from '../../config/RuntimeTerminology';
@@ -11,6 +11,11 @@ interface AppLayoutProps {
 export const AppLayout = ({ children }: AppLayoutProps) => {
   const location = useLocation();
   const revision = useContext(TerminologyRevision);
+  // These pages subscribe to label changes in place. Keep the remount boundary
+  // for settings editors with request leases tied to a mount and other routes.
+  // RuntimeTerminology still resets the entire subtree for a new owner.
+  const liveLabels = ['/', '/dashboard', '/timesheets', '/timesheets/approval']
+    .some(path => matchPath(path, location.pathname));
   const mainRef = useRef<HTMLElement | null>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -74,7 +79,7 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
           aria-label="Workspace content"
           className="min-h-0 min-w-0 flex-1 overflow-auto bg-bg-secondary p-4 sm:p-5 lg:p-6 xl:p-8 focus:outline-none"
         >
-          <div key={revision} className="max-w-[1440px] mx-auto">
+          <div key={liveLabels ? 'live' : revision} className="max-w-[1440px] mx-auto">
             {children}
           </div>
         </main>

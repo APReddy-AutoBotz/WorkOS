@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
+import React, { useContext, useState, useEffect, useMemo, useRef } from 'react';
 import { ClientDeployment } from '../components/ClientDeployment';
 import { MissingSubmissionReview } from '../components/MissingSubmissionReview';
 import { dashboardService } from '../services/api';
@@ -70,6 +71,7 @@ const weeklyPercent = (coverage?: WeeklyCoverage) =>
   coverage?.average == null ? 'Unavailable' : `${coverage.average}%`;
 
 export const Dashboard = () => {
+  useContext(TerminologyRevision);
   const [data, setData] = useState<Awaited<ReturnType<typeof dashboardService.getWorkspace>> | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'denied' | 'unavailable'>('loading');
   const generation = useRef(0);
