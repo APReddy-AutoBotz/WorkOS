@@ -6,9 +6,9 @@ WorkOS helps project-based service teams decide where to assign people, compare 
 
 As of 28 November 2026, two of ten workstreams have formal acceptance. They represent **18% of the weighted launch plan**, with 82% awaiting acceptance. The eight open workstreams include implemented features with passing tests. The percentage measures release acceptance and cannot predict the time remaining. [Acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint)
 
-Finance review and buyer rehearsal use release `53dbf2ce`. The [verified handover archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/artifacts/15255903390) is available on GitHub through 5 December 2026 at 08:43 UTC. The buyer handover issue records the checksum for verifying a retained copy. Independent finance review, commercial sign-off, pilot buyer assignment, buyer role testing and operational handover remain open. The roadmap names the accountable role and exit condition for each workstream. [Launch roadmap](docs/05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role) · [Finance review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · [Buyer handover](https://github.com/APReddy-AutoBotz/WorkOS/issues/11)
+Start with [release evidence](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) to verify the engineering candidate, find the Finance selection and check buyer readiness. Independent finance review, commercial sign-off, pilot buyer assignment, role testing and operational handover remain open. The [launch roadmap](docs/05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role) names each accountable role and exit condition.
 
-The [Gate C finance worksheet](docs/04-quality/GATE_C_FINANCE_REVIEW.md) maps six synthetic transactions to the tested release and gives reviewers figures to recalculate.
+The [Gate C finance worksheet](docs/04-quality/GATE_C_FINANCE_REVIEW.md) gives reviewers six synthetic transactions to recalculate and identifies the historical archive used to derive the figures.
 
 ## Workforce and approvals
 

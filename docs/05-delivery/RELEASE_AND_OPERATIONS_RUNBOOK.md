@@ -1,5 +1,28 @@
 # WorkOS Release and Operations Runbook
 
+## Release evidence
+
+Use the record for the decision you are making. As of 12 December 2026, no buyer release has been selected here.
+
+| Decision | Evidence | Open work |
+| --- | --- | --- |
+| Engineering integration | [Draft #741](https://github.com/APReddy-AutoBotz/WorkOS/pull/741), [source and archive identifiers](../00-control/engineering-candidate.json), [CI archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/48507806407/artifacts/16385620759) | Independent review of the exact head and owner authorization. Recheck the resulting main commit, CI and packaged image after integration. |
+| Commercial acceptance | The [Gate C worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) identifies the owner-selected review head and the older archive used to calculate the examples. | Record the independent PR-012 conclusion and product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). Reconcile affected calculations before using another build. |
+| Buyer handover | Record a named buyer, environment, approved release tag, commit and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). | Assign the pilot and UAT owner. Complete the [buyer checklist](BUYER_HANDOVER_CHECKLIST.md) including role walkthroughs, restore and operational acceptance. |
+
+### Check the engineering archive
+
+Use a trusted commercial checkout with the candidate head available. Compare the recorded ZIP digest with the original Actions receipt. If hosting has expired, use a retained copy with that digest. Fetch the PR merge immediately before checking the ZIP. Stop on either command's failure.
+
+```sh
+git fetch --no-tags origin refs/pull/741/merge
+node scripts/verify-release-baseline.mjs "<path-to-downloaded.zip>"
+```
+
+The check compares the fetched merge, ordered parents, head and merge trees, ZIP length and SHA-256 with the record. It reads the archive without extracting it. Follow [container verification](#verifying-the-tested-container) separately with the reported tested merge and compare the resulting configuration digest with the expected value. Keep the local Docker image ID for deployment.
+
+The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. Reverting this verification change only removes documentation and tooling. Never run an older migrator against an upgraded database.
+
 ## Reconcile a catalogue export
 
 Download Employee Master, Project Master or Allocation Matrix in Reports Center or the Data Exports tab of Import / Export. Match the filename, scope, UTC source date, row count and SHA-256 to the corresponding history entry and audit receipt. A blank Employee Master total can indicate incomplete row scope. If a scope switch interrupts delivery, check the original scope for its history before retrying. An audit failure rolls back export history. The catalogue routes require no migration.

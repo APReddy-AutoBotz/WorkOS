@@ -2,6 +2,10 @@
 
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
+## Release verification
+
+- Operators can check the engineering ZIP against its exact GitHub merge and distinguish it from Finance and buyer evidence. See the [runbook](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence).
+
 ## Permission review
 
 - Permission Settings applies committed values and recovers current permissions after an interrupted save.
