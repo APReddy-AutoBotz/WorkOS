@@ -260,6 +260,11 @@ export interface WeeklyCoverage {
 }
 
 export interface DashboardReport {
+  staffing: {
+    sourceDate: string;
+    unassignedCount: number;
+    projects: {id: string; name: string}[];
+  } | null;
   weeklyActuals: {
     sourceDate: string;
     expectedWeeklyHours: number;

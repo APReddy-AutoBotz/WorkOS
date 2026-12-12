@@ -136,6 +136,7 @@ import {
 } from './modules/reports/utilization-export.mjs';
 import {actualUtilizationExport} from './modules/reports/actual-utilization-export.mjs';
 import {dashboardWeeklyActuals, weeklyCoverage} from './modules/reports/weekly-actuals.mjs';
+import {readDashboardStaffing} from './modules/reports/dashboard-staffing.mjs';
 import {forecastUtilizationExport} from './modules/reports/forecast-utilization-export.mjs';
 import {createOperationalRegisterExport} from './modules/reports/operational-register-export.mjs';
 import {nativeCheckpoint} from '../shared/native-forecast.mjs';
@@ -5613,7 +5614,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
   const projectRiskParams = [];
   const projectScopeWhere = buildProjectScopeWhere(req, projectRiskParams, 'p');
   try {
-    const [settingsResult, workforceResult, projectRiskResult, quality, weeklyActuals] = await Promise.all([
+    const [settingsResult, workforceResult, projectRiskResult, quality, weeklyActuals, staffing] = await Promise.all([
       pool.query('select key, value from system_settings'),
       pool.query(`
         select
@@ -5635,6 +5636,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
       `, projectRiskParams),
       getDataQualityPayload(req, pool, 0),
       dashboardWeeklyActuals(req.user.permissions, () => readUtilizationReport(pool, req, 'actual', {})),
+      readDashboardStaffing(pool, req, buildProjectScopeWhere),
     ]);
     const settings = Object.fromEntries(settingsResult.rows.map(row => [row.key, row.value]));
     res.json({
@@ -5642,6 +5644,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
       settings,
       workforce: workforceResult.rows[0] || {},
       projectStaffingRisks: Number(projectRiskResult.rows[0]?.staffing_risks || 0),
+      staffing,
       pendingTimesheets: quality.byType[pendingApprovalIssueType] ?? 0,
       weeklyActuals,
       dataQuality: quality,

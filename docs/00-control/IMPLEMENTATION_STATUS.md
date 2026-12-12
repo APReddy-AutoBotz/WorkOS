@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Dashboard staffing under review.** The dashboard uses one dated project and assignment snapshot for its portfolio count and links. A proposed project or a project on hold cannot create a current staffing gap. Missing permissions leave the section unavailable. Existing API consumers retain the undated aggregate. Formal acceptance is unchanged.
+
 **Weekly work entry under review.** The employee view keeps draft and submission actions reachable at narrow widths. It uses the returned status and separates project, miscellaneous client and non-client work. Daily remarks use the existing evidence fields. The unused overall notes input has been removed. Formal acceptance and server policies are unchanged.
 
 **Approval queue under review.** Reviewers can compare logged and billable hours, inspect individual entries and request corrections with a reason. The queue adapts to the space beside the audit panel. The server still validates every decision and export. Formal acceptance is unchanged.

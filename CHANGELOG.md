@@ -10,6 +10,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Employees can save drafts on narrow screens and review the status and weekly hours by work type. Add remarks to individual days. The previous overall notes field did not persist its contents.
 
+## Dashboard staffing
+
+- Staffing gaps now show the UTC reporting date, current count and up to three linked projects in the same authorized portfolio. Users with limited visibility see only evidence available in their scope.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

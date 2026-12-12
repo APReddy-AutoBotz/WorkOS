@@ -35,6 +35,12 @@ With Chromium and a disposable local `WORKOS_TEST_DATABASE_URL`, run `npm run te
 
 Use the button beside a day to enter its remark, reference and evidence. Closing the editor keeps the edit in the page until the week is saved. A remark alone cannot create an entry. If a warning names another date, return to that day and add hours or remove the remark. For a changed scope or an unconfirmed save, reload work and verify the saved version before retrying. Revert this UI and its tests together if necessary. No data conversion or access changes are required.
 
+## Verify dashboard staffing
+
+Run `npm run test:utilization-overview` and `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs` against a disposable `WORKOS_TEST_DATABASE_URL` with Chromium. Compare the UTC date, count and up to three links in Staffing gaps. The same visible portfolio applies across regional selections. A project must be active on the displayed date. A future, completed or expired assignment does not cover it.
+
+An unavailable section can mean missing dashboard, project or assignment permissions, or an older reporting API. Check the current role, selected legal entity and service version. A failed query requires a dashboard retry. Keep the dated view separate from the compatibility count. Revert the component and service together to roll back. There is no schema or stored data change.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
