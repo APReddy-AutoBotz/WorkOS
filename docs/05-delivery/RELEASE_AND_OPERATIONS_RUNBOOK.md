@@ -67,6 +67,22 @@ Run `npm run test:standard-profile-browser` with disposable fixtures. Delay the 
 
 Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. The three workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.
 
+## Verify delivery commands
+
+Use the Node version selected by CI and install locked dependencies with `npm ci` in a clean commercial checkout. Run `npm run test:package-commands` to check local Node files, chained commands and alias cycles without executing the commands. `npm test` runs this check first. Unsupported shell constructs and system tools are outside this check. Run the maintained suites below to exercise behavior.
+
+The browser and operations suites need a disposable local PostgreSQL instance. Set `WORKOS_TEST_DATABASE_URL` to a loopback administrator connection that can create disposable databases. Browser journeys need the Playwright Chromium binary. Keep passwords in a private environment. Never point a rehearsal at a buyer service.
+
+| Historical command | Current command and coverage | Separate acceptance evidence |
+| --- | --- | --- |
+| `test:browser-ux` | `npm run test:browser-ux` checks navigation, search, entry, approvals and dashboard behavior on the production profile and synthetic fixtures. | Complete [role UAT](BUYER_HANDOVER_CHECKLIST.md#5-role-uat) on the target browsers. |
+| `test:operations-readiness` | `npm run test:operations-readiness` checks runtime settings, health, metrics, shutdown, delivery monitoring and the release baseline. | Record a [restore rehearsal](#backup-and-restore), alert routing and recovery ownership. |
+| `test:real-data-cutover` (retired) | `npm run test:buyer-reconciliation` checks synthetic imports, relationships, approval, reporting and scoped receipts. | Reconcile the [buyer conversion](BUYER_HANDOVER_CHECKLIST.md#4-data-and-reconciliation) and agree on rollback before cutover. |
+| `test:credential-handover` (retired) | `npm run test:environment` checks configuration. `npm run test:bootstrap-scan` checks repository hygiene. | The owner must verify [credential custody](BUYER_HANDOVER_CHECKLIST.md#2-deployment-and-credentials), rotation and emergency access. Record references only. |
+| `test:microsoft-live` (retired) | `npm run test:identity-discovery` and `npm run test:integrations` cover identity discovery and adapter contracts with test inputs. | [Provider sign-in](BUYER_HANDOVER_CHECKLIST.md#3-organization-identity-and-access) and delivery require an authorized buyer rehearsal. No live provider is contacted by these replacements. |
+
+The retained product baseline describes historical commands. Use this table for the commercial checkout. A missing dependency or failing command leaves its evidence open. When replacing commands, update this table, the package manifest and CI together. To roll back, revert these files and the package-command test. The prior five paths will again be unavailable. No database or application rollback is involved.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
