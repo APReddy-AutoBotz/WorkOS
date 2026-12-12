@@ -165,6 +165,10 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
   const submitted = await request(utilizationPath);
   assert.equal(submitted.response.status, 200, JSON.stringify(submitted.body));
   assert.equal(submitted.body.rows.find(row => row.id === employee.id)?.latest_approved_week, null);
+  const dashboardPath = '/api/reports/dashboard';
+  const beforeApproval = (await request(dashboardPath)).body.weeklyActuals;
+  assert.equal(beforeApproval.overall.average, null);
+  assert.equal(beforeApproval.overall.measured, 0);
   for (const {timesheet} of ledger) {
     const decision = await request(`/api/timesheets/${timesheet}/status`, {method: 'PATCH', body: {status: 'Approved'}});
     assert.equal(decision.response.status, 200, JSON.stringify(decision.body));
@@ -191,6 +195,10 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
   const otherUtilization = await request(utilizationPath, otherScope);
   assert.equal(otherUtilization.response.status, 200);
   assert.deepEqual(otherUtilization.body.rows, []);
+  const weekly = (await request(dashboardPath)).body.weeklyActuals;
+  assert.deepEqual(weekly.overall, {average: 10, measured: 1, eligible: utilization.body.summary.rows});
+  assert.deepEqual((await request(dashboardPath, otherScope)).body.weeklyActuals.overall,
+    {average: null, measured: 0, eligible: 0});
 
   const browser = await chromium.launch({headless: true});
   try {
@@ -200,6 +208,32 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
       sessionStorage.setItem('workos_session', JSON.stringify(session));
       sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
     }, producer);
+    let outcome = 503;
+    await page.route('**' + dashboardPath, route => outcome
+      ? route.fulfill({status: outcome, json: {error: 'Synthetic failure'}}) : route.continue());
+    await page.goto(browserUrl + '/');
+    await page.getByRole('heading', {name: 'Dashboard unavailable'}).waitFor();
+    assert.equal(await page.getByText('Production Evidence', {exact: true}).count(), 0);
+    outcome = 403;
+    await page.getByRole('button', {name: 'Try again'}).click();
+    await page.getByRole('heading', {name: 'Dashboard access restricted'}).waitFor();
+    outcome = 0;
+    await page.getByRole('button', {name: 'Try again'}).click();
+    const weeklyTile = page.getByText('Weekly actual', {exact: true}).locator('..');
+    await weeklyTile.getByText('10%', {exact: true}).waitFor();
+    await page.getByText(`1 of ${weekly.overall.eligible} measured`, {exact: true}).first().waitFor();
+    await page.getByText('Weeks ending by ' + weekly.sourceDate + ' UTC', {exact: true}).waitFor();
+    const region = page.getByRole('button', {name: 'Synthetic journey director', exact: true});
+    await region.press('Enter');
+    assert.equal(await region.getAttribute('aria-pressed'), 'true');
+    await weeklyTile.getByText('10%', {exact: true}).waitFor();
+    await page.getByRole('button', {name: 'All Regions', exact: true}).press('Space');
+    assert.equal(await region.getAttribute('aria-pressed'), 'false');
+    outcome = 503;
+    await page.getByRole('button', {name: 'Refresh Dashboard'}).click();
+    await page.getByRole('heading', {name: 'Dashboard unavailable'}).waitFor();
+    assert.equal(await weeklyTile.count(), 0);
+    await page.unroute('**' + dashboardPath);
     const reportResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/reports/data-quality');
     await page.goto(browserUrl + '/reports/data-quality');

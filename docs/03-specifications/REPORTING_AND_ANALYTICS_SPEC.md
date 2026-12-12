@@ -2,6 +2,8 @@
 
 The overview reports the arithmetic mean of the measured worker percentages and discloses both measured and total eligible worker counts. Measurement requires a qualifying approved week and positive expected weekly hours. With no measured workers the average and current exception count are unavailable.
 
+**Operations dashboard.** Weekly actual uses the compatibility report for the active scope. It averages the worker percentages for approved billable hours divided by configured weekly hours, with the UTC cutoff shown alongside coverage. Count a worker once across the portfolio and once in each distinct primary or mapped region. An unavailable plan does not erase measurable hours. The governed selected-period report uses its own effective capacity and inclusion rules. A missing report, a denied read and zero measured workers have distinct presentations.
+
 Weekly actuals in the planning and utilization report APIs use the most recent currently approved timesheet with a week ending on or before the source date. Forecast allocation uses the horizon end independently. This cutoff compares work dates. Historical approval status at the time of the report is outside this calculation.
 
 Employee self-service uses the latest currently approved week ending on or before the server's UTC date. For the seven dates through that week end, it uses the same approved category inclusion and effective eligible available capacity as the governed selected-period report. The summary shows the range and known hour totals. An absent approved week, incomplete evidence, zero eligible capacity and a measured zero are distinct outcomes.

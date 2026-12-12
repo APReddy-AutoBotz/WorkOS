@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {normalizeEmployeeDirectoryRow,normalizeProjectDirectoryRow,normalizeAllocationDirectoryRow} from '../../shared/directory-rows.mjs';
 import {normalizeTimesheetReportFields} from '../../shared/timesheet-report-fields.mjs';
 import {normalizeClientDirectoryRow} from '../../shared/client-directory-row.mjs';
@@ -427,19 +428,41 @@ export const normalizeDataQualityReport = (r: Record<string, unknown>): DataQual
   };
 };
 
+const count = z.number().int().nonnegative();
+const coverage = z.object({eligible: count, measured: count, average: z.number().finite().nullable()});
+const dashboardSnapshot = z.object({
+  generatedAt: z.string().datetime(),
+  workforce: z.object({active_people: count, utilization_eligible_fte: count, governance_users: count}),
+  projectStaffingRisks: count,
+  pendingTimesheets: count,
+  dataQuality: z.object({score: z.number().finite(), issueCount: count}),
+  weeklyActuals: z.object({
+    sourceDate: z.string().date(),
+    expectedWeeklyHours: z.number().finite(),
+    overall: coverage,
+    regions: z.array(coverage.extend({id: z.string().min(1)})),
+  }).refine(snapshot => [snapshot.overall, ...snapshot.regions].every(row =>
+    row.measured <= row.eligible && row.eligible <= snapshot.overall.eligible &&
+    row.measured <= snapshot.overall.measured && (row.measured === 0) === (row.average === null) &&
+    (snapshot.expectedWeeklyHours > 0 || row.measured === 0)
+  )).nullable().default(null),
+});
+
 export const normalizeDashboardReport = (r: Record<string, unknown>): DashboardReport => {
-  const workforce = r.workforce as Record<string, unknown> | undefined;
+  const snapshot = dashboardSnapshot.parse(r);
+  const {workforce} = snapshot;
   return {
-    generatedAt: String(r.generatedAt ?? new Date().toISOString()),
+    weeklyActuals: snapshot.weeklyActuals as DashboardReport['weeklyActuals'],
+    generatedAt: snapshot.generatedAt,
     settings: r.settings && typeof r.settings === 'object' ? r.settings as Record<string, unknown> : {},
     workforce: {
-      activePeople: Number(workforce?.active_people ?? workforce?.activePeople ?? 0),
-      utilizationEligibleFte: Number(workforce?.utilization_eligible_fte ?? workforce?.utilizationEligibleFte ?? 0),
-      governanceUsers: Number(workforce?.governance_users ?? workforce?.governanceUsers ?? 0),
+      activePeople: workforce.active_people,
+      utilizationEligibleFte: workforce.utilization_eligible_fte,
+      governanceUsers: workforce.governance_users,
     },
-    projectStaffingRisks: Number(r.projectStaffingRisks ?? r.project_staffing_risks ?? 0),
-    pendingTimesheets: Number(r.pendingTimesheets ?? r.pending_timesheets ?? 0),
-    dataQuality: normalizeDataQualityReport((r.dataQuality ?? r.data_quality ?? {}) as Record<string, unknown>),
+    projectStaffingRisks: snapshot.projectStaffingRisks,
+    pendingTimesheets: snapshot.pendingTimesheets,
+    dataQuality: normalizeDataQualityReport(r.dataQuality as Record<string, unknown>),
   };
 };
 

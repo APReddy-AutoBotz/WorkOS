@@ -135,6 +135,7 @@ import {
   plannedUtilizationExport, plannedUtilizationToken, utilizationAnalysisExport,
 } from './modules/reports/utilization-export.mjs';
 import {actualUtilizationExport} from './modules/reports/actual-utilization-export.mjs';
+import {dashboardWeeklyActuals, weeklyCoverage} from './modules/reports/weekly-actuals.mjs';
 import {forecastUtilizationExport} from './modules/reports/forecast-utilization-export.mjs';
 import {createOperationalRegisterExport} from './modules/reports/operational-register-export.mjs';
 import {nativeCheckpoint} from '../shared/native-forecast.mjs';
@@ -5036,7 +5037,7 @@ const readUtilizationReport = async (client, req, mode, options) => {
         case when $7 = 'actual' then coalesce(la.actual_utilization, 0) when el.complete then el.planned_utilization end desc nulls last,
         el.name, el.id
     `, params);
-  const measured = result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0);
+  const coverage = weeklyCoverage(result.rows, expectedWeeklyHours);
   const complete = result.rows.filter(row => row.planned_utilization !== null);
   return {
     mode,
@@ -5054,11 +5055,10 @@ const readUtilizationReport = async (client, req, mode, options) => {
       averagePlanned: complete.length !== result.rows.length ? null : result.rows.length
         ? Number((result.rows.reduce((sum, row) => sum + Number(row.planned_utilization), 0) / result.rows.length).toFixed(1))
         : 0,
-      actualWorkerCount: measured.length,
-      actualBelowThreshold: measured.filter(row => Number(row.actual_utilization) < lowThreshold || Number(row.actual_utilization) <= benchThreshold).length,
-      averageActual: measured.length
-        ? Number((measured.reduce((sum, row) => sum + Number(row.actual_utilization), 0) / measured.length).toFixed(1))
-        : null,
+      actualWorkerCount: coverage.measured,
+      actualBelowThreshold: result.rows.filter(row => row.latest_approved_week && expectedWeeklyHours > 0 &&
+        (Number(row.actual_utilization) < lowThreshold || Number(row.actual_utilization) <= benchThreshold)).length,
+      averageActual: coverage.average,
       overloaded: complete.filter(row => Number(row.planned_utilization) > highThreshold).length,
       underutilized: complete.filter(row => {
         const planned = Number(row.planned_utilization);
@@ -5613,7 +5613,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
   const projectRiskParams = [];
   const projectScopeWhere = buildProjectScopeWhere(req, projectRiskParams, 'p');
   try {
-    const [settingsResult, workforceResult, projectRiskResult, quality] = await Promise.all([
+    const [settingsResult, workforceResult, projectRiskResult, quality, weeklyActuals] = await Promise.all([
       pool.query('select key, value from system_settings'),
       pool.query(`
         select
@@ -5634,6 +5634,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
           )
       `, projectRiskParams),
       getDataQualityPayload(req, pool, 0),
+      dashboardWeeklyActuals(req.user.permissions, () => readUtilizationReport(pool, req, 'actual', {})),
     ]);
     const settings = Object.fromEntries(settingsResult.rows.map(row => [row.key, row.value]));
     res.json({
@@ -5642,6 +5643,7 @@ app.get('/api/reports/dashboard', requireDatabase, requireAuth, requirePermissio
       workforce: workforceResult.rows[0] || {},
       projectStaffingRisks: Number(projectRiskResult.rows[0]?.staffing_risks || 0),
       pendingTimesheets: quality.byType[pendingApprovalIssueType] ?? 0,
+      weeklyActuals,
       dataQuality: quality,
     });
   } catch (error) {
