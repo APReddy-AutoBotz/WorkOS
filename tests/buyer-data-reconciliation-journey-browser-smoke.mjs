@@ -224,6 +224,17 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     await weeklyTile.getByText('10%', {exact: true}).waitFor();
     await page.getByText(`1 of ${weekly.overall.eligible} measured`, {exact: true}).first().waitFor();
     await page.getByText('Weeks ending by ' + weekly.sourceDate + ' UTC', {exact: true}).waitFor();
+    const reviewWeekly = page.getByRole('link', {name: 'Review weekly actuals'});
+    assert.equal(await reviewWeekly.getAttribute('href'), '/reports/utilization?lens=actual');
+    await reviewWeekly.press('Enter');
+    const roster = page.getByRole('region', {name: 'Weekly actuals by worker'});
+    const worker = roster.getByRole('listitem').filter({hasText: employeeName});
+    await worker.getByText(firstWeek, {exact: true}).waitFor();
+    await worker.getByText('10%', {exact: true}).waitFor();
+    await page.getByRole('heading', {name: 'Current Snapshot'}).waitFor();
+    await page.getByText(`1 of ${weekly.overall.eligible} measured`, {exact: true}).first().waitFor();
+    await page.goBack();
+    await weeklyTile.getByText('10%', {exact: true}).waitFor();
     const region = page.getByRole('button', {name: 'Synthetic journey director', exact: true});
     await region.press('Enter');
     assert.equal(await region.getAttribute('aria-pressed'), 'true');

@@ -2,6 +2,8 @@
 
 ## Launch acceptance checkpoint
 
+**Weekly actuals drilldown under review.** The dashboard’s portfolio link opens Current in [Utilization Reports](../../src/pages/UtilizationReports.tsx). The snapshot shows the UTC cutoff and approved weeks used. The worker list keeps measured zeroes, missing weeks and unavailable plans distinct. The monthly report and governed period calculation keep their own rules.
+
 **Workflow documentation under review.** The [README](../../README.md) points to setup, product scope and decision owners. The [workflow guide](../01-product/WORKFLOW_GUIDE.md) groups day-to-day steps by task. The operations runbook retains environment-specific verification, recovery and release procedures. Earlier engineering checkpoints remain in this status history.
 
 **Delivery command verification under review.** Browser UX and operations commands run maintained suites. The buyer reconciliation command uses synthetic data. The release runbook maps the retired cutover, credential and live-provider names to executable checks and separate buyer evidence. The package test checks Node files and npm aliases before the default suite.

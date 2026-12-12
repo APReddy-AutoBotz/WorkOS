@@ -89,6 +89,12 @@ Use the [README](../../README.md) for setup and orientation, the [workflow guide
 
 Run `npm run test:release-baseline` to check the release evidence pointers and navigation. The check follows local links and plain Markdown headings in both entry documents and checks UTF-8 decoding in the six current programme folders. It does not contact external systems or certify hosted artifacts. Review external receipts at the pinned revision. To roll back the reorganization, restore the previous README and its matching documentation links and tests together. No application or database changes are needed.
 
+## Verify weekly actuals drilldown
+
+Run `npm run test:utilization-overview`, the `utilization-reports` fixture through `npm run test:utilization-overview-browser` and `npm run test:buyer-reconciliation` on an isolated database. With all regions selected on the dashboard, use **Review weekly actuals**. Compare the Current average, measured count, eligible population and UTC source date on an unchanged scope. Check the actual week endings separately. A new approval, access change or UTC rollover can change this fresh read. Refresh both views before investigating discrepancies.
+
+**View workers** focuses the list. Filtering and moving between pages leave the snapshot unchanged. The monthly report uses a different population and must be reconciled separately. The list renders up to 20 at a time from the existing authorized report response. No new export or storage is involved. To roll back, restore the dashboard link, overview, layout subscription and their tests together. No database action is needed.
+
 ## Verify workspace navigation
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Verify an employee and an administrator at 320, 390 and 768 CSS pixels. Open navigation, press Escape and check focus returns to the opener. Switching to desktop closes an open drawer. In compact navigation, every link keeps its name. A late label update should leave the drawer open. A change in authenticated context resets the shell.
