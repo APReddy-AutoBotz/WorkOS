@@ -50,6 +50,10 @@ All notable WorkOS changes will be recorded here. The project follows semantic v
 
 - Show contrast and color previews before saving a brand. Reject unreadable overrides and keep primary actions legible with the default and buyer palettes.
 
+## Responsive page headings and report summaries
+
+- Wrap header actions, improve breadcrumb navigation, scale report summaries to their container and increase status label contrast.
+
 ## Workspace navigation
 
 - Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.

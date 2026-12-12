@@ -258,8 +258,16 @@
     @apply bg-white border border-border-light hover:bg-bg-secondary text-slate-dark font-medium px-4 py-2 rounded-md transition-all duration-200;
   }
 
+  .page-actions > * {
+    @apply min-w-0 max-w-full;
+  }
+
+  .page-actions :where(button, a) {
+    @apply min-h-11;
+  }
+
   .status-badge {
-    @apply px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider;
+    @apply max-w-full rounded-full px-2.5 py-0.5 text-xs font-semibold [overflow-wrap:anywhere];
   }
 
   .bg-slate-dark h1,

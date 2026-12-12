@@ -41,37 +41,39 @@ export const KPIStrip = ({ kpis }: KPIStripProps) => {
     Zap,
   };
 
+  if (!kpis.length) return null;
+
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
-      {kpis.map((kpi, idx) => {
-        const Icon = iconMap[kpi.icon] || Circle;
-        return (
-          <div key={idx} className="bg-white border border-border-light p-4 rounded-2xl shadow-sm hover:shadow-md transition-shadow group">
-            <div className="flex items-center justify-between mb-2">
-              <div className="p-2 bg-bg-secondary rounded-xl text-primary group-hover:bg-primary group-hover:text-white transition-colors">
-                {Icon && <Icon size={16} />}
-              </div>
-              {kpi.change !== undefined && (
-                <div className={cn(
-                  "flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full",
-                  kpi.changeType === 'increase' ? "bg-green-50 text-success" :
-                  kpi.changeType === 'decrease' ? "bg-red-50 text-danger" :
-                  "bg-slate-50 text-gray-400"
-                )}>
-                  {kpi.changeType === 'increase' ? <TrendingUp size={8} /> :
-                   kpi.changeType === 'decrease' ? <TrendingDown size={8} /> :
-                   <Minus size={8} />}
-                  {Math.abs(kpi.change)}%
-                </div>
-              )}
+    <div className="@container mb-6">
+      <dl aria-label="Report summary" className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border-light bg-border-light shadow-sm @[19rem]:grid-cols-2 @[34rem]:grid-cols-3 @[63rem]:grid-cols-6">
+        {kpis.map(kpi => {
+          const Icon = iconMap[kpi.icon] || Circle;
+          const direction = kpi.changeType;
+          const Trend = direction === 'increase' ? TrendingUp : direction === 'decrease' ? TrendingDown : Minus;
+          return (
+            <div key={kpi.title} className="flex min-w-0 flex-col justify-between gap-3 bg-white p-4 [overflow-wrap:anywhere]">
+              <dt className="flex items-start gap-2 text-sm font-medium leading-5 text-body">
+                <Icon aria-hidden="true" size={16} className="mt-0.5 hidden shrink-0 text-primary-strong @[34rem]:block" />
+                {kpi.title}
+              </dt>
+              <dd className="flex flex-wrap items-center gap-2 font-semibold tabular-nums text-heading">
+                <span className={cn('min-w-0', String(kpi.value).length > 8 ? 'text-base' : 'text-2xl tracking-tight')}>{kpi.value}</span>
+                {kpi.change !== undefined && (
+                  <span className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs',
+                    direction === 'increase' ? 'bg-emerald-50 text-emerald-800' :
+                    direction === 'decrease' ? 'bg-red-50 text-red-800' : 'bg-slate-100 text-slate-700'
+                  )}>
+                    <Trend aria-hidden="true" size={14} />
+                    <span className="sr-only">{direction === 'increase' ? 'Increase' : direction === 'decrease' ? 'Decrease' : 'Change'}</span>
+                    {Math.abs(kpi.change)}%
+                  </span>
+                )}
+              </dd>
             </div>
-            <div>
-              <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest leading-none">{kpi.title}</p>
-              <p className="text-xl font-bold text-heading mt-1">{kpi.value}</p>
-            </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </dl>
     </div>
   );
 };
