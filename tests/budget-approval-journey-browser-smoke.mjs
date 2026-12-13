@@ -93,7 +93,10 @@ for(const threshold of [false,true]) await withCommercialDatabase(async({pool,da
         await controls.getByLabel('Delegation ends UTC').fill(new Date(starts+300000).toISOString());
         const adoption=delegator.waitForResponse(response=>response.request().method()==='POST'
           && new URL(response.url()).pathname==='/api/v1/work-approvals/delegations');
-        await button(controls,'Record prospective canonical delegation').click();
+        await button(controls,'Review delegation').click();
+        const reviewScope = controls.getByRole('dialog',{name:'Review delegation'});
+        await reviewScope.getByText(policy,{exact:true}).waitFor();
+        await reviewScope.getByRole('button',{name:'Confirm delegation'}).click();
         const response=await adoption;
         assert.equal(response.status(),201,await response.text());
         await controls.getByText(/Exact canonical delegation operation receipt confirmed/).waitFor();

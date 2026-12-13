@@ -39,6 +39,42 @@
 }
 
 @layer components {
+  .delegation-controls {
+    overflow-wrap: anywhere;
+  }
+
+  .delegation-controls label {
+    @apply block min-w-0 font-semibold text-heading;
+  }
+
+  .delegation-controls :is(select, input, textarea) {
+    @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .delegation-controls > button, .delegation-controls fieldset button, .delegation-controls section button {
+    @apply me-2 min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-heading disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .delegation-controls button[type="submit"] {
+    @apply m-0 self-end border-heading bg-heading text-white;
+  }
+
+  .delegation-controls article {
+    @apply space-y-2 border-t border-slate-200 py-4;
+  }
+
+  .delegation-controls article fieldset {
+    @apply flex min-w-0 flex-wrap items-end gap-2;
+  }
+
+  .delegation-controls article label {
+    @apply grow;
+  }
+
+  .delegation-controls :focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
   :is(.invoice-confirmation, .invoice-adjustments) {
     overflow-wrap: anywhere;
   }

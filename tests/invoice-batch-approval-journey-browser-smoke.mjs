@@ -1121,7 +1121,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await grantsUi.getByLabel('Delegation ends UTC').fill(until);
           await grantsUi.getByLabel('Delegation adoption reason').fill('Synthetic prospective invoice delegation');
           const grantWait = wait(namedSecond.p,grantPath,'POST');
-          await grantsUi.getByRole('button',{name:'Record prospective canonical delegation'}).click();
+          await grantsUi.getByRole('button',{name:'Review delegation'}).click();
+          const reviewScope = grantsUi.getByRole('dialog',{name:'Review delegation'});
+          await reviewScope.getByText(draft.batch.id,{exact:true}).waitFor();
+          await reviewScope.getByRole('button',{name:'Confirm delegation'}).click();
           const grant = (await body(grantWait,201)).delegation;
           assert.deepEqual(grant.definition,grantDefinition);
           const duplicateGrant = await request(grantPath,{method:'POST',identity:ids.second,body:{

@@ -55,6 +55,8 @@ The `Reopened` receipt records the original approval, current policy, request, a
 
 ## Delegation
 
+Before a new delegation or revocation is sent, the approver reviews the original approver, delegate account, held role, source types, complete set of target IDs, UTC interval and reason. Revocation also identifies the original grant. Cancel and Escape send no request. Changing account, role or scope invalidates the review. Confirmation sends the reviewed selection through the existing server checks. An uncertain write still requires receipt reconciliation.
+
 Delegations are time-bound, role/entity scoped and cannot exceed the delegator's current permission or data scope. Revocation and leaver changes invalidate future use. Under WOS-APR-004 a new grant applies only to approval instances created after the grant. A pending instance stays outside that grant across stage changes. Changing the delegate, role, effective dates or active status starts a new grant boundary. Editing the reason preserves the boundary.
 
 Invoice delegations identify selected batch IDs and one shared held role. Both accounts need authority over the full batch. A new review retains each eligible grant and the delegate's worker-link generation. A delegate cannot share a worker identity with the requester, owner, preparer or a named reviewer. Stage notices include the eligible delegate. Each decision rechecks the grant window and revocation, both actors and every line. The stage decision retains the actual actor and delegation binding. An employee-link change after a delegated decision invalidates the same identity check used by the protected review.

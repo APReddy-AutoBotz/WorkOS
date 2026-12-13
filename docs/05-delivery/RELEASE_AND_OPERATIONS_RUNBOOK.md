@@ -2194,3 +2194,11 @@ Use a synthetic linked employee with self-service, employee, project and timeshe
 Expand Daily capacity with the keyboard. Change the date group and confirm the period totals stay fixed. A missing schedule must show unavailable values. Check the dated capacity profile and calendar before interpreting utilization. An access change must clear the period, including open details. Reload only in the intended scope.
 
 Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journey` with the disposable PostgreSQL test database and Chromium. To roll back, restore the previous frontend build. No schema, grants or stored work change.
+
+## Verify approval delegation review
+
+In the approval workspace, load delegation configuration. Choose the account and existing role, select the source records, and enter a future UTC interval and reason. Review delegation lists the exact targets. Check every ID, especially when the source uses billing, cost or invoice records. Cancel or press Escape to correct the form. Only Confirm delegation sends the grant. Recheck the window if the start has passed during review.
+
+To revoke a grant, supply the reason on its history row, choose Review revocation and verify the original ID. Confirm revocation ends future use. Previous decisions stay in history. If the response is interrupted, read the exact operation before retrying. An account or scope change requires a fresh load.
+
+Use `npm run test:named-delegation-journey` with disposable PostgreSQL and Chromium. Also verify budget, commercial and invoice approval journeys. Roll back the frontend bundle to restore the previous submission flow. Preserve recorded grants, revocations and receipts.
