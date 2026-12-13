@@ -22,6 +22,8 @@ All primary records are organization owned. Dependency-safe retirement replaces 
 
 ## Configuration behavior
 
+Organization and legal entity profiles use UTC calendar dates for publication, scope selection and readiness. Publishing a future version preserves the current name and authority. A correction effective today updates current authority, even when the database session and API host are on different local dates. An explicit as-of read can preview a scheduled version without changing current access.
+
 - Canonical keys remain stable; display labels and help text are configurable.
 - Brand/terminology changes are previewed, validated, versioned and audited.
 - Calendar precedence is explicit: worker override/group, legal entity, country, organization default.

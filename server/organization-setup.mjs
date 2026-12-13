@@ -34,20 +34,24 @@ const scopeHeaders = request => ({
   legalEntityId: String(request.headers['x-legal-entity-id'] || '').trim(),
 });
 
+// Profile dates follow the UTC day used by setup reads and login branding.
+// now() keeps the same boundary throughout a publication transaction.
+const profileDaySql = "(now() at time zone 'UTC')::date";
+
 const currentOrganizationScopeSource = `
   from user_organization_scopes s
   join users u on u.id=s.user_id and u.status='Active'
   join organizations o on o.id=s.organization_id
   left join organization_profile_versions op on op.organization_id=o.id
-    and current_date between op.effective_from and coalesce(op.effective_to,'infinity'::date)
+    and ${profileDaySql} between op.effective_from and coalesce(op.effective_to,'infinity'::date)
   join legal_entities le on le.id=s.legal_entity_id and le.organization_id=s.organization_id
   join legal_entity_profile_versions lp on lp.legal_entity_id=le.id and lp.organization_id=le.organization_id
-    and current_date between lp.effective_from and coalesce(lp.effective_to,'infinity'::date)
+    and ${profileDaySql} between lp.effective_from and coalesce(lp.effective_to,'infinity'::date)
 `;
 const currentOrganizationScopePredicate = `
   s.user_id=$1 and s.active=true and o.status='Active' and lp.status='Active'
-  and current_date between o.effective_from and coalesce(o.effective_to,'infinity'::date)
-  and current_date between le.effective_from and coalesce(lp.authority_effective_to,'infinity'::date)
+  and ${profileDaySql} between o.effective_from and coalesce(o.effective_to,'infinity'::date)
+  and ${profileDaySql} between le.effective_from and coalesce(lp.authority_effective_to,'infinity'::date)
 `;
 
 export const listAuthorizedOrganizationScopes = async (database, userId) => {
@@ -236,7 +240,7 @@ export const registerOrganizationSetupRoutes = ({
         fiscal_year_start=excluded.fiscal_year_start,default_week_start=excluded.default_week_start
         returning *,effective_from::text effective_from,effective_to::text effective_to`,values);
       const {rows:[updatedOrganization]}=await client.query(`update organizations set name=$2,updated_at=now()
-        where id=$1 and $3::date <= current_date returning name`,[req.organizationScope.organizationId,parsed.data.name,parsed.data.effectiveFrom]);
+        where id=$1 and $3::date <= ${profileDaySql} returning name`,[req.organizationScope.organizationId,parsed.data.name,parsed.data.effectiveFrom]);
       await audit(client,req,{module:'Organization Setup',action:'Update Organization Profile',entityType:'Organization',entityId:req.organizationScope.organizationId,
         oldValue:{...latest,organizationName:organization.name},newValue:{...result.rows[0],organizationName:updatedOrganization?.name??organization.name},
         details:'Versioned organization profile using authoritative request scope',organizationScope});
@@ -268,7 +272,9 @@ export const registerOrganizationSetupRoutes = ({
     const targetId=req.params.id||null;
     if(targetId&&targetId!==req.organizationScope.legalEntityId)return res.status(404).json({error:'Legal entity not found'});
     const client=await pool.connect();try{
-      await client.query('begin');await client.query('select pg_advisory_xact_lock(hashtext($1))',[`legal-entity:${req.organizationScope.organizationId}:${targetId||parsed.data.code}`]);
+      await client.query('begin');
+      const {rows:[{today:currentDate}]}=await client.query(`select pg_advisory_xact_lock(hashtext($1)), ${profileDaySql}::text today`,
+        [`legal-entity:${req.organizationScope.organizationId}:${targetId||parsed.data.code}`]);
       const previous=targetId?(await client.query('select * from legal_entities where id=$1 and organization_id=$2 for update',[targetId,req.organizationScope.organizationId])).rows[0]:null;
       if(targetId&&!previous){await client.query('rollback');return res.status(404).json({error:'Legal entity not found'});}
       if(previous&&parsed.data.code!==previous.code){await client.query('rollback');return res.status(409).json({error:'Legal entity code is immutable',code:'LEGAL_ENTITY_CODE_IMMUTABLE'});}
@@ -278,8 +284,7 @@ export const registerOrganizationSetupRoutes = ({
       const latest=(await client.query(`select *,effective_from::text effective_from,effective_to::text effective_to,
         authority_effective_to::text authority_effective_to from legal_entity_profile_versions
         where legal_entity_id=$1 order by legal_entity_profile_versions.effective_from desc limit 1 for update`,[previous?.id||''])).rows[0];
-      const currentDate=new Date().toISOString().slice(0,10);
-      const exactVersionIsHistorical=exactVersion&&exactVersion.effective_to&&exactVersion.effective_to<currentDate;
+      const exactVersionIsHistorical=exactVersion?.effective_to && exactVersion.effective_to<currentDate;
       if(exactVersionIsHistorical||!exactVersion&&latest&&parsed.data.effectiveFrom<latest.effective_from){await client.query('rollback');return res.status(409).json({error:'Legal entity profile version is stale',code:'LEGAL_ENTITY_VERSION_CONFLICT'});}
       if(previous&&(parsed.data.status==='Inactive'||parsed.data.effectiveTo)){
         const deps=await client.query(`select id from employees where organization_id=$1 and legal_entity_id=$2 and status<>'Exited'
@@ -287,15 +292,15 @@ export const registerOrganizationSetupRoutes = ({
           union all select id from clients where organization_id=$1 and legal_entity_id=$2 and status='Active' limit $3`,[req.organizationScope.organizationId,targetId,MAX_DEPENDENCIES+1]);
         const alternative=await client.query(`select 1 from user_organization_scopes s join legal_entities le on le.id=s.legal_entity_id and le.organization_id=s.organization_id
           join legal_entity_profile_versions lp on lp.legal_entity_id=le.id and lp.organization_id=le.organization_id
-            and current_date between lp.effective_from and coalesce(lp.effective_to,'infinity'::date)
+            and ${profileDaySql} between lp.effective_from and coalesce(lp.effective_to,'infinity'::date)
           where s.user_id=$1 and s.organization_id=$2 and s.legal_entity_id<>$3 and s.active=true and lp.status='Active'
-          and current_date between le.effective_from and coalesce(lp.authority_effective_to,'infinity'::date) limit 1`,[req.user.sub,req.organizationScope.organizationId,targetId]);
+          and ${profileDaySql} between le.effective_from and coalesce(lp.authority_effective_to,'infinity'::date) limit 1`,[req.user.sub,req.organizationScope.organizationId,targetId]);
         if(deps.rowCount||!alternative.rowCount){await client.query('rollback');return res.status(409).json({error:'Legal entity has active authority or dependencies',code:'LEGAL_ENTITY_IN_USE'});}
       }
       const id=previous?.id||`legal-${crypto.randomUUID()}`;
       const entity=previous?await client.query(`with changed as (update legal_entities set
           name=$2,country_code=$3,status=$4,effective_to=$5,updated_at=now()
-          where id=$1 and $6::date<=current_date returning *)
+          where id=$1 and $6::date<=${profileDaySql} returning *)
           select * from changed union all select * from legal_entities where id=$1 and not exists(select 1 from changed)`,
         [id,parsed.data.legalName,parsed.data.address.countryCode,parsed.data.status,parsed.data.effectiveTo||null,parsed.data.effectiveFrom]):
         await client.query(`insert into legal_entities(id,organization_id,code,name,country_code,status,effective_from,effective_to) values($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
@@ -433,7 +438,7 @@ export const registerOrganizationSetupRoutes = ({
     const client=await pool.connect(); try { await client.query('begin');
       await client.query('select pg_advisory_xact_lock(hashtext($1))',[`calendar:${req.organizationScope.organizationId}:${scope.applicabilityType}:${scope.legalEntityId||scope.countryCode||scope.workerGroupId}:${parsed.data.code}`]);
       if(scope.countryCode){const authority=await client.query(`select 1 from legal_entities where organization_id=$1 and id=$2 and country_code=$3
-          and status='Active' and current_date between effective_from and coalesce(effective_to,'infinity'::date)`,[req.organizationScope.organizationId,req.organizationScope.legalEntityId,scope.countryCode]);
+          and status='Active' and ${profileDaySql} between effective_from and coalesce(effective_to,'infinity'::date)`,[req.organizationScope.organizationId,req.organizationScope.legalEntityId,scope.countryCode]);
         if(!authority.rowCount){await client.query('rollback');return res.status(404).json({error:'Country authority not found',code:'CALENDAR_COUNTRY_NOT_FOUND'});}}
       if(scope.workerGroupId){const group=await client.query(`select 1 from organization_catalog_items where id=$1 and organization_id=$2
           and catalog_type='business_unit' and active=true and (legal_entity_id is null or legal_entity_id=$3)
@@ -618,12 +623,12 @@ export const registerOrganizationSetupRoutes = ({
     const org=req.organizationScope.organizationId;
     const facts=await pool.query(`select
       exists(select 1 from organizations where id=$1 and status='Active'
-        and current_date between effective_from and coalesce(effective_to,'infinity'::date)) organization,
+        and ${profileDaySql} between effective_from and coalesce(effective_to,'infinity'::date)) organization,
       exists(select 1 from legal_entities le join legal_entity_profile_versions lp
         on lp.legal_entity_id=le.id and lp.organization_id=le.organization_id
-        and current_date between lp.effective_from and coalesce(lp.effective_to,'infinity'::date)
+        and ${profileDaySql} between lp.effective_from and coalesce(lp.effective_to,'infinity'::date)
         where le.id=$2 and le.organization_id=$1 and lp.status='Active'
-        and current_date between le.effective_from and coalesce(lp.authority_effective_to,'infinity'::date)) legal_entity,
+        and ${profileDaySql} between le.effective_from and coalesce(lp.authority_effective_to,'infinity'::date)) legal_entity,
       exists(select 1 from organization_catalog_items where organization_id=$1 and catalog_type='worker_type' and active
         and current_date between effective_from and coalesce(effective_to,'infinity'::date) and (legal_entity_id is null or legal_entity_id=$2)) worker_type,
       exists(select 1 from working_calendars c left join organization_catalog_items wg on wg.id=c.worker_group_id and wg.organization_id=c.organization_id

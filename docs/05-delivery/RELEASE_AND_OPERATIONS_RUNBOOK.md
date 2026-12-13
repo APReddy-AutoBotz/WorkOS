@@ -2256,3 +2256,9 @@ Prefer a forward fix. For rollback, suspend editing and restore the preceding fr
 4. Verify the audit trail and reconcile downstream status separately. Never substitute a CSV delivery or create a second reservation to clear an uncertain outcome.
 
 For rollback, suspend provider actions and restore the preceding frontend. It lacks the review step. Reconcile outstanding reservations before resuming. Preserve reservations, receipts, artifacts and audit history. No schema or API change is required.
+
+## Verify UTC profile dates
+
+Run `node tests/settings-audit-postgres-smoke.mjs` with a disposable local PostgreSQL service. The test changes the time zone of the synthetic API connection only. Verify that current scope discovery and the stored organization and legal entity names agree with today's UTC profile after scheduling tomorrow's version. Check that a dated preview returns the successor and a same-day correction is visible immediately.
+
+This change does not rewrite previous publications. If a name or status changed early, compare the effective versions with the publication audit before making an authorized correction. For rollback, suspend profile changes, restore the previous API and keep database sessions in UTC until the fix is reinstated. Preserve version and audit history.

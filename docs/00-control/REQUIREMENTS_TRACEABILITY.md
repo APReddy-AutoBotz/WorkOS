@@ -1503,3 +1503,7 @@ WOS-CORE-003/005, WOS-IAM-003/005, WOS-NFR-DAT-005, WOS-NFR-OBS-005 and WOS-NFR-
 ### Finance provider delivery review
 
 WOS-06, PR-012, WOS-INV-006/007, WOS-IAM-005 and WOS-NFR-UX-001/002/003. The [review dialog](../../src/components/ProviderDeliveryReview.tsx) and [client checks](../../src/services/invoiceCsv.ts) protect confirmation and reuse the original operation. The [service tests](../../tests/invoice-csv-service-smoke.mjs) cover invalid reservations and late replies. The [browser journey](../../tests/support/fixed-fee-approval-journey.mjs) exercises keyboard and narrow-screen dismissal, context changes, repeated clicks and receipt recovery. The [PostgreSQL journey](../../tests/invoice-export-notification-journey-postgres-smoke.mjs) covers lost receipts, permanent rejection and exclusion of conflicting exports. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-finance-provider-delivery)
+
+### UTC profile authority
+
+WOS-ORG-001/002, WOS-CORE-005 and WOS-IAM-005. [Organization setup](../../server/organization-setup.mjs) uses the UTC date for current profile selection and publication. [Settings audit tests](../../tests/settings-audit-postgres-smoke.mjs) put PostgreSQL on a different local day, then verify current and scheduled organization names, legal entity scope, same-day corrections, audit and rollback. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-utc-profile-dates)
