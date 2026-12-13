@@ -29,11 +29,35 @@ Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-
 
 Before a bulk approval, check the count and expand the list of selected submissions. Inspect individual outcomes before retrying any failures. If a submission changed or a decision could not be confirmed, reload the queue and verify its status first. Revert the queue UI and its tests together if necessary. Existing approvals and audit history stay in place.
 
+## Verify approval delegation review
+
+In the approval workspace, load delegation configuration. Choose the account and existing role, select the source records, and enter a future UTC interval and reason. Review delegation lists the exact targets. Check every ID, especially when the source uses billing, cost or invoice records. Cancel or press Escape to correct the form. Only Confirm delegation sends the grant. Recheck the window if the start has passed during review.
+
+To revoke a grant, supply the reason on its history row, choose Review revocation and verify the original ID. Confirm revocation ends future use. Previous decisions stay in history. If the response is interrupted, read the exact operation before retrying. An account or scope change requires a fresh load.
+
+Use `npm run test:named-delegation-journey` with disposable PostgreSQL and Chromium. Also verify budget, commercial and invoice approval journeys. Roll back the frontend bundle to restore the previous submission flow. Preserve recorded grants, revocations and receipts.
+
+## Verify rejection review
+
+Use a scoped reviewer and synthetic pending record in the approval inbox or a submitted direct request in the team leave calendar. Choose Reject and check the employee, record and leave dates when shown. Cancel or press Escape before confirming. The source must remain pending or submitted. Confirm a nonblank reason and check the trimmed text in history.
+
+If access changes, reload the intended workspace. If the decision cannot be confirmed, inspect the current record and history before taking another action. Closing the view cannot undo a request already sent. Configured leave decisions continue through the assigned stage.
+
+Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-journey` with Chromium and a disposable PostgreSQL database. Restore the prior frontend bundle to roll back. Keep all decisions, reasons and audit records.
+
 ## Verify weekly work entry
 
 With Chromium and a disposable local `WORKOS_TEST_DATABASE_URL`, run `npm run test:work-capture-role-journey`, `npm run test:work-capture-modes-journey` and `npm run test:work-reference-journey`. Verify draft actions at 320, 390, 768 and 1440 CSS pixels. A daily edit belongs to the same week as the weekly grid. The weekly total includes retained entries and dates outside the current view. The daily totals below the grid summarize visible rows.
 
 Use the button beside a day to enter its remark, reference and evidence. Closing the editor keeps the edit in the page until the week is saved. A remark alone cannot create an entry. If a warning names another date, return to that day and add hours or remove the remark. For a changed scope or an unconfirmed save, reload work and verify the saved version before retrying. Revert this UI and its tests together if necessary. No data conversion or access changes are required.
+
+## Verify employee period review
+
+Use a synthetic linked employee with self-service, employee, project and timesheet submission access. In Capacity and work, select a period spanning a saved Friday draft or rejection and choose Load my period. Confirm the link opens that week. Expand View history to check retained decisions separately. A submitted or approved week must have no edit link.
+
+Expand Daily capacity with the keyboard. Change the date group and confirm the period totals stay fixed. A missing schedule must show unavailable values. Check the dated capacity profile and calendar before interpreting utilization. An access change must clear the period, including open details. Reload only in the intended scope.
+
+Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journey` with the disposable PostgreSQL test database and Chromium. To roll back, restore the previous frontend build. No schema, grants or stored work change.
 
 ## Verify dashboard staffing
 
@@ -109,11 +133,58 @@ Run `node tests/settings-save-outcomes-browser-smoke.mjs` with Chromium and disp
 
 Roll back by reverting the client change and rebuilding. Saved settings and permission assignments remain in place.
 
+### Check the writer after an interrupted change
+
+Inspect the saved values and the audit record together. For concurrent edits to a catalog item or country director, distinguish the creator from a later editor. For role permissions, check the preceding value and administrator in permission history and the audit log. Confirming an existing individual grant records the confirming administrator and preserves the original grantor. For Microsoft Entra group mappings, verify one creation and the committed predecessor of each update. A refused audit write must roll back both the mapping and its integration event. [Original settings acceptance](../tasks/WOS-02-SETTINGS-SAVE-OUTCOMES.md)
+
+## Verify permission changes
+
+1. Open **Permission Settings** as an authorized administrator. Search the role matrix by label or key. On a phone choose **Role to review**. Compare the account, active role preview and extra grants before editing.
+2. Check the target, key, impact, acting role, organization and legal entity. Role defaults affect everyone using the role across the deployment. Individual grants supplement the role. Deployment audit access covers records with no organization or entity. Organization auditor access applies to organization records only. **Keep unchanged** or Escape cancels the review.
+3. Choose **Confirm change** once. If the response is interrupted, check the reloaded matrix, user exceptions or auditor list and the relevant audit history before any further action. A failed read offers a reload. If the session or scope changes, reopen settings in the intended scope and verify the previous outcome there. An expired administrator session returns to sign-in. A delayed response for an earlier session leaves the replacement session intact. Refresh the affected account's session to check effective access.
+
+Restore the previous frontend bundle to roll back the interface. Keep grant records and audit history intact. Correct unintended changes through a separately authorized permission change.
+
+## Verify deployment business rules
+
+1. Open **Administration → Business rules** with settings management access. Confirm the acting role and deployment. Saving affects every organization and legal entity. Test in an isolated deployment with two authorized sessions.
+2. Open the form in both sessions. Save a bench threshold in one session. Change the over-allocation trigger in the other. The second save must display a comparison and preserve the first change. If both sessions changed the same field, choose a value before merging. **Merge into draft** leaves the database unchanged. Review the form and save separately.
+3. For an interrupted reply, inspect the saved values. Use **Reload current rules** after a failed read. **Use verified rules** accepts a matching read without another write. If another version appears, compare again. Verify the deployment audit entry for the actual writer before attributing a change. A scope or session change requires reopening administration.
+4. Install the API before the frontend. The legacy flat settings request remains unconditional and cannot detect another editor. Refresh open tabs and move integrations to the reviewed format described in the [setup specification](../03-specifications/ORGANIZATION_AND_SETUP_SPEC.md#deployment-business-rules).
+
+Prefer a forward fix. For rollback, suspend editing and restore the preceding frontend before the preceding API. Historical binaries can overwrite concurrent edits. Keep settings and audit history intact. Correct values through a new authorized save.
+
+## Verify UTC profile dates
+
+Run `node tests/settings-audit-postgres-smoke.mjs` with a disposable local PostgreSQL service. The test changes the time zone of the synthetic API connection only. Verify that current scope discovery and the stored organization and legal entity names agree with today's UTC profile after scheduling tomorrow's version. Check that a dated preview returns the successor and a same-day correction is visible immediately.
+
+This change does not rewrite previous publications. If a name or status changed early, compare the effective versions with the publication audit before making an authorized correction. For rollback, suspend profile changes, restore the previous API and keep database sessions in UTC until the fix is reinstated. Preserve version and audit history.
+
 ## Verify financial period review
 
 Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Check that cancel and Escape leave the period untouched, a scope change clears the review and each confirmation sends one transition. Verify locked valuation rejection and the final Closed state using synthetic records only.
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
+
+## Verify invoice review actions
+
+Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
+
+1. Inspect a pending invoice as the named reviewer or eligible delegate. Check the stage, acting role, binding where applicable, retained currency and signed total. Expand the batch lines to compare each amount, item, event and source. A mismatch in a current review blocks inspection. Reload and investigate the retained evidence before proceeding.
+2. Select a decision and enter a reason. Cancel or press Escape. Verify focus returns and no write occurs. Reinspect and verify the fields are empty. A previous reviewer without current stage authority must see a read-only message.
+3. Only the original requester in the retained role with submission access may confirm withdrawal, including for a stale review. Inspect the returned Draft before resubmitting. If acknowledgement is lost, use **Read original invoice approval receipt** and reconcile the original request before considering another action.
+
+Restore the previous frontend bundle to roll back. Keep all decisions, withdrawals, receipts and audit records. No schema change or release acceptance is involved.
+
+## Verify invoice cancellation
+
+Use Chromium and an isolated PostgreSQL fixture. Run `node --import tsx tests/invoice-draft-service-smoke.mjs`, `node --import tsx tests/milestone-invoice-client-smoke.mjs`, `node tests/invoice-draft-postgres-smoke.mjs`, `node tests/invoice-draft-journey-browser-smoke.mjs` and `node tests/milestone-invoice-postgres-smoke.mjs`.
+
+1. With scoped cancellation access, inspect a batch and choose **Review cancellation** after entering a reason. Match state, entity, client, engagement, account, batch ID, currency, total and reserved items. **Keep batch** or Escape dismisses the dialog without a request. Switching scope or inspecting again clears the reason.
+2. For a batch under review, cancellation also ends its pending review. An approved batch requires a new approval for any replacement. Final approval during confirmation makes the pending review token stale. On conflict, inspect again and reconsider the new state. Reconcile outstanding provider delivery before attempting another cancellation.
+3. **Confirm cancellation** requests permanent cancellation. If acknowledgement is interrupted, use **Read original invoice draft receipt**. Check the original request and batch history before considering another action. Only items still eligible can return to the available register. Preserve every historical line. Exported or confirmed batches require forward corrections.
+
+Restore the previous frontend bundle to roll back the interface. Keep recorded cancellations, original approval history, audit records and current reservations intact. Never reactivate a cancelled batch.
 
 ## Verify correction batches
 
@@ -133,11 +204,27 @@ Run `npm run test:commercial-drafting-journey` on a disposable PostgreSQL databa
 
 On a mismatch stop submission and inspect the original line and recorded requests. To roll back, revert the adjustment presentation, styles and browser assertions together and rebuild. Preserve existing requests, reviews, artifacts and the server balance checks.
 
+## Verify finance provider delivery
+
+1. Use the synthetic provider in an isolated test environment. Inspect a reserved, approved batch. Compare the amount, currency, line count, period, client, engagement, reservation and acting scope. Expand **Approval and export details** to check the retained decision and lineage.
+2. Dismiss with Escape or **Go back**. Verify no delivery request. Change scope or session and inspect again before confirming. A single confirmation should target only the reviewed reservation.
+3. Simulate a lost response. Inspect the batch first. If accepted, verify the retained artifact and receipt. If still pending or unconfirmed, review and retry only the same reservation. The provider may have received the original request. For an unavailable destination, restore the original configuration before reconciliation. For a permanent rejection, follow the authorized cancellation process.
+4. Verify the audit trail and reconcile downstream status separately. Never substitute a CSV delivery or create a second reservation to clear an uncertain outcome.
+
+For rollback, suspend provider actions and restore the preceding frontend. It lacks the review step. Reconcile outstanding reservations before resuming. Preserve reservations, receipts, artifacts and audit history. No schema or API change is required.
+
+Provider receipt bodies must fit within 64 KiB. During an upgrade, verify that existing batches remain readable before installing the provider delivery schema. [Original delivery evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/384)
+
 ## Verify invoice attestation
 
-Run `node tests/invoice-billing-confirmation-journey-browser-smoke.mjs` with Chromium and a disposable PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Change the batch after typing a reference and verify the next inspection starts blank. Edit either input after checking the attestation and verify submission requires a new check. Simulate a lost response and verify the original receipt can be fetched while new submissions remain disabled.
+Run `node tests/invoice-billing-confirmation-journey-browser-smoke.mjs` with Chromium and an isolated PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Switch batches after entering a reference and check that the next inspection starts blank. Editing either field must clear the attestation checkbox. Interrupt the save reply and the original receipt reply. Verify one confirmation write and a read-only recovery at 375 pixels. On reinspection, verify that notification status is offered only to the recording actor in the same role.
 
-Rollback restores the previous client behavior. Require a manual reference check for each selected batch if reverted. Preserve downstream evidence and audit receipts. A timeout alone is insufficient reason to submit again.
+### Recover a manual billing attestation
+
+1. If the save response is lost, use **Read original billing attestation receipt**. If unavailable, select **Check current billing record**. Both actions read the existing record without repeating the submission. A missing receipt can mean the first request is still processing.
+2. If a different request confirmed the batch, compare both request IDs and the downstream reference before taking further action. Verify the original batch, amount, currency, actor, reason and artifact digest in **Request and artifact details**. A retained attestation does not demonstrate payment or delivery.
+3. After reloading, select the original engagement and invoice or exported credit, then inspect the batch. An authorized user can see the retained record. The original actor in the same role can check its notification status. If the event cannot be verified, recheck the status without submitting the attestation again.
+4. For rollback, restore the preceding frontend and check each reference against the selected batch, preserve all confirmations and audit records, and reconcile any pending requests through the original receipt endpoint. No API or schema rollback is required.
 
 ## Verify billing reconciliation
 
@@ -2186,86 +2273,3 @@ Select precision and rounding, enter a reason and retain the base-currency margi
 To suspend new conversion writes while preserving reading access, withdraw the managed-service margin recording grant from the affected role. Retain migration 241, the native month versions, the dated rate settings, and the conversion and audit ledgers for historical inspection.
 
 In the managed-service margin portfolio, select the month and choose Show organization-base currency. Inspect the retained conversion and rate revision beside each engagement. The coverage figures span every visible engagement, including rows on later pages. Resolve missing native months, missing conversions or incomplete source evidence to see totals. Each retained base currency has its own total, and thresholds continue to use native margins.
-
-## Verify employee period review
-
-Use a synthetic linked employee with self-service, employee, project and timesheet submission access. In Capacity and work, select a period spanning a saved Friday draft or rejection and choose Load my period. Confirm the link opens that week. Expand View history to check retained decisions separately. A submitted or approved week must have no edit link.
-
-Expand Daily capacity with the keyboard. Change the date group and confirm the period totals stay fixed. A missing schedule must show unavailable values. Check the dated capacity profile and calendar before interpreting utilization. An access change must clear the period, including open details. Reload only in the intended scope.
-
-Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journey` with the disposable PostgreSQL test database and Chromium. To roll back, restore the previous frontend build. No schema, grants or stored work change.
-
-## Verify approval delegation review
-
-In the approval workspace, load delegation configuration. Choose the account and existing role, select the source records, and enter a future UTC interval and reason. Review delegation lists the exact targets. Check every ID, especially when the source uses billing, cost or invoice records. Cancel or press Escape to correct the form. Only Confirm delegation sends the grant. Recheck the window if the start has passed during review.
-
-To revoke a grant, supply the reason on its history row, choose Review revocation and verify the original ID. Confirm revocation ends future use. Previous decisions stay in history. If the response is interrupted, read the exact operation before retrying. An account or scope change requires a fresh load.
-
-Use `npm run test:named-delegation-journey` with disposable PostgreSQL and Chromium. Also verify budget, commercial and invoice approval journeys. Roll back the frontend bundle to restore the previous submission flow. Preserve recorded grants, revocations and receipts.
-
-## Verify rejection review
-
-Use a scoped reviewer and synthetic pending record in the approval inbox or a submitted direct request in the team leave calendar. Choose Reject and check the employee, record and leave dates when shown. Cancel or press Escape before confirming. The source must remain pending or submitted. Confirm a nonblank reason and check the trimmed text in history.
-
-If access changes, reload the intended workspace. If the decision cannot be confirmed, inspect the current record and history before taking another action. Closing the view cannot undo a request already sent. Configured leave decisions continue through the assigned stage.
-
-Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-journey` with Chromium and a disposable PostgreSQL database. Restore the prior frontend bundle to roll back. Keep all decisions, reasons and audit records.
-
-## Verify invoice review actions
-
-Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
-
-1. Inspect a pending invoice as the named reviewer or eligible delegate. Check the stage, acting role, binding where applicable, retained currency and signed total. Expand the batch lines to compare each amount, item, event and source. A mismatch in a current review blocks inspection. Reload and investigate the retained evidence before proceeding.
-2. Select a decision and enter a reason. Cancel or press Escape. Verify focus returns and no write occurs. Reinspect and verify the fields are empty. A previous reviewer without current stage authority must see a read-only message.
-3. Only the original requester in the retained role with submission access may confirm withdrawal, including for a stale review. Inspect the returned Draft before resubmitting. If acknowledgement is lost, use **Read original invoice approval receipt** and reconcile the original request before considering another action.
-
-Restore the previous frontend bundle to roll back. Keep all decisions, withdrawals, receipts and audit records. No schema change or release acceptance is involved.
-
-## Verify invoice cancellation
-
-Use Chromium and an isolated PostgreSQL fixture. Run `node --import tsx tests/invoice-draft-service-smoke.mjs`, `node --import tsx tests/milestone-invoice-client-smoke.mjs`, `node tests/invoice-draft-postgres-smoke.mjs`, `node tests/invoice-draft-journey-browser-smoke.mjs` and `node tests/milestone-invoice-postgres-smoke.mjs`.
-
-1. With scoped cancellation access, inspect a batch and choose **Review cancellation** after entering a reason. Match state, entity, client, engagement, account, batch ID, currency, total and reserved items. **Keep batch** or Escape dismisses the dialog without a request. Switching scope or inspecting again clears the reason.
-2. For a batch under review, cancellation also ends its pending review. An approved batch requires a new approval for any replacement. Final approval during confirmation makes the pending review token stale. On conflict, inspect again and reconsider the new state. Reconcile outstanding provider delivery before attempting another cancellation.
-3. **Confirm cancellation** requests permanent cancellation. If acknowledgement is interrupted, use **Read original invoice draft receipt**. Check the original request and batch history before considering another action. Only items still eligible can return to the available register. Preserve every historical line. Exported or confirmed batches require forward corrections.
-
-Restore the previous frontend bundle to roll back the interface. Keep recorded cancellations, original approval history, audit records and current reservations intact. Never reactivate a cancelled batch.
-
-## Verify permission changes
-
-1. Open **Permission Settings** as an authorized administrator. Search the role matrix by label or key. On a phone choose **Role to review**. Compare the account, active role preview and extra grants before editing.
-2. Check the target, key, impact, acting role, organization and legal entity. Role defaults affect everyone using the role across the deployment. Individual grants supplement the role. Deployment audit access covers records with no organization or entity. Organization auditor access applies to organization records only. **Keep unchanged** or Escape cancels the review.
-3. Choose **Confirm change** once. If the response is interrupted, check the reloaded matrix, user exceptions or auditor list and the relevant audit history before any further action. A failed read offers a reload. If the session or scope changes, reopen settings in the intended scope and verify the previous outcome there. An expired administrator session returns to sign-in. A delayed response for an earlier session leaves the replacement session intact. Refresh the affected account's session to check effective access.
-
-Restore the previous frontend bundle to roll back the interface. Keep grant records and audit history intact. Correct unintended changes through a separately authorized permission change.
-
-## Verify deployment business rules
-
-1. Open **Administration → Business rules** with settings management access. Confirm the acting role and deployment. Saving affects every organization and legal entity. Test in an isolated deployment with two authorized sessions.
-2. Open the form in both sessions. Save a bench threshold in one session. Change the over-allocation trigger in the other. The second save must display a comparison and preserve the first change. If both sessions changed the same field, choose a value before merging. **Merge into draft** leaves the database unchanged. Review the form and save separately.
-3. For an interrupted reply, inspect the saved values. Use **Reload current rules** after a failed read. **Use verified rules** accepts a matching read without another write. If another version appears, compare again. Verify the deployment audit entry for the actual writer before attributing a change. A scope or session change requires reopening administration.
-4. Install the API before the frontend. The legacy flat settings request remains unconditional and cannot detect another editor. Refresh open tabs and move integrations to the reviewed format described in the [setup specification](../03-specifications/ORGANIZATION_AND_SETUP_SPEC.md#deployment-business-rules).
-
-Prefer a forward fix. For rollback, suspend editing and restore the preceding frontend before the preceding API. Historical binaries can overwrite concurrent edits. Keep settings and audit history intact. Correct values through a new authorized save.
-
-## Verify finance provider delivery
-
-1. Use the synthetic provider in an isolated test environment. Inspect a reserved, approved batch. Compare the amount, currency, line count, period, client, engagement, reservation and acting scope. Expand **Approval and export details** to check the retained decision and lineage.
-2. Dismiss with Escape or **Go back**. Verify no delivery request. Change scope or session and inspect again before confirming. A single confirmation should target only the reviewed reservation.
-3. Simulate a lost response. Inspect the batch first. If accepted, verify the retained artifact and receipt. If still pending or unconfirmed, review and retry only the same reservation. The provider may have received the original request. For an unavailable destination, restore the original configuration before reconciliation. For a permanent rejection, follow the authorized cancellation process.
-4. Verify the audit trail and reconcile downstream status separately. Never substitute a CSV delivery or create a second reservation to clear an uncertain outcome.
-
-For rollback, suspend provider actions and restore the preceding frontend. It lacks the review step. Reconcile outstanding reservations before resuming. Preserve reservations, receipts, artifacts and audit history. No schema or API change is required.
-
-## Verify UTC profile dates
-
-Run `node tests/settings-audit-postgres-smoke.mjs` with a disposable local PostgreSQL service. The test changes the time zone of the synthetic API connection only. Verify that current scope discovery and the stored organization and legal entity names agree with today's UTC profile after scheduling tomorrow's version. Check that a dated preview returns the successor and a same-day correction is visible immediately.
-
-This change does not rewrite previous publications. If a name or status changed early, compare the effective versions with the publication audit before making an authorized correction. For rollback, suspend profile changes, restore the previous API and keep database sessions in UTC until the fix is reinstated. Preserve version and audit history.
-
-## Recover a manual billing attestation
-
-1. If the save response is lost, use **Read original billing attestation receipt**. If unavailable, select **Check current billing record**. Both actions read the existing record without repeating the submission. A missing receipt can mean the first request is still processing.
-2. If a different request confirmed the batch, compare both request IDs and the downstream reference before taking further action. Verify the original batch, amount, currency, actor, reason and artifact digest in **Request and artifact details**. A retained attestation does not demonstrate payment or delivery.
-3. After reloading, select the original engagement and invoice or exported credit, then inspect the batch. An authorized user can see the retained record. The original actor in the same role can check its notification status. If the event cannot be verified, recheck the status without submitting the attestation again.
-4. Exercise the recovery path using the synthetic invoice billing browser journey. Verify one confirmation write even when the first two responses are interrupted. For rollback, restore the preceding frontend, preserve all confirmations and audit records, and reconcile any pending requests through the original receipt endpoint. No API or schema rollback is required.

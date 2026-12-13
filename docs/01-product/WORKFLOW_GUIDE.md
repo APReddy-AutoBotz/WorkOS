@@ -259,7 +259,17 @@ In Invoice CSV export, inspect an exported or billed batch and retrieve its reta
 
 ### Reconcile exports and notification failures
 
-In **Invoice billing confirmation**, inspect the exact batch, checksum and exported total before entering the downstream reference and reason. Switching batches or repeating the inspection clears unsent details. Changes to the reference or reason require a fresh attestation. After an interrupted submission, choose **Read original billing attestation receipt** before considering another action. The record documents a manual statement and does not verify payment.
+Start with the last action you took. Check the engagement, batch ID, currency and total before continuing.
+
+| Last action | What to check | If the result is uncertain |
+| --- | --- | --- |
+| Deliver an approved batch | In **Invoice CSV export**, compare the reservation, source period, approval and total. | Reopen the same batch. If delivery is unconfirmed, review the original reservation before confirming a retry. Never create a second reservation or send a replacement CSV to resolve a missing receipt. |
+| Record a downstream invoice or credit | In **Invoice billing confirmation**, compare the export checksum and amount with the downstream record, then enter its reference and your reason. | Choose **Read original billing attestation receipt**. If unavailable, use **Check current billing record**. Both checks are read-only. A missing record can mean the request is still processing. |
+| Check a missing notification | Inspect the confirmed batch in the account and role that recorded it. Choose **Check billing confirmation notification status**. | If notification delivery failed, recover the notice. Leave the billing record and export intact. |
+
+After reloading, inspect the same batch and expand **Request and artifact details**. If another request confirmed it, compare request IDs and references with Finance. Switching batches or repeating the inspection clears unsent details. Editing either input requires a fresh attestation. A manual record does not verify payment.
+
+For operational checks, see [provider delivery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-finance-provider-delivery) and [attestation recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-manual-billing-attestation).
 
 In **Commercial drafting → Billing reconciliation**, choose the level of detail you need.
 
@@ -273,8 +283,6 @@ Billing reconciliation exports use a single request ID across engagement and por
 Finance can change the engagement selection and still export a loaded portfolio for its selected dates and billing source. Changing the active account, role or organization scope requires loading the reports again.
 
 If a fixed-fee installment export succeeds and its notification fails, open **Invoice notification recovery**. Select the engagement and batch, load the recovery targets, and record the reason for retrying the notice. Changing the engagement, batch or target clears the previous reason. Enter a reason for the selected target before submitting. Finance can retrieve the original invoice CSV throughout recovery.
-
-In the invoice export workspace, an authorized finance operator can reserve an approved batch for the configured provider. During an upgrade, existing batches remain readable before the provider delivery schema is installed. Provider receipt bodies must fit within 64 KiB. If delivery is unconfirmed, reopen that batch and retry the existing reservation. If the original provider is unavailable, restore its configuration before retrying. Verify the retained artifact and receipt before recording downstream billing confirmation. [Delivery and recovery evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/384)
 
 The [commercial acceptance evidence](../00-control/REQUIREMENTS_TRACEABILITY.md#commercial-acceptance-evidence-for-independent-review) links the PostgreSQL and browser checks for invoice reservations, export and corrections.
 
@@ -454,13 +462,23 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 For financial periods, choose **Financial periods**, enter a date and inspect the available periods. Select a period and give a reason. Check the organization, legal entity, dates, revision and resulting status before confirming. **Cancel** or Escape returns to the form. Reopening requires separate permission and restores valuation of approved work only. Permanent closure cannot be reversed.
 
-In **Administration**, review **Organization setup readiness** for the selected organization and legal entity. The checks reflect saved server records. Use the section links to move within the page without saving. **Save Changes** and **Save business rules** submit the same set of rules. If you edit during a save, review the notice and save the newer changes separately.
+In **Administration**, review **Organization setup readiness** for the selected organization and legal entity. The section links move within the page without saving. Organization and legal entity profiles take effect by UTC date. Preview a future version with an explicit date and use the current scope for today's work.
 
-When two administrators save deployment settings at the same time, each receives the values committed by their save. The audit history records the settings in effect immediately before each change. If both administrators save the same new catalog item or country director, the history identifies who created it and who updated it. Concurrent first-time saves of a role permission also retain the previous setting and the administrator responsible in both permission history and the audit log. Confirming an existing individual permission preserves its original grantor and records the confirming administrator. Concurrent saves to a Microsoft Entra group-to-role mapping record one creation and the committed previous mapping for each update. A failed audit write rolls back the mapping and its integration event.
+#### Save business rules
 
-Settings show a saved confirmation only after the API acknowledges the change. Operators can retry a failed load and reconcile an uncertain save. [Settings recovery](../tasks/WOS-02-SETTINGS-SAVE-OUTCOMES.md)
+**Save Changes** and **Save business rules** submit the same deployment-wide settings. They affect every organization and legal entity.
 
-Permission Settings requires the active Admin role and effective permission-management access. Each role permission edit and individual grant or revocation rechecks the administrator's current authority before it commits.
+- If another administrator saved first, compare both versions. Choose a value for each conflicting field. **Merge into draft** updates only the form. Review and save the merged draft separately.
+- If a reply is interrupted, check the saved values. Choose **Reload current rules** if the read failed. When they match your proposal, **Use verified rules** accepts that read without a second write. Check the deployment audit entry to identify the writer.
+- If you edited the form while saving, review and save the newer edits separately. Reopen Administration after changing account, role or scope.
+
+#### Review access changes
+
+Open **Permission Settings** with the active Admin role and permission-management access. On a phone, select **Role to review**. Compare the target and permission key with the current role and individual exceptions. A role default affects everyone using that role across the deployment. An individual grant supplements that user's role.
+
+Choose **Keep unchanged** or press Escape to cancel. Choose **Confirm change** once to apply the change. If the response is interrupted, read the current matrix or user exceptions and check the corresponding audit entry before acting again. Confirming an existing individual permission preserves its original grantor.
+
+See [business rule recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-deployment-business-rules), [permission changes](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-permission-changes) and [UTC profile checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-utc-profile-dates).
 
 Switching roles records the previous and selected roles before the browser receives the new session. If the audit write fails, retry the switch once the audit database is available.
 
