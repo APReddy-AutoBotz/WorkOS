@@ -1953,9 +1953,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await table.getByText('Credit evidence').click();
             await table.getByText(receipt.decisionId).waitFor();
             await table.getByRole('checkbox',{name:'Select credit '+receipt.itemId}).check();
-            await exportUi.getByLabel('Correction batch reason').fill('Synthetic reserve credit');
-            await exportUi.getByRole('button',{name:'Reserve selected credits'}).click();
-            await table.getByRole('button',{name:'Cancel correction batch'}).waitFor();
+            await confirmCorrection(requester.p, {
+              title:'Review credit reservation',action:'Reserve selected credits',panel:exportUi,
+              reasonLabel:'Correction batch reason',reason:'Synthetic reserve credit',
+              evidence:[receipt.itemId, draft.batch.id, 'Credit items (1)'], narrow:true,
+            });
+            await table.getByRole('button',{name:'Inspect correction draft'}).waitFor();
+            assert.equal(await exportUi.getByRole('button',{name:'Review batch cancellation'}).count(),0);
             const occupied = ok(await request(register,{identity:ids.requester})).credits[0];
             assert.ok(occupied.correctionBatchId);
             await table.getByRole('button',{name:'Inspect correction draft'}).click();
@@ -1967,6 +1971,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const proof=ok(await request(proofPath,{identity:ids.requester}));
             assert.equal(proof.lines[0].amount,receipt.amount);
             assert.equal(proof.header.ownerCurrent,true);
+
+            // A newer batch state must invalidate the cancellation option on the old register page.
+            await requester.p.route(url => url.pathname === proofPath, async intercept => {
+              const response = await intercept.fetch();
+              const current = await response.json();
+              current.header.state = 'Approved';
+              await intercept.fulfill({response, json:current});
+            }, {times:1});
+            await table.getByRole('button',{name:'Inspect correction draft'}).click();
+            await proofPanel.getByRole('alert').filter({hasText:'Reservation details changed'}).waitFor();
+            assert.equal(await proofPanel.getByLabel('Cancellation reason').count(),0);
+            assert.equal(await proofPanel.getByRole('button',{name:'Review batch cancellation'}).count(),0);
+            assert.equal(ok(await request(proofPath,{identity:ids.requester})).header.state,'Draft');
 
             assert.notEqual(occupied.correctionBatchId,draft.batch.id);
             assert.equal((await request('/api/v1/invoice-csv/batches/'+occupied.correctionBatchId,{identity:ids.requester})).status,404);
@@ -1994,8 +2011,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.deepEqual(await financeReviews(),[0,0]);
             const creditInbox=ok(await request('/api/v1/work-approvals/inbox',{identity:ids.reader})).notifications;
             assert.ok(creditInbox.some(n=>n.instanceId===creditReview.id && n.reasons.includes('affected_worker')));
-            await exportUi.getByLabel('Correction batch reason').fill('Synthetic release credit');
-            await table.getByRole('button',{name:'Cancel correction batch'}).click();
+            await table.getByRole('button',{name:'Inspect correction draft'}).click();
+            await confirmCorrection(requester.p, {
+              title:'Review batch cancellation',action:'Cancel correction batch',panel:proofPanel,dismiss:'Keep batch',
+              reasonLabel:'Cancellation reason',reason:'Synthetic release credit',
+              evidence:[receipt.itemId, occupied.correctionBatchId, 'Draft', 'Credit items (1)'],
+            });
             await table.getByRole('checkbox',{name:'Select credit '+receipt.itemId}).waitFor();
             assert.equal(ok(await request(register,{identity:ids.requester})).credits[0].correctionBatchId,null);
             assert.equal((await pool.query('select count(*)::int n from invoice_draft_lines where batch_id=$1',[occupied.correctionBatchId])).rows[0].n,1);

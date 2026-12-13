@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
 // Exercise the same confirmation boundary in the historical and current invoice journeys.
-export async function confirmCorrection(page, {title, action, reasonLabel, reason, evidence, narrow = false}) {
-  const open = page.getByRole('button', {name: title, exact: true});
+export async function confirmCorrection(page, {title, action, reasonLabel, reason, evidence, narrow = false, panel = page, dismiss = 'Cancel'}) {
+  const open = panel.getByRole('button', {name: title, exact: true});
   const dialog = page.getByRole('dialog', {name: title, exact: true});
-  const cancel = dialog.getByRole('button', {name: 'Cancel', exact: true});
-  const reasonField = page.getByLabel(reasonLabel, {exact: true});
+  const cancel = dialog.getByRole('button', {name: dismiss, exact: true});
+  const reasonField = panel.getByLabel(reasonLabel, {exact: true});
   const viewport = page.viewportSize();
   const writes = [];
   const capture = request => {
@@ -21,7 +21,7 @@ export async function confirmCorrection(page, {title, action, reasonLabel, reaso
     if (narrow) await page.setViewportSize({width: 390, height: 740});
     await open.click();
     await dialog.waitFor();
-    assert.ok(await cancel.evaluate(node => node === document.activeElement), 'Cancel receives initial focus');
+    assert.ok(await cancel.evaluate(node => node === document.activeElement), 'The safe action receives initial focus');
     for (const value of [reason, ...evidence]) await dialog.getByText(value, {exact: true}).waitFor();
     assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Review fits the dialog');
     await page.keyboard.press('Escape');

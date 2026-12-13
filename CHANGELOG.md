@@ -10,6 +10,10 @@ Administrators can jump from server-reported setup checks to rules, financial pe
 
 Before locking, reopening or permanently closing a period, review the organization, legal entity, reporting dates, reason, revision and resulting status. Cancel keeps the current edits. A scope change clears the review.
 
+## Correction batch review
+
+Finance can review the selected credit items and signed total before reserving them. Cancellation moves from individual credit rows to the inspected batch, where the operator can verify every affected item and enter a separate reason.
+
 ## Invoice corrections
 
 Finance can verify the original line and reason before requesting a full reversal, replacing a pending review or issuing a credit. Cancel or press Escape to keep editing. Credit review shows the signed amount and eligibility date returned by the server.

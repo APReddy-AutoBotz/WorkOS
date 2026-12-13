@@ -26,6 +26,7 @@ These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md
 
 | Area | Verification procedures |
 | --- | --- |
+| Credit reservations and whole-batch cancellation | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-correction-batches) |
 | Reversal requests, replacement reviews and credits | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-corrections) |
 | Original charge adjustments | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-charge-adjustments) |
 | Invoice attestation | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-attestation) |
