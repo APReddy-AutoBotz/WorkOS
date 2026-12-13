@@ -39,6 +39,55 @@
 }
 
 @layer components {
+  .admin-workspace {
+    overflow-wrap: anywhere;
+  }
+
+  .admin-workspace :is(section[id], div[id]) {
+    scroll-margin-top: 6rem;
+  }
+
+  .admin-workspace :is(input, select, textarea, button) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .admin-workspace :is(input, select, button, a, [tabindex]):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  .admin-tools, .admin-readiness, .admin-rules {
+    @apply min-w-0 rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-6;
+  }
+
+  .admin-workspace > nav a, .admin-tools a {
+    @apply flex min-h-11 items-center gap-3 rounded-lg text-sm font-semibold text-heading hover:bg-primary-soft;
+  }
+
+  .admin-workspace > nav:not(.admin-tools) a {
+    @apply border border-border-light bg-white px-3 hover:border-heading;
+  }
+
+  .admin-tools a {
+    @apply border-b border-border-light px-1 last:border-0;
+  }
+
+  .admin-tools a::after {
+    content: "";
+    @apply mr-1 ml-auto size-2 shrink-0 -rotate-45 border-r-2 border-b-2 border-slate-400;
+  }
+
+  .admin-workspace > nav svg, .admin-tools svg, .admin-readiness svg {
+    @apply size-4 shrink-0;
+  }
+
+  .admin-readiness progress {
+    @apply my-2 block h-2 w-full overflow-hidden rounded-full bg-slate-100 accent-heading;
+  }
+
+  .admin-readiness progress::-webkit-progress-bar { @apply bg-slate-100; }
+  .admin-readiness progress::-webkit-progress-value { @apply rounded-full bg-heading; }
+
   .billing-review {
     overflow-wrap: anywhere;
   }

@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-ORG-010, WOS-NFR-UX-001 and WOS-NFR-UX-002 · [WOS-02 #4](https://github.com/APReddy-AutoBotz/WorkOS/issues/4) · [Administration](../../src/pages/AdminSettings.tsx) presents the server checklist and permission-filtered tools. The [settings browser journey](../../tests/settings-save-outcomes-browser-smoke.mjs) compares the displayed count to the API and exercises keyboard navigation, draft retention, failures and acknowledgements. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-administration-workspace).
+
 WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · The [billing reconciliation view](../../src/components/BillingReconciliation.tsx) separates portfolio totals from engagement evidence. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks narrow layouts, keyboard scrolling, matching totals and blocked exports. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-billing-reconciliation).
 
 WOS-CORE-007, WOS-ORG-005, WOS-OPS-007 and WOS-NFR-RELSE-001 · [WOS-08 #10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10) · [Brand build test](../../tests/document-metadata-smoke.mjs) exercises the production builder in a disposable copy, rejects a legacy asset, checks private environment isolation and preserves the checkout build. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#buyer-branding-wos-org-005).

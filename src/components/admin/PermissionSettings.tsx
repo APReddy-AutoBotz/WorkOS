@@ -265,7 +265,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
 
       <div>
         <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Role Permission Matrix</p>
-      <div className="max-h-[640px] overflow-auto rounded-2xl border border-slate-100">
+      <div role="region" aria-label="Role permission matrix" tabIndex={0} className="max-h-[640px] overflow-auto rounded-2xl border border-slate-100">
         <table className="w-full min-w-[1120px] text-left">
           <thead className="sticky top-0 z-10 bg-slate-50">
             <tr>

@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Administration workspace
+
+Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. It removes simulated uptime and preferences and labels both business-rule save actions.
+
 ## Billing reconciliation
 
 Portfolio filters and engagement evidence now have separate sections. Wide tables scroll within the report and accept keyboard focus. Long references wrap, and reversed dates show a correction beside the filters.
