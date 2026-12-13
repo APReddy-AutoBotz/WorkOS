@@ -227,7 +227,7 @@ try {
     assert.equal(await kpi(title).getByText(value, {exact: true}).count(), 1, 'existing utilization metrics remain unchanged');
   }
   const departmentChart = chart('Planned Allocation by Department');
-  const directorChart = chart('Mix by Practice Lead');
+  const directorChart = chart('Mix by area coordinator');
   await departmentChart.locator('.recharts-surface').waitFor();
   await directorChart.locator('.recharts-surface').waitFor();
   // Recharts 3.8 portals axis labels into a separate SVG z-index layer. Their
@@ -320,7 +320,7 @@ try {
   await expectTableRows([rows()[0]]);
   await filters().nth(2).selectOption('below');
   await expectTableRows([rows()[2], rows()[4]]);
-  await button('Deep Audit').click();
+  await button('Show overloads').click();
   assert.equal(await filters().nth(2).inputValue(), 'above');
   await expectTableRows([rows()[1], rows()[3]]);
   await filters().nth(2).selectOption('All Bands');
@@ -503,6 +503,8 @@ try {
   const configured = bundle('custom-bands');
   configured.settings = {...settings, utilizationThresholdLow: 65, utilizationThresholdHigh: 125};
   await settle(custom, configured);
+  await departmentChart.getByText('Above 125%',{exact:true}).waitFor();
+  await page.getByText('Review visible plans above 125% allocation.',{exact:true}).waitFor();
   const bands = filters().nth(2);
   await bands.selectOption({label:'65–125%'});
   await expectTableRows(configured.planned.rows.slice(0,3));
@@ -510,7 +512,48 @@ try {
   await expectTableRows([configured.planned.rows[4]]);
   await bands.selectOption({label:'Over 125%'});
   await expectTableRows([configured.planned.rows[3]]);
-  const narrowEmpty = await refresh(lastId(custom));
+  const partial = await refresh(lastId(custom));
+  const scoped = bundle('partial', {noOverload:true});
+  scoped.planned.unavailablePlans = [{id:'unavailable-plan'}];
+  await settle(partial, scoped);
+  await kpi('Avg. Planned Util.').getByText('Unavailable',{exact:true}).waitFor();
+  assert.equal(await kpi('Overload Density').getByText('Unavailable',{exact:true}).count(),1);
+  assert.equal(await page.locator('.recharts-surface').count(),0,'no breakdown means on incomplete coverage');
+  assert.equal(await page.getByText(/% Avg\./).count(),0);
+  assert.equal(await page.getByText(noOverloadText,{exact:true}).count(),0);
+  const partialNotice=page.getByRole('status').filter({hasText:'Unavailable worker plans: 1'});
+  assert.match(await partialNotice.innerText(),/department and area coordinator averages are unavailable because portfolio visibility is incomplete/i);
+  await expectNarrowFit(partialNotice);
+  await bands.selectOption({index:0});
+  await expectTableRows(scoped.planned.rows.slice(0,5));
+  await expectExport('CSV',scoped.planned.rows.slice(0,5));
+  assert.equal(await page.getByText(/unavailable-plan/).count(),0);
+  const hidden = await refresh(lastId(partial));
+  const withheld = bundle('withheld',{empty:true});
+  withheld.planned.rows = scoped.planned.rows.slice(5); // only inactive and excluded plans remain
+  withheld.planned.unavailablePlans = [{id:'unavailable-plan'}];
+  await settle(hidden,withheld);
+  await page.getByRole('status').filter({hasText:'Unavailable worker plans: 1'}).waitFor();
+  assert.equal(await page.locator('.recharts-surface').count(),0);
+  assert.equal(await table().count(),0);
+  assert.equal(await planButton().isDisabled(),true);
+  const restored = await refresh(lastId(hidden));
+  const measured = bundle('measured-zero');
+  measured.planned.rows = [employee('measured-zero','zero',0)];
+  await settle(restored,measured);
+  await directorChart.getByText('Synthetic Lead A',{exact:true}).waitFor();
+  assert.equal(await directorChart.getByText('0% Avg.',{exact:true}).count(),1,'a measured zero remains visible');
+  assert.equal(await directorChart.getByText('Synthetic Lead B',{exact:true}).count(),0,'no measured plans is not zero');
+  assert.equal(await partialNotice.count(),0);
+  const unmapped = await refresh(lastId(restored));
+  const noOwner = bundle('unmapped');
+  noOwner.planned.rows = [employee('unmapped','zero',0,{
+    primaryCountryDirectorId: 'synthetic-unlisted', mappedCountryDirectorIds: [],
+  })];
+  await settle(unmapped, noOwner);
+  await directorChart.getByText('No eligible plans with this mapping (area coordinator).',{exact:true}).waitFor();
+  assert.equal(await directorChart.locator('.recharts-surface').count(),0);
+  const narrowEmpty = await refresh(lastId(unmapped));
   await settle(narrowEmpty, bundle('narrow-empty', {empty: true}));
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status'));
@@ -522,8 +565,8 @@ try {
       readers.map(reader => ({reader, args: []})), 'retry and refresh preserve the exact existing three-reader API contracts');
   }
   assert.equal(await page.evaluate(() => window.plannedHarness.pending.length), 0);
-  assert.equal(downloads.length, 6, 'only six deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 6, 'each successful export records history once');
+  assert.equal(downloads.length, 7, 'only seven deliberate current-ready exports downloaded files');
+  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 7, 'each successful export records history once');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the unchanged helper does not add duplicate legacy audit writes');
   assert((await page.evaluate(() => window.plannedHarness.healthReads.length)) > 0, 'successful export exercised actual backend-availability contract through synthetic health');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.unexpectedFetches), []);

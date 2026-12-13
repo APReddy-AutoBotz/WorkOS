@@ -109,8 +109,11 @@ export const PlannedUtilization = () => {
   const employees = snapshot?.employees || [];
   const directors = snapshot?.directors || [];
   const settings: Partial<SystemSettings> = snapshot?.settings || {};
-  const hasData = status === 'ready' && employees.length > 0;
-  const canExport = status === 'ready' && mounted.current && result.generation === requestVersion.current;
+  const incomplete = Boolean(snapshot?.unavailableCount);
+  const hasData = status === 'ready' && (incomplete
+    ? getUtilizationEligibleEmployees(employees).length > 0
+    : employees.length > 0);
+  const canExport = status === 'ready' && (!incomplete || hasData) && mounted.current && result.generation === requestVersion.current;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('All Departments');
@@ -165,6 +168,7 @@ export const PlannedUtilization = () => {
   }, [employees, settings, snapshot?.unavailableCount]);
 
   const deptChartData = useMemo(() => {
+    if (incomplete) return [];
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
     const depts = Array.from(new Set(eligibleEmployees.map(e => e.department)));
     return depts.map(dept => {
@@ -174,21 +178,21 @@ export const PlannedUtilization = () => {
         : 0;
       return { name: dept, value: Math.round(avg) };
     }).sort((a, b) => b.value - a.value);
-  }, [employees]);
+  }, [employees, incomplete]);
 
   const cdChartData = useMemo(() => {
+    if (incomplete) return [];
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
-    return directors.map(cd => {
+    return directors.flatMap(cd => {
       const cdEmps = eligibleEmployees.filter(e =>
         (e.primaryCountryDirectorId === cd.id || (e.mappedCountryDirectorIds && e.mappedCountryDirectorIds.includes(cd.id))) &&
         e.status === 'Active'
       );
-      const avg = cdEmps.length > 0
-        ? cdEmps.reduce((sum, e) => sum + e.plannedUtilization, 0) / cdEmps.length
-        : 0;
-      return { name: cd.name, value: Math.round(avg) };
+      if (!cdEmps.length) return [];
+      const avg = cdEmps.reduce((sum, e) => sum + e.plannedUtilization, 0) / cdEmps.length;
+      return [{ name: cd.name, value: Math.round(avg) }];
     }).slice(0, 5);
-  }, [employees, directors]);
+  }, [employees, directors, incomplete]);
 
   const overAllocated = useMemo(() => {
     return getUtilizationEligibleEmployees(employees).filter(e => e.plannedUtilization > settings.utilizationThresholdHigh).sort((a,b) => b.plannedUtilization - a.plannedUtilization).slice(0, 4);
@@ -198,7 +202,7 @@ export const PlannedUtilization = () => {
   const currentYear = new Date().getFullYear();
 
   const handleExport = () => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
+    if (!canExport || !mounted.current || result.generation !== requestVersion.current) return;
     void downloadAuditedCsv('planned-utilization-export.csv', filteredEmployees.map(emp => ({
       employeeId: emp.employeeId,
       name: emp.name,
@@ -245,7 +249,13 @@ export const PlannedUtilization = () => {
       />
 
       <PlannedUtilizationStatus status={status} retry={loadReport} />
-      {Boolean(snapshot?.unavailableCount) && <p role="status">Planned figures and exports cover workers with complete project visibility. Unavailable worker plans: {snapshot?.unavailableCount}.</p>}
+      {incomplete && (
+        <div role="status" className="mb-5 space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="font-semibold">Unavailable worker plans: {snapshot?.unavailableCount}</p>
+          <p>Department and {productConfig.terminology.regionalOwner} averages are unavailable because {productConfig.terminology.project} visibility is incomplete.</p>
+          <p>{hasData ? 'Counts, overloads and exports cover visible plans only.' : 'No worker plans are visible for export.'}</p>
+        </div>
+      )}
 
       {status === 'ready' && employees.length === 0 && !snapshot?.unavailableCount && (
         <div role="status" className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
@@ -256,7 +266,7 @@ export const PlannedUtilization = () => {
       {hasData && <>
       <KPIStrip kpis={kpis} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      {!incomplete && <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         {/* Main Chart Case */}
         <div className="lg:col-span-2 bg-white border border-border-light rounded-3xl p-6 shadow-sm">
           <div className="flex items-center justify-between mb-8">
@@ -267,7 +277,7 @@ export const PlannedUtilization = () => {
             <div className="flex items-center gap-2">
                <div className="flex items-center gap-1.5 mr-4">
                   <div className="w-2 h-2 rounded-full bg-primary"></div>
-                  <span className="text-[9px] font-bold uppercase text-gray-400">Target 85%</span>
+                  <span className="text-[9px] font-bold uppercase text-gray-400">Above {settings.utilizationThresholdHigh}%</span>
                </div>
             </div>
           </div>
@@ -291,7 +301,7 @@ export const PlannedUtilization = () => {
                 />
                 <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={20}>
                   {deptChartData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.value > 90 ? '#EF7D00' : '#1E293B'} />
+                    <Cell key={`cell-${index}`} fill={entry.value > settings.utilizationThresholdHigh ? '#EF7D00' : '#1E293B'} />
                   ))}
                 </Bar>
               </BarChart>
@@ -302,10 +312,11 @@ export const PlannedUtilization = () => {
         {/* CD Breakdown / Mix */}
         <div className="bg-white border border-border-light rounded-3xl p-6 shadow-sm flex flex-col">
           <div className="mb-6">
-            <h3 className="text-sm font-bold text-heading">Mix by Practice Lead</h3>
+            <h3 className="text-sm font-bold text-heading">Mix by {productConfig.terminology.regionalOwner}</h3>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-1">{`${productConfig.terminology.regionalOwner} Mapping`}</p>
           </div>
 
+          {!cdChartData.length ? <p className="text-sm text-body">No eligible plans with this mapping ({productConfig.terminology.regionalOwner}).</p> :
           <div className="flex-1 flex flex-col justify-center">
             <div className="h-[200px] w-full">
               <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
@@ -339,9 +350,9 @@ export const PlannedUtilization = () => {
                 </div>
               ))}
             </div>
-          </div>
+          </div>}
         </div>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <div className="bg-orange-50 border border-primary/20 rounded-2xl p-5 shadow-sm">
@@ -359,18 +370,18 @@ export const PlannedUtilization = () => {
                    <span className="text-xs font-bold text-danger">{formatPercent(e.plannedUtilization)}</span>
                 </div>
               ))}
-              {overAllocated.length === 0 && <p className="text-[10px] text-gray-400 font-bold uppercase py-2">No critical overload</p>}
+              {overAllocated.length === 0 && <p className="text-[10px] text-gray-400 font-bold uppercase py-2">{incomplete ? 'No overload among visible plans' : 'No critical overload'}</p>}
            </div>
         </div>
 
         <div className="bg-white border border-border-light rounded-2xl p-5 shadow-sm">
            <div className="flex items-center gap-2 mb-4">
               <TrendingUp size={16} className="text-success" />
-              <h4 className="text-[10px] font-bold text-heading uppercase tracking-widest">High Capacity Tech</h4>
+              <h4 className="text-[10px] font-bold text-heading uppercase tracking-widest">Allocation threshold</h4>
            </div>
-           <p className="text-xs text-body/70 font-medium mb-3 leading-relaxed">System Engineering units in EMEA show elevated planned load for the next quarter.</p>
+           <p className="text-xs text-body/70 font-medium mb-3 leading-relaxed">Review visible plans above {settings.utilizationThresholdHigh}% allocation.</p>
            <button onClick={() => setBandFilter('above')} className="text-[10px] font-bold text-primary uppercase tracking-widest flex items-center gap-1 hover:underline">
-             Deep Audit <ChevronRight size={14} />
+             Show overloads <ChevronRight size={14} />
            </button>
         </div>
 

@@ -12,6 +12,8 @@ Resource planning returns assignment details only for visible projects. If any a
 
 Compatibility utilization reports withhold worker planned load, project count and band when dated assignments require project visibility outside the reviewer’s scope. Forecast coverage includes the source date through horizon end. Portfolio planned averages require complete coverage. Independently scoped approved actuals remain measurable.
 
+In the compatibility Planned Utilization view, withheld workers have no group membership in the report. Any unavailable plan therefore suppresses both department and practice lead averages along with the portfolio average and overload share. Counts, exceptions and CSV rows include only visible eligible plans. If no eligible plan remains under partial coverage, export is unavailable. A practice lead without a measured plan has no average. A measured zero remains visible. The overload filter and department highlighting use the configured high threshold.
+
 Forecast checkpoints and roll-offs use the UTC source date returned by the report. The chart labels individual checkpoint dates and the audited CSV includes the source and horizon end dates.
 
 The compatibility utilization report distinguishes approved zero billable hours from unapproved work or unavailable weekly capacity. Its global CSV uses the same inclusion rule. Weekly plan gaps require matching worker coverage. The missing-worker list uses the scoped eligible roster and all timesheets in the selected period. Weekly submission coverage counts each eligible worker once, independently of the review filter.

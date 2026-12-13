@@ -7,7 +7,10 @@ import {BrowserRouter} from 'react-router-dom';
 import {PlannedUtilization} from '../../src/pages/PlannedUtilization.tsx';
 import {adminService, utilizationReportService} from '../../src/services/api.ts';
 import {api, ApiClientError, resetBackendCheck} from '../../src/services/apiClient.ts';
+import {applyPersistedTerminology} from '../../src/config/productConfig.ts';
 import '../../src/index.css';
+
+applyPersistedTerminology({regionalOwner: 'area coordinator', project: 'portfolio'});
 
 const root = createRoot(document.getElementById('root'));
 const pending = [];

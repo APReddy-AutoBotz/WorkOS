@@ -1005,3 +1005,7 @@ WOS-CORE-005 and WOS-RES-009. The [assignment version PostgreSQL suite](../../te
 WOS-ORG-007 and WOS-CORE-005. The [production identity suite](../../tests/production-identity-smoke.mjs) checks the recorded release owner, evidence, timestamp and state across activation, suspension and restoration. It exercises a retried suspension and a stale activation against the same authenticated session.
 
 WOS-IAM-005, WOS-RPT-005 and WOS-RPT-006. The scoped data-quality query applies both worker and project visibility to allocation timeline issues before pagination, counts and export. The [PostgreSQL integration test](../../tests/native-forecast-postgres-smoke.mjs) compares a team lead's visible assignment with the administrator's complete result and reconciles dashboard and CSV totals.
+
+### Planned utilization coverage
+
+WOS-IAM-005, WOS-RPT-002 and WOS-RPT-006. The [planned report](../../src/pages/PlannedUtilization.tsx) withholds both breakdowns under incomplete project visibility and omits leads without measurements. The [browser test](../../tests/planned-utilization-browser-smoke.mjs) checks a measured zero, inactive-only remainder, visible CSV bytes, restored coverage, buyer-configured role and project terms, configured thresholds, keyboard recovery and narrow layout. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-planned-utilization-coverage)
