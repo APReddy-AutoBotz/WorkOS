@@ -39,6 +39,30 @@
 }
 
 @layer components {
+  .period-controls :is(label, dt) {
+    @apply min-w-0 text-sm font-semibold text-heading;
+  }
+
+  .period-controls :is(select, input) {
+    @apply mt-1 block min-h-11 w-full rounded-lg border border-slate-300 px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .period-controls button {
+    @apply min-h-11 cursor-pointer rounded-lg border border-heading bg-heading px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .period-controls button.period-cancel {
+    @apply border-slate-300 bg-white text-heading;
+  }
+
+  .period-controls button.period-close {
+    @apply border-red-700 bg-white text-red-800;
+  }
+
+  .period-controls dialog .period-close {
+    @apply bg-red-800 text-white;
+  }
+
   .admin-workspace {
     overflow-wrap: anywhere;
   }

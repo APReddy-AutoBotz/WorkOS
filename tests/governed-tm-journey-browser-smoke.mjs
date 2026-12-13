@@ -339,6 +339,12 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await inspectRates.click();
         await tm.getByText(/Both exact adopted source versions are ready/).waitFor();
         const admin = await ctx.newPage();
+        admin.on('pageerror', e => errors.push(e.stack ?? e.message));
+        const periodWrites = [];
+        admin.on('request', req => {
+          if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/financial-periods/synthetic-category-current/transitions'))
+            periodWrites.push(req.postDataJSON());
+        });
         await admin.goto(origin + '/tests/fixtures/settings-outcomes.html');
         const controls = admin.getByRole('region', { name: 'Financial period controls' });
         await controls.getByLabel('Reporting date').fill(fx.today);
@@ -346,9 +352,25 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await controls
           .getByLabel('Reporting period', { exact: true })
           .selectOption('synthetic-category-current');
-        await controls.getByLabel('Financial transition reason').fill('Synthetic financial close');
-        await controls.getByRole('button', { name: 'Financially lock period' }).click();
+        const lockPeriod = controls.getByRole('button', { name: 'Financially lock period' });
+        const reasonField = controls.getByLabel('Financial transition reason');
+        await reasonField.fill(' x ');
+        assert.equal(await lockPeriod.isDisabled(), true);
+        await reasonField.fill('Synthetic financial close');
+        await lockPeriod.click();
+        const periodReview = admin.getByRole('dialog');
+        await periodReview.getByText('Synthetic financial close').waitFor();
+        await periodReview.getByText(f.organizationId+' / '+f.legalEntityId).waitFor();
+        await periodReview.getByText(/→ Financially Locked/).waitFor();
+        assert.ok(await periodReview.getByRole('button',{name:'Cancel'}).evaluate(el=>el===document.activeElement));
+        await admin.keyboard.press('Escape');
+        await periodReview.waitFor({state:'hidden'});
+        assert.equal(await reasonField.inputValue(), 'Synthetic financial close');
+        assert.equal(periodWrites.length, 0);
+        await lockPeriod.click();
+        await periodReview.getByRole('button',{name:'Confirm lock'}).click();
         await controls.getByText(/is now Financially Locked/).waitFor();
+        assert.deepEqual(periodWrites.map(x=>x.action), ['lock']);
 
         const lockResponse = reply(base + '/valuations', 'POST');
         await tm.getByRole('button', { name: 'Retain T&M snapshot', exact: true }).click();
@@ -364,6 +386,8 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         );
         await controls.getByLabel('Financial transition reason').fill('Synthetic correction window');
         await controls.getByRole('button', { name: 'Reopen for financial valuation' }).click();
+        await periodReview.getByText('Financially Locked → Approval Closed').waitFor();
+        await periodReview.getByRole('button',{name:'Confirm reopening'}).click();
         await controls.getByText(/is now Approval Closed/).waitFor();
 
 
@@ -846,8 +870,29 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
           entry.entryId,
         );
         await controls.getByLabel('Financial transition reason').fill('Synthetic final close');
-        await controls.getByRole('button', { name: 'Permanently close period' }).click();
+        await admin.setViewportSize({width:375,height:700});
+        const closePeriod = controls.getByRole('button', { name: 'Permanently close period' });
+        await closePeriod.click();
+        await periodReview.getByText(/cannot be reopened/).waitFor();
+        assert.ok(await periodReview.evaluate(el=>el.scrollWidth<=el.clientWidth && el.offsetWidth<=innerWidth));
+        await periodReview.getByRole('button',{name:'Cancel'}).click();
+        assert.deepEqual(periodWrites.map(x=>x.action), ['lock','reopen']);
+        await closePeriod.click();
+        await admin.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+        await periodReview.waitFor({state:'hidden'});
+        assert.equal(await reasonField.count(),0);
+        assert.equal(periodWrites.length,2);
+        await controls.getByLabel('Reporting date').fill(fx.today);
+        await controls.getByRole('button', {name:'Inspect reporting periods'}).click();
+        await controls.getByLabel('Reporting period',{exact:true}).selectOption('synthetic-category-current');
+        assert.equal(await reasonField.inputValue(),'');
+        await reasonField.fill('Synthetic final close');
+        await closePeriod.click();
+        await periodReview.getByRole('button',{name:'Confirm permanent closure'}).click();
         await controls.getByText(/is now Closed/).waitFor();
+        assert.deepEqual(periodWrites.map(x=>[x.action,x.reason]), [
+          ['lock','Synthetic financial close'], ['reopen','Synthetic correction window'], ['close','Synthetic final close'],
+        ]);
         assert.equal(await controls.getByLabel('Financial transition reason').count(), 0);
         await admin.close();
         assert.deepEqual(errors, []);

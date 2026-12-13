@@ -26,6 +26,7 @@ These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md
 
 | Area | Verification procedures |
 | --- | --- |
+| Financial period review | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-financial-period-review) |
 | Administration workspace | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-administration-workspace) |
 | Billing | [Reconciliation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-billing-reconciliation) |
 | Workspace | [Navigation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-navigation) · [Selection recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-selection-recovery) · [Label refresh](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-label-refreshes-during-work) · [Brand contrast](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-brand-accents) |
