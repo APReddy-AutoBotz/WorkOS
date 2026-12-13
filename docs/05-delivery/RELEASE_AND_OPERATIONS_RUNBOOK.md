@@ -2202,3 +2202,11 @@ In the approval workspace, load delegation configuration. Choose the account and
 To revoke a grant, supply the reason on its history row, choose Review revocation and verify the original ID. Confirm revocation ends future use. Previous decisions stay in history. If the response is interrupted, read the exact operation before retrying. An account or scope change requires a fresh load.
 
 Use `npm run test:named-delegation-journey` with disposable PostgreSQL and Chromium. Also verify budget, commercial and invoice approval journeys. Roll back the frontend bundle to restore the previous submission flow. Preserve recorded grants, revocations and receipts.
+
+## Verify rejection review
+
+Use a scoped reviewer and synthetic pending record in the approval inbox or a submitted direct request in the team leave calendar. Choose Reject and check the employee, record and leave dates when shown. Cancel or press Escape before confirming. The source must remain pending or submitted. Confirm a nonblank reason and check the trimmed text in history.
+
+If access changes, reload the intended workspace. If the decision cannot be confirmed, inspect the current record and history before taking another action. Closing the view cannot undo a request already sent. Configured leave decisions continue through the assigned stage.
+
+Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-journey` with Chromium and a disposable PostgreSQL database. Restore the prior frontend bundle to roll back. Keep all decisions, reasons and audit records.

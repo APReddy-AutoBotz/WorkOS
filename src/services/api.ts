@@ -962,6 +962,8 @@ const buildLocalLeaveAvailability = async (): Promise<LeaveAvailabilityEntry[]> 
     });
 };
 
+type DecisionContext = {scope: OrganizationScope | null; token: string | null; isCurrent: () => boolean};
+
 export const leaveService = {
   getTypes: async (): Promise<LeaveType[]> => {
     if (await checkBackend()) {
@@ -1193,16 +1195,20 @@ export const leaveService = {
     return next;
   },
   updateRequestStatus: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string,
-    expectedOwnStatus?: 'Submitted' | 'Approved'): Promise<LeaveRequest> => {
+    expectedOwnStatus?: 'Submitted' | 'Approved', context?: DecisionContext): Promise<LeaveRequest> => {
     const ownCancellation = status === 'Cancelled' && expectedOwnStatus !== undefined;
-    if (await checkBackend()) {
+    const connected = await checkBackend();
+    if (context && !context.isCurrent()) throw new Error('Leave decision scope changed.');
+    if (connected) {
       const user = authService.getCurrentUser();
       const canApproveLeave = user?.permissions?.includes('leave.approve') || ['Admin', 'HR', 'CountryDirector', 'ProjectManager', 'TeamLead'].includes(user?.role || '');
       const requestPath = `/api/leave/requests/${encodeURIComponent(id)}`;
       const selfService = status === 'Cancelled' && (ownCancellation || !canApproveLeave);
       const path = requestPath + (selfService ? '/cancel' : '/status');
       const body = ownCancellation ? { comments, expectedStatus: expectedOwnStatus } : { status, comments };
-      return normalizeLeaveRequest(await api.patch<Record<string, unknown>>(path, body));
+      return normalizeLeaveRequest(context
+        ? await api.requestWithContext<Record<string, unknown>>('PATCH', path, body, context)
+        : await api.patch<Record<string, unknown>>(path, body));
     }
     const list = DataStorage.get<LeaveRequest[]>(STORAGE_KEYS.LEAVE_REQUESTS, []);
     const previous = list.find(item => item.id === id);
@@ -1283,9 +1289,14 @@ export const approvalService = {
     }
     return getLocalApprovalRecords().map(currentLocalApproval).filter(canViewLocalApprovalRecord);
   },
-  decide: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string): Promise<ApprovalRecord> => {
-    if (await checkBackend()) {
-      return normalizeApprovalRecord(await api.patch<Record<string, unknown>>(`/api/approvals/${id}/status`, { status, comments }));
+  decide: async (id: string, status: 'Approved' | 'Rejected' | 'Cancelled', comments?: string, context?: DecisionContext): Promise<ApprovalRecord> => {
+    const connected = await checkBackend();
+    if (context && !context.isCurrent()) throw new Error('Approval decision scope changed.');
+    if (connected) {
+      const path = `/api/approvals/${encodeURIComponent(id)}/status`;
+      return normalizeApprovalRecord(context
+        ? await api.requestWithContext<Record<string, unknown>>('PATCH', path, { status, comments }, context)
+        : await api.patch<Record<string, unknown>>(path, { status, comments }));
     }
     const records = getLocalApprovalRecords();
     const record = records.find(item => item.id === id);

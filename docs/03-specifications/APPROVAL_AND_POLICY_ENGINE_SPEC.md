@@ -12,6 +12,10 @@ A policy defines entity type, organization/legal entity, optional engagement/pro
 
 An approval instance records source entity/version, requester, current stage, status, due date and immutable decision history.
 
+## Rejection in the approval inbox and team leave calendar
+
+The direct decision flows show the selected record, employee and available request details before rejection. A reviewer must enter a nonblank reason. Cancel and Escape dismiss the form before submission. An account, role or scope change invalidates the open review. The request uses the captured session and organization scope. The client only displays success after receiving the selected ID, rejected state and matching reason. Review the source after an uncertain result. Configured stages retain their existing decision flow.
+
 ## Timesheet queue paging
 
 The browser reads one page through `POST /api/v1/timesheets/approval-desk?status=Submitted`. Optional `week` is an exact ISO week-ending date. The JSON body carries literal worker and project or client searches plus a nullable cursor. The server applies the current permissions, legal entity, reviewer relationship and filters before selecting up to 100 headers. Sort by week ending and update time descending, then ID ascending. Only selected rows receive detailed work evidence. The existing GET reader remains available for compatibility and decision reconciliation.
