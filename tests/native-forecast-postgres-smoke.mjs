@@ -157,6 +157,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const beforeQuality=await quality(scoped);
  const planPath='/api/reports/resource-planning?date='+today;
  const restrictedPlan=await request(planPath,scoped);
+ for(const mode of ['actual','planned','forecast']){
+   const path='/api/reports/'+mode+'-utilization?date='+today+'&months=1';
+   const restricted=await request(path,scoped),full=await request(path);
+   assert.equal(restricted.status,200,JSON.stringify(restricted.body));
+   assert.equal(full.status,200,JSON.stringify(full.body));
+   const worker=restricted.body.rows.find(row=>row.id===f.ownerId);
+   const fullWorker=full.body.rows.find(row=>row.id===f.ownerId);
+   assert.equal(worker.planned_utilization,null);
+   assert.equal(worker.active_project_count,null);
+   assert.equal(worker.utilization_band,'Unavailable');
+   assert.equal(restricted.body.summary.averagePlanned,null);
+   assert.equal(restricted.body.summary.bench,restricted.body.rows.filter(row=>row.utilization_band==='Bench').length);
+   assert.equal(worker.actual_utilization,fullWorker.actual_utilization);
+   assert.ok(Number(fullWorker.planned_utilization)>0);
+ }
  assert.equal(restrictedPlan.status,200,JSON.stringify(restrictedPlan.body));
  const mixed=restrictedPlan.body.rows.find(row=>row.employee_id===f.ownerId);
  assert.ok(mixed.allocations.some(a=>a.project_id===f.projectId));

@@ -382,7 +382,26 @@ try {
   await settle(empty, bundle('genuine-empty', {empty: true}));
   await expectEmpty();
   await expectExport('Export Plan', []);
-  const noOverload = await refresh(lastId(empty));
+  const partial = await refresh(lastId(empty));
+  const limited = bundle('limited');
+  limited.planned.rows = [employee('limited', 'zero', 0)];
+  limited.planned.unavailablePlans = [{id: 'limited-missing'}];
+  await settle(partial, limited);
+  await page.getByText(/Unavailable worker plans: 1/).waitFor();
+  for (const title of ['Avg. Planned Util.', 'Overload Density']) {
+    await kpi(title).getByText('Unavailable', {exact: true}).waitFor();
+  }
+  for (const title of ['Planned Allocation by Department', 'Mix by Practice Lead']) {
+    assert.equal(await page.getByRole('heading', {name: title}).count(), 0);
+  }
+  await expectTableRows(limited.planned.rows);
+  const measured = await refresh(lastId(partial));
+  limited.planned.unavailablePlans = [];
+  await settle(measured, limited);
+  await kpi('Avg. Planned Util.').getByText('0%', {exact: true}).waitFor();
+  await chart('Mix by Practice Lead').getByText('0% Avg.', {exact: true}).waitFor();
+  assert.equal(await chart('Mix by Practice Lead').getByText('Synthetic Lead B', {exact: true}).count(), 0);
+  const noOverload = await refresh(lastId(measured));
   await settle(noOverload, bundle('no-overload', {noOverload: true}));
   await expectSuccess('no-overload');
   await page.getByText(noOverloadText, {exact: true}).waitFor();

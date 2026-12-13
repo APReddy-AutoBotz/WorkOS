@@ -40,7 +40,7 @@ import { productConfig } from '../config/productConfig';
 const COLORS = ['#EF7D00', '#1E293B', '#64748B', '#94A3B8', '#CBD5E1'];
 
 type PlannedStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type PlannedSnapshot = { employees: Employee[]; directors: CountryDirector[]; settings: SystemSettings };
+type PlannedSnapshot = { employees: Employee[]; directors: CountryDirector[]; settings: SystemSettings; unavailableCount: number };
 type PlannedResult = {
   generation: number;
 } & ({ status: 'ready'; snapshot: PlannedSnapshot } | { status: Exclude<PlannedStatus, 'ready'>; snapshot: null });
@@ -57,7 +57,7 @@ export const readPlannedUtilization = async (): Promise<PlannedSnapshot> => {
   if (!report || !Array.isArray(report.rows) || !Array.isArray(directors) || !settings) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees: report.rows, directors, settings };
+  return { employees: report.rows, directors, settings, unavailableCount: report.unavailablePlans?.length ?? 0 };
 };
 
 export const PlannedUtilizationStatus = ({ status, retry }: { status: PlannedStatus; retry: () => void }) => {
@@ -155,16 +155,18 @@ export const PlannedUtilization = () => {
     const bench = active.filter(e => e.plannedUtilization <= settings.benchThreshold).length;
 
     return [
-      { title: 'Avg. Planned Util.', value: formatPercent(avgPlanned), icon: 'Target' },
+      { title: 'Avg. Planned Util.', value: snapshot?.unavailableCount ? 'Unavailable' : formatPercent(avgPlanned), icon: 'Target' },
       { title: 'Overloaded', value: overAllocated, icon: 'AlertTriangle' },
       { title: 'Underutilized', value: underUtilized, icon: 'ArrowDownRight' },
       { title: 'Bench Count', value: bench, icon: 'Users' },
-      { title: 'Overload Density', value: active.length > 0 ? formatPercent(overAllocated / active.length * 100, 0) : '0%', icon: 'Activity' },
+      { title: 'Overload Density', value: snapshot?.unavailableCount ? 'Unavailable' : active.length > 0 ? formatPercent(overAllocated / active.length * 100, 0) : '0%', icon: 'Activity' },
       { title: 'Utilization FTE', value: active.length, icon: 'Users' }
     ];
-  }, [employees, settings]);
+  }, [employees, settings, snapshot?.unavailableCount]);
 
+  const incomplete = Boolean(snapshot?.unavailableCount);
   const deptChartData = useMemo(() => {
+    if (incomplete) return [];
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
     const depts = Array.from(new Set(eligibleEmployees.map(e => e.department)));
     return depts.map(dept => {
@@ -174,21 +176,21 @@ export const PlannedUtilization = () => {
         : 0;
       return { name: dept, value: Math.round(avg) };
     }).sort((a, b) => b.value - a.value);
-  }, [employees]);
+  }, [employees, incomplete]);
 
   const cdChartData = useMemo(() => {
+    if (incomplete) return [];
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
-    return directors.map(cd => {
+    return directors.flatMap(cd => {
       const cdEmps = eligibleEmployees.filter(e =>
         (e.primaryCountryDirectorId === cd.id || (e.mappedCountryDirectorIds && e.mappedCountryDirectorIds.includes(cd.id))) &&
         e.status === 'Active'
       );
-      const avg = cdEmps.length > 0
-        ? cdEmps.reduce((sum, e) => sum + e.plannedUtilization, 0) / cdEmps.length
-        : 0;
-      return { name: cd.name, value: Math.round(avg) };
+      if (!cdEmps.length) return [];
+      const avg = cdEmps.reduce((sum, e) => sum + e.plannedUtilization, 0) / cdEmps.length;
+      return [{ name: cd.name, value: Math.round(avg) }];
     }).slice(0, 5);
-  }, [employees, directors]);
+  }, [employees, directors, incomplete]);
 
   const overAllocated = useMemo(() => {
     return getUtilizationEligibleEmployees(employees).filter(e => e.plannedUtilization > settings.utilizationThresholdHigh).sort((a,b) => b.plannedUtilization - a.plannedUtilization).slice(0, 4);
@@ -245,8 +247,12 @@ export const PlannedUtilization = () => {
       />
 
       <PlannedUtilizationStatus status={status} retry={loadReport} />
+      {incomplete && <div role="status" className="mb-5 rounded-xl border border-border-light bg-white p-4 text-sm">
+        <p className="font-semibold text-heading">Unavailable worker plans: {snapshot?.unavailableCount}.</p>
+        <p>Counts and exports cover visible plans only. Overall, department and practice lead averages require complete project visibility.</p>
+      </div>}
 
-      {status === 'ready' && employees.length === 0 && (
+      {status === 'ready' && employees.length === 0 && !snapshot?.unavailableCount && (
         <div role="status" className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           No planned utilization data was returned.
         </div>
@@ -255,7 +261,7 @@ export const PlannedUtilization = () => {
       {hasData && <>
       <KPIStrip kpis={kpis} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      {!incomplete && <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         {/* Main Chart Case */}
         <div className="lg:col-span-2 bg-white border border-border-light rounded-3xl p-6 shadow-sm">
           <div className="flex items-center justify-between mb-8">
@@ -340,7 +346,7 @@ export const PlannedUtilization = () => {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <div className="bg-orange-50 border border-primary/20 rounded-2xl p-5 shadow-sm">

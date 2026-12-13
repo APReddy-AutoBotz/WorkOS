@@ -1,5 +1,9 @@
 # WorkOS implementation status
 
+## Utilization coverage
+
+This replacement for #467 includes its project visibility checks and removes incomplete averages from both planned breakdowns. Review together with the router update in #471. Do not apply the earlier patch twice. Later redesigned reports have their own explicit visible-group rules.
+
 ## Launch acceptance checkpoint
 
 **Candidate for finance review and buyer rehearsal.** Main revision `53dbf2ce4ad91858b50af41aebc254cc26498cda` includes the employee correction workflow, deployment audit fixes and two-user fixed-fee cost reconciliation through #411. All four main-branch CI jobs passed. The application job included 125 steps covering commercial workflows, database recovery, container startup and packaging. [Main CI run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709)
