@@ -44,7 +44,9 @@ Deployment notification templates use the event type and channel as their record
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
 
-The role matrix and user exceptions apply acknowledged server values. If the response is interrupted, review current settings from the server. When that read fails, Permission Settings pauses editing and offers a reload.
+The role matrix supports module and text filters. On narrow screens the administrator selects one role to keep the permission and its switch together. Review the selected role or account, permission key, impact, acting administrator and current scope before confirming a change. Role defaults affect the deployment. Individual grants are additive. Organization audit designations apply only to the selected organization. Closing the review or pressing Escape submits nothing.
+
+Permission Settings binds the review and requests to the original session, active role and scope. A change of context invalidates the review. The server remains responsible for authorization and audit. If acknowledgement is interrupted, reload current settings or organization auditors without repeating the write. When that read fails, the affected controls stay unavailable until a successful reload.
 
 ## API/data rules
 

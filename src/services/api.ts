@@ -18,6 +18,7 @@ import {isRateContextCurrent,type RateContext} from './rateCandidates';
 import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserRole, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
 import { DataStorage, STORAGE_KEYS } from './storage';
 import { authService } from './authService';
+import { capturePermissionContext, permissionRequest } from './permissionContext';
 import {
   api, checkBackend, getToken, getOrganizationScope, ApiClientError, isDemoFallbackAllowed,
   normalizeEmployee, normalizeProject, normalizeAllocation,
@@ -97,9 +98,9 @@ const actor = () => {
   return { id: s?.id || 'sys', name: s?.name || 'System', role: s?.role || 'Admin' };
 };
 
-const requireLocalPermissionManager = () => {
+const requireLocalPermissionManager = (context: ReturnType<typeof capturePermissionContext>) => {
   const currentUser = authService.getCurrentUser();
-  if (!hasPermission(currentUser, 'permissions.manage')) {
+  if (!hasPermission(currentUser, 'permissions.manage') || !context.isCurrent()) {
     throw new Error('Permission settings require protected permission-management access.');
   }
 };
@@ -2475,16 +2476,16 @@ export const adminService = {
     DataStorage.logAction(u.id, u.name, u.role, 'Reset Password', 'Admin', `Reset password for ${accounts[index].displayName}`, { entityType: 'User', entityId: accounts[index].id });
     return { temporaryPassword: newPassword ? undefined : temporaryPassword, mustChangePassword: true };
   },
-  getPermissionConfig: async (): Promise<PermissionConfig> => {
+  getPermissionConfig: async (context = capturePermissionContext()): Promise<PermissionConfig> => {
     if (await checkBackend()) {
-      const raw = await api.get<Record<string, unknown>>('/api/permissions/config');
+      const raw = await permissionRequest<Record<string, unknown>>(context, 'GET', 'config');
       if (!Array.isArray(raw.role_permissions ?? raw.rolePermissions) ||
           !Array.isArray(raw.user_grants ?? raw.userGrants) || !Array.isArray(raw.users)) {
         throw new Error('Permission settings could not be read.');
       }
       return normalizePermissionConfig(raw);
     }
-    requireLocalPermissionManager();
+    requireLocalPermissionManager(context);
     DataStorage.ensureUserAccounts();
     const rolePermissions = DataStorage.get<RolePermissionSetting[]>(
       STORAGE_KEYS.PERMISSION_ROLE_SETTINGS,
@@ -2507,14 +2508,14 @@ export const adminService = {
       })),
     };
   },
-  getPermissionPreview: async (userId: string, role: UserRole): Promise<PermissionKey[]> => {
+  getPermissionPreview: async (userId: string, role: UserRole, context = capturePermissionContext()): Promise<PermissionKey[]> => {
     if (await checkBackend()) {
-      const result = await api.get<{permissions: PermissionKey[]}>(
-        '/api/permissions/users/' + encodeURIComponent(userId) + '/preview?' + new URLSearchParams({role}),
+      const result = await permissionRequest<{permissions: PermissionKey[]}>(
+        context, 'GET', 'users/' + encodeURIComponent(userId) + '/preview?' + new URLSearchParams({role}),
       );
       return result.permissions;
     }
-    requireLocalPermissionManager();
+    requireLocalPermissionManager(context);
     const {users, rolePermissions, userGrants} = await adminService.getPermissionConfig();
     const user = users.find(account => account.id === userId && account.status === 'Active' && account.roles.includes(role));
     if (!user) throw new Error('The account or assigned role is unavailable.');
@@ -2522,15 +2523,15 @@ export const adminService = {
     const grantKeys = userGrants.filter(grant => grant.userId === userId).map(grant => grant.permissionKey);
     return [...new Set([...roleKeys, ...grantKeys])].filter(key => key !== 'permissions.manage' || role === 'Admin');
   },
-  setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean): Promise<RolePermissionSetting> => {
+  setRolePermission: async (roleName: RolePermissionSetting['roleName'], permissionKey: PermissionKey, enabled: boolean, context = capturePermissionContext()): Promise<RolePermissionSetting> => {
     if (await checkBackend()) {
-      const saved = await api.patch<Record<string, unknown>>('/api/permissions/roles/' + roleName, { permissionKey, enabled });
+      const saved = await permissionRequest<Record<string, unknown>>(context, 'PATCH', 'roles/' + roleName, { permissionKey, enabled });
       if (saved.role_name !== roleName || saved.permission_key !== permissionKey || saved.enabled !== enabled) {
         throw new Error('The permission change receipt could not be verified.');
       }
       return {roleName, permissionKey, enabled, updatedAt: typeof saved.updated_at === 'string' ? saved.updated_at : undefined};
     }
-    requireLocalPermissionManager();
+    requireLocalPermissionManager(context);
     const permission = PERMISSION_DEFINITIONS.find(item => item.key === permissionKey);
     if (permissionKey === 'audit.deployment.view' && enabled) {
       throw new Error('Deployment audit access can be granted only to individual users.');
@@ -2555,15 +2556,15 @@ export const adminService = {
     }
     return updated;
   },
-  grantUserPermission: async (userId: string, permissionKey: PermissionKey): Promise<UserPermissionGrant> => {
+  grantUserPermission: async (userId: string, permissionKey: PermissionKey, context = capturePermissionContext()): Promise<UserPermissionGrant> => {
     if (await checkBackend()) {
-      const raw = await api.post<Record<string, unknown>>('/api/permissions/user-grants', { userId, permissionKey });
+      const raw = await permissionRequest<Record<string, unknown>>(context, 'POST', 'user-grants', { userId, permissionKey });
       if (typeof raw.id !== 'string' || !raw.id || raw.user_id !== userId || raw.permission_key !== permissionKey) {
         throw new Error('The user grant receipt could not be verified.');
       }
       return normalizePermissionConfig({ user_grants: [raw] }).userGrants[0];
     }
-    requireLocalPermissionManager();
+    requireLocalPermissionManager(context);
     const accounts = DataStorage.get<UserAccount[]>(STORAGE_KEYS.USER_ACCOUNTS, []);
     const account = accounts.find(item => item.employeeRecordId === userId || item.id === userId);
     const permission = PERMISSION_DEFINITIONS.find(item => item.key === permissionKey);
@@ -2600,13 +2601,13 @@ export const adminService = {
     }
     return grant;
   },
-  deleteUserPermissionGrant: async (grantId: string): Promise<void> => {
+  deleteUserPermissionGrant: async (grantId: string, context = capturePermissionContext()): Promise<void> => {
     if (await checkBackend()) {
-      const receipt = await api.delete<{status?: string}>('/api/permissions/user-grants/' + encodeURIComponent(grantId));
+      const receipt = await permissionRequest<{status?: string}>(context, 'DELETE', 'user-grants/' + encodeURIComponent(grantId));
       if (receipt.status !== 'ok') throw new Error('The grant removal receipt could not be verified.');
       return;
     }
-    requireLocalPermissionManager();
+    requireLocalPermissionManager(context);
     const grants = DataStorage.get<UserPermissionGrant[]>(STORAGE_KEYS.PERMISSION_USER_GRANTS, []);
     const grant = grants.find(item => item.id === grantId);
     DataStorage.set(STORAGE_KEYS.PERMISSION_USER_GRANTS, grants.filter(item => item.id !== grantId));
@@ -2618,10 +2619,16 @@ export const adminService = {
       }
     }
   },
-  getOrganizationAuditGrantConfig: async (): Promise<OrganizationAuditGrantConfig> => {
-    const raw = await api.get<Record<string, unknown>>('/api/permissions/organization-audit-grants');
-    const eligibleUsers = Array.isArray(raw.eligibleUsers) ? raw.eligibleUsers as Record<string, unknown>[] : [];
-    const grants = Array.isArray(raw.grants) ? raw.grants as Record<string, unknown>[] : [];
+  getOrganizationAuditGrantConfig: async (context = capturePermissionContext()): Promise<OrganizationAuditGrantConfig> => {
+    const raw = await permissionRequest<Record<string, unknown>>(context, 'GET', 'organization-audit-grants');
+    if (!context.scope || raw.organizationId !== context.scope.organizationId ||
+        !Array.isArray(raw.eligibleUsers) || !Array.isArray(raw.grants) ||
+        raw.eligibleUsers.some(row => typeof row?.id !== 'string' || !row.id) ||
+        raw.grants.some(row => row?.organization_id !== raw.organizationId || !row.id || !row.user_id)) {
+      throw new Error('Organization audit access could not be verified for this scope.');
+    }
+    const eligibleUsers = raw.eligibleUsers as Record<string, unknown>[];
+    const grants = raw.grants as Record<string, unknown>[];
     return {
       organizationId: String(raw.organizationId || ''),
       eligibleUsers: eligibleUsers.map(row => ({
@@ -2644,8 +2651,10 @@ export const adminService = {
       })),
     };
   },
-  grantOrganizationAuditAccess: async (userId: string): Promise<OrganizationAuditGrant> => {
-    const row = await api.post<Record<string, unknown>>('/api/permissions/organization-audit-grants', {userId});
+  grantOrganizationAuditAccess: async (userId: string, context = capturePermissionContext()): Promise<OrganizationAuditGrant> => {
+    const row = await permissionRequest<Record<string, unknown>>(context, 'POST', 'organization-audit-grants', {userId});
+    if (!context.scope || row.organization_id !== context.scope.organizationId || row.user_id !== userId ||
+        typeof row.id !== 'string' || !row.id) throw new Error('The organization audit grant could not be verified.');
     return {
       id: String(row.id),
       organizationId: String(row.organization_id),
@@ -2657,8 +2666,9 @@ export const adminService = {
       displayName: '',
     };
   },
-  revokeOrganizationAuditAccess: async (grantId: string): Promise<void> => {
-    await api.delete(`/api/permissions/organization-audit-grants/${encodeURIComponent(grantId)}`);
+  revokeOrganizationAuditAccess: async (grantId: string, context = capturePermissionContext()): Promise<void> => {
+    const receipt = await permissionRequest<{status?: string}>(context, 'DELETE', 'organization-audit-grants/' + encodeURIComponent(grantId));
+    if (receipt.status !== 'ok') throw new Error('The organization audit revocation could not be verified.');
   },
   getSettings: async (): Promise<SystemSettings> => {
     if (await checkBackend()) {

@@ -2230,3 +2230,11 @@ Use Chromium and an isolated PostgreSQL fixture. Run `node --import tsx tests/in
 3. **Confirm cancellation** requests permanent cancellation. If acknowledgement is interrupted, use **Read original invoice draft receipt**. Check the original request and batch history before considering another action. Only items still eligible can return to the available register. Preserve every historical line. Exported or confirmed batches require forward corrections.
 
 Restore the previous frontend bundle to roll back the interface. Keep recorded cancellations, original approval history, audit records and current reservations intact. Never reactivate a cancelled batch.
+
+## Verify permission changes
+
+1. Open **Permission Settings** as an authorized administrator. Search the role matrix by label or key. On a phone choose **Role to review**. Compare the account, active role preview and extra grants before editing.
+2. Check the target, key, impact, acting role, organization and legal entity. Role defaults affect everyone using the role across the deployment. Individual grants supplement the role. Deployment audit access covers records with no organization or entity. Organization auditor access applies to organization records only. **Keep unchanged** or Escape cancels the review.
+3. Choose **Confirm change** once. If the response is interrupted, check the reloaded matrix, user exceptions or auditor list and the relevant audit history before any further action. A failed read offers a reload. If the session or scope changes, reopen settings in the intended scope and verify the previous outcome there. Refresh the affected account's session to check effective access.
+
+Restore the previous frontend bundle to roll back the interface. Keep grant records and audit history intact. Correct unintended changes through a separately authorized permission change.
