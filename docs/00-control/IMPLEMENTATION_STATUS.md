@@ -31,7 +31,7 @@ These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md
 | Dashboard | [Weekly coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-dashboard-weekly-coverage) · [Staffing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dashboard-staffing) · [Portfolio](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-portfolio-review) |
 | Utilization | [Summary layout](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-shared-report-summaries) · [Planned](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dated-planned-utilization) · [Weekly](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-actuals-drilldown) · [Monthly](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-monthly-actual-utilization) · [Forecast](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-forecast-horizons) |
 | Exports and exceptions | [Weekly CSV](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-utilization-export) · [Report downloads](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-downloads) · [Data Quality](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-data-quality-review) |
-| Delivery | [Command checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-delivery-commands) · [Documentation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#maintain-workflow-documentation) |
+| Delivery | [Command checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-delivery-commands) · [Documentation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#maintain-workflow-documentation) · [Brand build isolation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#buyer-branding-wos-org-005) |
 
 ## Evidence history
 
