@@ -27,6 +27,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const user={...who.body,id:who.body.employeeRecordId||who.body.id,userName:who.body.username,role:who.body.activeRole,
         permissionRole:who.body.permissionRole||who.body.activeRole,name:who.body.name||who.body.username,availableRoles:who.body.roles};
       await context.addInitScript(({user,token,scope})=>{
+        if(location.pathname==='/login') return;
         sessionStorage.setItem('workos_session',JSON.stringify(user));
         sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
         sessionStorage.setItem('workos_api_token',token);
@@ -80,9 +81,56 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
 
         const roleToggle=page.getByRole('button',{name:'TeamLead: commercial.clients.view',exact:true});
         assert.equal(await roleToggle.getAttribute('aria-pressed'),'false');
+        let writes=0;
+        page.on('request',req=>{
+          if(req.url().includes('/api/permissions/') && ['PATCH','POST','DELETE'].includes(req.method())) writes++;
+        });
+        const review=page.getByRole('dialog');
+        const confirm=async (action,account=false,organization=false)=>{
+          await review.getByRole('heading',{name:action,exact:true}).waitFor();
+          await review.getByText(organization?'audit.organization.view':'commercial.clients.view',{exact:true}).waitFor();
+          await review.getByText(account?target.id:'TeamLead',{exact:true}).waitFor();
+          if(account) await review.getByText(target.name,{exact:true}).waitFor();
+          const description=await review.innerText();
+          assert.ok(description.includes(scope.organizationId) && description.includes(scope.legalEntityId));
+          assert.ok(description.includes(user.userName) && description.includes(user.role));
+          assert.ok(description.includes(organization?'Legal entity access stays unchanged':'across the deployment'));
+          await review.getByRole('button',{name:'Confirm change'}).click();
+          await review.waitFor({state:'hidden'});
+        };
+        for (const permission of ['Admin: permissions.manage','TeamLead: permissions.manage','Admin: audit.organization.view','Admin: audit.deployment.view']) {
+          assert.equal(await page.getByRole('button',{name:permission,exact:true}).isDisabled(),true);
+        }
+        await roleToggle.click();
+        await review.waitFor();
+        await page.keyboard.press('Escape');
+        await review.waitFor({state:'hidden'});
+        assert.equal(await roleToggle.evaluate(el=>el===document.activeElement),true);
+        await page.setViewportSize({width:375,height:812});
+        await page.getByRole('combobox',{name:'Module',exact:true}).selectOption('Commercial');
+        await page.getByLabel('Role to review').selectOption('TeamLead');
+        const search=page.getByRole('searchbox',{name:'Search permissions'});
+        await search.fill('permission-with-no-matches');
+        await page.getByText('No permissions match this module and search.').waitFor();
+        await search.fill('commercial.clients.view');
+        const matrix=page.getByRole('region',{name:'Role permission matrix'});
+        assert.equal(await matrix.getByRole('button').count(),1);
+        assert.ok(await matrix.evaluate(el=>el.scrollWidth<=el.clientWidth));
+        const checkWidth=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+          [...document.querySelectorAll('dialog[open]')].every(d=>d.scrollWidth<=d.clientWidth));
+        await roleToggle.click();
+        await review.waitFor();
+        assert.equal(await checkWidth(),true);
+        await review.getByRole('button',{name:'Keep unchanged'}).click();
+        await review.waitFor({state:'hidden'});
+        assert.equal(writes,0);
+        await page.getByRole('combobox',{name:'Module',exact:true}).selectOption('All');
+        await page.setViewportSize({width:1280,height:860});
+        await search.clear();
         const roleUpdated=page.waitForResponse(response =>
           response.url().endsWith('/api/permissions/roles/TeamLead') && response.request().method()==='PATCH');
         await roleToggle.click();
+        await confirm('Enable role permission');
         assert.equal((await roleUpdated).status(),200);
         await page.getByRole('button',{name:'TeamLead: commercial.clients.view',pressed:true}).waitFor();
         const roleHistory=async ()=> (await pool.query(
@@ -97,6 +145,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           await route.abort('connectionreset');
         });
         await roleToggle.click();
+        await confirm('Disable role permission');
         await page.getByRole('button',{name:'TeamLead: commercial.clients.view',pressed:false}).waitFor();
         assert.deepEqual(await roleHistory(),[{enabled:true},{enabled:false}]);
         assert.equal(roleWrites,1);
@@ -119,11 +168,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         const remove=page.getByRole('button',{name:'Remove',exact:true});
         const refusal=page.waitForResponse(response=>response.url().endsWith('/user-grants/'+grant.id));
         await remove.click();
+        await confirm('Remove extra permission',true);
         assert.equal((await refusal).status(),403);
         await page.getByRole('button',{name:'Remove',exact:true,disabled:false}).waitFor();
         assert.equal((await pool.query('select id from user_permission_grants where id=$1',[grant.id])).rowCount,1);
 
         await remove.click();
+        await confirm('Remove extra permission',true);
         await reload.waitFor();
         assert.equal(await remove.count(),0);
         assert.equal((await pool.query('select id from user_permission_grants where id=$1',[grant.id])).rowCount,0);
@@ -137,12 +188,91 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         const granted=page.waitForResponse(response =>
           response.url().endsWith('/api/permissions/user-grants') && response.request().method()==='POST');
         await page.getByRole('button',{name:'Grant',exact:true}).click();
+        await confirm('Grant extra permission',true);
         const grantedReply=await granted;
         assert.equal(grantedReply.status(),200);
         assert.notEqual((await grantedReply.json()).id,grant.id);
         await remove.waitFor();
+        const auditors=page.getByRole('region',{name:'Organization audit access'});
+        const selectAuditor=auditors.getByLabel('Select user for organization audit access');
+        await selectAuditor.selectOption(target.id);
+        await page.setViewportSize({width:375,height:812});
+        await auditors.getByRole('button',{name:'Designate auditor'}).click();
+        await review.waitFor();
+        assert.equal(await checkWidth(),true);
+        await confirm('Designate organization auditor',true,true);
+        const revoke=auditors.getByRole('button',{name:'Revoke',exact:true});
+        await revoke.waitFor();
+        const readAudit=async()=> (await pool.query(
+          'select id from organization_audit_grants where user_id=$1 and organization_id=$2',[target.id,scope.organizationId],
+        )).rows;
+        const [designation]=await readAudit();
+        assert.ok(designation?.id);
+        let rejectRead=false;
+        await page.route('**/api/permissions/organization-audit-grants',async route=>{
+          if(!rejectRead) return route.continue();
+          rejectRead=false;
+          await route.fulfill({status:200,json:{organizationId:randomUUID(),eligibleUsers:[],grants:[]}});
+        });
+        await page.route('**/api/permissions/organization-audit-grants/'+designation.id,async route=>{
+          assert.equal(route.request().method(),'DELETE');
+          assert.equal((await route.fetch()).status(),200);
+          rejectRead=true;
+          await route.abort('connectionreset');
+        });
+        await revoke.click();
+        await confirm('Revoke organization auditor',true,true);
+        await auditors.getByRole('alert').filter({hasText:'could not be verified for this scope'}).waitFor();
+        assert.equal(await selectAuditor.count(),0);
+        assert.deepEqual(await readAudit(),[]);
+        await auditors.getByRole('button',{name:'Reload organization auditors'}).click();
+        await auditors.getByText('No users are designated for this organization.').waitFor();
+        assert.equal(writes,7);
+
+        await page.setViewportSize({width:1280,height:860});
+        await roleToggle.click();
+        await review.waitFor();
+        await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+        await review.waitFor({state:'hidden'});
+        assert.equal(writes,7);
+        await page.reload({waitUntil:'domcontentloaded'});
+        await roleToggle.click();
+        await review.waitFor();
+        await page.evaluate(()=>{
+          const session=JSON.parse(sessionStorage.getItem('workos_session'));
+          sessionStorage.setItem('workos_session',JSON.stringify({...session,role:'Employee'}));
+        });
+        await review.getByRole('button',{name:'Confirm change'}).click();
+        await page.getByText(/Your session or scope changed/).waitFor();
+        assert.equal(writes,7);
+        assert.deepEqual(await roleHistory(),[{enabled:true},{enabled:false}]);
+
+        await page.reload({waitUntil:'domcontentloaded'});
+        const replaced=randomUUID();
+        await page.route('**/api/permissions/roles/TeamLead',async route=>{
+          await page.evaluate(value=>sessionStorage.setItem('workos_api_token',value),replaced);
+          await route.fulfill({status:401,json:{error:'Synthetic previous session expired.'}});
+        });
+        await roleToggle.click();
+        await confirm('Enable role permission');
+        await page.getByText(/Your session or scope changed/).waitFor();
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_api_token')),replaced);
+        assert.equal(writes,8);
+        assert.equal(await page.getByText('Synthetic previous session expired.').count(),0);
+
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.route('**/login',route=>route.fulfill({status:200,contentType:'text/html',body:'Synthetic sign-in'}));
+        await page.route('**/api/permissions/roles/TeamLead',route=>
+          route.fulfill({status:401,json:{error:'Synthetic current session expired.'}}));
+        await roleToggle.click();
+        await review.getByRole('button',{name:'Confirm change'}).click();
+        await page.waitForURL(baseUrl+'/login');
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_api_token')),null);
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
+        assert.equal(writes,9);
+        assert.deepEqual(await roleHistory(),[{enabled:true},{enabled:false}]);
         assert.deepEqual(pageErrors,[]);
-        console.log('Permission preview roles, delayed responses, sparse role saves, interrupted acknowledgements and grant recovery passed.');
+        console.log('Permission preview roles, delayed responses, sparse role saves, interrupted acknowledgements, grant recovery, reviewed organization auditors, dismissal, stale sessions and current session expiry passed.');
       } finally {
         release.resolve();
       }
