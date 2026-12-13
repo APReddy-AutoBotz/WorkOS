@@ -1072,7 +1072,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await grantForm.getByLabel('Delegation ends UTC').fill(costGrantInput.endsAt);
         await grantForm.getByLabel('Delegation adoption reason').fill('Synthetic confidential candidate delegation');
         const adoption = gp.waitForResponse(r=>new URL(r.url()).pathname===grantRoute && r.request().method()==='POST');
-        await grantForm.getByRole('button',{name:'Record prospective canonical delegation'}).click();
+        await grantForm.getByRole('button',{name:'Review delegation'}).click();
+        const reviewScope = grantForm.getByRole('dialog',{name:'Review delegation'});
+        await reviewScope.getByText(costPolicy.policy.candidateId,{exact:true}).waitFor();
+        await reviewScope.getByRole('button',{name:'Confirm delegation'}).click();
         const costGrant = (await body(adoption,201)).delegation;
         assert.deepEqual(costGrant.definition,costGrantInput);
         const generalAudit = (await pool.query("select new_value from audit_logs where entity_id=$1 and action='Adopt Prospective Canonical Delegation'",[costGrant.id])).rows[0].new_value;
