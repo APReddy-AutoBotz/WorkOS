@@ -252,7 +252,7 @@ export const PlannedUtilization = () => {
       {incomplete && (
         <div role="status" className="mb-5 space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           <p className="font-semibold">Unavailable worker plans: {snapshot?.unavailableCount}</p>
-          <p>Department and practice lead averages are unavailable because project visibility is incomplete.</p>
+          <p>Department and {productConfig.terminology.regionalOwner} averages are unavailable because {productConfig.terminology.project} visibility is incomplete.</p>
           <p>{hasData ? 'Counts, overloads and exports cover visible plans only.' : 'No worker plans are visible for export.'}</p>
         </div>
       )}
@@ -312,11 +312,11 @@ export const PlannedUtilization = () => {
         {/* CD Breakdown / Mix */}
         <div className="bg-white border border-border-light rounded-3xl p-6 shadow-sm flex flex-col">
           <div className="mb-6">
-            <h3 className="text-sm font-bold text-heading">Mix by Practice Lead</h3>
+            <h3 className="text-sm font-bold text-heading">Mix by {productConfig.terminology.regionalOwner}</h3>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-1">{`${productConfig.terminology.regionalOwner} Mapping`}</p>
           </div>
 
-          {!cdChartData.length ? <p className="text-sm text-body">No eligible plans are mapped to a practice lead.</p> :
+          {!cdChartData.length ? <p className="text-sm text-body">No eligible plans with this mapping ({productConfig.terminology.regionalOwner}).</p> :
           <div className="flex-1 flex flex-col justify-center">
             <div className="h-[200px] w-full">
               <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>

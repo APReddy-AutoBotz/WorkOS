@@ -227,7 +227,7 @@ try {
     assert.equal(await kpi(title).getByText(value, {exact: true}).count(), 1, 'existing utilization metrics remain unchanged');
   }
   const departmentChart = chart('Planned Allocation by Department');
-  const directorChart = chart('Mix by Practice Lead');
+  const directorChart = chart('Mix by area coordinator');
   await departmentChart.locator('.recharts-surface').waitFor();
   await directorChart.locator('.recharts-surface').waitFor();
   // Recharts 3.8 portals axis labels into a separate SVG z-index layer. Their
@@ -522,7 +522,7 @@ try {
   assert.equal(await page.getByText(/% Avg\./).count(),0);
   assert.equal(await page.getByText(noOverloadText,{exact:true}).count(),0);
   const partialNotice=page.getByRole('status').filter({hasText:'Unavailable worker plans: 1'});
-  assert.match(await partialNotice.innerText(),/department and practice lead averages/i);
+  assert.match(await partialNotice.innerText(),/department and area coordinator averages are unavailable because portfolio visibility is incomplete/i);
   await expectNarrowFit(partialNotice);
   await bands.selectOption({index:0});
   await expectTableRows(scoped.planned.rows.slice(0,5));
@@ -545,7 +545,15 @@ try {
   assert.equal(await directorChart.getByText('0% Avg.',{exact:true}).count(),1,'a measured zero remains visible');
   assert.equal(await directorChart.getByText('Synthetic Lead B',{exact:true}).count(),0,'no measured plans is not zero');
   assert.equal(await partialNotice.count(),0);
-  const narrowEmpty = await refresh(lastId(restored));
+  const unmapped = await refresh(lastId(restored));
+  const noOwner = bundle('unmapped');
+  noOwner.planned.rows = [employee('unmapped','zero',0,{
+    primaryCountryDirectorId: 'synthetic-unlisted', mappedCountryDirectorIds: [],
+  })];
+  await settle(unmapped, noOwner);
+  await directorChart.getByText('No eligible plans with this mapping (area coordinator).',{exact:true}).waitFor();
+  assert.equal(await directorChart.locator('.recharts-surface').count(),0);
+  const narrowEmpty = await refresh(lastId(unmapped));
   await settle(narrowEmpty, bundle('narrow-empty', {empty: true}));
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status'));

@@ -978,6 +978,6 @@ Disabling Teams closes mapping and action APIs and optional Teams delivery. Requ
 
 ## Verify planned utilization coverage
 
-Run the planned utilization reader and browser checks against the compiled local fixture server. With an unavailable plan, verify that department and practice lead charts disappear, the overview reports unavailable averages and visible worker details remain exportable. If only inactive or excluded rows remain, check that the export action is disabled. Restore full visibility and compare a lead with one measured zero to a lead with no measured plans.
+Run the planned utilization reader and browser checks against the compiled local fixture server. With an unavailable plan, verify that department and practice lead charts disappear, the overview reports unavailable averages and visible worker details remain exportable. If only inactive or excluded rows remain, check that the export action is disabled. Restore full visibility and compare a lead with one measured zero to a lead with no measured plans. Change the regional owner and project terms. Verify the configured names in the coverage notice, chart heading and empty mapping message.
 
 This correction changes the compatibility frontend and its locked router dependencies. No data migration is required. Keep the router patch when reverting the presentation. Suspend use of partial-coverage charts until the correction is restored. Retain the original server coverage checks and export history.
