@@ -115,6 +115,12 @@ Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposa
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
 
+## Verify invoice attestation
+
+Run `node tests/invoice-billing-confirmation-journey-browser-smoke.mjs` with Chromium and a disposable PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Change the batch after typing a reference and verify the next inspection starts blank. Edit either input after checking the attestation and verify submission requires a new check. Simulate a lost response and verify the original receipt can be fetched while new submissions remain disabled.
+
+Rollback restores the previous client behavior. Require a manual reference check for each selected batch if reverted. Preserve downstream evidence and audit receipts. A timeout alone is insufficient reason to submit again.
+
 ## Verify billing reconciliation
 
 Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL administrator URL in `WORKOS_TEST_DATABASE_URL`. The journey loads the production stylesheet, reconciles a synthetic confirmed item, compares portfolio totals with the engagement response and checks the exception export block and denied scopes.

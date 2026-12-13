@@ -39,6 +39,30 @@
 }
 
 @layer components {
+  .invoice-confirmation {
+    overflow-wrap: anywhere;
+  }
+
+  .invoice-confirmation :is(label, dt) {
+    @apply min-w-0 text-sm font-semibold text-heading;
+  }
+
+  .invoice-confirmation :is(select, input:not([type="checkbox"])) {
+    @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .invoice-confirmation button {
+    @apply min-h-11 max-w-full cursor-pointer rounded-lg bg-heading px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600;
+  }
+
+  .invoice-confirmation :is(button, input, select):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  .invoice-confirmation [role="alert"] {
+    @apply text-red-800;
+  }
+
   .period-controls :is(label, dt) {
     @apply min-w-0 text-sm font-semibold text-heading;
   }
