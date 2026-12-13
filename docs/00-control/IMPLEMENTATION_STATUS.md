@@ -1,5 +1,9 @@
 # WorkOS implementation status
 
+## CI status reporting
+
+The proposed default-branch workflow can report completed full CI to the commit status API. Activation, a fresh same-repository run against main and an observed matching status are still required. Review decisions, required checks, owner authorization and Finance acceptance remain separate.
+
 ## Launch acceptance checkpoint
 
 **Candidate for finance review and buyer rehearsal.** Main revision `53dbf2ce4ad91858b50af41aebc254cc26498cda` includes the employee correction workflow, deployment audit fixes and two-user fixed-fee cost reconciliation through #411. All four main-branch CI jobs passed. The application job included 125 steps covering commercial workflows, database recovery, container startup and packaging. [Main CI run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709)

@@ -1,5 +1,14 @@
 # WorkOS Release and Operations Runbook
 
+## Verify CI status reporting
+
+GitHub exposes check runs and [commit statuses](https://docs.github.com/en/rest/commits/statuses) separately. With no status contexts the controller can still see pending after CI passes. The reporter publishes one context, `WorkOS CI / full verification`. It conveys only the CI result.
+
+1. Review the new workflow as a privileged change. It requires an independently authorized integration before it can run on the default branch. GitHub dispatches [workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) there. The reporter reads only the default branch script, uses read access for Actions, contents and pull requests and grants write access only for statuses. Never execute PR code, download artifacts or restore caches in this job.
+2. After integration, run full WorkOS CI on a same-repository pull request targeting current main. Inspect the reporter log. Compare the head, base and attempt URL with the open PR and the job list. Check `gh api repos/{owner}/{repo}/commits/HEAD_SHA/status` with the actual SHA. Verify the context, result, target URL and combined state alongside all current check runs.
+3. Missing required jobs, skipped jobs, incomplete results or failures cannot produce success. A changed CI definition, stale revision, superseded run, ambiguous PR or incomplete API page stops publication. Investigate the failed check and refresh the run against current main. Changes to the CI definition require separate review and authorized integration. A prior status alone cannot prove currency. Never post a substitute status manually.
+4. Confirm repository review rules, independent review, unresolved threads, required checks and exact owner authorization separately before any merge. This workflow cannot approve or merge. For rollback disable the reporting workflow, revert its files and CI test step, preserve prior evidence and pause integration until a fresh verified result is available.
+
 ### Rejecting a request
 
 In the shared approval inbox or team leave calendar, select Reject and enter the reason for the requester. Cancel the prompt to leave the request pending. The recorded reason appears alongside the rejected status in Approval History and on the worker’s leave request. For generic approvals opened through a Teams link, enter a decision comment before selecting Execute Action. A missing reason leaves the link available for retry.
