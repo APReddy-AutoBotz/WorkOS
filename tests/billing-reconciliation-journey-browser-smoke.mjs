@@ -1,3 +1,4 @@
+import {verifyCreditNoticeRecovery} from './support/credit-notice-recovery.mjs';
 import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
@@ -2047,10 +2048,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await exportUi.getByLabel('Invoice CSV schema').selectOption('workos.invoice-credit-csv/1');
             await exportUi.getByLabel('I inspected the final approval, retained lineage and control total').check();
             await exportUi.getByLabel('Invoice CSV reason').fill('Synthetic signed credit export');
+            await pool.query(`
+              create function refuse_credit_event() returns trigger language plpgsql as $$
+              begin raise exception 'Synthetic credit event refusal' using errcode='INC02'; end $$;
+              create trigger refuse_credit_event before insert on invoice_export_notice_events
+              for each row execute function refuse_credit_event()`);
             const creditResponse=wait(requester.p,'/api/v1/invoice-csv/exports','POST');
             await exportUi.getByRole('button',{name:'Accept invoice CSV artifact'}).click();
             const exportedCredit=(await body(creditResponse,201)).artifact;
             assert.equal(exportedCredit.total,receipt.amount);
+            await pool.query('drop trigger refuse_credit_event on invoice_export_notice_events; drop function refuse_credit_event()');
+            const failedCredit = (await pool.query(
+              'select id from invoice_export_notice_producer_failures where artifact_id=$1',[exportedCredit.id],
+            )).rows[0];
+            assert(failedCredit, 'Credit export should retain the producer failure');
+            await verifyCreditNoticeRecovery({
+              actor: recoverActor, engagement: roots.engagement.id, batch: finalDraft.batchId,
+              failure: failedCredit.id, invoiceRequest: recovered.recovery.requestId,
+            });
             const downloadingCredit=requester.p.waitForEvent('download');
             await exportUi.getByRole('button',{name:'Download verified invoice CSV'}).click();
             assert.deepEqual(await readFile(await (await downloadingCredit).path()),Buffer.from(exportedCredit.payloadBase64,'base64'));
