@@ -8,12 +8,25 @@ const settings = count => ({
   expectedWeeklyHours: count, utilizationThresholdHigh: 100, utilizationThresholdLow: 80, benchThreshold: 20,
 });
 
-async function verifyLegalEntityProfileAudit({pool,databaseUrl,identities}){
-  await withCommercialApi({databaseUrl,identities,timeZone:'Asia/Kolkata'},async({request})=>{
-    const base='/api/v1/organization-setup/legal-entities';
+async function withOffsetDatabase({pool,databaseUrl,identities},test){
+  // Put the API database session on a different calendar day from UTC
+  // at any hour without changing the shared database or host.
+  const apiUrl=new URL(databaseUrl);
+  const {rows:[{zone}]}=await pool.query(`select case
+    when extract(hour from now() at time zone 'UTC') < 12 then 'Etc/GMT+12'
+    else 'Pacific/Kiritimati' end as zone`);
+  apiUrl.searchParams.set('options','-c timezone='+zone);
+  await withCommercialApi({databaseUrl:apiUrl.toString(),identities,timeZone:'Asia/Kolkata'},async({request})=>{
     const {today,tomorrow}=(await pool.query(`select (now() at time zone 'UTC')::date::text today,
       ((now() at time zone 'UTC')::date+1)::text tomorrow`)).rows[0];
-    const originalDate='2000-01-01';
+    await test({request,today,tomorrow});
+  });
+}
+
+async function verifyLegalEntityProfileAudit({pool,databaseUrl,identities}){
+  await withOffsetDatabase({pool,databaseUrl,identities},async({request,today,tomorrow})=>{
+    const base='/api/v1/organization-setup/legal-entities';
+    const originalDate=today;
     const fields={code:'SYN-LEGAL-DATE-AUDIT',legalName:'Synthetic original legal name',
       reportingCurrency:'USD',address:{line1:'Synthetic registered address',city:'Synthetic city',countryCode:'US'},
       status:'Active',registrationIdentifier:'SYN-LEGAL-AUDIT-REG',taxIdentifier:'SYN-LEGAL-AUDIT-TAX',effectiveFrom:originalDate};
@@ -56,6 +69,12 @@ async function verifyLegalEntityProfileAudit({pool,databaseUrl,identities}){
     assert.equal(publication.new_value.profile.id,versions[1].id);
     assert.equal(publication.new_value.profile.effective_from,tomorrow);
     assert.deepEqual(publication.old_value.entity,publication.new_value.entity,'future scheduling preserves current entity authority');
+    const discoverName=async()=>{
+      const scopes=await request('/api/v1/auth/organization-scopes');
+      assert.equal(scopes.status,200);
+      return scopes.body.find(x=>x.legalEntityId===id)?.legalEntityName;
+    };
+    assert.equal(await discoverName(),fields.legalName,'scope discovery uses the current UTC profile');
     assert.ok(closure.operation_id);
     assert.equal(closure.operation_id,publication.operation_id);
     for(const row of [closure,publication]){
@@ -74,6 +93,9 @@ async function verifyLegalEntityProfileAudit({pool,databaseUrl,identities}){
     assert.equal((await publish({...fields,effectiveFrom:'1999-01-01'})).status,409);
     const corrected=await publish({...fields,legalName:'Synthetic same-date correction'});
     assert.equal(corrected.status,200,JSON.stringify(corrected.body));
+    assert.equal(await discoverName(),'Synthetic same-date correction');
+    assert.equal((await pool.query('select name from legal_entities where id=$1',[id])).rows[0].name,
+      'Synthetic same-date correction','a correction effective today updates current authority');
     assert.deepEqual((await readProfiles()).map(row=>[row.effective_from,row.effective_to]),
       [[originalDate,today],[tomorrow,null]]);
     assert.equal((await readAudit()).filter(row=>row.action===closure.action).length,1);
@@ -81,7 +103,7 @@ async function verifyLegalEntityProfileAudit({pool,databaseUrl,identities}){
   console.log('Legal entity version audit scope, rollback and live-date boundaries passed with an Asia/Kolkata API.');
 }
 
-await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => {
+await withCommercialDraftingApi(async ({pool, request, identities, actorId, databaseUrl}) => {
   await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
     values ('Admin','settings.manage',true),('Employee','settings.manage',false)
     on conflict(role_name,permission_key) do update set enabled=excluded.enabled`);
@@ -314,6 +336,20 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   verifyCalendarAudit(await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id]),
     'Close Superseded Calendar Holiday Version','Update Calendar Holiday',holiday.body,holidayUpdate.body,'2030-02-28');
 
+  await withOffsetDatabase({pool,databaseUrl,identities},async({request:send,today,tomorrow})=>{
+    const name='Synthetic current organization';
+    for(const effectiveFrom of [today,tomorrow]){
+      const result=await send('/api/v1/organization-setup/profile',{method:'PUT',body:{
+        name:effectiveFrom===today?name:'Synthetic next organization',legalName:'Synthetic legal name',
+        productDisplayName:'Synthetic product',supportContact:'support@example.invalid',defaultLocale:'en-US',
+        defaultTimeZone:'UTC',baseCurrency:'USD',fiscalYearStart:'01-01',defaultWeekStart:1,effectiveFrom}});
+      assert.equal(result.status,200,JSON.stringify(result.body));
+      assert.equal((await pool.query('select name from organizations where id=$1',[fixture.organizationId])).rows[0].name,name);
+      const scopes=await send('/api/v1/auth/organization-scopes');
+      assert.equal(scopes.status,200);
+      assert.equal(scopes.body.find(x=>x.organizationId===fixture.organizationId)?.organizationName,name);
+    }
+  });
   const configurationDate='2040-01-01';
   await checkReportingPeriodDates(pool, request, identities, fixture);
   await checkSetupRetirementDates(pool, request);
