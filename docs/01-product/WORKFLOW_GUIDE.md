@@ -225,6 +225,16 @@ T&M billing cancellations apply to the inspected review stage. If another review
 
 A finance preparer can assess an empty T&M invoice draft and send an in-app notice to its recorded owner and preparer. When one person holds both roles, they receive one notice with both reasons. [Invoice action notices](../tasks/WOS-06-INVOICE-ACTION-REQUIRED.md)
 
+#### Reverse an exported line and register the credit
+
+In **Invoice CSV export**, retrieve the retained file, select the original line and choose **Check reversal request**. Enter a reason and choose **Review full line reversal**. Check the amount, line, batch state and export artifact. **Request full line reversal** records the request. The line remains reserved. Check the reviewers and submit the request for independent review.
+
+When a pending review needs a replacement, check its reviewers again. If replacement is available, enter a reason and choose **Review replacement**. Check the current review ID, new policy and first reviewer. **Replace pending review** closes the current review and starts another. Earlier decisions remain available in the review history.
+
+After approval, choose **Inspect corrective billing eligibility**. If a credit already exists, use its receipt. Otherwise enter the reason and choose **Review credit issuance**. Compare the signed credit, UTC eligibility date, original event and approval with your records. **Issue approved-unbilled credit** creates the register item. Export requires an approved correction batch.
+
+At each confirmation, **Cancel** or Escape keeps your reason for editing. After an interrupted submission, inspect the same line and check the current receipt before trying again.
+
 #### Check a discount or write-off
 
 Retrieve the retained invoice CSV, select the exported line and choose **Check reversal request**. Check the remaining balance and currency. Enter the adjustment type, amount and reason. Choose **Review adjustment** and compare the line ID, original charge, amount and reason with your evidence. **Edit adjustment** returns to the entered details without sending them.

@@ -1,3 +1,4 @@
+import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {runMigrations} from '../server/migrate.mjs';
 import {verifyPurchaseOrderNotices} from './support/purchase-order-risk-delivery.mjs';
 import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDependencies} from '../server/modules/commercial-drafting/closure-approved-credits.mjs';
@@ -1400,9 +1401,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await withIncompleteReversalAudit(pool,requestFullReversal);
             assert.equal(ok(await request(reversalBase,{identity:ids.requester})).request,null);
           }
-          await exportUi.getByLabel('Full reversal reason').fill(reversalReason);
           const sentReversal=wait(requester.p,reversalBase,'POST');
-          await exportUi.getByRole('button', { name: 'Request full line reversal' }).click();
+          await confirmCorrection(requester.p, {
+            title:'Review full line reversal', action:'Request full line reversal',
+            reasonLabel:'Full reversal reason', reason:reversalReason,
+            evidence:[reversalLineId, artifact.id, 'Exported'], narrow:true,
+          });
           const requestedReversal=(await body(sentReversal,201)).request;
           assert.equal(ok(await requestFullReversal()).replayed,true);
           const reversalAudit={scope:f,actor:ids.requester,reason:reversalReason};
@@ -1916,9 +1920,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await exportUi.getByRole('button',{name:'Check reversal request'}).click();
             await checkRoute.click();
             await exportUi.getByRole('button',{name:'Inspect corrective billing eligibility'}).click();
-            await exportUi.getByLabel('Credit issuance reason').fill(creditCommand.reason);
             const sentCredit=wait(requester.p,creditPath,'POST');
-            await exportUi.getByRole('button',{name:'Issue approved-unbilled credit'}).click();
+            await confirmCorrection(requester.p, {
+              title:'Review credit issuance', action:'Issue approved-unbilled credit',
+              reasonLabel:'Credit issuance reason', reason:creditCommand.reason, narrow:true,
+              evidence:[evidence.lineId,creditCommand.decisionId,creditCommand.eligibleOn+' UTC',
+                inspectedCredit.source.currency+' '+inspectedCredit.source.amount,inspectedCredit.source.originalEventId],
+            });
             await exportUi.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
             const receipt = ok(await creditView()).receipt;
             assert.equal(ok(await issueCredit()).replayed,true);

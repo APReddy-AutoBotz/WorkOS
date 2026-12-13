@@ -2,6 +2,7 @@ import { hasRatePermission } from '../services/rateCandidates';
 import { useState } from 'react';
 import { invoiceCsv, type SubmittedReversalReview, type InvoiceReversalRoute, type ReversalCredit, type InvoiceCsvArtifact, type InvoiceCsvSource, type InvoiceLineReversalRequest } from '../services/invoiceCsv';
 import type { RateContext } from '../services/rateCandidates';
+import { InvoiceCorrectionReview } from './InvoiceCorrectionReview';
 
 export function InvoiceLineReversal({ source, state, artifact, run, disabled }: {
   key?: string; source: InvoiceCsvSource; state: 'Exported' | 'Billed/Confirmed'; artifact: InvoiceCsvArtifact;
@@ -141,9 +142,13 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
       </>}
     </fieldset>}
     {adjustments.map(item => <button type="button" key={item.id} onClick={() => choose(item)}>{item.kind} {balance?.currency} {item.amount} · {item.reason}</button>)}
-    {receipt === null && <>
+    {receipt === null && charge && <>
       <label>Full reversal reason <input value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} /></label>
-      <button type="button" disabled={reason.trim().length < 3} onClick={submit}>Request full line reversal</button>
+      <InvoiceCorrectionReview title="Review full line reversal" action="Request full line reversal"
+        impact="This records a request for the entire charge. The original line stays reserved. Submit the request separately for independent review."
+        amountLabel={`Original charge · Line ${charge.sequence}`} amount={charge.amount} currency={charge.currency}
+        lineId={line} reason={reason} details={[['Batch state', state], ['Export artifact', artifact.id]]}
+        onConfirm={submit} />
     </>}
     {receipt && <p role="status">{receipt.kind ? receipt.kind + ' requested' : 'Reversal requested'} · {receipt.id} · {receipt.createdAt} · {receipt.reason}</p>}
     {receipt && <button type="button" onClick={inspectRoute}>{receipt.kind ? 'Check adjustment reviewers' : 'Check reversal reviewers'}</button>}
@@ -162,13 +167,22 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
     {route?.status === 'REVIEWERS_UNAVAILABLE' && <p>The named reviewers do not meet current access or independence requirements.</p>}
     {route?.status === 'AVAILABLE' && <div>
       <p>Review policy {route.policyId} · effective {route.effectiveFrom}</p>
-      {recovery && review && <fieldset>
+      {recovery && review && receipt && charge && <fieldset>
         <legend>Replace pending correction review</legend>
         <p>The current review will close when the new independent review opens.</p>
         <label>Reason for replacing correction review
           <input maxLength={1000} value={replacementReason} onChange={e=>setReplacementReason(e.target.value)}/>
         </label>
-        <button type="button" disabled={replacementReason.trim().length<3} onClick={replaceReview}>Replace pending review</button>
+        <InvoiceCorrectionReview title="Review replacement" action="Replace pending review"
+          impact="This closes the pending review and starts a new independent review. Previous decisions remain in history."
+          amountLabel={receipt.kind ?? 'Full line reversal'} amount={receipt.amount ?? charge.amount}
+          currency={charge.currency} lineId={line} reason={replacementReason}
+          details={[
+            ['Current review', review.id],
+            ['New policy', route.policyId],
+            ['First reviewer', route.stages[0].role + ' · ' + route.stages[0].userId],
+          ]}
+          onConfirm={replaceReview} />
       </fieldset>}
       {canSubmit && <button type="button" onClick={submitReview}>{receipt?.kind ? 'Submit adjustment for independent review' : 'Submit reversal for independent review'}</button>}
       <ol>{route.stages.map(stage => <li key={stage.userId}>{stage.role} · {stage.userId}</li>)}</ol>
@@ -201,7 +215,16 @@ function CorrectiveEligibility({batch,lineId,requestId,reviewId,run,adjustmentAm
         : <><p>UTC eligibility date {credit.eligibleOn}</p>
           {hasRatePermission('commercial.reversal_eligibility.create') && <>
             <label>Credit issuance reason <input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
-            <button type="button" disabled={reason.trim().length<3} onClick={issue}>Issue approved-unbilled credit</button>
+            <InvoiceCorrectionReview title="Review credit issuance" action="Issue approved-unbilled credit"
+              impact="This registers the approved credit for billing. A separate correction batch must be approved before export."
+              amountLabel={adjustmentAmount ? 'Adjustment credit' : 'Full reversal credit'}
+              amount={credit.source.amount} currency={credit.source.currency} lineId={lineId} reason={reason}
+              details={[
+                ['Eligible on', credit.eligibleOn + ' UTC'],
+                ['Original event', credit.source.originalEventId],
+                ['Approval', credit.source.decisionId],
+              ]}
+              onConfirm={issue} />
           </>}
         </>}
     </div>}
