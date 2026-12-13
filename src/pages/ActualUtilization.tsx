@@ -4,7 +4,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { KPIStrip } from '../components/ui/KPIStrip';
 import { Badge } from '../components/ui/Badge';
 import { timesheetService, adminService, utilizationReportService } from '../services/api';
-import type { Employee, TimesheetSummary, KPIData, SystemSettings } from '../types';
+import type { Employee, TimesheetSummary, KPIData, SystemSettings, UtilizationReport } from '../types';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import {
   Download,
@@ -35,7 +35,7 @@ function logPercentLabel(sheet: TimesheetSummary, actual: number | null) {
   return actual === null ? 'Unavailable' : formatPercent(actual);
 }
 
-function MissingLogWorkers({ workers }: { workers: Employee[] }) {
+function MissingLogWorkers({ workers }: { workers: Pick<Employee,'id'|'name'>[] }) {
   const [page, setPage] = useState<number | null>(null);
   const pageSize = 25;
   if (!workers.length) return null;
@@ -56,7 +56,7 @@ function MissingLogWorkers({ workers }: { workers: Employee[] }) {
 }
 
 type ActualStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type ActualSnapshot = { employees: Employee[]; timesheets: TimesheetSummary[]; settings: SystemSettings };
+type ActualSnapshot = { employees: Employee[]; timesheets: TimesheetSummary[]; settings: SystemSettings; unavailablePlans: NonNullable<UtilizationReport['unavailablePlans']> };
 type ActualResult = {
   generation: number;
 } & ({ status: 'ready'; snapshot: ActualSnapshot } | { status: Exclude<ActualStatus, 'ready'>; snapshot: null });
@@ -73,7 +73,7 @@ export const readActualUtilization = async (): Promise<ActualSnapshot> => {
   if (!report || !Array.isArray(report.rows) || !Array.isArray(timesheets) || !settings) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees: report.rows, timesheets, settings };
+  return { employees: report.rows, timesheets, settings, unavailablePlans: report.unavailablePlans ?? [] };
 };
 
 export const ActualUtilizationStatus = ({ status, retry }: { status: ActualStatus; retry: () => void }) => {
@@ -126,7 +126,7 @@ export const ActualUtilization = () => {
   const employees = snapshot?.employees || [];
   const timesheets = snapshot?.timesheets || [];
   const settings = snapshot?.settings || null;
-  const hasData = status === 'ready' && (employees.length > 0 || timesheets.length > 0);
+  const hasData = status === 'ready' && (employees.length > 0 || timesheets.length > 0 || Boolean(snapshot?.unavailablePlans.length));
   const canExport = status === 'ready' && mounted.current && result.generation === requestVersion.current;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
@@ -158,8 +158,8 @@ export const ActualUtilization = () => {
   const eligibleWorkers = useMemo(() => getUtilizationEligibleEmployees(employees), [employees]);
   const missingWorkers = useMemo(() => {
     const logged = new Set(periodTimesheets.map(sheet => sheet.employeeId));
-    return eligibleWorkers.filter(worker => !logged.has(worker.id)).sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  }, [eligibleWorkers, periodTimesheets]);
+    return [...eligibleWorkers,...(snapshot?.unavailablePlans ?? [])].filter(worker => !logged.has(worker.id)).sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }, [eligibleWorkers, periodTimesheets, snapshot]);
   const scopedTimesheets = useMemo(() => periodTimesheets.filter(sheet => statusFilter === 'Consolidated'
     || (statusFilter === 'Approved Only' && sheet.status === 'Approved')
     || (statusFilter === 'Pending Review' && sheet.status === 'Submitted')), [periodTimesheets, statusFilter]);
@@ -169,7 +169,7 @@ export const ActualUtilization = () => {
   }, [scopedTimesheets, searchQuery]);
 
   const kpis = useMemo<KPIData[]>(() => {
-    if (employees.length === 0) return [];
+    if (employees.length === 0 && !snapshot?.unavailablePlans.length) return [];
 
     const active = eligibleWorkers;
 
@@ -191,7 +191,8 @@ export const ActualUtilization = () => {
       const actual = logPercent(latestApprovedByEmployee.get(employee.id)!, settings?.expectedWeeklyHours);
       return actual === null ? [] : [Math.abs(employee.plannedUtilization - roundMetric(actual))];
     });
-    const loggingVariance = variances.length ? variances.reduce((sum, gap) => sum + gap, 0) / variances.length : null;
+    const incompleteVariance = snapshot?.unavailablePlans.some(worker=>latestApprovedByEmployee.has(worker.id));
+    const loggingVariance = !incompleteVariance && variances.length ? variances.reduce((sum, gap) => sum + gap, 0) / variances.length : null;
 
     return [
       { title: 'Avg. Actual Util.', value: avgActual === null ? 'Unavailable' : formatPercent(avgActual), icon: 'Zap' },
@@ -201,18 +202,19 @@ export const ActualUtilization = () => {
       { title: 'Logging Variance', value: loggingVariance === null ? 'Unavailable' : formatPercent(loggingVariance), icon: 'AlertTriangle' },
       { title: 'Workers Without Logs', value: missingWorkers.length, icon: 'Clock' }
     ];
-  }, [employees, eligibleWorkers, missingWorkers, scopedTimesheets, settings]);
+  }, [employees, eligibleWorkers, missingWorkers, scopedTimesheets, settings, snapshot]);
 
   const weeklyReconciliation = useMemo(() => {
     const active = eligibleWorkers;
     const activeById = new Map(active.map(employee => [employee.id, employee]));
+    const eligibleIds = new Set([...activeById.keys(), ...(snapshot?.unavailablePlans.map(worker=>worker.id) ?? [])]);
     const weeks = Array.from(new Set<string>(scopedTimesheets.map(timesheet => timesheet.weekEnding)))
       .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
       .slice(0, 6);
 
     return weeks.map(weekEnding => {
       const weekSheets = scopedTimesheets.filter(timesheet => timesheet.weekEnding === weekEnding);
-      const submittedSheets = periodTimesheets.filter(sheet => sheet.weekEnding === weekEnding && sheet.status !== 'Draft' && activeById.has(sheet.employeeId));
+      const submittedSheets = periodTimesheets.filter(sheet => sheet.weekEnding === weekEnding && sheet.status !== 'Draft' && eligibleIds.has(sheet.employeeId));
       const approvedSheets = weekSheets.filter(timesheet => timesheet.status === 'Approved');
       const submittedEmployeeIds = new Set<string>(submittedSheets.map(timesheet => timesheet.employeeId));
       const approvedEmployeeIds = new Set<string>(approvedSheets.map(timesheet => timesheet.employeeId));
@@ -231,11 +233,11 @@ export const ActualUtilization = () => {
         planned: planned === null ? null : Math.round(planned),
         actual: actual === null ? null : Math.round(actual),
         gap: actual === null || planned === null ? null : Math.round(actual - planned),
-        coverage: active.length ? Math.round((submittedEmployeeIds.size / active.length) * 100) : null,
+        coverage: eligibleIds.size ? Math.round((submittedEmployeeIds.size / eligibleIds.size) * 100) : null,
         pending: weekSheets.filter(timesheet => timesheet.status === 'Submitted').length,
       };
     });
-  }, [eligibleWorkers, periodTimesheets, scopedTimesheets, settings]);
+  }, [eligibleWorkers, periodTimesheets, scopedTimesheets, settings, snapshot]);
 
   const varianceWatchlist = useMemo(() => {
     const expectedWeeklyHours = settings?.expectedWeeklyHours;
@@ -365,6 +367,7 @@ export const ActualUtilization = () => {
 
       <p>Compatibility report: retained legacy billable/global-hours figures. The governed selected-period calculation is separate.</p><button className="rounded border p-2" onClick={()=>setBasis('governed')}>Use governed period</button>
       <ActualUtilizationStatus status={status} retry={loadReport} />
+      {Boolean(snapshot?.unavailablePlans.length) && <p role="status">Approved actuals remain available. Plan comparisons require complete project visibility for each worker.</p>}
       {status === 'ready' && !hasData && (
         <div className="space-y-4 rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           <p role="status">No actual utilization data was returned.</p>

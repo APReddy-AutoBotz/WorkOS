@@ -1,5 +1,9 @@
 # Changelog
 
+## Utilization reporting
+
+Withhold incomplete plans and their averages across reporting and CSV downloads. Distinguish unmeasured groups from workers with a measured zero plan. Approved hours retain their own scope.
+
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
 ## [Unreleased]

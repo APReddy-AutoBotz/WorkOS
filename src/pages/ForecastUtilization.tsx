@@ -49,6 +49,7 @@ type ForecastSnapshot = {
   sourceDate: string;
   horizonDate: string;
   forecastReportEmployees: Employee[];
+  unavailableCount: number;
 };
 type ForecastResult = {
   generation: number;
@@ -70,7 +71,10 @@ export const readForecastUtilization = async (horizonMonths: number): Promise<Fo
     || nativeCheckpoint(report.sourceDate, horizonMonths) !== report.asOfDate) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees, projects, allocations, settings, sourceDate: report.sourceDate, horizonDate: report.asOfDate, forecastReportEmployees: report.rows };
+  const unavailable = new Set(report.unavailablePlans?.map(worker => worker.id));
+  return { employees: employees.filter(worker => !unavailable.has(worker.id)), projects,
+    allocations: allocations.filter(row => !unavailable.has(row.employeeId)), settings, sourceDate: report.sourceDate,
+    horizonDate: report.asOfDate, forecastReportEmployees: report.rows, unavailableCount: unavailable.size };
 };
 
 export const ForecastUtilizationStatus = ({ status, retry }: { status: ForecastStatus; retry: () => void }) => {
@@ -166,7 +170,7 @@ export const ForecastUtilization = () => {
   }, [forecastReportEmployees]);
 
   const supplyDemandData = useMemo(() => {
-    if (employees.length === 0) return [];
+    if (employees.length === 0 || snapshot?.unavailableCount) return [];
     return forecastPoints.map(point => {
       const eligibleIds = new Set(employees.filter(employee =>
         isUtilizationEligibleEmployee(employee, allocations, projects, point.iso, true)
@@ -188,7 +192,7 @@ export const ForecastUtilization = () => {
         projectsBelowFullAllocation: [...projectLoads.values()].filter(load => load < 100).length,
       };
     });
-  }, [employees, allocations, projects, forecastPoints]);
+  }, [employees, allocations, projects, forecastPoints, snapshot?.unavailableCount]);
 
   const forecastRows = useMemo(() => {
     return employees
@@ -244,14 +248,14 @@ export const ForecastUtilization = () => {
     const futureBench = horizonForecasts.filter(value => value === 0).length;
     const horizonPoint = supplyDemandData.at(-1);
     return [
-      { title: 'Projected Avg. Util.', value: forecastRows.length ? formatPercent(projectedAvg) : 'Unavailable', icon: 'TrendingUp' },
+      { title: 'Projected Avg. Util.', value: forecastRows.length && !snapshot?.unavailableCount ? formatPercent(projectedAvg) : 'Unavailable', icon: 'TrendingUp' },
       { title: 'Projects below 100% allocation', value: horizonPoint?.capacity ? horizonPoint.projectsBelowFullAllocation : 'Unavailable', icon: 'Users' },
       { title: 'Overload Risk', value: peakForecasts.filter(value => value > settings.utilizationThresholdHigh).length, icon: 'AlertTriangle' },
       { title: 'Future Bench', value: futureBench, icon: 'Briefcase' },
       { title: 'Demand Pressure', value: !highPressureMonth ? 'Unavailable' : highPressureMonth.pressure > 90 ? 'Above threshold' : 'Within threshold', icon: 'Activity' },
       { title: 'Active Horizon', value: horizon, icon: 'Calendar' }
     ];
-  }, [employees, horizon, horizonDate, forecastRows, supplyDemandData, settings, highPressureMonth]);
+  }, [employees, horizon, horizonDate, forecastRows, supplyDemandData, settings, highPressureMonth, snapshot?.unavailableCount]);
 
   const rollOffs = useMemo(() => {
     if (!sourceDate || !horizonDate) return [];
@@ -359,6 +363,7 @@ export const ForecastUtilization = () => {
       />
 
       <ForecastUtilizationStatus status={status} retry={() => loadReport()} />
+      {Boolean(snapshot?.unavailableCount) && <p role="status">Worker forecasts and exports cover complete project visibility across this horizon. Unavailable worker plans: {snapshot?.unavailableCount}. Portfolio pressure is unavailable.</p>}
       {status === 'ready' && !hasData && (
         <div className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           <p role="status">No forecast utilization data was returned.</p>
@@ -411,7 +416,7 @@ export const ForecastUtilization = () => {
               </BarChart>
             </ResponsiveContainer> : (
               <div role="status" className="h-full flex items-center justify-center text-center text-xs font-bold text-slate-400">
-                No capacity and demand checkpoints were returned for this horizon.
+                {snapshot?.unavailableCount ? 'Capacity and demand require complete project visibility.' : 'No capacity and demand checkpoints were returned for this horizon.'}
               </div>
             )}
           </div>

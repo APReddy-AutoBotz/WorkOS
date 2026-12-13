@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Verify utilization coverage
+
+Use a scoped lead with a worker assigned to both a visible and a hidden project. Confirm the planned percentage, project count and band are unavailable for that worker in the response and cannot be recovered from the export. Check the forecast through the horizon end. The planned screen explains the coverage gap and suppresses both breakdown charts. Other visible plans and independently authorized actuals remain available.
+
+Repeat with complete project visibility. A measured zero contributes to the group average. A practice lead with no eligible workers has no average. Run the native forecast PostgreSQL check and planned, actual, forecast and overview browser journeys. If visibility regresses, restrict affected reports and exports until the server and client pass together. Keep the server scope checks in place during any presentation rollback. No schema change.
+
 ### Rejecting a request
 
 In the shared approval inbox or team leave calendar, select Reject and enter the reason for the requester. Cancel the prompt to leave the request pending. The recorded reason appears alongside the rejected status in Approval History and on the worker’s leave request. For generic approvals opened through a Teams link, enter a decision comment before selecting Execute Action. A missing reason leaves the link available for retry.

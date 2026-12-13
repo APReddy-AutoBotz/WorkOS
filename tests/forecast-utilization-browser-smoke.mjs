@@ -730,6 +730,15 @@ try {
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status').filter({hasText: emptyText}));
 
+  const partial = await refresh(lastId(narrowEmpty));
+  const partialData = bundle('partial');
+  partialData.forecast.unavailablePlans = [partialData.employees.find(person=>person.id==='partial-gamma')];
+  await settle(partial, partialData);
+  await page.getByRole('status').filter({hasText:'Unavailable worker plans: 1'}).waitFor();
+  const completeRows = golden.filter(row=>row.suffix!=='gamma');
+  await expectRows('partial',3,completeRows);
+  await expectExport('Forecast Report','partial',3,completeRows);
+
   const calls = await page.evaluate(() => window.forecastHarness.calls);
   assert.equal(calls.length % 5, 0);
   for (let index = 0; index < calls.length; index += 5) {
