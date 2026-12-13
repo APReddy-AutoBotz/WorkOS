@@ -38,13 +38,41 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    }
    await page.getByRole('alert').filter({hasText:'Governance settings could not be loaded'}).waitFor();
    await page.getByRole('button',{name:'Retry loading settings',exact:true}).click();
-   const high=page.locator('input[type="number"]').first();await high.fill('117');
+   const high=page.getByLabel('Over-allocation Trigger (%)',{exact:true});
+   await high.waitFor();
+   const setup=page.getByRole('region',{name:'Organization setup readiness'});
+   const readiness=await request('/api/organization-setup/readiness');
+   assert.equal(readiness.status,200);
+   const checks=Object.values(readiness.body.checks);
+   const progress=setup.getByRole('progressbar',{name:'Configured setup checks'});
+   assert.equal(await progress.getAttribute('value'),String(checks.filter(Boolean).length));
+   assert.equal(await progress.getAttribute('max'),String(checks.length));
+   assert.equal(await setup.getByRole('listitem').count(),checks.length);
+   assert.equal(await page.getByRole('link',{name:'Edit organization profile'}).count(),1);
+   assert.equal(await page.getByText(/99\.98%|Reset Demo Dataset|Shared Visibility|Push Notifications/).count(),0);
+   const nav=page.getByRole('navigation',{name:'Administration sections'});
+   for(const width of [1280,768,375]){
+     await page.setViewportSize({width,height:900});
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Admin overflow at '+width);
+   }
+   await high.fill('117');
+   const rule=page.getByRole('switch',{name:'Block Over-allocation'});
+   const initial=await rule.isChecked();
+   await rule.press('Space');
+   assert.equal(await rule.isChecked(),!initial);
+   await rule.press('Space');
+   await nav.getByRole('link',{name:'Catalogs'}).press('Enter');
+   assert.equal(await page.evaluate(()=>document.activeElement.id),'admin-catalogs');
+   await nav.getByRole('link',{name:'Business rules'}).press('Enter');
+   assert.equal(await high.inputValue(),'117');
+   assert.equal(saveCount,0);
+   await page.setViewportSize({width:1600,height:1200});
    await page.getByRole('button',{name:'Save Changes',exact:true}).click();
    await page.getByRole('button',{name:'Saving...',exact:true}).waitFor();
    for(let i=0;!held&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,20));
    assert.ok(held);assert.equal(saveCount,1);
    assert.equal(await page.getByRole('button',{name:'Saving...',exact:true}).isDisabled(),true);
-   assert.equal(await page.getByRole('button',{name:'Recalculate Bounds',exact:true}).isDisabled(),true);
+   assert.equal(await page.getByRole('button',{name:'Save business rules',exact:true}).isDisabled(),true);
    assert.equal(await page.getByRole('button',{name:'Settings Saved',exact:true}).count(),0);
    assert.deepEqual((await request('/api/settings')).body,before.body);
    await held.fulfill({status:503,json:{error:'Synthetic refusal'}});held=null;
@@ -56,7 +84,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByText('Settings were saved.',{exact:true}).waitFor();
    assert.equal(Number((await request('/api/settings')).body.find(row=>row.key==='utilizationThresholdHigh').value),117);
    await high.fill('128');holdSave=true;
-   await page.getByRole('button',{name:'Recalculate Bounds',exact:true}).click();
+   await page.getByRole('button',{name:'Save business rules',exact:true}).click();
    await page.getByRole('button',{name:'Saving...',exact:true}).waitFor();
    for(let i=0;!held&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,20));assert.ok(held);
    await high.fill('129');await held.continue();held=null;

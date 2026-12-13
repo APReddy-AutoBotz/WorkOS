@@ -103,6 +103,12 @@ Use **Current → Export weekly CSV** with utilization and export rights. Compar
 
 Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm run test:native-forecast-postgres` and `npm run test:standard-profile` against synthetic data. Confirm the original Reports Center and selected-plan downloads as well. Roll back the web client and API together. Existing file versions, history and receipts remain readable. No migration or correction to past exports is required.
 
+## Verify administration workspace
+
+Run `node tests/settings-save-outcomes-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Compare the configured count with the server response. Check keyboard navigation, switch state and horizontal containment at 375, 768 and 1280 pixels. Verify both save buttons wait for acknowledgement, including after a refused request and edits during a save.
+
+Roll back by reverting the client change and rebuilding. Saved settings and permission assignments remain in place.
+
 ## Verify billing reconciliation
 
 Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL administrator URL in `WORKOS_TEST_DATABASE_URL`. The journey loads the production stylesheet, reconciles a synthetic confirmed item, compares portfolio totals with the engagement response and checks the exception export block and denied scopes.

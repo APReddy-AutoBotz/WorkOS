@@ -5,26 +5,10 @@ import {hasPermission} from '../services/permissions';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import {
-  Users,
-  Settings,
-  Database,
-  BarChart3,
-  Clock,
-  ShieldCheck,
-  Lock,
-  Globe,
-  Zap,
-  ChevronRight,
-  UserPlus,
-  RefreshCcw,
-  Bell,
-  Mail,
-  Palette,
-  Save,
-  AlertCircle,
-  Plus,
-  Trash2
+  BarChart3, BookOpen, CalendarDays, CircleAlert, CircleCheck, ClipboardList,
+  Clock, Database, Layers, Palette, Plus, Save, Settings, ShieldCheck, Trash2,
 } from 'lucide-react';
+import { isDemoFallbackAllowed } from '../services/apiClient';
 import { cn } from '../lib/utils';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
@@ -303,19 +287,39 @@ export const AdminSettings = () => {
     });
   };
 
-  const handleRecalculateBounds = () => { void handleSave(); };
+  const canConfigure = hasPermission(currentUser, 'settings.manage');
+  const canRetain = hasPermission(currentUser, 'retention.manage') ||
+    (currentUser?.role === 'Admin' && hasPermission(currentUser, 'retention.deployment.manage'));
+  const canRelease = hasPermission(currentUser, 'releases.manage');
+  const tools = (canConfigure || canRetain || canRelease) && (
+    <nav aria-label="Administration tools" className="admin-tools">
+      <h2 className="mb-2 text-base">Administration tools</h2>
+      {canConfigure && <>
+        <Link to="/admin/organization-profile"><Settings />Edit organization profile</Link>
+        <Link to="/admin/organization-profile#branding"><Palette />Customize branding</Link>
+        <Link to="/admin/terminology"><BookOpen />Edit terminology</Link>
+        <Link to="/admin/working-calendars"><CalendarDays />Inspect working calendars</Link>
+        <Link to="/admin/work-capture-policy"><ClipboardList />Edit work capture policy</Link>
+        <Link to="/admin/work-capture-modes"><Clock />Edit work capture modes</Link>
+      </>}
+      {canRetain && <Link to="/admin/retention"><Database />Manage record retention</Link>}
+      {canRelease && <Link to="/admin/module-releases"><Layers />Manage module releases</Link>}
+    </nav>
+  );
+  if (loadError || loading || !settings) return (
+    <div className="admin-workspace space-y-4">
+      {loadError ? <>
+        <p role="alert">{loadError}</p>
+        <button type="button" className="btn-primary" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading settings</button>
+      </> : <p role="status">Loading governance settings…</p>}
+      {tools}
+    </div>
+  );
 
-  const captureModesLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/work-capture-modes">Edit work capture modes</Link>;
-  const capturePolicyLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/work-capture-policy">Edit work capture policy</Link>;
-  const calendarLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/working-calendars">Inspect working calendars</Link>;
-  const terminologyLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/terminology">Edit terminology</Link>;
-  const profileLink = hasPermission(currentUser, 'settings.manage') && <Link className="inline-block rounded-xl border border-slate-300 px-4 py-3 font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin/organization-profile">Edit organization profile</Link>;
-  const retentionLink = (hasPermission(currentUser,'retention.manage') || (currentUser?.role==='Admin' && hasPermission(currentUser,'retention.deployment.manage'))) &&
-    <Link className="btn-secondary" to="/admin/retention">Manage record retention</Link>;
-  if (loadError) return <div>{retentionLink}<p role="alert">{loadError}</p><button type="button" className="btn-primary mt-4" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading settings</button></div>;
-  if (loading || !settings) return <div>{retentionLink}{profileLink}{terminologyLink}{calendarLink}{capturePolicyLink}{captureModesLink}<p role="status" className="mt-4">Loading governance settings…</p></div>;
+  const checks = setupReadiness ? Object.entries(setupReadiness.checks) : [];
+  const configured = checks.filter(([, complete]) => complete).length;
 
-  const [directorMappingCounts, directorClientCounts, departmentUsage, countryUsage, industryUsage] = [
+  const [directorMappingCounts, directorClientCounts, departmentUsage] = [
     countryDirectors.reduce<Record<string, number>>((counts, director) => {
       counts[director.id] = employees.filter(employee =>
         employee.primaryCountryDirectorId === director.id || employee.mappedCountryDirectorIds.includes(director.id)
@@ -330,26 +334,44 @@ export const AdminSettings = () => {
       counts[department.id] = roleDefinitions.filter(role => role.department === department.name).length;
       return counts;
     }, {}),
-    countries.reduce<Record<string, number>>((counts, country) => {
-      counts[country.id] = 0;
-      return counts;
-    }, {}),
-    industries.reduce<Record<string, number>>((counts, industry) => {
-      counts[industry.id] = 0;
-      return counts;
-    }, {}),
   ];
 
   return (
-    <div className="animate-in fade-in duration-500 pb-12">
-      <PageHeader
-        title="Governance Control Center"
-        subtitle={`Operational governance, ${productConfig.terminology.regionalOwner}, and platform parameters configuration.`}
-        breadcrumb={['System', 'Governance']}
-      />
-
-      {profileLink}{terminologyLink}{calendarLink}{capturePolicyLink}{captureModesLink}
-
+    <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
+      <PageHeader title="Administration" subtitle="Review setup, manage access and configure business rules."
+        breadcrumb={['System', 'Administration']} />
+      <nav aria-label="Administration sections" className="flex flex-wrap gap-2">
+        <a href="#admin-rules"><BarChart3 />Business rules</a>
+        {canConfigure && <a href="#admin-periods"><CalendarDays />Financial periods</a>}
+        {canOpenPermissionSettings && <a href="#admin-access"><ShieldCheck />Permissions</a>}
+        <a href="#admin-catalogs"><Database />Catalogs</a>
+      </nav>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section aria-labelledby="setup-readiness-title" className="admin-readiness">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="setup-readiness-title" className="text-lg">Organization setup readiness</h2>
+            {setupReadiness && <Badge variant={setupReadiness.ready ? 'success' : 'warning'}>
+              {setupReadiness.ready ? 'Ready' : 'Action required'}
+            </Badge>}
+          </div>
+          {setupReadiness ? <>
+            <p className="mt-2 text-sm text-slate-600">Saved configuration for {setupReadiness.organizationId} / {setupReadiness.legalEntityId}</p>
+            <p className="mt-5 font-semibold text-heading">{configured} of {checks.length} checks configured</p>
+            {checks.length > 0 && <progress aria-label="Configured setup checks" value={configured} max={checks.length} />}
+            <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
+              {checks.map(([key, complete]) => (
+                <li key={key} className="flex items-center justify-between gap-2 border-t border-border-light py-3 text-sm">
+                  <span className="font-medium text-heading first-letter:uppercase">{key.replaceAll('_', ' ')}</span>
+                  {complete
+                    ? <span className="flex items-center gap-1 text-emerald-800"><CircleCheck />Configured</span>
+                    : <span className="flex items-center gap-1 text-amber-900"><CircleAlert />Required</span>}
+                </li>
+              ))}
+            </ul>
+          </> : <p role="status">Setup checks are unavailable.</p>}
+        </section>
+        {tools}
+      </div>
       {notice && (
         <NoticeBanner
           type={notice.type}
@@ -370,46 +392,12 @@ export const AdminSettings = () => {
         onCancel={() => setConfirmAction(null)}
       />
 
-      {retentionLink}
-      {hasPermission(currentUser,'releases.manage') && <Link className="btn-secondary" to="/admin/module-releases">Manage module releases</Link>}
-      {hasPermission(currentUser,'settings.manage') && <FinancialPeriodControl/>}
-      {canOpenPermissionSettings && <PermissionSettings onNotice={setNotice} />}
-
-      {setupReadiness && (
-        <section className="mt-8 bg-white border border-border-light rounded-3xl p-6 shadow-sm" aria-labelledby="setup-readiness-title">
-          <div className="flex items-center justify-between gap-4 mb-4">
-            <div>
-              <h2 id="setup-readiness-title" className="text-lg font-bold text-heading">Organization setup readiness</h2>
-              {profileLink}{terminologyLink}{calendarLink}{capturePolicyLink}{captureModesLink}
-              <p className="text-xs text-body opacity-70">Calculated from persisted server configuration for {setupReadiness.organizationId} / {setupReadiness.legalEntityId}.</p>
-            </div>
-            <Badge variant={setupReadiness.ready ? 'success' : 'warning'}>{setupReadiness.ready ? 'Ready' : 'Action required'}</Badge>
+      <section id="admin-rules" tabIndex={-1} aria-labelledby="admin-rules-title" className="admin-rules space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-light pb-4">
+          <div>
+            <h2 id="admin-rules-title" className="text-lg">Business rules</h2>
+            <p className="text-sm">Set planning thresholds and the standard working week.</p>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            {Object.entries(setupReadiness.checks).map(([key, complete]) => (
-              <div key={key} className="rounded-xl border border-slate-200 p-3">
-                <p className="text-[10px] uppercase tracking-wider text-slate-500">{key.replaceAll('_', ' ')}</p>
-                <p className="text-sm font-semibold text-heading">{complete ? 'Configured' : 'Required'}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
-         {/* Main Settings Grid */}
-         <div className="lg:col-span-8 space-y-8">
-            <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm space-y-8">
-               <div className="flex items-center justify-between border-b border-slate-50 pb-6">
-                  <div className="flex items-center gap-4">
-                     <div className="w-12 h-12 rounded-2xl bg-primary text-white flex items-center justify-center shadow-lg shadow-primary/20">
-                        <Settings size={24} />
-                     </div>
-                     <div>
-                        <h3 className="text-lg font-bold text-heading">Core Business Rules</h3>
-                        <p className="text-xs text-body opacity-60 font-medium">Manage calculation logic, utilization bands, and timesheet policies.</p>
-                     </div>
-                  </div>
                   <button
                     onClick={handleSave}
                     disabled={saveStatus === 'saving'}
@@ -417,88 +405,71 @@ export const AdminSettings = () => {
                   >
                     {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'success' ? 'Settings Saved' : <><Save size={16} /> Save Changes</>}
                   </button>
-               </div>
-
-               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl mb-6">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2 italic">Infrastructure Note</p>
-                  <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                    Current data is persisted in secure local browser storage for demo stability.
-                    Future backend integration can be implemented using Node.js APIs and PostgreSQL, aligned with the company’s existing stack.
-                  </p>
-               </div>
-
+        </div>
                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                   <div className="space-y-6">
-                     <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                     <h4 className="text-sm font-bold text-heading flex items-center gap-2">
                         <BarChart3 size={14} /> Utilization Bands
                      </h4>
                      <div className="space-y-4">
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-heading uppercase tracking-wider">Over-allocation Trigger (%)</label>
+                           <label htmlFor="utilizationThresholdHigh" className="text-sm font-semibold text-heading">Over-allocation Trigger (%)</label>
                            <input
-                              type="number"
+                              id="utilizationThresholdHigh" type="number"
                               value={settings.utilizationThresholdHigh}
                               onChange={(e) => setSettings({...settings, utilizationThresholdHigh: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
-                           <p className="text-[9px] text-slate-400 font-medium">Threshold above which resources are marked as 'Overallocated'.</p>
+                           <p className="text-xs text-slate-600 font-medium">Threshold above which resources are marked as 'Overallocated'.</p>
                         </div>
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-heading uppercase tracking-wider">Balanced Floor (%)</label>
+                           <label htmlFor="utilizationThresholdLow" className="text-sm font-semibold text-heading">Balanced Floor (%)</label>
                            <input
-                              type="number"
+                              id="utilizationThresholdLow" type="number"
                               value={settings.utilizationThresholdLow}
                               onChange={(e) => setSettings({...settings, utilizationThresholdLow: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
-                           <p className="text-[9px] text-slate-400 font-medium">Lower bound for 'Balanced' utilization band.</p>
+                           <p className="text-xs text-slate-600 font-medium">Lower bound for 'Balanced' utilization band.</p>
                         </div>
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-heading uppercase tracking-wider">Bench Threshold (%)</label>
+                           <label htmlFor="benchThreshold" className="text-sm font-semibold text-heading">Bench Threshold (%)</label>
                            <input
-                              type="number"
+                              id="benchThreshold" type="number"
                               value={settings.benchThreshold}
                               onChange={(e) => setSettings({...settings, benchThreshold: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
-                           <p className="text-[9px] text-slate-400 font-medium">Resources at or below this are marked as 'On Bench'.</p>
+                           <p className="text-xs text-slate-600 font-medium">Resources at or below this are marked as 'On Bench'.</p>
                         </div>
                      </div>
                   </div>
 
                   <div className="space-y-6">
-                     <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
+                     <h4 className="text-sm font-bold text-heading flex items-center gap-2">
                         <Clock size={14} /> Timesheet Policy
                      </h4>
                      <div className="space-y-4">
                         <div className="space-y-1.5">
-                           <label className="text-[10px] font-bold text-heading uppercase tracking-wider">Expected Weekly Hours</label>
+                           <label htmlFor="expectedWeeklyHours" className="text-sm font-semibold text-heading">Expected Weekly Hours</label>
                            <input
-                              type="number"
+                              id="expectedWeeklyHours" type="number"
                               value={settings.expectedWeeklyHours}
                               onChange={(e) => setSettings({...settings, expectedWeeklyHours: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
-                           <p className="text-[9px] text-slate-400 font-medium">Used as divisor for Actual Utilization calculations.</p>
+                           <p className="text-xs text-slate-600 font-medium">Used as divisor for Actual Utilization calculations.</p>
                         </div>
-                        <div className="space-y-1.5 pt-2">
-                            <div className="p-4 bg-orange-50 border border-primary/20 rounded-xl flex gap-3">
-                               <AlertCircle size={16} className="text-primary shrink-0 mt-0.5" />
-                               <p className="text-[10px] text-heading font-medium leading-relaxed">
-                                  Changing 'Expected Weekly Hours' will trigger a global recalculation of all historical utilization snapshots.
-                               </p>
-                            </div>
-                        </div>
-
                         <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl mt-4 group">
                            <div>
                               <p className="text-xs font-bold text-heading">Block Over-allocation</p>
-                              <p className="text-[9px] text-slate-400 font-medium">When ON, allocations above the high threshold are blocked.</p>
+                              <p className="text-xs text-slate-600 font-medium">When ON, allocations above the high threshold are blocked.</p>
                            </div>
                            <button
+                             type="button" role="switch" aria-checked={Boolean(settings.blockOverAllocation)} aria-label="Block Over-allocation"
                              onClick={() => setSettings({...settings, blockOverAllocation: !settings.blockOverAllocation})}
                              className={cn(
-                               "w-10 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
+                               "w-10 shrink-0 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
                                settings.blockOverAllocation ? "bg-primary" : "bg-slate-300"
                              )}
                            >
@@ -512,12 +483,13 @@ export const AdminSettings = () => {
                         <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl mt-4 group">
                            <div>
                               <p className="text-xs font-bold text-heading">Admin Demo Submission Mode</p>
-                              <p className="text-[9px] text-slate-400 font-medium">When ON, Admins can self-submit timesheets for testing.</p>
+                              <p className="text-xs text-slate-600 font-medium">When ON, Admins can self-submit timesheets for testing.</p>
                            </div>
                            <button
+                             type="button" role="switch" aria-checked={Boolean(settings.demoSubmissionMode)} aria-label="Admin Demo Submission Mode"
                              onClick={() => setSettings({...settings, demoSubmissionMode: !settings.demoSubmissionMode})}
                              className={cn(
-                               "w-10 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
+                               "w-10 shrink-0 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
                                settings.demoSubmissionMode ? "bg-primary" : "bg-slate-300"
                              )}
                            >
@@ -530,13 +502,20 @@ export const AdminSettings = () => {
                      </div>
                   </div>
                </div>
-            </div>
-
-            <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-4">
+          <p className="text-sm">Saving applies all changes in this section together.</p>
+          <button type="button" onClick={handleSave} disabled={saveStatus === 'saving'} className="btn-secondary">Save business rules</button>
+        </div>
+      </section>
+      {canConfigure && <div id="admin-periods" tabIndex={-1}><FinancialPeriodControl /></div>}
+      {canOpenPermissionSettings && <div id="admin-access" tabIndex={-1}><PermissionSettings onNotice={setNotice} /></div>}
+      <section id="admin-catalogs" tabIndex={-1} aria-labelledby="admin-catalogs-title" className="space-y-5">
+        <h2 id="admin-catalogs-title" className="text-lg">Catalogs</h2>
+            <div className="bg-white border border-border-light rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-50 pb-6">
                   <div>
                      <h3 className="text-lg font-bold text-heading">Delivery Role Catalog</h3>
-                     <p className="text-xs text-body opacity-60 font-medium">
+                     <p className="text-xs text-body font-medium">
                         Manage job/designation values used for employees and project-specific allocation roles.
                      </p>
                   </div>
@@ -547,12 +526,14 @@ export const AdminSettings = () => {
                   <input
                     value={newRoleName}
                     onChange={(event) => setNewRoleName(event.target.value)}
+                    aria-label="Add role, e.g. Process Mining Analyst"
                     placeholder="Add role, e.g. Process Mining Analyst"
                     className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                   />
                   <input
                     value={newRoleDepartment}
                     onChange={(event) => setNewRoleDepartment(event.target.value)}
+                    aria-label="Department"
                     placeholder="Department"
                     className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                   />
@@ -571,7 +552,7 @@ export const AdminSettings = () => {
                        </div>
                        <button
                          onClick={() => handleDeleteRole(role)}
-                         className="p-2 text-slate-300 hover:text-danger hover:bg-white rounded-lg transition-colors"
+                         className="p-2 text-slate-600 hover:text-danger hover:bg-white rounded-lg transition-colors"
                          title={`Delete ${role.name}`}
                        >
                          <Trash2 size={14} />
@@ -581,32 +562,34 @@ export const AdminSettings = () => {
                </div>
             </div>
 
-            <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm space-y-6">
+            <div className="bg-white border border-border-light rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-50 pb-6">
                   <div>
                      <h3 className="text-lg font-bold text-heading">{`${productConfig.terminology.regionalOwner} Catalog`}</h3>
-                     <p className="text-xs text-body opacity-60 font-medium">{`
+                     <p className="text-xs text-body font-medium">{`
                         Add or retire ${productConfig.terminology.regionalOwner} records used by dashboards, employee mapping, and access scoping.
                      `}</p>
                   </div>
-                  <Badge variant="neutral">{countryDirectors.length} Directors</Badge>
+                  <Badge variant="neutral">{countryDirectors.length} records</Badge>
                </div>
 
                <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3">
                   <input
                     value={newDirectorName}
                     onChange={(event) => setNewDirectorName(event.target.value)}
-                    placeholder="Director name, e.g. CD-9"
+                    aria-label={`${productConfig.terminology.regionalOwner} name`}
+                    placeholder={`${productConfig.terminology.regionalOwner} name`}
                     className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                   />
                   <input
                     value={newDirectorRegion}
                     onChange={(event) => setNewDirectorRegion(event.target.value)}
+                    aria-label="Region, e.g. LATAM"
                     placeholder="Region, e.g. LATAM"
                     className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                   />
                   <button onClick={handleAddCountryDirector} className="btn-primary py-2.5 px-5 flex items-center justify-center gap-2">
-                    <Plus size={14} /> Add Director
+                    <Plus size={14} /> Add {productConfig.terminology.regionalOwner}
                   </button>
                </div>
 
@@ -626,7 +609,7 @@ export const AdminSettings = () => {
                            "p-2 rounded-lg transition-colors",
                            directorMappingCounts[director.id] > 0 || directorClientCounts[director.id] > 0
                              ? "text-slate-300 cursor-not-allowed"
-                             : "text-slate-300 hover:text-danger hover:bg-white"
+                             : "text-slate-600 hover:text-danger hover:bg-white"
                          )}
                          title={
                            directorMappingCounts[director.id] > 0 || directorClientCounts[director.id] > 0
@@ -646,7 +629,7 @@ export const AdminSettings = () => {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h3 className="text-sm font-bold text-heading">Department Catalog</h3>
-                    <p className="text-[10px] text-body/60 font-medium mt-1">Controls employee home departments and role grouping.</p>
+                    <p className="text-[10px] text-body font-medium mt-1">Controls employee home departments and role grouping.</p>
                   </div>
                   <Badge variant="neutral">{departments.length}</Badge>
                 </div>
@@ -654,6 +637,7 @@ export const AdminSettings = () => {
                   <input
                     value={newDepartmentName}
                     onChange={(event) => setNewDepartmentName(event.target.value)}
+                    aria-label="Add department"
                     placeholder="Add department"
                     className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 outline-none"
                   />
@@ -670,11 +654,12 @@ export const AdminSettings = () => {
                     <div key={department.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-heading truncate">{department.name}</p>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{departmentUsage[department.id] || 0} linked</p>
+                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{departmentUsage[department.id] || 0} roles</p>
                       </div>
                       <button
+                        aria-label={`Retire Department ${department.name}`}
                         onClick={() => handleDeleteCatalogItem('Department', department, adminService.deleteDepartment, async () => setDepartments(await adminService.getDepartments()), 'employees or roles')}
-                        className="p-2 rounded-lg text-slate-300 hover:text-danger hover:bg-white transition-colors"
+                        className="p-2 rounded-lg text-slate-600 hover:text-danger hover:bg-white transition-colors"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -687,7 +672,7 @@ export const AdminSettings = () => {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h3 className="text-sm font-bold text-heading">Country Catalog</h3>
-                    <p className="text-[10px] text-body/60 font-medium mt-1">Controls employee base-country values.</p>
+                    <p className="text-[10px] text-body font-medium mt-1">Controls employee base-country values.</p>
                   </div>
                   <Badge variant="neutral">{countries.length}</Badge>
                 </div>
@@ -695,6 +680,7 @@ export const AdminSettings = () => {
                   <input
                     value={newCountryName}
                     onChange={(event) => setNewCountryName(event.target.value)}
+                    aria-label="Add country"
                     placeholder="Add country"
                     className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 outline-none"
                   />
@@ -711,11 +697,12 @@ export const AdminSettings = () => {
                     <div key={country.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-heading truncate">{country.name}</p>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{countryUsage[country.id] || 0} employees</p>
+
                       </div>
                       <button
+                        aria-label={`Retire Country ${country.name}`}
                         onClick={() => handleDeleteCatalogItem('Country', country, adminService.deleteCountry, async () => setCountries(await adminService.getCountries()), 'employees')}
-                        className="p-2 rounded-lg text-slate-300 hover:text-danger hover:bg-white transition-colors"
+                        className="p-2 rounded-lg text-slate-600 hover:text-danger hover:bg-white transition-colors"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -728,7 +715,7 @@ export const AdminSettings = () => {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h3 className="text-sm font-bold text-heading">Industry Catalog</h3>
-                    <p className="text-[10px] text-body/60 font-medium mt-1">Controls client segmentation and portfolio reporting.</p>
+                    <p className="text-[10px] text-body font-medium mt-1">Controls client segmentation and portfolio reporting.</p>
                   </div>
                   <Badge variant="neutral">{industries.length}</Badge>
                 </div>
@@ -736,6 +723,7 @@ export const AdminSettings = () => {
                   <input
                     value={newIndustryName}
                     onChange={(event) => setNewIndustryName(event.target.value)}
+                    aria-label="Add industry"
                     placeholder="Add industry"
                     className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 outline-none"
                   />
@@ -752,11 +740,12 @@ export const AdminSettings = () => {
                     <div key={industry.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-heading truncate">{industry.name}</p>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{industryUsage[industry.id] || 0} clients</p>
+
                       </div>
                       <button
+                        aria-label={`Retire Industry ${industry.name}`}
                         onClick={() => handleDeleteCatalogItem('Industry', industry, adminService.deleteIndustry, async () => setIndustries(await adminService.getIndustries()), 'clients')}
-                        className="p-2 rounded-lg text-slate-300 hover:text-danger hover:bg-white transition-colors"
+                        className="p-2 rounded-lg text-slate-600 hover:text-danger hover:bg-white transition-colors"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -765,141 +754,8 @@ export const AdminSettings = () => {
                 </div>
               </div>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
-               <div className="bg-white border border-border-light p-4 rounded-2xl text-center shadow-sm">
-                  <p className="text-sm font-bold text-heading">{settings.utilizationThresholdHigh}%</p>
-                  <p className="text-[8px] font-bold text-gray-400 uppercase tracking-widest mt-1">High Cap</p>
-               </div>
-               <div className="bg-white border border-border-light p-4 rounded-2xl text-center shadow-sm">
-                  <p className="text-sm font-bold text-heading">{settings.utilizationThresholdLow}%</p>
-                  <p className="text-[8px] font-bold text-gray-400 uppercase tracking-widest mt-1">Floor</p>
-               </div>
-               <div className="bg-white border border-border-light p-4 rounded-2xl text-center shadow-sm">
-                  <p className="text-sm font-bold text-heading">{settings.benchThreshold}%</p>
-                  <p className="text-[8px] font-bold text-gray-400 uppercase tracking-widest mt-1">Bench</p>
-               </div>
-               <div className="bg-white border border-border-light p-4 rounded-2xl text-center shadow-sm">
-                  <p className="text-sm font-bold text-heading">{settings.expectedWeeklyHours}h</p>
-                  <p className="text-[8px] font-bold text-gray-400 uppercase tracking-widest mt-1">Work Week</p>
-               </div>
-            </div>
-
-            <div className="bg-slate-dark text-white rounded-[40px] p-10 shadow-2xl relative overflow-hidden group mt-8">
-               <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-8">
-                  <div className="space-y-4 max-w-md">
-                      <div className="flex items-center gap-3 text-primary uppercase text-[10px] font-bold tracking-[0.2em] mb-2">
-                         <Globe size={14} /> Regional Configuration
-                      </div>
-                      <h4 className="text-2xl font-bold tracking-tight text-white">Director Mapping Rules</h4>
-                      <p className="text-sm text-white/70 leading-relaxed font-medium italic">
-                         Platform configuration for multi-mapped resource leads is currently set to "Shared Visibility".
-                         Regional Director overrides enabled for EMEA.
-                      </p>
-                      <button
-                        onClick={handleRecalculateBounds}
-                        disabled={saveStatus === 'saving'}
-                        className="btn-primary py-3 px-8 shadow-lg shadow-primary/20 flex items-center gap-2 mt-4"
-                      >
-                         Recalculate Bounds <RefreshCcw size={16} />
-                      </button>
-                  </div>
-                  <div className="w-full md:w-64 aspect-square bg-white/5 rounded-3xl border border-white/10 p-6 backdrop-blur-sm shadow-inner group-hover:border-primary/20 transition-all">
-                      <div className="h-full flex flex-col justify-between">
-                         <div>
-                            <p className="text-[10px] font-bold text-white/65 uppercase tracking-widest">Environment Status</p>
-                            <p className="text-xl font-bold text-white mt-1">Live Ops</p>
-                         </div>
-                         <div className="space-y-3">
-                            <div className="h-1 bg-white/10 rounded-full overflow-hidden">
-                               <div className="h-full bg-success w-[94%]"></div>
-                            </div>
-                            <div className="flex justify-between text-[10px] font-bold text-white/55 uppercase tracking-widest">
-                               <span>System Uptime</span>
-                               <span>99.98%</span>
-                            </div>
-                         </div>
-                      </div>
-                  </div>
-               </div>
-               <div className="absolute bottom-0 left-0 w-96 h-96 bg-primary/10 blur-[120px] -ml-48 -mb-48 rounded-full group-hover:bg-primary/20 transition-all" />
-            </div>
-         </div>
-
-         {/* Sidebars & Quick Settings */}
-         <div className="lg:col-span-4 space-y-8">
-            <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm">
-               <h3 className="text-sm font-bold text-heading uppercase tracking-widest mb-6">User Management</h3>
-               <div className="space-y-4">
-                  <button
-                    onClick={() => setNotice({ type: 'info', message: 'Administrator invites require the production backend user-management service. Demo accounts are generated from employee records.' })}
-                    className="w-full flex items-center justify-between p-4 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-100 transition-all group"
-                  >
-                     <div className="flex items-center gap-3 text-heading">
-                        <UserPlus size={18} />
-                        <span className="text-xs font-bold">Invite New Administrator</span>
-                     </div>
-                     <ChevronRight size={16} className="text-gray-300 group-hover:translate-x-1 group-hover:text-primary transition-all" />
-                  </button>
-                  {hasPermission(currentUser, 'settings.manage') && <Link to="/admin/organization-profile#branding"
-                    className="w-full flex items-center justify-between p-4 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-100 transition-all group"
-                  >
-                     <div className="flex items-center gap-3 text-heading">
-                        <Palette size={18} />
-                        <span className="text-xs font-bold">Customize Branding</span>
-                     </div>
-                     <ChevronRight size={16} className="text-gray-300 group-hover:translate-x-1 group-hover:text-primary transition-all" />
-                  </Link>}
-                  <button
-                    onClick={handleResetDemoData}
-                    className="w-full flex items-center justify-between p-4 bg-orange-50 hover:bg-orange-100 rounded-2xl border border-primary/20 transition-all group"
-                  >
-                     <div className="flex items-center gap-3 text-heading">
-                        <RefreshCcw size={18} className="text-primary" />
-                        <span className="text-xs font-bold">Reset Demo Dataset</span>
-                     </div>
-                     <ChevronRight size={16} className="text-primary/50 group-hover:translate-x-1 transition-all" />
-                  </button>
-               </div>
-            </div>
-
-            <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm">
-               <h3 className="text-sm font-bold text-heading uppercase tracking-widest mb-8">System Preferences</h3>
-               <div className="space-y-6">
-                  {[
-                    { icon: Bell, label: 'Push Notifications', status: 'Enabled', active: true },
-                    { icon: Mail, label: 'Email Digest', status: 'Weekly', active: false },
-                    { icon: Zap, label: 'Auto-Utilization Sync', status: 'Hourly', active: true },
-                  ].map((pref, i) => (
-                    <div key={i} className="flex items-center justify-between border-b border-slate-50 pb-6 last:border-0 last:pb-0">
-                       <div className="flex items-center gap-4">
-                          <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center transition-all", pref.active ? "bg-orange-50 text-primary shadow-inner" : "bg-slate-50 text-gray-400")}>
-                             <pref.icon size={18} />
-                          </div>
-                          <div>
-                             <p className="text-xs font-bold text-heading">{pref.label}</p>
-                             <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">{pref.status}</p>
-                          </div>
-                       </div>
-                       <div className={cn(
-                         "w-10 h-5 rounded-full relative transition-all duration-300 cursor-pointer shadow-inner",
-                         pref.active ? "bg-primary" : "bg-slate-200"
-                       )}>
-                          <div className={cn(
-                            "absolute top-1 w-3 h-3 bg-white rounded-full transition-all shadow-sm",
-                            pref.active ? "right-1" : "left-1"
-                          )} />
-                       </div>
-                    </div>
-                  ))}
-               </div>
-            </div>
-
-            <div className="p-8 italic text-body/40 text-[10px] leading-relaxed text-center font-bold uppercase tracking-[0.2em]">{`
-               ${productConfig.organizationName} v1.2.0 • Phase 1 Production Shell
-            `}</div>
-         </div>
-      </div>
+      </section>
+      {isDemoFallbackAllowed() && <button type="button" className="btn-secondary" onClick={handleResetDemoData}>Reset Demo Dataset</button>}
     </div>
   );
 };
