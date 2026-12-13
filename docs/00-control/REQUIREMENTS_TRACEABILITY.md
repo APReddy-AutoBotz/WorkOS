@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-NFR-RELSE-001, WOS-NFR-RELSE-002, WOS-OPS-007 and WOS-GOV-005. [CI status reporting](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-ci-status-reporting) binds full CI evidence to an open same-repository PR, its tested main base and the exact run attempt. Run `node --test .github/scripts/test-verified-ci-status.cjs` and `node .github/scripts/test-workos-continuous-controller.cjs` to verify reporting and the separate merge policy.
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.

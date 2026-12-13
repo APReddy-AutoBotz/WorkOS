@@ -1,5 +1,9 @@
 # Changelog
 
+## Proposed CI evidence
+
+Report the verified full CI result for the exact pull request revision. Keep the merge controller and its approval conditions unchanged.
+
 All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
 
 ## [Unreleased]

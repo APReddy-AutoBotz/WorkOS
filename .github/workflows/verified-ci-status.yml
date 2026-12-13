@@ -1,0 +1,37 @@
+name: Report verified WorkOS CI status
+
+on:
+  workflow_run:
+    workflows: ["WorkOS CI"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: workos-ci-status-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # workflow_run uses the default branch revision. Never check out PR code here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/verified-ci-status.cjs
+          sparse-checkout-cone-mode: false
+      - name: Verify the completed run and report only its CI result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/verified-ci-status.cjs
