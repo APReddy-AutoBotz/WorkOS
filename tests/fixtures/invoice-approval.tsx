@@ -1,4 +1,5 @@
 import React from 'react';
+import '../../src/index.css';
 import { createRoot } from 'react-dom/client';
 import { InvoiceBatchApprovalWorkspace } from '../../src/components/InvoiceBatchApprovalWorkspace';
 import { ReviewedInvoiceBatch } from '../../src/components/ReviewedInvoiceBatch';

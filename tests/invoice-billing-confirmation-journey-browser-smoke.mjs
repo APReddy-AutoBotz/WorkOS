@@ -1041,7 +1041,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
             await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
             w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
-            await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
+            await a.getByRole('button', { name: 'Review invoice decision' }).click();
+            await a.getByRole('dialog', { name: 'Review invoice decision' }).getByRole('button', { name: 'Confirm approval' }).click();
             const decided = await body(w, 201);
             assert.equal(decided.approval.state.sequence, sequence + 1);
             assert.equal(

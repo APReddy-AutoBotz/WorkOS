@@ -2210,3 +2210,13 @@ Use a scoped reviewer and synthetic pending record in the approval inbox or a su
 If access changes, reload the intended workspace. If the decision cannot be confirmed, inspect the current record and history before taking another action. Closing the view cannot undo a request already sent. Configured leave decisions continue through the assigned stage.
 
 Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-journey` with Chromium and a disposable PostgreSQL database. Restore the prior frontend bundle to roll back. Keep all decisions, reasons and audit records.
+
+## Verify invoice review actions
+
+Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
+
+1. Inspect a pending invoice as the named reviewer or eligible delegate. Check the stage, acting role, binding where applicable, retained currency and signed total. Expand the batch lines to compare each amount, item, event and source. A mismatch in a current review blocks inspection. Reload and investigate the retained evidence before proceeding.
+2. Select a decision and enter a reason. Cancel or press Escape. Verify focus returns and no write occurs. Reinspect and verify the fields are empty. A previous reviewer without current stage authority must see a read-only message.
+3. Only the original requester in the retained role with submission access may confirm withdrawal, including for a stale review. Inspect the returned Draft before resubmitting. If acknowledgement is lost, use **Read original invoice approval receipt** and reconcile the original request before considering another action.
+
+Restore the previous frontend bundle to roll back. Keep all decisions, withdrawals, receipts and audit records. No schema change or release acceptance is involved.

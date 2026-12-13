@@ -1288,8 +1288,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await inspectStale(actor);
               const reviewerPanel = a.getByRole('region',{name:'Inspected invoice review'});
               await reviewerPanel.getByText('This review is stale. The original requester can withdraw it and submit a fresh review.').waitFor();
-              assert.equal(await reviewerPanel.getByRole('button',{name:'Record invoice approval decision'}).count(),0);
-              assert.equal(await reviewerPanel.getByRole('button',{name:'Withdraw invoice review'}).count(),0);
+              assert.equal(await reviewerPanel.getByRole('button',{name:'Review invoice decision'}).count(),0);
+              assert.equal(await reviewerPanel.getByRole('button',{name:'Review withdrawal'}).count(),0);
               const staleDecision = await request(approvalRoute + '/instances/' + staleReview.id + '/decisions',{
                 method:'POST',identity:ids.manager,
                 body:{expectedOwnerKey:inspected.ownerKey,expectedSequence:staleReview.state.sequence,
@@ -1300,8 +1300,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await inspectStale(requester);
               const recovery = requester.ui.getByRole('region',{name:'Inspected invoice review'});
               await recovery.getByText('This review is stale. Withdraw it, inspect the draft again and submit a fresh review under the effective policy.').waitFor();
-              const withdrawButton = recovery.getByRole('button',{name:'Withdraw invoice review'});
+              const withdrawButton = recovery.getByRole('button',{name:'Review withdrawal'});
               assert.equal(await withdrawButton.isDisabled(),true);
+              await recovery.getByLabel('Invoice approval withdrawal reason').fill('Synthetic reviewer link changed');
+              let withdrawals = 0;
+              requester.p.on('request', req => {
+                if (req.method() === 'POST' && req.url().endsWith('/' + staleReview.id + '/withdrawals')) withdrawals++;
+              });
+              const withdrawalDialog = recovery.getByRole('dialog', { name: 'Review withdrawal' });
+              await withdrawButton.click();
+              await withdrawalDialog.getByText(/This review is stale/).waitFor();
+              await withdrawalDialog.getByText('Synthetic reviewer link changed').waitFor();
+              await withdrawalDialog.getByRole('button', { name: 'Cancel' }).click();
+              assert(await withdrawButton.evaluate(el => el === document.activeElement));
+              await withdrawButton.click();
+              await requester.p.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+              await recovery.waitFor({ state: 'detached' });
+              assert.equal(withdrawals, 0);
+              await inspectStale(requester);
+              assert.equal(await recovery.getByLabel('Invoice approval withdrawal reason').inputValue(), '');
               await recovery.getByLabel('Invoice approval withdrawal reason').fill('Synthetic reviewer link changed');
               const withdrawalUrl = '**' + approvalRoute + '/instances/' + staleReview.id + '/withdrawals';
               let acknowledgeWithdrawal;
@@ -1312,7 +1329,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 await route.abort('failed');
               }, {times:1});
               await withdrawButton.click();
+              await withdrawalDialog.getByRole('button', { name: 'Confirm withdrawal' }).click();
               const withdrawal = await acceptedWithdrawal;
+              assert.equal(withdrawals, 1);
               const {approval:cancelled} = await body(withdrawal,201);
               const receiptButton = requester.ui.getByRole('button',{name:'Read original invoice approval receipt'});
               await receiptButton.waitFor();
@@ -1560,6 +1579,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 await row.getByRole('button', { name: 'Remove reviewed invoice ' + review.id }).isEnabled(),
                 true,
               );
+              await load(actor);
+              await a.getByLabel('Invoice batch review', { exact: true }).selectOption(review.id);
+              w = wait(page, approvalRoute + '/instances/' + review.id);
+              await a.getByRole('button', { name: 'Inspect invoice review' }).click();
+              assert.equal((await body(w)).approval.state.currentStage, 1);
+              await a.getByText(/Read only. A named reviewer or eligible delegate/).waitFor();
+              assert.equal(await a.getByLabel('Invoice approval decision', { exact: true }).count(), 0);
             } else {
               await a.getByLabel('Invoice batch review', { exact: true }).selectOption(review.id);
               w = wait(page, approvalRoute + '/instances/' + review.id);
@@ -1608,11 +1634,51 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               assert.equal(new Set(overdueReceipts.map(row=>row.deliveryId)).size,3);
               [,delegatedOverdue]=overdueReceipts;
               assert.deepEqual(ok(await request(overduePath,{identity:delegate})).approvals.map(row=>row.id),[review.id]);
-              await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
+              const openReview = a.getByRole('button', { name: 'Review invoice decision' });
+              const decisionDialog = a.getByRole('dialog', { name: 'Review invoice decision' });
+              const choice = a.getByLabel('Invoice approval decision', { exact: true });
+              const reason = a.getByLabel('Invoice approval decision reason');
+              let decisionPosts = 0;
+              page.on('request', req => {
+                if (req.method() === 'POST' && req.url().endsWith('/' + review.id + '/decisions')) decisionPosts++;
+              });
+              await choice.selectOption('Rejected');
+              await reason.fill('   ab   ');
+              assert(await openReview.isDisabled());
+              await reason.fill('Synthetic disputed amount');
+              const viewport = page.viewportSize();
+              await page.setViewportSize({ width: 375, height: 720 });
+              await openReview.click();
+              await decisionDialog.getByRole('button', { name: 'Confirm rejection' }).waitFor();
+              await decisionDialog.getByText('Synthetic disputed amount').waitFor();
+              assert(await decisionDialog.evaluate(el => {
+                const bounds = el.getBoundingClientRect();
+                return bounds.left >= 0 && bounds.right <= window.innerWidth && el.scrollWidth <= el.clientWidth;
+              }));
+              await page.keyboard.press('Escape');
+              await decisionDialog.waitFor({ state: 'hidden' });
+              assert(await openReview.evaluate(el => el === document.activeElement));
+              if (viewport) await page.setViewportSize(viewport);
+              w = wait(page, approvalRoute + '/instances/' + review.id);
+              await a.getByRole('button', { name: 'Inspect invoice review' }).click();
+              await body(w);
+              assert.equal(await choice.inputValue(), '');
+              assert.equal(await reason.inputValue(), '');
+              assert.equal(decisionPosts, 0);
+              await choice.selectOption('Approved');
               await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
               w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
-              await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
+              await a.getByRole('button', { name: 'Review invoice decision' }).click();
+              await decisionDialog.getByText(inspected.approval.currency + ' ' + inspected.approval.total, { exact: true }).waitFor();
+              await decisionDialog.getByText('Synthetic stage', { exact: true }).waitFor();
+              await decisionDialog.getByText(new RegExp(delegated.id)).waitFor();
+              await decisionDialog.getByText(new RegExp(review.id)).waitFor();
+              await decisionDialog.getByText(/Inspect batch lines/).click();
+              await decisionDialog.getByText(new RegExp(inspected.batch.lines[0].eventId)).waitFor();
+              assert.equal(decisionPosts, 0);
+              await decisionDialog.getByRole('button', { name: 'Confirm approval' }).click();
               const decided = await body(w, 201);
+              assert.equal(decisionPosts, 1);
               assert.equal(decided.approval.state.sequence, sequence + 1);
               assert.equal(decided.approval.transitions[1].actorId,delegate.id);
               assert.equal(decided.approval.transitions[1].delegationBindingId,delegated.id);

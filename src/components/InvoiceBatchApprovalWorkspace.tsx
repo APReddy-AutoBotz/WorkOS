@@ -13,6 +13,7 @@ import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import { OverdueMessageFields, StageDeadline } from './StageDeadline';
 import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { InvoiceReviewActions } from './InvoiceReviewActions';
 import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
@@ -85,10 +86,7 @@ const InvoiceApprovalEngagement = ({
     [requestReason, setRequestReason] = useState(''),
     [selected, setSelected] = useState(''),
     [inspected, setInspected] = useState<Awaited<ReturnType<typeof invoiceBatchApprovals.inspect>> | null>(null),
-    [withdrawnBatchId, setWithdrawnBatchId] = useState<string | null>(null),
-    [decision, setDecision] = useState(''),
-    [decisionReason, setDecisionReason] = useState(''),
-    [withdrawReason, setWithdrawReason] = useState('');
+    [withdrawnBatchId, setWithdrawnBatchId] = useState<string | null>(null);
   const [from, setFrom] = useState(''),
     [locale, setLocale] = useState(''),
     [stageDuration, setStageDuration] = useState(''),
@@ -133,9 +131,6 @@ const InvoiceApprovalEngagement = ({
     setSelected('');
     setInspected(null);
     setWithdrawnBatchId(null);
-    setDecision('');
-    setDecisionReason('');
-    setWithdrawReason('');
     setFrom('');
     setLocale('');
     setStageDuration('');
@@ -233,7 +228,6 @@ const InvoiceApprovalEngagement = ({
       setInspected(null);
       setConfirmed(false);
       setRequestReason('');
-      setWithdrawReason('');
       if (recoverBatchId && !draft) setNotice('The withdrawn review’s invoice is no longer a Draft. Inspect its current review state.');
     });
   const moreDrafts = () => {
@@ -265,11 +259,11 @@ const InvoiceApprovalEngagement = ({
       });
   };
   const inspect = () => {
+    setInspected(null);
     if (selected)
       void run(async (c) => {
         const x = await invoiceBatchApprovals.inspect(selected, c);
         if (x.batch.engagementId !== engagementId) throw Error('Engagement changed');
-        setWithdrawReason('');
         setInspected(x);
       });
   };
@@ -394,34 +388,6 @@ const InvoiceApprovalEngagement = ({
         reason: requestReason.trim(),
       },
     });
-  };
-  const decide = () => {
-    if (
-      !chosen ||
-      !chosen.current ||
-      chosen.state.status !== 'Pending' ||
-      !['Approved', 'Rejected'].includes(decision) ||
-      decisionReason.trim().length < 3
-    )
-      return;
-    perform({
-      type: 'decision',
-      id: chosen.id,
-      data: {
-        requestId: crypto.randomUUID(),
-        expectedSequence: chosen.state.sequence,
-        decision: decision as 'Approved' | 'Rejected',
-        reason: decisionReason.trim(),
-      },
-    });
-  };
-  const withdraw = () => {
-    if (canWithdraw && chosen && withdrawReason.trim().length >= 3)
-      perform({
-        type: 'withdrawal',
-        id: chosen.id,
-        data: { requestId: crypto.randomUUID(), reason: withdrawReason.trim() },
-      });
   };
   return (
     <div className="space-y-3">
@@ -726,7 +692,7 @@ const InvoiceApprovalEngagement = ({
             Inspect invoice review
           </button>
           {inspected && (
-            <section aria-label="Inspected invoice review">
+            <section aria-label="Inspected invoice review" className="min-w-0 [overflow-wrap:anywhere]">
               <p>
                 Batch {inspected.batch.id} · {inspected.batch.lineCount} lines · {inspected.batch.currency}{' '}
                 {inspected.batch.total} · {inspected.batch.lineageHash}.
@@ -759,49 +725,14 @@ const InvoiceApprovalEngagement = ({
                   Stage {row.stage+1} · {row.kind} · {row.status} · Attempts {row.attempts}
                 </p>)}
               </section> : null}
-              {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
-                <fieldset disabled={busy || !!pending}>
-                  <legend>Decide the inspected stage</legend>
-                  <label>
-                    Decision
-                    <select
-                      aria-label="Invoice approval decision"
-                      value={decision}
-                      onChange={(e) => setDecision(e.target.value)}
-                    >
-                      <option value="">Choose</option>
-                      <option>Approved</option>
-                      <option>Rejected</option>
-                    </select>
-                  </label>
-                  <label>
-                    Reason
-                    <input
-                      aria-label="Invoice approval decision reason"
-                      value={decisionReason}
-                      onChange={(e) => setDecisionReason(e.target.value)}
-                    />
-                  </label>
-                  <button type="button" onClick={decide}>
-                    Record invoice approval decision
-                  </button>
-                </fieldset>
-              )}
-              {canWithdraw && (
-                <fieldset disabled={busy || !!pending}>
-                  <legend>Withdraw pending review</legend>
-                  <label>
-                    Reason
-                    <input
-                      aria-label="Invoice approval withdrawal reason"
-                      value={withdrawReason}
-                      onChange={(e) => setWithdrawReason(e.target.value)}
-                    />
-                  </label>
-                  <button type="button" disabled={withdrawReason.trim().length < 3} onClick={withdraw}>
-                    Withdraw invoice review
-                  </button>
-                </fieldset>
+              {pendingReview && (
+                <InvoiceReviewActions
+                  inspection={inspected}
+                  canDecide={canDecide}
+                  canWithdraw={canWithdraw}
+                  disabled={busy || !!pending}
+                  perform={perform}
+                />
               )}
             </section>
           )}

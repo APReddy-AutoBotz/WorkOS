@@ -232,6 +232,12 @@ For WOS-APR-006 and WOS-INV-004/008, the requester in the original active role c
 
 The earlier review and its decisions remain available in history. The active review alone can receive new decisions or count as pending for commercial closure. Approved adjustments still reduce the original charge balance at final decision. The exported artifact, confirmation, original line occupancy and financial request retain their identities across attempts.
 
+## Single invoice stage confirmation
+
+For a pending invoice under review, the named current reviewer or eligible delegate with decision access reviews the decision and trimmed reason before confirming. Show the retained amount and currency, period, stage, account, role, delegation where applicable, batch and review references, lineage and expandable item evidence. A current pending review must agree with the current batch on state, lineage, line count, currency and signed decimal total. The server validates the stage, actor, scope and source again on write.
+
+The original requester with the retained role and submission permissions may review and confirm withdrawal even when the pending review is stale. Preserve historical inspection. Cancel and Escape perform no write. Changing scope, selecting a different review or inspecting again discards unsubmitted input. Reconcile uncertain writes using the original receipt.
+
 ## Employee reassignment during invoice review
 
 Under WOS-IAM-009 and WOS-INV-006, submission records the current employee-link generation of the requester, batch owner, preparer and every configured reviewer. Assigning, removing or replacing a participant’s employee link makes the open review stale. The requester can withdraw it and submit the batch again. The original review remains available in history. The account link change and the next decision serialize on the affected user record.
