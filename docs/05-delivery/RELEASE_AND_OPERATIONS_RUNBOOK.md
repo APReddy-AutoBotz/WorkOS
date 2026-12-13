@@ -109,6 +109,12 @@ Run `node tests/settings-save-outcomes-browser-smoke.mjs` with Chromium and disp
 
 Roll back by reverting the client change and rebuilding. Saved settings and permission assignments remain in place.
 
+## Verify financial period review
+
+Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Check that cancel and Escape leave the period untouched, a scope change clears the review and each confirmation sends one transition. Verify locked valuation rejection and the final Closed state using synthetic records only.
+
+Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
+
 ## Verify billing reconciliation
 
 Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL administrator URL in `WORKOS_TEST_DATABASE_URL`. The journey loads the production stylesheet, reconciles a synthetic confirmed item, compares portfolio totals with the engagement response and checks the exception export block and denied scopes.

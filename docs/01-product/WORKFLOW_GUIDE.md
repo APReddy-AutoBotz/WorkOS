@@ -428,6 +428,8 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 ### Manage settings and permissions
 
+For financial periods, choose **Financial periods**, enter a date and inspect the available periods. Select a period and give a reason. Check the organization, legal entity, dates, revision and resulting status before confirming. **Cancel** or Escape returns to the form. Reopening requires separate permission and restores valuation of approved work only. Permanent closure cannot be reversed.
+
 In **Administration**, review **Organization setup readiness** for the selected organization and legal entity. The checks reflect saved server records. Use the section links to move within the page without saving. **Save Changes** and **Save business rules** submit the same set of rules. If you edit during a save, review the notice and save the newer changes separately.
 
 When two administrators save deployment settings at the same time, each receives the values committed by their save. The audit history records the settings in effect immediately before each change. If both administrators save the same new catalog item or country director, the history identifies who created it and who updated it. Concurrent first-time saves of a role permission also retain the previous setting and the administrator responsible in both permission history and the audit log. Confirming an existing individual permission preserves its original grantor and records the confirming administrator. Concurrent saves to a Microsoft Entra group-to-role mapping record one creation and the committed previous mapping for each update. A failed audit write rolls back the mapping and its integration event.

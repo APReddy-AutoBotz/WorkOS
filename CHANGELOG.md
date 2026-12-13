@@ -6,6 +6,10 @@ For formal decisions and evidence, see the [launch acceptance checkpoint](docs/0
 
 Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. It removes simulated uptime and preferences and labels both business-rule save actions.
 
+## Financial period review
+
+Before locking, reopening or permanently closing a period, review the organization, legal entity, reporting dates, reason, revision and resulting status. Cancel keeps the current edits. A scope change clears the review.
+
 ## Billing reconciliation
 
 Portfolio filters and engagement evidence now have separate sections. Wide tables scroll within the report and accept keyboard focus. Long references wrap, and reversed dates show a correction beside the filters.
