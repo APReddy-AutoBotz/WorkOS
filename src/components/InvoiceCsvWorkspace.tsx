@@ -2,6 +2,7 @@ import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
 import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
 import { useEffect, useRef, useState } from 'react';
 import { InvoiceLineReversal } from './InvoiceLineReversal';
+import { ProviderDeliveryReview } from './ProviderDeliveryReview';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -295,6 +296,10 @@ const InvoiceCsvEngagement = ({
   const deliverProvider = () => source && void run(async c => {
     try {
       const result=await invoiceCsv.deliverProvider(source,c);
+      if (!isRateContextCurrent(c)) {
+        if (c.isCurrent()) clear('Account, role or scope changed. Inspect the reservation again.');
+        return;
+      }
       setSource({...source,provider:{...source.provider!,status:result.status},
         ...(result.verified ? {state:'Exported',artifactId:result.verified.artifact.id} : {})});
       if (result.verified) setVerified(result.verified);
@@ -302,6 +307,10 @@ const InvoiceCsvEngagement = ({
         result.status==='unconfirmed' ? 'Provider delivery is unconfirmed. Retry the same reservation.' :
         'Provider permanently rejected the export. Finance can cancel the batch.');
     } catch (e) {
+      if (!isRateContextCurrent(c)) {
+        if (c.isCurrent()) clear('Account, role or scope changed. Inspect the reservation again.');
+        return;
+      }
       if (!(e instanceof ApiClientError) || e.code!=='INVOICE_PROVIDER_PENDING') throw e;
       setNotice('Provider receipt is still pending. Retry the same reservation.');
     }
@@ -547,9 +556,9 @@ const InvoiceCsvEngagement = ({
                   {source.provider.status==='permanently_rejected' && source.state==='Approved' && <p>The provider permanently rejected this export. Finance can cancel the batch.</p>}
                   {!source.provider.available && source.provider.status!=='permanently_rejected' && source.state==='Approved' && <p>The original finance provider is unavailable. Restore its configuration to reconcile this reservation.</p>}
                   {source.provider.available && source.state==='Approved' && source.provider.status!=='permanently_rejected' &&
-                    <button type="button" disabled={busy || !!pending} onClick={deliverProvider}>
-                      {source.provider.status==='unconfirmed' ? 'Retry provider delivery' : 'Deliver to finance provider'}
-                    </button>}
+                    <ProviderDeliveryReview batch={source} context={context.current} disabled={busy || !!pending}
+                      invalidate={() => clear('Account, role or scope changed. Inspect the reservation again.')}
+                      deliver={deliverProvider} />}
                 </section>}
               {canCreate && source.state === 'Approved' && !source.providerReserved && (
                 <fieldset disabled={busy || !!pending}>

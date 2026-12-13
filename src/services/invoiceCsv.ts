@@ -208,6 +208,17 @@ export const invoiceSchemaFor = (batch: InvoiceCsvSource) => ({
   MILESTONE_ACCEPTANCE:'workos.invoice-milestone-csv/1',
   TM_SNAPSHOT:'workos.invoice-tm-csv/1',
 } as const)[batch.sourceType ?? 'TM_SNAPSHOT'];
+// A non-current source can still have a provider receipt to recover. The
+// server decides whether to send the reserved bytes or only look up a receipt.
+export function reviewableProviderReservation(batch: InvoiceCsvSource) {
+  const parsed = source.safeParse(batch);
+  if (!parsed.success) return false;
+  const b = parsed.data;
+  return b.state === 'Approved' && b.providerReserved === true && !!b.provider?.exportId &&
+    b.provider.available && (b.provider.status === null || b.provider.status === 'unconfirmed') &&
+    !!b.control && !!b.approvalId && !!b.finalTransitionId && !!b.lineageHash && !b.artifactId;
+}
+
 export type InvoiceCsvArtifact = z.infer<typeof artifact>;
 export type InvoiceCsvOperation = {
   requestId: string;
@@ -744,7 +755,7 @@ export const invoiceCsv = {
   },
   deliverProvider: async (batch: InvoiceCsvSource, c: RateContext) => {
     const exportId=batch.provider?.exportId;
-    if (!exportId || !hasRatePermission('commercial.invoice_export.deliver')) return bad();
+    if (!exportId || !hasRatePermission('commercial.invoice_export.deliver') || !reviewableProviderReservation(batch)) return bad();
     const raw=await call('POST','/provider-exports/'+exportId+'/deliver',c,'create',{});
     if (raw.artifact) {
       const a=artifact.parse(raw.artifact);
