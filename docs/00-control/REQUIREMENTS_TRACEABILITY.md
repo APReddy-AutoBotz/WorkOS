@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-INV-004, WOS-INV-008 and WOS-NFR-UX-001/002/003 · [Original charge adjustments](../../src/components/InvoiceLineReversal.tsx) separate preview, request and independent approval. The [commercial journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks exact line and amount, edits without writes, a single request and downstream credit controls. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-charge-adjustments).
+
 WOS-INV-006, WOS-INV-007 and WOS-NFR-UX-001/002/003 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · [Invoice billing confirmation](../../src/components/InvoiceBillingConfirmation.tsx) binds the evidence entry to one inspection. The [browser journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) checks reselection, changed details, withheld writes and original receipt recovery. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-attestation).
 
 WOS-APR-007, WOS-ORG-009 and WOS-NFR-UX-001/002/003 · [WOS-05 #7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Period controls](../../src/components/admin/FinancialPeriodControl.tsx) require explicit confirmation. The [valuation journey](../../tests/governed-tm-journey-browser-smoke.mjs) covers cancellation, scope reset, lock enforcement, reopening and permanent closure. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-financial-period-review).
