@@ -39,6 +39,97 @@
 }
 
 @layer components {
+  .billing-review {
+    overflow-wrap: anywhere;
+  }
+
+  .billing-review :is(legend, h3) {
+    @apply text-base font-bold text-heading;
+  }
+
+  .billing-review legend {
+    @apply mb-3;
+  }
+
+  .billing-fields, .billing-totals {
+    @apply grid items-end gap-3;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+
+  .billing-actions {
+    @apply flex flex-wrap items-end gap-3;
+  }
+
+  .billing-actions label {
+    @apply min-w-0 flex-[1_1_18rem];
+  }
+
+  .billing-review label {
+    @apply min-w-0 font-semibold text-heading;
+  }
+
+  .billing-review :is(select, input:not([type="checkbox"])) {
+    @apply mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .billing-review button {
+    @apply min-h-11 max-w-full cursor-pointer rounded-lg bg-heading px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600;
+  }
+
+  .billing-review button:enabled:hover {
+    @apply bg-primary-strong;
+  }
+
+  .billing-review :is(input, select, button, [tabindex="0"]):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  .billing-review table {
+    @apply w-full min-w-[36rem] text-left tabular-nums;
+    overflow-wrap: normal;
+  }
+
+  .billing-review caption {
+    @apply px-3 py-3 text-left font-semibold text-heading;
+  }
+
+  .billing-review :is(td, th) {
+    @apply border-t border-border-light px-3 py-2 align-top;
+  }
+
+  .billing-review thead {
+    @apply bg-bg-secondary text-xs text-heading;
+  }
+
+  .billing-review tbody tr:hover {
+    @apply bg-primary-soft;
+  }
+
+  .billing-review .billing-status, .billing-review .billing-issues {
+    @apply rounded-lg border-l-4 border-heading bg-bg-secondary p-3 font-medium text-heading;
+  }
+
+  .billing-review .billing-issues {
+    @apply border-warning bg-warning-bg text-amber-950;
+  }
+
+  .billing-totals > li, .billing-lineage > li {
+    @apply h-full rounded-lg border border-border-light p-3 tabular-nums;
+  }
+
+  .billing-lineage > li {
+    @apply mb-2 space-y-2 bg-bg-secondary;
+  }
+
+  .billing-totals strong {
+    @apply block text-base text-heading;
+  }
+
+  .billing-lineage dl {
+    @apply grid gap-3 border-t border-border-light pt-3;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+
   .operations-dashboard :is(a, button) {
     @apply min-h-11;
   }

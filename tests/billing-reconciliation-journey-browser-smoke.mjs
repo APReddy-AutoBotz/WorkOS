@@ -1576,6 +1576,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(reconciliation.items[0].confirmationId, confirmation.confirmation.id);
           await reconUi.getByText('Control exceptions: 0.', { exact: false }).waitFor();
           await reconUi.getByText(artifact.sha256, { exact: false }).waitFor();
+          const referenceValue = label => reconUi.locator('dl > div')
+            .filter({has: requester.p.getByText(label, {exact: true})}).locator('dd').textContent();
+          assert.equal(await referenceValue('SHA-256'), artifact.sha256);
+          assert.equal(await referenceValue('Manual confirmation'), confirmation.confirmation.id);
           assert.equal(
             canonicalHours(reconciliation.controls.find((x) => x.boundary === 'EXPORTED_LINE').amount),
             canonicalHours(reconciliation.items[0].amount),
@@ -1610,13 +1614,37 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await reconciliationDownload.isEnabled(), true);
           const eligible = reconciliation.items[0].eligibleOn;
           await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
+          await reconUi.getByLabel('Eligible through', { exact: true }).fill('2000-01-01');
+          await reconUi.getByText('Choose an end date on or after the start date.').waitFor();
+          const loadPortfolio = reconUi.getByRole('button', { name: 'Load portfolio reconciliation' });
+          assert.equal(await loadPortfolio.isDisabled(), true);
           await reconUi.getByLabel('Eligible through', { exact: true }).fill(eligible);
           const portfolioWait = wait(requester.p, route + '/reconciliation/portfolio');
-          await reconUi.getByRole('button', { name: 'Load portfolio reconciliation' }).click();
+          await loadPortfolio.click();
           const portfolio = await body(portfolioWait);
           assert.deepEqual(portfolio.controls, reconciliation.controls);
           assert.deepEqual(portfolio.totals, reconciliation.totals);
           await reconUi.getByRole('rowheader', { name: 'manually confirmed line' }).waitFor();
+          const desktop = requester.p.viewportSize();
+          for (const width of [1280, 768, 375]) {
+            await requester.p.setViewportSize({width, height: 900});
+            assert.ok(await reconUi.evaluate(el =>
+              el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth
+            ), 'Billing controls and evidence must fit at ' + width);
+          }
+          const totalsPane = reconUi.getByRole('region', {name: 'Portfolio control table'});
+          await loadPortfolio.focus();
+          await requester.p.keyboard.press('Tab');
+          assert.ok(await totalsPane.evaluate(el =>
+            el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'
+          ), 'Keyboard users can reach the table with visible focus');
+          await requester.p.keyboard.press('ArrowRight');
+          await requester.p.waitForFunction(() =>
+            document.activeElement?.getAttribute('aria-label') === 'Portfolio control table' &&
+            document.activeElement.scrollLeft > 0
+          );
+          assert.equal(await totalsPane.getByRole('table', {name:'Portfolio billing control totals'}).count(), 1);
+          await requester.p.setViewportSize(desktop);
           const portfolioPath =
             route +
             '/reconciliation/portfolio?' +

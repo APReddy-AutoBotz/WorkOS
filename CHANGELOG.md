@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Billing reconciliation
+
+Portfolio filters and engagement evidence now have separate sections. Wide tables scroll within the report and accept keyboard focus. Long references wrap, and reversed dates show a correction beside the filters.
+
 ## Brand build isolation
 
 - The metadata test now builds synthetic brands in a disposable copy. It leaves the checkout’s production bundle and public assets in place.

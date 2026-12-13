@@ -237,6 +237,13 @@ In Invoice CSV export, inspect an exported or billed batch and retrieve its reta
 
 ### Reconcile exports and notification failures
 
+In **Commercial drafting → Billing reconciliation**, choose the level of detail you need.
+
+- For a portfolio, set the eligibility dates and billing sources. Choose **Load portfolio reconciliation**. Review aging and compare the amounts by currency and boundary. On narrow screens, focus the control table and use the left and right arrow keys to reach the remaining columns.
+- For one engagement, select **Reconciliation engagement** and choose **Load billing reconciliation**. Check balances or trace the register item through its eligibility event, line and retained export where available.
+
+Resolve exceptions with the finance owner. For an authorized CSV download, enter a reason alongside the report you reviewed. Keep the export reference and checksum for audit.
+
 Billing reconciliation exports use a single request ID across engagement and portfolio reports. If a retry reports that the export was already recorded, use the original request ID to check audit history. Uppercase and lowercase UUIDs identify the same request.
 
 Finance can change the engagement selection and still export a loaded portfolio for its selected dates and billing source. Changing the active account, role or organization scope requires loading the reports again.

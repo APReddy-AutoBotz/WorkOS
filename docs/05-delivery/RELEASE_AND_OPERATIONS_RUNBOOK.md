@@ -103,6 +103,14 @@ Use **Current → Export weekly CSV** with utilization and export rights. Compar
 
 Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm run test:native-forecast-postgres` and `npm run test:standard-profile` against synthetic data. Confirm the original Reports Center and selected-plan downloads as well. Roll back the web client and API together. Existing file versions, history and receipts remain readable. No migration or correction to past exports is required.
 
+## Verify billing reconciliation
+
+Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with Chromium and a disposable local PostgreSQL administrator URL in `WORKOS_TEST_DATABASE_URL`. The journey loads the production stylesheet, reconciles a synthetic confirmed item, compares portfolio totals with the engagement response and checks the exception export block and denied scopes.
+
+At 1280, 768 and 375 CSS pixels, check that the report contains its controls and long identifiers. At 375 pixels, tab to the portfolio control table and scroll with the arrow keys. Verify a reversed date range explains why loading is unavailable. Check the [workflow](../01-product/WORKFLOW_GUIDE.md#reconcile-exports-and-notification-failures) against the selected release before sign-off.
+
+For a presentation regression, revert this UI change and rebuild the client. Leave financial evidence and recorded downloads intact. No schema or policy rollback is needed.
+
 ## Verify commercial closure checks
 
 Use an isolated synthetic database. Run `npm run test:commercial-lifecycle-contract`, `npm run test:commercial-lifecycle-service`, `npm run test:commercial-lifecycle-postgres` and `npm run test:commercial-lifecycle-journey`. Reviewers can inspect scoped dependencies. A lifecycle manager also needs the required entity-wide access to run the closure check. Confirm the UTC date, state and sequence. Missing evidence and blocked dependencies both prevent confirmation. The browser removes prior evidence after an unsuccessful check. Confirm that the final action remains absent for read-only users.
