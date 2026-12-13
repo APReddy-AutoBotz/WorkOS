@@ -1916,7 +1916,8 @@ const verifyCommercialDrafting = async reversalScenario => {
     await approvalDesk.getByLabel('Invoice approval decision',{exact:true}).selectOption('Approved');
     await approvalDesk.getByLabel('Invoice approval decision reason').fill('Accepted traced service period and fee components');
     const accepted=reviewBrowser.page.waitForResponse(r=>r.url().endsWith('/instances/'+instance+'/decisions') && r.request().method()==='POST');
-    await approvalDesk.getByRole('button',{name:'Record invoice approval decision'}).click();
+    await approvalDesk.getByRole('button',{name:'Review invoice decision'}).click();
+    await approvalDesk.getByRole('dialog', { name: 'Review invoice decision' }).getByRole('button', { name: 'Confirm approval' }).click();
     const approved=await accepted;assert.equal(approved.status(),201,await approved.text());
     assert.equal((await act('/sources/'+batchId,finance)).body.batch.state,'Under Review');
     const secondKey=(await act('/sources/'+batchId,alias)).body.ownerKey;

@@ -234,7 +234,19 @@ const boundReview = {
   createdAt: '2026-10-28T00:00:00.000Z',
   delegations: [binding],
 };
-raw = { ...base, batch: source, approval: boundReview };
+const underReview = { ...source, state: 'Under Review' };
+for (const mismatch of [
+  { lineageHash: 'b'.repeat(64) }, { currency: 'EUR' }, { total: '125.16' }, { lineCount: 2 },
+  { sourceType: 'FULL_LINE_REVERSAL', total: '-125.15' },
+]) {
+  raw = { ...base, batch: underReview, approval: { ...boundReview, ...mismatch } };
+  await assert.rejects(s.inspect(approval.id, capture()), { status: 503 });
+}
+for (const batch of [source, { ...underReview, current: false }]) {
+  raw = { ...base, batch, approval: boundReview };
+  await assert.rejects(s.inspect(approval.id, capture()), { status: 503 });
+}
+raw = { ...base, batch: underReview, approval: { ...boundReview, total: '125.1500' } };
 assert.deepEqual((await s.inspect(approval.id, capture())).approval.delegations, [binding]);
 const decision = {
   id: randomUUID(),

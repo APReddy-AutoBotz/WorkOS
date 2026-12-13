@@ -511,6 +511,14 @@ export const invoiceBatchApprovals = {
       out.data.approval.policy.engagementId !== out.data.batch.engagementId
     )
       return bad();
+    const { approval: review, batch } = out.data;
+    // A stale request can still be withdrawn. Only a current decision binds both snapshots.
+    if (review.current && review.state.status === 'Pending' && (
+      !batch.current || batch.state !== 'Under Review' ||
+      review.lineageHash !== batch.lineageHash || review.lineCount !== batch.lineCount ||
+      review.currency !== batch.currency || review.total.startsWith('-') !== batch.total.startsWith('-') ||
+      canonicalHours(review.total.replace(/^-/, '')) !== canonicalHours(batch.total.replace(/^-/, ''))
+    )) return bad();
     return out.data;
   },
   run: async (op: InvoiceApprovalOperation, engagementId: string, c: RateContext | null, receipt = false) => {
