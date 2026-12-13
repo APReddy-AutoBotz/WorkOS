@@ -1,3 +1,4 @@
+import {saveDeploymentSettings} from './modules/deployment-settings.mjs';
 import {compareHours} from '../shared/work-hours.mjs';
 import {annualPlanningAvailability} from './modules/planning/annual-availability.mjs';
 import {rollsOffSoon} from '../shared/planning-roll-off.mjs';
@@ -4458,57 +4459,9 @@ app.delete('/api/permissions/user-grants/:id', requireDatabase, requireAuth, req
 });
 
 app.get('/api/settings', requireDatabase, requireAuth, (_req, res) => run(res, 'select key, value from system_settings order by key'));
-app.post('/api/settings', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
-  const schema = z.object({
-    expectedWeeklyHours: z.number().min(1).max(168),
-    utilizationThresholdHigh: z.number().min(0).max(300),
-    utilizationThresholdLow: z.number().min(0).max(300),
-    benchThreshold: z.number().min(0).max(100),
-    timesheetPolicyMaxHours: z.number().min(1).max(168).optional(),
-    blockOverAllocation: z.boolean().optional(),
-    demoSubmissionMode: z.boolean().optional(),
-    currency: z.string().min(1).optional(),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
-    return;
-  }
-  const client = await pool.connect();
-  try {
-    await client.query('begin');
-    // Serialize deployment settings writers, including inserts of previously absent keys.
-    await client.query('lock table system_settings in share row exclusive mode');
-    const previous = (await client.query('select key, value from system_settings order by key')).rows;
-    for (const [key, value] of Object.entries(parsed.data)) {
-      await client.query(`
-        insert into system_settings (key, value, updated_at)
-        values ($1, $2::jsonb, now())
-        on conflict (key) do update set value = excluded.value, updated_at = now()
-      `, [key, JSON.stringify(value)]);
-    }
-    await audit(client, req, {
-      module: 'Settings',
-      action: 'Update Settings',
-      entityType: 'SystemSettings',
-      entityId: 'system',
-      oldValue: previous,
-      newValue: parsed.data,
-      details: 'Updated system settings',
-      // These settings govern the whole deployment and have no organization owner.
-      organizationScope: null,
-    });
-    const result = await client.query('select key, value from system_settings order by key');
-    await client.query('commit');
-    res.json(result.rows);
-  } catch (error) {
-    await client.query('rollback');
-    console.error(error);
-    res.status(500).json({ error: 'Settings save failed' });
-  } finally {
-    client.release();
-  }
-});
+app.post('/api/settings', requireDatabase, requireAuth, requirePermission('settings.manage'), saveDeploymentSettings({
+  pool, audit, verifyToken, resolveOrganizationScope, getEffectivePermissionsForUser,
+}));
 
 const catalogTypeSchema = z.enum(['departments', 'countries', 'industries']);
 const catalogModules = {

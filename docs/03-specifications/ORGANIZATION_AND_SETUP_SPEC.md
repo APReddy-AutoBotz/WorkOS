@@ -40,6 +40,16 @@ Organization configuration, legal entities, permission templates and release set
 
 Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.
 
+### Deployment business rules
+
+The administration form edits the standard week, three utilization thresholds, over-allocation blocking and demo submission mode. These rules apply across the deployment. A form save never sends currency or the separate timesheet limit. The actor, active role and selected organization and legal entity must stay current throughout the edit.
+
+The form sends the original six values as `expected` and the proposed six as `changes` to `POST /api/settings`. After obtaining the writer lock the server verifies identity, scope and permission again and compares the effective values. Unset switches read as off. A changed baseline returns 409 without changing settings or recording a successful mutation. The existing flat request format remains available for compatibility and has no comparison against a previously read version.
+
+Success requires a complete response matching the submitted values. On conflict or uncertain outcome, read current rules without replaying the write. Keep newer edits, compare changed values and require a choice when both parties changed the same field differently. Merging only updates the draft. A further save uses the reviewed baseline.
+
+A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
+
 ### Access review
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
