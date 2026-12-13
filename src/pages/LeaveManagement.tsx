@@ -1,3 +1,4 @@
+import {useRejectionReview} from '../components/RejectionReview';
 import {LeaveApprovalInbox} from '../components/GovernedLeaveApprovals';
 import {useCalendarLeaveRequest,CalendarLeaveSummary,CalendarLeaveHistory} from '../components/CalendarLeave';
 import {OwnWorkPlanning} from '../components/OwnWorkPlanning';
@@ -1086,16 +1087,17 @@ const LeaveRequestTable = ({
 
 export const TeamLeaveCalendar = () => {
   const { state, loading, notice, setNotice, refresh } = useLeaveViewState();
+  const rejection = useRejectionReview(setNotice, refresh);
 
   const decide = async (request: LeaveRequest, status: 'Approved' | 'Rejected') => {
-    const reason = status === 'Rejected' ? window.prompt('Enter the reason for rejecting this leave request.') : undefined;
-    if (reason === null) return;
-    if (reason !== undefined && !reason.trim()) {
-      setNotice('Enter a rejection reason before submitting the decision.');
-      return;
+    if (status === 'Rejected') {
+      return rejection.open({
+        kind: 'leave', id: request.id, employee: request.employeeName || request.employeeId,
+        source: request.leaveTypeName || request.leaveTypeId, dates: request.startDate + ' to ' + request.endDate,
+      });
     }
     try {
-      await leaveService.updateRequestStatus(request.id, status, reason?.trim());
+      await leaveService.updateRequestStatus(request.id, status);
       setNotice(`${status} leave request for ${request.employeeName || request.employeeId}.`);
       await refresh();
     } catch (error) {
@@ -1122,7 +1124,8 @@ export const TeamLeaveCalendar = () => {
         subtitle="Scoped leave requests, approved absences, and leave-adjusted availability."
         breadcrumb={['Workforce OS', 'Leave', 'Team Calendar']}
       />
-      {notice && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
+      {rejection.dialog}
+      {notice && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
       {loading ? <Card>Loading team leave calendar...</Card> : (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
