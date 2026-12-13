@@ -2186,3 +2186,11 @@ Select precision and rounding, enter a reason and retain the base-currency margi
 To suspend new conversion writes while preserving reading access, withdraw the managed-service margin recording grant from the affected role. Retain migration 241, the native month versions, the dated rate settings, and the conversion and audit ledgers for historical inspection.
 
 In the managed-service margin portfolio, select the month and choose Show organization-base currency. Inspect the retained conversion and rate revision beside each engagement. The coverage figures span every visible engagement, including rows on later pages. Resolve missing native months, missing conversions or incomplete source evidence to see totals. Each retained base currency has its own total, and thresholds continue to use native margins.
+
+## Verify employee period review
+
+Use a synthetic linked employee with self-service, employee, project and timesheet submission access. In Capacity and work, select a period spanning a saved Friday draft or rejection and choose Load my period. Confirm the link opens that week. Expand View history to check retained decisions separately. A submitted or approved week must have no edit link.
+
+Expand Daily capacity with the keyboard. Change the date group and confirm the period totals stay fixed. A missing schedule must show unavailable values. Check the dated capacity profile and calendar before interpreting utilization. An access change must clear the period, including open details. Reload only in the intended scope.
+
+Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journey` with the disposable PostgreSQL test database and Chromium. To roll back, restore the previous frontend build. No schema, grants or stored work change.
