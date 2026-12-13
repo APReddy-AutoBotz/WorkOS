@@ -1507,3 +1507,7 @@ WOS-06, PR-012, WOS-INV-006/007, WOS-IAM-005 and WOS-NFR-UX-001/002/003. The [re
 ### UTC profile authority
 
 WOS-ORG-001/002, WOS-CORE-005 and WOS-IAM-005. [Organization setup](../../server/organization-setup.mjs) uses the UTC date for current profile selection and publication. [Settings audit tests](../../tests/settings-audit-postgres-smoke.mjs) put PostgreSQL on a different local day, then verify current and scheduled organization names, legal entity scope, same-day corrections, audit and rollback. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-utc-profile-dates)
+
+### Manual billing attestation recovery
+
+WOS-06, PR-012, WOS-INV-006/007, WOS-IAM-005 and WOS-NFR-UX-001/002/003. The [billing workspace](../../src/components/InvoiceBillingConfirmation.tsx) uses the [receipt and recovery controls](../../src/components/BillingAttestationReceipt.tsx) to reconcile an uncertain write against the retained batch. [Client tests](../../tests/invoice-confirmation-service-smoke.mjs) verify read-only recovery, mismatched records and notification evidence. The [browser journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) covers two interrupted replies, narrow keyboard recovery, a different role, stale status, reload and a replaced session. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-manual-billing-attestation)

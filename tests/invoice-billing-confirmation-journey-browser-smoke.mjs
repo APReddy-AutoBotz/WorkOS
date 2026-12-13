@@ -1293,6 +1293,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               'I attest the referenced downstream confirmation matches this exact artifact and total',
             )
             .check();
+          const writes=[];
+          const trackWrites = req => {
+            if(req.method()==='POST' && new URL(req.url()).pathname==='/api/v1/invoice-csv/confirmations')
+              writes.push(req.postDataJSON().requestId);
+          };
+          requester.p.on('request',trackWrites);
           let confirmation, signalConfirmation;
           const confirmationDone = new Promise((resolve) => {
             signalConfirmation = resolve;
@@ -1314,12 +1320,38 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await confirmationBatch.isDisabled(), true);
           assert.equal(await inspectBatch.isDisabled(), true);
           assert.equal(await record.isDisabled(), true);
-          confirmWait = wait(
-            requester.p,
-            '/api/v1/invoice-csv/confirmation-receipts/' + confirmation.confirmation.requestId,
-          );
-          await confirmUi.getByRole('button', { name: 'Read original billing attestation receipt' }).click();
-          assert.equal((await body(confirmWait)).confirmation.id, confirmation.confirmation.id);
+          const original = confirmation.confirmation;
+          const receiptPath = '/api/v1/invoice-csv/confirmation-receipts/' + original.requestId;
+          const statusPath = '/api/v1/invoice-csv/confirmation-notification-status/' + original.requestId;
+          const recovery = confirmUi.getByRole('region',{name:'Attestation recovery'});
+          const fits = el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth;
+          await requester.p.setViewportSize({width:375,height:840});
+          await recovery.getByRole('button',{name:'Read original billing attestation receipt'}).scrollIntoViewIfNeeded();
+          assert.ok(await recovery.evaluate(fits));
+          await requester.p.route('**'+receiptPath,async intercepted=>{
+            const response=await intercepted.fetch();
+            assert.equal(response.status(),200);
+            assert.equal((await response.json()).confirmation.id,original.id);
+            await intercepted.abort('failed');
+          },{times:1});
+          await recovery.getByRole('button', { name: 'Read original billing attestation receipt' }).click();
+          await confirmUi.getByText(/original receipt could not be verified/).waitFor();
+          assert.equal(await record.isDisabled(),true);
+          confirmWait = wait(requester.p,'/api/v1/invoice-csv/confirmation-sources/'+draft.batch.id);
+          const check = recovery.getByRole('button',{name:'Check current billing record'});
+          await check.focus();
+          await requester.p.keyboard.press('Enter');
+          assert.equal((await body(confirmWait)).confirmation.id,original.id);
+          const retained = confirmUi.getByRole('region',{name:'Billing attestation receipt'});
+          await retained.getByText(original.reference,{exact:true}).waitFor();
+          await retained.getByText('Request and artifact details').click();
+          for(const value of [original.artifactSha256,original.requestId,original.operationId,original.reason])
+            await retained.getByText(value,{exact:true}).waitFor();
+          assert.ok(await retained.evaluate(fits));
+          assert.equal(await recovery.count(),0);
+          assert.equal(await record.count(),0);
+          assert.deepEqual(writes,[original.requestId]);
+          await requester.p.setViewportSize(previousSize);
           await confirmUi
             .getByText(
               'Manual downstream attestation recorded. No provider verification or payment is implied.',
@@ -1334,6 +1366,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .click();
           assert.equal((await body(confirmWait)).status.state, 'Recorded');
           await confirmUi.getByText('Confirmation notification event recorded.').waitFor();
+          // A mismatched response must clear the previous status, even after a good read.
+          await requester.p.route('**'+statusPath,async intercepted=>{
+            const response=await intercepted.fetch();
+            const json=await response.json();
+            json.status.batchId=original.artifactId;
+            await intercepted.fulfill({response,json});
+          },{times:1});
+          const statusButton=confirmUi.getByRole('button',{name:'Check billing confirmation notification status'});
+          await statusButton.click();
+          await confirmUi.getByText(/Notification status could not be verified for this receipt/).waitFor();
+          assert.equal(await confirmUi.getByText('Confirmation notification event recorded.').count(),0);
           await confirmationBatch.selectOption('');
           assert.equal(await confirmUi.getByText('Confirmation notification event recorded.').count(),0);
           assert.equal(await confirmUi.getByRole('button',{name:'Check billing confirmation notification status'}).count(),0);
@@ -1356,6 +1399,49 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await readFile(await (await afterConfirmationDownload).path()),
             Buffer.from(artifact.payloadBase64, 'base64'),
           );
+          // Reopen the batch with no pending component state. Only the original actor
+          // and role may request notification status, even on a valid scoped read.
+          const reopened=await open(ids.requester);
+          reopened.p.on('request',trackWrites);
+          await reopened.p.reload();
+          const recheck=reopened.p.getByRole('region',{name:'Invoice billing confirmation'});
+          await recheck.getByLabel('Invoice confirmation engagement').selectOption(roots.engagement.id);
+          await recheck.getByRole('button',{name:'Load invoice confirmation batches'}).click();
+          await recheck.getByLabel('Invoice confirmation batch').selectOption(draft.batch.id);
+          const reinspect=recheck.getByRole('button',{name:'Inspect exported invoice artifact'});
+          await reinspect.click();
+          const reopenedReceipt=recheck.getByRole('region',{name:'Billing attestation receipt'});
+          await reopenedReceipt.getByText(original.reference,{exact:true}).waitFor();
+          assert.equal(await recheck.getByRole('checkbox').count(),0);
+          const recheckStatus=recheck.getByRole('button',{name:'Check billing confirmation notification status'});
+          await recheckStatus.click();
+          await recheck.getByText('Confirmation notification event recorded.').waitFor();
+          const sourcePath='/api/v1/invoice-csv/confirmation-sources/'+draft.batch.id;
+          await reopened.p.route('**'+sourcePath,async intercepted=>{
+            const response=await intercepted.fetch();
+            const json=await response.json();
+            json.confirmation.activeRole='Employee';
+            await intercepted.fulfill({response,json});
+          },{times:1});
+          await reinspect.click();
+          await reopenedReceipt.getByText('Request and artifact details').click();
+          await reopenedReceipt.getByText(original.actorId+' · Employee',{exact:true}).waitFor();
+          assert.equal(await recheckStatus.count(),0);
+          await reinspect.click();
+          await recheckStatus.waitFor();
+          await reopened.p.route('**'+statusPath,async intercepted=>{
+            const response=await intercepted.fetch();
+            await reopened.p.evaluate(()=>sessionStorage.setItem('workos_api_token','replacement-session'));
+            await intercepted.fulfill({response});
+          },{times:1});
+          await recheckStatus.click();
+          await recheck.getByText('Account, role or scope changed. Inspect the batch again.').waitFor();
+          assert.equal(await reopenedReceipt.count(),0);
+          assert.equal(await recheck.getByText('Confirmation notification event recorded.').count(),0);
+          assert.deepEqual(writes,[original.requestId]);
+          assert.deepEqual(reopened.errors,[]);
+          assert.deepEqual(reopened.external,[]);
+          console.log('Billing attestation recovered after two interrupted responses, verified mobile and keyboard use, reinspection, mismatched batches, original role and late-session suppression with one POST.');
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');

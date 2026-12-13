@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { approvalText } from '../../shared/work-approval.mjs';
+import { BillingAttestationReceipt, BillingAttestationRecovery } from './BillingAttestationReceipt';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -26,7 +27,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
     [pending, setPending] = useState<InvoiceConfirmationOperation | null>(null),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
-    [lastRequest, setLastRequest] = useState(''),
+    [ownsReceipt, setOwnsReceipt] = useState(false),
     [notification, setNotification] = useState('');
   const mounted = useRef(false),
     generation = useRef(0),
@@ -50,7 +51,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
     clearInputs();
     setSource(null);
     setExisting(null);
-    setLastRequest('');
+    setOwnsReceipt(false);
     setNotification('');
     setNotice('');
   };
@@ -113,8 +114,12 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
         );
     } finally {
       if (mounted.current && generation.current === n) {
-        inFlight.current = false;
-        setBusy(false);
+        if (!isRateContextCurrent(c)) {
+          clear('Account, role or scope changed. Inspect the batch again.');
+        } else {
+          inFlight.current = false;
+          setBusy(false);
+        }
       }
     }
   };
@@ -133,26 +138,49 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
       void run(async (c) => {
         clearInspection();
         const x = await invoiceCsv.confirmationSource(batch, c);
-        setSource(x.source);
+        if (!isRateContextCurrent(c)) return;
+        setSource(x.confirmation ? null : x.source);
         setExisting(x.confirmation);
+        setOwnsReceipt(x.confirmation?.actorId === x.actorUserId && x.confirmation.activeRole === x.activeRole);
       });
   };
+  const showReceipt = (receipt: InvoiceConfirmation, originalRequestId: string) => {
+    const matched = receipt.requestId === originalRequestId;
+    clearInputs();
+    setPending(null);
+    setSource(null);
+    setExisting(receipt);
+    setOwnsReceipt(matched);
+    setNotice(matched
+      ? 'Manual downstream attestation recorded. No provider verification or payment is implied.'
+      : `A different request confirmed this batch. Compare the retained record with your original request ${originalRequestId}.`);
+  };
+  const checkBatch = (op: InvoiceConfirmationOperation) => void run(async (c) => {
+    const result = await invoiceCsv.reconcileConfirmation(op, c);
+    if (!isRateContextCurrent(c)) return;
+    if (result.state === 'pending') {
+      setNotice('No confirmation is visible yet. The original request may still complete. Check again without resubmitting.');
+      return;
+    }
+    showReceipt(result.receipt, op.requestId);
+  });
   const execute = (op: InvoiceConfirmationOperation, receipt = false) =>
     void run(async (c) => {
       if (!receipt) {
         setPending(op);
-        setLastRequest(op.requestId);
+        setOwnsReceipt(false);
         setNotification('');
       }
       try {
         const x = await invoiceCsv.confirm(op, c, receipt);
-        clearInputs();
-        setPending(null);
-        setSource(null);
-        setExisting(x);
-        setNotice('Manual downstream attestation recorded. No provider verification or payment is implied.');
+        if (isRateContextCurrent(c)) showReceipt(x, op.requestId);
       } catch (e) {
-        if (!receipt && e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
+        if (!isRateContextCurrent(c)) return;
+        if (receipt) {
+          setNotice('The original receipt could not be verified. Check the current billing record without resubmitting.');
+          return;
+        }
+        if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           clearInspection();
           setPending(null);
           setNotice('Attestation was refused. Reload before a deliberate new request.');
@@ -190,9 +218,15 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
     });
   };
   const checkNotification = () => {
-    if (lastRequest)
+    if (existing && ownsReceipt)
       void run(async (c) => {
-        const x = await invoiceCsv.confirmationNotificationStatus(lastRequest, c);
+        setNotification('');
+        const x = await invoiceCsv.confirmationNotificationStatus(existing, c).catch(() => null);
+        if (!isRateContextCurrent(c)) return;
+        if (!x) {
+          setNotice('Notification status could not be verified for this receipt. Check again without resubmitting the attestation.');
+          return;
+        }
         setNotification(
           x.state === 'Recorded'
             ? 'Confirmation notification event recorded.'
@@ -330,25 +364,13 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
               )}
             </section>
           )}
-          {existing && (
-            <p>
-              Retained manual attestation {existing.id} · reference {existing.reference} ·{' '}
-              {existing.confirmedAt} · actor {existing.actorId}.
-            </p>
-          )}
+          {existing && <BillingAttestationReceipt receipt={existing} />}
           {pending && (
-            <div>
-              <p>
-                Original attestation request {pending.requestId} may still be in flight. No write is retried
-                automatically.
-              </p>
-              <button type="button" disabled={busy} onClick={() => execute(pending, true)}>
-                Read original billing attestation receipt
-              </button>
-            </div>
+            <BillingAttestationRecovery pending={pending} busy={busy}
+              readReceipt={() => execute(pending, true)} checkBatch={() => checkBatch(pending)} />
           )}
-          {lastRequest && !pending && (
-            <button type="button" disabled={busy} onClick={checkNotification}>
+          {existing && ownsReceipt && !pending && (
+            <button type="button" className="min-h-11 w-full whitespace-normal px-3 sm:w-auto" disabled={busy} onClick={checkNotification}>
               Check billing confirmation notification status
             </button>
           )}
