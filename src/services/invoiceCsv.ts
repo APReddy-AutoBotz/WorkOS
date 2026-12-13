@@ -512,6 +512,25 @@ export type InvoiceConfirmationOperation = {
   reference: string;
   reason: string;
 };
+function matchesAttestationArtifact(
+  record: InvoiceConfirmationSource | InvoiceConfirmation,
+  op: InvoiceConfirmationOperation,
+) {
+  return record.sourceType === op.sourceType && record.batchId === op.batchId &&
+    record.artifactId === op.artifactId && record.artifactVersion === op.artifactVersion &&
+    record.artifactSha256 === op.artifactSha256 && record.currency === op.currency && record.total === op.total;
+}
+
+function matchesAttestation(
+  receipt: InvoiceConfirmation,
+  op: InvoiceConfirmationOperation,
+  owner: { actorUserId: string; activeRole: string },
+) {
+  return matchesAttestationArtifact(receipt, op) && receipt.requestId === op.requestId &&
+    receipt.reference === op.reference && receipt.reason === op.reason &&
+    receipt.actorId === owner.actorUserId && receipt.activeRole === owner.activeRole;
+}
+
 export { captureRateContext };
 const chargeAdjustment = z.enum(['Discount','Write-off']);
 const reversalRequest = z.object({
@@ -879,25 +898,24 @@ export const invoiceCsv = {
         .safeParse(raw);
     if (!out.success) return bad();
     const x = out.data.confirmation;
-    if (
-      x.sourceType !== sourceType ||
-      x.requestId !== op.requestId ||
-      x.batchId !== op.batchId ||
-      x.artifactId !== op.artifactId ||
-      x.artifactVersion !== op.artifactVersion ||
-      x.artifactSha256 !== op.artifactSha256 ||
-      x.currency !== op.currency ||
-      x.total !== op.total ||
-      x.reference !== op.reference ||
-      x.reason !== op.reason ||
-      x.actorId !== out.data.actorUserId ||
-      x.activeRole !== out.data.activeRole
-    )
-      return bad();
+    if (!matchesAttestation(x, op, out.data)) return bad();
     return x;
   },
-  confirmationNotificationStatus: async (requestId: string, c: RateContext | null) => {
-    if (!uuid.safeParse(requestId).success) return bad();
+  reconcileConfirmation: async (op: InvoiceConfirmationOperation, c: RateContext | null): Promise<
+    {state: 'pending'} | {state: 'matched' | 'different'; receipt: InvoiceConfirmation}
+  > => {
+    const out = await invoiceCsv.confirmationSource(op.batchId, c);
+    current(c, 'confirm');
+    if (!matchesAttestationArtifact(out.source, op)) return bad();
+    const receipt = out.confirmation;
+    if (!receipt) return { state: 'pending' };
+    if (receipt.requestId !== op.requestId) return { state: 'different', receipt };
+    if (!matchesAttestation(receipt, op, out)) return bad();
+    return { state: 'matched', receipt };
+  },
+  confirmationNotificationStatus: async (receipt: InvoiceConfirmation, c: RateContext | null) => {
+    if (!confirmation.safeParse(receipt).success) return bad();
+    const {requestId} = receipt;
     const status = z
       .object({
         requestId: uuid,
@@ -908,12 +926,15 @@ export const invoiceCsv = {
         alertOutbox: z.null(),
       })
       .strict()
-      .refine((v) => (v.state === 'EventUnavailable') === (v.eventId === null && v.eventKey === null));
+      .refine((v) => v.state === 'EventUnavailable'
+        ? v.eventId === null && v.eventKey === null
+        : v.eventId !== null && v.eventKey !== null);
     const out = z
       .object({ ...envelope, status })
       .strict()
       .safeParse(await call('GET', '/confirmation-notification-status/' + requestId, c, 'confirm'));
-    if (!out.success || out.data.status.requestId !== requestId) return bad();
+    if (!out.success || out.data.status.requestId !== requestId || out.data.status.batchId !== receipt.batchId ||
+        out.data.actorUserId !== receipt.actorId || out.data.activeRole !== receipt.activeRole) return bad();
     return out.data.status;
   },
   recoveryTargets: async (batchId: string, c: RateContext | null, after?: string) => {
