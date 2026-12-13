@@ -73,3 +73,18 @@ test('acceptance rows account for every charter workstream exactly once', () => 
   const headline = summary.split('| Decision |')[0];
   assert.equal(headline.match(/(\d+)%/)?.[1], String(accepted), 'Headline acceptance weight');
 });
+
+test('the change index points to each runbook verification procedure', t => {
+  const index = read(checkpoint).split('## Changes under review')[1]?.split(/^## /m)[0];
+  assert.ok(index, 'Missing changes under review');
+  const areas = [...index.matchAll(/^\| ([^|]+) \| \[/gm)].map(([,name]) => name);
+  assert.equal(new Set(areas).size, areas.length, 'Each area has one index row');
+  const runbook = read('docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md').replace(/^```[\s\S]*?^```/gm,'');
+  const procedures = [...runbook.matchAll(/^## (Verify .+)$/gm)].map(([,title]) => title.trim());
+  assert.ok(procedures.length > 0);
+  for (const title of procedures) {
+    const anchor = title.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu,'').replaceAll(' ','-');
+    assert.ok(index.includes('](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#' + anchor + ')'), title);
+  }
+  t.diagnostic(procedures.length + ' verification procedures linked from the change index');
+});

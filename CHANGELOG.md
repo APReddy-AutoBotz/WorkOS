@@ -4,7 +4,7 @@ For formal decisions and evidence, see the [launch acceptance checkpoint](docs/0
 
 ## Administration workspace
 
-Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. It removes simulated uptime and preferences and labels both business-rule save actions.
+Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. Administrators can compare concurrent rule edits, recover a save from verified values and review the impact of a permission change. Current organization and legal entity profiles now follow the UTC effective date.
 
 ## Financial period review
 
@@ -24,7 +24,7 @@ Finance can check a discount or write-off against its original exported line, ed
 
 ## Invoice attestation
 
-Changing an invoice batch or inspecting an export again clears unsent references and reasons. Editing the details requires a fresh attestation. The form keeps receipt recovery separate from a new submission.
+Changing an invoice batch or inspecting an export again clears unsent references and reasons. Editing the details requires a fresh attestation. Finance can inspect a provider reservation before sending or retrying it. An interrupted attestation can be checked against its original receipt or the retained batch without submitting another write. Reopening the batch restores notification status checks for the original account and role.
 
 ## Billing reconciliation
 
@@ -36,7 +36,7 @@ Portfolio filters and engagement evidence now have separate sections. Wide table
 
 ## Release checkpoint navigation
 
-- Find acceptance decisions, open work and verification procedures at the top of the status document. Historical receipts remain available by topic. Documentation checks cover local links and reconcile the reported weights against the programme charter.
+- Find acceptance decisions, open work and verification procedures at the top of the status document. Historical receipts remain available by topic. The [verification index](docs/00-control/IMPLEMENTATION_STATUS.md#changes-under-review) links the procedures for each task. Documentation checks cover these links and reconcile the reported weights against the programme charter.
 
 ## Approval queue
 
