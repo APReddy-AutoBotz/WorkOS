@@ -143,6 +143,8 @@ Repeated requests with the same idempotency key return the same accepted artifac
 
 A pre-export cancellation from `Draft`, `Under Review` or `Approved` requires reason, authority and audit. The atomic cancellation preserves historical line/membership evidence and releases the database current-occupancy record. The item returns to the available register only if its eligibility event is still current, unreversed, unsuperseded, in scope and otherwise valid. Re-batching creates a new line/membership version and reacquires occupancy; it never rewrites or reactivates the cancelled line.
 
+The cancellation dialog shows the inspected state, retained total, affected items, acting account, active role and reason. It distinguishes cancelling a draft, ending a pending review and cancelling an approved batch. Opening or dismissing the dialog never writes. Confirmation submits the inspected line count and cancellation token. The server rechecks authority and state. A changed review requires fresh inspection. Discard unsubmitted input when inspection or scope changes and reconcile uncertain outcomes by reading the original receipt.
+
 After `Exported` or `Billed/Confirmed`, occupancy remains permanent. Corrections use a versioned reversal or superseding eligibility event, corresponding approved-unbilled item and correction batch. The original source/event/register/line/batch/export lineage remains occupied and immutable. Accepted CSV artifacts and provider payload evidence are never overwritten.
 
 Finalization preserves source → event → register → unique current occupancy → line → batch → export control totals and immutable evidence.
