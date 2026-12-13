@@ -115,6 +115,12 @@ Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposa
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
 
+## Verify correction batches
+
+Use the [invoice correction journeys](#verify-invoice-corrections) with a one-item draft and two credits against a single original charge. Confirm that changing the selection clears the reason. Match every reviewed item and the signed total with the reservation receipt. Inspect the complete batch before cancellation. If the list and inspected state differ, refresh issued credits and inspect again. Confirm that cancellation of an active review invalidates it and releases the reserved items while preserving the original export and historical lines.
+
+If the operation cannot be confirmed, reload issued credits. Inspect any existing batch and reconcile the server receipt and audit history before retrying. For rollback revert the batch action components, shared dialog changes and matching browser assertions together and rebuild. Retain the database occupancy, approval and audit controls.
+
 ## Verify invoice corrections
 
 On disposable PostgreSQL run `node tests/billing-reconciliation-journey-browser-smoke.mjs`, repeat with `--reject-reversal`, then run `npm run test:commercial-drafting-journey`. Test both exported and confirmed originals. Compare the line, artifact and reason before requesting a reversal. Verify Cancel and Escape produce no invoice write, restore access to the form and keep the reason. Check the signed amount, decision and UTC date against the inspected eligibility response before issuing a credit.

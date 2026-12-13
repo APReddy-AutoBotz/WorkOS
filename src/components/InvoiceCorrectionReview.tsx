@@ -3,18 +3,21 @@ import { useId, useRef } from 'react';
 type CorrectionReviewProps = {
   title: string;
   action: string;
+  dismiss?: string;
   impact: string;
   amountLabel: string;
   amount: string;
   currency: string;
-  lineId: string;
   reason: string;
   details: [label: string, value: string][];
   onConfirm: () => void;
-};
+} & (
+  | {lineId: string; items?: never}
+  | {lineId?: never; items: {itemId: string; currency: string; amount: string}[]}
+);
 
 export function InvoiceCorrectionReview({
-  title, action, impact, amountLabel, amount, currency, lineId, reason, details, onConfirm,
+  title, action, dismiss = 'Cancel', impact, amountLabel, amount, currency, lineId, items, reason, details, onConfirm,
 }: CorrectionReviewProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -41,16 +44,26 @@ export function InvoiceCorrectionReview({
             <dt>{label}</dt><dd className="min-w-0">{value}</dd>
           </div>
         ))}
-        <div className="grid gap-1 sm:grid-cols-[8rem_1fr]">
+        {items ? <div>
+          <dt>Credit items ({items.length})</dt>
+          <dd>
+            <ol className="mt-1 divide-y divide-border-light">
+              {items.map(item => <li key={item.itemId} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
+                <span className="min-w-0 text-xs">{item.itemId}</span>
+                <span className="font-semibold tabular-nums">{item.currency} {item.amount}</span>
+              </li>)}
+            </ol>
+          </dd>
+        </div> : <div className="grid gap-1 sm:grid-cols-[8rem_1fr]">
           <dt>Original line</dt><dd className="min-w-0">{lineId}</dd>
-        </div>
+        </div>}
         <div className="border-t border-border-light pt-3">
           <dt>Reason</dt><dd className="mt-1 whitespace-pre-wrap">{reason.trim()}</dd>
         </div>
       </dl>
       <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
         <button type="button" className="border border-slate-300 bg-white text-heading"
-          onClick={() => dialog.current?.close()}>Cancel</button>
+          onClick={() => dialog.current?.close()}>{dismiss}</button>
         <button type="button" disabled={invalid} onClick={confirm}>{action}</button>
       </div>
     </dialog>

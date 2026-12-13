@@ -1353,10 +1353,16 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.deepEqual(afterRefusal,{...beforeConflict,occupancies:null});
 
           await csvDesk.getByRole('button',{name:'View issued credits'}).click();
-          for(const item of itemIds) await csvDesk.getByLabel('Select credit '+item).check();
-          await csvDesk.getByLabel('Correction batch reason').fill('Apply both approved adjustments');
+          await csvDesk.getByLabel('Select credit '+itemIds[0]).check();
+          await csvDesk.getByLabel('Correction batch reason').fill('Only the first credit');
+          await csvDesk.getByLabel('Select credit '+itemIds[1]).check();
+          assert.equal(await csvDesk.getByLabel('Correction batch reason').inputValue(),'','New selection needs a new reason');
           const saving=csvBrowser.page.waitForResponse(r=>r.url().endsWith(reservePath) && r.request().method()==='POST');
-          await csvDesk.getByRole('button',{name:'Reserve selected credits'}).click();
+          await confirmCorrection(csvBrowser.page, {
+            title:'Review credit reservation',action:'Reserve selected credits',panel:csvDesk,
+            reasonLabel:'Correction batch reason',reason:'Apply both approved adjustments',
+            evidence:[batchId,...itemIds,'Credit items (2)',a.currency+' -3500'],
+          });
           const saved=await saving;
           assert.equal(saved.status(),201,await saved.text());
           let correction=(await saved.json()).receipt;
@@ -1384,9 +1390,15 @@ const verifyCommercialDrafting = async reversalScenario => {
           assert.equal((await pool.query('select id from invoice_batch_approval_invalidations where instance_id=$1',[pending.id])).rowCount,0);
           assert.equal((await pool.query("select status from approval_records where entity_type='InvoiceBatchApproval' and entity_id=$1",[pending.id])).rows[0].status,'Pending');
           await csvDesk.getByRole('button',{name:'View issued credits'}).click();
-          await csvDesk.getByLabel('Correction batch reason').fill(cancelBody.reason);
+          await csvDesk.getByRole('button',{name:'Inspect correction draft'}).first().click();
+          const proofPanel=csvDesk.getByRole('region',{name:'Correction draft evidence'});
+          assert.equal(await proofPanel.getByLabel('Cancellation reason').inputValue(),'');
           const cancelling=csvBrowser.page.waitForResponse(r=>r.url().endsWith(reservePath+'/cancel') && r.request().method()==='POST');
-          await csvDesk.getByRole('button',{name:'Cancel correction batch'}).first().click();
+          await confirmCorrection(csvBrowser.page, {
+            title:'Review batch cancellation',action:'Cancel correction batch',panel:proofPanel,dismiss:'Keep batch',
+            reasonLabel:'Cancellation reason',reason:cancelBody.reason,narrow:true,
+            evidence:[correction.batchId,...itemIds,'Credit items (2)','Under Review',a.currency+' -3500'],
+          });
           const cancelled=await cancelling;
           assert.equal(cancelled.status(),201,await cancelled.text());
           const releasedUnderReview=(await cancelled.json()).receipt;

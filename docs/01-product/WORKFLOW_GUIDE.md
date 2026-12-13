@@ -225,6 +225,12 @@ T&M billing cancellations apply to the inspected review stage. If another review
 
 A finance preparer can assess an empty T&M invoice draft and send an in-app notice to its recorded owner and preparer. When one person holds both roles, they receive one notice with both reasons. [Invoice action notices](../tasks/WOS-06-INVOICE-ACTION-REQUIRED.md)
 
+#### Reserve or release billing credits
+
+In **Invoice CSV export**, choose **View issued credits**. Select whole items from one original batch and currency, then enter the correction batch reason. Changing the selection clears that reason. Choose **Review credit reservation** and compare the original batch, item IDs, count and signed total. **Reserve selected credits** creates a draft and reserves the items for that draft.
+
+To release credits, choose **Inspect correction draft** on a reserved item. Cancellation affects **every reserved credit in the batch**, including items outside the current page. Check the evidence and enter a separate cancellation reason. Choose **Review batch cancellation**. If the state is Under Review, cancellation also closes the pending review. Choose **Keep batch** to return without releasing anything or **Cancel correction batch** to release the entire batch. Reload issued credits after an interrupted response and verify the reservation state before acting again.
+
 #### Reverse an exported line and register the credit
 
 In **Invoice CSV export**, retrieve the retained file, select the original line and choose **Check reversal request**. Enter a reason and choose **Review full line reversal**. Check the amount, line, batch state and export artifact. **Request full line reversal** records the request. The line remains reserved. Check the reviewers and submit the request for independent review.
