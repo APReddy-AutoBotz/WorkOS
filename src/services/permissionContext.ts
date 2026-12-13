@@ -1,5 +1,5 @@
 import { authService } from './authService';
-import { api, getOrganizationScope, getToken } from './apiClient';
+import { api, ApiClientError, clearToken, getOrganizationScope, getToken } from './apiClient';
 import { getEffectivePermissions } from './permissions';
 
 const currentActor = () => {
@@ -28,7 +28,15 @@ export async function permissionRequest<T>(context: PermissionContext, method: s
     if (!context.isCurrent()) throw new Error('Permission settings changed scope. Reload to review access.');
   };
   assertCurrent();
-  const value = await api.requestWithContext<T>(method, '/api/permissions/' + path, body, context);
-  assertCurrent();
-  return value;
+  try {
+    const value = await api.requestWithContext<T>(method, '/api/permissions/' + path, body, context);
+    assertCurrent();
+    return value;
+  } catch (error) {
+    if (error instanceof ApiClientError && error.status === 401 && context.isCurrent()) {
+      clearToken();
+      if (window.location.pathname !== '/login') window.location.href = '/login';
+    }
+    throw error;
+  }
 }

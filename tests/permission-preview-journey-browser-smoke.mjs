@@ -27,6 +27,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const user={...who.body,id:who.body.employeeRecordId||who.body.id,userName:who.body.username,role:who.body.activeRole,
         permissionRole:who.body.permissionRole||who.body.activeRole,name:who.body.name||who.body.username,availableRoles:who.body.roles};
       await context.addInitScript(({user,token,scope})=>{
+        if(location.pathname==='/login') return;
         sessionStorage.setItem('workos_session',JSON.stringify(user));
         sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
         sessionStorage.setItem('workos_api_token',token);
@@ -258,8 +259,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_api_token')),replaced);
         assert.equal(writes,8);
         assert.equal(await page.getByText('Synthetic previous session expired.').count(),0);
+
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.route('**/login',route=>route.fulfill({status:200,contentType:'text/html',body:'Synthetic sign-in'}));
+        await page.route('**/api/permissions/roles/TeamLead',route=>
+          route.fulfill({status:401,json:{error:'Synthetic current session expired.'}}));
+        await roleToggle.click();
+        await review.getByRole('button',{name:'Confirm change'}).click();
+        await page.waitForURL(baseUrl+'/login');
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_api_token')),null);
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
+        assert.equal(writes,9);
+        assert.deepEqual(await roleHistory(),[{enabled:true},{enabled:false}]);
         assert.deepEqual(pageErrors,[]);
-        console.log('Permission preview roles, delayed responses, sparse role saves, interrupted acknowledgements, grant recovery, reviewed organization auditors, dismissal and stale sessions passed.');
+        console.log('Permission preview roles, delayed responses, sparse role saves, interrupted acknowledgements, grant recovery, reviewed organization auditors, dismissal, stale sessions and current session expiry passed.');
       } finally {
         release.resolve();
       }
