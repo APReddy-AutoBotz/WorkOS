@@ -807,6 +807,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           sourceType:'TM_SNAPSHOT',eventId:added.line.eventId,itemVersion:1}});
       assert.equal(added.total.lineCount, 1);
       assert.equal(added.total.amount, '125.15');
+      // A fresh key with the current line count must still respect this batch's existing reservation.
+      const duplicateLine = extras => request(route+'/batches/'+first.batch.id+'/lines',{
+        method:'POST',body:{...addBody,expectedLineCount:1,requestId:randomUUID(),...extras},
+      });
+      const collisions=await Promise.all([duplicateLine({}),duplicateLine({})]);
+      assert.deepEqual(collisions.map(r=>r.status),[409,409]);
+      assert.deepEqual(collisions.map(r => r.body.error.code), ['INVOICE_DRAFT_CONFLICT', 'INVOICE_DRAFT_CONFLICT']);
+      for (const fields of [{amount:'0.01'},{itemVersion:2},{quantity:'0.1'},{lineId:added.line.id}]) {
+        const result=await duplicateLine(fields);
+        assert.equal(result.status,400);
+      }
+      const again=ok(await acquireInitialLine());
+      assert.equal(again.replayed,true);
+      assert.equal(again.line.id,added.line.id);
+      const totals=await pool.query('select count(*)::int n, sum(amount) = 125.15 exact from invoice_draft_lines where batch_id=$1',[first.batch.id]);
+      assert.deepEqual(totals.rows,[{n:1,exact:true}]);
+      const reserved=await pool.query('select line_id from invoice_draft_occupancies where item_id=$1 and batch_id=$2',[itemId,first.batch.id]);
+      assert.deepEqual(reserved.rows,[{line_id:added.line.id}]);
       assert(!JSON.stringify(added).includes('costValue'));
       assert.equal(
         (await pool.query('select count(*)::int n from invoice_draft_occupancies where item_id=$1', [itemId]))

@@ -500,9 +500,14 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
         }
         await ui.getByLabel('Invoice cancellation reason').fill('Synthetic browser cancellation');
-        await ui.getByRole('button', { name: 'Cancel invoice Draft' }).click();
+        await ui.getByRole('button', { name: 'Review cancellation' }).click();
+        const cancelDialog = ui.getByRole('dialog', { name: 'Review invoice cancellation' });
+        await cancelDialog.getByText('Synthetic browser cancellation').waitFor();
+        await cancelDialog.getByText('Review reserved items').click();
+        await cancelDialog.getByText(new RegExp(final.itemId)).waitFor();
+        await cancelDialog.getByRole('button', { name: 'Confirm cancellation' }).click();
         await ui
-          .getByText('Operation recorded. Reload the current draft and register before another action.')
+          .getByText('Batch cancelled. Reload to check which items are eligible again.')
           .waitFor();
         assert.equal(
           (
@@ -759,6 +764,18 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         ]);
         assert.deepEqual(decisions.map((x) => x.status).sort(), [200, 201]);
         assert.equal(ok(await request(drafts + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
+        const inspectForCancellation = async state => {
+          await ui.getByRole('button', { name: 'Load drafts and available items' }).click();
+          await ui.getByLabel('Invoice draft', { exact: true }).selectOption(draft.batch.id);
+          await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+          const inspected = ui.getByRole('region', { name: 'Inspected invoice draft' });
+          await inspected.getByText(new RegExp('^' + state + ' · Owner')).waitFor();
+          return inspected;
+        };
+        const pendingPanel = await inspectForCancellation('Under Review');
+        await pendingPanel.getByLabel('Invoice cancellation reason').fill('Synthetic pending cancellation');
+        await pendingPanel.getByRole('button', { name: 'Review cancellation' }).click();
+        await cancelDialog.getByText(/also cancels the pending review/).waitFor();
         const secondView = ok(
           await request(invoiceApproval + '/instances/' + review.id, { identity: ids.second }),
         );
@@ -780,6 +797,26 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           'Approved',
         );
         console.log('Milestone invoice staged approval verified.');
+        // The final decision landed after the dialog opened. The stale token must never cancel the approved batch.
+        const refusal = page.waitForResponse(r => r.request().method() === 'POST' &&
+          r.url().endsWith(drafts + '/batches/' + draft.batch.id + '/cancellations'));
+        await cancelDialog.getByRole('button', { name: 'Confirm cancellation' }).click();
+        const conflict = await refusal;
+        assert.equal(conflict.status(), 409);
+        assert.equal((await conflict.json()).error.code, 'INVOICE_CANCELLATION_STALE');
+        await ui.getByText(/Cancellation conflicted with the current batch/).waitFor();
+        const approvedPanel = await inspectForCancellation('Approved');
+        const freshReason = approvedPanel.getByLabel('Invoice cancellation reason');
+        assert.equal(await freshReason.inputValue(), '');
+        await freshReason.fill('Synthetic approved preview');
+        await approvedPanel.getByRole('button', { name: 'Review cancellation' }).click();
+        await cancelDialog.getByText('Approved → Cancelled').waitFor();
+        await cancelDialog.getByText(/replacement needs a new batch and a new approval/).waitFor();
+        await cancelDialog.getByRole('button', { name: 'Keep batch' }).click();
+        assert.equal((await pool.query('select count(*)::int n from invoice_draft_occupancies where batch_id=$1',
+          [draft.batch.id])).rows[0].n, 1);
+        assert.equal((await pool.query('select count(*)::int n from invoice_draft_cancellations where batch_id=$1',
+          [draft.batch.id])).rows[0].n, 0);
         const config = '/api/v1/invoice-export-notice-config',
           configOwner = await readApprovalOwner(request, ids.manager),
           alert = ok(
@@ -921,6 +958,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.deepEqual(sqlBytes.payload, bytes.payload);
         const confirmSource = ok(await request(csv + '/confirmation-sources/' + draft.batch.id)).source;
         assert.equal(confirmSource.sourceType, 'MILESTONE_ACCEPTANCE');
+        await page.goto(origin + '/tests/fixtures/milestone-invoice-draft.html?' + query);
+        const exportedPanel = await inspectForCancellation('Exported');
+        assert.equal(await exportedPanel.getByRole('button', { name: 'Review cancellation' }).count(), 0);
         await page.goto(origin + '/tests/fixtures/milestone-invoice-confirmation.html?' + query);
         const confirmationUi = page.getByRole('region', { name: 'Invoice billing confirmation' });
         await confirmationUi.getByLabel('Invoice confirmation engagement').selectOption(roots.engagement.id);

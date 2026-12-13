@@ -2,6 +2,7 @@ import { milestoneInvoiceItemMatches } from '../../shared/milestone-invoice-sour
 import { milestoneBilling } from '../services/milestoneBilling';
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceDraft, invoiceItemMatches } from '../../shared/invoice-batch-draft.mjs';
+import { InvoiceCancellationReview } from './InvoiceCancellationReview';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -52,7 +53,6 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     [detail, setDetail] = useState<InvoiceDraftDetail | null>(null),
     [itemId, setItemId] = useState(''),
     [itemReason, setItemReason] = useState(''),
-    [cancelReason, setCancelReason] = useState(''),
     [engagementId, setEngagementId] = useState(''),
     [periodStart, setPeriodStart] = useState(''),
     [periodEnd, setPeriodEnd] = useState(''),
@@ -85,7 +85,6 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     setDetail(null);
     setItemId('');
     setItemReason('');
-    setCancelReason('');
     setEngagementId('');
     setPeriodStart('');
     setPeriodEnd('');
@@ -195,6 +194,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
   };
   const inspect = () => {
     if (!selected) return;
+    setDetail(null);
     void run(async (c) => {
       const x = await invoiceDrafts.inspect(selected, c, canCancel);
       const charges=isContractCharge(x.batch.sourceType) && x.batch.state==='Draft' && canPrepare
@@ -217,7 +217,9 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
         setSelected('');
         setDetail(null);
         setItemId('');
-        setNotice('Operation recorded. Reload the current draft and register before another action.');
+        setNotice(op.type === 'cancellation'
+          ? 'Batch cancelled. Reload to check which items are eligible again.'
+          : 'Operation recorded. Reload the current draft and register before another action.');
       } catch (e) {
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           setPending(null);
@@ -225,7 +227,6 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
           setBatches([]);
           setRegister([]);
           setDetail(null);
-          setCancelReason('');
           setNotice(
             op.type === 'cancellation' && e.status === 409
               ? 'Cancellation conflicted with the current batch. Reload and inspect it before cancelling.'
@@ -244,7 +245,9 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
       setPending(null);
       setLoaded(false);
       setDetail(null);
-      setNotice('The original request was confirmed by a read-only receipt. Reload.');
+      setNotice(pending.type === 'cancellation'
+        ? 'Cancellation confirmed by the original receipt. Reload the register.'
+        : 'The original request was confirmed by a read-only receipt. Reload.');
     });
   };
   const canRead = [
@@ -369,27 +372,8 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
       },
     });
   };
-  const cancel = () => {
-    if (
-      !detail ||
-      !detail.cancellationToken ||
-      !['Draft', 'Under Review', 'Approved'].includes(detail.batch.state) ||
-      cancelReason.trim().length < 3
-    )
-      return;
-    perform({
-      type: 'cancellation',
-      batchId: detail.batch.id,
-      data: {
-        requestId: crypto.randomUUID(),
-        expectedLineCount: detail.total.lineCount,
-        expectedCancellationToken: detail.cancellationToken,
-        reason: cancelReason.trim(),
-      },
-    });
-  };
   return (
-    <section aria-label="Invoice-ready draft batches" className="my-4 rounded-xl border p-4 space-y-3">
+    <section aria-label="Invoice-ready draft batches" className="my-4 min-w-0 space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full">
       <h2>Invoice-ready draft batches</h2>
       <p>
         Drafts reserve whole approved-unbilled items. Approval, export, billing confirmation and statutory
@@ -537,7 +521,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                 Inspect invoice draft
               </button>
               {detail && (
-                <section aria-label="Inspected invoice draft">
+                <section aria-label="Inspected invoice draft" className="min-w-0 [overflow-wrap:anywhere]">
                   <p>
                     {detail.batch.state} · Owner {detail.batch.ownerUserId} ({detail.batch.ownerRole}) ·
                     current {String(detail.batch.ownerCurrent)} · Client {detail.batch.clientId} · Contract{' '}
@@ -667,22 +651,8 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                       </button>
                     </fieldset>
                   )}
-                  {canCancel && ['Draft', 'Under Review', 'Approved'].includes(detail.batch.state) && (
-                    <fieldset disabled={busy || !!pending}>
-                      <legend>Cancel this Draft</legend>
-                      <p>Cancellation retains line history and releases current occupancy.</p>
-                      <label>
-                        Cancellation reason
-                        <input
-                          aria-label="Invoice cancellation reason"
-                          value={cancelReason}
-                          onChange={(e) => setCancelReason(e.target.value)}
-                        />
-                      </label>
-                      <button type="button" onClick={cancel}>
-                        Cancel invoice Draft
-                      </button>
-                    </fieldset>
+                  {canCancel && (
+                    <InvoiceCancellationReview detail={detail} disabled={busy || !!pending} perform={perform} />
                   )}
                 </section>
               )}

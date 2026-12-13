@@ -126,6 +126,8 @@ const { invoiceDrafts, captureRateContext: capture } = await import('../src/serv
   { invoiceBatchApprovals } = await import('../src/services/invoiceBatchApprovals.ts'),
   { invoiceCsv } = await import('../src/services/invoiceCsv.ts');
 assert.equal((await invoiceDrafts.inspect(batch.id, capture())).lines[0].snapshotId, null);
+raw = { ...raw, cancellationToken: createHash('sha256').update(JSON.stringify([batch, line])).digest('hex') };
+const observed = await invoiceDrafts.inspect(batch.id, capture(), true);
 for (const changed of [
   { ...line, sourceType: 'TM_SNAPSHOT' },
   { ...line, snapshotId: id(11) },
@@ -167,7 +169,12 @@ assert.equal(
       {
         type: 'cancellation',
         batchId: batch.id,
-        data: { requestId: cancellation.requestId, expectedLineCount: 1, reason: cancellation.reason },
+        data: {
+          requestId: cancellation.requestId,
+          expectedLineCount: observed.total.lineCount,
+          expectedCancellationToken: observed.cancellationToken,
+          reason: cancellation.reason,
+        },
       },
       capture(),
     )

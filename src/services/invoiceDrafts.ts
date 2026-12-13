@@ -178,6 +178,9 @@ const checkDetail = (
   try {
     const computed = invoiceDraftTotal(lines.map((l) => l.amount));
     return (
+      new Set(lines.map(l => l.id)).size === lines.length &&
+      new Set(lines.map(l => l.itemId)).size === lines.length &&
+      new Set(lines.map(l => l.eventId)).size === lines.length &&
       lines.every((l) => ('sourceType' in l ? l.sourceType : undefined) === x.sourceType) &&
       lines.every(
         (l, i) =>
@@ -212,6 +215,9 @@ const checkDetail = (
 export type InvoiceDraft = z.infer<typeof batch>;
 export type InvoiceDraftLine = z.infer<typeof line>;
 export type InvoiceDraftDetail = {
+  actorUserId: string;
+  activeRole: string;
+  legalEntityId: string;
   cancellationToken?: string;
   batch: InvoiceDraft;
   lines: InvoiceDraftLine[];
@@ -965,6 +971,8 @@ export const invoiceDrafts = {
   },
   run: async (op: InvoiceDraftOperation, c: RateContext | null, receipt = false) => {
     if (!operation.safeParse(op).success) return bad();
+    // Older receipts remain readable. New cancellations always pin the inspected review state.
+    if (op.type === 'cancellation' && !receipt && !op.data.expectedCancellationToken) return bad();
     const mode = receipt ? 'view' : op.type === 'cancellation' ? 'cancel' : 'prepare',
       path = receipt
         ? '/receipts/' + op.type + '/' + op.data.requestId

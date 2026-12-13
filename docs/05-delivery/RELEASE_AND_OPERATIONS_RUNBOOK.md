@@ -2220,3 +2220,13 @@ Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/
 3. Only the original requester in the retained role with submission access may confirm withdrawal, including for a stale review. Inspect the returned Draft before resubmitting. If acknowledgement is lost, use **Read original invoice approval receipt** and reconcile the original request before considering another action.
 
 Restore the previous frontend bundle to roll back. Keep all decisions, withdrawals, receipts and audit records. No schema change or release acceptance is involved.
+
+## Verify invoice cancellation
+
+Use Chromium and an isolated PostgreSQL fixture. Run `node --import tsx tests/invoice-draft-service-smoke.mjs`, `node --import tsx tests/milestone-invoice-client-smoke.mjs`, `node tests/invoice-draft-postgres-smoke.mjs`, `node tests/invoice-draft-journey-browser-smoke.mjs` and `node tests/milestone-invoice-postgres-smoke.mjs`.
+
+1. With scoped cancellation access, inspect a batch and choose **Review cancellation** after entering a reason. Match state, entity, client, engagement, account, batch ID, currency, total and reserved items. **Keep batch** or Escape dismisses the dialog without a request. Switching scope or inspecting again clears the reason.
+2. For a batch under review, cancellation also ends its pending review. An approved batch requires a new approval for any replacement. Final approval during confirmation makes the pending review token stale. On conflict, inspect again and reconsider the new state. Reconcile outstanding provider delivery before attempting another cancellation.
+3. **Confirm cancellation** requests permanent cancellation. If acknowledgement is interrupted, use **Read original invoice draft receipt**. Check the original request and batch history before considering another action. Only items still eligible can return to the available register. Preserve every historical line. Exported or confirmed batches require forward corrections.
+
+Restore the previous frontend bundle to roll back the interface. Keep recorded cancellations, original approval history, audit records and current reservations intact. Never reactivate a cancelled batch.
