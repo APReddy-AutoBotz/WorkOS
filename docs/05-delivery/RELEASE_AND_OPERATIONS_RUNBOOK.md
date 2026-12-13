@@ -115,6 +115,12 @@ Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposa
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
 
+## Verify invoice corrections
+
+On disposable PostgreSQL run `node tests/billing-reconciliation-journey-browser-smoke.mjs`, repeat with `--reject-reversal`, then run `npm run test:commercial-drafting-journey`. Test both exported and confirmed originals. Compare the line, artifact and reason before requesting a reversal. Verify Cancel and Escape produce no invoice write, restore access to the form and keep the reason. Check the signed amount, decision and UTC date against the inspected eligibility response before issuing a credit.
+
+Verify the replacement path below after a lost response. Check that the original line remains reserved and that rejected reviews cannot issue credit. If evidence differs, stop issuance and inspect the original receipt. Roll back the presentation and browser journey changes together and rebuild. Preserve all server approval, occupancy and audit controls, issued items and historical decisions.
+
 ## Verify charge adjustments
 
 Run `npm run test:commercial-drafting-journey` on a disposable PostgreSQL database. Inspect the retainer charge, preview a write-off and edit it to a discount. Verify invalid amounts cannot reach review. Preview and edit must issue zero adjustment POSTs. Confirmation sends one request for the displayed line, type, amount and reason. Check the separate review route, concurrent approval cap, signed credits and retained application history.
@@ -1319,7 +1325,7 @@ Keep migration 223 and the backend that recognizes its receipts during recovery 
 
 ## Replace a pending invoice correction review
 
-Apply migration 222 through the regular database upgrade. In **Invoice CSV export**, open the original retained invoice, select its line and load the reversal or adjustment. Choose **Check reversal reviewers** or **Check adjustment reviewers**. After reviewing the effective policy, enter a reason and select **Replace pending review**. The account and role that requested the correction must retain submission authority for the entire invoice.
+Apply migration 222 through the regular database upgrade. In **Invoice CSV export**, open the original retained invoice, select its line and load the reversal or adjustment. Choose **Check reversal reviewers** or **Check adjustment reviewers**. Enter a reason and select **Review replacement**. Verify the current review, effective policy and new first reviewer before selecting **Replace pending review**. The account and role that requested the correction must retain submission authority for the entire invoice.
 
 If the response is interrupted, check the reviewers again. The new review shows the prior review reference and replacement reason. Use **Inspect earlier correction review** to retrieve its retained stage decisions. Compare the confirmation and invoice line before issuing a corrective eligibility item from the final approved review.
 

@@ -1,3 +1,4 @@
+import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
 import {verifyCrossModelReconciliation} from './support/cross-model-reconciliation.mjs';
 import {verifyPortfolioBaseCurrency} from './support/portfolio-base-currency-verification.mjs';
@@ -1140,8 +1141,11 @@ const verifyCommercialDrafting = async reversalScenario => {
       await csvDesk.getByLabel('Exported line to review').selectOption(lineId);
       await csvDesk.getByRole('button',{name:'Check reversal request'}).click();
       await csvDesk.getByText('Remaining on original charge at inspection: '+a.currency+' '+amount,{exact:true}).waitFor();
-      await csvDesk.getByLabel('Full reversal reason').fill(requestBody.reason);
-      await csvDesk.getByRole('button',{name:'Request full line reversal'}).click();
+      await confirmCorrection(csvBrowser.page, {
+        title:'Review full line reversal', action:'Request full line reversal',
+        reasonLabel:'Full reversal reason', reason:requestBody.reason,
+        evidence:[lineId, a.id, a.currency+' '+amount, 'Billed/Confirmed'],
+      });
       await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
       await csvDesk.getByRole('button',{name:'Submit reversal for independent review'}).click();
       await csvDesk.getByText(/Submitted reversal review/).waitFor();
@@ -1473,7 +1477,6 @@ const verifyCommercialDrafting = async reversalScenario => {
           await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
           await csvDesk.getByText('Review policy '+replacementPolicy.id+' · effective '+today,{exact:true}).waitFor();
           const reason='Replace the stale review after a reviewer identity change';
-          await csvDesk.getByLabel('Reason for replacing correction review').fill(reason);
           const replacementPath=reversalPath+'/review/replacements';
           let committed;
           await csvBrowser.page.route('**'+replacementPath,async route=>{
@@ -1481,7 +1484,11 @@ const verifyCommercialDrafting = async reversalScenario => {
             committed={status:response.status(),body:await response.json(),command:route.request().postDataJSON()};
             await route.abort();
           },{times:1});
-          await csvDesk.getByRole('button',{name:'Replace pending review'}).click();
+          await confirmCorrection(csvBrowser.page, {
+            title:'Review replacement', action:'Replace pending review',
+            reasonLabel:'Reason for replacing correction review', reason, narrow:true,
+            evidence:[lineId, savedReview.id, replacementPolicy.id, a.currency+' '+amount],
+          });
           await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
           const replacementReceipt=csvDesk.getByRole('region',{name:'Correction review replacement receipt'});
           await replacementReceipt.getByText('Replaced review '+savedReview.id+' · '+reason,{exact:true}).waitFor();
@@ -1549,8 +1556,11 @@ const verifyCommercialDrafting = async reversalScenario => {
         await pool.query('drop trigger fail_retainer_credit on audit_logs');
         await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
         await csvDesk.getByRole('button',{name:'Inspect corrective billing eligibility'}).click();
-        await csvDesk.getByLabel('Credit issuance reason').fill(issueBody.reason);
-        await csvDesk.getByRole('button',{name:'Issue approved-unbilled credit'}).click();
+        await confirmCorrection(csvBrowser.page, {
+          title:'Review credit issuance', action:'Issue approved-unbilled credit',
+          reasonLabel:'Credit issuance reason', reason:issueBody.reason,
+          evidence:[lineId, issueBody.eligibleOn+' UTC', issueBody.decisionId, a.currency+' '+eligibility.source.amount],
+        });
         await csvDesk.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
         const replayedCredit=ok(await reverse('/eligibility',issueBody),200);
         assert.equal(replayedCredit.replayed,true);
