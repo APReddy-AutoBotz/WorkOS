@@ -1651,7 +1651,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await openReview.click();
               await decisionDialog.getByRole('button', { name: 'Confirm rejection' }).waitFor();
               await decisionDialog.getByText('Synthetic disputed amount').waitFor();
-              assert(await decisionDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+              assert(await decisionDialog.evaluate(el => {
+                const bounds = el.getBoundingClientRect();
+                return bounds.left >= 0 && bounds.right <= window.innerWidth && el.scrollWidth <= el.clientWidth;
+              }));
               await page.keyboard.press('Escape');
               await decisionDialog.waitFor({ state: 'hidden' });
               assert(await openReview.evaluate(el => el === document.activeElement));

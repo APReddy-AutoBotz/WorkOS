@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { canActAtStage } from '../services/canonicalDelegations';
 import type { invoiceBatchApprovals, InvoiceApprovalOperation } from '../services/invoiceBatchApprovals';
 import type { WorkStage } from '../services/workApprovals';
@@ -16,7 +16,16 @@ type Props = {
 export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disabled, perform }: Props) {
   const [decision, setDecision] = useState('');
   const [reason, setReason] = useState('');
+  const [reviewing, setReviewing] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (reviewing) {
+      dialog.current?.showModal();
+      heading.current?.focus();
+      dialog.current?.scrollTo(0, 0);
+    }
+  }, [reviewing]);
   const title = useId();
   const hint = useId();
   const { approval, batch, actorUserId, activeRole } = inspection;
@@ -82,14 +91,14 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
           />
         </label>
         <p id={hint} className="text-sm text-slate-600">Enter 3 to 1,000 characters. The reason stays with the review.</p>
-        <button type="button" className="btn-primary min-h-11" disabled={!ready} onClick={() => dialog.current?.showModal()}>
+        <button type="button" className="btn-primary min-h-11" disabled={!ready} onClick={() => setReviewing(true)}>
           {reviewLabel}
         </button>
       </fieldset>
-      <dialog ref={dialog} aria-labelledby={title}
+      {reviewing && <dialog ref={dialog} aria-labelledby={title} onClose={() => setReviewing(false)}
         className="m-auto max-h-[90dvh] w-[min(36rem,94vw)] overflow-auto rounded-2xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50">
         <div className="space-y-4 p-5 [overflow-wrap:anywhere]">
-          <h3 id={title} className="text-xl font-semibold">{reviewLabel}</h3>
+          <h3 ref={heading} id={title} tabIndex={-1} className="text-xl font-semibold">{reviewLabel}</h3>
           <div className="rounded-xl bg-slate-100 p-4">
             <p className="text-sm">Stage {currentStage + 1} of {stages.length} · {canWithdraw ? 'Withdraw' : decision}</p>
             <p className="text-2xl font-semibold tabular-nums">{approval.currency} {approval.total}</p>
@@ -100,17 +109,20 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
             : decision === 'Rejected'
               ? 'Rejection ends this review.'
               : 'Approval records your decision for this stage. It does not confirm billing.'}</p>
-          <p className="whitespace-pre-wrap rounded-lg border p-3">{trimmed}</p>
+          <div className="rounded-lg border border-slate-200 p-3">
+            <p className="text-sm font-medium text-slate-600">Reason</p>
+            <p className="whitespace-pre-wrap">{trimmed}</p>
+          </div>
           <div className="space-y-1 text-sm text-slate-700">
             <p>Acting as {activeRole} · {actorUserId}</p>
             <p>Named reviewer {reviewer.role} · {reviewer.userId}</p>
             {binding && <p>Delegation {binding.delegationId} · binding {binding.id}</p>}
-            <p>Batch {batch.id}</p>
             <p>Review {approval.id} · sequence {sequence}</p>
-            <p>Retained lineage {approval.lineageHash}</p>
           </div>
           <details>
             <summary className="cursor-pointer font-medium">Inspect batch lines · {batch.currency} {batch.total}</summary>
+            <p className="mt-2 text-sm">Batch {batch.id}</p>
+            <p className="text-sm">Retained lineage {approval.lineageHash}</p>
             <ul className="divide-y text-sm">
               {batch.lines.map(line => (
                 <li key={line.id} className="py-2">
@@ -119,7 +131,7 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
               ))}
             </ul>
           </details>
-          <div className="flex flex-wrap justify-end gap-3 border-t pt-4">
+          <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-wrap justify-end gap-3 border-t border-slate-200 bg-white p-4">
             <button type="button" className="btn-secondary min-h-11" onClick={() => dialog.current?.close()}>Cancel</button>
             <button type="button" disabled={!ready} onClick={confirm}
               className={action === 'approval' ? 'btn-primary min-h-11' : 'min-h-11 rounded-lg bg-red-700 px-4 font-semibold text-white hover:bg-red-800'}>
@@ -127,7 +139,7 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
             </button>
           </div>
         </div>
-      </dialog>
+      </dialog>}
     </div>
   );
 }

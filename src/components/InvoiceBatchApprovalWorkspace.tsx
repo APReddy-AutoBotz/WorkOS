@@ -692,7 +692,7 @@ const InvoiceApprovalEngagement = ({
             Inspect invoice review
           </button>
           {inspected && (
-            <section aria-label="Inspected invoice review">
+            <section aria-label="Inspected invoice review" className="min-w-0 [overflow-wrap:anywhere]">
               <p>
                 Batch {inspected.batch.id} · {inspected.batch.lineCount} lines · {inspected.batch.currency}{' '}
                 {inspected.batch.total} · {inspected.batch.lineageHash}.
