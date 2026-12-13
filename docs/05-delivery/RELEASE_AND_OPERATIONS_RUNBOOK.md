@@ -2247,3 +2247,12 @@ Restore the previous frontend bundle to roll back the interface. Keep grant reco
 4. Install the API before the frontend. The legacy flat settings request remains unconditional and cannot detect another editor. Refresh open tabs and move integrations to the reviewed format described in the [setup specification](../03-specifications/ORGANIZATION_AND_SETUP_SPEC.md#deployment-business-rules).
 
 Prefer a forward fix. For rollback, suspend editing and restore the preceding frontend before the preceding API. Historical binaries can overwrite concurrent edits. Keep settings and audit history intact. Correct values through a new authorized save.
+
+## Verify finance provider delivery
+
+1. Use the synthetic provider in an isolated test environment. Inspect a reserved, approved batch. Compare the amount, currency, line count, period, client, engagement, reservation and acting scope. Expand **Approval and export details** to check the retained decision and lineage.
+2. Dismiss with Escape or **Go back**. Verify no delivery request. Change scope or session and inspect again before confirming. A single confirmation should target only the reviewed reservation.
+3. Simulate a lost response. Inspect the batch first. If accepted, verify the retained artifact and receipt. If still pending or unconfirmed, review and retry only the same reservation. The provider may have received the original request. For an unavailable destination, restore the original configuration before reconciliation. For a permanent rejection, follow the authorized cancellation process.
+4. Verify the audit trail and reconcile downstream status separately. Never substitute a CSV delivery or create a second reservation to clear an uncertain outcome.
+
+For rollback, suspend provider actions and restore the preceding frontend. It lacks the review step. Reconcile outstanding reservations before resuming. Preserve reservations, receipts, artifacts and audit history. No schema or API change is required.

@@ -200,6 +200,52 @@ for (const change of [
 }
 reset();
 mutate = () => {};
+const {evidenceJson, ...inspectedLine} = line;
+const {batchId: inspectedId, ...fields} = source;
+const reservation = {
+  ...fields, id:inspectedId, lines:[inspectedLine], state:'Approved',
+  approvalId, finalTransitionId, lineageHash:artifact.lineageHash, sourceCurrent:true,
+  providerReserved:true, provider:{exportId:requestId, available:true, status:null}, artifactId:null,
+  control:{lineCount:1, currency:'USD', total:rendered.total},
+};
+const attemptCount = calls.length;
+await assert.rejects(invoiceCsv.deliverProvider(reservation, capture()));
+user.permissions.push('commercial.invoice_export.deliver');
+reset();
+for (const patch of [
+  {state:'Under Review'}, {state:'Cancelled'}, {state:'Exported',artifactId}, {state:'Billed/Confirmed',artifactId},
+  {providerReserved:undefined}, {provider:{...reservation.provider,available:false}},
+  {provider:{...reservation.provider,status:'accepted'}}, {provider:{...reservation.provider,status:'permanently_rejected'}},
+  {provider:{...reservation.provider,exportId:null}}, {control:null}, {approvalId:null}, {finalTransitionId:null},
+  {lineageHash:null}, {control:{...reservation.control,total:'999'}}, {control:{...reservation.control,lineCount:2}},
+]) await assert.rejects(invoiceCsv.deliverProvider({...reservation,...patch},capture()));
+assert.equal(calls.length,attemptCount,'A missing permission or invalid reservation cannot initiate provider contact');
+raw={...base,exportId:requestId,deliveryStatus:'unconfirmed'};
+assert.equal((await invoiceCsv.deliverProvider(reservation,capture())).status,'unconfirmed');
+const retry = {...reservation,sourceCurrent:false,provider:{...reservation.provider,status:'unconfirmed'}};
+raw={...base,artifact:{...artifact,requestId:randomUUID()}};
+await assert.rejects(invoiceCsv.deliverProvider(retry,capture()),{status:503});
+raw={...base,artifact};
+const recovered=await invoiceCsv.deliverProvider(retry,capture());
+assert.equal(recovered.status,'accepted');
+assert.deepEqual(Buffer.from(recovered.verified.bytes),rendered.bytes);
+for (const {url,init} of calls.slice(attemptCount)) {
+  assert.equal(url,'/api/v1/invoice-csv/provider-exports/'+requestId+'/deliver');
+  assert.equal(init.method,'POST');
+  assert.deepEqual(JSON.parse(init.body),{expectedOwnerKey:ownerKey});
+}
+const staleOwner=capture();
+store.set('workos_api_token',randomUUID());
+const beforeStale=calls.length;
+await assert.rejects(invoiceCsv.deliverProvider(retry,staleOwner),{status:403});
+assert.equal(calls.length,beforeStale);
+reset();
+mutate=()=>store.set('workos_api_token',randomUUID());
+await assert.rejects(invoiceCsv.deliverProvider(retry,capture()),{status:403});
+assert.equal(calls.length,beforeStale+1);
+mutate=()=>{};
+reset();
+console.log('Provider review rejects incomplete or terminal reservations, retains the original operation for recovery and discards stale responses.');
 const op = {
   requestId,
   batchId,
