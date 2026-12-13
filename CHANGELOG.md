@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Brand build isolation
+
+- The metadata test now builds synthetic brands in a disposable copy. It leaves the checkout’s production bundle and public assets in place.
+
 ## Release checkpoint navigation
 
 - Find acceptance decisions, open work and verification procedures at the top of the status document. Historical receipts remain available by topic. Documentation checks cover local links and reconcile the reported weights against the programme charter.

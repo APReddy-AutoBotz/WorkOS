@@ -1574,6 +1574,8 @@ For an approved fixed-fee installment, inspect the line in the invoice CSV works
 
 ## Buyer branding (WOS-ORG-005)
 
+Run `npm run test:document-metadata` after `npm run build` and before the production identity rehearsal. The test runs the real builder in an isolated directory under `build/` using the checkout dependencies. It checks the default and synthetic brand and confirms that a rejected asset preserves the last valid test output. It must leave the checkout’s `public/` and `dist/` intact. When the frontend gains a new source directory or build helper, include it in the test’s input list. If reverting to a revision with the older test, run tests before the final build and rebuild before starting production.
+
 Run `node scripts/scan-bootstrap.mjs --self-test` and `npm run build` before packaging a buyer release. The build reports how many frontend files it checked. On a branding failure, use the reported rule and relative filename to locate the source, public asset or deployment branding value. Correct the input and rebuild. A rejected branding check preserves the previous local `dist`. For deployment rollback, redeploy the last verified image by digest with its matching configuration. This build check requires no database migration.
 
 Open **Governance Settings → Customize Branding** with settings-management authority. Supply image paths served by the buyer's frontend, review the preview, select the effective date and save the organization profile. Both accent colors need at least 4.5:1 contrast against white. Empty asset and color fields use deployment defaults. The report label prefixes report export filenames and the email label prefixes Graph notification subjects.

@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-CORE-007, WOS-ORG-005, WOS-OPS-007 and WOS-NFR-RELSE-001 · [WOS-08 #10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10) · [Brand build test](../../tests/document-metadata-smoke.mjs) exercises the production builder in a disposable copy, rejects a legacy asset, checks private environment isolation and preserves the checkout build. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#buyer-branding-wos-org-005).
+
 WOS-GOV-005, WOS-OPS-007/008/010 and WOS-NFR-RELSE-003 · [WOS-08 #10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10) · The [launch checkpoint](IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint) maps the charter to formal decisions and [verification procedures](IMPLEMENTATION_STATUS.md#changes-under-review). [Documentation tests](../../tests/workflow-documentation-smoke.mjs) reconcile workstream weights and local links. [Release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) identifies the records needed for acceptance.
 
 WOS-RPT-005, WOS-RPT-006, WOS-CORE-005 and WOS-NFR-UX-001/002/005 · [WOS-07 #9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Report](../../src/pages/DataQuality.tsx), [paged response](../../src/services/apiClient.ts) and [audited export](../../server/modules/reports/data-quality-export.mjs) · [Browser and database](../../tests/data-quality-export-browser-smoke.mjs) cover scoped evidence, invalid responses, recovery, narrow layouts, permissions and checksum matching.
