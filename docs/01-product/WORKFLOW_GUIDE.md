@@ -225,6 +225,12 @@ T&M billing cancellations apply to the inspected review stage. If another review
 
 A finance preparer can assess an empty T&M invoice draft and send an in-app notice to its recorded owner and preparer. When one person holds both roles, they receive one notice with both reasons. [Invoice action notices](../tasks/WOS-06-INVOICE-ACTION-REQUIRED.md)
 
+#### Check a discount or write-off
+
+Retrieve the retained invoice CSV, select the exported line and choose **Check reversal request**. Check the remaining balance and currency. Enter the adjustment type, amount and reason. Choose **Review adjustment** and compare the line ID, original charge, amount and reason with your evidence. **Edit adjustment** returns to the entered details without sending them.
+
+**Request adjustment** records the request. Choose **Check adjustment reviewers** and submit it separately for independent review. The balance shown is from the last inspection. Final approval checks the current balance and consumes the approved amount. After an interrupted submission, inspect the original line for the recorded request before trying again.
+
 #### Verify invoice export lineage
 
 T&M invoice CSV generation and download check that each line, register item, eligibility event and valuation snapshot occurs once in the batch. Milestone invoices also require a distinct accepted milestone per line. Milestone identifiers preserve their original casing.

@@ -115,6 +115,12 @@ Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposa
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
 
+## Verify charge adjustments
+
+Run `npm run test:commercial-drafting-journey` on a disposable PostgreSQL database. Inspect the retainer charge, preview a write-off and edit it to a discount. Verify invalid amounts cannot reach review. Preview and edit must issue zero adjustment POSTs. Confirmation sends one request for the displayed line, type, amount and reason. Check the separate review route, concurrent approval cap, signed credits and retained application history.
+
+On a mismatch stop submission and inspect the original line and recorded requests. To roll back, revert the adjustment presentation, styles and browser assertions together and rebuild. Preserve existing requests, reviews, artifacts and the server balance checks.
+
 ## Verify invoice attestation
 
 Run `node tests/invoice-billing-confirmation-journey-browser-smoke.mjs` with Chromium and a disposable PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Change the batch after typing a reference and verify the next inspection starts blank. Edit either input after checking the attestation and verify submission requires a new check. Simulate a lost response and verify the original receipt can be fetched while new submissions remain disabled.

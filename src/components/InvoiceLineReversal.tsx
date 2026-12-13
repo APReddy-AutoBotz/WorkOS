@@ -14,6 +14,11 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
   const [amount, setAmount] = useState('');
   const [adjustmentId, setAdjustmentId] = useState(() => crypto.randomUUID());
   const [adjustmentReason, setAdjustmentReason] = useState('');
+  const [reviewingAdjustment, setReviewingAdjustment] = useState(false);
+  const charge = source.lines.find(item => item.lineId === line);
+  const canonicalAmount = amount.includes('.') ? amount.replace(/0+$/, '').replace(/\.$/, '') : amount;
+  const validAdjustment = /^(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/.test(amount)
+    && /[1-9]/.test(amount) && adjustmentReason.trim().length >= 3;
   const [balance, setBalance] = useState<{ currency: string; remaining: string } | null>();
   const [route, setRoute] = useState<InvoiceReversalRoute | null>(null);
   const [review, setReview] = useState<SubmittedReversalReview | null>(null);
@@ -60,6 +65,8 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
   });
   const inspect = () => void run(async c => {
     resetReview();
+    setAdjustments([]);
+    setReviewingAdjustment(false);
     setReceipt(undefined);
     setBalance(undefined);
     const result = await invoiceCsv.lineReversal(source.id, line, artifact.id, c);
@@ -79,8 +86,8 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
   const choose = (request: InvoiceLineReversalRequest) => {
     setReceipt(request); resetReview();
   };
-  const requestAdjustment = () => void run(async c => {
-    const canonicalAmount = amount.includes('.') ? amount.replace(/0+$/, '').replace(/\.$/, '') : amount;
+  const requestAdjustment = () => reviewingAdjustment && validAdjustment && charge && balance
+    && balance.currency === charge.currency && void run(async c => {
     const result = await invoiceCsv.lineReversal(source.id,line,artifact.id,c,{
       sha256:artifact.sha256, inspectedState:state, reason:adjustmentReason.trim(),
       adjustment:{ id:adjustmentId, kind, amount:canonicalAmount },
@@ -89,33 +96,56 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
       choose(result.request);
       const saved = result.request;
       setAdjustments(items => [...items.filter(item => item.id !== saved.id),saved]);
-      setAdjustmentId(crypto.randomUUID()); setAmount(''); setAdjustmentReason('');
+      setAdjustmentId(crypto.randomUUID()); setAmount(''); setAdjustmentReason(''); setReviewingAdjustment(false);
     }
   });
-  return <fieldset disabled={disabled} className="space-y-2">
+  return <fieldset disabled={disabled} className="invoice-adjustments min-w-0 space-y-3">
     <legend>Original charge adjustments</legend>
     <p>A request records the reason for finance review. The exported amount and line reservation stay in place.</p>
     <label>Exported line to review
-      <select value={line} onChange={e => {select(e.target.value); resetReview(); setReceipt(undefined); setReason(''); setBalance(undefined); setAdjustments([]); setAmount(''); setAdjustmentReason(''); setAdjustmentId(crypto.randomUUID());}}>
+      <select value={line} onChange={e => {
+        select(e.target.value); resetReview(); setReceipt(undefined); setReason(''); setBalance(undefined);
+        setAdjustments([]); setAmount(''); setAdjustmentReason(''); setAdjustmentId(crypto.randomUUID());
+        setReviewingAdjustment(false); setKind('Discount');
+      }}>
         <option value="">Choose an exported line</option>
         {source.lines.map(l => <option key={l.lineId} value={l.lineId}>Line {l.sequence} · {l.currency} {l.amount} · {l.lineId}</option>)}
       </select>
     </label>
     <button type="button" disabled={!line} onClick={inspect}>Check reversal request</button>
     {balance && <p>Remaining on original charge at inspection: {balance.currency} {balance.remaining}</p>}
-    {balance && balance.remaining !== '0' && <fieldset>
-      <legend>Adjust original charge</legend>
-      <label>Adjustment type <select value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option>Discount</option><option>Write-off</option></select></label>
-      <label>Adjustment amount ({balance.currency}) <input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)}/></label>
-      <label>Adjustment reason <input value={adjustmentReason} maxLength={1000} onChange={e => setAdjustmentReason(e.target.value)}/></label>
-      <button type="button" disabled={!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/.test(amount) || !/[1-9]/.test(amount) || adjustmentReason.trim().length<3} onClick={requestAdjustment}>Request adjustment</button>
+    {balance && charge && balance.currency !== charge.currency && <p role="alert">The balance currency differs from the original charge. Check the line again.</p>}
+    {balance && charge && balance.currency === charge.currency && /[1-9]/.test(balance.remaining) && <fieldset className="min-w-0 space-y-3 rounded-xl border border-border-light bg-white p-4">
+      <legend className="px-1 font-semibold text-heading">Adjust original charge</legend>
+      {reviewingAdjustment ? <section aria-label="Review charge adjustment" className="space-y-3">
+        <div role="status" className="rounded-lg bg-slate-50 p-3">
+          <p className="text-sm font-semibold">{kind} · Line {charge.sequence}</p>
+          <p className="break-words text-xl font-semibold tabular-nums">{charge.currency} {canonicalAmount}</p>
+          <p className="text-sm">Original charge {charge.currency} {charge.amount} · {state}</p>
+          <p className="break-all text-xs">{charge.lineId}</p>
+        </div>
+        <p className="whitespace-pre-wrap break-words">{adjustmentReason.trim()}</p>
+        <p className="text-sm">This records a request. Submit it for independent review separately. Final approval checks and consumes the remaining balance.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="border border-slate-300 bg-white text-heading" onClick={() => setReviewingAdjustment(false)}>Edit adjustment</button>
+          <button type="button" disabled={!validAdjustment} onClick={requestAdjustment}>Request adjustment</button>
+        </div>
+      </section> : <>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label>Adjustment type <select value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option>Discount</option><option>Write-off</option></select></label>
+          <label>Adjustment amount ({balance.currency}) <input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)}/></label>
+        </div>
+        <p className="text-sm">Enter a positive amount with up to four decimal places and a reason of at least three characters.</p>
+        <label>Adjustment reason <textarea rows={2} value={adjustmentReason} maxLength={1000} onChange={e => setAdjustmentReason(e.target.value)}/></label>
+        <button type="button" disabled={!validAdjustment} onClick={() => setReviewingAdjustment(true)}>Review adjustment</button>
+      </>}
     </fieldset>}
     {adjustments.map(item => <button type="button" key={item.id} onClick={() => choose(item)}>{item.kind} {balance?.currency} {item.amount} · {item.reason}</button>)}
     {receipt === null && <>
       <label>Full reversal reason <input value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} /></label>
       <button type="button" disabled={reason.trim().length < 3} onClick={submit}>Request full line reversal</button>
     </>}
-    {receipt && <p role="status">Reversal requested · {receipt.id} · {receipt.createdAt} · {receipt.reason}</p>}
+    {receipt && <p role="status">{receipt.kind ? receipt.kind + ' requested' : 'Reversal requested'} · {receipt.id} · {receipt.createdAt} · {receipt.reason}</p>}
     {receipt && <button type="button" onClick={inspectRoute}>{receipt.kind ? 'Check adjustment reviewers' : 'Check reversal reviewers'}</button>}
     {receipt && review && <p role="status">Submitted {receipt.kind ? 'adjustment' : 'reversal'} review {review.id} · {review.state ?? 'Pending'} · policy {review.policyId} · first reviewer {review.reviewerRole} {review.reviewerId}</p>}
     {review?.replacement && <section aria-label="Correction review replacement receipt">

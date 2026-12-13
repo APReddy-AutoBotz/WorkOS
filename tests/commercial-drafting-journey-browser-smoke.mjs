@@ -1189,12 +1189,40 @@ const verifyCommercialDrafting = async reversalScenario => {
             let id=crypto.randomUUID(),path=reversalPath.replace('/reversal-request','/adjustments/'+id);
             const post=(suffix,body)=>apiRequest(path+suffix,{method:'POST',identity:finance,body});
             if(kind==='Discount'){
-              await csvDesk.getByLabel('Adjustment amount ('+a.currency+')').fill(requested);
+              const posts=[];
+              const capture=req=>{if(req.method()==='POST' && req.url().includes('/adjustments/')) posts.push(req)};
+              csvBrowser.page.on('request',capture);
+              const amountField=csvDesk.getByLabel('Adjustment amount ('+a.currency+')');
+              const preview=csvDesk.getByRole('button',{name:'Review adjustment',exact:true});
+              const summary=csvDesk.getByRole('region',{name:'Review charge adjustment'});
+              await csvDesk.getByLabel('Adjustment type').selectOption('Write-off');
               await csvDesk.getByLabel('Adjustment reason').fill(command.reason);
+              for (const invalid of ['0','-1','1.00001','1e3']) {
+                await amountField.fill(invalid);
+                assert.equal(await preview.isDisabled(),true);
+              }
+              await amountField.fill('0.0100');
+              await preview.click();
+              await summary.getByText(/Write-off · Line/).waitFor();
+              await summary.getByText(a.currency+' 0.01',{exact:true}).waitFor();
+              await summary.getByRole('button',{name:'Edit adjustment'}).click();
+              assert.equal(await amountField.inputValue(),'0.0100');
+              await csvDesk.getByLabel('Adjustment type').selectOption(kind);
+              await amountField.fill(requested);
+              await preview.click();
+              await summary.getByText(/Discount · Line/).waitFor();
+              for(const text of [lineId,command.reason,a.currency+' '+requested]) {
+                await summary.getByText(text,{exact:true}).waitFor();
+              }
+              assert.equal(posts.length,0,'review and edit must not create requests');
               const sent=csvBrowser.page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/adjustments/'));
-              await csvDesk.getByRole('button',{name:'Request adjustment',exact:true}).click();
+              await summary.getByRole('button',{name:'Request adjustment',exact:true}).click();
               const saved=await sent;
+              csvBrowser.page.off('request',capture);
+              assert.equal(posts.length,1);
               assert.equal(saved.status(),201,await saved.text());
+              await csvDesk.getByText(/Discount requested/).waitFor();
+              assert.equal(await summary.count(),0);
               id=(await saved.json()).request.id;
               path=reversalPath.replace('/reversal-request','/adjustments/'+id);
               await csvDesk.getByRole('button',{name:'Check adjustment reviewers'}).click();

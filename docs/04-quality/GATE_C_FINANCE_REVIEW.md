@@ -1,6 +1,6 @@
 # Gate C finance review
 
-**Selected Finance review candidate** [e843909a](https://github.com/APReddy-AutoBotz/WorkOS/tree/e843909a2734376f924b7fb55b184eba3e5b3079) on [draft #665](https://github.com/APReddy-AutoBotz/WorkOS/pull/665). The independent PR-012 conclusion is pending. Use this worksheet to recalculate synthetic transactions and record discrepancies. The product owner records Gate C after the independent conclusion and verifies that PR-010, PR-011 and PR-012 have merged. [Programme charter](../00-control/PROGRAM_CHARTER.md#10-weighted-programme-plan) and [Commercial acceptance issue](https://github.com/APReddy-AutoBotz/WorkOS/issues/8).
+**Selected Finance review candidate** [e843909a](https://github.com/APReddy-AutoBotz/WorkOS/tree/e843909a2734376f924b7fb55b184eba3e5b3079) on [draft #665](https://github.com/APReddy-AutoBotz/WorkOS/pull/665). The owner-designated AI [technical review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) recorded six passing synthetic cases on 13 December 2026. This evidence covers the selected revision only. There is no separate human signature or Gate C decision. Use this worksheet to recalculate synthetic transactions and record discrepancies. The product owner records Gate C after the independent conclusion and verifies that PR-010, PR-011 and PR-012 have merged. [Programme charter](../00-control/PROGRAM_CHARTER.md#10-weighted-programme-plan) and [Commercial acceptance issue](https://github.com/APReddy-AutoBotz/WorkOS/issues/8).
 
 ## Identify the worksheet baseline
 
