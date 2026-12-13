@@ -215,9 +215,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.reload();
    await high.fill('152');
    await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
-   await page.getByText(/Your session or scope changed/).waitFor();
+   await page.getByText(/Business rules paused after a scope switch request/).waitFor();
    assert.equal(await save.count(),0);
+   await page.getByRole('region',{name:'Financial period controls'}).getByLabel('Reporting date').fill('2026-12-01');
    assert.equal(saveCount,invalidatedCount);
+   await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-changed')));
+   await page.getByText(/Your session or scope changed/).waitFor();
+   assert.equal(await page.getByRole('region',{name:'Financial period controls'}).count(),0);
    console.log('Settings React/API/PostgreSQL passed load retry, held and refused saves, newer edits, unmount, permission loss, concurrent and overlapping changes, narrow keyboard merge, malformed acknowledgements, lost reply, failed recovery, replacement session and scope invalidation.');
   }finally{await browser?.close();await fixtureServer.close();}
  });

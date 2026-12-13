@@ -52,7 +52,10 @@ export const AdminSettings = () => {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const mounted = useRef(false);
   const saving = useRef(false);
-  const [context] = useState(() => capturePermissionContext(() => mounted.current));
+  const [owner] = useState(() => capturePermissionContext(() => mounted.current));
+  const paused = useRef(false);
+  const [rulesPaused, setRulesPaused] = useState(false);
+  const [context] = useState(() => ({...owner, isCurrent: () => !paused.current && owner.isCurrent()}));
   const [expired, setExpired] = useState(false);
   const [baseline, setBaseline] = useState<SystemSettings | null>(null);
   const [review, setReview] = useState<RuleReview | null>(null);
@@ -70,7 +73,7 @@ export const AdminSettings = () => {
     setExpired(true);
   };
   const isCurrent = () => {
-    if (context.isCurrent()) return true;
+    if (owner.isCurrent()) return !paused.current;
     if (mounted.current) invalidate();
     return false;
   };
@@ -78,13 +81,21 @@ export const AdminSettings = () => {
   useEffect(() => {
     mounted.current = true;
     const check = () => { isCurrent(); };
-    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    // A switch can be abandoned before the active scope changes. Retire the
+    // old draft but let other panels reset and re-inspect independently.
+    const pauseRules = () => {
+      if (!latestSettings.current || !owner.isCurrent()) return invalidate();
+      paused.current = true;
+      setRulesPaused(true);
+      setNotice(null);
+    };
+    window.addEventListener('workos:organization-scope-switch-requested', pauseRules);
     window.addEventListener('workos:organization-scope-changed', invalidate);
     window.addEventListener('storage', check);
     window.addEventListener('focus', check);
     return () => {
       mounted.current = false;
-      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-switch-requested', pauseRules);
       window.removeEventListener('workos:organization-scope-changed', invalidate);
       window.removeEventListener('storage', check);
       window.removeEventListener('focus', check);
@@ -466,6 +477,15 @@ export const AdminSettings = () => {
         onCancel={() => setConfirmAction(null)}
       />
 
+      {rulesPaused ? (
+        <section id="admin-rules" className="admin-rules space-y-3" tabIndex={-1}>
+          <h2 className="text-lg">Business rules</h2>
+          <p role="status">Business rules paused after a scope switch request. Reload to check the active scope.</p>
+          <button type="button" className="btn-secondary min-h-11 px-4" onClick={() => window.location.reload()}>
+            Reload business rules
+          </button>
+        </section>
+      ) : (
       <section id="admin-rules" tabIndex={-1} aria-labelledby="admin-rules-title" className="admin-rules space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-light pb-4">
           <div>
@@ -597,6 +617,7 @@ export const AdminSettings = () => {
           <button type="button" onClick={handleSave} disabled={!canSave} className="btn-secondary">Save business rules</button>
         </div>
       </section>
+      )}
       {canConfigure && <div id="admin-periods" tabIndex={-1}><FinancialPeriodControl /></div>}
       {canOpenPermissionSettings && <div id="admin-access" tabIndex={-1}><PermissionSettings onNotice={setNotice} /></div>}
       <section id="admin-catalogs" tabIndex={-1} aria-labelledby="admin-catalogs-title" className="space-y-5">
