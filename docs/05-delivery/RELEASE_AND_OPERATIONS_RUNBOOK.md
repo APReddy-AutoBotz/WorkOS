@@ -215,6 +215,14 @@ For rollback, suspend provider actions and restore the preceding frontend. It la
 
 Provider receipt bodies must fit within 64 KiB. During an upgrade, verify that existing batches remain readable before installing the provider delivery schema. [Original delivery evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/384)
 
+## Verify invoice notice recovery
+
+Use Chromium and an isolated PostgreSQL database in `WORKOS_TEST_DATABASE_URL`. Run `node tests/billing-reconciliation-journey-browser-smoke.mjs`. After the synthetic credit export fails to create a notice, verify that switching between invoice and credit batches clears the target and reason. Confirm one recovery write, keyboard access at 375 pixels and a read-only lookup after reload. The same actor's receipt for the original invoice must fail the credit check. Verify the retained CSV and reconciliation totals.
+
+Run `node --import tsx tests/invoice-csv-service-smoke.mjs` for request, actor, role, session and batch checks. An unavailable receipt alone does not justify another write. Check the original request and reload the remaining targets before deciding whether another attempt is necessary. Follow the [operator steps](../01-product/WORKFLOW_GUIDE.md#recover-an-invoice-or-credit-notice).
+
+For rollback, restore the preceding client bundle. Keep notice events, policy versions, recovery records, retained exports and audit history. Reconcile pending requests by ID before allowing another attempt.
+
 ## Verify invoice attestation
 
 Run `node tests/invoice-billing-confirmation-journey-browser-smoke.mjs` with Chromium and an isolated PostgreSQL URL in `WORKOS_TEST_DATABASE_URL`. Switch batches after entering a reference and check that the next inspection starts blank. Editing either field must clear the attestation checkbox. Interrupt the save reply and the original receipt reply. Verify one confirmation write and a read-only recovery at 375 pixels. On reinspection, verify that notification status is offered only to the recording actor in the same role.

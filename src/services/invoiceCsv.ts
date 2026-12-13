@@ -436,6 +436,7 @@ const recovery = z
   })
   .strict()
   .refine((v) => Boolean(v.eventId) !== Boolean(v.producerFailureId));
+export type InvoiceNoticeRecoveryReceipt = z.infer<typeof recovery>;
 export type InvoiceNoticeRecoveryTarget = z.infer<typeof recoveryTarget>;
 export type InvoiceNoticeRecoveryOperation = {
   requestId: string;
@@ -954,6 +955,19 @@ export const invoiceCsv = {
       return bad();
     return { targets: out.data.targets, nextAfter: out.data.nextAfter };
   },
+  recoveryReceipt: async (batchId: string, requestId: string, c: RateContext | null) => {
+    if (!uuid.safeParse(batchId).success || !uuid.safeParse(requestId).success) return bad();
+    const raw = await call('GET', '/notice-recovery-receipts/' + requestId, c, 'recover');
+    const out = z.object({ ...envelope, recovery }).strict().safeParse(raw);
+    if (
+      !out.success ||
+      out.data.recovery.requestId !== requestId ||
+      out.data.recovery.batchId !== batchId ||
+      out.data.recovery.actorId !== out.data.actorUserId ||
+      out.data.recovery.activeRole !== out.data.activeRole
+    ) return bad();
+    return out.data.recovery;
+  },
   recover: async (op: InvoiceNoticeRecoveryOperation, c: RateContext | null, receipt = false) => {
     if (
       !uuid.safeParse(op.requestId).success ||
@@ -965,16 +979,16 @@ export const invoiceCsv = {
       !reason.safeParse(op.reason).success
     )
       return bad();
-    const { policyId, ...command } = op,
-      raw = await call(
-        receipt ? 'GET' : 'POST',
-        receipt ? '/notice-recovery-receipts/' + op.requestId : '/notice-recoveries',
-        c,
-        'recover',
-        receipt ? undefined : command,
-      ),
+    const { policyId, ...command } = op;
+    if (receipt) {
+      const record = await invoiceCsv.recoveryReceipt(op.batchId, op.requestId, c);
+      if (record.policyId !== policyId || record.eventId !== op.eventId ||
+          record.producerFailureId !== op.producerFailureId || record.reason !== op.reason) return bad();
+      return record;
+    }
+    const raw = await call('POST', '/notice-recoveries', c, 'recover', command),
       out = z
-        .object({ ...envelope, recovery, ...(receipt ? {} : { replayed: z.boolean() }) })
+        .object({ ...envelope, recovery, replayed: z.boolean() })
         .strict()
         .safeParse(raw);
     if (

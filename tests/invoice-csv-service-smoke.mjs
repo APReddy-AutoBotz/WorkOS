@@ -246,6 +246,48 @@ assert.equal(calls.length,beforeStale+1);
 mutate=()=>{};
 reset();
 console.log('Provider review rejects incomplete or terminal reservations, retains the original operation for recovery and discards stale responses.');
+const beforeLookup = calls.length;
+const lookup = () => invoiceCsv.recoveryReceipt(batchId, requestId, capture());
+await assert.rejects(lookup(), { status: 403 });
+user.permissions.push('commercial.invoice_export.recover_notices');
+reset();
+await assert.rejects(invoiceCsv.recoveryReceipt(batchId, 'invalid', capture()));
+assert.equal(calls.length, beforeLookup);
+const notice = {
+  requestId, batchId, policyId: randomUUID(), eventId: null, producerFailureId: randomUUID(),
+  reason: 'Recover a missing credit export notice',
+};
+const receipt = {
+  ...notice, id: randomUUID(), actorId: actor, activeRole: 'Admin',
+  operationId: 'synthetic-notice', createdAt: '2026-10-28T00:00:00Z',
+};
+raw = { ...base, recovery: receipt };
+assert.deepEqual(await lookup(), receipt);
+assert.deepEqual(await invoiceCsv.recover(notice, capture(), true), receipt);
+for (const patch of [
+  { requestId: randomUUID() }, { batchId: randomUUID() }, { actorId: randomUUID() },
+  { activeRole: 'Manager' }, { producerFailureId: null }, { eventId: randomUUID() },
+]) {
+  raw = { ...base, recovery: { ...receipt, ...patch } };
+  await assert.rejects(lookup(), { status: 503 });
+}
+for (const patch of [
+  { policyId: randomUUID() }, { producerFailureId: randomUUID() }, { reason: 'Different notice' },
+]) {
+  raw = { ...base, recovery: { ...receipt, ...patch } };
+  await assert.rejects(invoiceCsv.recover(notice, capture(), true), { status: 503 });
+}
+raw = { ...base, recovery: receipt };
+mutate = () => store.set('workos_api_token', randomUUID());
+await assert.rejects(lookup(), { status: 403 });
+mutate = () => {};
+reset();
+for (const { url, init } of calls.slice(beforeLookup)) {
+  assert.equal(url, '/api/v1/invoice-csv/notice-recovery-receipts/' + requestId);
+  assert.equal(init.method, 'GET');
+}
+console.log('Notice recovery checks use scoped read-only receipts and reject mismatched attempts.');
+
 const op = {
   requestId,
   batchId,

@@ -75,27 +75,27 @@
     @apply outline-2 outline-offset-2 outline-heading;
   }
 
-  :is(.invoice-confirmation, .invoice-adjustments) {
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices) {
     overflow-wrap: anywhere;
   }
 
-  :is(.invoice-confirmation, .invoice-adjustments) :is(label, dt) {
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices) :is(label, dt) {
     @apply min-w-0 text-sm font-semibold text-heading;
   }
 
-  :is(.invoice-confirmation, .invoice-adjustments) :is(select, textarea, input:not([type="checkbox"])) {
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices) :is(select, textarea, input:not([type="checkbox"])) {
     @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
   }
 
-  :is(.invoice-confirmation, .invoice-adjustments) button {
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices) button {
     @apply min-h-11 max-w-full cursor-pointer rounded-lg bg-heading px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600;
   }
 
-  :is(.invoice-confirmation, .invoice-adjustments) :is(button, input, select, textarea):focus-visible {
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices) :is(button, input, select, textarea):focus-visible {
     @apply outline-2 outline-offset-2 outline-heading;
   }
 
-  :is(.invoice-confirmation, .invoice-adjustments) [role="alert"] {
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices) [role="alert"] {
     @apply text-red-800;
   }
 
