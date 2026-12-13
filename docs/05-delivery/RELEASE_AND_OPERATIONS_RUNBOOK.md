@@ -2238,3 +2238,12 @@ Restore the previous frontend bundle to roll back the interface. Keep recorded c
 3. Choose **Confirm change** once. If the response is interrupted, check the reloaded matrix, user exceptions or auditor list and the relevant audit history before any further action. A failed read offers a reload. If the session or scope changes, reopen settings in the intended scope and verify the previous outcome there. An expired administrator session returns to sign-in. A delayed response for an earlier session leaves the replacement session intact. Refresh the affected account's session to check effective access.
 
 Restore the previous frontend bundle to roll back the interface. Keep grant records and audit history intact. Correct unintended changes through a separately authorized permission change.
+
+## Verify deployment business rules
+
+1. Open **Administration → Business rules** with settings management access. Confirm the acting role and deployment. Saving affects every organization and legal entity. Test in an isolated deployment with two authorized sessions.
+2. Open the form in both sessions. Save a bench threshold in one session. Change the over-allocation trigger in the other. The second save must display a comparison and preserve the first change. If both sessions changed the same field, choose a value before merging. **Merge into draft** leaves the database unchanged. Review the form and save separately.
+3. For an interrupted reply, inspect the saved values. Use **Reload current rules** after a failed read. **Use verified rules** accepts a matching read without another write. If another version appears, compare again. Verify the deployment audit entry for the actual writer before attributing a change. A scope or session change requires reopening administration.
+4. Install the API before the frontend. The legacy flat settings request remains unconditional and cannot detect another editor. Refresh open tabs and move integrations to the reviewed format described in the [setup specification](../03-specifications/ORGANIZATION_AND_SETUP_SPEC.md#deployment-business-rules).
+
+Prefer a forward fix. For rollback, suspend editing and restore the preceding frontend before the preceding API. Historical binaries can overwrite concurrent edits. Keep settings and audit history intact. Correct values through a new authorized save.

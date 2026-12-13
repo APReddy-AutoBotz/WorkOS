@@ -18,7 +18,8 @@ import {isRateContextCurrent,type RateContext} from './rateCandidates';
 import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserRole, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
 import { DataStorage, STORAGE_KEYS } from './storage';
 import { authService } from './authService';
-import { capturePermissionContext, permissionRequest } from './permissionContext';
+import { administrationRequest, capturePermissionContext, permissionRequest, type PermissionContext } from './permissionContext';
+import { businessRules, rulesFromRows, sameRules } from '../../shared/deployment-business-rules.mjs';
 import {
   api, checkBackend, getToken, getOrganizationScope, ApiClientError, isDemoFallbackAllowed,
   normalizeEmployee, normalizeProject, normalizeAllocation,
@@ -2670,8 +2671,13 @@ export const adminService = {
     const receipt = await permissionRequest<{status?: string}>(context, 'DELETE', 'organization-audit-grants/' + encodeURIComponent(grantId));
     if (receipt.status !== 'ok') throw new Error('The organization audit revocation could not be verified.');
   },
-  getSettings: async (): Promise<SystemSettings> => {
+  getSettings: async (context?: PermissionContext): Promise<SystemSettings> => {
     if (await checkBackend()) {
+      if (context) {
+        const rows = await administrationRequest<Array<{key: string; value: unknown}>>(context, 'GET', '/api/settings');
+        if (!rulesFromRows(rows)) throw new Error('Business rules could not be verified.');
+        return normalizeSettings(rows);
+      }
       const raw = await api.get<Array<{ key: string; value: unknown }>>('/api/settings');
       return normalizeSettings(raw);
     }
@@ -2682,13 +2688,25 @@ export const adminService = {
       demoSubmissionMode: false, currency: 'GBP',
     });
   },
-  saveSettings: async (settings: SystemSettings): Promise<void> => {
+  saveSettings: async (settings: SystemSettings, baseline: SystemSettings, context: PermissionContext): Promise<SystemSettings> => {
+    const changes = businessRules.parse(settings);
+    const expected = businessRules.parse(baseline);
     if (await checkBackend()) {
-      await api.post('/api/settings', settings);
-      return;
+      const rows = await administrationRequest<Array<{key: string; value: unknown}>>(
+        context, 'POST', '/api/settings', {expected, changes},
+      );
+      if (!sameRules(rulesFromRows(rows, true), changes)) throw new Error('Business rule receipt could not be verified.');
+      return normalizeSettings(rows);
     }
-    DataStorage.set(STORAGE_KEYS.SETTINGS, settings);
+    const current = await adminService.getSettings(context);
+    if (!context.isCurrent() || !hasPermission(authService.getCurrentUser(), 'settings.manage')) {
+      throw new ApiClientError('Settings access changed.', {status: 403});
+    }
+    if (!sameRules(current, expected)) throw new ApiClientError('Business rules changed.', {status: 409});
+    const saved = {...current, ...changes};
+    DataStorage.set(STORAGE_KEYS.SETTINGS, saved);
     DataStorage.recalculateUtilization();
+    return saved;
   },
   getCountryDirectors: async (): Promise<CountryDirector[]> => {
     if (await checkBackend()) {

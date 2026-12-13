@@ -8,7 +8,10 @@ import {
   BarChart3, BookOpen, CalendarDays, CircleAlert, CircleCheck, ClipboardList,
   Clock, Database, Layers, Palette, Plus, Save, Settings, ShieldCheck, Trash2,
 } from 'lucide-react';
-import { isDemoFallbackAllowed } from '../services/apiClient';
+import { ApiClientError, isDemoFallbackAllowed } from '../services/apiClient';
+import { capturePermissionContext } from '../services/permissionContext';
+import { businessRules, sameRules } from '../../shared/deployment-business-rules.mjs';
+import { BusinessRuleComparison, type RuleReview } from '../components/admin/BusinessRuleComparison';
 import { cn } from '../lib/utils';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
@@ -49,6 +52,11 @@ export const AdminSettings = () => {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const mounted = useRef(false);
   const saving = useRef(false);
+  const [context] = useState(() => capturePermissionContext(() => mounted.current));
+  const [expired, setExpired] = useState(false);
+  const [baseline, setBaseline] = useState<SystemSettings | null>(null);
+  const [review, setReview] = useState<RuleReview | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const latestSettings = useRef<SystemSettings | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
   const [setupReadiness, setSetupReadiness] = useState<OrganizationSetupReadiness | null>(null);
@@ -57,9 +65,30 @@ export const AdminSettings = () => {
   const currentUser = authService.getCurrentUser();
   const canOpenPermissionSettings = canManagePermissions(currentUser);
 
+  const invalidate = () => {
+    mounted.current = false;
+    setExpired(true);
+  };
+  const isCurrent = () => {
+    if (context.isCurrent()) return true;
+    if (mounted.current) invalidate();
+    return false;
+  };
+
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    const check = () => { isCurrent(); };
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', invalidate);
+    window.addEventListener('storage', check);
+    window.addEventListener('focus', check);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', invalidate);
+      window.removeEventListener('storage', check);
+      window.removeEventListener('focus', check);
+    };
   }, []);
 
   useEffect(() => {
@@ -74,7 +103,7 @@ export const AdminSettings = () => {
       setLoadError('');
       try {
         const [setts, roles, cds, depts, ctrs, inds, employeeRows, clientRows, readiness] = await Promise.all([
-          adminService.getSettings(),
+          adminService.getSettings(context),
           adminService.getRoleDefinitions(),
           adminService.getCountryDirectors(),
           adminService.getDepartments(),
@@ -84,7 +113,8 @@ export const AdminSettings = () => {
           clientService.getAll(),
           adminService.getOrganizationSetupReadiness(),
         ]);
-        if (!active) return;
+        if (!active || !isCurrent()) return;
+        setBaseline(setts);
         setSettings(setts);
         setRoleDefinitions(roles);
         setCountryDirectors(cds);
@@ -95,7 +125,7 @@ export const AdminSettings = () => {
         setClients(clientRows);
         setSetupReadiness(readiness);
       } catch {
-        if (active) setLoadError('Governance settings could not be loaded. Retry to continue.');
+        if (active && isCurrent()) setLoadError('Governance settings could not be loaded. Retry to continue.');
       } finally {
         if (active) setLoading(false);
       }
@@ -104,22 +134,57 @@ export const AdminSettings = () => {
     return () => { active = false; };
   }, [loadAttempt]);
 
+  const refreshRules = async ({submitted, conflict}: RuleReview) => {
+    if (refreshing || !isCurrent()) return;
+    setRefreshing(true);
+    setNotice(null);
+    try {
+      const current = await adminService.getSettings(context);
+      if (!isCurrent()) return;
+      if (sameRules(current, baseline)) {
+        setReview(null);
+        setNotice({type: 'warning', message: 'The saved rules are unchanged. Review your edits before trying again.'});
+      } else {
+        setReview({current, submitted, conflict});
+      }
+    } catch {
+      if (isCurrent()) setReview({submitted, conflict});
+    } finally {
+      if (isCurrent()) setRefreshing(false);
+    }
+  };
+
+  const editRules = (next: SystemSettings) => {
+    if (!isCurrent() || review || refreshing) return;
+    latestSettings.current = next;
+    setSettings(next);
+    if (saveStatus === 'success') setNotice(null);
+  };
+
   const handleSave = async () => {
-    if (!settings || saving.current) return;
+    if (!settings || !baseline || saving.current || review || refreshing || !canConfigure || !isCurrent()) return;
     const submitted = settings;
+    if (!businessRules.safeParse(submitted).success) {
+      setNotice({type: 'danger', message: 'Check utilization thresholds (0–300%), bench threshold (0–100%) and weekly hours (1–168).'});
+      return;
+    }
     saving.current = true;
     setSaveStatus('saving');
     setNotice(null);
     try {
-      await adminService.saveSettings(submitted);
-      if (!mounted.current) return;
+      const saved = await adminService.saveSettings(submitted, baseline, context);
+      if (!isCurrent()) return;
+      setBaseline(saved);
       const unchanged = latestSettings.current === submitted;
       setSaveStatus(unchanged ? 'success' : 'idle');
       setNotice({type: 'success', message: unchanged ? 'Settings were saved.' : 'Submitted settings were saved. Your newer edits have not been saved.'});
-    } catch {
-      if (mounted.current) {
-        setSaveStatus('idle');
-        setNotice({type: 'danger', message: 'Settings save could not be confirmed. Your edits are retained. Review the connection and retry.'});
+    } catch (error) {
+      if (!isCurrent()) return;
+      setSaveStatus('idle');
+      if (error instanceof ApiClientError && [400, 403, 422].includes(error.status)) {
+        setNotice({type: 'danger', message: 'Settings were refused. Your edits are retained. Check your access and values.'});
+      } else {
+        await refreshRules({submitted, conflict: error instanceof ApiClientError && error.status === 409});
       }
     } finally {
       saving.current = false;
@@ -306,7 +371,15 @@ export const AdminSettings = () => {
       {canRelease && <Link to="/admin/module-releases"><Layers />Manage module releases</Link>}
     </nav>
   );
-  if (loadError || loading || !settings) return (
+  if (expired) return (
+    <div role="status" className="space-y-3 rounded-2xl bg-white p-5">
+      <p>Your session or scope changed. Reload to review current settings.</p>
+      <button type="button" className="btn-secondary min-h-11 px-4" onClick={() => window.location.reload()}>
+        Reload administration
+      </button>
+    </div>
+  );
+  if (loadError || loading || !settings || !baseline) return (
     <div className="admin-workspace space-y-4">
       {loadError ? <>
         <p role="alert">{loadError}</p>
@@ -316,6 +389,7 @@ export const AdminSettings = () => {
     </div>
   );
 
+  const canSave = canConfigure && !refreshing && !review && saveStatus !== 'saving';
   const checks = setupReadiness ? Object.entries(setupReadiness.checks) : [];
   const configured = checks.filter(([, complete]) => complete).length;
 
@@ -396,17 +470,30 @@ export const AdminSettings = () => {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-light pb-4">
           <div>
             <h2 id="admin-rules-title" className="text-lg">Business rules</h2>
-            <p className="text-sm">Set planning thresholds and the standard working week.</p>
+            <p className="text-sm">These rules apply to the entire deployment, across all organizations and legal entities.</p>
           </div>
                   <button
                     onClick={handleSave}
-                    disabled={saveStatus === 'saving'}
+                    disabled={!canSave}
                     className="btn-primary py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-primary/20"
                   >
                     {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'success' ? 'Settings Saved' : <><Save size={16} /> Save Changes</>}
                   </button>
         </div>
-               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        {refreshing ? <p role="status">Checking current business rules…</p> : review && (
+          <BusinessRuleComparison baseline={baseline} draft={settings} review={review}
+            refresh={() => void refreshRules(review)}
+            apply={(current, next) => {
+              if (!isCurrent()) return;
+              setBaseline(current);
+              setSettings(next);
+              setReview(null);
+              setNotice({type: 'info', message: sameRules(current, next)
+                ? 'The form matches the saved rules.' : 'Review the merged draft. Your changes are still unsaved.'});
+              document.getElementById('admin-rules')?.focus();
+            }} />
+        )}
+        <fieldset disabled={!canConfigure || !!review || refreshing} className="min-w-0 grid grid-cols-1 md:grid-cols-2 gap-8">
                   <div className="space-y-6">
                      <h4 className="text-sm font-bold text-heading flex items-center gap-2">
                         <BarChart3 size={14} /> Utilization Bands
@@ -417,7 +504,7 @@ export const AdminSettings = () => {
                            <input
                               id="utilizationThresholdHigh" type="number"
                               value={settings.utilizationThresholdHigh}
-                              onChange={(e) => setSettings({...settings, utilizationThresholdHigh: Number(e.target.value)})}
+                              onChange={(e) => editRules({...settings, utilizationThresholdHigh: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
                            <p className="text-xs text-slate-600 font-medium">Threshold above which resources are marked as 'Overallocated'.</p>
@@ -427,7 +514,7 @@ export const AdminSettings = () => {
                            <input
                               id="utilizationThresholdLow" type="number"
                               value={settings.utilizationThresholdLow}
-                              onChange={(e) => setSettings({...settings, utilizationThresholdLow: Number(e.target.value)})}
+                              onChange={(e) => editRules({...settings, utilizationThresholdLow: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
                            <p className="text-xs text-slate-600 font-medium">Lower bound for 'Balanced' utilization band.</p>
@@ -437,7 +524,7 @@ export const AdminSettings = () => {
                            <input
                               id="benchThreshold" type="number"
                               value={settings.benchThreshold}
-                              onChange={(e) => setSettings({...settings, benchThreshold: Number(e.target.value)})}
+                              onChange={(e) => editRules({...settings, benchThreshold: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
                            <p className="text-xs text-slate-600 font-medium">Resources at or below this are marked as 'On Bench'.</p>
@@ -455,7 +542,7 @@ export const AdminSettings = () => {
                            <input
                               id="expectedWeeklyHours" type="number"
                               value={settings.expectedWeeklyHours}
-                              onChange={(e) => setSettings({...settings, expectedWeeklyHours: Number(e.target.value)})}
+                              onChange={(e) => editRules({...settings, expectedWeeklyHours: Number(e.target.value)})}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
                            />
                            <p className="text-xs text-slate-600 font-medium">Used as divisor for Actual Utilization calculations.</p>
@@ -467,7 +554,7 @@ export const AdminSettings = () => {
                            </div>
                            <button
                              type="button" role="switch" aria-checked={Boolean(settings.blockOverAllocation)} aria-label="Block Over-allocation"
-                             onClick={() => setSettings({...settings, blockOverAllocation: !settings.blockOverAllocation})}
+                             onClick={() => editRules({...settings, blockOverAllocation: !settings.blockOverAllocation})}
                              className={cn(
                                "w-10 shrink-0 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
                                settings.blockOverAllocation ? "bg-primary" : "bg-slate-300"
@@ -487,7 +574,7 @@ export const AdminSettings = () => {
                            </div>
                            <button
                              type="button" role="switch" aria-checked={Boolean(settings.demoSubmissionMode)} aria-label="Admin Demo Submission Mode"
-                             onClick={() => setSettings({...settings, demoSubmissionMode: !settings.demoSubmissionMode})}
+                             onClick={() => editRules({...settings, demoSubmissionMode: !settings.demoSubmissionMode})}
                              className={cn(
                                "w-10 shrink-0 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
                                settings.demoSubmissionMode ? "bg-primary" : "bg-slate-300"
@@ -501,10 +588,13 @@ export const AdminSettings = () => {
                         </div>
                      </div>
                   </div>
-               </div>
+        </fieldset>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-4">
-          <p className="text-sm">Saving applies all changes in this section together.</p>
-          <button type="button" onClick={handleSave} disabled={saveStatus === 'saving'} className="btn-secondary">Save business rules</button>
+          <p className="text-sm" role="status">
+            {review ? 'Resolve the comparison above before saving.' : !sameRules(settings, baseline)
+              ? 'Unsaved changes apply across the deployment when saved.' : 'All six rules are saved together.'}
+          </p>
+          <button type="button" onClick={handleSave} disabled={!canSave} className="btn-secondary">Save business rules</button>
         </div>
       </section>
       {canConfigure && <div id="admin-periods" tabIndex={-1}><FinancialPeriodControl /></div>}

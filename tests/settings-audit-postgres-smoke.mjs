@@ -507,9 +507,60 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   assert.equal((await pool.query('select id from user_permission_grants where user_id=$1 and permission_key=$2',[target,permissionKey])).rowCount,0);
   const before = (await request('/api/settings')).body;
   assert.equal(hours(before),second.new_value.expectedWeeklyHours);
+  const expected = {...settings(hours(before)),blockOverAllocation:false,demoSubmissionMode:false,...Object.fromEntries(
+    before.filter(row=>['blockOverAllocation','demoSubmissionMode'].includes(row.key)).map(row=>[row.key,row.value]))};
+  const guarded = (changes,base=expected) => request('/api/settings',{method:'POST',body:{expected:base,changes}});
+  assert.equal((await guarded({...expected,currency:'EUR'})).status,400);
+  assert.equal((await guarded(expected,{})).status,400);
+  assert.equal((await guarded({...expected,expectedWeeklyHours:169})).status,400);
+  assert.equal((await guarded(expected,{...expected,benchThreshold:29})).status,409);
+  assert.equal((await audit()).rowCount,3);
+  assert.deepEqual((await request('/api/settings')).body,before);
+
+  // Resolve permissions again after acquiring the writer lock.
+  const accessBlocker=await pool.connect();
+  let queued;
+  try {
+    await accessBlocker.query('begin');
+    await accessBlocker.query('lock table system_settings in share mode');
+    queued=guarded({...expected,benchThreshold:22});
+    const deadline=Date.now()+10000;
+    while (!(await accessBlocker.query(`select 1 from pg_locks where relation='system_settings'::regclass
+      and pg_backend_pid()=any(pg_blocking_pids(pid)) and not granted`)).rowCount) {
+      assert(Date.now()<deadline,'The reviewed save must wait on the settings writer lock');
+      await delay(25);
+    }
+    await accessBlocker.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='settings.manage'");
+    await accessBlocker.query('commit');
+  } finally {
+    await accessBlocker.query('rollback');
+    accessBlocker.release();
+  }
+  assert.equal((await queued).status,403);
+  await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='settings.manage'");
+  assert.equal((await audit()).rowCount,3);
+  assert.deepEqual((await request('/api/settings')).body,before);
+
   await pool.query("alter table audit_logs add constraint simulate_audit_failure check (action <> 'Update Settings') not valid");
   assert.equal((await save(42)).status,500);
+  assert.equal((await guarded({...expected,benchThreshold:21})).status,500);
   assert.deepEqual((await request('/api/settings')).body,before);
   assert.equal((await audit()).rowCount,3);
+  await pool.query('alter table audit_logs drop constraint simulate_audit_failure');
+  const outcomes=await Promise.all([guarded({...expected,benchThreshold:25}),guarded({...expected,expectedWeeklyHours:41})]);
+  assert.deepEqual(outcomes.map(x=>x.status).sort(),[200,409]);
+  const confirmed=outcomes.find(x=>x.status===200).body;
+  assert.deepEqual((await request('/api/settings')).body,confirmed);
+  const persisted=Object.fromEntries(confirmed.map(row=>[row.key,row.value]));
+  assert.equal(persisted.benchThreshold===25,persisted.expectedWeeklyHours!==41);
+  assert.deepEqual(confirmed.filter(row=>['currency','timesheetPolicyMaxHours'].includes(row.key)),
+    before.filter(row=>['currency','timesheetPolicyMaxHours'].includes(row.key)));
+  const {rows:updated}=await audit();
+  assert.equal(updated.length,4);
+  const entry=updated.find(row=>Object.hasOwn(row.new_value,'demoSubmissionMode'));
+  assert.deepEqual(entry.old_value,before);
+  assert.deepEqual(entry.new_value,{...expected,benchThreshold:persisted.benchThreshold,expectedWeeklyHours:persisted.expectedWeeklyHours});
+  assert.equal(entry.organization_id,null);
+  console.log('Guarded business rules passed malformed and stale refusal, queued permission loss, audit rollback and one winner for concurrent saves.');
 },{timeZone:'Asia/Kolkata',afterApi:verifyLegalEntityProfileAudit});
 console.log('Concurrent settings, catalog, role-permission and individual grant audit history, per-save responses and atomic rollback passed.');

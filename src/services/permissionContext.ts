@@ -23,13 +23,17 @@ export function capturePermissionContext(active = () => true) {
 
 export type PermissionContext = ReturnType<typeof capturePermissionContext>;
 
-export async function permissionRequest<T>(context: PermissionContext, method: string, path: string, body?: unknown) {
+export function permissionRequest<T>(context: PermissionContext, method: string, path: string, body?: unknown) {
+  return administrationRequest<T>(context, method, '/api/permissions/' + path, body);
+}
+
+export async function administrationRequest<T>(context: PermissionContext, method: string, path: string, body?: unknown) {
   const assertCurrent = () => {
-    if (!context.isCurrent()) throw new Error('Permission settings changed scope. Reload to review access.');
+    if (!context.isCurrent()) throw new Error('Administration scope changed. Reload to review access.');
   };
   assertCurrent();
   try {
-    const value = await api.requestWithContext<T>(method, '/api/permissions/' + path, body, context);
+    const value = await api.requestWithContext<T>(method, path, body, context);
     assertCurrent();
     return value;
   } catch (error) {
