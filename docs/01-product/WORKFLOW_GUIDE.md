@@ -237,6 +237,8 @@ In Invoice CSV export, inspect an exported or billed batch and retrieve its reta
 
 ### Reconcile exports and notification failures
 
+In **Invoice billing confirmation**, inspect the exact batch, checksum and exported total before entering the downstream reference and reason. Switching batches or repeating the inspection clears unsent details. Changes to the reference or reason require a fresh attestation. After an interrupted submission, choose **Read original billing attestation receipt** before considering another action. The record documents a manual statement and does not verify payment.
+
 In **Commercial drafting → Billing reconciliation**, choose the level of detail you need.
 
 - For a portfolio, set the eligibility dates and billing sources. Choose **Load portfolio reconciliation**. Review aging and compare the amounts by currency and boundary. On narrow screens, focus the control table and use the left and right arrow keys to reach the remaining columns.

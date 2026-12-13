@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { approvalText } from '../../shared/work-approval.mjs';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -40,6 +41,19 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
       'employees.view',
       'notifications.view',
     ].every(hasRatePermission);
+  const clearInputs = () => {
+    setReference('');
+    setReason('');
+    setAttested(false);
+  };
+  const clearInspection = () => {
+    clearInputs();
+    setSource(null);
+    setExisting(null);
+    setLastRequest('');
+    setNotification('');
+    setNotice('');
+  };
   const clear = (message: string) => {
     ++generation.current;
     context.current = null;
@@ -50,16 +64,10 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
     setCreditNext(null);
     setNext(null);
     setBatch('');
-    setSource(null);
-    setExisting(null);
-    setReference('');
-    setReason('');
-    setAttested(false);
+    clearInspection();
     setPending(null);
     setBusy(false);
     setNotice(message);
-    setLastRequest('');
-    setNotification('');
   };
   useEffect(() => {
     mounted.current = true;
@@ -112,22 +120,21 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
   };
   const load = (after?: string) =>
     void run(async (c) => {
+      if (!after) {
+        setBatch('');
+        clearInspection();
+      }
       const x = await invoiceDrafts.list(c, after);
       setDrafts((old) => (after ? [...old, ...x.batches] : x.batches));
       setNext(x.nextAfter);
-      if (!after) {
-        setBatch('');
-        setSource(null);
-        setExisting(null);
-      }
     });
   const inspect = () => {
     if (batch)
       void run(async (c) => {
+        clearInspection();
         const x = await invoiceCsv.confirmationSource(batch, c);
         setSource(x.source);
         setExisting(x.confirmation);
-        setAttested(false);
       });
   };
   const execute = (op: InvoiceConfirmationOperation, receipt = false) =>
@@ -139,14 +146,15 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
       }
       try {
         const x = await invoiceCsv.confirm(op, c, receipt);
+        clearInputs();
         setPending(null);
         setSource(null);
         setExisting(x);
         setNotice('Manual downstream attestation recorded. No provider verification or payment is implied.');
       } catch (e) {
         if (!receipt && e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
+          clearInspection();
           setPending(null);
-          setSource(null);
           setNotice('Attestation was refused. Reload before a deliberate new request.');
           return;
         }
@@ -154,13 +162,20 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
       }
     });
   const loadCredits = (after: string | null = null) => run(async c => {
+    if (!after) {
+      setBatch('');
+      clearInspection();
+    }
     const result = await invoiceCsv.correctionBatches(engagement, after, c, 'confirmation');
     setCredits(old => after ? [...old, ...result.batches] : result.batches);
     setCreditNext(result.nextAfter);
   });
+  const validReference = approvalText(reference.trim(), 200) && !reference.trim().includes('\t');
+  const validReason = approvalText(reason.trim(), 1000) && reason.trim().length >= 3;
+  const canSubmit = !busy && !pending && attested && validReference && validReason &&
+    source?.state === 'Exported' && source.batchId === batch;
   const submit = () => {
-    if (!source || source.state !== 'Exported' || !attested || !reference.trim() || reason.trim().length < 3)
-      return;
+    if (!source || !canSubmit) return;
     execute({
       ...(source.sourceType ? { sourceType: source.sourceType } : {}),
       requestId: crypto.randomUUID(),
@@ -188,8 +203,8 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
       });
   };
   return (
-    <section aria-label="Invoice billing confirmation" className="my-4 space-y-3 rounded-xl border p-4">
-      <h2>Invoice billing confirmation</h2>
+    <section aria-label="Invoice billing confirmation" className="invoice-confirmation my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
+      <h2 className="text-lg">Invoice billing confirmation</h2>
       <p>
         Confirm that a downstream system billed this invoice or applied this credit. Enter the external reference and check the
         exported total before submitting. The receipt records your attestation.
@@ -198,7 +213,8 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
         <p role="status">Scoped billing confirmation authority is required.</p>
       ) : (
         <>
-          <label>
+          <div className="flex flex-wrap items-end gap-3">
+          <label className="min-w-0 flex-[1_1_18rem]">
             Engagement
             <select
               aria-label="Invoice confirmation engagement"
@@ -211,8 +227,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
                 setCreditNext(null);
                 setNext(null);
                 setBatch('');
-                setSource(null);
-                setExisting(null);
+                clearInspection();
               }}
             >
               <option value="">Choose</option>
@@ -233,7 +248,9 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
               More invoice confirmation batches
             </button>
           )}
-          <label>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+          <label className="min-w-0 flex-[1_1_18rem]">
             Batch
             <select
               aria-label="Invoice confirmation batch"
@@ -241,8 +258,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
               disabled={busy || !!pending}
               onChange={(e) => {
                 setBatch(e.target.value);
-                setSource(null);
-                setExisting(null);
+                clearInspection();
               }}
             >
               <option value="">Choose</option>
@@ -261,22 +277,31 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
           <button type="button" disabled={!batch || busy || !!pending} onClick={inspect}>
             Inspect exported invoice artifact
           </button>
+          </div>
           {source && (
-            <section aria-label="Inspected confirmation source">
-              <p>
+            <section aria-label="Inspected confirmation source" className="space-y-4">
+              <div className="rounded-xl border border-border-light bg-bg-secondary p-4">
+              <p className="text-heading">
                 {source.state} · {source.sourceType === 'FIXED_FEE_INSTALLMENT' ? 'fixed-fee installment · ' : source.sourceType === 'MILESTONE_ACCEPTANCE' ? 'milestone source · ' : source.sourceType === 'MANAGED_SERVICE_PERIOD' ? 'fixed-period source · ' : source.sourceType === 'MANAGED_SERVICE_UNIT' ? 'managed-service source · ' : source.sourceType === 'RETAINER_PERIOD' ? 'retainer source · ' : source.sourceType === 'FULL_LINE_REVERSAL' ? 'credit · ' : ''}
-                artifact {source.artifactId} v{source.artifactVersion} · SHA-256 {source.artifactSha256} ·{' '}
-                {source.currency} {source.total}.
+                artifact {source.artifactId} v{source.artifactVersion}
               </p>
+              <dl className="mt-3 grid gap-3 sm:grid-cols-[minmax(9rem,1fr)_2fr]">
+                <div className="sm:col-span-2"><dt>Batch ID</dt><dd className="font-mono text-xs leading-5">{source.batchId}</dd></div>
+                <div><dt>Exported total</dt><dd className="text-lg font-bold tabular-nums text-heading">{source.currency} {source.total}</dd></div>
+                <div><dt>SHA-256</dt><dd className="font-mono text-xs leading-5">{source.artifactSha256}</dd></div>
+              </dl>
+              </div>
               {source.state === 'Exported' && (
-                <fieldset disabled={busy || !!pending}>
-                  <legend>Manual downstream attestation</legend>
+                <fieldset disabled={busy || !!pending} className="min-w-0 space-y-3">
+                  <legend className="mb-2 text-base font-bold text-heading">Manual downstream attestation</legend>
+                  <p>Use the reference for this export only. Selecting or inspecting a batch clears unsent details.</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
                   <label>
                     Downstream reference
                     <input
                       aria-label="Invoice confirmation reference"
                       value={reference}
-                      onChange={(e) => setReference(e.target.value)}
+                      onChange={(e) => { setReference(e.target.value); setAttested(false); }}
                     />
                   </label>
                   <label>
@@ -284,10 +309,13 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
                     <input
                       aria-label="Invoice confirmation reason"
                       value={reason}
-                      onChange={(e) => setReason(e.target.value)}
+                      onChange={(e) => { setReason(e.target.value); setAttested(false); }}
                     />
                   </label>
-                  <label>
+                  </div>
+                  {reference && !validReference && <p role="alert">Use a reference of up to 200 characters without control characters.</p>}
+                  {reason && !validReason && <p role="alert">Enter a reason of 3 to 1,000 characters.</p>}
+                  <label className="flex min-h-11 items-center gap-2">
                     <input
                       type="checkbox"
                       checked={attested}
@@ -295,7 +323,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
                     />
                     I attest the referenced downstream confirmation matches this exact artifact and total
                   </label>
-                  <button type="button" onClick={submit}>
+                  <button type="button" disabled={!canSubmit} onClick={submit}>
                     Record manual billing attestation
                   </button>
                 </fieldset>

@@ -1246,6 +1246,45 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           confirmWait = wait(requester.p, '/api/v1/invoice-csv/confirmation-sources/' + draft.batch.id);
           await confirmUi.getByRole('button', { name: 'Inspect exported invoice artifact' }).click();
           assert.equal((await body(confirmWait)).source.artifactSha256, artifact.sha256);
+          const referenceInput = confirmUi.getByLabel('Invoice confirmation reference');
+          const reasonInput = confirmUi.getByLabel('Invoice confirmation reason');
+          const attest = confirmUi.getByRole('checkbox');
+          const record = confirmUi.getByRole('button', {name:'Record manual billing attestation'});
+          const inspectBatch = confirmUi.getByRole('button', {name:'Inspect exported invoice artifact'});
+          const confirmationBatch = confirmUi.getByLabel('Invoice confirmation batch');
+          await referenceInput.fill('Synthetic obsolete reference');
+          await reasonInput.fill('Synthetic obsolete reason');
+          await attest.check();
+          await confirmationBatch.selectOption('');
+          await confirmationBatch.selectOption(draft.batch.id);
+          await inspectBatch.click();
+          assert.equal(await referenceInput.inputValue(), '', 'Selecting a batch must start a fresh attestation');
+          assert.equal(await reasonInput.inputValue(), '');
+          assert.equal(await attest.isChecked(), false);
+          assert.equal(await record.isDisabled(), true);
+          await referenceInput.fill('Synthetic initial reference');
+          await reasonInput.fill('Synthetic initial reason');
+          await attest.check();
+          await referenceInput.fill('Synthetic corrected reference');
+          assert.equal(await attest.isChecked(), false);
+          await attest.check();
+          await reasonInput.fill('Corrected reason');
+          assert.equal(await record.isDisabled(), true);
+          await inspectBatch.click();
+          await confirmUi.getByText(artifact.sha256, {exact:true}).waitFor();
+          await confirmUi.getByText(draft.batch.id, {exact:true}).waitFor();
+          assert.equal(await referenceInput.inputValue(), '');
+          await referenceInput.fill('R'.repeat(201));
+          await reasonInput.fill('OK');
+          await attest.check();
+          assert.equal(await record.isDisabled(), true);
+          assert.equal(await confirmUi.getByRole('alert').count(), 2);
+          await referenceInput.clear();
+          await reasonInput.clear();
+          const previousSize = requester.p.viewportSize();
+          await requester.p.setViewportSize({width:375,height:840});
+          assert.ok(await confirmUi.evaluate(el=>el.scrollWidth<=el.clientWidth && el.offsetWidth<=innerWidth));
+          await requester.p.setViewportSize(previousSize);
           await confirmUi.getByLabel('Invoice confirmation reference').fill('SYNTHETIC-UI-INVOICE-REFERENCE');
           await confirmUi.getByLabel('Invoice confirmation reason').fill('Synthetic UI attestation');
           await confirmUi
@@ -1271,6 +1310,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await confirmUi.getByRole('button', { name: 'Record manual billing attestation' }).click();
           await confirmationDone;
           await confirmUi.getByText(/may still be in flight/).waitFor();
+          assert.equal(await confirmationBatch.isDisabled(), true);
+          assert.equal(await inspectBatch.isDisabled(), true);
+          assert.equal(await record.isDisabled(), true);
           confirmWait = wait(
             requester.p,
             '/api/v1/invoice-csv/confirmation-receipts/' + confirmation.confirmation.requestId,
@@ -1291,6 +1333,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .click();
           assert.equal((await body(confirmWait)).status.state, 'Recorded');
           await confirmUi.getByText('Confirmation notification event recorded.').waitFor();
+          await confirmationBatch.selectOption('');
+          assert.equal(await confirmUi.getByText('Confirmation notification event recorded.').count(),0);
+          assert.equal(await confirmUi.getByRole('button',{name:'Check billing confirmation notification status'}).count(),0);
           assert.equal(confirmation.confirmation.method, 'MANUAL_ATTESTATION');
           assert.equal(confirmation.confirmation.artifactSha256, artifact.sha256);
           ew = wait(requester.p, route + '/batches');

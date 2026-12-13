@@ -10,6 +10,10 @@ Administrators can jump from server-reported setup checks to rules, financial pe
 
 Before locking, reopening or permanently closing a period, review the organization, legal entity, reporting dates, reason, revision and resulting status. Cancel keeps the current edits. A scope change clears the review.
 
+## Invoice attestation
+
+Changing an invoice batch or inspecting an export again clears unsent references and reasons. Editing the details requires a fresh attestation. The form keeps receipt recovery separate from a new submission.
+
 ## Billing reconciliation
 
 Portfolio filters and engagement evidence now have separate sections. Wide tables scroll within the report and accept keyboard focus. Long references wrap, and reversed dates show a correction beside the filters.
