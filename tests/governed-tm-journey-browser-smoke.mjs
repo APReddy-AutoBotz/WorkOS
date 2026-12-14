@@ -1,3 +1,4 @@
+import {verifyLostClosure,verifyConcurrentClosure} from './support/financial-period-outcomes.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
@@ -456,6 +457,16 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
           await table.waitFor();
           assert.deepEqual(await table.getByRole('row', {name:/USD/}).getByRole('cell').allTextContents(),
             pricingCase === 'capped' ? ['125.15','45.15','0','80.00'] : ['125.15','0','125.15','0.00']);
+          await reasonField.fill('Synthetic end of pricing review');
+          await controls.getByRole('button',{name:'Permanently close period'}).click();
+          if (pricingCase === 'capped') {
+            await verifyConcurrentClosure({admin,controls,periodReview,today:fx.today,errors});
+          } else {
+            await periodReview.getByRole('button',{name:'Confirm permanent closure'}).click();
+            await controls.getByText(/is now Closed/).waitFor();
+          }
+          assert.deepEqual(periodWrites.map(x=>x.action), ['lock','reopen','close']);
+          assert.deepEqual(errors, []);
           return;
         }
         await result.getByText(/billable 125.15, cost 50.00, margin 75.15/).waitFor();
@@ -888,8 +899,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.equal(await reasonField.inputValue(),'');
         await reasonField.fill('Synthetic final close');
         await closePeriod.click();
-        await periodReview.getByRole('button',{name:'Confirm permanent closure'}).click();
-        await controls.getByText(/is now Closed/).waitFor();
+        await verifyLostClosure({admin,controls,periodReview,periodWrites,closePeriod,reasonField});
         assert.deepEqual(periodWrites.map(x=>[x.action,x.reason]), [
           ['lock','Synthetic financial close'], ['reopen','Synthetic correction window'], ['close','Synthetic final close'],
         ]);

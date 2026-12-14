@@ -467,6 +467,10 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 For financial periods, choose **Financial periods**, enter a date and inspect the available periods. Select a period and give a reason. Check the organization, legal entity, dates, revision and resulting status before confirming. **Cancel** or Escape returns to the form. Reopening requires separate permission and restores valuation of approved work only. Permanent closure cannot be reversed.
 
+If a lock, reopening or closure is interrupted or refused, select **Check current period**. Compare the inspected status and revision with the request and the current record. This check is read-only. A matching revision can come from another administrator. Verify the actor and reason in the audit history. An unchanged revision may mean the request is still processing.
+
+Choose **Return to inspection** when you are ready to leave the comparison. Inspect the same reporting date again before taking further action. Reinspect after a page reload, role change or organization switch.
+
 In **Administration**, review **Organization setup readiness** for the selected organization and legal entity. The section links move within the page without saving. Organization and legal entity profiles take effect by UTC date. Preview a future version with an explicit date and use the current scope for today's work.
 
 #### Save business rules
