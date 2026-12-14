@@ -1,3 +1,4 @@
+import {exerciseCatalogs} from './support/settings-catalogs-journey.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -10,7 +11,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);const {identities:ids}=await seedCapacity(pool);
  await withCommercialApi({databaseUrl,identities:ids},async({request,tokenFor,baseUrl})=>{
   const identity=ids.manager,current=await request('/api/auth/me');assert.equal(current.status,200);
-  const fixtureServer = await startFixtureServer({root, fixtures: ['settings-outcomes'], apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
+  const fixtureServer = await startFixtureServer({root, fixtures: ['settings-outcomes'], apiUrl: baseUrl, publicEnv: {VITE_TERM_REGIONAL_OWNER:'area coordinator', VITE_TERM_REGIONAL_OWNER_PLURAL:'area coordinators', VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try{
    const origin = fixtureServer.url;
@@ -22,6 +23,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const page=await context.newPage();page.setDefaultTimeout(30000);
    await page.route('**/*',route=>{const url=new URL(route.request().url());return /^https?:$/.test(url.protocol)&&url.origin!==origin?route.abort():route.continue();});
    const baselineSave=process.argv.includes('--baseline-save');
+   if (!baselineSave) await exerciseCatalogs({context,origin,pool});
    let rejectLoad=!baselineSave,held=null,holdSave=true,saveCount=0;
    await page.route('**/api/settings',async route=>{
     if(route.request().method()==='GET'&&rejectLoad){rejectLoad=false;return route.fulfill({status:503,json:{error:'Synthetic unavailable'}});}

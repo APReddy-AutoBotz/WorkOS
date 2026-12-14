@@ -143,6 +143,12 @@ Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm 
 
 ## Verify administration workspace
 
+In the settings browser journey, interrupt a department load. Verify that business rules still open and that a catalog reload preserves unsaved rules. Test search at 320, 375, 768 and 1280 pixels. Check that operators without settings management can inspect the list without seeing mutation controls. Confirm the configured owner name and plural appear in the owner list and actions.
+
+Use synthetic entries to add and retire a job role, department, country and industry. Remove a synthetic regional owner without dependencies. Check that a department referenced by a job role stays active after a refusal. Interrupt a save response and the first refresh. Reload the list without another write. An unexpected receipt or a late reply after a scope change must never report success.
+
+For catalog rollback restore the previous Administration client, rebuild and check the active lists. Keep accepted records, retained references and audit entries. A rollback cannot undo a removal.
+
 Run `node tests/settings-save-outcomes-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Compare the configured count with the server response. Check keyboard navigation, switch state and horizontal containment at 375, 768 and 1280 pixels. Verify both save buttons wait for acknowledgement, including after a refused request and edits during a save.
 
 Roll back by reverting the client change and rebuilding. Saved settings and permission assignments remain in place.
