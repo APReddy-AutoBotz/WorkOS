@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { FinancialPeriodOutcome, samePeriod, type PeriodCheck } from './FinancialPeriodOutcome';
 import { api, ApiClientError } from '../../services/apiClient';
 import {
   captureOrganizationProfileContext,
@@ -57,6 +58,7 @@ type Transition = keyof typeof transitions;
 
 export function FinancialPeriodControl() {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [check, setCheck] = useState<PeriodCheck | null>(null);
   const [review, setReview] = useState<Transition | null>(null);
   const [date, setDate] = useState(''),
     [reason, setReason] = useState(''),
@@ -68,6 +70,7 @@ export function FinancialPeriodControl() {
     owner = useRef<OrganizationProfileContext | null>(null),
     inFlight = useRef(false);
   const clear = () => {
+    setCheck(null);
     setReview(null);
     ++gen.current;
     owner.current = null;
@@ -116,8 +119,8 @@ export function FinancialPeriodControl() {
       return () => element.close();
     }
   }, [review]);
-  const run = async (action?: Transition) => {
-    if (inFlight.current) return;
+  const run = async (action?: Transition | 'verify') => {
+    if (inFlight.current || (action === 'verify') !== Boolean(check)) return;
     if ((action && !owner.current) || (owner.current && !isOrganizationProfileContextCurrent(owner.current))) {
       clear();
       setNotice('Access changed. Inspect the period again.');
@@ -134,7 +137,7 @@ export function FinancialPeriodControl() {
     setBusy(true);
     setNotice('');
     try {
-      if (action) {
+      if (action && action !== 'verify') {
         if (!current || !data || !allowed(action) || reason.trim().length < 3) return;
         const raw = await api.requestWithContext(
           'POST',
@@ -153,7 +156,7 @@ export function FinancialPeriodControl() {
           result.ownerKey !== data.ownerKey ||
           result.organizationId !== c.scope.organizationId ||
           result.legalEntityId !== c.scope.legalEntityId ||
-          result.period.id !== current.id ||
+          !samePeriod(result.period, current) ||
           result.period.revision !== current.revision + 1 ||
           result.period.status !== transitions[action].target
         )
@@ -162,6 +165,7 @@ export function FinancialPeriodControl() {
         setReason('');
         setNotice(current.code + ' is now ' + result.period.status + '.');
       } else {
+        if (check) setCheck({ ...check, observed: undefined });
         setData(null);
         setSelected('');
         setReason('');
@@ -176,21 +180,52 @@ export function FinancialPeriodControl() {
         if (
           result.organizationId !== c.scope.organizationId ||
           result.legalEntityId !== c.scope.legalEntityId ||
+          new Set(result.periods.map((p) => p.id)).size !== result.periods.length ||
           result.periods.some((p) => p.startsOn > date || p.endsOn < date)
         )
           throw new Error();
-        setData(result);
+        if (!check) {
+          setData(result);
+          return;
+        }
+        const observed = result.periods.find((p) => p.id === check.before.id);
+        if (result.ownerKey !== check.ownerKey || !observed || !samePeriod(observed, check.before) ||
+            observed.revision < check.before.revision ||
+            (observed.revision === check.before.revision && observed.status !== check.before.status)) {
+          throw new Error();
+        }
+        setCheck({ ...check, observed });
+        if (observed.revision === check.before.revision) {
+          setNotice('The inspected revision is unchanged. Check again before making another request.');
+        } else if (observed.revision === check.before.revision + 1 && observed.status === check.target) {
+          setNotice('The current status and revision match the requested change. This check cannot identify the writer.');
+        } else {
+          setNotice('The period changed since inspection. Review the latest revision and audit history.');
+        }
       }
     } catch (e) {
-      if (sequence === gen.current) {
-        setData(null);
-        setSelected('');
-        setReason('');
-        setNotice(
-          e instanceof ApiClientError && e.status === 403
-            ? 'Access to the period changed.'
-            : 'Reload the period to verify its current state.',
-        );
+      if (sequence !== gen.current) return;
+      const status = e instanceof ApiClientError ? e.status : undefined;
+      if (!isOrganizationProfileContextCurrent(c) || status === 401 || status === 403) {
+        clear();
+        setDate('');
+        setNotice('Access to the period changed.');
+        return;
+      }
+      setData(null);
+      setSelected('');
+      setReason('');
+      if (action && action !== 'verify' && current && data) {
+        const refused = status === 400 || status === 409 || status === 422;
+        setCheck({
+          before: current, target: transitions[action].target, refused,
+          ownerKey: data.ownerKey, organizationId: data.organizationId, legalEntityId: data.legalEntityId,
+        });
+        setNotice(refused ? 'Change refused. Verify the latest revision.' :
+          'The change could not be confirmed. Check the period without repeating the request.');
+      } else {
+        setNotice(check ? 'Unable to verify this period. Check again or return to inspection.' :
+          'Reload the period to verify its current state.');
       }
     } finally {
       if (sequence === gen.current) {
@@ -206,6 +241,9 @@ export function FinancialPeriodControl() {
     >
       <h2 className="text-lg font-bold">Financial period controls</h2>
       <p className="text-sm">Inspect the reporting date, then review the period and the effect of a change before confirming.</p>
+      {check ? (
+        <FinancialPeriodOutcome check={check} busy={busy} verify={() => void run('verify')} dismiss={clear} />
+      ) : (
       <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-end gap-4">
         <label>
           Reporting date{' '}
@@ -281,6 +319,7 @@ export function FinancialPeriodControl() {
           </>
         )}
       </fieldset>
+      )}
       {review && current && data && (
         <dialog ref={dialog} aria-labelledby="period-review-title" aria-describedby="period-impact"
           onCancel={() => setReview(null)}
