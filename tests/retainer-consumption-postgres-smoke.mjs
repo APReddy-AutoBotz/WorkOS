@@ -3,6 +3,7 @@ import {runMigrations} from '../server/migrate.mjs';
 import {evidencePage} from '../server/modules/commercial-drafting/retainer-statement.mjs';
 import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import assert from 'node:assert/strict';
+import {startCommercialDay} from './support/commercial-utc-window.mjs';
 import {priceRetainerOverage} from '../server/modules/commercial-drafting/retainer-overage.mjs';
 import {retainerBalances} from '../server/modules/commercial-drafting/retainer-balances.mjs';
 import {readClosureRetainerCapacity} from '../server/modules/commercial-drafting/closure-retainer-capacity.mjs';
@@ -37,6 +38,7 @@ assert.equal(retainerBalances(capacityInputs.slice(0,1),hours.slice(0,1),'all_ro
 
 await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(112,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  await startCommercialDay(pool);
   const {today,identities}=await seedWorkApproval(pool);
   const example={startsOn:today,endsOn:today,baseFee:'100.125'};
   const roundedFee=async rounding=>(await priceRetainerOverage(pool,commercialFixture,'synthetic-unused','USD','no_charge',

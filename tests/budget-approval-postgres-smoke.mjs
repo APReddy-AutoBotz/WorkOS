@@ -1,6 +1,7 @@
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialApprovalRecords} from './support/commercial-approval-records-test.mjs';
 import assert from 'node:assert/strict';
+import {startCommercialDay} from './support/commercial-utc-window.mjs';
 import {assertCanonicalRevocationAudit} from './support/canonical-delegation-audit.mjs';
 import {assertCommercialPolicyAudit} from './support/commercial-review-state-audit-test.mjs';
 import {assertStagedSourceReviewAudit,withMissingStagedReviewWitness} from './support/staged-source-review-audit-test.mjs';
@@ -29,6 +30,7 @@ const delegatedTiming=process.argv.includes('--delegated-timing');
 
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await withCommercialMigrationsThrough(150,rootDir=>runMigrations({pool,rootDir,logger:{log(){}}}));
+  await startCommercialDay(pool, { timedStage: delegatedTiming });
   const {identities,today}=await seedCapacity(pool);
   await linkCorrectionRecipients(pool,identities.manager,identities.reader);
   await grantAmendmentPermissions(pool);

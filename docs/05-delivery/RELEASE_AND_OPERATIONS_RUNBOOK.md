@@ -23,6 +23,12 @@ The check compares the fetched merge, ordered parents, head and merge trees, ZIP
 
 The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. Reverting this verification change only removes documentation and tooling. Never run an older migrator against an upgraded database.
 
+### Commercial tests at midnight UTC
+
+The budget approval test retains a preview token tied to its UTC date. The retainer test checks a one-day period. Near midnight both suites can wait before seeding their disposable PostgreSQL fixtures. The normal window is two minutes. The delegated timing variant reserves two additional minutes for its live deadline. The tests read PostgreSQL time again after waiting. All original checks still run.
+
+Run `node --test tests/commercial-utc-window-smoke.mjs` for the boundary cases. With an isolated `WORKOS_TEST_DATABASE_URL`, run `node tests/budget-approval-postgres-smoke.mjs` and `npm run test:commercial-drafting-postgres`. If the database clock fails to advance, inspect the test database and runner clocks before repeating the check. To roll back the test setup, revert the helper, its two call sites and the test script entry together. Application clocks and data are unaffected.
+
 ## Verify the approval queue
 
 Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-journey` with Chromium and a disposable local PostgreSQL database in `WORKOS_TEST_DATABASE_URL`. At 320, 390, 768 and 1440 CSS pixels, open a submission with Enter. Check logged and billable hours against its entries. Escape closes the correction dialog without sending a decision. A correction needs a reason.
