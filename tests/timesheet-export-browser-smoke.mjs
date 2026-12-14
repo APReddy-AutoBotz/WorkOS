@@ -400,6 +400,26 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await page.locator('textarea, tbody tr').count(),0);
    assert.equal(decisions,0);
    assert.equal((await pool.query('select status from timesheets where id=$1',[saved.body.id])).rows[0].status,'Submitted');
+   // Success for another rejection reason or approval scope is unconfirmed.
+   for(const correction of [true,false]){
+     await reloadApprovals.click();
+     await submittedRow.click();
+     await page.route('**/api/timesheets/*/status',route=>route.fulfill({status:200,json:{
+       id:saved.body.id,status:correction?'Rejected':'Approved',organization_id:f.organizationId,
+       legal_entity_id:correction?f.legalEntityId:'unrelated',rejection_reason:correction?'Different reason':null
+     }}),{times:1});
+     if(correction){
+       await page.getByRole('button',{name:'Request changes'}).click();
+       await page.locator('textarea').fill('Synthetic correction');
+       await page.getByRole('button',{name:'Send Back'}).click();
+     }else{
+       await page.getByRole('button',{name:'Approve',exact:true}).click();
+     }
+     await page.getByText('The latest decision status could not be confirmed. Reload approvals before retrying.').waitFor();
+     assert.ok(await page.getByRole('button',{name:'Bulk Approve',exact:true}).isDisabled());
+     assert.equal((await pool.query('select status from timesheets where id=$1',[saved.body.id])).rows[0].status,'Submitted');
+   }
+   assert.equal(decisions,2);
    // Another reviewer requests a correction while this browser retains the original submission.
    await reloadApprovals.click();
    await submittedRow.click();
@@ -495,6 +515,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await teamPage.getByText('Bulk review complete. 1 of 2 timesheets currently approved.').waitFor();
      await teamPage.getByText('View individual outcomes').click();
      await teamPage.getByText('Timesheet outside current view · Unavailable · Approval denied').waitFor();
+     await teamPage.getByText(/Approved · Decision acknowledged/).waitFor();
      assert.deepEqual((await pool.query('select id,status from timesheets where id=any($1::uuid[]) order by status',
        [[saved.body.id,second.body.id]])).rows,[{id:second.body.id,status:'Approved'},{id:saved.body.id,status:'Submitted'}]);
      await pool.query('update employees set reporting_manager_id=$1 where id=$2',[leadWorker,f.ownerId]);
@@ -525,7 +546,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
        assert.equal(accepted.status(),200);
        await route.abort('failed'); // The server committed before its acknowledgement was lost.
      } else {
-       await route.fulfill({status:503,json:{error:'Synthetic interruption'}});
+       if(decisions<=2){
+         // Transport success for a different record cannot acknowledge this one.
+         await route.fulfill({status:200,json:{id:previous.body.id,organization_id:f.organizationId,
+           legal_entity_id:f.legalEntityId,status:'Approved'}});
+       }else{
+         await route.fulfill({status:503,json:{error:'Synthetic interruption'}});
+       }
      }
    });
    await bulk.click();
@@ -542,6 +569,76 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await reloadApprovals.waitFor();
    assert.ok(await bulk.isDisabled());
    assert.equal(decisions,3);
+   const checkSaved=page.getByRole('button',{name:'Check saved decisions',exact:true});
+   assert.equal(await checkSaved.count(),1,'A failed bulk refresh needs a targeted read without another decision');
+   const recovery=page.getByRole('region',{name:'Review bulk decisions'});
+   assert.equal(await page.getByRole('region',{name:'Approval queue'}).count(),0);
+   assert.equal(await exportButton.isDisabled(),true);
+   const beforeCheck=await decisionCounts();
+   const reads=[];
+   page.on('request',req=>{
+     const url=new URL(req.url());
+     if(url.pathname===approvalDesk) reads.push([req.method(),url.searchParams.get('ids')]);
+   });
+   await page.setViewportSize({width:320,height:680});
+   assert(await recovery.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+   await checkSaved.press('Enter');
+   const failedCheck=recovery.getByText(/Could not verify saved decisions/);
+   await failedCheck.waitFor();
+   assert.deepEqual(reads,[['GET',saved.body.id]]);
+   await page.unroute(approvalDeskRoute);
+
+   // A successful HTTP response with a different scope, person or selection
+   // cannot provide a current status for any member of the original review.
+   for(const mismatch of ['organization_id','legal_entity_id','employee_id','week_ending','id','duplicate','status']){
+     await page.route(approvalDeskRoute,async route=>{
+       const response=await route.fetch();
+       const result=await response.json();
+       assert.equal(result.rows.length,1);
+       if(mismatch==='duplicate')result.rows.push({...result.rows[0]});
+       else result.rows[0][mismatch]='unrelated';
+       await route.fulfill({response,json:result});
+     },{times:1});
+     const received=page.waitForResponse(r=>new URL(r.url()).pathname===approvalDesk);
+     await checkSaved.click();
+     await received;
+     await failedCheck.waitFor();
+     assert.equal(await recovery.getByRole('listitem').count(),0);
+   }
+
+   await checkSaved.evaluate(button=>{button.click();button.click();});
+   await recovery.getByText('0 of 1 currently approved.',{exact:false}).waitFor();
+   const result=recovery.getByRole('listitem');
+   assert.match(await result.innerText(),/Submitted/);
+   assert.match(await result.innerText(),/No acknowledgement/);
+   assert(await recovery.evaluate(el=>el.scrollWidth<=el.clientWidth));
+   assert.deepEqual(reads,Array.from({length:9},()=>['GET',saved.body.id]));
+   assert.equal(decisions,3);
+   assert.deepEqual(await decisionCounts(),beforeCheck);
+   assert.ok(await bulk.isDisabled());
+
+   let releaseCheck;
+   const holdCheck=new Promise(resolve=>{releaseCheck=resolve;});
+   let gotCheck;
+   const checking=new Promise(resolve=>{gotCheck=resolve;});
+   await page.route(approvalDeskRoute,async route=>{
+     const response=await route.fetch();
+     gotCheck(response.status());
+     await holdCheck;
+     await route.fulfill({response});
+   },{times:1});
+   await checkSaved.click();
+   try{
+     assert.equal(await Promise.race([checking,delay(15000,null,{ref:false})]),200);
+     assert.equal(await result.count(),0);
+     await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+     await recovery.waitFor({state:'detached'});
+   }finally{releaseCheck();}
+   await page.waitForLoadState('networkidle');
+   assert.equal(await result.count(),0);
+   assert.equal(decisions,3);
+   await page.setViewportSize({width:1440,height:900});
+   await page.route(approvalDeskRoute,route=>route.fulfill({status:503,json:{error:'Synthetic refresh failure'}}));
    await reloadApprovals.click();
    await page.getByText('Approval records could not be loaded.').waitFor();
    assert.equal(await bulk.count(),0);
@@ -576,4 +673,4 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   }finally{await browser?.close();await fixtureServer.close();}
  });
 });
-console.log('Timesheet Ops Export real browser/API/SQL: CSV integrity, responsive export, stale decisions, partial bulk approval and recovery passed.');
+console.log('Timesheet Ops Export real browser/API/SQL: CSV integrity, responsive export, stale decisions, partial bulk approval, scoped receipts and read-only decision recovery passed.');

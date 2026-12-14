@@ -643,8 +643,14 @@ async function decideTimesheet(timesheetId: string, status: 'Approved' | 'Reject
     if (!backendId) throw new Error('Timesheet record was not found for the decision.');
     const path = `/api/timesheets/${backendId}/status`;
     const body = {status, reason, expected_write_token: reviewedToken};
-    if (scope) await api.requestWithContext('PATCH', path, body, {scope, token});
-    else await api.patch(path, body);
+    if (!scope) throw new Error('Select an organization scope before deciding.');
+    const receipt = await api.requestWithContext<Record<string, unknown>>('PATCH', path, body, {scope, token});
+    if (!isCurrent()) return;
+    if (receipt?.id !== backendId || receipt.status !== status ||
+        receipt.organization_id !== scope.organizationId || receipt.legal_entity_id !== scope.legalEntityId ||
+        (status === 'Rejected' && receipt.rejection_reason !== reason)) {
+      throw new Error('The decision response did not match the reviewed timesheet.');
+    }
     return;
   }
   const [empId, weekEnding] = timesheetId.includes(':') ? timesheetId.split(':') : [timesheetId, ''];
@@ -714,12 +720,12 @@ export const timesheetService = {
     signal.throwIfAborted();
     return result;
   },
-  getReviewedApprovalRows: async (keys: string[], current: () => boolean): Promise<TimesheetSummary[]> => {
+  getReviewedApprovalRows: async (keys: string[], current: () => boolean, localDemo = false): Promise<TimesheetSummary[]> => {
+    if (!current()) return [];
     const scope = getOrganizationScope();
     const token = getToken();
-    const backend = await checkBackend();
-    if (!current()) return [];
-    if (!backend) {
+    // Keep remote reconciliation on the original transport even during an outage.
+    if (localDemo) {
       const requested = new Set(keys);
       return DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, [])
         .filter(row => requested.has(row.id || row.employeeId + ':' + row.weekEnding));
@@ -729,10 +735,22 @@ export const timesheetService = {
     const employeeMap = new Map<string, Employee>();
     for (let offset = 0; offset < keys.length; offset += 25) {
       if (!current()) return [];
-      const ids = keys.slice(offset, offset + 25).join(',');
+      const pending = new Set(keys.slice(offset, offset + 25));
+      const ids = Array.from(pending).join(',');
       const response = await api.requestWithContext<ApprovalDeskResponse>('GET',
         approvalDeskPath + '?' + new URLSearchParams({ids}), undefined, {scope, token});
-      rows.push(...response.rows.map(row => normalizeTimesheetSummary(row, employeeMap)));
+      if (!current()) return [];
+      if (!Array.isArray(response?.rows) || response.nextCursor !== null) {
+        throw new Error('Incomplete approval status response.');
+      }
+      for (const row of response.rows) {
+        if (typeof row?.id !== 'string' || !pending.delete(row.id) ||
+            row.organization_id !== scope.organizationId || row.legal_entity_id !== scope.legalEntityId ||
+            typeof row.status !== 'string' || !['Approved', 'Rejected', 'Submitted', 'Draft'].includes(row.status)) {
+          throw new Error('Unexpected approval status response.');
+        }
+        rows.push(normalizeTimesheetSummary(row, employeeMap));
+      }
     }
     return rows;
   },
