@@ -56,10 +56,34 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await page.getByRole('button',{name:'Add Client Misc Task',exact:true}).click();let row=page.locator('tbody tr').last();
       await row.getByPlaceholder('Client Name...',{exact:true}).fill('Synthetic current client');await row.getByPlaceholder('Misc Task (e.g. Call, Escalation)...',{exact:true}).fill('Synthetic current');await row.getByPlaceholder('0.0',{exact:true}).fill('0.25');
       await row.getByRole('button',{name:/^Edit .* remark$/}).click();await page.getByPlaceholder('Describe your work for this day in detail...',{exact:true}).fill('Synthetic current daily comment');await page.getByRole('button',{name:'Save Daily Remark',exact:true}).click();
+      const previousWeek = page.getByRole('button',{name:'Previous week',exact:true});
+      const reloadWork = page.getByRole('button',{name:'Reload work',exact:true});
+      const beforeReview = writes.length;
+      await page.setViewportSize({width:320,height:640});
+      await previousWeek.click();
+      const discardReview = page.getByRole('dialog',{name:'Discard unsaved work?'});
+      assert.equal(await discardReview.count(),1,'Switching weeks must protect unsaved daily work');
+      assert.match(await discardReview.innerText(),new RegExp(friday));
+      assert(await discardReview.evaluate(el=>{
+        const rect=el.getBoundingClientRect();
+        return el.scrollWidth<=el.clientWidth && rect.left>=0 && rect.right<=innerWidth && rect.top>=0 && rect.bottom<=innerHeight;
+      }),'The confirmation and both actions fit on a narrow screen');
+      const keepEditing = discardReview.getByRole('button',{name:'Keep editing'});
+      assert.equal(await keepEditing.evaluate(button=>document.activeElement===button),true);
+      await page.keyboard.press('Escape');
+      await discardReview.waitFor({state:'detached'});
+      assert.equal(await previousWeek.evaluate(button=>document.activeElement===button),true);
+      await reloadWork.click();
+      await keepEditing.click();
+      assert.equal(await row.getByPlaceholder('0.0',{exact:true}).inputValue(),'0.25');
+      assert.equal(writes.length,beforeReview);
+      await page.setViewportSize({width:1700,height:1200});
       assert.equal(await save(page,'dblclick'),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
       const current=(await pool.query('select id,status from timesheets where employee_id=$1 and week_ending=$2',[f.ownerId,currentFriday])).rows[0];assert.equal(current.status,'Draft');assert.equal((await pool.query('select work_date::text from timesheet_entries where timesheet_id=$1',[current.id])).rows[0].work_date,today);
       assert.equal((await pool.query('select count(*)::int n from approval_records where entity_id=$1',[current.id])).rows[0].n,0);if(currentFriday>today)assert.equal(await page.getByRole('button',{name:'Submit for Approval',exact:true}).isDisabled(),true);
-      await page.getByRole('button',{name:'Previous week',exact:true}).click();await ready(page);
+      await previousWeek.click();
+      assert.equal(await discardReview.count(),0,'A successful save resets the whole-week baseline');
+      await ready(page);
       assert.equal(await page.locator('tbody tr').count(),2);await page.getByRole('region',{name:'Preserved off-grid entries',exact:true}).waitFor();await page.getByRole('region',{name:'Preserved unseen entries',exact:true}).waitFor();
       assert.equal(await rowFor(page,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'0.25000000000000001');
       await page.getByRole('button',{name:'Add Project Entry',exact:true}).click();const weekendProject=page.locator('tbody tr').last();assert.equal(await weekendProject.locator('option[value="project-modes-weekend"]').count(),1,'assignment discovery covers the complete seven-day header');await weekendProject.getByRole('button',{name:'Remove visible entry',exact:true}).click();
@@ -69,6 +93,26 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await row.getByPlaceholder('0.0',{exact:true}).fill('0.75000000000000001');assert.equal(await save(),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
       let stored=await entries();assert.equal(stored.length,4);assert.equal(stored.find(item=>item.category==='Synthetic A').hours,'0.75000000000000001');assert.equal(stored.find(item=>item.category==='Synthetic A').remark,hostile);assert.equal(stored.find(item=>item.category==='Synthetic weekend').work_date,saturday);assert.equal(stored.find(item=>item.category==='Synthetic zero').hours,'0');assert(stored.every(item=>item.billable===false));
       const dailyWrite=writes.filter(write=>write.path==='/api/timesheets').at(-1).body;assert.equal(dailyWrite.capture_mode,'daily');assert.match(dailyWrite.expected_write_token,/^[a-f0-9]{64}$/);assert(dailyWrite.expected_mode_policy_id);
+      // Only invalid text has changed. The loaded exact hours themselves are unchanged.
+      const workDate = page.getByLabel('Work date',{exact:true});
+      await row.getByPlaceholder('0.0',{exact:true}).fill('invalid');
+      await workDate.selectOption('3');
+      const nextWeek = page.getByRole('button',{name:'Next week',exact:true});
+      const beforeDiscard = writes.length;
+      await nextWeek.click();
+      await keepEditing.click();
+      await workDate.selectOption('2');
+      assert.equal(await row.getByPlaceholder('0.0',{exact:true}).inputValue(),'invalid');
+      await nextWeek.click();
+      await discardReview.getByRole('button',{name:'Discard and switch week'}).click();
+      await page.getByText(`${currentSaturday} - ${currentFriday}`,{exact:true}).waitFor();
+      await ready(page);
+      await previousWeek.click();
+      await rowFor(page,'Synthetic A').waitFor();
+      await page.getByLabel('Capture mode',{exact:true}).selectOption('daily');
+      await workDate.selectOption('2');
+      assert.equal(await rowFor(page,'Synthetic A').getByPlaceholder('0.0',{exact:true}).inputValue(),'0.75000000000000001');
+      assert.equal(writes.length,beforeDiscard);
       // An unsaved weekly row spans two weekdays. Editing its daily context
       // must retain the unseen day's original context and exact draft value.
       await page.getByLabel('Capture mode',{exact:true}).selectOption('weekly');await page.getByRole('button',{name:'Add Client Misc Task',exact:true}).click();row=page.locator('tbody tr').last();
@@ -79,7 +123,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       stored=await entries();assert.equal(stored.find(item=>item.category==='Synthetic mixed Monday').work_date,monday);assert.equal(stored.find(item=>item.category==='Synthetic mixed original').work_date,addUtcDays(monday,1));assert.equal(stored.find(item=>item.category==='Synthetic mixed original').hours,'0.50000000000000001');
       await page.getByLabel('Work date',{exact:true}).selectOption('0');assert.equal(await rowFor(page,'Synthetic weekend').getByPlaceholder('0.0',{exact:true}).inputValue(),'0.25');await page.getByLabel('Work date',{exact:true}).selectOption('2');
       const second=await context.newPage();second.setDefaultTimeout(20000);second.on('pageerror',error=>errors.push(error.message));await second.goto(`${baseUrl}/tests/fixtures/work-capture-modes.html`);await ready(second);await second.getByRole('button',{name:'Previous week',exact:true}).click();await ready(second);
-      assert.equal(await save(),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();const winner=await workSnapshot(pool);assert.equal(await save(second),409);await second.getByText(/Work changed since it was loaded/).waitFor();assert.deepEqual(await workSnapshot(pool),winner);assert.equal(await second.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);await second.close();
+      await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().fill('2');
+      assert.equal(await save(),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();const winner=await workSnapshot(pool);assert.equal(await save(second),409);await second.getByText(/Work changed since it was loaded/).waitFor();assert.deepEqual(await workSnapshot(pool),winner);assert.equal(await second.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
+      await second.getByRole('button',{name:'Reload work',exact:true}).click();
+      const conflict = second.getByRole('dialog',{name:'Discard unsaved work?'});
+      await conflict.getByRole('button',{name:'Stay on this week'}).click();
+      await second.getByRole('button',{name:'Reload work',exact:true}).click();
+      await conflict.getByRole('button',{name:'Discard and reload'}).click();
+      await second.waitForFunction(()=>document.querySelector('input[placeholder="0.0"]')?.disabled===false);
+      assert.equal(await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'0.75000000000000001');
+      assert.deepEqual(await workSnapshot(pool),winner);
+      await second.close();
       const latest=(await request('/api/v1/work-capture-modes/settings')).body.latestId;const disabled=await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:latest,enabledModes:['weekly']}});assert.equal(disabled.status,201);
       const modeBefore=await workSnapshot(pool);assert.equal(await save(),409);await page.getByText(/Capture modes changed or this mode is disabled/).waitFor();assert.deepEqual(await workSnapshot(pool),modeBefore);
       await page.getByRole('button',{name:'Reload work',exact:true}).click();await ready(page);assert.equal(await page.getByLabel('Capture mode',{exact:true}).locator('option[value="daily"]').count(),0);
@@ -93,10 +147,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await page.getByRole('button',{name:'Edit Monday remark',exact:true}).first().click();await page.getByRole('dialog',{name:'Entry remarks',exact:true}).waitFor();await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
       await page.getByText('Access or scope changed. Reload work explicitly for the selected legal entity.',{exact:true}).waitFor();assert.equal(await page.getByRole('dialog',{name:'Entry remarks',exact:true}).count(),0);assert.equal(await page.getByText(`"${reason}"`,{exact:true}).count(),0);assert.equal(await page.getByText(/Submission 1: .* work entries retained/).count(),0);assert.equal(await page.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
       await page.getByRole('button',{name:'Reload work',exact:true}).click();await ready(page);
+      await page.getByText(`"${reason}"`,{exact:true}).waitFor();
+      await rowFor(page,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().fill('4');
+      await reloadWork.click();
+      await discardReview.waitFor();
+      await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+      await discardReview.waitFor({state:'detached'});
+      assert.equal(await page.getByText(`"${reason}"`,{exact:true}).count(),0);
+      await reloadWork.click();
+      await page.getByText(`"${reason}"`,{exact:true}).waitFor();
       // Real in-flight HTTP transaction waiting on the actual database lock.
+      await rowFor(page,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().fill('0.5');
       const blocker=await pool.connect();try{
         await blocker.query('begin');await blocker.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[`commercial-lifecycle:${f.organizationId}:${f.legalEntityId}`]);
         const started=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.method()==='POST'),pending=response(page,'/api/timesheets');await page.getByRole('button',{name:'Save Draft',exact:true}).click();await started;
+        assert(await previousWeek.isDisabled() && await nextWeek.isDisabled() && await reloadWork.isDisabled(),
+          'An outstanding save of local changes cannot be discarded');
         await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));await page.getByText('Access or scope changed. Reload work explicitly for the selected legal entity.',{exact:true}).waitFor();await blocker.query('commit');assert.equal((await pending).status(),200);
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.equal(await page.getByText('Draft timesheet saved.',{exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
       }finally{await blocker.query('rollback').catch(()=>{});blocker.release();}
@@ -104,4 +170,4 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     }finally{await browser?.close();await fixtureServer.close();}
   });
 });
-console.log('Fresh real React/API/PostgreSQL capture-mode journey passed: explicit configuration, current Draft daily work, exact/unseen/zero/context preservation, stale tabs/modes, owner metadata/modal cleanup and genuine in-flight scope invalidation.');
+console.log('Fresh real React/API/PostgreSQL capture-mode journey passed: explicit configuration, current Draft daily work, unsaved navigation and reload controls, exact/unseen/zero/context preservation, stale tabs/modes, owner metadata/modal cleanup and genuine in-flight scope invalidation.');
