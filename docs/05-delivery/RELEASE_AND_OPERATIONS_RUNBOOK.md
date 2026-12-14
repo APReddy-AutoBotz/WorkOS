@@ -53,6 +53,10 @@ Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-jour
 
 ## Verify weekly work entry
 
+In a draft, enter invalid hours and move to another day. Try both week arrows and Reload work. Escape or Keep editing should preserve the original text. Discard and switch week should load only the selected week. After a save conflict, Discard and reload should restore the stored exact hours. Neither action may send a write. Verify that a successful save removes the prompt and a scope change clears a rejected week and its open confirmation. These checks apply inside the editor. Save before closing the tab or leaving the page.
+
+For rollback, revert the navigation guard, confirmation and journey assertions together. Existing timesheets and submission evidence need no migration. Remind employees to save before changing weeks or reloading.
+
 With Chromium and a disposable local `WORKOS_TEST_DATABASE_URL`, run `npm run test:work-capture-role-journey`, `npm run test:work-capture-modes-journey` and `npm run test:work-reference-journey`. Verify draft actions at 320, 390, 768 and 1440 CSS pixels. A daily edit belongs to the same week as the weekly grid. The weekly total includes retained entries and dates outside the current view. The daily totals below the grid summarize visible rows.
 
 Use the button beside a day to enter its remark, reference and evidence. Closing the editor keeps the edit in the page until the week is saved. A remark alone cannot create an entry. If a warning names another date, return to that day and add hours or remove the remark. For a changed scope or an unconfirmed save, reload work and verify the saved version before retrying. Revert this UI and its tests together if necessary. No data conversion or access changes are required.

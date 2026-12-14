@@ -49,6 +49,8 @@ Planners can review assigned percentages at one-, two- and three-month checkpoin
 
 In the employee workspace, load a period to continue a saved draft or correct a rejected timesheet. Each action opens that worker’s saved week in work capture.
 
+Changing the day or switching between daily and weekly entry keeps your edits. If you choose **Previous week**, **Next week** or **Reload work** with changes pending, choose **Keep editing** or press Escape to stay. Discarding drops local edits across the whole week. It never saves or submits work. After an unconfirmed save, reload and check the stored week before trying again.
+
 A label update preserves your unsaved client and hours in the current editor. Save the draft before leaving the page or switching organization.
 
 Buyers can adopt effective-dated work categories for project, descriptive client and non-client work. Capture and CSV imports retain the selected catalog version with the submitted entry. [Work category specification](../tasks/WOS-04-WORK-CATEGORY-CONTEXT.md)

@@ -1,4 +1,5 @@
 import {categoryContext} from '../../shared/work-category.mjs';
+import { UnsavedWorkReview } from '../components/UnsavedWorkReview';
 import {WorkCategory} from '../components/WorkCategory';
 import {captureCategoryContext,workCategoryService,type CategoryDay} from '../services/workCategories';
 import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
@@ -105,6 +106,13 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [duplicateEntryCheck,setDuplicateEntryCheck]=useState<DuplicateEntryCheck|undefined>();
   const [workAssurance, setWorkAssurance] = useState<Assurance | undefined>();
   const [rows, setRows] = useState<any[]>([]);
+  const savedRows = useRef(rows);
+  const [departure, setDeparture] = useState<-7 | 0 | 7 | null>(null);
+  const loadRows = (next: typeof rows) => {
+    savedRows.current = next;
+    setRows(next);
+    setDeparture(null);
+  };
   const [hourDrafts,setHourDrafts]=useState<Record<string,string>>({});
   const hasInvalidHours=rows.some(row=>row.hours.some((_,index)=>{
     const raw=hourDrafts[`${row.id}:${index}`];return raw!==undefined&&parseCaptureHourInput(raw)===null;
@@ -127,7 +135,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [scopeRevision,setScopeRevision]=useState(0);
   const blockWork=()=>{
     blocked.current=true;++generation.current;loadedContext.current=null;
-    setCategoryDays([]);setLoaded(false);setLoadedOwner(null);setRows([]);setHourDrafts({});setPreservedEntries([]);setActiveRemark(null);
+    setCategoryDays([]);setLoaded(false);setLoadedOwner(null);loadRows([]);setHourDrafts({});setPreservedEntries([]);setActiveRemark(null);
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     setNotice({type:'warning',message:'Access or scope changed. Reload work explicitly for the selected legal entity.'});
   };
@@ -148,7 +156,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     if(!user||blocked.current)return;
     const request=++generation.current;let cancelled=false;
     const context=captureWorkCaptureContext(()=>!cancelled&&request===generation.current&&ownsView());
-    setLoaded(false);setLoadedOwner(null);loadedContext.current=null;setRows([]);setPreservedEntries([]);setHourDrafts({});setNotice(null);setActiveRemark(null);
+    setLoaded(false);setLoadedOwner(null);loadedContext.current=null;loadRows([]);setPreservedEntries([]);setHourDrafts({});setNotice(null);setActiveRemark(null);
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     const categoryOwner=captureCategoryContext('capture',()=>!cancelled&&request===generation.current&&ownsView());
     setCategoryDays([]);
@@ -174,10 +182,10 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         return;
       }
       if(existing){
-        const hydrated=hydrateWorkCaptureGrid(existing.entries,gridStart,7);setRows(hydrated.rows);setPreservedEntries(hydrated.preservedEntries);
+        const hydrated=hydrateWorkCaptureGrid(existing.entries,gridStart,7);loadRows(hydrated.rows);setPreservedEntries(hydrated.preservedEntries);
         setStatus(existing.status);setWriteToken(existing.writeToken!);setWorkAssurance(existing.workAssurance);setDuplicateEntryCheck(existing.duplicateEntryCheck);setHistoryHeader(existing.id);setCaptureWarnings(existing.captureWarnings);setRejectionNote(existing.rejectionNote||existing.rejectionReason);
       }else{
-        const first=assigned[0];setRows(first?[{id:crypto.randomUUID(),workType:'Project Work',category:'',clientName:'',projectId:first.id,projectName:first.name,
+        const first=assigned[0];loadRows(first?[{id:crypto.randomUUID(),workType:'Project Work',category:'',clientName:'',projectId:first.id,projectName:first.name,
           hours:Array(7).fill(0),exactHours:Array(7).fill('0'),remarks:Array(7).fill(''),evidenceUrls:Array(7).fill(null),workReferences:Array(7).fill(null),rowRemark:'',billable:true}]:[]);
         setStatus('Draft');setWriteToken(null);setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);
       }
@@ -205,6 +213,29 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     ++generation.current;loadedContext.current=null;setLoaded(false);setLoadedOwner(null);setActiveRemark(null);
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     setCurrentWeek(previous=>shiftDate(previous,days));
+  };
+
+  // Only compare immutable, full-week rows on departure. Invalid text lives
+  // outside the rows so the last valid exact quantity can still be displayed.
+  const hasEdits = () => hasInvalidHours ||
+    (rows !== savedRows.current && JSON.stringify(rows) !== JSON.stringify(savedRows.current));
+  const savingEdits = saving && hasEdits();
+  const requestNavigation = (days: -7 | 0 | 7, discard = false) => {
+    const context = loadedContext.current;
+    if (!ownsView() || (context && !isWorkCaptureContextCurrent(context))) {
+      blockWork();
+      return;
+    }
+    if (discard && (!context || blocked.current || savePending.current)) return;
+    if (!discard && context && (status === 'Draft' || status === 'Rejected')) {
+      if (hasEdits()) {
+        if (!savePending.current) setDeparture(days);
+        return;
+      }
+    }
+    setDeparture(null);
+    if (days === 0) reloadWork();
+    else changeWeek(days);
   };
 
   const persistTimesheet = async (nextStatus: 'Draft' | 'Submitted') => {
@@ -282,7 +313,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         {writeToken,mode,modePolicyId:modes?.latestId||null},context);
       if(!current())return;
       setWriteToken(saved.writeToken);setStatus(nextStatus);setWorkAssurance(saved.workAssurance);setDuplicateEntryCheck(saved.duplicateEntryCheck);setHistoryHeader(saved.timesheetId);setCaptureWarnings(saved.captureWarnings);
-      setRows(currentRows=>currentRows.map(row=>({...row,categoryReferences:row.hours.map((_:number,index:number)=>saved.categoryEvidence.find(e=>e.date===toIsoDate(shiftDate(currentWeek,index-2))&&e.code===row.categoryCodes?.[index])?.reference??row.categoryReferences?.[index]??null),sourceIdentityRecorded:row.hours.map((_:number,index:number)=>Boolean(row.sourceIdentities?.[index]))})));
+      loadRows(rows.map(row=>({...row,categoryReferences:row.hours.map((_:number,index:number)=>saved.categoryEvidence.find(e=>e.date===toIsoDate(shiftDate(currentWeek,index-2))&&e.code===row.categoryCodes?.[index])?.reference??row.categoryReferences?.[index]??null),sourceIdentityRecorded:row.hours.map((_:number,index:number)=>Boolean(row.sourceIdentities?.[index]))})));
       setRejectionNote(undefined);
       setNotice({
         type: 'success',
@@ -415,19 +446,28 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
 
   return (
     <div className="work-entry space-y-4 pb-12 text-sm text-body [overflow-wrap:anywhere]">
+      {departure !== null && (
+        <UnsavedWorkReview
+          weekLabel={weekLabel}
+          destination={departure === 0 ? null : getWeekEnding(shiftDate(currentWeek, departure))}
+          needsReload={!loaded}
+          onStay={() => setDeparture(null)}
+          onDiscard={() => requestNavigation(departure, true)}
+        />
+      )}
       <PageHeader title={`My ${termTitle('worklog')}`}
         subtitle="Record hours and supporting details by day. Saving or submitting includes the entire week." />
       <section aria-label="Work period" className="rounded-2xl border border-border-light bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <div className="inline-flex max-w-full items-center rounded-xl border border-border-light">
-              <button aria-label="Previous week" onClick={() => changeWeek(-7)} className="shell-action hover:bg-bg-secondary">
+              <button aria-label="Previous week" disabled={savingEdits} onClick={() => requestNavigation(-7)} className="shell-action hover:bg-bg-secondary disabled:opacity-40">
                 <ChevronLeft size={17} />
               </button>
               <span className="flex min-w-0 items-center gap-2 text-center text-xs font-semibold tabular-nums text-heading sm:text-sm">
                 <Calendar className="hidden shrink-0 sm:block" size={16} aria-hidden="true" />{weekLabel}
               </span>
-              <button onClick={() => changeWeek(7)} disabled={currentWeek >= currentSystemWeek}
+              <button onClick={() => requestNavigation(7)} disabled={savingEdits || currentWeek >= currentSystemWeek}
                 className="shell-action hover:bg-bg-secondary disabled:opacity-40"
                 aria-label="Next week" title={currentWeek >= currentSystemWeek ? 'Future weeks are locked' : 'Next week'}>
                 <ChevronRight size={17} />
@@ -438,7 +478,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
             </Badge>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button className="btn-secondary min-h-11 px-3" disabled={saving} onClick={reloadWork}>Reload work</button>
+            <button className="btn-secondary min-h-11 px-3" disabled={saving} onClick={() => requestNavigation(0)}>Reload work</button>
             {(status === 'Draft' || status === 'Rejected') && <>
               <button onClick={handleSaveDraft} disabled={!canSave} className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3">
                 <Save size={15} /> Save Draft
