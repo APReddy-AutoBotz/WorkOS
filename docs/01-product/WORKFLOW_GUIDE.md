@@ -469,6 +469,10 @@ Managed-service reporting supports a read-only comparison of a retained monthly 
 
 ### Manage settings and permissions
 
+In **Catalogs**, choose a list and search for a name, department or region. Changes to these shared values apply across the deployment. Job roles describe work assignments. Access permissions are managed separately. Check the name in the confirmation before retiring a value. Reassign dependent records before removing an owner. Mapping counts reflect what you can see.
+
+If the confirmation is interrupted, use **Reload catalog**. Check the active list and audit history before trying again. Other administration sections remain available while a catalog is offline.
+
 For financial periods, choose **Financial periods**, enter a date and inspect the available periods. Select a period and give a reason. Check the organization, legal entity, dates, revision and resulting status before confirming. **Cancel** or Escape returns to the form. Reopening requires separate permission and restores valuation of approved work only. Permanent closure cannot be reversed.
 
 If a lock, reopening or closure is interrupted or refused, select **Check current period**. Compare the inspected status and revision with the request and the current record. This check is read-only. A matching revision can come from another administrator. Verify the actor and reason in the audit history. An unchanged revision may mean the request is still processing.

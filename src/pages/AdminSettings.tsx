@@ -1,3 +1,4 @@
+import { AdministrationCatalogs } from '../components/admin/AdministrationCatalogs';
 import {FinancialPeriodControl} from '../components/admin/FinancialPeriodControl';
 import { useState, useEffect, useRef } from 'react';
 import {Link} from 'react-router-dom';
@@ -6,7 +7,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import {
   BarChart3, BookOpen, CalendarDays, CircleAlert, CircleCheck, ClipboardList,
-  Clock, Database, Layers, Palette, Plus, Save, Settings, ShieldCheck, Trash2,
+  Clock, Database, Layers, Palette, Save, Settings, ShieldCheck,
 } from 'lucide-react';
 import { ApiClientError, isDemoFallbackAllowed } from '../services/apiClient';
 import { capturePermissionContext } from '../services/permissionContext';
@@ -16,12 +17,11 @@ import { cn } from '../lib/utils';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
 import { PermissionSettings } from '../components/admin/PermissionSettings';
-import { adminService, clientService, employeeService } from '../services/api';
+import { adminService } from '../services/api';
 import { authService } from '../services/authService';
 import { canManagePermissions } from '../services/accessControl';
-import { CatalogItem, Client, CountryDirector, Employee, OrganizationSetupReadiness, RoleDefinition, SystemSettings } from '../types';
+import type { OrganizationSetupReadiness, SystemSettings } from '../types';
 
-import { productConfig } from '../config/productConfig';
 type NoticeState = { type: 'success' | 'warning' | 'danger' | 'info'; message: string };
 type ConfirmState = {
   title: string;
@@ -33,20 +33,6 @@ type ConfirmState = {
 
 export const AdminSettings = () => {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
-  const [roleDefinitions, setRoleDefinitions] = useState<RoleDefinition[]>([]);
-  const [countryDirectors, setCountryDirectors] = useState<CountryDirector[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
-  const [departments, setDepartments] = useState<CatalogItem[]>([]);
-  const [countries, setCountries] = useState<CatalogItem[]>([]);
-  const [industries, setIndustries] = useState<CatalogItem[]>([]);
-  const [newRoleName, setNewRoleName] = useState('');
-  const [newRoleDepartment, setNewRoleDepartment] = useState('Delivery');
-  const [newDirectorName, setNewDirectorName] = useState('');
-  const [newDirectorRegion, setNewDirectorRegion] = useState('');
-  const [newDepartmentName, setNewDepartmentName] = useState('');
-  const [newCountryName, setNewCountryName] = useState('');
-  const [newIndustryName, setNewIndustryName] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -113,27 +99,13 @@ export const AdminSettings = () => {
       setLoading(true);
       setLoadError('');
       try {
-        const [setts, roles, cds, depts, ctrs, inds, employeeRows, clientRows, readiness] = await Promise.all([
+        const [setts, readiness] = await Promise.all([
           adminService.getSettings(context),
-          adminService.getRoleDefinitions(),
-          adminService.getCountryDirectors(),
-          adminService.getDepartments(),
-          adminService.getCountries(),
-          adminService.getIndustries(),
-          employeeService.getAll(),
-          clientService.getAll(),
           adminService.getOrganizationSetupReadiness(),
         ]);
         if (!active || !isCurrent()) return;
         setBaseline(setts);
         setSettings(setts);
-        setRoleDefinitions(roles);
-        setCountryDirectors(cds);
-        setDepartments(depts);
-        setCountries(ctrs);
-        setIndustries(inds);
-        setEmployees(employeeRows);
-        setClients(clientRows);
         setSetupReadiness(readiness);
       } catch {
         if (active && isCurrent()) setLoadError('Governance settings could not be loaded. Retry to continue.');
@@ -202,154 +174,6 @@ export const AdminSettings = () => {
     }
   };
 
-  const handleAddRole = async () => {
-    const name = newRoleName.trim();
-    if (!name) return;
-    if (roleDefinitions.some(role => role.name.toLowerCase() === name.toLowerCase())) {
-      setNotice({ type: 'warning', message: 'This job role already exists.' });
-      return;
-    }
-    const role: RoleDefinition = {
-      id: `job-role-${Date.now()}`,
-      name,
-      department: newRoleDepartment.trim() || 'Delivery',
-      description: 'Custom role for demo/resource planning.',
-      active: true,
-      createdAt: new Date().toISOString(),
-    };
-    await adminService.saveRoleDefinition(role);
-    setRoleDefinitions(await adminService.getRoleDefinitions());
-    setNewRoleName('');
-    setNotice({ type: 'success', message: `${name} was added to the active role catalog.` });
-  };
-
-  const handleDeleteRole = (role: RoleDefinition) => {
-    setConfirmAction({
-      title: 'Retire Job Role',
-      description: `Retire "${role.name}" from the active role catalog? Records already using this role will be protected by service guardrails.`,
-      confirmLabel: 'Retire Role',
-      variant: 'danger',
-      onConfirm: async () => {
-        const deleted = await adminService.deleteRoleDefinition(role.id);
-        setConfirmAction(null);
-        if (!deleted) {
-          setNotice({
-            type: 'danger',
-            message: `"${role.name}" is still assigned to employees or active allocations. Reassign those records before retiring this role.`,
-          });
-        } else {
-          setNotice({ type: 'success', message: `"${role.name}" was retired from the role catalog.` });
-        }
-        setRoleDefinitions(await adminService.getRoleDefinitions());
-      },
-    });
-  };
-
-  const handleAddCountryDirector = async () => {
-    const name = newDirectorName.trim();
-    const region = newDirectorRegion.trim();
-    if (!name || !region) return;
-    if (countryDirectors.some(director => director.name.toLowerCase() === name.toLowerCase() || director.region.toLowerCase() === region.toLowerCase())) {
-      setNotice({ type: 'warning', message: `A ${productConfig.terminology.regionalOwner} with this name or region already exists.` });
-      return;
-    }
-    await adminService.saveCountryDirector({
-      id: `cd-custom-${Date.now()}`,
-      name,
-      region,
-    });
-    setCountryDirectors(await adminService.getCountryDirectors());
-    setNewDirectorName('');
-    setNewDirectorRegion('');
-    setNotice({ type: 'success', message: `${name} was added for ${region}.` });
-  };
-
-  const handleDeleteCountryDirector = async (director: CountryDirector) => {
-    const allEmployees = employees.length ? employees : await employeeService.getAll();
-    const allClients = clients.length ? clients : await clientService.getAll();
-    const mappedEmployees = allEmployees.filter(employee =>
-      employee.primaryCountryDirectorId === director.id || employee.mappedCountryDirectorIds.includes(director.id)
-    );
-    const mappedClients = allClients.filter(client => client.countryDirectorIds.includes(director.id));
-    if (mappedEmployees.length > 0 || mappedClients.length > 0) {
-      setNotice({
-        type: 'danger',
-        message: `${director.name} still owns ${mappedEmployees.length} employee mapping(s) and ${mappedClients.length} client mapping(s). Reassign dependent records before deleting this director.`,
-      });
-      return;
-    }
-    setConfirmAction({
-      title: `Delete ${productConfig.terminology.regionalOwner}`,
-      description: `Delete "${director.name}" for ${director.region}? This is allowed only when no employee mappings reference the director.`,
-      confirmLabel: 'Delete Director',
-      variant: 'danger',
-      onConfirm: async () => {
-        const deleted = await adminService.deleteCountryDirector(director.id);
-        setConfirmAction(null);
-        if (!deleted) {
-          setNotice({
-            type: 'danger',
-            message: `${director.name} could not be deleted because active mappings still reference this director.`,
-          });
-        } else {
-          setNotice({ type: 'success', message: `${director.name} was deleted from the ${productConfig.terminology.regionalOwner} catalog.` });
-        }
-        setCountryDirectors(await adminService.getCountryDirectors());
-      },
-    });
-  };
-
-  const handleAddCatalogItem = async (
-    label: string,
-    value: string,
-    existing: CatalogItem[],
-    save: (item: CatalogItem) => Promise<void>,
-    refresh: () => Promise<void>,
-    clear: () => void
-  ) => {
-    const name = value.trim();
-    if (!name) return;
-    if (existing.some(item => item.name.toLowerCase() === name.toLowerCase())) {
-      setNotice({ type: 'warning', message: `${label} "${name}" already exists.` });
-      return;
-    }
-    await save({
-      id: `${label.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}`,
-      name,
-      active: true,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    await refresh();
-    clear();
-    setNotice({ type: 'success', message: `${name} was added to the ${label.toLowerCase()} catalog.` });
-  };
-
-  const handleDeleteCatalogItem = (
-    label: string,
-    item: CatalogItem,
-    deleteItem: (id: string) => Promise<boolean>,
-    refresh: () => void,
-    usageLabel: string
-  ) => {
-    setConfirmAction({
-      title: `Retire ${label}`,
-      description: `Retire "${item.name}" from the ${label.toLowerCase()} catalog? This is blocked when ${usageLabel} still reference it.`,
-      confirmLabel: `Retire ${label}`,
-      variant: 'danger',
-      onConfirm: async () => {
-        const deleted = await deleteItem(item.id);
-        setConfirmAction(null);
-        if (!deleted) {
-          setNotice({ type: 'danger', message: `"${item.name}" is still in use. Reassign dependent records before retiring it.` });
-        } else {
-          setNotice({ type: 'success', message: `"${item.name}" was retired from the ${label.toLowerCase()} catalog.` });
-        }
-        refresh();
-      },
-    });
-  };
-
   const handleResetDemoData = () => {
     setConfirmAction({
       title: 'Reset Demo Dataset',
@@ -403,23 +227,6 @@ export const AdminSettings = () => {
   const canSave = canConfigure && !refreshing && !review && saveStatus !== 'saving';
   const checks = setupReadiness ? Object.entries(setupReadiness.checks) : [];
   const configured = checks.filter(([, complete]) => complete).length;
-
-  const [directorMappingCounts, directorClientCounts, departmentUsage] = [
-    countryDirectors.reduce<Record<string, number>>((counts, director) => {
-      counts[director.id] = employees.filter(employee =>
-        employee.primaryCountryDirectorId === director.id || employee.mappedCountryDirectorIds.includes(director.id)
-      ).length;
-      return counts;
-    }, {}),
-    countryDirectors.reduce<Record<string, number>>((counts, director) => {
-      counts[director.id] = clients.filter(client => client.countryDirectorIds.includes(director.id)).length;
-      return counts;
-    }, {}),
-    departments.reduce<Record<string, number>>((counts, department) => {
-      counts[department.id] = roleDefinitions.filter(role => role.department === department.name).length;
-      return counts;
-    }, {}),
-  ];
 
   return (
     <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
@@ -620,252 +427,14 @@ export const AdminSettings = () => {
       )}
       {canConfigure && <div id="admin-periods" tabIndex={-1}><FinancialPeriodControl /></div>}
       {canOpenPermissionSettings && <div id="admin-access" tabIndex={-1}><PermissionSettings onNotice={setNotice} /></div>}
-      <section id="admin-catalogs" tabIndex={-1} aria-labelledby="admin-catalogs-title" className="space-y-5">
-        <h2 id="admin-catalogs-title" className="text-lg">Catalogs</h2>
-            <div className="bg-white border border-border-light rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
-               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-50 pb-6">
-                  <div>
-                     <h3 className="text-lg font-bold text-heading">Delivery Role Catalog</h3>
-                     <p className="text-xs text-body font-medium">
-                        Manage job/designation values used for employees and project-specific allocation roles.
-                     </p>
-                  </div>
-                  <Badge variant="neutral">{roleDefinitions.length} Roles</Badge>
-               </div>
-
-               <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_auto] gap-3">
-                  <input
-                    value={newRoleName}
-                    onChange={(event) => setNewRoleName(event.target.value)}
-                    aria-label="Add role, e.g. Process Mining Analyst"
-                    placeholder="Add role, e.g. Process Mining Analyst"
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <input
-                    value={newRoleDepartment}
-                    onChange={(event) => setNewRoleDepartment(event.target.value)}
-                    aria-label="Department"
-                    placeholder="Department"
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <button onClick={handleAddRole} className="btn-primary py-2.5 px-5 flex items-center justify-center gap-2">
-                    <Plus size={14} /> Add Role
-                  </button>
-               </div>
-
-               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[360px] overflow-y-auto pr-1">
-                  {roleDefinitions.map(role => (
-                    <div key={role.id} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl flex items-start justify-between gap-4">
-                       <div>
-                          <p className="text-xs font-bold text-heading">{role.name}</p>
-                          <p className="text-[10px] font-bold text-primary uppercase tracking-widest mt-1">{role.department}</p>
-                          {role.description && <p className="text-[10px] text-slate-400 font-medium mt-2 leading-relaxed">{role.description}</p>}
-                       </div>
-                       <button
-                         onClick={() => handleDeleteRole(role)}
-                         className="p-2 text-slate-600 hover:text-danger hover:bg-white rounded-lg transition-colors"
-                         title={`Delete ${role.name}`}
-                       >
-                         <Trash2 size={14} />
-                       </button>
-                    </div>
-                  ))}
-               </div>
-            </div>
-
-            <div className="bg-white border border-border-light rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
-               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-50 pb-6">
-                  <div>
-                     <h3 className="text-lg font-bold text-heading">{`${productConfig.terminology.regionalOwner} Catalog`}</h3>
-                     <p className="text-xs text-body font-medium">{`
-                        Add or retire ${productConfig.terminology.regionalOwner} records used by dashboards, employee mapping, and access scoping.
-                     `}</p>
-                  </div>
-                  <Badge variant="neutral">{countryDirectors.length} records</Badge>
-               </div>
-
-               <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3">
-                  <input
-                    value={newDirectorName}
-                    onChange={(event) => setNewDirectorName(event.target.value)}
-                    aria-label={`${productConfig.terminology.regionalOwner} name`}
-                    placeholder={`${productConfig.terminology.regionalOwner} name`}
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <input
-                    value={newDirectorRegion}
-                    onChange={(event) => setNewDirectorRegion(event.target.value)}
-                    aria-label="Region, e.g. LATAM"
-                    placeholder="Region, e.g. LATAM"
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <button onClick={handleAddCountryDirector} className="btn-primary py-2.5 px-5 flex items-center justify-center gap-2">
-                    <Plus size={14} /> Add {productConfig.terminology.regionalOwner}
-                  </button>
-               </div>
-
-               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[320px] overflow-y-auto pr-1">
-                  {countryDirectors.map(director => (
-                    <div key={director.id} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl flex items-center justify-between gap-4">
-                       <div>
-                          <p className="text-xs font-bold text-heading">{director.name}</p>
-                          <p className="text-[10px] font-bold text-primary uppercase tracking-widest mt-1">{director.region}</p>
-                          <p className="text-[10px] text-slate-400 font-medium mt-2">
-                            {directorMappingCounts[director.id] || 0} employee{(directorMappingCounts[director.id] || 0) === 1 ? '' : 's'} / {directorClientCounts[director.id] || 0} client{(directorClientCounts[director.id] || 0) === 1 ? '' : 's'}
-                          </p>
-                       </div>
-                       <button
-                         onClick={() => handleDeleteCountryDirector(director)}
-                         className={cn(
-                           "p-2 rounded-lg transition-colors",
-                           directorMappingCounts[director.id] > 0 || directorClientCounts[director.id] > 0
-                             ? "text-slate-300 cursor-not-allowed"
-                             : "text-slate-600 hover:text-danger hover:bg-white"
-                         )}
-                         title={
-                           directorMappingCounts[director.id] > 0 || directorClientCounts[director.id] > 0
-                             ? 'Reassign mapped employees and clients before deleting'
-                             : `Delete ${director.name}`
-                         }
-                       >
-                         <Trash2 size={14} />
-                       </button>
-                    </div>
-                  ))}
-               </div>
-            </div>
-
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-              <div className="bg-white border border-border-light rounded-3xl p-6 shadow-sm space-y-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-heading">Department Catalog</h3>
-                    <p className="text-[10px] text-body font-medium mt-1">Controls employee home departments and role grouping.</p>
-                  </div>
-                  <Badge variant="neutral">{departments.length}</Badge>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={newDepartmentName}
-                    onChange={(event) => setNewDepartmentName(event.target.value)}
-                    aria-label="Add department"
-                    placeholder="Add department"
-                    className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <button
-                    onClick={() => handleAddCatalogItem('Department', newDepartmentName, departments, adminService.saveDepartment, async () => setDepartments(await adminService.getDepartments()), () => setNewDepartmentName(''))}
-                    className="btn-primary px-3"
-                    title="Add Department"
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {departments.map(department => (
-                    <div key={department.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-heading truncate">{department.name}</p>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">{departmentUsage[department.id] || 0} roles</p>
-                      </div>
-                      <button
-                        aria-label={`Retire Department ${department.name}`}
-                        onClick={() => handleDeleteCatalogItem('Department', department, adminService.deleteDepartment, async () => setDepartments(await adminService.getDepartments()), 'employees or roles')}
-                        className="p-2 rounded-lg text-slate-600 hover:text-danger hover:bg-white transition-colors"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-white border border-border-light rounded-3xl p-6 shadow-sm space-y-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-heading">Country Catalog</h3>
-                    <p className="text-[10px] text-body font-medium mt-1">Controls employee base-country values.</p>
-                  </div>
-                  <Badge variant="neutral">{countries.length}</Badge>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={newCountryName}
-                    onChange={(event) => setNewCountryName(event.target.value)}
-                    aria-label="Add country"
-                    placeholder="Add country"
-                    className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <button
-                    onClick={() => handleAddCatalogItem('Country', newCountryName, countries, adminService.saveCountry, async () => setCountries(await adminService.getCountries()), () => setNewCountryName(''))}
-                    className="btn-primary px-3"
-                    title="Add Country"
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {countries.map(country => (
-                    <div key={country.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-heading truncate">{country.name}</p>
-
-                      </div>
-                      <button
-                        aria-label={`Retire Country ${country.name}`}
-                        onClick={() => handleDeleteCatalogItem('Country', country, adminService.deleteCountry, async () => setCountries(await adminService.getCountries()), 'employees')}
-                        className="p-2 rounded-lg text-slate-600 hover:text-danger hover:bg-white transition-colors"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-white border border-border-light rounded-3xl p-6 shadow-sm space-y-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-heading">Industry Catalog</h3>
-                    <p className="text-[10px] text-body font-medium mt-1">Controls client segmentation and portfolio reporting.</p>
-                  </div>
-                  <Badge variant="neutral">{industries.length}</Badge>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={newIndustryName}
-                    onChange={(event) => setNewIndustryName(event.target.value)}
-                    aria-label="Add industry"
-                    placeholder="Add industry"
-                    className="min-w-0 flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 outline-none"
-                  />
-                  <button
-                    onClick={() => handleAddCatalogItem('Industry', newIndustryName, industries, adminService.saveIndustry, async () => setIndustries(await adminService.getIndustries()), () => setNewIndustryName(''))}
-                    className="btn-primary px-3"
-                    title="Add Industry"
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {industries.map(industry => (
-                    <div key={industry.id} className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-heading truncate">{industry.name}</p>
-
-                      </div>
-                      <button
-                        aria-label={`Retire Industry ${industry.name}`}
-                        onClick={() => handleDeleteCatalogItem('Industry', industry, adminService.deleteIndustry, async () => setIndustries(await adminService.getIndustries()), 'clients')}
-                        className="p-2 rounded-lg text-slate-600 hover:text-danger hover:bg-white transition-colors"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-      </section>
+      {rulesPaused ? (
+        <section id="admin-catalogs" tabIndex={-1} aria-label="Catalogs" className="admin-rules">
+          <p role="status">Catalogs paused. Reload administration to check the selected scope.</p>
+          <button type="button" className="btn-secondary mt-3 min-h-11 px-4" onClick={() => window.location.reload()}>
+            Reload administration
+          </button>
+        </section>
+      ) : <AdministrationCatalogs context={context} canConfigure={canConfigure} />}
       {isDemoFallbackAllowed() && <button type="button" className="btn-secondary" onClick={handleResetDemoData}>Reset Demo Dataset</button>}
     </div>
   );
