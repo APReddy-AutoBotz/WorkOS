@@ -1,3 +1,4 @@
+import { BulkApprovalRecovery, type DecisionResult } from '../components/BulkApprovalRecovery';
 import {ROUTE_ROLES} from '../services/accessControl';
 import {hasPermission} from '../services/permissions';
 import {buildTimesheetCsv} from '../lib/timesheetCsv';
@@ -36,7 +37,7 @@ const formatHours=(value:number)=>`${canonicalHours(value)}h`;
 
 import { termTitle } from '../config/terminology';
 const sheetKey = (sheet: TimesheetSummary) => sheet.id || `${sheet.employeeId}:${sheet.weekEnding}`;
-type DecisionResult = {key: string; label: string; status: string; outcome: string};
+type BulkAttempt = Pick<TimesheetSummary, 'employeeId' | 'employeeName' | 'weekEnding'> & {key: string; outcome: string};
 const reviewChanged = (error: unknown) => error instanceof ApiClientError && error.code === 'WORK_REVIEW_VERSION_CHANGED';
 
 function approvalContext() {
@@ -76,6 +77,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [actionNotice, setActionNotice] = useState('');
   const [preview, setPreview] = useState<TimesheetSummary[] | null>(null);
   const [results, setResults] = useState<DecisionResult[]>([]);
+  const [recovery, setRecovery] = useState<BulkAttempt[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const decisionLock = useRef(false);
@@ -334,6 +336,22 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
     closeRejectModal();
   };
 
+  const readBulkResults = async (attempts: BulkAttempt[]): Promise<DecisionResult[]> => {
+    const latest = await timesheetService.getReviewedApprovalRows(
+      attempts.map(item => item.key), isCurrent, loadedFilter?.localDemo === true
+    );
+    if (!isCurrent()) return [];
+    const byKey = new Map(latest.map(row => [sheetKey(row), row]));
+    return attempts.map(({key, employeeId, employeeName, weekEnding, outcome}) => {
+      const current = byKey.get(key);
+      if (current && (current.employeeId !== employeeId || current.weekEnding !== weekEnding)) {
+        throw new Error('The reviewed record no longer matches this week.');
+      }
+      return {key, label: current ? `${employeeName} · ${weekEnding}` : 'Timesheet outside current view',
+        status: current?.status ?? 'Unavailable', outcome};
+    });
+  };
+
   const handleBulkApprove = async () => {
     if (!isCurrent()) return;
     if (!preview?.length) return;
@@ -351,17 +369,26 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         decisionOutcomes.set(sheetKey(batch[index]), message);
       });
     }
-    if (!await refreshTimesheets() || !isCurrent()) return;
-    const latest = await timesheetService.getReviewedApprovalRows(selection.map(sheetKey), isCurrent);
     if (!isCurrent()) return;
-    const byKey = new Map(latest.map(ts => [sheetKey(ts), ts]));
-    const rows = selection.map(ts => {
-      const key = sheetKey(ts);
-      const current = byKey.get(key);
-      return {key, label: current ? `${ts.employeeName} · ${current.weekEnding}` : 'Timesheet outside current view',
-        status: current?.status ?? 'Unavailable', outcome: decisionOutcomes.get(key) ?? 'No acknowledgement'};
-    });
+    const attempts = selection.map(ts => ({
+      key: sheetKey(ts), employeeId: ts.employeeId, employeeName: ts.employeeName, weekEnding: ts.weekEnding,
+      outcome: decisionOutcomes.get(sheetKey(ts)) ?? 'No acknowledgement',
+    }));
     setSelectedId(null);
+    let rows: DecisionResult[];
+    try {
+      if (!await refreshTimesheets() || !isCurrent()) return;
+      rows = await readBulkResults(attempts);
+      if (!isCurrent()) return;
+    } catch {
+      if (isCurrent()) {
+        // No stale queue, decision controls or entry details during reconciliation.
+        setTimesheets([]);
+        setRecovery(attempts);
+        setNeedsReload(true);
+      }
+      return;
+    }
     setResults(rows);
     const approved = rows.filter(row => row.status === 'Approved').length;
     setActionNotice(`Bulk review complete. ${approved} of ${rows.length} timesheets currently approved.`);
@@ -460,6 +487,9 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         }
       />
 
+      {recovery && (
+        <BulkApprovalRecovery count={recovery.length} check={() => readBulkResults(recovery)} isCurrent={isCurrent} />
+      )}
       {preview && (
         <section aria-label="Bulk approval preview" className="my-4 space-y-3 rounded-xl border border-border-light bg-white p-5 text-sm [overflow-wrap:anywhere]">
           <p>Approve {preview.length} submitted timesheet{preview.length === 1 ? '' : 's'} from the selected filters?</p>
@@ -486,7 +516,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         </div>
       )}
 
-      <div className="mt-5 flex flex-col items-start gap-5 xl:flex-row">
+      {!recovery && <div className="mt-5 flex flex-col items-start gap-5 xl:flex-row">
         <section aria-label="Approval queue" className="w-full min-w-0 flex-1 overflow-clip rounded-2xl border border-border-light bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-5">
             <h2 ref={queueHeading} tabIndex={-1} className="text-base font-semibold">Review queue</h2>
@@ -703,9 +733,9 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
               )}
           </section>
         )}
-      </div>
+      </div>}
 
-      {!selectedTimesheet && (
+      {!recovery && !selectedTimesheet && (
         <p className="mt-4 text-sm leading-6 text-body">
           Review the work category, hours and supporting evidence before deciding. Approved work can include non-billable time.
         </p>

@@ -31,6 +31,10 @@ Run `node --test tests/commercial-utc-window-smoke.mjs` for the boundary cases. 
 
 ## Verify the approval queue
 
+Interrupt the refresh after a synthetic bulk decision. The previous queue should disappear. Use Check saved decisions twice in quick succession. Confirm a single scoped GET per group of up to 25 original IDs, with no new decision, export or audit mutation. The current status and original response should appear separately. A removed direct report must have no visible name or date. A conflicting or duplicate result should withhold the entire check. A scope change during a read must close the review.
+
+For an interrupted check, verify the record and audit history before retrying. Reload approvals to start a fresh review. If the recovery panel needs rollback, restore the preceding queue and its tests together. Keep receipt validation and retained decisions in place.
+
 Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-journey` with Chromium and a disposable local PostgreSQL database in `WORKOS_TEST_DATABASE_URL`. At 320, 390, 768 and 1440 CSS pixels, open a submission with Enter. Check logged and billable hours against its entries. Escape closes the correction dialog without sending a decision. A correction needs a reason.
 
 Before a bulk approval, check the count and expand the list of selected submissions. Inspect individual outcomes before retrying any failures. If a submission changed or a decision could not be confirmed, reload the queue and verify its status first. Revert the queue UI and its tests together if necessary. Existing approvals and audit history stay in place.

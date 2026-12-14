@@ -69,6 +69,8 @@ Team leads can open submitted timesheets and retained correction history for the
 
 Single and bulk decisions from the timesheet approval desk use the version displayed to the reviewer. If an employee resubmits before a decision arrives, reload and review the corrected work.
 
+If the queue cannot refresh after bulk approval, choose **Check saved decisions**. Compare each current status with the original response. An approved status alone does not tell you who approved the work. Records outside your current scope show as unavailable. Use **Reload approvals** to return to a fresh queue before making another decision.
+
 Use **Load more timesheets** to append the next 100 or fewer matching sheets. Bulk approval and CSV export apply only to the rows shown. Review the names and weeks in the preview before confirming. After each decision, check the refreshed status and acknowledgement. If the selection has changed, reload the desk and review the new set.
 
 Timesheet approval closes the previous workspace when an operator switches organization scope. Reloading approvals fetches the current view. A decision already accepted by the server retains its original scope.
