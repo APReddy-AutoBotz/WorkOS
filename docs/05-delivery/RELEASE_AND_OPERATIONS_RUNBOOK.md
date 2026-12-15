@@ -232,6 +232,12 @@ Verify the replacement path below after a lost response. Check that the original
 
 ## Verify charge adjustments
 
+After recording a request, check the reviewers and open **Review reversal routing** or **Review adjustment routing**. Check the request, batch and original line against the retained invoice. Compare the currency, amount and recorded reason, then verify the effective policy and reviewer order. Escape or Cancel leaves the request unchanged. Submission starts independent review. The original line remains reserved.
+
+If the reply is lost, check the reviewers for the same request again. Compare the returned review identifier, status and policy before taking further action. If a review was superseded, inspect its replacement. Keep conflicting evidence for investigation. Never submit again just to retrieve a receipt.
+
+Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` both normally and with `--reject-reversal`. Verify that opening or cancelling the review sends no write. In the commercial journey, interrupt the response after an adjustment submission commits and verify a read recovers the same review without another write.
+
 Run `npm run test:commercial-drafting-journey` on a disposable PostgreSQL database. Inspect the retainer charge, preview a write-off and edit it to a discount. Verify invalid amounts cannot reach review. Preview and edit must issue zero adjustment POSTs. Confirmation sends one request for the displayed line, type, amount and reason. Check the separate review route, concurrent approval cap, signed credits and retained application history.
 
 On a mismatch stop submission and inspect the original line and recorded requests. To roll back, revert the adjustment presentation, styles and browser assertions together and rebuild. Preserve existing requests, reviews, artifacts and the server balance checks.

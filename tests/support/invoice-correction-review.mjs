@@ -5,7 +5,8 @@ export async function confirmCorrection(page, {title, action, reasonLabel, reaso
   const open = panel.getByRole('button', {name: title, exact: true});
   const dialog = page.getByRole('dialog', {name: title, exact: true});
   const cancel = dialog.getByRole('button', {name: dismiss, exact: true});
-  const reasonField = panel.getByLabel(reasonLabel, {exact: true});
+  // Routing uses the retained request reason. Only new requests have an editable reason.
+  const reasonField = reasonLabel ? panel.getByLabel(reasonLabel, {exact: true}) : null;
   const viewport = page.viewportSize();
   const writes = [];
   const capture = request => {
@@ -15,9 +16,11 @@ export async function confirmCorrection(page, {title, action, reasonLabel, reaso
   };
   page.on('request', capture);
   try {
-    await reasonField.fill('  x ');
-    assert.equal(await open.isDisabled(), true);
-    await reasonField.fill(reason);
+    if (reasonField) {
+      await reasonField.fill('  x ');
+      assert.equal(await open.isDisabled(), true);
+      await reasonField.fill(reason);
+    }
     if (narrow) await page.setViewportSize({width: 390, height: 740});
     await open.click();
     await dialog.waitFor();
@@ -27,10 +30,10 @@ export async function confirmCorrection(page, {title, action, reasonLabel, reaso
     await page.keyboard.press('Escape');
     await dialog.waitFor({state: 'hidden'});
     assert.ok(await open.evaluate(node => node === document.activeElement), 'Escape restores trigger focus');
-    assert.equal(await reasonField.inputValue(), reason);
+    if (reasonField) assert.equal(await reasonField.inputValue(), reason);
     await open.press('Enter');
     await cancel.click();
-    assert.equal(await reasonField.inputValue(), reason);
+    if (reasonField) assert.equal(await reasonField.inputValue(), reason);
     if (narrow && viewport) await page.setViewportSize(viewport);
     await open.click();
     await dialog.waitFor();

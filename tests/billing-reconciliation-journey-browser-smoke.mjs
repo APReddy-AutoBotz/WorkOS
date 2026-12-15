@@ -1446,9 +1446,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           if (!historicalOrder) await withIncompleteReversalAudit(pool,submitReview);
           assert.equal(ok(await request(submittedPath,{identity:ids.requester})).review,null);
           await checkRoute.click();
-          await exportUi.getByRole('button', { name: 'Submit reversal for independent review' }).waitFor();
+          await exportUi.getByRole('button', { name: 'Review reversal routing' }).waitFor();
           const sentReview = wait(requester.p, submittedPath, 'POST');
-          await exportUi.getByRole('button', { name: 'Submit reversal for independent review' }).click();
+          await confirmCorrection(requester.p, {
+            title:'Review reversal routing', action:'Submit reversal for independent review',
+            reason:reversalReason, narrow:true, panel:exportUi,
+            evidence:[originalRequest.id, draft.batch.id, reversalLineId, 'Exported', policy.id,
+              ids.manager.role+' · '+ids.manager.id],
+          });
           const submittedReview = (await body(sentReview, 201)).review;
           assert.equal(submittedReview.reviewerId, ids.manager.id);
           if (!historicalOrder) {

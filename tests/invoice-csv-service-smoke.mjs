@@ -288,6 +288,61 @@ for (const { url, init } of calls.slice(beforeLookup)) {
 }
 console.log('Notice recovery checks use scoped read-only receipts and reject mismatched attempts.');
 
+// A replay can return the original review after another user replaced it.
+user.permissions.push('commercial.invoice_drafts.prepare');
+reset();
+const reversal = {
+  id: randomUUID(), lineId: line.lineId, artifactId, confirmationId: randomUUID(),
+  reason: 'Duplicate charge', actorId: actor, activeRole: user.role, createdAt: artifact.generatedAt,
+};
+const routing = {
+  policyId: randomUUID(), inspectedState: 'Billed/Confirmed',
+  firstReviewer: {userId: randomUUID(), role: 'Manager'},
+};
+const originalReview = {
+  id: randomUUID(), requestId: reversal.id, policyId: routing.policyId,
+  reviewerId: routing.firstReviewer.userId, reviewerRole: routing.firstReviewer.role,
+  createdAt: artifact.generatedAt, confirmationId: reversal.confirmationId, state: 'Pending',
+};
+const submitReview = (request = reversal) => invoiceCsv.submittedReversal(batchId, request, capture(), routing);
+raw = {...base, requestId: reversal.id, review: originalReview, replayed: false};
+assert.deepEqual((await submitReview()).review, originalReview);
+for (const change of [
+  {state: 'Superseded'}, {confirmationId: randomUUID()}, {reviewerId: randomUUID()}, {policyId: randomUUID()},
+  {replacement: {supersedesId: randomUUID(), replacementRequestId: randomUUID(), sequence: 0, reason: 'New route'}},
+]) {
+  raw = {...base, requestId: reversal.id, review: {...originalReview, ...change}, replayed: true};
+  const before = calls.length;
+  await assert.rejects(submitReview(), {status:503});
+  assert.equal(calls.length, before + 1, 'Never repeat a disputed submission');
+}
+// A previously exported request can acquire its first confirmation before submission.
+raw = {...base, requestId: reversal.id, review: originalReview, replayed: true};
+assert.deepEqual((await submitReview({...reversal, confirmationId:null})).review, originalReview);
+const readReview = (request = reversal) => invoiceCsv.submittedReversal(batchId, request, capture());
+const readStart = calls.length;
+const current = {...originalReview, sequence:0};
+const snapshot = {...base, requestId:reversal.id, review:current, canSubmit:true,
+  recovery:{confirmationId:reversal.confirmationId}};
+raw = snapshot;
+assert.deepEqual((await readReview()).review, current);
+for (const confirmationId of [null, randomUUID()]) {
+  raw = {...snapshot, review:{...current, confirmationId}};
+  await assert.rejects(readReview(), {status:503});
+  raw = {...snapshot, recovery:{confirmationId}};
+  await assert.rejects(readReview(), {status:503});
+}
+// Billing may also occur after an exported line was submitted for review.
+raw = {...snapshot, review:{...current, confirmationId:null}};
+assert.deepEqual((await readReview({...reversal, confirmationId:null})).recovery, snapshot.recovery);
+assert.deepEqual(calls.slice(readStart).map(call=>call.init.method), Array(6).fill('GET'));
+const readRequest = () => invoiceCsv.lineReversal(batchId, line.lineId, artifactId, capture());
+for (const change of [{amount:'0.01'}, {kind:'Discount'}, {kind:'Discount', amount:'0.01'}]) {
+  raw = {...base, request:{...reversal, ...change}};
+  await assert.rejects(readRequest(), {status:503}, 'A full reversal must not carry an adjustment amount or kind');
+}
+console.log('Initial correction routing verifies the exact review, billing evidence and charge type.');
+
 const op = {
   requestId,
   batchId,
