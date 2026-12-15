@@ -62,6 +62,12 @@ An in-app route change while the business rules form has unsaved edits, a pendin
 
 A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
 
+### Financial period departure
+
+Administration uses one departure decision for business rules and financial periods. An unsent transition reason, pending lock, reopening or closure, and an unresolved period comparison request a native browser exit warning and an in-app review before leaving the page. The period confirmation remains the only dialog during transition review. Section links stay on the same page. Choosing to stay keeps the reason or comparison. Leaving clears local information without submitting, cancelling or retrying a transition.
+
+A verified transition or an explicit return from comparison releases period protection. A scope change retires the old period. If the switch is abandoned and the administrator inspects again, new period changes have their own protection even while business rules are paused. Session invalidation, sign-out and denial take priority.
+
 ### Access review
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.

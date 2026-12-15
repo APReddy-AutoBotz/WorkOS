@@ -1,5 +1,5 @@
 import { AdministrationCatalogs } from '../components/admin/AdministrationCatalogs';
-import {FinancialPeriodControl} from '../components/admin/FinancialPeriodControl';
+import {FinancialPeriodControl, type PeriodDeparture} from '../components/admin/FinancialPeriodControl';
 import { useState, useEffect, useRef, Fragment, startTransition, type MouseEvent } from 'react';
 import {Link} from 'react-router-dom';
 import {RuleDepartureReview} from '../components/admin/RuleDepartureReview';
@@ -54,6 +54,7 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
   const [expired, setExpired] = useState(false);
   const [baseline, setBaseline] = useState<SystemSettings | null>(null);
   const [review, setReview] = useState<RuleReview | null>(null);
+  const [periodDeparture, setPeriodDeparture] = useState<PeriodDeparture>(null);
   const [refreshing, setRefreshing] = useState(false);
   const latestSettings = useRef<SystemSettings | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
@@ -66,11 +67,13 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
     mounted.current = false;
     setExpired(true);
   };
-  const isCurrent = () => {
-    if (owner.isCurrent()) return !paused.current;
+  const isWorkspaceCurrent = () => {
+    if (owner.isCurrent()) return true;
     if (mounted.current) invalidate();
     return false;
   };
+
+  const isCurrent = () => isWorkspaceCurrent() && !paused.current;
 
   useEffect(() => {
     mounted.current = true;
@@ -194,16 +197,17 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
   const canConfigure = hasPermission(currentUser, 'settings.manage');
   const protectRules = canConfigure && !expired && !rulesPaused && !!settings && !!baseline &&
     (!sameRules(settings, baseline) || saveStatus === 'saving' || refreshing || !!review);
+  const protectPeriod = canConfigure && !expired && periodDeparture !== null;
   useEffect(() => {
-    if (!protectRules) return;
+    if (!protectRules && !protectPeriod) return;
     const confirmExit = (event: BeforeUnloadEvent) => {
-      if (!context.isCurrent()) return;
+      if (!(protectPeriod ? owner : context).isCurrent()) return;
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener('beforeunload', confirmExit);
     return () => window.removeEventListener('beforeunload', confirmExit);
-  }, [context, protectRules]);
+  }, [context, owner, protectPeriod, protectRules]);
 
   const canRetain = hasPermission(currentUser, 'retention.manage') ||
     (currentUser?.role === 'Admin' && hasPermission(currentUser, 'retention.deployment.manage'));
@@ -250,7 +254,9 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
 
   return (
     <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
-      {canConfigure && <RuleDepartureReview enabled={protectRules} isCurrent={isCurrent} onDiscard={onDiscard} pending={saveStatus === 'saving'} unverified={refreshing || !!review} />}
+      {canConfigure && <RuleDepartureReview rules={protectRules} period={periodDeparture}
+        isCurrent={protectPeriod ? isWorkspaceCurrent : isCurrent} onDiscard={onDiscard}
+        pending={saveStatus === 'saving'} unverified={refreshing || !!review} />}
       <PageHeader title="Administration" subtitle="Review setup, manage access and configure business rules."
         breadcrumb={['System', 'Administration']} />
       <nav aria-label="Administration sections" className="flex flex-wrap gap-2">
@@ -424,7 +430,7 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
         </div>
       </section>
       )}
-      {canConfigure && <div id="admin-periods" tabIndex={-1}><FinancialPeriodControl /></div>}
+      {canConfigure && <div id="admin-periods" tabIndex={-1}><FinancialPeriodControl onDepartureChange={setPeriodDeparture} /></div>}
       {canOpenPermissionSettings && <div id="admin-access" tabIndex={-1}><PermissionSettings onNotice={setNotice} /></div>}
       {rulesPaused ? (
         <section id="admin-catalogs" tabIndex={-1} aria-label="Catalogs" className="admin-rules">

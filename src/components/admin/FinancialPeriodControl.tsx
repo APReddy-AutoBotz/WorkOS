@@ -56,7 +56,11 @@ const transitions = {
 } as const;
 type Transition = keyof typeof transitions;
 
-export function FinancialPeriodControl() {
+export type PeriodDeparture = 'reason' | 'review' | 'pending' | 'verification' | null;
+
+export function FinancialPeriodControl({ onDepartureChange }: {
+  onDepartureChange: (state: PeriodDeparture) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [check, setCheck] = useState<PeriodCheck | null>(null);
   const [review, setReview] = useState<Transition | null>(null);
@@ -102,6 +106,13 @@ export function FinancialPeriodControl() {
     };
   }, []);
   const current = data?.periods.find((p) => p.id === selected);
+  // Share one route blocker with business rules. Keep the actual reason and evidence in this panel.
+  const departure: PeriodDeparture = check ? 'verification' : review ? 'review'
+    : current && reason.trim() ? (busy ? 'pending' : 'reason') : null;
+  useLayoutEffect(() => {
+    onDepartureChange(departure);
+  }, [departure, onDepartureChange]);
+
   const reopen = current?.status === 'Financially Locked';
   const canAct =
     current &&

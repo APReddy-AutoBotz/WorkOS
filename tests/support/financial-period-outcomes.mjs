@@ -17,6 +17,14 @@ export async function verifyLostClosure({ admin, controls, periodReview, periodW
   const expectedRevision = periodWrites.at(-1).expectedRevision;
   await outcome.getByText('Approval Closed · revision ' + expectedRevision).waitFor();
   await outcome.getByText('Unverified').waitFor();
+  const guarded = () => admin.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable:true })));
+  assert.equal(await guarded(), true, 'an unconfirmed closure remains protected after a cancelled scope switch');
+  await admin.getByRole('link',{name:'Edit organization profile'}).click();
+  const departure = admin.getByRole('dialog',{name:'Leave financial period controls?'});
+  await departure.getByText(/period change still needs verification/).waitFor();
+  assert.ok(await departure.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetWidth <= innerWidth));
+  await departure.getByRole('button',{name:'Keep editing'}).click();
+  assert.equal(periodWrites.length, 3);
   assert.equal(await closePeriod.count(), 0);
   await admin.route(inspectUrl, route => route.abort('failed'), { times: 1 });
   await verifyPeriod.press('Enter');
@@ -47,6 +55,7 @@ export async function verifyLostClosure({ admin, controls, periodReview, periodW
   assert.equal(await outcome.getByText('Closed · revision ' + (expectedRevision + 1),{exact:true}).count(), 2);
   assert.ok(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth + 1 && el.getBoundingClientRect().right<=innerWidth + 1));
   await outcome.getByRole('button',{name:'Return to inspection'}).click();
+  assert.equal(await guarded(), false, 'dismissing the check releases protection');
   await controls.getByRole('button', {name:'Inspect reporting periods'}).click();
   await controls.getByLabel('Reporting period',{exact:true}).selectOption('synthetic-category-current');
   await controls.getByText('Closed · revision ' + (expectedRevision + 1),{exact:false}).waitFor();
