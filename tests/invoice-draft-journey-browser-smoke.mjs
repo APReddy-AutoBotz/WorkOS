@@ -825,6 +825,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await ui.getByLabel('Invoice period basis').selectOption('WORK_DATE');
         await ui.getByLabel('Invoice owner user ID').fill(ids.manager.id);
         await ui.getByLabel('Invoice owner role').fill('Admin');
+        const prepare = ui.getByRole('group', { name: 'Create an invoice draft' });
+        const originalViewport = p.viewportSize();
+        await p.setViewportSize({ width: 360, height: 740 });
+        assert.ok(await prepare.evaluate(node => node.scrollWidth <= node.clientWidth &&
+          node.getBoundingClientRect().right <= window.innerWidth));
+        await p.setViewportSize(originalViewport);
+        await ui.getByLabel('Invoice draft reason').fill('a'.repeat(1001));
+        await prepare.getByText('Enter a reason of 3 to 1,000 characters.').waitFor();
+        assert.ok(await prepare.getByRole('button', { name: 'Create invoice Draft' }).isDisabled());
         await ui.getByLabel('Invoice draft reason').fill('Synthetic draft');
         await ui.getByLabel('Confirm the displayed client, contract and currency').check();
         let created, notify;
@@ -852,6 +861,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal((await pool.query('select count(*)::int n from invoice_draft_batches')).rows[0].n, 1);
         let post;
         await load();
+        const createDraft = ui.getByRole('button', { name: 'Create invoice Draft' });
+        const draftConfirmation = ui.getByLabel('Confirm the displayed client, contract and currency');
+        await createDraft.waitFor();
+        assert.equal(await draftConfirmation.isChecked(), false, 'recovered batch must not pre-confirm a new draft');
+        assert.equal(await createDraft.isDisabled(), true);
+        for (const label of ['Invoice engagement', 'Invoice period start', 'Invoice period end',
+          'Invoice period basis', 'Invoice owner user ID', 'Invoice owner role', 'Invoice draft reason']) {
+          assert.equal(await ui.getByLabel(label, { exact: true }).inputValue(), '', label);
+        }
         await ui.getByLabel('Invoice draft', { exact: true }).selectOption(created.batch.id);
         let read = wait(route + '/batches/' + created.batch.id);
         await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
@@ -873,7 +891,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await dialog.waitFor({state:'hidden'});
         assert(await review.evaluate(el => document.activeElement === el));
         await ui.getByLabel('Available invoice item').selectOption(item.id);
-        await ui.getByLabel('Invoice item reason').fill('Synthetic reserve');
+        const itemReason = ui.getByLabel('Invoice item reason');
+        const reserve = ui.getByRole('button', { name: 'Reserve selected whole item' });
+        await itemReason.fill('First selection');
+        await ui.getByLabel('Available invoice item').selectOption('');
+        assert.equal(await itemReason.inputValue(), '');
+        assert.ok(await reserve.isDisabled());
+        await ui.getByLabel('Available invoice item').selectOption(item.id);
+        await itemReason.fill('a'.repeat(1001));
+        assert.ok(await reserve.isDisabled());
+        await itemReason.fill('Synthetic reserve');
+        await ui.getByLabel('Invoice engagement').selectOption(roots.engagement.id);
+        await ui.getByLabel('Invoice draft reason').fill('Another draft in progress');
         post = wait(route + '/batches/' + created.batch.id + '/lines', 'POST');
         await ui.getByRole('button', { name: 'Reserve selected whole item' }).click();
         const line = await body(post, 201);
@@ -890,6 +919,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(detail.lines[0].id, line.line.id);
         await ui.getByText(/Retained lines 1/).waitFor();
         await ui.getByText('Supporting evidence', { exact: true }).click();
+        assert.equal(await ui.getByLabel('Invoice draft reason').inputValue(), 'Another draft in progress');
+        assert.equal(await itemReason.inputValue(), '');
         const source = detail.lines[0].evidence;
         await ui.getByText('Work entry ' + source.entryId + ' · Submission ' + source.submissionId).waitFor();
         await ui.getByText('Work approval decision ' + source.decisionId).waitFor();

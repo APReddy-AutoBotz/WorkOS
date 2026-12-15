@@ -198,6 +198,14 @@ The same suite checks the [period comparison](../../src/components/admin/Financi
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
 
+## Prepare another invoice draft
+
+In **Invoice-ready draft batches**, choose the engagement before filling the period, basis, owner and reason. Switching engagements resets those inputs. Check the displayed client, contract and currency. The form identifies missing or invalid inputs before creation.
+
+After a successful creation, reload and select the saved batch under **Retained draft**. If the reply is lost, use **Read original invoice draft receipt** and verify the result before continuing. The creation form starts empty after either success path. When reserving a whole item, enter a fresh reason for each selection. Reloading clears the acknowledgement and item selection but preserves the text of a separate unfinished draft.
+
+To roll back, restore the previous frontend bundle and preserve all batch, occupancy, audit and receipt records. No migration is required.
+
 ## Verify invoice review actions
 
 Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
