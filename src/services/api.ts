@@ -42,7 +42,8 @@ import { roundMetric } from '../lib/format';
 import { validateDeactivateManager, validateEmployeeHierarchy } from './orgChart';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, getEffectivePermissions, hasPermission } from './permissions';
 
-import {normalizeTerminologyConfiguration, rememberTerminologySave, TERMINOLOGY_KEYS, type TerminologyConfiguration} from './terminologyConfiguration';
+import {confirmTerminologyPublication, normalizeTerminologyConfiguration, rememberTerminologySave, TERMINOLOGY_KEYS,
+  terminologyDifferences, terminologyInspectionDate, terminologyPublication, type TerminologyConfiguration} from './terminologyConfiguration';
 import {normalizeOrganizationProfile,normalizeOrganizationProfileDate} from './organizationProfileReceipt';
 import {captureOrganizationProfileContext, assertOrganizationProfileContext, isOrganizationProfileContextCurrent, type OrganizationProfileContext} from './organizationProfileScope';
 
@@ -1968,13 +1969,30 @@ export const adminService = {
     const terms = Object.fromEntries(TERMINOLOGY_KEYS.map(key => {
       const {singular, plural, helpText} = configuration.terms[key];
       return [key, {singular, plural, helpText}];
-    }));
-    const saved = normalizeTerminologyConfiguration(await api.postTerminologyWithScope<Record<string, unknown>>({terms, effectiveFrom: configuration.effectiveFrom}, captured.scope));
+    })) as TerminologyConfiguration['terms'];
+    const submitted={terms,effectiveFrom:configuration.effectiveFrom};
+    const result=await api.requestWithContext<Record<string, unknown>>('POST','/api/organization-setup/terminology',submitted,captured);
+    const saved=confirmTerminologyPublication(result,captured.scope.organizationId,submitted);
     if (isOrganizationProfileContextCurrent(captured)) {
       rememberTerminologySave(captured, saved);
       window.dispatchEvent(new Event('workos:organization-scope-changed'));
     }
     return saved;
+  },
+  checkTerminologyPublication: async (submitted:TerminologyConfiguration,context:OrganizationProfileContext|null) => {
+    const captured=assertOrganizationProfileContext(context);
+    const asOf=terminologyInspectionDate(submitted.effectiveFrom);
+    const path='/api/organization-setup/terminology?'+new URLSearchParams({asOf,view:'inspection'});
+    const result=await api.requestWithContext<Record<string,unknown>>('GET',path,undefined,captured);
+    assertOrganizationProfileContext(captured);
+    if (result?.as_of!==asOf) throw new ApiClientError('Unexpected terminology date.',{status:502});
+    const saved=terminologyPublication(result,captured.scope.organizationId);
+    const differences=terminologyDifferences(submitted,saved);
+    if (!differences.length) {
+      rememberTerminologySave(captured,saved,true);
+      window.dispatchEvent(new Event('workos:organization-scope-changed'));
+    }
+    return {saved,differences};
   },
   getOrganizationProfile: async (context: OrganizationProfileContext | null = captureOrganizationProfileContext(), asOf?:string): Promise<OrganizationProfile> => {
     if (asOf!==undefined && normalizeOrganizationProfileDate(asOf)!==asOf) throw new ApiClientError('Invalid inspection date.',{status:400});

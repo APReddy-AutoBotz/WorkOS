@@ -537,6 +537,12 @@ The currency and date stay fixed while you edit. To start over, choose **Discard
 
 If the save is uncertain, choose **Check saved rate**. Verify who recorded a matching rate in the audit history. Use **Retry original request** only when offered. If the pair or revision has changed, review the differences before discarding the submission. To preview a conversion, select decimal places and a rounding rule. Previewing leaves the saved rate unchanged.
 
+#### Publish terminology
+
+In **Governance Settings**, open **Edit terminology**. Review the singular, plural and help text for each term. Choose **Effective from** and **Save terminology**. These labels apply across the organization. Saving on the same date replaces that version. A future version becomes visible after navigation or reload on or after its effective date.
+
+If a save cannot be confirmed, select **Check saved terminology** to read the submitted date, even for a future change. Review any fields that differ. Check the audit history to confirm who published the version. **Discard and reload current terms** returns to the labels in effect today.
+
 #### Save business rules
 
 **Save Changes** and **Save business rules** submit the same deployment-wide settings. They affect every organization and legal entity.

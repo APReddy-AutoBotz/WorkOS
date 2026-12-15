@@ -124,7 +124,7 @@ const edit = async value => {
   await dateInput().fill(value.effectiveFrom);
 };
 const completeSave = async (request, value) => {
-  await settle(request, raw(value));
+  await settle(request, {...raw(value),organization_id:request.headers['x-organization-id']});
   await page.getByRole('status').getByText(successText(value), {exact: true}).waitFor();
   await expectConfiguration(value);
   assert.equal((await calls()).filter(call => call.kind === 'terminology' && call.id > request.id).length, 0, 'without a runtime wrapper the POST response owns the accepted draft; no synthetic follow-up GET');
@@ -260,6 +260,85 @@ try {
   assert.equal(emptyHelp.body.terms.employee.helpText, '', 'help text is intentionally optional');
   await settle(emptyHelp, undefined, 400);
 
+  // Verify a complete, plausible but different reply. Read only the submitted date,
+  // including future dates where today's active labels legitimately differ.
+  const checkPublication=button('Check saved terminology');
+  const checkPanel=page.getByRole('region',{name:'Check terminology for '+futureDate});
+  const proposedTerms=configuration('Synthetic Proposed',futureDate);
+  const datedReply={...raw(proposedTerms),organization_id:'org-a',as_of:futureDate};
+  const wrongLabels={...datedReply,terms:{...proposedTerms.terms,
+    manager:{...proposedTerms.terms.manager,plural:'Unexpected manager plural'}}};
+  await boot();
+  await edit(proposedTerms);
+  await capture('before-uncertain-reload','reload');
+  await save().click();
+  await settle(await pending('save'),wrongLabels);
+  await checkPanel.waitFor();
+  assert.equal(await checkPanel.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await save().count(),0);
+  assert.equal(await input('manager','plural').isDisabled(),true);
+  assert.equal(await input('manager','plural').inputValue(),proposedTerms.terms.manager.plural);
+  const uncertainCalls=await calls();
+  await invoke(['before-uncertain-reload']);
+  await expectNoDispatch(uncertainCalls,'stale reload cannot drop the unverified publication');
+  await expectNoSuccess();
+  assert.equal((await runtimeState()).scopeEvents,0);
+  const startInspection=async()=>{
+    await checkPublication.click();
+    const read=await pending('terminology');
+    headers(read,'org-a','legal-a','/api/organization-setup/terminology?asOf='+futureDate+'&view=inspection');
+    assert.equal(read.body,null);
+    assert.equal(await checkPublication.isDisabled(),true);
+    assert.equal(await button('Discard and reload current terms').isDisabled(),true);
+    return read;
+  };
+  for (const value of [{...datedReply,organization_id:'org-b'},{...datedReply,as_of:today},
+    {...datedReply,terms:{}},undefined]) {
+    await settle(await startInspection(),value,value?200:'network');
+    await page.getByText(/Could not verify the saved version/).waitFor();
+    assert.equal((await runtimeState()).scopeEvents,0);
+    await expectNoPrivateError();
+  }
+  await settle(await startInspection(),wrongLabels);
+  const differences=checkPanel.getByRole('list',{name:'Fields that differ'});
+  await differences.getByText('manager plural',{exact:true}).waitFor();
+  assert.equal(await differences.getByRole('listitem').count(),1);
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:900});
+    assert.ok(await checkPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await checkPanel.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-review-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1100,height:900});
+  await settle(await startInspection(),datedReply);
+  await page.getByRole('status').getByText(/matches your submission/).waitFor();
+  await expectConfiguration(proposedTerms);
+  await expectNoSuccess();
+  assert.equal(await count('save'),1,'no save performed during recovery');
+  assert.equal((await runtimeState()).scopeEvents,1);
+
+  await boot();
+  await edit(proposedTerms);
+  await save().click();
+  await settle(await pending('save'),undefined,'network');
+  await settle(await startInspection(),undefined,403);
+  await page.getByText(/Terminology access could not be confirmed/).waitFor();
+  assert.equal(await input('manager','plural').count(),0);
+  assert.equal(await checkPanel.count(),0);
+  assert.equal((await runtimeState()).scopeEvents,0);
+
+  await boot();
+  await edit(proposedTerms);
+  await save().click();
+  await settle(await pending('save'),undefined,'network');
+  const staleInspection=await startInspection();
+  await page.evaluate(()=>window.terminologyConfigurationHarness.scope('org-b','legal-b'));
+  await expectInvalidated();
+  const priorEvents=(await runtimeState()).scopeEvents;
+  await settle(staleInspection,datedReply);
+  await expectInvalidated();
+  assert.equal((await runtimeState()).scopeEvents,priorEvents);
+
   // Server errors are safe, contextual and never an implicit retry or success.
   for (const status of [400, 409, 401, 403, 503, 'network', 'malformed-json']) {
     await boot();
@@ -271,7 +350,7 @@ try {
     const message = status === 400 ? 'Terminology was not saved. Check the fields and effective date.'
       : status === 409 ? 'Terminology was not saved because its effective date conflicts with the latest server version. Reload before making another change.'
       : status === 401 || status === 403 ? 'Terminology access could not be confirmed. Reload after checking your access.'
-      : 'Save could not be confirmed. Reload terminology before trying again.';
+      : 'Save could not be confirmed. Check the submitted date before continuing.';
     await page.getByRole('alert').getByText(message, {exact: true}).waitFor();
     await expectNoSuccess();
     await expectNoPrivateError();
@@ -290,7 +369,7 @@ try {
     await save().click();
     const request = await pending('save');
     await settle(request, malformed);
-    await page.getByRole('alert').getByText('Save could not be confirmed. Reload terminology before trying again.', {exact: true}).waitFor();
+    await page.getByRole('alert').getByText('Save could not be confirmed. Check the submitted date before continuing.', {exact: true}).waitFor();
     await expectNoSuccess();
     assert.equal((await runtimeState()).scopeEvents, 0, 'malformed POST success cannot publish a refresh or manufacture saved evidence');
   }
@@ -498,7 +577,7 @@ try {
     const request = await pending('save');
     headers(request);
     assert.deepEqual(request.body, proposed);
-    await settle(request, raw(proposed));
+    await settle(request, {...raw(proposed),organization_id:'org-a'});
     const refresh = await runtimeReader(request.id);
     assert.equal((await runtimeState()).scopeEvents, beforeRuntimeSave.scopeEvents + 1, 'real successful POST dispatches one existing runtime event');
     assert.deepEqual(await runtimeSnapshot(), runtimeSubset(original), 'POST does not apply its own labels before runtime GET');
@@ -518,6 +597,35 @@ try {
     await explicitReload(currentValue);
     await expectRuntime(currentValue);
     assert.equal(await count('save'), 1);
+  }
+
+  // A matching read after a lost response refreshes current labels only. The
+  // durable record can match a submission by another administrator.
+  for (const asOf of [today,futureDate]) {
+    await bootRuntime(original);
+    const proposed=configuration('Synthetic Interrupted',asOf);
+    await edit(proposed);
+    const before=await runtimeState();
+    await save().click();
+    const write=await pending('save');
+    await settle(write,undefined,'network');
+    await checkPublication.click();
+    const read=await pending('terminology',write.id);
+    headers(read,'org-a','legal-a','/api/organization-setup/terminology?asOf='+asOf+'&view=inspection');
+    await settle(read,{...raw(proposed),organization_id:'org-a',as_of:asOf});
+    const refresh=await runtimeReader(read.id);
+    await expectRuntime(original);
+    const effective=asOf===today?proposed:original;
+    await settle(refresh,raw(effective));
+    await finishRuntimeRemount(refresh.id,effective,before.mounts);
+    await expectRuntime(effective);
+    await page.getByRole('status').getByText('The terminology version effective '+asOf+
+      ' matches your submission. Verify the author in the audit history.',{exact:true}).waitFor();
+    await expectNoSuccess();
+    assert.equal((await runtimeState()).scopeEvents,before.scopeEvents+1);
+    assert.equal(await count('save'),1);
+    await explicitReload(effective);
+    assert.equal(await page.getByText(/matches your submission/).count(),0);
   }
 
   // The same real wrapper must not refresh/remount a replacement-scope draft
@@ -620,7 +728,7 @@ try {
   assert.deepEqual(unexpectedApi, [], 'mocked fetch never reaches a real API socket');
   assert.deepEqual(unexpectedRemote, [], 'browser acceptance uses no live remote services');
   assert.deepEqual(pageErrors, []);
-  console.log('Terminology configuration browser passed: nine structured terms, scoped real POST/GET, exact body and immutable keys, isolated previews, current/scheduled feedback through real runtime remounts, safe failures, health/access/token/generation races, duplicate submit, unmount/StrictMode, keyboard and 390px layout.');
+  console.log('Terminology configuration browser passed: nine structured terms, scoped real POST/GET, exact body and immutable keys, isolated previews, current/scheduled feedback and dated recovery through real runtime remounts, safe failures, health/access/token/generation races, duplicate submit, unmount/StrictMode, keyboard and 390px layout.');
 } finally {
   await browser.close();
 }

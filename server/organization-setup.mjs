@@ -578,11 +578,16 @@ export const registerOrganizationSetupRoutes = ({
       console.error(error);res.status(500).json({error:'Reporting period mutation failed'});
     } finally { client.release(); }
   }));
-  router.get('/terminology', asyncHandler(async (req,res) => {
+  const inspectTerminology=requirePermission('settings.manage');
+  router.get('/terminology', (req,res,next) => req.query.view==='inspection' ? inspectTerminology(req,res,next) : next(),
+    asyncHandler(async (req,res) => {
     const asOf=req.setupAsOf;
     const result=await pool.query(`select terms,effective_from::text effective_from,effective_to::text effective_to from terminology_versions t where t.organization_id=$1 and ${asOfPredicate('t','$2')} order by t.effective_from desc limit 1`,[req.organizationScope.organizationId,asOf]);
     const row=result.rows[0];
     const termsResponse=row?{...row,terms:normalizeTerminologyTerms(row.terms)}:{terms:{}};
+    if (req.query.view==='inspection') {
+      return res.set('Cache-Control','no-store').json({...termsResponse,organization_id:req.organizationScope.organizationId,as_of:asOf});
+    }
     if(req.query.includeBrand !== '1') return res.json(termsResponse);
     const profile=await readOrganizationReportBranding(pool, req.organizationScope.organizationId, asOf);
     const releases = req.query.includeReleases === '1'
