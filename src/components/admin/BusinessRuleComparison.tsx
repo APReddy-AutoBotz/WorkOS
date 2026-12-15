@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import type { BusinessRuleDraft } from './BusinessRuleFields';
 import type { SystemSettings } from '../../types';
 
 const labels = {
@@ -10,7 +11,7 @@ const labels = {
   demoSubmissionMode: 'Admin demo submission mode',
 };
 type Key = keyof typeof labels;
-const format = (value: number | boolean) => typeof value === 'boolean' ? (value ? 'On' : 'Off') : String(value);
+const format = (value: number | boolean | '') => value === '' ? 'Not entered' : typeof value === 'boolean' ? (value ? 'On' : 'Off') : String(value);
 
 export type RuleReview = {
   submitted: SystemSettings;
@@ -20,10 +21,10 @@ export type RuleReview = {
 
 type Props = {
   baseline: SystemSettings;
-  draft: SystemSettings;
+  draft: BusinessRuleDraft;
   review: RuleReview;
   refresh: () => void;
-  apply: (current: SystemSettings, next: SystemSettings) => void;
+  apply: (current: SystemSettings, next: BusinessRuleDraft) => void;
 };
 
 export function BusinessRuleComparison({baseline, draft, review, refresh, apply}: Props) {
@@ -40,7 +41,7 @@ export function BusinessRuleComparison({baseline, draft, review, refresh, apply}
   const unresolved = keys.some(key => overlaps(key) && !choices[key]);
   const combine = () => {
     if (!current || unresolved) return;
-    const next = {...current};
+    const next: BusinessRuleDraft = {...current};
     for (const key of keys) {
       if (edited(key) && choices[key] !== 'saved') Object.assign(next, {[key]: draft[key]});
     }

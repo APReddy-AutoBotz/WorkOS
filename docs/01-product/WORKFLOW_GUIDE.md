@@ -499,6 +499,10 @@ In **Administration**, review **Organization setup readiness** for the selected 
 
 **Save Changes** and **Save business rules** submit the same deployment-wide settings. They affect every organization and legal entity.
 
+Enter a value in every numeric field. Clearing a threshold leaves it blank. Type **0** to set it to zero. Expected weekly hours must be between 1 and 168. Fractional values are allowed. If a comparison shows **Not entered**, you can keep the blank in your draft and complete it before saving.
+
+For the native percentage forecast, keep the balanced floor between the bench threshold and the over-allocation trigger. Equal limits are allowed. **Block Over-allocation** checks overlapping active assignments against 100% even if you change the reporting trigger.
+
 - If another administrator saved first, compare both versions. Choose a value for each conflicting field. **Merge into draft** updates only the form. Review and save the merged draft separately.
 - If a reply is interrupted, check the saved values. Choose **Reload current rules** if the read failed. When they match your proposal, **Use verified rules** accepts that read without a second write. Check the deployment audit entry to identify the writer.
 - If you edited the form while saving, review and save the newer edits separately. Reopen Administration after changing account, role or scope.

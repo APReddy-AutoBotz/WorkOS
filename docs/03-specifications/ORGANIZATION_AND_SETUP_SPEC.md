@@ -52,6 +52,10 @@ An interrupted response requires a read of the active list and a check of the au
 
 The administration form edits the standard week, three utilization thresholds, over-allocation blocking and demo submission mode. These rules apply across the deployment. A form save never sends currency or the separate timesheet limit. The actor, active role and selected organization and legal entity must stay current throughout the edit.
 
+A blank numeric field remains empty through editing and comparison. Both save controls require valid values. An explicit zero is valid for a threshold. The over-allocation trigger and balanced floor accept 0–300%, the bench threshold accepts 0–100% and expected weekly hours accept 1–168. Fractions are allowed. A blank that replaces a submitted value while a save is in flight appears as **Not entered** during recovery. Keeping that draft requires entering a value before the next save.
+
+The native percentage forecast requires the bench threshold to be at or below the balanced floor and the floor to be at or below the over-allocation trigger. A warning explains the effect of an inverted range without changing the settings contract. The separate over-allocation switch checks overlapping active assignments against 100%.
+
 The form sends the original six values as `expected` and the proposed six as `changes` to `POST /api/settings`. After obtaining the writer lock the server verifies identity, scope and permission again and compares the effective values. Unset switches read as off. A changed baseline returns 409 without changing settings or recording a successful mutation. The existing flat request format remains available for compatibility and has no comparison against a previously read version.
 
 Success requires a complete response matching the submitted values. On conflict or uncertain outcome, read current rules without replaying the write. Keep newer edits, compare changed values and require a choice when both parties changed the same field differently. Merging only updates the draft. A further save uses the reviewed baseline.
