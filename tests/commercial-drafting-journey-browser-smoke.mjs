@@ -445,6 +445,11 @@ const verifyCommercialDrafting = async reversalScenario => {
       await desk.getByRole('button',{name:'Inspect invoice draft'}).click();
     };
     await inspectFixed();
+    assert.equal(await desk.getByLabel('Invoice engagement').inputValue(), '');
+    assert.equal(await desk.getByLabel('Invoice owner user ID').inputValue(), '');
+    assert.equal(await desk.getByLabel('Invoice draft reason').inputValue(), '');
+    assert.equal(await desk.getByRole('checkbox', { name: 'Confirm the displayed client, contract and currency' }).isChecked(), false);
+    assert.ok(await desk.getByRole('button', { name: 'Create invoice Draft' }).isDisabled());
     await desk.getByLabel('Available invoice item').selectOption('fixed:'+registered.itemId);
     await desk.getByLabel('Invoice item reason').fill('Reserve the exact approved installment');
     const reserving=post('batches/'+fixedBatch+'/lines');
