@@ -6,6 +6,10 @@ The owner explicitly directed continued substantive WorkOS implementation toward
 
 Before edits, the isolated snapshot matched that exact tree. At 08:58 UTC, all five repository Actions active queues were empty; latest controller `39386666444` and PR50 CI `39370575941` were terminal success. Main remained `b9a57f8a462d8585bb3f73129080d6fae5173343`. Prior writers released ownership. This work owns the sole product schema/service lane.
 
+## Unfinished draft recovery
+
+The [discard review](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#protect-unfinished-commercial-drafts) covers only the central commercial editor. The initial keyboard regression replaced local contract terms immediately on opening a purchase order. The browser journey now checks the editor, focus, native warning, obsolete actions and recovery lock. The contract review journey covers publication with an unfinished purchase order. [Operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-drafting-foundation-pr-007a) include frontend rollback. No schema, permission, valuation or approval change.
+
 ## Outcome and requirements
 
 Deliver an actual PostgreSQL/API/React drafting workflow: create a contract/SOW, create an engagement in any of the seven required models, record a PO and a draft milestone, inspect immutable contract terms, and append a future-effective contract revision using optimistic concurrency. This addresses bounded portions of WOS-CORE-003–005, WOS-CTR-001–003 and WOS-ENG-001–002/005. Existing projects receive neutral compatibility mappings without changing their IDs, work, clients, allocations, commercial assumptions or historical dates. The mapping is a migration snapshot, not a claim that legacy project lifecycle is now governed by the new module.

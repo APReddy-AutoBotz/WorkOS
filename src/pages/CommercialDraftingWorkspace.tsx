@@ -1,3 +1,4 @@
+import {CommercialDraftReview} from '../components/CommercialDraftReview';
 import {FixedFeeEffort} from './FixedFeeEffort';
 import {ServicePeriodReview} from './ServicePeriodReview';
 import {ServiceUnitCapture} from './ServiceUnitCapture';
@@ -56,11 +57,21 @@ type Draft = {
   termReviewPolicyId?: string; hadInstallmentSchedule?: boolean;
 };
 type DetailState = {sequence: number; id: string; status: 'loading' | 'ready' | 'error'; value?: ContractDetail};
+type DraftAction = DraftKind | 'reload' | 'discard';
 type WorkspaceState = {
   generation: number; context: CommercialDraftingContext | null; status: 'loading' | 'ready' | 'error' | 'blocked';
-  workspace?: CommercialWorkspace; detail?: DetailState; draft?: Draft; saving?: boolean; uncertain?: boolean;
+  workspace?: CommercialWorkspace; detail?: DetailState; draft?: Draft & {initial: Draft}; review?: {action: DraftAction; source?: DetailState};
+  saving?: boolean; uncertain?: boolean;
   message?: string; saveError?: string;
   termProposal?:{contractId:string;id:string};
+};
+// Optional retainer selects can return null for an initially absent choice.
+const draftValues = (draft: Draft) => JSON.stringify(draft, (_key, value) => value ?? undefined);
+const needsReview = ({draft, saving, uncertain}: WorkspaceState) => {
+  if (!draft) return false;
+  // Drafts contain plain DTO fields. Compare after revision prefill, including nested schedules and links.
+  const {initial, ...values} = draft;
+  return saving || uncertain || draftValues(values) !== draftValues(initial);
 };
 const buttonClass = 'rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
 const inputClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-heading focus-visible:outline focus-visible:outline-2 disabled:bg-slate-100';
@@ -124,7 +135,17 @@ export const CommercialDraftingWorkspace = () => {
       if (!discardStale(owner)) publish({...owner, status: 'error', message: safeError(error)});
     });
   };
-  const reload = () => reloadForGeneration(state.generation);
+  useEffect(() => {
+    const confirmExit = (event: BeforeUnloadEvent) => {
+      const owner = live.current;
+      if (!current(owner) || !needsReview(owner)) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    if (!state.draft) return;
+    window.addEventListener('beforeunload', confirmExit);
+    return () => window.removeEventListener('beforeunload', confirmExit);
+  }, [state.draft?.lease]);
   useEffect(() => {
     mounted.current = true;
     const checkAccess = () => { const owner = live.current; if (owner.context && !isCommercialDraftingContextCurrent(owner.context)) block(); };
@@ -145,7 +166,7 @@ export const CommercialDraftingWorkspace = () => {
 
   const inspect = (id: string) => {
     const owner = live.current;
-    if (owner.generation !== state.generation || owner.saving || discardStale(owner) || !owner.workspace?.contracts.some(contract => contract.id === id)) return;
+    if (owner.generation !== state.generation || owner.review || owner.saving || discardStale(owner) || !owner.workspace?.contracts.some(contract => contract.id === id)) return;
     if (owner.detail?.id === id && owner.detail.status === 'loading') return;
     const sequence = ++detailSequence.current;
     const detail: DetailState = {id, sequence, status: 'loading'};
@@ -171,16 +192,16 @@ export const CommercialDraftingWorkspace = () => {
         number: detail.number, clientId: detail.clientId, expectedVersion: detail.latestVersion, effectiveFrom: '',
         termReviewPolicyId: detail.termReviewPolicyId, hadInstallmentSchedule: Boolean(latest.installments?.length)};
     }
-    publish({...owner, draft, uncertain: false, message: undefined, saveError: undefined});
+    publish({...owner, draft: {...draft, initial: draft}, uncertain: false, message: undefined, saveError: undefined});
   };
   const edit = (patch: Partial<Draft>) => {
     const owner = live.current;
-    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || !owner.draft || owner.saving || owner.uncertain || discardStale(owner)) return;
+    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || !owner.draft || owner.review || owner.saving || owner.uncertain || discardStale(owner)) return;
     publish({...owner, draft: {...owner.draft, ...patch}, saveError: undefined});
   };
   const chooseContract = (id: string) => {
     const owner = live.current;
-    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || owner.saving || owner.uncertain || discardStale(owner)) return;
+    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || owner.review || owner.saving || owner.uncertain || discardStale(owner)) return;
     const contract = owner.workspace?.contracts.find(item => item.id === id);
     edit({contractId: id, contractVersionId: contract?.terms.id || '', clientId: contract?.clientId || '',
       ...(contract ? {currency: contract.terms.currency, startsOn: contract.terms.effectiveFrom, endsOn: contract.terms.endsOn} : {})});
@@ -201,10 +222,41 @@ export const CommercialDraftingWorkspace = () => {
     publish({...owner, draft: undefined, saveError: undefined,
       message: owner.uncertain ? 'Draft discarded. Reload server records before creating another draft; the previous save outcome still needs reconciliation.' : owner.message});
   };
+  const applyAction = (action: DraftAction) => {
+    if (action === 'reload') reloadForGeneration(state.generation);
+    else if (action === 'discard') closeDraft();
+    else startDraft(action);
+  };
+  const requestAction = (action: DraftAction) => {
+    const owner = live.current;
+    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || owner.saving || owner.review) return;
+    if (owner.draft && discardStale(owner)) return;
+    if (owner.uncertain && action !== 'reload' && action !== 'discard') return;
+    if (action === 'revision' && owner.detail !== state.detail) return;
+    if (!needsReview(owner)) return applyAction(action);
+    publish({...owner, review: {action, source: action === 'revision' ? owner.detail : undefined}});
+  };
+  const resolveReview = (discard: boolean) => {
+    const owner = live.current;
+    const review = owner.review;
+    if (!review || review !== state.review || discardStale(owner)) return;
+    if (discard && review.action === 'revision' && review.source !== owner.detail) {
+      publish({...owner, review: undefined, message: 'Contract details changed. Check the latest terms before switching drafts.'});
+      return;
+    }
+    publish({...owner, review: undefined});
+    if (discard) applyAction(review.action);
+  };
+  const refreshAfterPublish = () => {
+    const owner = live.current;
+    if (owner.generation !== state.generation || discardStale(owner)) return;
+    if (!owner.draft) return reloadForGeneration(owner.generation);
+    publish({...owner, message: 'Contract revision published. Reload server records after finishing your draft.'});
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
     const owner = live.current;
-    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || !owner.draft || owner.saving || owner.uncertain
+    if (owner.generation !== state.generation || owner.draft?.lease !== state.draft?.lease || !owner.draft || owner.review || owner.saving || owner.uncertain
       || owner.status !== 'ready' || !owner.context?.canManage || discardStale(owner)) return;
     const draft = owner.draft;
     publish({...owner, saving: true, message: undefined, saveError: undefined});
@@ -291,8 +343,10 @@ export const CommercialDraftingWorkspace = () => {
   const canManage = Boolean(owned && state.context?.canManage);
   const engagementTitle = termTitle('engagement');
   const engagementPlural = termPluralTitle('engagement');
-  const title = draft ? ({contract: 'New contract / SOW', revision: `Append revision to ${draft.number}`, engagement: `New ${engagementTitle.toLowerCase()}`,
-    purchaseOrder: 'New purchase order', milestone: 'New draft milestone'}[draft.kind]) : '';
+  const draftTitle = (kind: DraftKind, number?: string) => ({contract: 'New contract / SOW', revision: `Append revision to ${number}`, engagement: `New ${engagementTitle.toLowerCase()}`,
+    purchaseOrder: 'New purchase order', milestone: 'New draft milestone'}[kind]);
+  const title = draft ? draftTitle(draft.kind, draft.number) : '';
+  const action = draft && state.review?.action;
   const internal = draft && ['internal', 'pre_sales'].includes(draft.model);
   const selectedContract = workspace?.contracts.find(contract => contract.id === draft?.contractId);
   const versionChoices = detail?.status === 'ready' && detail.id === draft?.contractId ? detail.value!.versions
@@ -312,10 +366,13 @@ export const CommercialDraftingWorkspace = () => {
   </>;
 
   return <div className="mx-auto max-w-7xl pb-12">
+    {action && <CommercialDraftReview reload={action === 'reload'} uncertain={Boolean(state.uncertain)}
+      destination={action === 'reload' || action === 'discard' ? undefined : draftTitle(action, state.review?.source?.value?.number)}
+      onKeep={() => resolveReview(false)} onDiscard={() => resolveReview(true)}/>}
     <PageHeader title="Commercial drafting" subtitle={`Confidential contract terms, ${engagementPlural.toLowerCase()}, purchase orders and draft milestones.`} breadcrumb={['Delivery', 'Commercial drafting']} />
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
       <p className="max-w-3xl text-sm text-slate-600">Draft contract terms here, and use the review panels to inspect and manage governed commercial records.</p>
-      <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && (state.saving || state.status === 'loading'))}>{state.status === 'error' ? 'Retry workspace' : 'Reload workspace'}</button>
+      <button type="button" className={buttonClass} onClick={() => requestAction('reload')} disabled={Boolean(owned && (state.saving || state.status === 'loading'))}>{state.status === 'error' ? 'Retry workspace' : 'Reload workspace'}</button>
     </div>
     {(!owned && state.status !== 'loading') && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Content and draft cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status" className="mb-5">{state.message || 'Loading commercial drafting…'}</p>}
@@ -344,10 +401,10 @@ export const CommercialDraftingWorkspace = () => {
         {Object.values(workspace.limits.truncated).some(Boolean) && <p role="status" className="mt-2 font-semibold">Some records or choices were truncated at {workspace.limits.pageSize}. These are bounded results, not an exhaustive absence claim.</p>}
       </div>
       {canManage && <div className="mb-6 flex flex-wrap gap-2" aria-label="Create commercial drafts">
-        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => startDraft('contract')}>New contract / SOW</button>
-        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => startDraft('engagement')}>New {engagementTitle.toLowerCase()}</button>
-        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => startDraft('purchaseOrder')}>New purchase order</button>
-        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => startDraft('milestone')}>New draft milestone</button>
+        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('contract')}>New contract / SOW</button>
+        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('engagement')}>New {engagementTitle.toLowerCase()}</button>
+        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('purchaseOrder')}>New purchase order</button>
+        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('milestone')}>New draft milestone</button>
       </div>}
       {draft && <section className={`${panelClass} mb-6`} aria-label="Commercial draft editor">
         <h2 className="mb-4 text-lg font-bold">{title}</h2>
@@ -481,7 +538,7 @@ export const CommercialDraftingWorkspace = () => {
             <p className="mt-4 text-xs text-slate-600">Amounts are entered and sent as decimal strings with up to 14 whole digits and 4 decimal places. No browser financial totals are calculated.</p>
             <button className={`${buttonClass} mt-4 bg-primary text-white`} type="submit">{state.saving ? 'Saving draft…' : draft.kind === 'revision' ? (draft.termReviewPolicyId ? 'Save contract term proposal' : 'Append contract revision') : 'Save draft'}</button>
           </fieldset>
-          <button className={`${buttonClass} mt-3 sm:ml-3`} type="button" disabled={state.saving} onClick={closeDraft}>Discard draft</button>
+          <button className={`${buttonClass} mt-3 sm:ml-3`} type="button" disabled={state.saving} onClick={() => requestAction('discard')}>Discard draft</button>
         </form>
       </section>}
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">
@@ -501,9 +558,9 @@ export const CommercialDraftingWorkspace = () => {
           {detail?.status === 'error' && <><p role="alert">Contract versions could not be loaded. No version history is being shown.</p><button type="button" className={`${buttonClass} mt-3`} onClick={() => inspect(detail.id)}>Retry contract versions</button></>}
           {detail?.status === 'ready' && detail.value && <>
             <h3 className="mb-3 break-words font-bold">{detail.value.number}</h3>
-            {canManage && <button type="button" className={`${buttonClass} mb-4`} disabled={state.saving || state.uncertain} onClick={() => startDraft('revision')}>Append effective revision</button>}
+            {canManage && <button type="button" className={`${buttonClass} mb-4`} disabled={state.saving || state.uncertain} onClick={() => requestAction('revision')}>Append effective revision</button>}
             {state.context && <ContractTermReviewPanel key={state.generation+'-'+detail.id} contractId={detail.id} context={state.context}
-              savedId={state.termProposal?.contractId===detail.id ? state.termProposal.id : undefined} onPublish={reload} onPolicy={id=>{
+              savedId={state.termProposal?.contractId===detail.id ? state.termProposal.id : undefined} onPublish={refreshAfterPublish} onPolicy={id=>{
                 const owner=live.current;
                 if (current(owner) && owner.generation===state.generation && owner.detail?.id===detail.id && owner.detail.value) {
                   publish({...owner,detail:{...owner.detail,value:{...owner.detail.value,termReviewPolicyId:id??undefined}}});

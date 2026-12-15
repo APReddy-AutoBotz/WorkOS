@@ -23,6 +23,12 @@ WorkOS deterministically resolves commercial terms, values approved evidence acr
 - Retainer: period capacity/value consumption, rollover/expiry and overage.
 - Managed service: configured service units/tickets/shifts with optional time/cost evidence.
 
+### Protect unfinished commercial drafts
+
+In the commercial draft editor, compare entered values with the initial blank or prefilled terms. Include document links and nested schedules. Before replacing, discarding or reloading a changed contract, revision, engagement, purchase order or milestone, show the consequence and focus the safe choice. Cancellation preserves the editor. Confirmation applies only to the reviewed action in the same active scope. A server publication must leave any other open draft available for review.
+
+Request the browser’s exit warning for changed drafts, pending submissions and uncertain outcomes. Never persist local terms for recovery or automatically repeat a submission. Access loss clears private data immediately. If a save needs reconciliation, discarding the editor must keep creation disabled until a successful server read.
+
 ### Fixed-fee contract schedules
 
 In Commercial Drafting, add installments to a fixed-fee contract or its next version. Enter due dates within the contract term in chronological order. Amounts use contract currency and support four decimal places. A populated schedule must reconcile to the full contract value. An empty schedule represents terms still to be scheduled. Inspect the contract version history to recover earlier due dates and amounts. Contract read and manage permissions govern inspection and revision. Each saved version retains its own schedule in the protected commercial audit history.
