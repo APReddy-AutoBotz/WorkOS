@@ -1498,6 +1498,10 @@ WOS-APR-004, WOS-IAM-005 and WOS-NFR-UX-001/002/003. [Delegation review](../../s
 
 WOS-APR-006, WOS-IAM-005 and WOS-NFR-UX-001/002/005. [Rejection review](../../src/components/RejectionReview.tsx) shows direct approval and leave decisions in context and confirms the returned ID, decision and trimmed reason. The [approval journey](../../tests/legacy-approval-scope-browser-smoke.mjs) covers keyboard focus, cancellation, blank input, scope changes, refusal and late responses. The [calendar journey](../../tests/calendar-leave-journey-browser-smoke.mjs) verifies narrow layout, dates, cancellation and retained history. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-rejection-review)
 
+### Invoice draft inspection before review
+
+WOS-INV-005/006 and WOS-NFR-UX-001/002/005. The [submission form](../../src/components/InvoiceBatchApprovalWorkspace.tsx) displays the signed control total, retained evidence and ordered stages of the effective policy. Starting a new inspection invalidates the previous confirmation. Changing drafts clears the reason and policy selection. The [invoice journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) interrupts the source read, checks the form at 360 pixels, retries, changes the selection, rejects an overlong reason and recovers a lost submission receipt. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions)
+
 ### Single invoice stage decisions and withdrawals
 
 WOS-INV-002, WOS-INV-005, WOS-INV-006, WOS-APR-006, WOS-IAM-005 and WOS-NFR-UX-001/002/005. [Review actions](../../src/components/InvoiceReviewActions.tsx) show the retained amount, actor, delegation and evidence before a write. [Response tests](../../tests/invoice-approval-service-smoke.mjs) check signed decimal totals, state, currency, lineage and count. The [invoice journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) covers reviewer scope, cancellation, reinspection, delegate confirmation and stale requester recovery. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions)

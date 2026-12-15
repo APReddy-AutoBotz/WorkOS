@@ -202,6 +202,10 @@ Reverting the client removes the review step. It cannot undo a financial transit
 
 Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
 
+Before submitting a draft, inspect the lines and signed total. Compare the selected policy version, effective date and ordered reviewers. The list shows configured stages. The server checks current authority and any eligible delegation. Submission starts review without exporting the invoice.
+
+If inspection fails, retry **Inspect invoice Draft source** for the same draft. The reason stays in the form. Check the refreshed evidence before confirming again. Changing the draft clears the reason, policy selection and confirmation. If a submission response is interrupted, use **Read original invoice approval receipt** before considering another request.
+
 1. Inspect a pending invoice as the named reviewer or eligible delegate. Check the stage, acting role, binding where applicable, retained currency and signed total. Expand the batch lines to compare each amount, item, event and source. A mismatch in a current review blocks inspection. Reload and investigate the retained evidence before proceeding.
 2. Select a decision and enter a reason. Cancel or press Escape. Verify focus returns and no write occurs. Reinspect and verify the fields are empty. A previous reviewer without current stage authority must see a read-only message.
 3. Only the original requester in the retained role with submission access may confirm withdrawal, including for a stale review. Inspect the returned Draft before resubmitting. If acknowledgement is lost, use **Read original invoice approval receipt** and reconcile the original request before considering another action.
