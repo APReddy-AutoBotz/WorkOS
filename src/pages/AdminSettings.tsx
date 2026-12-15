@@ -12,9 +12,9 @@ import {
 } from 'lucide-react';
 import { ApiClientError, isDemoFallbackAllowed } from '../services/apiClient';
 import { capturePermissionContext } from '../services/permissionContext';
-import { businessRules, sameRules } from '../../shared/deployment-business-rules.mjs';
+import { sameRules } from '../../shared/deployment-business-rules.mjs';
 import { BusinessRuleComparison, type RuleReview } from '../components/admin/BusinessRuleComparison';
-import { cn } from '../lib/utils';
+import { BusinessRuleFields, validBusinessRuleDraft, type BusinessRuleDraft } from '../components/admin/BusinessRuleFields';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
 import { PermissionSettings } from '../components/admin/PermissionSettings';
@@ -41,7 +41,7 @@ export const AdminSettings = () => {
 };
 
 const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
-  const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [settings, setSettings] = useState<BusinessRuleDraft | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -56,7 +56,7 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
   const [review, setReview] = useState<RuleReview | null>(null);
   const [periodDeparture, setPeriodDeparture] = useState<PeriodDeparture>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const latestSettings = useRef<SystemSettings | null>(null);
+  const latestSettings = useRef<BusinessRuleDraft | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmState | null>(null);
@@ -144,7 +144,7 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
     }
   };
 
-  const editRules = (next: SystemSettings) => {
+  const editRules = (next: BusinessRuleDraft) => {
     if (!isCurrent() || review || refreshing) return;
     latestSettings.current = next;
     setSettings(next);
@@ -154,7 +154,7 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
   const handleSave = async () => {
     if (!settings || !baseline || saving.current || review || refreshing || !canConfigure || !isCurrent()) return;
     const submitted = settings;
-    if (!businessRules.safeParse(submitted).success) {
+    if (!validBusinessRuleDraft(submitted)) {
       setNotice({type: 'danger', message: 'Check utilization thresholds (0–300%), bench threshold (0–100%) and weekly hours (1–168).'});
       return;
     }
@@ -250,7 +250,8 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
       document.getElementById(event.currentTarget.hash.slice(1))?.focus();
     }
   };
-  const canSave = canConfigure && !refreshing && !review && saveStatus !== 'saving';
+  const complete = validBusinessRuleDraft(settings);
+  const canSave = canConfigure && complete && !refreshing && !review && saveStatus !== 'saving';
 
   return (
     <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
@@ -302,12 +303,12 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-light pb-4">
           <div>
             <h2 id="admin-rules-title" className="text-lg">Business rules</h2>
-            <p className="text-sm">These rules apply to the entire deployment, across all organizations and legal entities.</p>
+            <p className="text-sm">These rules apply to all organizations and legal entities in this deployment.</p>
           </div>
                   <button
                     onClick={handleSave}
                     disabled={!canSave}
-                    className="btn-primary py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-primary/20"
+                    className="btn-primary inline-flex min-h-11 items-center justify-center gap-2 px-5 max-sm:w-full"
                   >
                     {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'success' ? 'Settings Saved' : <><Save size={16} /> Save Changes</>}
                   </button>
@@ -325,108 +326,14 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
               document.getElementById('admin-rules')?.focus();
             }} />
         )}
-        <fieldset disabled={!canConfigure || !!review || refreshing} className="min-w-0 grid grid-cols-1 md:grid-cols-2 gap-8">
-                  <div className="space-y-6">
-                     <h4 className="text-sm font-bold text-heading flex items-center gap-2">
-                        <BarChart3 size={14} /> Utilization Bands
-                     </h4>
-                     <div className="space-y-4">
-                        <div className="space-y-1.5">
-                           <label htmlFor="utilizationThresholdHigh" className="text-sm font-semibold text-heading">Over-allocation Trigger (%)</label>
-                           <input
-                              id="utilizationThresholdHigh" type="number"
-                              value={settings.utilizationThresholdHigh}
-                              onChange={(e) => editRules({...settings, utilizationThresholdHigh: Number(e.target.value)})}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                           />
-                           <p className="text-xs text-slate-600 font-medium">Threshold above which resources are marked as 'Overallocated'.</p>
-                        </div>
-                        <div className="space-y-1.5">
-                           <label htmlFor="utilizationThresholdLow" className="text-sm font-semibold text-heading">Balanced Floor (%)</label>
-                           <input
-                              id="utilizationThresholdLow" type="number"
-                              value={settings.utilizationThresholdLow}
-                              onChange={(e) => editRules({...settings, utilizationThresholdLow: Number(e.target.value)})}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                           />
-                           <p className="text-xs text-slate-600 font-medium">Lower bound for 'Balanced' utilization band.</p>
-                        </div>
-                        <div className="space-y-1.5">
-                           <label htmlFor="benchThreshold" className="text-sm font-semibold text-heading">Bench Threshold (%)</label>
-                           <input
-                              id="benchThreshold" type="number"
-                              value={settings.benchThreshold}
-                              onChange={(e) => editRules({...settings, benchThreshold: Number(e.target.value)})}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                           />
-                           <p className="text-xs text-slate-600 font-medium">Resources at or below this are marked as 'On Bench'.</p>
-                        </div>
-                     </div>
-                  </div>
-
-                  <div className="space-y-6">
-                     <h4 className="text-sm font-bold text-heading flex items-center gap-2">
-                        <Clock size={14} /> Timesheet Policy
-                     </h4>
-                     <div className="space-y-4">
-                        <div className="space-y-1.5">
-                           <label htmlFor="expectedWeeklyHours" className="text-sm font-semibold text-heading">Expected Weekly Hours</label>
-                           <input
-                              id="expectedWeeklyHours" type="number"
-                              value={settings.expectedWeeklyHours}
-                              onChange={(e) => editRules({...settings, expectedWeeklyHours: Number(e.target.value)})}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                           />
-                           <p className="text-xs text-slate-600 font-medium">Used as divisor for Actual Utilization calculations.</p>
-                        </div>
-                        <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl mt-4 group">
-                           <div>
-                              <p className="text-xs font-bold text-heading">Block Over-allocation</p>
-                              <p className="text-xs text-slate-600 font-medium">When ON, allocations above the high threshold are blocked.</p>
-                           </div>
-                           <button
-                             type="button" role="switch" aria-checked={Boolean(settings.blockOverAllocation)} aria-label="Block Over-allocation"
-                             onClick={() => editRules({...settings, blockOverAllocation: !settings.blockOverAllocation})}
-                             className={cn(
-                               "w-10 shrink-0 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
-                               settings.blockOverAllocation ? "bg-primary" : "bg-slate-300"
-                             )}
-                           >
-                              <div className={cn(
-                                "absolute top-1 w-3 h-3 bg-white rounded-full transition-all shadow-sm",
-                                settings.blockOverAllocation ? "right-1" : "left-1"
-                              )} />
-                           </button>
-                        </div>
-
-                        <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl mt-4 group">
-                           <div>
-                              <p className="text-xs font-bold text-heading">Admin Demo Submission Mode</p>
-                              <p className="text-xs text-slate-600 font-medium">When ON, Admins can self-submit timesheets for testing.</p>
-                           </div>
-                           <button
-                             type="button" role="switch" aria-checked={Boolean(settings.demoSubmissionMode)} aria-label="Admin Demo Submission Mode"
-                             onClick={() => editRules({...settings, demoSubmissionMode: !settings.demoSubmissionMode})}
-                             className={cn(
-                               "w-10 shrink-0 h-5 rounded-full relative transition-all duration-300 shadow-inner cursor-pointer",
-                               settings.demoSubmissionMode ? "bg-primary" : "bg-slate-300"
-                             )}
-                           >
-                              <div className={cn(
-                                "absolute top-1 w-3 h-3 bg-white rounded-full transition-all shadow-sm",
-                                settings.demoSubmissionMode ? "right-1" : "left-1"
-                              )} />
-                           </button>
-                        </div>
-                     </div>
-                  </div>
-        </fieldset>
+        <BusinessRuleFields draft={settings} edit={editRules} disabled={!canConfigure || !!review || refreshing} />
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-4">
           <p className="text-sm" role="status">
-            {review ? 'Resolve the comparison above before saving.' : !sameRules(settings, baseline)
+            {review ? 'Resolve the comparison above before saving.' : !complete
+              ? 'Correct the highlighted values before saving.' : !sameRules(settings, baseline)
               ? 'Unsaved changes apply across the deployment when saved.' : 'All six rules are saved together.'}
           </p>
-          <button type="button" onClick={handleSave} disabled={!canSave} className="btn-secondary">Save business rules</button>
+          <button type="button" onClick={handleSave} disabled={!canSave} className="btn-secondary min-h-11 max-sm:w-full disabled:cursor-not-allowed disabled:opacity-50">Save business rules</button>
         </div>
       </section>
       )}

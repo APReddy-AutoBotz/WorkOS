@@ -183,6 +183,8 @@ Restore the previous frontend bundle to roll back the interface. Keep grant reco
 
 ## Verify deployment business rules
 
+Use a disposable PostgreSQL database and Chromium. Run `node tests/settings-save-outcomes-browser-smoke.mjs`, `node tests/settings-audit-postgres-smoke.mjs` and `npm run test:native-forecast-postgres`. Clear each number and check the field message and both disabled save controls. Enter zero for a threshold and check that it persists. Check the forecast warning with an inverted range. Interrupt the response to a valid save after clearing the same field. Choose **Your draft · Not entered** and merge. The blank must remain unsaved and the server must retain the submitted value. To revert the form, restore Administration and both business rule components together. Inspect the deployment audit before correcting any previously saved value.
+
 After editing a rule in Chromium, reload and cancel the browser warning. Check that the edit remains and no save was sent. Revert the edit or verify the saved values and confirm a clean reload. Browsers control when they display this warning.
 
 For in-app navigation, choose **Keep editing** or press Escape to stay on the form. **Discard edits and leave** continues to the original destination. If a save was already sent, verify the current settings and audit history before retrying. Section links stay within Administration. Save before switching scope or signing out. Confirm a return through Back or Forward reloads saved rules after a discard.

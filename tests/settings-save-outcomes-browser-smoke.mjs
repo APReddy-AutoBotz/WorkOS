@@ -70,7 +70,60 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await high.waitFor();
    const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
    assert.equal(await guarded(),false,'a clean business rules form must not block browser exit');
+   const form = page.getByRole('region',{name:'Business rules', exact:true});
+   const headerSave = form.getByRole('button',{name:'Save Changes', exact:true});
+   const footerSave = form.getByRole('button',{name:'Save business rules', exact:true});
+   for (const width of [320, 390, 720, 768, 1024, 1280]) {
+     await page.setViewportSize({width, height:950});
+     assert.ok(await form.evaluate(node => node.scrollWidth <= node.clientWidth &&
+       node.getBoundingClientRect().right <= innerWidth + 1), 'rules fit at ' + width);
+     const controls = form.locator('input[type=number],button');
+     assert.equal(await controls.count(), 8);
+     assert.ok(await controls.evaluateAll(nodes => nodes.every(node => {
+       const rect = node.getBoundingClientRect();
+       return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth + 1;
+     })), 'all six rules and both save buttons fit at ' + width);
+     if (process.env.WORKOS_BROWSER_SCREENSHOT && [320,768,1280].includes(width))
+       await form.screenshot({ path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/, '-rules-'+width+'.png') });
+   }
+   await page.setViewportSize({width:320, height:800});
+   for (const [label, max, minimum] of [
+     ['Over-allocation Trigger (%)',300,0], ['Balanced Floor (%)',300,0],
+     ['Bench Threshold (%)',100,0], ['Expected Weekly Hours',168,1],
+   ]) {
+     const field = form.getByLabel(label,{exact:true});
+     const original = await field.inputValue();
+     await field.clear();
+     assert.equal(await field.inputValue(), '', label + ' must stay blank until a value is entered');
+     assert.equal(await guarded(), true);
+     assert.equal(await field.getAttribute('aria-invalid'), 'true');
+     assert.ok(await headerSave.isDisabled() && await footerSave.isDisabled());
+     const problem = form.getByRole('alert');
+     assert.ok((await field.getAttribute('aria-describedby')).split(' ').includes(await problem.getAttribute('id')));
+     assert.match(await problem.textContent(), new RegExp('Required. Enter '+minimum+'–'+max));
+     assert.ok(await form.evaluate(node => node.scrollWidth <= node.clientWidth));
+     await field.fill(String(max+1));
+     assert.equal(await field.getAttribute('aria-invalid'), 'true');
+     assert.ok(await headerSave.isDisabled() && await footerSave.isDisabled());
+     await field.fill(String(minimum - 1));
+     assert.ok(await headerSave.isDisabled() && await footerSave.isDisabled());
+     for (const value of [minimum,minimum+0.25,max]) {
+       await field.fill(String(value));
+       assert.equal(await field.inputValue(), String(value));
+       assert.ok(await headerSave.isEnabled() && await footerSave.isEnabled());
+       assert.notEqual(await field.getAttribute('aria-invalid'), 'true');
+     }
+     await field.fill(original);
+     assert.equal(await guarded(), false);
+   }
    const originalHigh = await high.inputValue();
+   await high.fill('0');
+   await form.getByText(/Forecast bands will be unavailable/).waitFor();
+   assert.ok(await headerSave.isEnabled(), 'forecast advice does not change the settings contract');
+   await high.fill(originalHigh);
+   assert.equal(await form.getByText(/Forecast bands will be unavailable/).count(), 0);
+   assert.equal(saveCount,0);
+   await page.setViewportSize({width:1600, height:1200});
    await high.fill('116');
    assert.equal(await guarded(),true,'protect an unsaved business rule during browser exit');
    const dismissExit = page.waitForEvent('dialog').then(async dialog => {
@@ -278,6 +331,23 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal((await latest()).utilizationThresholdHigh,148);
    assert.equal(await high.inputValue(),'148');
 
+   // A cleared draft is still distinct from a submitted value during receipt recovery.
+   await high.fill('148.5');
+   await bench.fill('0');
+   const cleared = await pendingSave();
+   const sent = saveCount;
+   await high.clear();
+   assert.equal((await cleared.fetch()).status(),200);
+   await cleared.abort('connectionreset');
+   await recovery.getByRole('radio',{name:'Your draft · Not entered'}).click();
+   await recovery.getByRole('button',{name:'Merge into draft'}).click();
+   assert.equal(await high.inputValue(),'');
+   assert.ok(await save.isDisabled() && await footerSave.isDisabled());
+   assert.equal(await guarded(),true);
+   const persisted = await latest();
+   assert.equal(persisted.utilizationThresholdHigh,148.5);
+   assert.equal(persisted.benchThreshold,0);
+   assert.equal(saveCount,sent);
    await high.fill('149');
    const newEdit=await pendingSave();
    await high.fill('151');
