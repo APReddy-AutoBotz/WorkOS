@@ -1,6 +1,6 @@
 import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
 import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { InvoiceLineReversal } from './InvoiceLineReversal';
 import { ProviderDeliveryReview } from './ProviderDeliveryReview';
 import { ApiClientError } from '../services/apiClient';
@@ -103,6 +103,21 @@ const InvoiceCsvEngagement = ({
     onLockChange(busy || !!pending);
     return () => onLockChange(false);
   }, [busy, pending, onLockChange]);
+  const render=Symbol();
+  const latest=useRef(render);
+  useLayoutEffect(()=>{latest.current=render;});
+  const active=()=>mounted.current && latest.current===render && !inFlight.current;
+  // Clear the previous inspection before an asynchronous refresh. Its confirmation,
+  // reason, schema and download must never authorize actions for the next result.
+  const retireInspection=()=>{
+    setSource(null);
+    setVersion('');
+    setConfirmed(false);
+    setReason('');
+    setVerified(null);
+    setLastRequestId('');
+    setNotificationStatus('');
+  };
   const clear = (message: string) => {
     ++generation.current;
     context.current = null;
@@ -115,14 +130,8 @@ const InvoiceCsvEngagement = ({
     setNext(null);
     setLoaded(false);
     setSelected('');
-    setSource(null);
-    setVersion('');
-    setConfirmed(false);
-    setReason('');
+    retireInspection();
     setPending(null);
-    setVerified(null);
-    setLastRequestId('');
-    setNotificationStatus('');
     setBusy(false);
     setNotice(message);
   };
@@ -147,7 +156,7 @@ const InvoiceCsvEngagement = ({
     };
   }, [engagementId]);
   const run = async (fn: (c: RateContext) => Promise<void>) => {
-    if (inFlight.current) return;
+    if (!active()) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
       return;
@@ -171,8 +180,11 @@ const InvoiceCsvEngagement = ({
         );
     } finally {
       if (mounted.current && generation.current === n) {
-        inFlight.current = false;
-        setBusy(false);
+        if (!isRateContextCurrent(c)) clear('Account, role or scope changed. Reload.');
+        else {
+          inFlight.current = false;
+          setBusy(false);
+        }
       }
     }
   };
@@ -205,16 +217,25 @@ const InvoiceCsvEngagement = ({
   });
   const load = () =>
     void run(async (c) => {
+      retireInspection();
+      setSelected('');
+      setLoaded(false);
+      setDrafts([]);
+      setNext(null);
+      setCorrections([]);
+      setCorrectionNext(null);
       const x = await invoiceDrafts.list(c);
-      setDrafts(x.batches);setCorrections([]);setCorrectionNext(null);
+      setDrafts(x.batches);
       setNext(x.nextAfter);
       setLoaded(true);
-      setSelected('');
-      setSource(null);
-      setVerified(null);
-      setConfirmed(false);
     });
   const findCorrections=(after:string|null)=>void run(async c=>{
+    if (!after) {
+      retireInspection();
+      setSelected('');
+      setCorrections([]);
+      setCorrectionNext(null);
+    }
     const page=await invoiceCsv.correctionBatches(engagementId,after,c);
     setCorrections(old=>after?[...old,...page.batches]:page.batches);
     setCorrectionNext(page.nextAfter);
@@ -231,11 +252,10 @@ const InvoiceCsvEngagement = ({
   const inspect = () => {
     if (selected)
       void run(async (c) => {
+        retireInspection();
         const x = await invoiceCsv.source(selected, c);
         if (x.engagementId !== engagementId) throw Error('Engagement changed');
         setSource(x);
-        setConfirmed(false);
-        setVerified(null);
       });
   };
   const perform = (op: InvoiceCsvOperation) => {
@@ -246,6 +266,7 @@ const InvoiceCsvEngagement = ({
       setNotificationStatus('');
       try {
         const x = await invoiceCsv.run(op, c);
+        if (!isRateContextCurrent(c)) return;
         setPending(null);
         setLoaded(false);
         setSource(null);
@@ -272,6 +293,7 @@ const InvoiceCsvEngagement = ({
     if (pending)
       void run(async (c) => {
         const x = await invoiceCsv.run(pending, c, true);
+        if (!isRateContextCurrent(c)) return;
         setPending(null);
         setLoaded(false);
         setSource(null);
@@ -287,7 +309,9 @@ const InvoiceCsvEngagement = ({
   const retrieve = () => {
     if (source?.artifactId)
       void run(async (c) => {
+        setVerified(null);
         const x = await invoiceCsv.artifact(source.artifactId!, c);
+        if (!isRateContextCurrent(c)) return;
         if (x.artifact.batchId !== source.id) throw Error('Batch changed');
         setVerified(x);
         setNotice('The retained artifact bytes and checksum were verified.');
@@ -315,18 +339,15 @@ const InvoiceCsvEngagement = ({
       setNotice('Provider receipt is still pending. Retry the same reservation.');
     }
   });
+  const readyToExport=!!source && source.id===selected && source.state==='Approved' && !source.providerReserved &&
+    source.sourceCurrent && !!source.approvalId && !!source.finalTransitionId && !!source.lineageHash &&
+    !!source.control && version===invoiceSchemaFor(source) && confirmed && reason.trim().length>=3 && reason.trim().length<=1000;
   const create = (provider=false) => {
     if (
       !source ||
-      source.state !== 'Approved' ||
-      !source.sourceCurrent ||
-      !source.approvalId ||
-      !source.finalTransitionId ||
-      !source.lineageHash ||
-      !source.control ||
-      version !== invoiceSchemaFor(source) ||
-      !confirmed ||
-      reason.trim().length < 3
+      !readyToExport ||
+      !active() || !!pending ||
+      !source.approvalId || !source.finalTransitionId || !source.lineageHash || !source.control
     )
       return;
     const op: InvoiceCsvOperation = {
@@ -355,6 +376,7 @@ const InvoiceCsvEngagement = ({
     else perform(op);
   };
   const download = () => {
+    if (!active() || pending) return;
     if (!verified || !context.current || !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
       return;
@@ -370,6 +392,7 @@ const InvoiceCsvEngagement = ({
   const checkNotification = () => {
     if (lastRequestId)
       void run(async (c) => {
+        setNotificationStatus('');
         const x = await invoiceCsv.notificationStatus(lastRequestId, c);
         const notification = {
           Recorded: 'Notification event recorded.',
@@ -476,9 +499,10 @@ const InvoiceCsvEngagement = ({
               value={selected}
               disabled={busy || !!pending}
               onChange={(e) => {
+                if (!active() || pending) return;
+                retireInspection();
+                setNotice('');
                 setSelected(e.target.value);
-                setSource(null);
-                setVerified(null);
               }}
             >
               <option value="">Choose a batch</option>
@@ -591,16 +615,19 @@ const InvoiceCsvEngagement = ({
                   <label>
                     Export reason
                     <input
-                      aria-label="Invoice CSV reason"
+                      aria-label="Invoice CSV reason" maxLength={1000}
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
                     />
                   </label>
-                  <button type="button" onClick={()=>create()}>
+                  <p className="text-sm text-slate-600">{source.sourceCurrent?
+                    'Choose the schema, confirm the inspection and enter a reason of at least three characters.':
+                    'The source is no longer current. Inspect the batch again before exporting.'}</p>
+                  <button type="button" disabled={!readyToExport} onClick={()=>create()}>
                     Accept invoice CSV artifact
                   </button>
                   {source.provider && hasRatePermission('commercial.invoice_export.deliver') &&
-                    <button type="button" disabled={!source.sourceCurrent || !confirmed || !version || reason.trim().length<3}
+                    <button type="button" disabled={!readyToExport}
                       onClick={()=>create(true)}>Reserve finance provider export</button>}
                 </fieldset>
               )}

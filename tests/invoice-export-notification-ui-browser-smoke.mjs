@@ -1125,7 +1125,58 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi
             .getByLabel('I inspected the final approval, retained lineage and control total')
             .check();
-          await exportUi.getByLabel('Invoice CSV reason').fill('Synthetic export');
+          const exportButton=name=>exportUi.getByRole('button',{name,exact:true});
+          const inspectExport=exportButton('Inspect invoice export source');
+          const loadExports=exportButton('Load invoice export batches');
+          const acceptExport=exportButton('Accept invoice CSV artifact');
+          const schemaSelect=exportUi.getByLabel('Invoice CSV schema');
+          const consent=exportUi.getByLabel('I inspected the final approval, retained lineage and control total');
+          const exportReason=exportUi.getByLabel('Invoice CSV reason');
+          const sourcePath='/api/v1/invoice-csv/batches/'+draft.batch.id;
+          const acceptedWrites=[];
+          requester.p.on('request',request=>{
+            if (request.method()==='POST' && new URL(request.url()).pathname==='/api/v1/invoice-csv/exports')
+              acceptedWrites.push(request.postDataJSON().requestId);
+          });
+          await exportReason.fill('First review only');
+          assert.equal(await acceptExport.isEnabled(),true);
+          const staleAccept=await acceptExport.elementHandle();
+          await requester.p.route('**'+sourcePath,r=>r.abort('failed'),{times:1});
+          await inspectExport.click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await acceptExport.count(),0,'failed source reinspection must retire the prior approval and export controls');
+          await inspectExport.click();
+          await schemaSelect.waitFor();
+          assert.equal(await schemaSelect.inputValue(),'');
+          assert.equal(await exportReason.inputValue(),'');
+          assert.equal(await consent.isChecked(),false);
+          assert.equal(await acceptExport.isDisabled(),true);
+          assert.equal(await staleAccept.evaluate(el=>el.isConnected),false);
+          await schemaSelect.selectOption('workos.invoice-tm-csv/1');
+          await consent.check();
+          await exportReason.fill('  x  ');
+          assert.equal(await acceptExport.isDisabled(),true);
+          await exportReason.fill('Only for this review');
+          const batchSelector=exportUi.getByLabel('Invoice export batch');
+          await batchSelector.selectOption('');
+          assert.equal(await acceptExport.count(),0);
+          await batchSelector.selectOption(draft.batch.id);
+          await inspectExport.click();
+          await schemaSelect.waitFor();
+          assert.equal(await exportReason.inputValue(),'');
+          assert.equal(await consent.isChecked(),false);
+          await requester.p.route('**'+route+'/batches*',r=>r.abort('failed'),{times:1});
+          await loadExports.click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await batchSelector.count(),0,'failed queue refresh retires the previous list');
+          assert.equal(await acceptExport.count(),0);
+          assert.deepEqual(acceptedWrites,[]);
+          await loadExports.click();
+          await batchSelector.selectOption(draft.batch.id);
+          await inspectExport.click();
+          await schemaSelect.selectOption('workos.invoice-tm-csv/1');
+          await consent.check();
+          await exportReason.fill('Synthetic export');
           await pool.query(
             "create function synthetic_ui_event_refusal()returns trigger language plpgsql as $$begin raise exception 'Synthetic event refusal' using errcode='INC02';end$$;create trigger synthetic_ui_event_refusal before insert on invoice_export_notice_events for each row execute function synthetic_ui_event_refusal()",
           );
@@ -1147,6 +1198,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Accept invoice CSV artifact' }).click();
           await exported;
           await exportUi.getByText(/may still be in flight/).waitFor();
+          assert.equal(await loadExports.isDisabled(),true);
+          assert.equal(await inspectExport.isDisabled(),true);
+          assert.deepEqual(acceptedWrites,[artifact.requestId]);
+          await requester.p.route('**/api/v1/invoice-csv/receipts/'+artifact.requestId,r=>r.abort('failed'),{times:1});
+          await exportButton('Read original invoice export receipt').click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await loadExports.isDisabled(),true);
+          assert.equal(await exportButton('Read original invoice export receipt').isEnabled(),true);
+          assert.deepEqual(acceptedWrites,[artifact.requestId]);
           ew = wait(requester.p, '/api/v1/invoice-csv/receipts/' + artifact.requestId);
           await exportUi.getByRole('button', { name: 'Read original invoice export receipt' }).click();
           assert.equal((await body(ew)).artifact.id, artifact.id);
@@ -1230,6 +1290,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ew = wait(requester.p, '/api/v1/invoice-csv/batches/' + draft.batch.id);
           await exportUi.getByRole('button', { name: 'Inspect invoice export source' }).click();
           assert.equal((await body(ew)).batch.state, 'Exported');
+          assert.equal(await exportButton('Check invoice notification status').count(),0);
+          assert.equal(await exportUi.getByText('Notification event recorded.').count(),0);
           ew = wait(requester.p, '/api/v1/invoice-csv/artifacts/' + artifact.id);
           await exportUi.getByRole('button', { name: 'Retrieve retained invoice CSV' }).click();
           assert.equal((await body(ew)).artifact.sha256, artifact.sha256);
@@ -1240,6 +1302,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await readFile(await (await redownload).path()),
             Buffer.from(artifact.payloadBase64, 'base64'),
           );
+          const downloadAgain=exportButton('Download verified invoice CSV');
+          await requester.p.route('**/api/v1/invoice-csv/artifacts/'+artifact.id,async route=>{
+            const response=await route.fetch();
+            const actual=await response.json();
+            actual.artifact.sha256='0'.repeat(64);
+            await route.fulfill({response,json:actual});
+          },{times:1});
+          await exportButton('Retrieve retained invoice CSV').click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await downloadAgain.count(),0,'a failed retrieval cannot leave previously verified bytes downloadable');
+          await exportButton('Retrieve retained invoice CSV').click();
+          await downloadAgain.waitFor();
+          await requester.p.route('**'+sourcePath,r=>r.abort('failed'),{times:1});
+          await inspectExport.click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await downloadAgain.count(),0);
+          assert.equal(await exportButton('Retrieve retained invoice CSV').count(),0);
+          assert.deepEqual(acceptedWrites,[artifact.requestId]);
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');
