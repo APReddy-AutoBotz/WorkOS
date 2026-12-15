@@ -1,6 +1,5 @@
-// Synthetic browser acceptance. The production editor, authentication reader,
-// adminService and API client are deliberately NOT replaced. Only fetch is gated
-// so assertions inspect the exact production request headers, body and ordering.
+// The standard synthetic journey gates fetch to inspect request ordering.
+// The isolated PostgreSQL journey provides its own session and uses the real API.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {createBrowserRouter, RouterProvider, Link} from 'react-router-dom';
@@ -22,15 +21,18 @@ const session = (id = 'synthetic-admin-a', role = 'Admin', allowed = true) => ({
 });
 const initialScope = {organizationId: 'org-a', legalEntityId: 'legal-a'};
 const token = crypto.randomUUID();
-sessionStorage.setItem('workos_session', JSON.stringify(session('synthetic-admin-a', 'Admin', new URLSearchParams(window.location.search).get('access') !== 'none')));
-sessionStorage.setItem('workos_organization_scope', JSON.stringify(initialScope));
-sessionStorage.setItem('workos_api_token', token);
+const live=new URLSearchParams(window.location.search).get('live')==='1';
+if (!live) {
+  sessionStorage.setItem('workos_session', JSON.stringify(session('synthetic-admin-a', 'Admin', new URLSearchParams(window.location.search).get('access') !== 'none')));
+  sessionStorage.setItem('workos_organization_scope', JSON.stringify(initialScope));
+  sessionStorage.setItem('workos_api_token', token);
+}
 
 const emit = (event, key) => {
   if (event === 'storage') window.dispatchEvent(new StorageEvent('storage', {key, storageArea: sessionStorage, url: window.location.href}));
   else if (event) window.dispatchEvent(new Event(event));
 };
-window.fetch = (input, init = {}) => {
+if (!live) window.fetch = (input, init = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url, window.location.origin);
   const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const headers = Object.fromEntries(new Headers(init.headers || (input instanceof Request ? input.headers : undefined)).entries());
@@ -82,7 +84,7 @@ const router = createBrowserRouter([
 ]);
 const render = () => root.render(React.createElement(strict ? React.StrictMode : React.Fragment, null,
   React.createElement(RouterProvider, {router})));
-window.organizationProfileHarness = {
+if (!live) window.organizationProfileHarness = {
   pending, calls, unexpectedFetches, initialScope, syntheticToken: token,
   settle(id, result, status) {
     const index = pending.findIndex(call => call.id === id);

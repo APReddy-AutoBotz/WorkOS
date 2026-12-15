@@ -529,6 +529,12 @@ If a save is interrupted, choose **Check submitted version**. The editor checks 
 
 The editor shows the number of unsaved profile fields. **Reload profile** and links to another workspace ask you to review those changes. Choose **Keep editing** or press Escape to stay. If you leave during a save, check the effective version and audit history when you return. Closing the tab can also trigger a browser warning.
 
+#### Set an exchange rate
+
+In **Organization Profile**, choose the legal entity, enter a three-letter source currency and select the rate date. Choose **Inspect rate**. Check the currency pair and enter how many units of the base currency equal one unit of the source currency. Include the source reference and reason. Select **Save rate** or **Save rate revision**. Open **Rate history** to compare earlier entries.
+
+If the save is uncertain, choose **Check saved rate**. Verify who recorded a matching rate in the audit history. Use **Retry original request** only when offered. If the pair or revision has changed, review the differences before discarding the submission. To preview a conversion, select decimal places and a rounding rule. Previewing leaves the saved rate unchanged.
+
 #### Save business rules
 
 **Save Changes** and **Save business rules** submit the same deployment-wide settings. They affect every organization and legal entity.
