@@ -1,4 +1,4 @@
-import {useRef, useState, type FormEvent} from 'react';
+import {useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import {api, ApiClientError} from '../services/apiClient';
 import {assertOrganizationProfileContext, type OrganizationProfileContext} from '../services/organizationProfileScope';
 import {
@@ -6,6 +6,13 @@ import {
   type RateChange, type RatePreview, type RateSelection,
 } from '../services/exchangeRateReceipts';
 
+export type RateDeparture = {generation:number; changes:string[]; saving:boolean; unverified:boolean};
+type Props = {
+  context:OrganizationProfileContext;
+  current:()=>boolean;
+  generation:number;
+  onReview:(state:RateDeparture)=>void;
+};
 type Feedback = {message:string; error?:boolean};
 type Check = {command:RateChange; next:number; receiptId?:string; refused?:boolean; differs?:boolean; retryable?:boolean};
 const path = '/api/organization-setup/exchange-rates';
@@ -13,7 +20,7 @@ const input = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate
 const control = 'min-h-11 w-fit rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold disabled:opacity-50';
 const grid = 'grid min-w-0 items-end gap-3 [&_label]:min-w-0';
 
-export function ExchangeRatesPanel({context,current}: {context:OrganizationProfileContext; current:() => boolean}) {
+export function ExchangeRatesPanel({context,current,generation,onReview}: Props) {
   const [fromCurrency,setFrom] = useState('');
   const [rateOn,setRateOn] = useState(() => new Date().toISOString().slice(0,10));
   const [selection,setSelection] = useState<RateSelection>();
@@ -23,14 +30,73 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
   const [busy,setBusy] = useState(false);
   const [formEpoch,setFormEpoch] = useState(0);
   const inFlight = useRef(false);
+  // Old handlers cannot discard or submit a newer draft. Dispatched requests still belong
+  // to the captured generation through completion, even when a parent rerenders.
+  const render=Symbol();
+  const latest=useRef(render);
+  useLayoutEffect(()=>{latest.current=render;});
+  const active=()=>latest.current===render && current();
   const selected = selection?.versions[0];
   const changedBase = !!selected && selected.toCurrency!==selection?.baseCurrency;
-  const clear = () => {setSelection(undefined); setFeedback(undefined); setPreview(undefined);setChecking(undefined);};
+  const [changes,setChanges]=useState<string[]>([]);
+  const [discarding,setDiscarding]=useState(false);
+  const [outdated,setOutdated]=useState(false);
+  const sourceInput=useRef<HTMLInputElement>(null);
+  const cancelDiscard=useRef<HTMLButtonElement>(null);
+  const discardButton=useRef<HTMLButtonElement>(null);
+  const dirty=changes.length>0;
+  const saving=!!checking && busy;
+  const unverified=!!checking && !busy;
+  // Only field labels and submission state leave this panel. Never store draft values for recovery.
+  useLayoutEffect(()=>{
+    onReview({generation,changes,saving,unverified});
+  },[generation,changes,saving,unverified,onReview]);
+  useLayoutEffect(()=>{
+    if (discarding) cancelDiscard.current?.focus();
+  },[discarding]);
+
+  function changed(event:FormEvent<HTMLFormElement>) {
+    if (busy || checking || !active()) return;
+    const form=new FormData(event.currentTarget);
+    const fields=[];
+    if (form.get('rate')!==(changedBase?'':selected?.rate??'')) fields.push('Exchange rate');
+    if (form.get('sourceReference')!=='') fields.push('Rate source reference');
+    if (form.get('reason')!=='') fields.push('Rate change reason');
+    setChanges(fields);
+    setDiscarding(false);
+    if (!outdated) setFeedback(undefined);
+  }
+
+  function resetDraft() {
+    setChanges([]);
+    setDiscarding(false);
+    setOutdated(false);
+    setFormEpoch(epoch=>epoch+1);
+  }
+  function clear() {
+    resetDraft();
+    setSelection(undefined);
+    setFeedback(undefined);
+    setPreview(undefined);
+    setChecking(undefined);
+  }
+  function resolveDiscard(discard:boolean) {
+    if (!discarding || !active() || inFlight.current || checking) return;
+    if (discard) {
+      if (outdated) clear();
+      else {resetDraft();setFeedback(undefined);setPreview(undefined);}
+      requestAnimationFrame(()=>sourceInput.current?.focus());
+    } else {
+      setDiscarding(false);
+      requestAnimationFrame(()=>discardButton.current?.focus());
+    }
+  }
 
   async function run(action:()=>Promise<void>,pending?:Check) {
-    if (!current() || inFlight.current) return;
+    if (!active() || inFlight.current) return;
     inFlight.current=true;
     setBusy(true);
+    if (pending) setChecking({...pending,retryable:false});
     setFeedback(undefined);
     setPreview(undefined);
     try {await action();}
@@ -46,7 +112,10 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
         setFeedback({message:pending.refused?'The rate change was refused. Check the latest revision.':
           'Rate change could not be verified. Check the saved revision without submitting again.',error:true});
       } else {
-        if (status===409) setSelection(undefined);
+        if (status===409) {
+          if (dirty) setOutdated(true);
+          else setSelection(undefined);
+        }
         setFeedback({message:status===409?'The rate or base currency is unavailable or has changed. Inspect the date again.':
           'Could not verify the rate or conversion. Check your inputs and inspect the rate again.',error:true});
       }
@@ -77,13 +146,13 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
         receiptId?'Exchange-rate revision '+next+' saved.':'A matching rate is on file. Verify the author in the audit history.'});
     }
     setChecking(undefined);
-    setFormEpoch(epoch=>epoch+1);
+    resetDraft();
     setSelection(latest);
   }
 
   function read(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (checking) return;
+    if (!active() || checking || dirty) return;
     void run(async()=>{setSelection(undefined);await inspect();});
   }
 
@@ -98,7 +167,7 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
 
   function publish(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selection || checking || busy) return;
+    if (!active() || !selection || checking || busy || outdated || discarding) return;
     const form=new FormData(event.currentTarget);
     const parsed=rateChange.safeParse({
       fromCurrency,rateOn,expectedBaseCurrency:selection.baseCurrency,expectedId:selected?.id??null,
@@ -113,7 +182,7 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
 
   function calculate(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || changedBase || checking || busy) return;
+    if (!active() || !selected || changedBase || checking || busy || outdated || discarding) return;
     const form=new FormData(event.currentTarget);
     const parsed=conversion.safeParse({fromCurrency,rateOn,expectedId:selected.id,
       amount:form.get('amount'),precision:Number(form.get('precision')||NaN),rounding:form.get('rounding')});
@@ -132,18 +201,18 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
     <h2 id="exchange-rates-title" className="text-lg font-bold">Exchange rates</h2>
     <p className="mt-1 text-sm text-slate-600">Rates apply to the selected legal entity and exact date. Enter units of organization base currency per one unit of source currency.</p>
     <form onSubmit={read} aria-label="Inspect exchange rate" className="mt-4">
-      <fieldset disabled={busy || !!checking} className={grid+' sm:grid-cols-3'}>
-        <label className="text-sm font-semibold">Source currency<input className={input} value={fromCurrency}
-          onChange={event => {clear(); setFrom(event.target.value.toUpperCase());}} required maxLength={3} pattern="[A-Z]{3}"/></label>
+      <fieldset disabled={busy || !!checking || dirty} className={grid+' sm:grid-cols-3'}>
+        <label className="text-sm font-semibold">Source currency<input ref={sourceInput} className={input} value={fromCurrency}
+          onChange={event => {if (active() && !dirty && !checking && !inFlight.current) {clear(); setFrom(event.target.value.toUpperCase());}}} required maxLength={3} pattern="[A-Z]{3}"/></label>
         <label className="text-sm font-semibold">Rate date<input className={input} type="date" value={rateOn}
-          onChange={event => {clear(); setRateOn(event.target.value);}} required/></label>
+          onChange={event => {if (active() && !dirty && !checking && !inFlight.current) {clear(); setRateOn(event.target.value);}}} required/></label>
         <button className={control}>Inspect rate</button>
       </fieldset>
     </form>
-    {busy && <p role="status" className="mt-4 text-sm text-slate-600">Checking the dated rate…</p>}
+    {busy && <p role="status" className="mt-4 text-sm text-slate-600">{checking?'Verifying the submitted rate…':'Checking the dated rate…'}</p>}
     {feedback && <p className={'mt-4 rounded-lg p-3 text-sm '+(feedback.error?'bg-amber-50 text-amber-950':'bg-emerald-50 text-emerald-950')}
       role={feedback.error?'alert':'status'}>{feedback.message}</p>}
-    {checking && <div className="mt-3 flex flex-wrap gap-2">
+    {checking && !busy && <div className="mt-3 flex flex-wrap gap-2">
       <button type="button" className={control} disabled={busy}
         onClick={()=>void run(()=>inspect(checking),{...checking})}>Check saved rate</button>
       {checking.retryable && <button type="button" className={control} disabled={busy}
@@ -167,8 +236,8 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
           <div className="mt-1 text-slate-600">{row.sourceReference} · {row.reason}</div>
         </li>)}</ol>
       </details>}
-      {fromCurrency!==selection.baseCurrency && <form key={'change-'+formEpoch} onSubmit={publish} aria-label="Save exchange rate">
-        <fieldset disabled={busy || !!checking} className={grid+' sm:grid-cols-2'}>
+      {fromCurrency!==selection.baseCurrency && <form key={'change-'+formEpoch} onChange={changed} onSubmit={publish} aria-label="Save exchange rate">
+        <fieldset disabled={busy || !!checking || discarding || outdated} className={grid+' sm:grid-cols-2'}>
           <legend className="mb-2 font-semibold">{selected?'Revise rate':'Record rate'}</legend>
           <label className="text-sm font-semibold">Rate<input className={input} name="rate" required inputMode="decimal"
             pattern="(?:0|[1-9][0-9]{0,9})(?:[.][0-9]{1,12})?" defaultValue={changedBase?'':selected?.rate}/></label>
@@ -177,9 +246,30 @@ export function ExchangeRatesPanel({context,current}: {context:OrganizationProfi
           <button className="btn-primary min-h-11">{selected ? 'Save rate revision' : 'Save rate'}</button>
         </fieldset>
       </form>}
-      {selected && !changedBase && !checking && <form key={'preview-'+formEpoch} onSubmit={calculate}
+      {dirty && !checking && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        {discarding ? <div role="group" aria-label="Discard exchange-rate edits?" onKeyDown={event=>{
+          if (event.key==='Escape') {event.preventDefault();resolveDiscard(false);}
+        }}>
+          <p className="font-semibold">Discard the unsaved rate for {fromCurrency} to {selection.baseCurrency} on {rateOn}?</p>
+          <p className="mt-1">Your organization profile edits will stay in place.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" ref={cancelDiscard} className={control} onClick={()=>resolveDiscard(false)}>Keep editing</button>
+            <button type="button" className="min-h-11 rounded-lg bg-red-700 px-4 font-semibold text-white"
+              onClick={()=>resolveDiscard(true)}>Discard rate edits</button>
+          </div>
+        </div> : <div className="flex flex-wrap items-center justify-between gap-3">
+          <div role="status" className="min-w-0 flex-1 basis-52">
+            <strong>{outdated?'Rate needs another inspection':'Unsaved rate edits'}</strong>
+            <p className="mt-1">{outdated?'Review your edits before discarding and inspecting again.':
+              'Save or discard before changing the currency or date.'}</p>
+          </div>
+          <button type="button" ref={discardButton} className={control} disabled={busy}
+            onClick={()=>{if (active() && !inFlight.current) setDiscarding(true);}}>Discard edits…</button>
+        </div>}
+      </div>}
+      {selected && !changedBase && !checking && !outdated && <form key={'preview-'+formEpoch} onSubmit={calculate}
         onChange={()=>{setPreview(undefined);setFeedback(undefined);}} className="border-t border-border-light pt-4" aria-label="Preview base-currency amount">
-        <fieldset disabled={busy} className={grid+' sm:grid-cols-2'}>
+        <fieldset disabled={busy || discarding} className={grid+' sm:grid-cols-2'}>
           <legend className="mb-2 font-semibold">Preview conversion</legend>
           <label className="text-sm font-semibold">Amount in {fromCurrency}<input className={input} name="amount"
             required inputMode="decimal" pattern="-?(?:0|[1-9][0-9]{0,15})(?:[.][0-9]{1,4})?"/></label>

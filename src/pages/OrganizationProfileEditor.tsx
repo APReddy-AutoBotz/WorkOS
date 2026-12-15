@@ -1,4 +1,4 @@
-import {ExchangeRatesPanel} from './ExchangeRatesPanel';
+import {ExchangeRatesPanel, type RateDeparture} from './ExchangeRatesPanel';
 import {contrastAgainstWhite, isAccessibleAccent, minimumAccentContrast} from '../../shared/brand-colors.mjs';
 import {ProfileDepartureReview} from '../components/admin/ProfileDepartureReview';
 import {useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
@@ -65,6 +65,10 @@ export const OrganizationProfileEditor = () => {
   const initial: EditorState = {generation: 0, context: null, status: 'loading'};
   const [state, setState] = useState<EditorState>(initial);
   const live = useRef<EditorState>(initial);
+  const [rateReview,setRateReview]=useState<RateDeparture>();
+  const latestReview=useRef<RateDeparture | undefined>(undefined);
+  useLayoutEffect(()=>{latestReview.current=rateReview;},[rateReview]);
+  const rate=rateReview?.generation===state.generation ? rateReview : undefined;
   const [readiness, setReadiness] = useState<ReadinessState>({status: 'loading'});
   const publish = (next: EditorState) => { live.current = next; setState(next); };
   const current = (owner: EditorState) => mounted.current && owner.generation === generation.current
@@ -116,13 +120,13 @@ export const OrganizationProfileEditor = () => {
   };
 
   const reload = () => {
-    if (live.current !== state || state.confirmReload || state.status==='saving' || state.status==='checking') return;
+    if (live.current !== state || rateReview!==latestReview.current || rate?.saving || state.confirmReload || state.status==='saving' || state.status==='checking') return;
     if (state.context && discardStale(state)) return;
     if (protect) publish({...state,confirmReload:true});
     else reloadForGeneration(state.generation);
   };
   const resolveReload = (discard:boolean) => {
-    if (live.current !== state || !state.confirmReload || discardStale(state)) return;
+    if (live.current !== state || rateReview!==latestReview.current || rate?.saving || !state.confirmReload || discardStale(state)) return;
     if (discard) reloadForGeneration(state.generation);
     else publish({...state,confirmReload:false});
   };
@@ -221,7 +225,13 @@ export const OrganizationProfileEditor = () => {
   const owned = state.context && current(state);
   const reviewing=state.status==='review' || state.status==='checking';
   const changes=owned && state.draft && state.baseline ? profileDifferences(state.draft,state.baseline,'draft') : [];
-  const protect=!!owned && (changes.length>0 || reviewing || state.status==='saving');
+  const allChanges=changes.concat(rate?.changes??[]);
+  const protect=!!owned && (allChanges.length>0 || reviewing || state.status==='saving' || !!rate?.saving || !!rate?.unverified);
+  // A denied conversion can remove the final draft while the reload dialog is open.
+  // Retire that confirmation with the draft so the remaining profile stays editable.
+  useLayoutEffect(()=>{
+    if (owned && !protect && state.confirmReload && live.current===state) publish({...state,confirmReload:false});
+  },[owned,protect,state]);
   useLayoutEffect(()=>{
     if (!protect) return;
     const leaving=(event:BeforeUnloadEvent)=>{
@@ -252,7 +262,7 @@ export const OrganizationProfileEditor = () => {
 
   return <div className="mx-auto max-w-4xl pb-12">
     <ProfileDepartureReview active={protect} saving={state.status==='saving'} unverified={reviewing}
-      changes={changes} reload={!!state.confirmReload} resolveReload={resolveReload}
+      rateSaving={!!rate?.saving} rateUnverified={!!rate?.unverified} changes={allChanges} reload={!!state.confirmReload} resolveReload={resolveReload}
       isCurrent={()=>live.current===state && current(state)}
       onLeave={()=>{
         ++readinessRequest.current;
@@ -261,10 +271,10 @@ export const OrganizationProfileEditor = () => {
     <PageHeader title="Organization profile" subtitle="Maintain ordinary company metadata for the selected organization." breadcrumb={['System', 'Organization profile']} />
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <Link className="font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin">Governance Settings</Link>
-      {changes.length>0 && state.status==='ready' && <span role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950">
-        {changes.length} unsaved {changes.length===1?'change':'changes'}
+      {allChanges.length>0 && state.status==='ready' && !rate?.saving && !rate?.unverified && <span role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950">
+        {allChanges.length} unsaved {allChanges.length===1?'change':'changes'}
       </span>}
-      {(!owned || !reviewing) && <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && state.status === 'saving')}>Reload profile</button>}
+      {(!owned || !reviewing) && <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && (state.status === 'saving' || rate?.saving))}>Reload profile</button>}
     </div>
     <p className="mb-5 text-sm text-slate-600">Organization settings and branding apply across its legal entities from the effective date.</p>
     {(state.status === 'blocked' || (state.context && !owned)) && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Draft cleared. Reload profile with settings-management access and a selected organization and legal entity. An already submitted save may still complete in its original scope.</p>}
@@ -330,7 +340,8 @@ export const OrganizationProfileEditor = () => {
         {!reviewing && <button className="btn-primary mt-5 min-h-11" disabled={!validAccents(brand)} type="submit">{state.status === 'saving' ? 'Saving profile…' : 'Save profile'}</button>}
       </fieldset>
     </form>}
-    {owned && state.context && <div key={state.generation}><ExchangeRatesPanel context={state.context} current={() => current(state)} /></div>}
+    {owned && state.context && <div key={state.generation}><ExchangeRatesPanel context={state.context} generation={state.generation}
+      onReview={setRateReview} current={() => current(state)} /></div>}
     {owned && <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" aria-labelledby="profile-readiness-title">
       <h2 id="profile-readiness-title" className="text-lg font-bold">Organization setup readiness</h2>
       <p className="mt-1 text-sm text-slate-600">Separate server-derived checks for the selected organization and legal entity. Saving a profile does not mark other sections complete.</p>

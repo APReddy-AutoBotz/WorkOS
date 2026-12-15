@@ -797,15 +797,88 @@ try {
   assert.equal(await button('Save rate').count(),0);
   await button('Inspect rate').click();
   await settle(await pending('fx-read'),rateHistory);
-  await currencies.getByLabel('Rate',{exact:true}).fill('1.005000000000');
+  const rateInput=currencies.getByLabel('Rate',{exact:true});
+  const sourceRef=currencies.getByLabel('Source reference');
+  const reasonInput=currencies.getByLabel('Reason');
+  assert.equal(await exitWarning(),false);
+  await capture('before-rate-edit','reload');
+  await rateInput.fill('1.005000000000');
+  assert.equal(await exitWarning(),true,'an unfinished rate needs the same protection as a profile edit');
+  const beforeRateReview=await calls();
+  await invoke(['before-rate-edit']);
+  await expectNoDispatch(beforeRateReview,'stale reload cannot clear a new rate draft');
+  await reload().click();
+  await reloadReview.getByText('Exchange rate',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await rateInput.inputValue(),'1.005000000000');
+  await rateInput.fill('');
+  assert.equal(await exitWarning(),false);
+  await sourceRef.fill(' ');
+  assert.equal(await exitWarning(),true);
+  await sourceRef.fill('');
+  assert.equal(await exitWarning(),false);
+  await reasonInput.fill('x');
+  assert.equal(await exitWarning(),true);
+  await reasonInput.fill('');
+  assert.equal(await exitWarning(),false);
+  await rateInput.fill('1.005000000000');
   await currencies.getByLabel('Source reference').fill('Synthetic rate bulletin');
   await currencies.getByLabel('Reason').fill('Record the daily rate');
+  for (const label of ['Source currency','Rate date']) assert.equal(await currencies.getByLabel(label).isDisabled(),true);
+  assert.equal(await button('Inspect rate').isDisabled(),true);
+  await input('name').fill('Synthetic Unrelated Profile Change');
+  await page.getByText('4 unsaved changes',{exact:true}).waitFor();
+  await adminLink.click();
+  for (const label of ['Organization name','Exchange rate','Rate source reference','Rate change reason'])
+    await exitReview.getByText(label,{exact:true}).waitFor();
+  assert.equal(await page.getByRole('dialog').count(),1);
+  await page.keyboard.press('Escape');
+  const discardEdits=button('Discard edits…');
+  const discardRate=button('Discard rate edits');
+  const rateLocalReview=currencies.getByRole('group',{name:'Discard exchange-rate edits?'});
+  await discardEdits.click();
+  assert.ok(await rateLocalReview.getByRole('button',{name:'Keep editing'}).evaluate(el=>el===document.activeElement));
+  await page.evaluate(()=>window.organizationProfileHarness.captureButton('old-rate-discard','Discard rate edits'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.activeElement?.textContent==='Discard edits…');
+  await discardEdits.click();
+  await invoke(['old-rate-discard']);
+  assert.equal(await sourceRef.inputValue(),'Synthetic rate bulletin');
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await currencies.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await currencies.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-rate-discard-'+width+'.png')});
+  }
+  await page.setViewportSize({width:390,height:844});
+  await discardRate.click();
+  assert.equal(await reasonInput.inputValue(),'');
+  assert.equal(await sourceRef.inputValue(),'');
+  assert.equal(await input('name').inputValue(),'Synthetic Unrelated Profile Change');
+  assert.equal(await exitWarning(),true,'the profile remains protected');
+  await input('name').fill('Synthetic Keyboard Organization');
+  assert.equal(await exitWarning(),false);
+  await expectNoDispatch(beforeRateReview,'reviewing and discarding rate edits is local');
+  await rateInput.fill('1.005000000000');
+  await sourceRef.fill('Synthetic rate bulletin');
+  await reasonInput.fill('Record the daily rate');
+  const nativeExit=page.waitForEvent('dialog').then(async dialog=>{
+    assert.equal(dialog.type(),'beforeunload');
+    await dialog.dismiss();
+  });
+  await Promise.all([nativeExit,page.evaluate(()=>location.reload())]);
+  assert.equal(await rateInput.inputValue(),'1.005000000000');
   await button('Save rate').click();
   const rateSave = await pending('fx-save');
   assert.deepEqual(rateSave.body,{
     fromCurrency:'EUR',rateOn:'2026-04-15',expectedBaseCurrency:'USD',expectedId:null,requestId:rateSave.body.requestId,
     rate:'1.005000000000',sourceReference:'Synthetic rate bulletin',reason:'Record the daily rate',
   });
+  assert.equal(await exitWarning(),true);
+  assert.equal(await reload().isDisabled(),true);
+  await adminLink.click();
+  await exitReview.getByText(/exchange-rate save is being checked/).waitFor();
+  await exitReview.getByRole('button',{name:'Stay on profile'}).click();
   assert.match(rateSave.body.requestId,/^[0-9a-f-]{36}$/);
   const rate = {fromCurrency:'EUR',rateOn:rateHistory.rateOn,id:'b7f20083-0914-419b-89ff-adb0887ba637',
     rate:rateSave.body.rate,sourceReference:rateSave.body.sourceReference,reason:rateSave.body.reason,
@@ -816,6 +889,11 @@ try {
   assert.equal(await currencies.getByText(/revision 1 saved/).count(),0);
   assert.equal(await currencies.getByText(/GBP/).count(),0);
   assert.equal(await button('Save rate').isDisabled(),true);
+  await reload().click();
+  await reloadReview.getByText(/submitted rate still needs verification/).waitFor();
+  await reloadReview.getByRole('button',{name:'Keep submission'}).click();
+  assert.equal(await exitWarning(),true);
+  assert.equal(await count('fx-save'),1);
   await button('Check saved rate').click();
   await settle(await pending('fx-read'),undefined,'network');
   await currencies.getByRole('alert').waitFor();
@@ -830,6 +908,11 @@ try {
   await settle(readBack,savedRates);
   await currencies.getByText('Exchange-rate revision 1 saved.',{exact:true}).waitFor();
   assert.equal(await count('fx-save'),2);
+  assert.equal(await exitWarning(),false,'verified rate released protection');
+  await rateInput.fill('1.005');
+  assert.equal(await exitWarning(),true);
+  await rateInput.fill(rate.rate);
+  assert.equal(await exitWarning(),false);
   await currencies.getByText('Rate history').click();
   await currencies.getByRole('listitem').getByText('1 EUR = 1.005000000000 USD',{exact:false}).waitFor();
   await currencies.getByLabel('Amount in EUR').fill('-1');
@@ -854,8 +937,23 @@ try {
     if (process.env.WORKOS_BROWSER_SCREENSHOT) await currencies.screenshot({
       path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-rate-'+width+'.png')});
   }
+  assert.equal(await exitWarning(),false,'conversion inputs are read only');
   await currencies.getByLabel('Rounding').selectOption('HALF_EVEN');
   assert.equal(await currencies.getByText('-1.01 USD').count(),0);
+  await sourceRef.fill('Keep this through a stale preview');
+  await button('Preview conversion').click();
+  await settle(await pending('fx-preview'),undefined,409);
+  await currencies.getByText('Rate needs another inspection',{exact:true}).waitFor();
+  assert.equal(await sourceRef.inputValue(),'Keep this through a stale preview');
+  assert.equal(await button('Save rate revision').isDisabled(),true);
+  assert.equal(await button('Preview conversion').count(),0);
+  assert.equal(await exitWarning(),true);
+  await discardEdits.click();
+  await discardRate.click();
+  assert.equal(await exitWarning(),false);
+  assert.equal(await rateInput.count(),0);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
   await currencies.getByLabel('Rate',{exact:true}).fill('1.25');
   await currencies.getByLabel('Source reference').fill('New bulletin');
   await currencies.getByLabel('Reason').fill('Replace the daily rate');
@@ -887,20 +985,55 @@ try {
   await currencies.getByLabel('Amount in EUR').fill('-1');
   await currencies.getByLabel('Decimal places').selectOption('2');
   await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await sourceRef.fill('Synthetic rate draft to clear');
+  assert.equal(await exitWarning(),true);
   await button('Preview conversion').click();
   const oldConversion = await pending('fx-preview',conversion.id);
   await page.evaluate(() => window.organizationProfileHarness.scope('org-b','legal-b'));
   await settle(oldConversion,shown);
   assert.equal(await count('fx-save'),3,'a refused change must not cause write retries');
   await currencies.waitFor({state:'detached'});
+  assert.equal(await exitWarning(),false,'a scope switch releases the old draft');
+  assert.equal(await page.locator('input').evaluateAll(inputs=>inputs.filter(el=>el.value==='Synthetic rate draft to clear').length),0);
   assert.equal(await page.getByText('-1.01 USD',{exact:true}).count(),0);
+
+  await boot();
+  await currencies.getByLabel('Source currency').fill('EUR');
+  await currencies.getByLabel('Rate date').fill(rateHistory.rateOn);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  // A denied preview can clear the last dirty field while the reload review is open.
+  await reasonInput.fill('Private entry before denial');
+  await currencies.getByLabel('Amount in EUR').fill('12');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await button('Preview conversion').click();
+  const revokedPreview=await pending('fx-preview');
+  await reload().click();
+  await reloadReview.waitFor();
+  await settle(revokedPreview,undefined,403);
+  await reloadReview.waitFor({state:'detached'});
+  await currencies.getByText(/Rate access could not be verified/).waitFor();
+  assert.equal(await exitWarning(),false);
+  assert.equal(await reasonInput.count(),0);
+  await input('name').fill('Synthetic Profile Still Editable');
+  assert.equal(await input('name').inputValue(),'Synthetic Profile Still Editable');
+  await input('name').fill(profile().name);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  await reasonInput.fill('Discard through profile reload');
+  await explicitReload(profile(),undefined,true);
+  assert.equal(await exitWarning(),false);
+  assert.equal(await currencies.getByLabel('Source currency').inputValue(),'');
+  assert.equal(await reasonInput.count(),0);
+  assert.equal(await count('fx-save'),0,'a confirmed reload never submits the rate');
 
   assert.equal(downloads, 0, 'profile maintenance does not add export/download side effects');
   assert.deepEqual(await page.evaluate(() => window.organizationProfileHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'no synthetic request reaches an API socket');
   assert.deepEqual(unexpectedRemote, [], 'acceptance uses no live external services');
   assert.deepEqual(pageErrors, []);
-  console.log('Organization profile browser passed: real service/header/body boundary, guarded reload, Back, native tab exit, edits and uncertain saves, all fields, current/scheduled persistence, mismatched reply and dated recovery without extra writes, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
+  console.log('Organization profile browser passed: real service/header/body boundary, guarded profile and rate edits, reload, Back, native tab exit, stale previews and uncertain saves, all fields, current/scheduled persistence, mismatched reply and dated recovery without extra writes, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
 } finally {
   await browser.close();
 }

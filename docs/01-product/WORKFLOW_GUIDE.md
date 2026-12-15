@@ -527,11 +527,13 @@ In **Organization profile**, choose the date the change should take effect. A fu
 
 If a save is interrupted, choose **Check submitted version**. The editor checks the selected date and keeps your submitted fields visible. Review any differences and check the audit history for the author. **Discard and load current profile** clears your local submission and opens today's version. It leaves any saved change in place.
 
-The editor shows the number of unsaved profile fields. **Reload profile** and links to another workspace ask you to review those changes. Choose **Keep editing** or press Escape to stay. If you leave during a save, check the effective version and audit history when you return. Closing the tab can also trigger a browser warning.
+The editor counts unsaved fields across the profile and exchange rate. **Reload profile** and links to another workspace ask you to review those changes. Choose **Keep editing** or press Escape to stay. If you leave during a save, check the effective version and audit history when you return. Closing the tab can also trigger a browser warning.
 
 #### Set an exchange rate
 
 In **Organization Profile**, choose the legal entity, enter a three-letter source currency and select the rate date. Choose **Inspect rate**. Check the currency pair and enter how many units of the base currency equal one unit of the source currency. Include the source reference and reason. Select **Save rate** or **Save rate revision**. Open **Rate history** to compare earlier entries.
+
+The currency and date stay fixed while you edit. To start over, choose **Discard edits…** and confirm **Discard rate edits**. Your separate profile changes remain. If a preview reports a changed rate, check your entry before discarding it and inspecting again. Leaving the workspace or reloading the profile lets you review changes to both sections together.
 
 If the save is uncertain, choose **Check saved rate**. Verify who recorded a matching rate in the audit history. Use **Retry original request** only when offered. If the pair or revision has changed, review the differences before discarding the submission. To preview a conversion, select decimal places and a rounding rule. Previewing leaves the saved rate unchanged.
 
