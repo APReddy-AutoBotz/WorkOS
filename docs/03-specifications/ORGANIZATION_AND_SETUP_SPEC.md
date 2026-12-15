@@ -30,6 +30,12 @@ Organization and legal entity profiles use UTC calendar dates for publication, s
 - Period state supports Open, Submission Closed, Approval Closed and Financially Locked.
 - Feature activation records environment, owner, evidence and timestamp.
 
+### Organization profile save and verification
+
+A successful profile response must match the selected organization, immutable code, editable metadata, submitted branding and effective date. The editor compares each field after the same whitespace trimming as the server. Week start zero means Sunday. Omitting all brand overrides and returning an empty set are equivalent. Calendar dates can use the legacy UTC-midnight representation, provided the day exists.
+
+After an uncertain write, keep the submitted values read-only in the current session. A settings administrator can check the submitted effective date using a scoped profile read. A different result lists changed field names and leaves the submission locked. A matching result can refresh independent setup readiness, but only the audit history identifies the writer. Never repeat the update automatically. Discarding opens the profile effective today. An access denial or a scope change retires the submitted details.
+
 ## Guided setup
 
 Readiness is server-derived from completed records and validated provider/configuration state, not client checkboxes. Sections include organization, legal entity, calendars/periods, roles/initial users, identity, imports, commercial defaults, notifications and production controls.

@@ -2,6 +2,7 @@ import {ExchangeRatesPanel} from './ExchangeRatesPanel';
 import {contrastAgainstWhite, isAccessibleAccent, minimumAccentContrast} from '../../shared/brand-colors.mjs';
 import {useEffect, useId, useRef, useState, type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
+import {profileDifferences} from '../services/organizationProfileReceipt';
 import {PageHeader} from '../components/ui/PageHeader';
 import {adminService} from '../services/api';
 import {ApiClientError, resetBackendCheck} from '../services/apiClient';
@@ -11,7 +12,8 @@ import type {OrganizationProfile, OrganizationSetupReadiness} from '../types';
 type EditorState = {
   generation: number;
   context: OrganizationProfileContext | null;
-  status: 'loading' | 'ready' | 'saving' | 'blocked' | 'error';
+  status: 'loading' | 'ready' | 'saving' | 'blocked' | 'error' | 'review' | 'checking';
+  differences?: string[];
   draft?: OrganizationProfile;
   message?: string;
 };
@@ -23,7 +25,7 @@ const safeError = (error: unknown, saving: boolean) => {
   if ([401, 403].includes(status)) return 'Organization profile access could not be confirmed. Reload after checking your access.';
   if (saving && status === 400) return 'Profile was not saved. Check the fields and effective date.';
   if (saving && status === 409) return 'Profile was not saved because its effective date conflicts with the latest server version. Reload before making another change.';
-  return saving ? 'Save could not be confirmed. Reload profile before trying again.' : 'Organization profile could not be loaded. Check your connection and try again.';
+  return saving ? 'Save could not be confirmed. Check the submitted version before continuing.' : 'Organization profile could not be loaded. Check your connection and try again.';
 };
 
 type Branding = NonNullable<OrganizationProfile['branding']>;
@@ -91,7 +93,7 @@ export const OrganizationProfileEditor = () => {
   };
 
   const reloadForGeneration = (renderGeneration: number) => {
-    if (!mounted.current || live.current.generation !== renderGeneration || live.current.status === 'saving') return;
+    if (!mounted.current || live.current.generation !== renderGeneration || ['saving','checking'].includes(live.current.status)) return;
     const request = ++generation.current;
     const context = captureOrganizationProfileContext(() => mounted.current && request === generation.current);
     const owner: EditorState = {generation: request, context, status: context ? 'loading' : 'blocked'};
@@ -103,7 +105,7 @@ export const OrganizationProfileEditor = () => {
     refreshReadiness(owner);
     void adminService.getOrganizationProfile(context).then(profile => {
       if (discardStale(owner)) return;
-      if (profile.organizationId !== context.scope.organizationId) throw new Error('Profile scope did not match');
+      if (profile.organizationId !== context.scope.organizationId || profile.defaultWeekStart>6) throw new Error('Invalid profile');
       publish({...owner, status: 'ready', draft: profile});
     }).catch(error => {
       if (!discardStale(owner)) publish({...owner, status: 'error', message: safeError(error, false)});
@@ -160,19 +162,56 @@ export const OrganizationProfileEditor = () => {
     try {
       const profile = await adminService.updateOrganizationProfile({...owner.draft,branding:owner.draft.branding ?? {}}, owner.context);
       if (discardStale(owner)) return;
-      if (profile.organizationId !== owner.context!.scope.organizationId) throw new Error('Saved profile scope did not match');
+      if (profile.organizationId !== owner.context!.scope.organizationId) throw new ApiClientError('Unexpected scope.',{status:403});
+      if (profileDifferences(owner.draft,profile).length) {
+        publish({...owner,status:'review',message:'The response differed from your submission. Check the saved version.'});
+        return;
+      }
       publish({...owner, status: 'ready', draft: profile, message: profile.effectiveFrom > new Date().toISOString().slice(0, 10)
         ? `Organization profile scheduled for ${profile.effectiveFrom}.` : 'Organization profile saved.'});
       refreshReadiness(owner);
     } catch (error) {
       if (discardStale(owner)) return;
-      const knownRejection = error instanceof ApiClientError && [400, 409].includes(error.status);
-      publish({...owner, status: knownRejection ? 'ready' : 'error', message: safeError(error, true)});
+      const status=error instanceof ApiClientError?error.status:0;
+      if ([401,403].includes(status)) {
+        publish({generation:owner.generation,context:owner.context,status:'error',message:safeError(error,true)});
+      } else publish({...owner,status:[400,409].includes(status)?'ready':'review',message:safeError(error,true)});
+    }
+  };
+
+  const checkSubmitted = async () => {
+    const owner=live.current;
+    if (owner!==state || owner.status!=='review' || !owner.draft || !current(owner)) return;
+    const checking={...owner,status:'checking' as const,message:undefined,differences:undefined};
+    publish(checking);
+    resetBackendCheck();
+    try {
+      const profile=await adminService.getOrganizationProfile(owner.context,owner.draft.effectiveFrom);
+      if (discardStale(owner) || live.current!==checking) return;
+      if (profile.organizationId!==owner.context!.scope.organizationId) throw new ApiClientError('Unexpected scope.',{status:403});
+      const differences=profileDifferences(owner.draft,profile);
+      if (differences.length) {
+        publish({...owner,differences,message:'The stored version differs. Review these fields and the audit history.'});
+        return;
+      }
+      publish({...owner,status:'ready',draft:profile,differences:undefined,
+        message:'The version effective '+profile.effectiveFrom+' matches your submission. Verify the author in the audit history.'});
+      refreshReadiness(owner);
+    } catch (error) {
+      if (discardStale(owner) || live.current!==checking) return;
+      if (error instanceof ApiClientError && [401,403].includes(error.status)) {
+        publish({generation:owner.generation,context:owner.context,status:'error',message:safeError(error,false)});
+      } else publish({...owner,differences:undefined,message:'Could not verify this version. Check again without saving.'});
     }
   };
 
   const owned = state.context && current(state);
-  const visibleDraft = owned && ['ready', 'saving'].includes(state.status) ? state.draft : undefined;
+  const reviewing=state.status==='review' || state.status==='checking';
+  const reviewPanel=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if (owned && state.status==='review') reviewPanel.current?.focus();
+  },[owned,state.status]);
+  const visibleDraft = owned && (reviewing || state.status==='ready' || state.status==='saving') ? state.draft : undefined;
   const brand = visibleDraft?.branding;
   const updateBrand = (key: keyof Branding, value: string) => {
     const next = {...brand};
@@ -189,14 +228,27 @@ export const OrganizationProfileEditor = () => {
     <PageHeader title="Organization profile" subtitle="Maintain ordinary company metadata for the selected organization." breadcrumb={['System', 'Organization profile']} />
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <Link className="font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin">Governance Settings</Link>
-      <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && state.status === 'saving')}>Reload profile</button>
+      {(!owned || !reviewing) && <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && state.status === 'saving')}>Reload profile</button>}
     </div>
     <p className="mb-5 text-sm text-slate-600">Organization settings and branding apply across its legal entities from the effective date.</p>
     {(state.status === 'blocked' || (state.context && !owned)) && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Draft cleared. Reload profile with settings-management access and a selected organization and legal entity. An already submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status">Loading organization profile…</p>}
-    {owned && state.message && <p role={state.status === 'ready' && /^Organization profile (saved|scheduled)/.test(state.message) ? 'status' : 'alert'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
+    {owned && reviewing && visibleDraft && <section ref={reviewPanel} tabIndex={-1} aria-label="Check profile submission" aria-busy={state.status==='checking'}
+      className="mb-5 scroll-mt-6 space-y-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:p-5">
+      <h2 className="font-semibold">Check the version for {visibleDraft.effectiveFrom}</h2>
+      {state.message && <p role="alert">{state.message}</p>}
+      {state.status==='checking' && <p role="status">Checking the saved profile…</p>}
+      {state.differences && <ul className="flex flex-wrap gap-2">{state.differences.map(label=>
+        <li key={label} className="rounded-md border border-amber-200 bg-white px-2 py-1 text-sm font-medium">{label}</li>)}</ul>}
+      <p className="text-sm">Your submitted details are shown below. Checking reads the version in effect on that date without saving again.</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="btn-primary min-h-11" disabled={state.status==='checking'} onClick={checkSubmitted}>Check submitted version</button>
+        <button type="button" className={buttonClass+' min-h-11 bg-white'} disabled={state.status==='checking'} onClick={reload}>Discard and load current profile</button>
+      </div>
+    </section>}
+    {owned && !reviewing && state.message && <p role={state.status === 'ready' && /^(Organization profile (saved|scheduled)|The version effective)/.test(state.message) ? 'status' : 'alert'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
     {visibleDraft && <form onSubmit={save} aria-label="Organization profile editor" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-      <fieldset className="min-w-0" disabled={state.status === 'saving'}>
+      <fieldset className="min-w-0" disabled={state.status !== 'ready'}>
         <legend className="mb-4 text-lg font-bold">Profile details</legend>
         <div className="grid min-w-0 gap-5 sm:grid-cols-2">
           <label className="block min-w-0 text-sm font-semibold">Organization ID<input className={inputClass} value={visibleDraft.organizationId} readOnly /></label>
@@ -239,7 +291,7 @@ export const OrganizationProfileEditor = () => {
           </div>
         </fieldset>
         <p className="mt-5 text-sm text-slate-600">Use an effective date on or after the latest saved version. Saving on the same date updates that version. Reload returns the profile in effect today.</p>
-        <button className="btn-primary mt-5 min-h-11" disabled={!validAccents(brand)} type="submit">{state.status === 'saving' ? 'Saving profile…' : 'Save profile'}</button>
+        {!reviewing && <button className="btn-primary mt-5 min-h-11" disabled={!validAccents(brand)} type="submit">{state.status === 'saving' ? 'Saving profile…' : 'Save profile'}</button>}
       </fieldset>
     </form>}
     {owned && state.context && <div key={state.generation}><ExchangeRatesPanel context={state.context} current={() => current(state)} /></div>}

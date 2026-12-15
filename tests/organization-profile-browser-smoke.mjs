@@ -334,13 +334,92 @@ try {
     if (status === 400) await alert.getByText('Profile was not saved. Check the fields and effective date.', {exact: true}).waitFor();
     if (status === 401 || status === 403) await alert.getByText('Organization profile access could not be confirmed. Reload after checking your access.', {exact: true}).waitFor();
     if (status === 409) await alert.getByText('Profile was not saved because its effective date conflicts with the latest server version. Reload before making another change.', {exact: true}).waitFor();
-    if (status === 503 || status === 'network') await alert.getByText('Save could not be confirmed. Reload profile before trying again.', {exact: true}).waitFor();
+    if (status === 503 || status === 'network') await alert.getByText('Save could not be confirmed. Check the submitted version before continuing.', {exact: true}).waitFor();
     await expectNoSuccess();
     await expectNoPrivateError();
     assert.equal(await count('save'), 1, 'a failed/uncertain save is not automatically retried');
     assert.equal(await count('readiness'), 1, 'failed saves cannot refresh or claim new readiness evidence');
     assert.equal(new URL(page.url()).pathname, '/tests/fixtures/organization-profile.html', 'safe in-editor failures retain the bounded editor');
   }
+
+  // An HTTP success alone cannot confirm an effective-dated change.
+  const reviewPanel=page.getByRole('region',{name:'Check profile submission'});
+  const checkVersion=button('Check submitted version');
+  const submitted=profile({name:'Synthetic Scheduled Update',effectiveFrom:futureDate,branding:{primaryAccent:'#334455'}});
+  const beginReview=async()=>{
+    await boot();
+    await edit(submitted);
+    await primary.fill(submitted.branding.primaryAccent);
+    await save().click();
+    await settle(await pending('save'),raw({...submitted,baseCurrency:'EUR'}));
+    await reviewPanel.getByText(/response differed/).waitFor();
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Check profile submission');
+    await expectNoSuccess();
+    assert.equal(await count('readiness'),1);
+    assert.equal(await input('baseCurrency').inputValue(),'USD');
+    assert.equal(await input('name').isDisabled(),true);
+    assert.equal(await save().count(),0);
+    await page.getByRole('form',{name:'Organization profile editor'}).evaluate(form=>form.requestSubmit());
+    assert.equal(await count('save'),1);
+  };
+  const inspectSubmission=async()=>{
+    const before=await lastId();
+    await checkVersion.press('Enter');
+    await health(before);
+    const request=await pending('profile',before);
+    assert.equal(request.url,'/api/organization-setup/profile?asOf='+futureDate);
+    assert.equal(request.method,'GET');
+    assert.equal(request.headers['x-organization-id'],'org-a');
+    assert.equal(request.headers['x-legal-entity-id'],'legal-a');
+    assert.equal(await checkVersion.isDisabled(),true);
+    return request;
+  };
+  await beginReview();
+  await settle(await inspectSubmission(),undefined,503);
+  await reviewPanel.getByText(/Could not verify this version/).waitFor();
+  await settle(await inspectSubmission(),raw({...submitted,effectiveFrom:today,branding:{secondaryAccent:'#334455'}}));
+  await reviewPanel.getByText('Effective date',{exact:true}).waitFor();
+  await reviewPanel.getByText('Primary accent',{exact:true}).waitFor();
+  await reviewPanel.getByText('Secondary accent',{exact:true}).waitFor();
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await reviewPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await reviewPanel.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-review-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1100,height:900});
+  const versionCheck=await inspectSubmission();
+  await settle(versionCheck,raw(submitted));
+  await page.getByText(/matches your submission/).waitFor();
+  await expectNoSuccess();
+  await settle(await pending('readiness',versionCheck.id),readiness());
+  assert.equal(await input('name').isEnabled(),true);
+  assert.equal(await count('save'),1);
+  assert.equal(await count('readiness'),2);
+
+  await beginReview();
+  const previousCheck=await lastId();
+  await button('Discard and load current profile').click();
+  await health(previousCheck);
+  const reopened=await readers(previousCheck);
+  await settle(reopened.profile,raw(profile()));
+  await settle(reopened.readiness,readiness());
+  await expectProfile(profile());
+  assert.equal(await count('save'),1);
+  assert.equal(await reviewPanel.count(),0);
+
+  await beginReview();
+  await settle(await inspectSubmission(),undefined,403);
+  await page.getByText(/access could not be confirmed/).waitFor();
+  assert.equal(await input('name').count(),0);
+  assert.equal(await checkVersion.count(),0);
+  await beginReview();
+  const delayedVersion=await inspectSubmission();
+  await page.evaluate(()=>window.organizationProfileHarness.scope('org-b','legal-b'));
+  await settle(delayedVersion,raw(submitted));
+  await expectInvalidated();
+  assert.equal(await page.getByText(/matches your submission/).count(),0);
+  assert.equal(await count('readiness'),1);
 
   // Initial read failures do not manufacture an editable blank profile.
   for (const status of [400, 409, 401, 403, 503, 'network']) {
@@ -605,7 +684,7 @@ try {
   assert.deepEqual(unexpectedApi, [], 'no synthetic request reaches an API socket');
   assert.deepEqual(unexpectedRemote, [], 'acceptance uses no live external services');
   assert.deepEqual(pageErrors, []);
-  console.log('Organization profile browser passed: real service/header/body boundary, all fields, current/scheduled persistence, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
+  console.log('Organization profile browser passed: real service/header/body boundary, all fields, current/scheduled persistence, mismatched reply and dated recovery without extra writes, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
 } finally {
   await browser.close();
 }

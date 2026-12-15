@@ -521,6 +521,12 @@ Choose **Return to inspection** when you are ready to leave the comparison. Insp
 
 In **Administration**, review **Organization setup readiness** for the selected organization and legal entity. The section links move within the page without saving. Organization and legal entity profiles take effect by UTC date. Preview a future version with an explicit date and use the current scope for today's work.
 
+#### Verify an organization profile change
+
+In **Organization profile**, choose the date the change should take effect. A future change appears as scheduled. **Reload profile** shows the version in effect today.
+
+If a save is interrupted, choose **Check submitted version**. The editor checks the selected date and keeps your submitted fields visible. Review any differences and check the audit history for the author. **Discard and load current profile** clears your local submission and opens today's version. It leaves any saved change in place.
+
 #### Save business rules
 
 **Save Changes** and **Save business rules** submit the same deployment-wide settings. They affect every organization and legal entity.
