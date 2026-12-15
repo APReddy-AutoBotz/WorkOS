@@ -1,8 +1,7 @@
-import {EngagementNoticePolicy} from './FixedFeeNoticePolicy';
-import {ServicePeriodMargin} from './ServicePeriodMargin';
+import {ServiceControlsLink} from './ManagedServiceControls';
 import {ServiceEffortCost} from './ServiceEffortCost';
 import {ServiceUnitBilling} from './ServiceUnitBilling';
-import {ServicePolicyEditor,ServiceValueReceipt} from './ServiceValuation';
+import {ServiceValueReceipt} from './ServiceValuation';
 import {useRef,useState} from 'react';
 import {commercialDraftingService,isCommercialDraftingContextCurrent,type CommercialDraftingContext,type ContractTerms,type Engagement} from '../services/commercialDrafting';
 
@@ -55,7 +54,7 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
     } finally {busy.current=false;setPending(false);}
   };
   if (!engagements.length) return null;
-  return <><form aria-label="Record delivered units" className="mt-3 space-y-2" onSubmit={async event=>{
+  return <form aria-label="Record delivered units" className="mt-3 space-y-2" onSubmit={async event=>{
     event.preventDefault();
     if (busy.current || selected || !context.canCaptureUnits || !isCommercialDraftingContextCurrent(context)) return;
     const form=event.currentTarget;
@@ -109,5 +108,6 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
       {history.before && <button type="button" disabled={pending} onClick={()=>void loadHistory(engagementId,history.before)}>Older evidence</button>}
     </section>}
     {message && <p role="status">{message}</p>}
-  </form>{engagementId && context.canConfigureMarginRiskNotices && <div key={context.identityKey+engagementId}><EngagementNoticePolicy context={context} engagement={engagementId} today={today} model="managed_service"/></div>}{engagementId && context.canViewServiceMargin && <div key={context.identityKey+engagementId}><ServicePeriodMargin context={context} engagement={engagementId} today={today}/></div>}{engagementId && context.canSetServicePolicy && <div key={engagementId}><ServicePolicyEditor context={context} engagement={engagementId} today={today}/></div>}</>;
+    <ServiceControlsLink context={context} engagement={engagementId}/>
+  </form>;
 }

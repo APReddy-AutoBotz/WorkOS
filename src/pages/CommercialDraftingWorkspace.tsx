@@ -3,6 +3,7 @@ import {CommercialDraftReview} from '../components/CommercialDraftReview';
 import {FixedFeeEffort} from './FixedFeeEffort';
 import {ServicePeriodReview} from './ServicePeriodReview';
 import {ServiceUnitCapture} from './ServiceUnitCapture';
+import {ManagedServiceControls} from './ManagedServiceControls';
 import {RetainerConsumption} from '../components/RetainerConsumption';
 import {FixedFeeInstallmentRegister} from '../components/FixedFeeInstallmentRegister';
 import {RetainerAlertAssignments} from '../components/RetainerAlertAssignments';
@@ -627,6 +628,9 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
               <div key={state.context.identityKey+engagement.id}><FixedFeeEffort context={state.context} engagement={engagement.id} today={workspace.asOf}/></div>}
             <p className="mt-1 text-sm">{engagement.startsOn} to {engagement.endsOn}. Budget {engagement.currency} {engagement.budget}.</p>
             {engagement.contractVersionId && <p className="mt-1 text-xs">Pinned terms ID: {engagement.contractVersionId}</p>}
+            {engagement.model==='managed_service' && state.context && <div key={state.generation+'-'+engagement.id}>
+              <ManagedServiceControls context={state.context} engagement={engagement} today={workspace.asOf}/>
+            </div>}
           </li>)}</ul>
         </section>
         <div className="min-w-0 space-y-6">

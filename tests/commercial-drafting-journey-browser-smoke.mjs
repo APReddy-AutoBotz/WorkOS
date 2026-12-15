@@ -2495,9 +2495,12 @@ const verifyCommercialDrafting = async reversalScenario => {
         await costDesk.getByText(/Estimated cost · GBP 7.7160625/).waitFor();
         await costDesk.getByRole('button',{name:'Retain effort cost'}).click();
         await costDesk.getByText(/Retained cost · GBP 7.7160625/).waitFor();
+        await costPage.getByRole('button',{name:'Open service controls'}).click();
+        const selection=costPage.locator('summary').filter({hasText:'Service controls for '+serviceEng.body.code});
+        assert.ok(await selection.evaluate(el=>el===document.activeElement),'jump to the selected service');
         const margin=costPage.getByRole('region',{name:'Managed-service period margin'});
         await margin.getByRole('button',{name:'Inspect month'}).click();
-        await margin.getByText(/Retained worker cost 7.7160625/).waitFor();
+        await margin.locator('p').filter({hasText:'Retained worker cost'}).getByText('7.7160625',{exact:true}).waitFor();
         await margin.getByRole('button',{name:'Retain month'}).click();
         await margin.getByText(/Retained version 1/).waitFor();
         const baseMarginPath='/engagements/'+serviceEng.body.id+'/service-period-margin/'+today.slice(0,7)+'-01/versions/1/base-currency';
@@ -2722,6 +2725,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       const op=operator.page;await op.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
       await op.getByRole('button',{name:'Inspect SYN-SERVICE',exact:true}).click();
       await op.getByLabel('Service engagement').selectOption(serviceEng.body.id);
+      await op.getByRole('button',{name:'Open service controls'}).click();
       await op.getByRole('button',{name:'Inspect valuation policy',exact:true}).click();
       await op.getByText('Current policy: Approved fixed periods',{exact:true}).waitFor();
       await op.getByLabel('Operational valuation profile').selectOption('accepted_unit');

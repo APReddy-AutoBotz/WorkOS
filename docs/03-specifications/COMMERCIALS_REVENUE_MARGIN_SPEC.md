@@ -322,6 +322,12 @@ The source rule `worker-hourly-priority/1` selects a single highest-priority ado
 
 For WOS-COM-010, a service reviewer with utilization reporting and worker scope may compare an accepted receipt with approved timesheet entries. The comparison requires an exact work reference, worker, service date, engagement, immutable version pin and matching submission evidence. A second unrejected receipt with effort for the same reference in this scope makes the result ambiguous. Missing evidence, unverifiable work and more than 100 candidate entries yield no approved total. The comparison is read-only and has no effect on costs, valuation or invoice eligibility.
 
+### Managed-service engagement controls
+
+The commercial workspace exposes one set of service controls per visible managed-service engagement across all its contract versions. Access to monthly margin, scheduling the operational valuation policy and configuring alert recipients each depends on its own grants and server scope. Fixed-period contracts require no unit dimensions, unit capture or unit review permission to reach these tools. Opening the controls requests no unit history and performs no write.
+
+A shortcut from unit capture or fixed-period valuation opens the selected engagement's controls. Collapsing and reopening that section preserves unsaved fields within the current workspace. The financial report must still mark incomplete evidence as unavailable. The choice of valuation policy has no effect on invoice eligibility.
+
 ### Managed-service calendar-month margin (WOS-COM-011)
 
 One engagement, legal entity and calendar month define a reporting period across contract versions. The unit service date and fixed-period charge end date determine the reporting month. An issued full-line credit revises its original delivery month on the next inspection. Registered billable value is distinct from operational earned-management revenue. The latter still requires its own effective policy. Supporting worker costs come from immutable accepted-effort cost records. Approved hours come from the engagement’s approved project timesheets.

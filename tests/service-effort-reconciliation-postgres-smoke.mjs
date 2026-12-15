@@ -6,6 +6,7 @@ import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner
 import {actualCatalog} from './support/actual-work-test.mjs';
 import {createAmendmentHierarchy, grantAmendmentPermissions, addUtcDays} from './support/commercial-amendments-test.mjs';
 import {verifyMonthEndDelivery} from './support/month-end-margin-delivery.mjs';
+import {verifyPeriodOnlyControls} from './support/period-only-service-controls.mjs';
 import {verifyServiceMargin} from './support/service-margin-test.mjs';
 import {assertManagedServiceAudit,refuseManagedServiceAudit} from './support/managed-service-audit-test.mjs';
 for (const marginScenario of [false,true]) await withCommercialDatabase(async ({pool,databaseUrl})=>{
@@ -16,7 +17,7 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
   for (const role of ['Admin','Employee']) await pool.query(
     `insert into role_permissions(role_name,permission_key,enabled) select $1,k,true from unnest($2::text[]) k
       on conflict(role_name,permission_key) do update set enabled=true`,[role,[...grants,'commercial.service_units.capture']]);
-  await withCommercialApi({databaseUrl,identities},async ({request})=>{
+  await withCommercialApi({databaseUrl,identities},async ({request,baseUrl,tokenFor})=>{
     const post=async(path,body,status=201,identity=identities.manager)=>{
       const r=await request(path,{method:'POST',body,identity});
       assert.equal(r.status,status,JSON.stringify(r.body));return r.body;
@@ -138,6 +139,7 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
     assert.equal((await request(path,{identity:identities.first})).status,404);
     await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='reports.view_utilization'");
     assert.equal((await request(path)).status,403);
+    await verifyPeriodOnlyControls({pool,request,baseUrl,tokenFor,identities,today,end});
   });
 });
 console.log('Managed-service approved effort reconciliation passed.');
