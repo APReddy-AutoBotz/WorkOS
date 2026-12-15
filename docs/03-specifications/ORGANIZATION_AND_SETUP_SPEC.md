@@ -36,6 +36,10 @@ A successful profile response must match the selected organization, immutable co
 
 After an uncertain write, keep the submitted values read-only in the current session. A settings administrator can check the submitted effective date using a scoped profile read. A different result lists changed field names and leaves the submission locked. A matching result can refresh independent setup readiness, but only the audit history identifies the writer. Never repeat the update automatically. Discarding opens the profile effective today. An access denial or a scope change retires the submitted details.
 
+The editor tracks exact changes to profile fields and brand overrides against the most recent verified profile. Restoring all values clears the warning. A reload of the current profile requires confirmation while changes or an unresolved submission remain. The confirmation lists affected fields without displaying the submitted values. Cancelling preserves the draft.
+
+Application navigation, including Back, requires a decision for unsaved profile changes, a pending save or a submission awaiting verification. Leaving retires the editor and prevents late responses from restoring its state. A browser reload or tab close requests the native warning when supported after interaction. Sign-out and scope or access loss always take priority. Nothing is submitted or persisted locally on exit.
+
 ## Guided setup
 
 Readiness is server-derived from completed records and validated provider/configuration state, not client checkboxes. Sections include organization, legal entity, calendars/periods, roles/initial users, identity, imports, commercial defaults, notifications and production controls.

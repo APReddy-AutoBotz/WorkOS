@@ -7,7 +7,9 @@ const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
   ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath: process.env.WORKOS_CHROMIUM_PATH} : {}),
 });
-const page = await browser.newPage({viewport: {width: 1100, height: 900}});
+// Closing a tab must leave its browser context available for a cancelled exit.
+const browserContext = await browser.newContext({viewport: {width: 1100, height: 900}});
+const page = await browserContext.newPage();
 page.setDefaultTimeout(10000);
 const pageErrors = [];
 const unexpectedApi = [];
@@ -149,9 +151,15 @@ const completeSave = async (request, value, {scheduled = false, readinessStatus}
   await expectProfile(value);
   assert.equal((await calls()).filter(call => call.kind === 'profile' && call.id > request.id).length, 0, 'save uses the authoritative PUT response, not an invented current-effective GET');
 };
-const explicitReload = async (value = profile(), scope = {organizationId: 'org-a', legalEntityId: 'legal-a'}) => {
+const reloadReview=page.getByRole('dialog',{name:'Discard profile changes?'});
+const exitReview=page.getByRole('dialog',{name:'Leave organization profile?'});
+const adminLink=page.getByRole('link',{name:'Governance Settings'});
+const discardReload=reloadReview.getByRole('button',{name:'Discard and reload'});
+const navigate=path=>page.evaluate(path=>window.organizationProfileHarness.navigate(path),path);
+const explicitReload = async (value = profile(), scope = {organizationId: 'org-a', legalEntityId: 'legal-a'}, discard = false) => {
   const after = await lastId();
   await reload().click();
+  if (discard) await discardReload.click();
   await expectNoSuccess();
   await health(after);
   const attempt = await readers(after, scope.organizationId, scope.legalEntityId);
@@ -251,9 +259,63 @@ try {
   assert.equal(await setupSection.getByText('Configured', {exact: true}).count(), 1);
   assert.equal(await setupSection.getByText('Required', {exact: true}).count(), checkKeys.length - 1, 'saving a profile does not mark unrelated server-derived requirements complete');
   assert.equal(await page.getByText(/setup (is )?complete[.!]?$/i).count(), 0, 'saving only a profile never declares the whole setup complete');
+  const exitWarning = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  assert.equal(await exitWarning(),false,'a verified save releases exit protection');
   await input('name').fill('Synthetic Unsaved Change After Success');
+  assert.equal(await exitWarning(),true,'profile edits must survive cancelled exits');
   await expectNoSuccess();
-  await explicitReload(changed);
+  await input('name').fill(changed.name);
+  assert.equal(await exitWarning(),false,'restoring all saved values releases exit protection');
+  await input('name').fill(changed.name+' ');
+  assert.equal(await exitWarning(),true,'an exact draft change remains protected before server trimming');
+  await input('name').fill(changed.name);
+  await primary.fill('');
+  assert.equal(await exitWarning(),true,'removing a saved accent changes the draft');
+  await input('name').fill('Synthetic Unsaved Change After Success');
+  await page.getByText('2 unsaved changes',{exact:true}).waitFor();
+  const untouched=await calls();
+  await capture('prior-submit');
+  await capture('prior-reload','reload');
+  await reload().click();
+  await reloadReview.getByText('Organization name',{exact:true}).waitFor();
+  await reloadReview.getByText('Primary accent',{exact:true}).waitFor();
+  assert.ok(await reloadReview.getByRole('button',{name:'Keep editing'}).evaluate(el=>el===document.activeElement));
+  await page.evaluate(()=>window.organizationProfileHarness.captureButton('old-discard','Discard and reload'));
+  await invoke(['prior-submit','prior-reload']);
+  await navigate('/admin');
+  await reloadReview.waitFor();
+  assert.equal(await exitReview.count(),0);
+  await page.keyboard.press('Escape');
+  await reloadReview.waitFor({state:'detached'});
+  assert.ok(await reload().evaluate(el=>el===document.activeElement));
+  await reload().click();
+  await invoke(['old-discard']);
+  await reloadReview.waitFor();
+  await reloadReview.getByRole('button',{name:'Keep editing'}).click();
+  await expectNoDispatch(untouched,'cancelling or replaying old actions cannot discard a draft');
+  await adminLink.click();
+  await exitReview.getByText('Primary accent',{exact:true}).waitFor();
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await exitReview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await exitReview.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-leave-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1100,height:900});
+  await page.keyboard.press('Escape');
+  assert.equal(await input('name').inputValue(),'Synthetic Unsaved Change After Success');
+  for (const action of [()=>page.evaluate(()=>location.reload()),()=>page.close({runBeforeUnload:true})]) {
+    await input('name').click();
+    const prompt=page.waitForEvent('dialog').then(async dialog=>{
+      assert.equal(dialog.type(),'beforeunload');
+      await dialog.dismiss();
+    });
+    await Promise.all([prompt,action()]);
+    assert.equal(await input('name').inputValue(),'Synthetic Unsaved Change After Success');
+  }
+  await expectNoDispatch(untouched,'dismissed exits never write or refresh profile data');
+  await explicitReload(changed,undefined,true);
+  assert.equal(await exitWarning(),false);
 
   // Readiness is independently recoverable and cannot block editing or save.
   await boot(profile(), 503);
@@ -392,6 +454,7 @@ try {
   await settle(versionCheck,raw(submitted));
   await page.getByText(/matches your submission/).waitFor();
   await expectNoSuccess();
+  assert.equal(await exitWarning(),false,'a matching dated read resets the profile baseline');
   await settle(await pending('readiness',versionCheck.id),readiness());
   assert.equal(await input('name').isEnabled(),true);
   assert.equal(await count('save'),1);
@@ -399,7 +462,13 @@ try {
 
   await beginReview();
   const previousCheck=await lastId();
+  assert.equal(await exitWarning(),true);
   await button('Discard and load current profile').click();
+  await reloadReview.getByText(/won’t cancel/).waitFor();
+  await reloadReview.getByRole('button',{name:'Keep submission'}).click();
+  await reviewPanel.waitFor();
+  await button('Discard and load current profile').click();
+  await discardReload.click();
   await health(previousCheck);
   const reopened=await readers(previousCheck);
   await settle(reopened.profile,raw(profile()));
@@ -420,6 +489,78 @@ try {
   await expectInvalidated();
   assert.equal(await page.getByText(/matches your submission/).count(),0);
   assert.equal(await count('readiness'),1);
+
+  // Return from another application route with a fresh editor and test Back twice.
+  await boot();
+  const settingsPage=page.getByRole('link',{name:'Open profile'});
+  await adminLink.click();
+  await settingsPage.waitFor();
+  const openAgain=async()=>{
+    const after=await lastId();
+    await settingsPage.click();
+    await health(after);
+    const records=await readers(after);
+    await settle(records.readiness,readiness());
+    await settle(records.profile,raw(profile()));
+    await expectProfile(profile());
+    assert.equal(await exitWarning(),false);
+  };
+  await openAgain();
+  await input('name').fill('Synthetic local organization');
+  const beforeNavigation=await calls();
+  await page.evaluate(()=>history.back());
+  await exitReview.getByRole('button',{name:'Keep editing'}).click();
+  assert.equal(await input('name').inputValue(),'Synthetic local organization');
+  await page.evaluate(()=>history.back());
+  await exitReview.getByRole('button',{name:'Discard edits and leave'}).click();
+  await settingsPage.waitFor();
+  await expectNoDispatch(beforeNavigation,'leaving through history cannot save a profile');
+  await openAgain();
+
+  // An application exit does not cancel a dispatched PUT or let it restore stale UI.
+  await input('name').fill('Synthetic pending change');
+  await save().click();
+  const leavingSave=await pending('save');
+  await adminLink.click();
+  await exitReview.getByRole('button',{name:'Leave profile'}).click();
+  await settingsPage.waitFor();
+  const afterLeave=await calls();
+  await settle(leavingSave,raw(profile({name:'Synthetic pending change'})));
+  await expectNoDispatch(afterLeave,'a retired response cannot refresh readiness');
+  await openAgain();
+  await expectNoSuccess();
+
+  await beginReview();
+  const leavingCheck=await inspectSubmission();
+  await adminLink.click();
+  await exitReview.getByText(/still needs verification/).waitFor();
+  await exitReview.getByRole('button',{name:'Leave profile'}).click();
+  await settingsPage.waitFor();
+  await settle(leavingCheck,raw(submitted));
+  await flush();
+  assert.equal(await count('readiness'),1);
+  assert.equal(await count('save'),1);
+
+  // A blocked reload cannot transfer its discard decision to a different organization.
+  await boot();
+  await input('name').fill('Synthetic change before scope switch');
+  await reload().click();
+  await reloadReview.waitFor();
+  await page.evaluate(()=>window.organizationProfileHarness.captureButton('before-scope-discard','Discard and reload'));
+  const beforeSwitch=await calls();
+  await page.evaluate(()=>window.organizationProfileHarness.scope('org-b','legal-b'));
+  await expectInvalidated();
+  await invoke(['before-scope-discard']);
+  await expectNoDispatch(beforeSwitch,'old discard cannot start another read');
+  assert.equal(await exitWarning(),false);
+  assert.equal(await reloadReview.count(),0);
+
+  await boot();
+  await input('name').fill('Synthetic local logout');
+  await navigate('/login');
+  await page.getByRole('heading',{name:'Signed out'}).waitFor();
+  assert.equal(await exitReview.count(),0);
+  assert.equal(await exitWarning(),false);
 
   // Initial read failures do not manufacture an editable blank profile.
   for (const status of [400, 409, 401, 403, 503, 'network']) {
@@ -520,7 +661,12 @@ try {
   const onlySave = await pending('save');
   await flush();
   assert.equal(await count('save'), 1);
+  assert.equal(await exitWarning(),true);
+  await adminLink.click();
+  await exitReview.getByText(/save is in progress/).waitFor();
+  await exitReview.getByRole('button',{name:'Stay on profile'}).click();
   await completeSave(onlySave, profile({name: 'Synthetic Single Submission'}));
+  assert.equal(await exitWarning(),false);
 
   // Already-dispatched writes retain original headers/body but their old result
   // must never appear as success, draft or readiness in a different context.
@@ -684,7 +830,7 @@ try {
   assert.deepEqual(unexpectedApi, [], 'no synthetic request reaches an API socket');
   assert.deepEqual(unexpectedRemote, [], 'acceptance uses no live external services');
   assert.deepEqual(pageErrors, []);
-  console.log('Organization profile browser passed: real service/header/body boundary, all fields, current/scheduled persistence, mismatched reply and dated recovery without extra writes, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
+  console.log('Organization profile browser passed: real service/header/body boundary, guarded reload, Back, native tab exit, edits and uncertain saves, all fields, current/scheduled persistence, mismatched reply and dated recovery without extra writes, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
 } finally {
   await browser.close();
 }

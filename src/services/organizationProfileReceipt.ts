@@ -40,15 +40,16 @@ const brandLabels = {
 } satisfies Record<keyof OrganizationBranding,string>;
 
 // Compare exactly what the server persists. Branding order and absent empty overrides are immaterial.
-export function profileDifferences(submitted:OrganizationProfile, saved:OrganizationProfile) {
+export function profileDifferences(submitted:OrganizationProfile, saved:OrganizationProfile, mode:'receipt'|'draft'='receipt') {
   const differences:string[]=[];
   for (const field of Object.keys(labels) as (keyof typeof labels)[]) {
     const value=submitted[field];
-    const expected=typeof value==='string' && field!=='organizationId' && field!=='code'?value.trim():value;
+    const expected=mode==='receipt' && typeof value==='string' && field!=='organizationId' && field!=='code'?value.trim():value;
     if (saved[field]!==expected) differences.push(labels[field]);
   }
   for (const key of Object.keys(brandLabels) as (keyof OrganizationBranding)[]) {
-    if (submitted.branding?.[key]?.trim()!==saved.branding?.[key]) differences.push(brandLabels[key]);
+    const value=submitted.branding?.[key];
+    if ((mode==='receipt'?value?.trim():value)!==saved.branding?.[key]) differences.push(brandLabels[key]);
   }
   return differences;
 }

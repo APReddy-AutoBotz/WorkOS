@@ -1,6 +1,7 @@
 import {ExchangeRatesPanel} from './ExchangeRatesPanel';
 import {contrastAgainstWhite, isAccessibleAccent, minimumAccentContrast} from '../../shared/brand-colors.mjs';
-import {useEffect, useId, useRef, useState, type FormEvent} from 'react';
+import {ProfileDepartureReview} from '../components/admin/ProfileDepartureReview';
+import {useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
 import {profileDifferences} from '../services/organizationProfileReceipt';
 import {PageHeader} from '../components/ui/PageHeader';
@@ -14,6 +15,8 @@ type EditorState = {
   context: OrganizationProfileContext | null;
   status: 'loading' | 'ready' | 'saving' | 'blocked' | 'error' | 'review' | 'checking';
   differences?: string[];
+  baseline?: OrganizationProfile;
+  confirmReload?: boolean;
   draft?: OrganizationProfile;
   message?: string;
 };
@@ -106,13 +109,23 @@ export const OrganizationProfileEditor = () => {
     void adminService.getOrganizationProfile(context).then(profile => {
       if (discardStale(owner)) return;
       if (profile.organizationId !== context.scope.organizationId || profile.defaultWeekStart>6) throw new Error('Invalid profile');
-      publish({...owner, status: 'ready', draft: profile});
+      publish({...owner, status: 'ready', draft: profile, baseline: profile});
     }).catch(error => {
       if (!discardStale(owner)) publish({...owner, status: 'error', message: safeError(error, false)});
     });
   };
 
-  const reload = () => reloadForGeneration(state.generation);
+  const reload = () => {
+    if (live.current !== state || state.confirmReload || state.status==='saving' || state.status==='checking') return;
+    if (state.context && discardStale(state)) return;
+    if (protect) publish({...state,confirmReload:true});
+    else reloadForGeneration(state.generation);
+  };
+  const resolveReload = (discard:boolean) => {
+    if (live.current !== state || !state.confirmReload || discardStale(state)) return;
+    if (discard) reloadForGeneration(state.generation);
+    else publish({...state,confirmReload:false});
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -148,7 +161,7 @@ export const OrganizationProfileEditor = () => {
 
   const edit = (field: keyof OrganizationProfile, value: string | number | NonNullable<OrganizationProfile['branding']>) => {
     const owner = live.current;
-    if (owner.generation !== state.generation || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
+    if (owner !== state || owner.confirmReload || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
     publish({...owner, draft: {...owner.draft, [field]: value}, message: undefined});
   };
   const save = async (event: FormEvent) => {
@@ -156,7 +169,7 @@ export const OrganizationProfileEditor = () => {
     const owner = live.current;
     // Lock synchronously, before the first await or React rerender. Retained
     // callbacks carry their render generation, not permission to use a new draft.
-    if (owner.generation !== state.generation || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
+    if (owner !== state || owner.confirmReload || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
     if (!validAccents(owner.draft.branding)) return;
     publish({...owner, status: 'saving', message: undefined});
     try {
@@ -167,7 +180,7 @@ export const OrganizationProfileEditor = () => {
         publish({...owner,status:'review',message:'The response differed from your submission. Check the saved version.'});
         return;
       }
-      publish({...owner, status: 'ready', draft: profile, message: profile.effectiveFrom > new Date().toISOString().slice(0, 10)
+      publish({...owner, status: 'ready', draft: profile, baseline: profile, message: profile.effectiveFrom > new Date().toISOString().slice(0, 10)
         ? `Organization profile scheduled for ${profile.effectiveFrom}.` : 'Organization profile saved.'});
       refreshReadiness(owner);
     } catch (error) {
@@ -181,7 +194,7 @@ export const OrganizationProfileEditor = () => {
 
   const checkSubmitted = async () => {
     const owner=live.current;
-    if (owner!==state || owner.status!=='review' || !owner.draft || !current(owner)) return;
+    if (owner!==state || owner.confirmReload || owner.status!=='review' || !owner.draft || !current(owner)) return;
     const checking={...owner,status:'checking' as const,message:undefined,differences:undefined};
     publish(checking);
     resetBackendCheck();
@@ -194,7 +207,7 @@ export const OrganizationProfileEditor = () => {
         publish({...owner,differences,message:'The stored version differs. Review these fields and the audit history.'});
         return;
       }
-      publish({...owner,status:'ready',draft:profile,differences:undefined,
+      publish({...owner,status:'ready',draft:profile,baseline:profile,differences:undefined,
         message:'The version effective '+profile.effectiveFrom+' matches your submission. Verify the author in the audit history.'});
       refreshReadiness(owner);
     } catch (error) {
@@ -207,6 +220,19 @@ export const OrganizationProfileEditor = () => {
 
   const owned = state.context && current(state);
   const reviewing=state.status==='review' || state.status==='checking';
+  const changes=owned && state.draft && state.baseline ? profileDifferences(state.draft,state.baseline,'draft') : [];
+  const protect=!!owned && (changes.length>0 || reviewing || state.status==='saving');
+  useLayoutEffect(()=>{
+    if (!protect) return;
+    const leaving=(event:BeforeUnloadEvent)=>{
+      if (!current(live.current)) return;
+      event.preventDefault();
+      event.returnValue=true;
+    };
+    window.addEventListener('beforeunload',leaving);
+    return ()=>window.removeEventListener('beforeunload',leaving);
+  },[protect]);
+
   const reviewPanel=useRef<HTMLElement>(null);
   useEffect(()=>{
     if (owned && state.status==='review') reviewPanel.current?.focus();
@@ -225,9 +251,19 @@ export const OrganizationProfileEditor = () => {
   </label>;
 
   return <div className="mx-auto max-w-4xl pb-12">
+    <ProfileDepartureReview active={protect} saving={state.status==='saving'} unverified={reviewing}
+      changes={changes} reload={!!state.confirmReload} resolveReload={resolveReload}
+      isCurrent={()=>live.current===state && current(state)}
+      onLeave={()=>{
+        ++readinessRequest.current;
+        publish({generation:++generation.current,context:null,status:'blocked'});
+      }}/>
     <PageHeader title="Organization profile" subtitle="Maintain ordinary company metadata for the selected organization." breadcrumb={['System', 'Organization profile']} />
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <Link className="font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin">Governance Settings</Link>
+      {changes.length>0 && state.status==='ready' && <span role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950">
+        {changes.length} unsaved {changes.length===1?'change':'changes'}
+      </span>}
       {(!owned || !reviewing) && <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && state.status === 'saving')}>Reload profile</button>}
     </div>
     <p className="mb-5 text-sm text-slate-600">Organization settings and branding apply across its legal entities from the effective date.</p>
