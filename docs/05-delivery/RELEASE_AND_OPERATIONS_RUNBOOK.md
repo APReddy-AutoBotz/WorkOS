@@ -274,12 +274,14 @@ On a mismatch stop submission and inspect the original line and recorded request
 
 ## Verify finance provider delivery
 
+Before delivery, reserve an approved batch with the synthetic provider. Check that the immediate batch read confirms the reservation ID, decision, approved lines and totals. Simulate a missing reply, a substituted ID or an unavailable read. Both delivery and CSV acceptance must remain unavailable. **Check provider reservation** must read only the original batch. Confirm one reservation in the database and no provider contact. If the status is unclear, compare the original request, actor and role with the reservation audit record before proceeding. Closing the inspection or reloading leaves the server reservation intact.
+
 1. Use the synthetic provider in an isolated test environment. Inspect a reserved, approved batch. Compare the amount, currency, line count, period, client, engagement, reservation and acting scope. Expand **Approval and export details** to check the retained decision and lineage.
 2. Dismiss with Escape or **Go back**. Verify no delivery request. Change scope or session and inspect again before confirming. A single confirmation should target only the reviewed reservation.
 3. Simulate a lost response. Inspect the batch first. If accepted, verify the retained artifact and receipt. If still pending or unconfirmed, review and retry only the same reservation. The provider may have received the original request. For an unavailable destination, restore the original configuration before reconciliation. For a permanent rejection, follow the authorized cancellation process.
 4. Verify the audit trail and reconcile downstream status separately. Never substitute a CSV delivery or create a second reservation to clear an uncertain outcome.
 
-For rollback, suspend provider actions and restore the preceding frontend. It lacks the review step. Reconcile outstanding reservations before resuming. Preserve reservations, receipts, artifacts and audit history. No schema or API change is required.
+For rollback, suspend provider actions and restore the preceding frontend. Independently compare each reservation to its approved batch before resuming because the previous version trusts the write response. Preserve reservations, receipts, artifacts and audit history. No schema or API change is required.
 
 Provider receipt bodies must fit within 64 KiB. During an upgrade, verify that existing batches remain readable before installing the provider delivery schema. [Original delivery evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/384)
 

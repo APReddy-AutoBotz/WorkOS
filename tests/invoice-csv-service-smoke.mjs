@@ -246,6 +246,43 @@ assert.equal(calls.length,beforeStale+1);
 mutate=()=>{};
 reset();
 console.log('Provider review rejects incomplete or terminal reservations, retains the original operation for recovery and discards stale responses.');
+const checkStart=calls.length;
+const {providerReserved:reserved, ...initial}=reservation;
+raw={...base,batch:{...initial,provider:{exportId:null,available:true,status:null}}};
+const inspected=await invoiceCsv.source(batchId,capture());
+const check=(id)=>invoiceCsv.providerReservation(inspected,capture(),id);
+raw={...base,batch:reservation};
+assert.deepEqual(await check(requestId),reservation);
+await assert.rejects(check(randomUUID()),{status:503});
+for(const patch of [
+  {id:randomUUID()}, {approvalId:randomUUID()}, {finalTransitionId:randomUUID()}, {lineageHash:'b'.repeat(64)},
+  {clientId:'another-client'}, {contractId:'another-contract'}, {engagementId:'another-engagement'},
+  {periodStart:'2026-10-27'}, {periodEnd:'2026-10-29'}, {periodBasis:'ELIGIBLE_DATE'},
+  {lines:[{...inspectedLine,itemId:randomUUID()}]}, {providerReserved:undefined},
+  {provider:undefined}, {provider:{...reservation.provider,exportId:null}},
+  {control:{...reservation.control,total:'125.16'},lines:[{...inspectedLine,amount:'125.16'}]},
+  {currency:'EUR',control:{...reservation.control,currency:'EUR'},lines:[{...inspectedLine,currency:'EUR'}]},
+]) {
+  raw={...base,batch:{...reservation,...patch}};
+  await assert.rejects(check(),{status:503},JSON.stringify(patch));
+}
+for(const patch of [
+  {provider:{...reservation.provider,available:false}}, {provider:{...reservation.provider,status:'permanently_rejected'}},
+  {state:'Exported',artifactId,provider:{...reservation.provider,status:'accepted'}},
+  {sourceCurrent:false,provider:{...reservation.provider,status:'unconfirmed'}},
+]) {
+  raw={...base,batch:{...reservation,...patch}};
+  assert.deepEqual(await check(),raw.batch);
+}
+mutate=()=>store.set('workos_api_token',randomUUID());
+await assert.rejects(check(requestId),{status:403});
+mutate=()=>{};
+reset();
+for(const {url,init} of calls.slice(checkStart)){
+  assert.equal(init.method,'GET');
+  assert.equal(url,'/api/v1/invoice-csv/batches/'+batchId);
+}
+console.log('Reservation verification checks the original approved batch and line evidence, preserving the server disposition with scoped reads only.');
 const beforeLookup = calls.length;
 const lookup = () => invoiceCsv.recoveryReceipt(batchId, requestId, capture());
 await assert.rejects(lookup(), { status: 403 });

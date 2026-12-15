@@ -83,7 +83,8 @@ const InvoiceCsvEngagement = ({
     [version, setVersion] = useState(''),
     [confirmed, setConfirmed] = useState(false),
     [reason, setReason] = useState(''),
-    [pending, setPending] = useState<InvoiceCsvOperation | null>(null),
+    [pendingCsv, setPending] = useState<InvoiceCsvOperation | null>(null),
+    [reservationCheck, setReservationCheck] = useState<{batch:InvoiceCsvSource; requestId:string} | null>(null),
     [verified, setVerified] = useState<Verified | null>(null),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
@@ -95,6 +96,7 @@ const InvoiceCsvEngagement = ({
   const [chosen,setChosen] = useState<IssuedCredit[]>([]);
   const [corrections,setCorrections]=useState<{id:string;currency:string;state:string}[]>([]);
   const [correctionNext,setCorrectionNext]=useState<string|null>(null);
+  const pending = pendingCsv ?? reservationCheck;
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
@@ -132,6 +134,7 @@ const InvoiceCsvEngagement = ({
     setSelected('');
     retireInspection();
     setPending(null);
+    setReservationCheck(null);
     setBusy(false);
     setNotice(message);
   };
@@ -290,9 +293,9 @@ const InvoiceCsvEngagement = ({
     });
   };
   const reconcile = () => {
-    if (pending)
+    if (pendingCsv)
       void run(async (c) => {
-        const x = await invoiceCsv.run(pending, c, true);
+        const x = await invoiceCsv.run(pendingCsv, c, true);
         if (!isRateContextCurrent(c)) return;
         setPending(null);
         setLoaded(false);
@@ -317,6 +320,18 @@ const InvoiceCsvEngagement = ({
         setNotice('The retained artifact bytes and checksum were verified.');
       });
   };
+  const checkReservation = () => reservationCheck && void run(async c => {
+    try {
+      const batch=await invoiceCsv.providerReservation(reservationCheck.batch,c);
+      if (!isRateContextCurrent(c)) return;
+      setReservationCheck(null);
+      setSource(batch);
+      setNotice('Reservation found on the approved batch. Review its current status before delivery.');
+    } catch {
+      if (isRateContextCurrent(c))
+        setNotice('The provider reservation is still unverified. Check again before delivery.');
+    }
+  });
   const deliverProvider = () => source && void run(async c => {
     try {
       const result=await invoiceCsv.deliverProvider(source,c);
@@ -362,16 +377,24 @@ const InvoiceCsvEngagement = ({
       reason: reason.trim(),
     };
     if (provider) void run(async c => {
-      let exportId;
+      let receiptId;
       try {
-        exportId=await invoiceCsv.reserveProvider(op,c);
+        receiptId=await invoiceCsv.reserveProvider(op,c);
+        const batch=await invoiceCsv.providerReservation(source,c,receiptId);
+        if (!isRateContextCurrent(c)) return;
+        retireInspection();
+        setSource(batch);
+        setNotice('Provider reservation verified against the approved batch.');
       } catch (e) {
-        if (!(e instanceof ApiClientError) || e.code!=='INVOICE_NOTICE_POLICY') throw e;
-        setNotice('Configure the invoice notification policy before reserving provider delivery.');
-        return;
+        if (!isRateContextCurrent(c)) return;
+        if (!receiptId && e instanceof ApiClientError && e.code==='INVOICE_NOTICE_POLICY') {
+          setNotice('Configure the invoice notification policy before reserving provider delivery.');
+          return;
+        }
+        retireInspection();
+        setReservationCheck({batch:source,requestId:op.requestId});
+        setNotice('The provider reservation could not be verified. Check the original batch before delivery.');
       }
-      setSource({...source,providerReserved:true,provider:{exportId,status:null,available:true}});
-      setNotice('Provider export reserved.');
     });
     else perform(op);
   };
@@ -467,10 +490,24 @@ const InvoiceCsvEngagement = ({
         </button>
       )}
       {notificationStatus && <p role="status">{notificationStatus}</p>}
-      {pending && (
+      {reservationCheck && (
+        <section aria-label="Verify provider reservation" className="rounded-xl border border-border-light p-4 space-y-3 [overflow-wrap:anywhere]">
+          <h3 className="font-semibold">Verify provider reservation</h3>
+          <p>Batch {reservationCheck.batch.id} · {reservationCheck.batch.currency} {reservationCheck.batch.control?.total}</p>
+          <p className="text-sm">Request {reservationCheck.requestId}. Checking reads the batch without reserving or sending it.
+            If the reservation stays unavailable, reconcile this request with Finance before starting again.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={checkReservation}>Check provider reservation</button>
+            <button type="button" disabled={busy} onClick={()=>{
+              if (active()) clear('Inspection closed. Check the original batch with Finance before making a new request.');
+            }}>Close inspection</button>
+          </div>
+        </section>
+      )}
+      {pendingCsv && (
         <div>
           <p>
-            Original export request {pending.requestId} may still be in flight; no write is retried
+            Original export request {pendingCsv.requestId} may still be in flight; no write is retried
             automatically.
           </p>
           <button type="button" disabled={busy} onClick={reconcile}>

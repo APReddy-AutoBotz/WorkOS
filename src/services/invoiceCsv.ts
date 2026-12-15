@@ -780,6 +780,27 @@ export const invoiceCsv = {
       await call('POST','/provider-exports',c,'create',operation.parse(op)));
     return result.exportId;
   },
+  // The write receipt identifies an export, but only the scoped batch read
+  // supplies its disposition and binds it to the inspected approval.
+  providerReservation: async (inspected: InvoiceCsvSource, c: RateContext, receiptId?: string): Promise<InvoiceCsvSource> => {
+    current(c,'create');
+    if (!hasRatePermission('commercial.invoice_export.deliver') || inspected.state!=='Approved' ||
+        !inspected.sourceCurrent || !inspected.control || !inspected.approvalId ||
+        !inspected.finalTransitionId || !inspected.lineageHash) return bad();
+    const batch=await invoiceCsv.source(inspected.id,c);
+    current(c,'create');
+    if (!hasRatePermission('commercial.invoice_export.deliver') || !batch.providerReserved || !batch.provider?.exportId ||
+        (receiptId!==undefined && receiptId!==batch.provider.exportId) ||
+        batch.approvalId!==inspected.approvalId || batch.finalTransitionId!==inspected.finalTransitionId ||
+        batch.lineageHash!==inspected.lineageHash || batch.sourceType!==inspected.sourceType ||
+        batch.clientId!==inspected.clientId || batch.contractId!==inspected.contractId ||
+        batch.engagementId!==inspected.engagementId || batch.currency!==inspected.currency ||
+        batch.periodBasis!==inspected.periodBasis || batch.periodStart!==inspected.periodStart ||
+        batch.periodEnd!==inspected.periodEnd || batch.control?.lineCount!==inspected.control.lineCount ||
+        batch.control.currency!==inspected.control.currency || batch.control.total!==inspected.control.total ||
+        JSON.stringify(batch.lines)!==JSON.stringify(inspected.lines)) return bad();
+    return batch;
+  },
   deliverProvider: async (batch: InvoiceCsvSource, c: RateContext) => {
     const exportId=batch.provider?.exportId;
     if (!exportId || !hasRatePermission('commercial.invoice_export.deliver') || !reviewableProviderReservation(batch)) return bad();
