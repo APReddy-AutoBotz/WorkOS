@@ -42,6 +42,12 @@ Organization configuration, legal entities, permission templates and release set
 
 Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.
 
+### Deployment catalog removals
+
+WOS-CORE-003/005 and WOS-NFR-DAT-005. In Administration, removing a shared department, country, industry, job role or regional owner requires the same active record shown for review. The versioned list and removal endpoints require `settings.manage`. The server checks the record version, name and any displayed department or region while holding the row lock. A change requires another review, even if the name has since been restored. Dependency checks, audit ownership and deployment scope stay in force.
+
+An interrupted response requires a read of the active list and a check of the audit history. The client never resubmits a removal automatically. The unversioned compatibility routes retain their existing contracts. These shared lists are separate from effective-dated organization setup nodes.
+
 ### Deployment business rules
 
 The administration form edits the standard week, three utilization thresholds, over-allocation blocking and demo submission mode. These rules apply across the deployment. A form save never sends currency or the separate timesheet limit. The actor, active role and selected organization and legal entity must stay current throughout the edit.

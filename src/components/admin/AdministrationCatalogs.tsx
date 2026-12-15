@@ -9,7 +9,7 @@ import { changeCatalog, loadCatalog, type Catalog, type CatalogChange, type Cata
 import { CatalogDialog } from './CatalogDialog';
 
 type Props = {context: PermissionContext; canConfigure: boolean};
-type Outcome = {change: CatalogChange; response: 'accepted' | 'refused' | 'uncertain'};
+type Outcome = {change: CatalogChange; response: 'accepted' | 'refused' | 'stale' | 'uncertain'};
 const catalogLabels = () => ({
   departments: {title: 'Departments', label: 'department', icon: Building2, help: 'Home departments and job role groupings.'},
   roles: {title: 'Job roles', label: 'job role', icon: BriefcaseBusiness, help: `Designations for ${termPlural('employee')} and ${term('project')} assignments.`},
@@ -20,6 +20,25 @@ const catalogLabels = () => ({
 });
 
 function describeOutcome({change: {row, action}, response}: Outcome, rows: CatalogRow[]) {
+  if (response === 'stale') {
+    const latest = rows.find(item => item.id === row.id);
+    return (
+      <>
+        <p className="font-semibold">The record changed after you opened the dialog. This removal was stopped.</p>
+        <dl className="mt-3 grid min-w-0 gap-3 [overflow-wrap:anywhere] sm:grid-cols-2">
+          <div className="min-w-0">
+            <dt className="text-xs font-semibold">You reviewed</dt>
+            <dd>{row.name}{row.detail && ' · ' + row.detail}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs font-semibold">Current record</dt>
+            <dd>{latest ? <>{latest.name}{latest.detail && ' · ' + latest.detail}</> : 'No longer in the active list'}</dd>
+          </div>
+        </dl>
+        {latest && <p className="mt-3">Review the current record before starting another removal.</p>}
+      </>
+    );
+  }
   if (response === 'refused') return action === 'add'
     ? 'The server declined this addition. Check your access and the current list for duplicates.'
     : 'The server declined this removal. Check your access and reassign any dependent records first.';
@@ -47,13 +66,13 @@ export function AdministrationCatalogs({context, canConfigure}: Props) {
 
   useEffect(() => {
     let live = true;
-    loadCatalog(context, kind).then(next => {
+    loadCatalog(context, kind, canConfigure).then(next => {
       if (live && context.isCurrent()) setRows(next);
     }).catch(() => {
       if (live && context.isCurrent()) setError(true);
     });
     return () => { live = false; };
-  }, [kind, refresh, context]);
+  }, [kind, refresh, context, canConfigure]);
 
   const reload = () => {
     if (lock.current || !context.isCurrent()) return;
@@ -79,7 +98,12 @@ export function AdministrationCatalogs({context, canConfigure}: Props) {
     try {
       await changeCatalog(context, change);
     } catch (e) {
-      response = e instanceof ApiClientError && [400, 403, 404, 409, 422].includes(e.status) ? 'refused' : 'uncertain';
+      if (e instanceof ApiClientError && change.action === 'remove' &&
+          (e.status === 404 || (e.status === 409 && e.code === 'CATALOG_REVIEW_STALE'))) {
+        response = 'stale';
+      } else {
+        response = e instanceof ApiClientError && [400, 403, 404, 409, 422].includes(e.status) ? 'refused' : 'uncertain';
+      }
     } finally {
       lock.current = false;
     }
@@ -134,7 +158,11 @@ export function AdministrationCatalogs({context, canConfigure}: Props) {
           </div> : !rows ? (
             <p role="status">{outcome ? 'Checking the active list…' : 'Loading catalog…'}</p>
           ) : <>
-            {outcome && <p role="status" className="rounded-xl bg-slate-50 p-3 text-heading">{describeOutcome(outcome, rows)}</p>}
+            {outcome && <div role={outcome.response === 'stale' ? 'alert' : 'status'}
+              className={cn('rounded-xl p-3', outcome.response === 'stale'
+                ? 'border border-amber-200 bg-amber-50 text-amber-950' : 'bg-slate-50 text-heading')}>
+              {describeOutcome(outcome, rows)}
+            </div>}
             <div className="flex flex-wrap items-center gap-2">
               <label className="relative min-w-0 flex-1">
                 <Search aria-hidden="true" size={16} className="absolute top-3.5 left-3" />

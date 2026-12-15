@@ -1,4 +1,4 @@
-import {exerciseCatalogs} from './support/settings-catalogs-journey.mjs';
+import {exerciseCatalogs, exerciseRemovalVersions} from './support/settings-catalogs-journey.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -23,7 +23,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const page=await context.newPage();page.setDefaultTimeout(30000);
    await page.route('**/*',route=>{const url=new URL(route.request().url());return /^https?:$/.test(url.protocol)&&url.origin!==origin?route.abort():route.continue();});
    const baselineSave=process.argv.includes('--baseline-save');
-   if (!baselineSave) await exerciseCatalogs({context,origin,pool});
+   if (!baselineSave) {
+     await exerciseCatalogs({context,origin,pool});
+     await exerciseRemovalVersions({pool,request,identities:ids});
+   }
    let rejectLoad=!baselineSave,held=null,holdSave=true,saveCount=0;
    await page.route('**/api/settings',async route=>{
     if(route.request().method()==='GET'&&rejectLoad){rejectLoad=false;return route.fulfill({status:503,json:{error:'Synthetic unavailable'}});}

@@ -55,9 +55,14 @@ assert.match(schema, /create table if not exists catalog_items/, 'catalog_items 
 assert.match(schema, /catalog_type text not null check/, 'catalog type guard must exist');
 assert.match(schema, /idx_catalog_items_type_active/, 'catalog lookup index must exist');
 
-assert.match(server, /app\.get\('\/api\/catalogs\/:catalogType'/, 'catalog GET route must exist');
-assert.match(server, /app\.post\('\/api\/catalogs\/:catalogType'/, 'catalog POST route must exist');
-assert.match(server, /app\.delete\('\/api\/catalogs\/:catalogType\/:id'/, 'catalog DELETE route must exist');
+for (const resource of ['catalogs/:catalogType', 'role-definitions', 'country-directors']) {
+  assert.ok(server.includes(`app.get(['/api/${resource}', '/api/v1/${resource}'], requireDatabase, requireAuth, requireCatalogReviewAccess,`),
+    'authenticated catalog reads and protected review versions must exist for ' + resource);
+  assert.ok(server.includes(`app.post('/api/${resource}', requireDatabase, requireAuth, requirePermission('settings.manage'),`),
+    'protected catalog creation must exist for ' + resource);
+  assert.ok(server.includes(`app.delete(['/api/${resource}/:id', '/api/v1/${resource}/:id'], requireDatabase, requireAuth, requirePermission('settings.manage'),`),
+    'legacy and reviewed removals must require settings.manage for ' + resource);
+}
 assert.match(server, /getCatalogUsage/, 'catalog delete usage guard must exist');
 
 assert.match(server, /loginRateLimit/, 'login rate limiter must exist');

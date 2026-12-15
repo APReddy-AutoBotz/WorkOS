@@ -10,7 +10,8 @@ const paths = {
   industries: '/api/catalogs/industries',
 };
 export type Catalog = keyof typeof paths;
-export type CatalogRow = {id: string; name: string; detail?: string; usage?: string; mapped?: boolean};
+const reviewedPath = (kind: Catalog) => paths[kind].replace('/api/', '/api/v1/');
+export type CatalogRow = {id: string; name: string; detail?: string; usage?: string; mapped?: boolean; removalVersion?: string};
 export type CatalogChange = {kind: Catalog; action: 'add' | 'remove'; row: CatalogRow};
 type RecordData = Record<string, unknown>;
 
@@ -32,7 +33,7 @@ const demoLists = {
   owners: adminService.getCountryDirectors,
 };
 
-async function list(context: PermissionContext, kind: Catalog, connected: boolean): Promise<CatalogRow[]> {
+async function list(context: PermissionContext, kind: Catalog, connected: boolean, review: boolean): Promise<CatalogRow[]> {
   if (!context.isCurrent()) throw new Error('Administration session changed.');
   if (!connected) {
     const records = await demoLists[kind]();
@@ -41,18 +42,25 @@ async function list(context: PermissionContext, kind: Catalog, connected: boolea
       detail: 'region' in row ? row.region : 'department' in row ? row.department : undefined,
     }));
   }
-  const raw = await administrationRequest<RecordData[]>(context, 'GET', paths[kind]);
-  const rows = raw.map(row => decode(kind, row));
+  const raw = await administrationRequest<RecordData[]>(context, 'GET', review ? reviewedPath(kind) : paths[kind]);
+  const rows = raw.map(row => {
+    const item = decode(kind, row);
+    if (!review) return item;
+    if (typeof row.removalVersion !== 'string' || !/^[a-f0-9]{64}$/.test(row.removalVersion)) {
+      throw new Error('Missing catalog review version.');
+    }
+    return {...item, removalVersion: row.removalVersion};
+  });
   if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Duplicate catalog record.');
   return rows;
 }
 
-export async function loadCatalog(context: PermissionContext, kind: Catalog): Promise<CatalogRow[]> {
+export async function loadCatalog(context: PermissionContext, kind: Catalog, review: boolean): Promise<CatalogRow[]> {
   const connected = await checkBackend();
-  const rows = await list(context, kind, connected);
+  const rows = await list(context, kind, connected, review);
   if (!context.isCurrent()) throw new Error('Administration session changed.');
   if (kind === 'departments') {
-    const roles = await list(context, 'roles', connected).catch(() => null);
+    const roles = await list(context, 'roles', connected, review).catch(() => null);
     return rows.map(row => {
       const count = roles?.filter(role => role.detail === row.name).length;
       return {...row, usage: count === undefined ? 'Role count unavailable' : `${count} job role${count === 1 ? '' : 's'}`};
@@ -99,10 +107,12 @@ export async function changeCatalog(context: PermissionContext, change: CatalogC
   if (!connected) return changeDemo(change);
 
   const add = action === 'add';
-  const path = add ? paths[kind] : paths[kind] + '/' + encodeURIComponent(row.id);
+  if (!add && !row.removalVersion) throw new Error('Reload the catalog before removing the record.');
+  const path = add ? paths[kind] : reviewedPath(kind) + '/' + encodeURIComponent(row.id);
   const details = kind === 'owners' ? {region: row.detail} :
     kind === 'roles' ? {department: row.detail, active: true} : {active: true};
-  const body = add ? {id: row.id, name: row.name, ...details} : undefined;
+  const body = add ? {id: row.id, name: row.name, ...details}
+    : {expectedVersion: row.removalVersion, name: row.name, detail: row.detail};
   const response = await administrationRequest<RecordData | RecordData[]>(context, add ? 'POST' : 'DELETE', path, body);
   // The role creation endpoint returns the single updated row in an array.
   const record = kind === 'roles' && add && Array.isArray(response) && response.length === 1 ? response[0] : response;

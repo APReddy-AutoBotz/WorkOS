@@ -157,7 +157,11 @@ In the settings browser journey, interrupt a department load. Verify that busine
 
 Use synthetic entries to add and retire a job role, department, country and industry. Remove a synthetic regional owner without dependencies. Check that a department referenced by a job role stays active after a refusal. Interrupt a save response and the first refresh. Reload the list without another write. An unexpected receipt or a late reply after a scope change must never report success.
 
-For catalog rollback restore the previous Administration client, rebuild and check the active lists. Keep accepted records, retained references and audit entries. A rollback cannot undo a removal.
+Deploy the API before the client. Administrators use the versioned list and removal routes under `/api/v1/catalogs`, `/api/v1/role-definitions` and `/api/v1/country-directors`. Preserve JSON request bodies for DELETE at the reverse proxy. Review versions come from the active list and apply to one record. A missing or invalid version fails the request. Read-only directory lookups and creation keep their existing routes.
+
+Run `npm run test:settings-save-outcomes-browser` with disposable PostgreSQL. Open a removal dialog and change the name, department or region from another session. Confirm the old dialog. Expect `409 CATALOG_REVIEW_STALE`, a refreshed list and no removal. Inspect the current values before making a new decision. Check that restoring a previous name still invalidates the old review. The API test also checks denied access, concurrent submissions and transaction rollback on audit failure.
+
+For catalog rollback, suspend removal actions before reverting the Administration client. The previous client uses the unversioned endpoints and lacks the concurrent-edit check. Rebuild and verify the active lists. Keep accepted records, retained references and audit entries. A rollback cannot undo a removal.
 
 Run `node tests/settings-save-outcomes-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Compare the configured count with the server response. Check keyboard navigation, switch state and horizontal containment at 375, 768 and 1280 pixels. Verify both save buttons wait for acknowledgement, including after a refused request and edits during a save.
 

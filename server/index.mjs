@@ -100,6 +100,7 @@ import { listAuthorizedOrganizationScopes, lockOrganizationScopeAuthority, regis
 import {createRetentionPolicyRouter} from './modules/retention-policy-router.mjs';
 import {createApiTrafficMetrics} from './api/traffic-metrics.mjs';
 import {createRequestContextMiddleware} from './api/request-context.mjs';
+import {catalogList, lockCatalogRemoval} from './modules/administration/catalog-removal.mjs';
 import {versionedApiErrorHandler, versionedApiResponseContract} from './api/v1/error-contract.mjs';
 import {createIdentityAccessMiddleware, readCookie, sessionEntraGroups} from './modules/identity-access/middleware.mjs';
 import {assignEmployeeRoles, assertCredentialTarget, assertSecurityAdministrator, replaceEmployeeDirectorScope, synchronizeEntraBinding} from './modules/identity-access/administration.mjs';
@@ -4463,6 +4464,11 @@ app.post('/api/settings', requireDatabase, requireAuth, requirePermission('setti
   pool, audit, verifyToken, resolveOrganizationScope, getEffectivePermissionsForUser,
 }));
 
+// Only an administrator can load a version for a reviewed removal.
+// Existing authenticated directory lookups remain available without it.
+const requireCatalogReviewAccess = (req, res, next) =>
+  req.apiVersion === 'v1' ? requirePermission('settings.manage')(req, res, next) : next();
+
 const catalogTypeSchema = z.enum(['departments', 'countries', 'industries']);
 const catalogModules = {
   departments: 'Department Catalog',
@@ -4484,18 +4490,18 @@ const getCatalogUsage = async (client, catalogType, name) => {
   return { count: clients, reason: `${clients} active client(s) still reference this industry` };
 };
 
-app.get('/api/catalogs/:catalogType', requireDatabase, requireAuth, async (req, res) => {
+app.get(['/api/catalogs/:catalogType', '/api/v1/catalogs/:catalogType'], requireDatabase, requireAuth, requireCatalogReviewAccess, async (req, res) => {
   const parsed = catalogTypeSchema.safeParse(req.params.catalogType);
   if (!parsed.success) {
     res.status(404).json({ error: 'Unknown catalog type' });
     return;
   }
   await run(res, `
-    select id, catalog_type, name, active, created_at, updated_at
+    select id, catalog_type, name, active, created_at, updated_at, xmin::text as review_revision
     from catalog_items
     where catalog_type = $1 and active = true
     order by name
-  `, [parsed.data]);
+  `, [parsed.data], catalogList(req, parsed.data));
 });
 
 app.post('/api/catalogs/:catalogType', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
@@ -4551,7 +4557,7 @@ app.post('/api/catalogs/:catalogType', requireDatabase, requireAuth, requirePerm
   }
 });
 
-app.delete('/api/catalogs/:catalogType/:id', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
+app.delete(['/api/catalogs/:catalogType/:id', '/api/v1/catalogs/:catalogType/:id'], requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
   const catalogType = catalogTypeSchema.safeParse(req.params.catalogType);
   if (!catalogType.success) {
     res.status(404).json({ error: 'Unknown catalog type' });
@@ -4561,12 +4567,8 @@ app.delete('/api/catalogs/:catalogType/:id', requireDatabase, requireAuth, requi
   const client = await pool.connect();
   try {
     await client.query('begin');
-    const item = (await client.query('select * from catalog_items where id = $1 and catalog_type = $2 for update', [req.params.id, catalogType.data])).rows[0];
-    if (!item) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Catalog item not found' });
-      return;
-    }
+    const item = await lockCatalogRemoval(client, req, res, catalogType.data);
+    if (!item) return;
     const usage = await getCatalogUsage(client, catalogType.data, item.name);
     if (usage.count > 0) {
       await audit(client, req, {
@@ -4605,7 +4607,8 @@ app.delete('/api/catalogs/:catalogType/:id', requireDatabase, requireAuth, requi
   }
 });
 
-app.get('/api/country-directors', requireDatabase, requireAuth, (_req, res) => run(res, 'select * from country_directors order by region, name'));
+app.get(['/api/country-directors', '/api/v1/country-directors'], requireDatabase, requireAuth, requireCatalogReviewAccess, (req, res) => run(res,
+  'select *, xmin::text as review_revision from country_directors order by region, name', [], catalogList(req, 'owners')));
 app.post('/api/country-directors', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
   const schema = z.object({
     id: z.string().min(1),
@@ -4650,16 +4653,12 @@ app.post('/api/country-directors', requireDatabase, requireAuth, requirePermissi
     client.release();
   }
 });
-app.delete('/api/country-directors/:id', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
+app.delete(['/api/country-directors/:id', '/api/v1/country-directors/:id'], requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('begin');
-    const director = (await client.query('select * from country_directors where id = $1 for update', [req.params.id])).rows[0];
-    if (!director) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Country Director not found' });
-      return;
-    }
+    const director = await lockCatalogRemoval(client, req, res, 'owners');
+    if (!director) return;
     const employeeCount = Number((await client.query(`
       select count(*)::int as count
       from employees e
@@ -4702,7 +4701,8 @@ app.delete('/api/country-directors/:id', requireDatabase, requireAuth, requirePe
     client.release();
   }
 });
-app.get('/api/role-definitions', requireDatabase, requireAuth, (_req, res) => run(res, 'select * from role_definitions where active = true order by name'));
+app.get(['/api/role-definitions', '/api/v1/role-definitions'], requireDatabase, requireAuth, requireCatalogReviewAccess, (req, res) => run(res,
+  'select *, xmin::text as review_revision from role_definitions where active = true order by name', [], catalogList(req, 'roles')));
 app.post('/api/role-definitions', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
   const schema = z.object({
     id: z.string().min(1),
@@ -4754,16 +4754,12 @@ app.post('/api/role-definitions', requireDatabase, requireAuth, requirePermissio
     client?.release();
   }
 });
-app.delete('/api/role-definitions/:id', requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
+app.delete(['/api/role-definitions/:id', '/api/v1/role-definitions/:id'], requireDatabase, requireAuth, requirePermission('settings.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('begin');
-    const role = (await client.query('select * from role_definitions where id = $1 for update', [req.params.id])).rows[0];
-    if (!role) {
-      await client.query('rollback');
-      res.status(404).json({ error: 'Role definition not found' });
-      return;
-    }
+    const role = await lockCatalogRemoval(client, req, res, 'roles');
+    if (!role) return;
     const employeeCount = Number((await client.query('select count(*)::int as count from employees where designation = $1', [role.name])).rows[0]?.count || 0);
     const allocationCount = Number((await client.query('select count(*)::int as count from project_allocations where role_on_project = $1', [role.name])).rows[0]?.count || 0);
     if (employeeCount > 0 || allocationCount > 0) {
