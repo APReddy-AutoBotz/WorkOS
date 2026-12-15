@@ -1,6 +1,8 @@
 import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
 import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { InvoiceBatchSummary, InvoiceLineSummary, VerifiedInvoiceFile } from './InvoiceExportEvidence';
+import { termTitle } from '../config/terminology';
 import { InvoiceLineReversal } from './InvoiceLineReversal';
 import { ProviderDeliveryReview } from './ProviderDeliveryReview';
 import { ApiClientError } from '../services/apiClient';
@@ -32,26 +34,33 @@ export const InvoiceCsvWorkspace = ({ choices }: { choices: Choice[] }) => {
       'notifications.view',
     ].every(hasRatePermission);
   return (
-    <section aria-label="Invoice CSV export" className="my-4 space-y-3 rounded-xl border p-4">
-      <h2>Invoice CSV export</h2>
-      <p>
-        Export only an approved batch with an explicitly configured invoice notification policy and alert
-        route. The versioned CSV encodes arbitrary identifiers and billing evidence in reversible Base64
-        columns; consumers must decode those fields.
-      </p>
+    <section aria-label="Invoice CSV export" className="invoice-export my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-lg">Invoice CSV export</h2>
+          <p className="mt-1 text-slate-600">Review an approved batch or retrieve a file already exported.</p>
+        </div>
+        <details className="max-w-xl">
+          <summary className="cursor-pointer py-3 font-semibold text-heading">Export requirements</summary>
+          <p>Configure the invoice notification policy and alert route before exporting.
+            Decode the Base64 columns to read identifiers and billing evidence in the versioned file.</p>
+        </details>
+      </header>
       {!canRead ? (
         <p role="status">Scoped invoice export access is required.</p>
+      ) : choices.length===0 ? (
+        <p role="status">No {termTitle('engagement').toLowerCase()} is available for export in this scope.</p>
       ) : (
         <>
-          <label>
-            Invoice export engagement
+          <label className="block max-w-2xl">
+            {termTitle('engagement')}
             <select
-              aria-label="Invoice export engagement"
+              aria-label={'Invoice export '+termTitle('engagement').toLowerCase()}
               value={engagement}
               disabled={locked}
               onChange={(e) => setEngagement(e.target.value)}
             >
-              <option value="">Choose an engagement</option>
+              <option value="">Select {termTitle('engagement').toLowerCase()}</option>
               {choices.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.label}
@@ -436,14 +445,18 @@ const InvoiceCsvEngagement = ({
       });
   };
   const canCreate = hasRatePermission('commercial.invoice_export.create');
+  const eligibleDrafts=drafts.filter(x=>x.engagementId===engagementId &&
+    ['Approved','Exported','Billed/Confirmed'].includes(x.state));
   const inspectedCredit = evidence && credits?.find(row => row.correctionBatchId === evidence.header.batchId);
   return (
-    <div className="space-y-3">
-      <button type="button" disabled={busy || !!pending} onClick={load}>
-        Load invoice export batches
-      </button>
-      {hasRatePermission('commercial.invoice_drafts.prepare') && <section aria-label="Issued billing credits">
-        <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(null)}>View issued credits</button>
+    <div className="min-w-0 space-y-4" aria-busy={busy}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={busy || !!pending} onClick={load}>Load invoice export batches</button>
+        {hasRatePermission('commercial.invoice_drafts.prepare') &&
+          <button type="button" className="export-secondary" disabled={busy || !!pending} onClick={()=>loadCredits(null)}>View issued credits</button>}
+        {busy && <span role="status" className="text-sm text-slate-600">Checking export records…</span>}
+      </div>
+      {hasRatePermission('commercial.invoice_drafts.prepare') && credits && <section aria-label="Issued billing credits" className="space-y-3">
         {credits && (credits.length ? <div className="overflow-x-auto rounded-xl border border-border-light">
         <table className="w-full text-left text-sm [&_td]:p-3 [&_td]:align-top [&_th]:p-3 [&_tr]:border-b [&_tr]:border-border-light">
           <caption>Issued credits for this engagement</caption>
@@ -487,13 +500,13 @@ const InvoiceCsvEngagement = ({
         {creditCursor && <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(creditCursor)}>Next credit page</button>}
       </section>}
 
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status" className="rounded-lg border border-border-light bg-slate-50 p-3 text-heading">{notice}</p>}
       {lastRequestId && !pending && (
         <button type="button" disabled={busy} onClick={checkNotification}>
           Check invoice notification status
         </button>
       )}
-      {notificationStatus && <p role="status">{notificationStatus}</p>}
+      {notificationStatus && <p role="status" className="rounded-lg bg-slate-50 p-3">{notificationStatus}</p>}
       {reservationCheck && (
         <section aria-label="Verify provider reservation" className="rounded-xl border border-border-light p-4 space-y-3 [overflow-wrap:anywhere]">
           <h3 className="font-semibold">Verify provider reservation</h3>
@@ -509,7 +522,7 @@ const InvoiceCsvEngagement = ({
         </section>
       )}
       {pendingCsv && (
-        <div>
+        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
           <p>
             Original export request {pendingCsv.requestId} may still be in flight; no write is retried
             automatically.
@@ -519,22 +532,12 @@ const InvoiceCsvEngagement = ({
           </button>
         </div>
       )}
-      {verified && (
-        <section aria-label="Verified invoice CSV">
-          <p>
-            Artifact {verified.artifact.id} · schema {verified.artifact.schemaVersion} · SHA-256{' '}
-            {verified.artifact.sha256} · {verified.artifact.lineCount} lines · {verified.artifact.currency}{' '}
-            {verified.artifact.total}.
-          </p>
-          <button type="button" disabled={busy || !!pending} onClick={download}>
-            Download verified invoice CSV
-          </button>
-        </section>
-      )}
+      {verified && <VerifiedInvoiceFile artifact={verified.artifact} disabled={busy || !!pending} onDownload={download} />}
       {loaded && (
         <>
-          <label>
-            Batch
+          <div className="flex min-w-0 flex-wrap items-end gap-2 border-t border-border-light pt-4">
+          <label className="block min-w-0 flex-[1_1_20rem]">
+            Invoice batch
             <select
               aria-label="Invoice export batch"
               value={selected}
@@ -547,47 +550,35 @@ const InvoiceCsvEngagement = ({
               }}
             >
               <option value="">Choose a batch</option>
-              {corrections.map(x=><option value={x.id} key={x.id}>{x.state} credit · {x.id} · {x.currency}</option>)}
-              {drafts
-                .filter(
-                  (x) =>
-                    x.engagementId === engagementId &&
-                    ['Approved', 'Exported', 'Billed/Confirmed'].includes(x.state),
-                )
-                .map((x) => (
+              {corrections.map(x=><option value={x.id} key={x.id}>{x.state} credit · {x.currency} · {x.id}</option>)}
+              {eligibleDrafts.map((x) => (
                   <option key={x.id} value={x.id}>
-                    {x.state} · {x.id} · {x.currency}
+                    {x.state} · {x.currency} · {x.id}
                   </option>
                 ))}
             </select>
           </label>
-          <button type="button" disabled={busy || !!pending} onClick={()=>findCorrections(null)}>Find credit exports</button>
-          {correctionNext && <button type="button" disabled={busy || !!pending} onClick={()=>findCorrections(correctionNext)}>More credit exports</button>}
-          {next && (
-            <button type="button" disabled={busy || !!pending} onClick={more}>
-              More invoice export batches
-            </button>
-          )}
           <button type="button" disabled={busy || !!pending || !selected} onClick={inspect}>
             Inspect invoice export source
           </button>
+          <button type="button" className="export-secondary" disabled={busy || !!pending} onClick={()=>findCorrections(null)}>Find credit exports</button>
+          {correctionNext && <button type="button" disabled={busy || !!pending} onClick={()=>findCorrections(correctionNext)}>More credit exports</button>}
+          {next && <button type="button" disabled={busy || !!pending} onClick={more}>More invoice export batches</button>}
+          </div>
+          {selected && !source && !pending && (
+            <p className="text-xs text-slate-600">Selected batch <code>{selected}</code></p>
+          )}
+          {!busy && !eligibleDrafts.length && !corrections.length && (
+            <p role="status">No approved or exported batches on the loaded pages.{next && ' Load more batches to continue.'}</p>
+          )}
           {source && (
-            <section aria-label="Inspected invoice export source">
-              <p>
-                {source.state} · client {source.clientId} · contract {source.contractId} · {source.currency} ·
-                period {source.periodStart} to {source.periodEnd} ({source.periodBasis}) · source current{' '}
-                {String(source.sourceCurrent)}.
-              </p>
-              <p>
-                Final approval {source.approvalId} · decision {source.finalTransitionId} · lineage{' '}
-                {source.lineageHash}.
-              </p>
-              <ul>
+            <section aria-label="Inspected invoice export source" className="min-w-0 space-y-4">
+              <InvoiceBatchSummary batch={source} />
+              <h3 className="text-base">Invoice lines</h3>
+              <ul className="divide-y divide-border-light rounded-xl border border-border-light">
                 {source.lines.map((x) => (
-                  <li key={x.lineId}>
-                    Line {x.lineId} · item {x.itemId} · event {x.eventId} ·{' '}
-                    {'sourceType' in x && x.sourceType==='FULL_LINE_REVERSAL' ? `credit against original line ${x.originalLineId} · artifact ${x.originalArtifactId}` : 'sourceType' in x && x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.installment} due ${x.dueOn}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed-period review ${x.reviewId}` : 'sourceType' in x && x.sourceType==='MANAGED_SERVICE_UNIT' ? `service receipt ${x.evidenceId} · review ${x.reviewId}` : 'sourceType' in x && x.sourceType==='RETAINER_PERIOD' ? `retainer statement ${x.statementId} · review ${x.reviewId}` : 'sourceType' in x ? `milestone ${x.milestoneId}` : `snapshot ${x.snapshotId}`} ·{' '}
-                    {x.currency} {x.amount}
+                  <li key={x.lineId} className="space-y-3 p-4">
+                    <InvoiceLineSummary line={x} />
                     {(!('sourceType' in x) || (x.sourceType==='MILESTONE_ACCEPTANCE' && hasRatePermission('commercial.milestone_billing.view')) ||
                       (x.sourceType==='FIXED_FEE_INSTALLMENT' && hasRatePermission('commercial.fixed_fee_eligibility.issue'))) && canAssignPurchaseOrder() && <LinePurchaseOrder
                       batchId={source.id} lineId={x.lineId} approved={source.state==='Approved'} disabled={busy || !!pending} run={run}/>}
@@ -596,12 +587,6 @@ const InvoiceCsvEngagement = ({
                   </li>
                 ))}
               </ul>
-              {source.control && (
-                <p>
-                  Control total {source.control.lineCount} lines · {source.control.currency}{' '}
-                  {source.control.total}.
-                </p>
-              )}
               {['Exported', 'Billed/Confirmed'].includes(source.state) && source.artifactId && (
                 <button type="button" disabled={busy || !!pending} onClick={retrieve}>
                   Retrieve retained invoice CSV
@@ -616,7 +601,8 @@ const InvoiceCsvEngagement = ({
               {source.providerReserved && !source.provider && source.state==='Approved' &&
                 <p>Reserved for finance provider delivery. A finance operator can reconcile this batch.</p>}
               {canCreate && hasRatePermission('commercial.invoice_export.deliver') && source.provider?.exportId &&
-                <section aria-label="Finance provider delivery">
+                <section aria-label="Finance provider delivery" className="space-y-3 rounded-xl border border-border-light p-4">
+                  <h3 className="text-base">Finance provider delivery</h3>
                   <p>Provider reservation {source.provider.exportId} · {source.provider.status ?? 'reserved'}</p>
                   {source.provider.status==='permanently_rejected' && source.state==='Approved' && <p>The provider permanently rejected this export. Finance can cancel the batch.</p>}
                   {!source.provider.available && source.provider.status!=='permanently_rejected' && source.state==='Approved' && <p>The original finance provider is unavailable. Restore its configuration to reconcile this reservation.</p>}
@@ -626,8 +612,9 @@ const InvoiceCsvEngagement = ({
                       deliver={deliverProvider} />}
                 </section>}
               {canCreate && source.state === 'Approved' && !source.providerReserved && (
-                <fieldset disabled={busy || !!pending}>
-                  <legend>Accept approved CSV artifact</legend>
+                <fieldset disabled={busy || !!pending} className="min-w-0 space-y-4 rounded-xl bg-slate-50 p-4">
+                  <legend className="float-left mb-3 w-full text-base font-bold text-heading">Accept approved CSV artifact</legend>
+                  <div className="clear-both grid gap-3 md:grid-cols-2">
                   <label>
                     CSV schema
                     <select
@@ -646,14 +633,6 @@ const InvoiceCsvEngagement = ({
                     </select>
                   </label>
                   <label>
-                    <input
-                      type="checkbox"
-                      checked={confirmed}
-                      onChange={(e) => setConfirmed(e.target.checked)}
-                    />
-                    I inspected the final approval, retained lineage and control total
-                  </label>
-                  <label>
                     Export reason
                     <input
                       aria-label="Invoice CSV reason" maxLength={1000}
@@ -661,15 +640,26 @@ const InvoiceCsvEngagement = ({
                       onChange={(e) => setReason(e.target.value)}
                     />
                   </label>
+                  </div>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox" className="size-5 shrink-0 accent-heading"
+                      checked={confirmed}
+                      onChange={(e) => setConfirmed(e.target.checked)}
+                    />
+                    I inspected the final approval, retained lineage and control total
+                  </label>
                   <p className="text-sm text-slate-600">{source.sourceCurrent?
                     'Choose the schema, confirm the inspection and enter a reason of at least three characters.':
                     'The source is no longer current. Inspect the batch again before exporting.'}</p>
+                  <div className="flex flex-wrap gap-2">
                   <button type="button" disabled={!readyToExport} onClick={()=>create()}>
                     Accept invoice CSV artifact
                   </button>
                   {source.provider && hasRatePermission('commercial.invoice_export.deliver') &&
                     <button type="button" disabled={!readyToExport}
                       onClick={()=>create(true)}>Reserve finance provider export</button>}
+                  </div>
                 </fieldset>
               )}
             </section>
@@ -714,7 +704,7 @@ function LinePurchaseOrder({batchId,lineId,approved,disabled,run}:{batchId:strin
   const [item,setItem]=useState<PoCommitment|null|undefined>(undefined);
   const [number,setNumber]=useState('');
   const [reason,setReason]=useState('');
-  return <fieldset disabled={disabled}><legend>Purchase order</legend>
+  return <fieldset disabled={disabled} className="min-w-0 space-y-2"><legend className="mb-2 text-sm font-semibold text-heading">Purchase order</legend>
     <button type="button" onClick={()=>void run(async c=>{setItem(undefined);setItem(await invoiceCsv.purchaseOrder(batchId,lineId,c));})}>Inspect order allocation</button>
     {item && <p>{item.number} · {item.currency} {item.amount} assigned · Order committed {item.committed} · Gross consumed {item.consumed} · Available {item.remaining}
       {item.warning && <> · Warning threshold reached ({item.warningPercent}%)</>}</p>}

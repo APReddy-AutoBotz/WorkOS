@@ -263,6 +263,8 @@ T&M invoice CSV generation and download check that each line, register item, eli
 
 In **Invoice CSV export**, select a batch and choose **Inspect invoice export source**. Check the approval and total, choose the matching schema, confirm the inspection and enter a reason. A new inspection clears those choices. If an export response is lost, select **Read original invoice export receipt**. You can repeat that check without creating another export. For a completed export, use **Retrieve retained invoice CSV** and download only after verification.
 
+Compare the full batch ID, date range and control total in **Batch review**. Open **Approval and lineage** to check the final approval, decision and lineage hash. Compare the register item and eligibility event for each line before confirming the inspection. If the file format is unfamiliar, expand **Export requirements** for decoding instructions.
+
 For an exported or confirmed batch, choose **Retrieve retained invoice CSV**. The download appears after the file and approval details match. If verification fails, inspect the batch again. If the mismatch persists, ask Finance to compare the approval and retained artifact before using the file.
 
 #### Request a full reversal of an exported line
