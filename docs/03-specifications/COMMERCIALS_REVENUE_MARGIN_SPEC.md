@@ -424,6 +424,12 @@ WOS-COM-007. The engagement amendment may specify a nonnegative expense budget i
 
 WOS-COM-007. Project expense budgets draw on the expense budget in the parent’s adopted terms. Apply the existing exact-decimal sibling reservation rule across current and pending amendments. A parent reduction must still cover its remaining project expense allocations. Report current in-term project allocations by work date. Open and held projects retain their allocation through their approved term.
 
+### Commercial alert delivery history
+
+WOS-INT-002 covers the in-app delivery record separately from email or collaboration provider evidence. For each authorized source, display at most 20 distinct alerts with the latest five retained attempts per alert, newest attempt first. A pending alert has no attempts and a next attempt time. A failed alert has a failure reason and a next attempt time. A delivered alert has a delivery time and neither a failure nor a next attempt. The newest recorded attempt must agree with the summary. Earlier attempts must be consecutive failures. Older fixed-fee sends may predate attempt retention and must identify any unavailable detail in the displayed window.
+
+A failed read or inconsistent history clears the prior result. Report a failed evaluation separately from the last recorded alerts. A missing fixed-fee scan means that evaluation is unconfirmed. A managed-service alert refers to a retained margin version and has no budget scan. Reading history never requests another delivery.
+
 ### Verify risk notice policy changes
 
 For fixed-fee budget, managed-service margin, retainer and purchase-order alerts, the editor confirms a save only when the response identifies the selected source and the next version with both submitted account and role pairs, effective date, locale, title and body. The server retains the actor and reason on the scoped revision. A read of current settings cannot establish who submitted it.

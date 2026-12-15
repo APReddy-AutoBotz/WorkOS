@@ -1,3 +1,4 @@
+import {RiskDeliveryHistory} from '../components/RiskDeliveryHistory';
 import {RiskNoticePolicyPanel} from '../components/RiskNoticePolicyPanel';
 import {commercialDraftingService, type CommercialDraftingContext} from '../services/commercialDrafting';
 
@@ -6,17 +7,13 @@ export function EngagementNoticePolicy({context,engagement,today,model='fixed_fe
     label={model==='fixed_fee' ? 'Budget warning recipients' : 'Monthly margin alert recipients'} deliveriesLabel="Check warning deliveries"
     policyRequest={command=>commercialDraftingService.riskNoticePolicy(engagement,context,command,model)}
     deliveryRequest={()=>commercialDraftingService.riskDeliveryStatus(engagement,context,model)}>
-    {delivery=><div aria-label="Warning delivery status">
-      {delivery.scan?.scanFailure && <p>Budget evaluation needs a retry.</p>}
-      {delivery.events.length===0 && <p>No recorded alerts.</p>}
-      {delivery.events.map(row=><div key={row.marginVersionId??row.metric+row.sourceAmendmentId}><p>
-        {row.metric==='margin'?'Monthly margin':row.metric==='effort'?'Delivery hours':'Labor cost'} · {row.through} · {row.deliveredAt?'Delivered '+row.deliveredAt:
-          row.failure==='RECIPIENTS_UNAVAILABLE'?'Check recipient access':row.failure==='POLICY_UNAVAILABLE'?'Configure a notice policy':
-          row.failure?'Delivery needs a retry':'Pending'}{row.nextAttempt && ' · Next attempt '+row.nextAttempt}
-      </p>{row.history.length>0 && <details><summary>Recent delivery attempts ({row.attempts} total)</summary>
-        <ol>{row.history.map(h=><li key={h.attempt}>Attempt {h.attempt} · {h.at} · {h.failure===null?'Delivered':
-          h.failure==='POLICY_UNAVAILABLE'?'Policy unavailable':h.failure==='RECIPIENTS_UNAVAILABLE'?'Recipients unavailable':'Delivery unavailable'}</li>)}</ol>
-      </details>}</div>)}
-    </div>}
+    {delivery=><RiskDeliveryHistory
+      warning={delivery.scan?.scanFailure ? 'Budget evaluation needs a retry. The latest scan failed for '+delivery.scan.scanDate+'.' : undefined}
+      empty={model==='fixed_fee' && !delivery.scan ? 'No budget evaluation recorded yet.' : 'No recorded alerts.'}
+      entries={delivery.events.map(row=>({
+        id:'marginVersionId' in row ? row.marginVersionId : row.metric+row.sourceAmendmentId,
+        label:(row.metric==='margin'?'Monthly margin':row.metric==='effort'?'Delivery hours':'Labor cost')+' · '+row.through,
+        row,
+      }))}/>}
   </RiskNoticePolicyPanel>;
 }

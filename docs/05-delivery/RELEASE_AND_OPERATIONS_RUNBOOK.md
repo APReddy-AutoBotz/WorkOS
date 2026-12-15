@@ -1763,6 +1763,12 @@ Use the scoped engagement amendment to enter the expense budget and review its a
 
 Inspect the engagement expense budget, then the count of projects with an allocation and the remaining amount. Use a project amendment to assign an amount. Before reducing an engagement budget, verify the remaining project allocations and any scheduled changes.
 
+### Verify in-app commercial alerts
+
+Use the scoped delivery check for the engagement, retainer version or purchase order. If the history fails to load, check the selected source, active role and legal entity, then repeat the read. If the failure persists, compare the dispatch outcome with the newest attempt in the authorized records. Check queue health with `npm run --silent ops:commercial-risk-health`. Investigate evaluation errors separately from delivery retries. Do not resend or alter the retained history to resolve a display error.
+
+Fixed-fee dispatches can predate migration 109. The total may exceed the number of retained attempts even within the latest five. Preserve those totals. Verify provider outcomes separately. To roll back, restore the previous frontend bundle and verify any conflicting outcomes against the retained source records. No migration or worker restart is needed.
+
 ### Review a fixed-fee budget warning
 
 Inspect the engagement’s effective amendment and work-through date. Investigate retained labor costs and verified hours separately. Reconcile incomplete work evidence before treating a below-threshold comparison as complete. To retire a setting, clear the warning field, then preview and approve a later amendment.
