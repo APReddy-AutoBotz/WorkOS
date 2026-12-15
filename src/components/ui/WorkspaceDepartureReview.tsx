@@ -9,12 +9,15 @@ type Props = {
   onDiscard: () => void;
   stayLabel?: string;
   reviewOpen?: boolean;
+  recordParam?: string;
+  canDiscard?: boolean;
 };
 
-export function WorkspaceDepartureReview({enabled, title, children, isCurrent, onDiscard, stayLabel = 'Keep editing', reviewOpen}: Props) {
+export function WorkspaceDepartureReview({enabled, title, children, isCurrent, onDiscard, stayLabel = 'Keep editing', reviewOpen, recordParam, canDiscard = true}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const {pathname} = useLocation();
+  const {pathname, search} = useLocation();
+  const record = recordParam ? new URLSearchParams(search).get(recordParam) : null;
   // Register before editing starts. React Router registers blockers in a
   // passive effect, so mounting one on the first edit can miss immediate Back.
   const guard = useRef({enabled, isCurrent});
@@ -24,9 +27,11 @@ export function WorkspaceDepartureReview({enabled, title, children, isCurrent, o
   // The router can commit a new URL before React unmounts the old form.
   // Only the guarded location can request a departure review.
   const shouldBlock = useCallback<BlockerFunction>(({currentLocation, nextLocation}) =>
-    currentLocation.pathname === pathname && pathname !== nextLocation.pathname &&
+    currentLocation.pathname === pathname &&
+    (!recordParam || new URLSearchParams(currentLocation.search).get(recordParam) === record) &&
+    (pathname !== nextLocation.pathname || (recordParam !== undefined && new URLSearchParams(nextLocation.search).get(recordParam) !== record)) &&
     !['/login', '/auth/entra/complete', '/no-access'].includes(nextLocation.pathname) &&
-    guard.current.enabled && guard.current.isCurrent(), [pathname]);
+    guard.current.enabled && guard.current.isCurrent(), [pathname, recordParam, record]);
   const blocker = useBlocker(shouldBlock);
   const active = useRef<typeof blocker | null>(null);
 
@@ -51,7 +56,7 @@ export function WorkspaceDepartureReview({enabled, title, children, isCurrent, o
     // Close while attached so cancellation returns focus to the invoking link.
     dialog.current?.close();
     // Both choices must revalidate ownership, including silent session changes.
-    if (!isCurrent() || !leave) return blocker.reset();
+    if (!isCurrent() || !leave || !canDiscard) return blocker.reset();
     blocker.proceed();
     onDiscard();
   };
@@ -64,7 +69,7 @@ export function WorkspaceDepartureReview({enabled, title, children, isCurrent, o
     </div>
     <div className="flex flex-wrap justify-end gap-2 border-t border-border-light bg-bg-secondary p-4">
       <button type="button" className="btn-secondary min-h-11" onClick={() => resolve(false)}>{stayLabel}</button>
-      <button type="button" className="min-h-11 rounded-lg bg-red-700 px-4 text-sm font-semibold text-white hover:bg-red-800"
+      <button type="button" disabled={!canDiscard} className="min-h-11 rounded-lg bg-red-700 px-4 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
         onClick={() => resolve(true)}>Discard edits and leave</button>
     </div>
   </dialog>;

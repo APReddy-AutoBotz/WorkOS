@@ -1,4 +1,5 @@
 import {categoryContext} from '../../shared/work-category.mjs';
+import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
 import { UnsavedWorkReview } from '../components/UnsavedWorkReview';
 import {WorkCategory} from '../components/WorkCategory';
 import {captureCategoryContext,workCategoryService,type CategoryDay} from '../services/workCategories';
@@ -15,7 +16,7 @@ import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,c
 import type {TimesheetEntry,DuplicateEntryCheck,OvertimeWarning} from '../types';
 import {getOrganizationScope,getToken,ApiClientError,resetBackendCheck} from '../services/apiClient';
 import { TerminologyRevision } from '../config/RuntimeTerminology';
-import { Fragment, useCallback, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { Fragment, startTransition, useCallback, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -78,10 +79,14 @@ const TimesheetWeek = ({savedWeek}: {savedWeek: string | null}) => {
   const [currentWeek, setCurrentWeek] = useState(() => getWeekStart(savedWeek ? new Date(`${savedWeek}T00:00:00Z`) : new Date()));
   const owner = currentOwner();
   const aligned = useRef(savedWeek !== null);
-  return <Fragment key={`${owner}:${toIsoDate(currentWeek)}`}><TimesheetEditor aligned={aligned} owner={owner} savedWeek={savedWeek} currentWeek={currentWeek} setCurrentWeek={setCurrentWeek} /></Fragment>;
+  const [visit, setVisit] = useState(0);
+  // History can return before React unmounts this route. Always retire the discarded editor.
+  const retire = () => startTransition(() => setVisit(value => value + 1));
+  return <Fragment key={`${owner}:${toIsoDate(currentWeek)}:${visit}`}><TimesheetEditor onDeparture={retire} aligned={aligned} owner={owner} savedWeek={savedWeek} currentWeek={currentWeek} setCurrentWeek={setCurrentWeek} /></Fragment>;
 };
 
-const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned}: {
+const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned, onDeparture}: {
+  onDeparture: () => void;
   aligned: {current: boolean}; owner: string; savedWeek: string | null; currentWeek: Date; setCurrentWeek: Dispatch<SetStateAction<Date>>;
 }) => {
   const navigate = useNavigate();
@@ -221,10 +226,20 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     (rows !== savedRows.current && JSON.stringify(rows) !== JSON.stringify(savedRows.current)),
   [rows, hasInvalidHours]);
   const savingEdits = saving && hasEdits();
+  const canHaveEdits = Boolean(loadedOwner && (status === 'Draft' || status === 'Rejected') &&
+    (rows !== savedRows.current || hasInvalidHours));
+  const reviewCurrentWeek = () => {
+    const context = loadedContext.current;
+    if (!mounted.current || !context || context !== loadedOwner || blocked.current) return false;
+    if (!ownsView() || !isWorkCaptureContextCurrent(context)) {
+      blockWork();
+      return false;
+    }
+    return hasEdits();
+  };
 
   useEffect(() => {
-    if (!loadedOwner || (status !== 'Draft' && status !== 'Rejected')) return;
-    if (rows === savedRows.current && !hasInvalidHours) return;
+    if (!canHaveEdits || !loadedOwner) return;
     // Keep conflicted edits protected even when the editor requires a reload.
     const confirmExit = (event: BeforeUnloadEvent) => {
       if (!isWorkCaptureContextCurrent(loadedOwner) || !hasEdits()) return;
@@ -233,7 +248,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     };
     window.addEventListener('beforeunload', confirmExit);
     return () => window.removeEventListener('beforeunload', confirmExit);
-  }, [loadedOwner, status, rows, hasInvalidHours, hasEdits]);
+  }, [loadedOwner, canHaveEdits, hasEdits]);
 
   const requestNavigation = (days: -7 | 0 | 7, discard = false) => {
     const context = loadedContext.current;
@@ -461,6 +476,21 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
 
   return (
     <div className="work-entry space-y-4 pb-12 text-sm text-body [overflow-wrap:anywhere]">
+      <WorkspaceDepartureReview title="Leave this week?" recordParam="savedWeek"
+        enabled={canHaveEdits} isCurrent={reviewCurrentWeek} canDiscard={!saving}
+        reviewOpen={departure !== null || activeRemark !== null}
+        stayLabel={saving || !loaded ? 'Stay on this week' : 'Keep editing'}
+        onDiscard={() => {
+          ++generation.current;
+          loadedContext.current = null;
+          onDeparture();
+        }}>
+        <p className="font-medium tabular-nums">{weekLabel}</p>
+        {saving ? <p>Saving work. Stay on this week until the save finishes, then check the result.</p> : <>
+          <p>Leaving will discard local changes for all seven days, including days hidden from view.</p>
+          {!loaded && <p className="rounded-lg bg-amber-50 p-3 text-amber-950">The last save needs review. Check the saved version before trying again.</p>}
+        </>}
+      </WorkspaceDepartureReview>
       {departure !== null && (
         <UnsavedWorkReview
           weekLabel={weekLabel}

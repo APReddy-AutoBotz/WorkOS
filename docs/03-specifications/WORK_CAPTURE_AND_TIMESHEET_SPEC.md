@@ -12,6 +12,12 @@ Personal Actions uses the server's Saturday-through-Friday UTC work week. An uns
 
 Workers record reviewable daily or weekly work evidence under buyer-configurable assignment, category, timing, comment and evidence policies.
 
+## Leaving an unfinished week
+
+Before following a link, going Back or Forward, or opening another saved week, review unsaved changes on a draft or rejected week. Check the entire Saturday through Friday period, including invalid text on a hidden day. A jump within the same editor preserves edits. Cancellation keeps the local values. Explicit discard retires the editor even on an immediate return. Reopen the week from the server without submitting, resubmitting or altering retained history.
+
+During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
+
 ## Records and states
 
 A work entry contains worker, date, engagement/project, optional task/ticket/milestone, category, quantity/hours, billability, comment, evidence link, source and provenance. Entries group into a work period/timesheet with Draft, Submitted, Approved, Rejected/Correction Required, Reopened and Locked states.
