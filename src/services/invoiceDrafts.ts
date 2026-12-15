@@ -283,16 +283,20 @@ const bad = (): never => {
     status: 503,
   });
 };
-const current = (c: RateContext | null, mode: 'view' | 'prepare' | 'cancel') => {
-  const keys = [
+export function canViewInvoiceWorkspace(section: 'drafts' | 'export' | 'confirmation') {
+  return [
     'commercial.contracts.view',
     'commercial.tm_billing.view',
     'commercial.invoice_drafts.view',
     'employees.view',
     'notifications.view',
-    ...(mode === 'view' ? [] : ['commercial.invoice_drafts.' + mode]),
-  ];
-  if (!c || !isRateContextCurrent(c) || !keys.every(hasRatePermission))
+    ...(section === 'drafts' ? [] : ['commercial.invoice_export.view']),
+    ...(section === 'confirmation' ? ['commercial.invoice_batch.confirm'] : []),
+  ].every(hasRatePermission);
+}
+const current = (c: RateContext | null, mode: 'view' | 'prepare' | 'cancel') => {
+  if (!c || !isRateContextCurrent(c) || !canViewInvoiceWorkspace('drafts') ||
+      (mode !== 'view' && !hasRatePermission('commercial.invoice_drafts.' + mode)))
     throw new ApiClientError('Current invoice scope or permission changed.', { status: 403 });
   return c;
 };

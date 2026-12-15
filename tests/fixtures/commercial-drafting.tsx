@@ -17,7 +17,11 @@ const captured = new Map<string, (...args: any[]) => unknown>();
 let sequence = 0;
 const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : [
   'commercial.contracts.view', 'commercial.contracts.manage', ...(access === 'release' ? ['commercial.purchase_orders.release'] : []),
-  ...(access === 'retainer' ? ['employees.view', 'reports.view_utilization'] : [])
+  ...(access === 'retainer' ? ['employees.view', 'reports.view_utilization'] : []),
+  ...(access.startsWith('invoice-') ? ['employees.view','commercial.tm_billing.view','commercial.invoice_drafts.view'] : []),
+  ...(access.startsWith('invoice-') && access!=='invoice-missing-notices' ? ['notifications.view'] : []),
+  ...(['invoice-export','invoice-confirm','invoice-missing-notices'].includes(access) ? ['commercial.invoice_export.view'] : []),
+  ...(['invoice-confirm','invoice-missing-notices'].includes(access) ? ['commercial.invoice_batch.confirm'] : [])
 ];
 const session = (id = 'synthetic-commercial-admin', role = 'ProjectManager', access = 'manage') => ({id, employeeId: id, name: 'Synthetic Commercial Operator', role, permissionRole: role, permissions: permissions(access)});
 if (params.get('live') !== '1') {

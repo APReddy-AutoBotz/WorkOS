@@ -61,10 +61,42 @@ const nextPage = () => page.evaluate(() => window.history.forward());
 try {
   await boot();
   const editorUrl = page.url();
-  await button('New contract / SOW').click();
+  const directory=page.getByRole('navigation',{name:'Commercial workspace sections'});
+  const firstDraft=button('New contract / SOW');
+  const draftTop=await firstDraft.evaluate(el=>el.getBoundingClientRect().top);
+  if(process.env.WORKOS_BROWSER_SCREENSHOT) await page.screenshot({path:process.env.WORKOS_BROWSER_SCREENSHOT});
+  assert.ok(draftTop>=0 && draftTop+44<=900,'Draft controls below first viewport at '+draftTop);
+  await directory.waitFor();
+  const jump=async (name,label)=>{
+    const before=await calls();
+    const url=page.url();
+    const navButton=directory.getByRole('button',{name,exact:true});
+    await navButton.press('Enter');
+    const target=page.getByRole('region',{name:label,exact:true});
+    assert.equal(await target.evaluate(el=>el===document.activeElement),true,label);
+    assert.equal(await navButton.getAttribute('aria-controls'),await target.getAttribute('id'));
+    assert.equal(page.url(),url);
+    assert.deepEqual(await calls(),before);
+  };
+  await jump('Go to contracts','Contracts and SOWs');
+  await jump('Go to engagements','Engagements drafts');
+  await jump('Go to purchase orders','Purchase order drafts');
+  await jump('Go to milestones','Draft milestones');
+  await jump('Go to contract history','Contract version history');
+  assert.equal(await directory.getByRole('button',{name:/invoice|reconciliation/i}).count(),0);
+  await firstDraft.click();
+  const newEditor=page.getByRole('region',{name:'Commercial draft editor',exact:true});
+  await newEditor.waitFor();
+  assert.ok(await newEditor.evaluate(el=>el===document.activeElement && el.getBoundingClientRect().top<innerHeight));
   const contractName = form('New contract / SOW').getByLabel('Contract name', {exact:true});
   await contractName.fill('Synthetic local agreement');
+  assert.ok(await contractName.evaluate(el=>el===document.activeElement));
   const cleanReads = await calls();
+  await jump('Go to contracts','Contracts and SOWs');
+  await jump('Return to draft','Commercial draft editor');
+  assert.equal(await contractName.inputValue(),'Synthetic local agreement');
+  assert.equal(await departure.count(),0);
+  assert.equal(await warnsOnExit(),true);
   await leaveEditor.press('Enter');
   await flush();
   assert.equal(await departure.count(), 1, 'following a link must preserve unsaved commercial terms for review');
@@ -434,9 +466,30 @@ try {
 
   await boot(empty());await page.getByText('No contracts returned for this scope.', {exact: true}).waitFor();
   const capped = workspace();capped.limits.truncated.contracts = true;await boot(capped);await page.getByText('Some records or choices were truncated at 200.', {exact: false}).waitFor();
+  await directory.getByText('shown · partial list',{exact:true}).waitFor();
+  for(const [profile,steps] of [['missing-notices',0],['drafts',1],['export',3],['confirm',4]]){
+    await boot(workspace(),'?access=invoice-'+profile);
+    const sections=[
+      ['Invoice drafts','Invoice-ready draft batches'],
+      ['Invoice export','Invoice CSV export'],
+      ['Reconciliation','Billing reconciliation'],
+      ['Billing confirmation','Invoice billing confirmation'],
+    ];
+    for(const [position,[name,label]] of sections.entries()){
+      if(position<steps) await jump(name,label);
+      else assert.equal(await directory.getByRole('button',{name,exact:true}).count(),0,profile+' must not offer '+name);
+    }
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  assert.ok(await directory.evaluate(el=>el.scrollWidth<=el.clientWidth && el.offsetWidth<=innerWidth));
+  assert.ok(await directory.getByRole('button').evaluateAll(items=>items.every(el=>el.offsetHeight>=44)));
+  if(process.env.WORKOS_BROWSER_SCREENSHOT) await page.screenshot({path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-mobile.png')});
+  await page.setViewportSize({width:1100,height:900});
   await boot(workspace(), '?access=read');await page.getByText('Read-only commercial access.', {exact: false}).waitFor();assert.equal(await page.getByRole('button', {name: /^New /}).count(), 0);
   after = await lastId();await button(`Inspect ${detail.number}`).click();request = await pending('contract', after);await settle(request, detail);await history().getByText(terms.billingTerms, {exact: false}).waitFor();assert.equal(await button('Append effective revision').count(), 0);assert((await calls()).every(call => call.method === 'GET'), 'read-only permission never mutates');
   await open('?access=none');await blocked();assert.deepEqual(await calls(), []);
+  assert.equal(await directory.count(),0);
 
   for (const failure of [400,401,403,404,500,503,'network','malformed-json']) {
     await open();request = await pending('workspace');await settle(request, undefined, failure);await button('Retry workspace').waitFor();await noPrivate();assert.equal(await page.getByText('No contracts returned for this scope.', {exact: true}).count(), 0, 'failed load is not empty success');

@@ -18,23 +18,16 @@ import {
   type InvoiceCsvArtifact,
   type InvoiceCsvOperation,
 } from '../services/invoiceCsv';
-import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
+import { canViewInvoiceWorkspace, invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
 type Verified = { artifact: InvoiceCsvArtifact; bytes: Uint8Array };
-export const InvoiceCsvWorkspace = ({ choices }: { choices: Choice[] }) => {
+export const InvoiceCsvWorkspace = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [engagement, setEngagement] = useState(''),
     [locked, setLocked] = useState(false),
-    canRead = [
-      'commercial.contracts.view',
-      'commercial.tm_billing.view',
-      'commercial.invoice_drafts.view',
-      'commercial.invoice_export.view',
-      'employees.view',
-      'notifications.view',
-    ].every(hasRatePermission);
+    canRead = canViewInvoiceWorkspace('export');
   return (
-    <section aria-label="Invoice CSV export" className="invoice-export my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Invoice CSV export" className="invoice-export my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-lg">Invoice CSV export</h2>

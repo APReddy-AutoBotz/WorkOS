@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { billingControlFailures } from '../services/billingControlFailures';
-import { canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
+import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -25,7 +25,7 @@ const Evidence = ({ label, children }: { label: string; children: ReactNode }) =
 
 const stateLabel = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
-export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
+export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [engagement, setEngagement] = useState('');
   const selected=choices.find(choice=>(choice.selectionId ?? choice.id)===engagement);
   const chargeLabel=selected?.source==='fixed-fee'?'Fixed-fee':selected?.source==='retainer'?'Retainer':selected?.source==='service-units'?'Managed-service unit':'Managed-service period';
@@ -90,14 +90,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
       window.removeEventListener('storage', check);
     };
   }, [clear]);
-  const allowed = [
-    'commercial.contracts.view',
-    'commercial.tm_billing.view',
-    'commercial.invoice_drafts.view',
-    'commercial.invoice_export.view',
-    'employees.view',
-    'notifications.view',
-  ].every(hasRatePermission);
+  const allowed = canViewInvoiceWorkspace('export');
   const loadPortfolio = async (agingAfter?: string) => {
     const context = reportContext();
     const run = ++generation.current;
@@ -180,7 +173,7 @@ export const BillingReconciliation = ({ choices }: { choices: Choice[] }) => {
     }
   };
   return (
-    <section aria-label="Billing reconciliation" className="billing-review my-4 min-w-0 rounded-2xl border border-border-light bg-white text-sm shadow-sm">
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Billing reconciliation" className="billing-review my-4 min-w-0 rounded-2xl border border-border-light bg-white text-sm shadow-sm">
       <header className="border-b border-border-light p-4 sm:p-6">
         <h2 className="mb-1 text-xl">Billing reconciliation</h2>
         <p>Check control totals across a portfolio or trace individual items by engagement. Amounts are shown in their native currency.</p>
