@@ -47,16 +47,23 @@ export function terminologyPublication(raw:Record<string,unknown>, organizationI
   return saved;
 }
 
-export function terminologyDifferences(submitted:TerminologyConfiguration, saved:TerminologyConfiguration) {
-  const fields:string[]=[];
-  if (submitted.effectiveFrom!==saved.effectiveFrom) fields.push('Effective date');
+export type TermChange={label:string;before:string;after:string};
+export function terminologyChanges(submitted:TerminologyConfiguration, saved:TerminologyConfiguration, mode:'publication'|'draft') {
+  const fields:TermChange[]=[];
+  if (submitted.effectiveFrom!==saved.effectiveFrom)
+    fields.push({label:'Effective date',before:saved.effectiveFrom,after:submitted.effectiveFrom});
   for (const key of TERMINOLOGY_KEYS) {
     for (const field of ['singular','plural','helpText'] as const) {
-      if (submitted.terms[key][field].trim()!==saved.terms[key][field])
-        fields.push(key+' '+(field==='helpText'?'help text':field));
+      const value=submitted.terms[key][field];
+      if ((mode==='draft'?value:value.trim())!==saved.terms[key][field])
+        fields.push({label:key+' '+(field==='helpText'?'help text':field),before:saved.terms[key][field],after:value});
     }
   }
   return fields;
+}
+
+export function terminologyDifferences(submitted:TerminologyConfiguration,saved:TerminologyConfiguration) {
+  return terminologyChanges(submitted,saved,'publication').map(field=>field.label);
 }
 
 export function confirmTerminologyPublication(raw:Record<string,unknown>,organizationId:string,submitted:TerminologyConfiguration) {

@@ -539,7 +539,11 @@ If the save is uncertain, choose **Check saved rate**. Verify who recorded a mat
 
 #### Publish terminology
 
-In **Governance Settings**, open **Edit terminology**. Review the singular, plural and help text for each term. Choose **Effective from** and **Save terminology**. These labels apply across the organization. Saving on the same date replaces that version. A future version becomes visible after navigation or reload on or after its effective date.
+In **Governance Settings**, open **Edit terminology**. Use **People and roles**, **Organization** or **Work and delivery** to jump to a group. Each term has a fixed key, a singular label, a plural label and optional help text. **Draft preview** shows examples of how the wording will appear.
+
+Choose **Publication** to review the effective date. Open **Compare changes** to check the loaded value and draft for each changed field, then select **Save terminology**. These labels apply across the organization. Saving on the same date replaces that version. A future version becomes visible after navigation or reload on or after its effective date.
+
+If you reload or leave with edits in progress, review the changed fields. Select **Keep editing** or press Escape to stay. Discarding local edits does not cancel a submitted change.
 
 If a save cannot be confirmed, select **Check saved terminology** to read the submitted date, even for a future change. Review any fields that differ. Check the audit history to confirm who published the version. **Discard and reload current terms** returns to the labels in effect today.
 

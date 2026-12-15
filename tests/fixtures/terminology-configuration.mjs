@@ -2,7 +2,7 @@
 // wrapper stay real. Only fetch is replaced by an explicit, inspectable gate.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
+import {createBrowserRouter, RouterProvider, Link} from 'react-router-dom';
 import {TerminologyConfigurationEditor} from '../../src/pages/TerminologyConfigurationEditor.tsx';
 import {RuntimeTerminology, TerminologyRevision} from '../../src/config/RuntimeTerminology.tsx';
 import {brandedReportFilename} from '../../src/lib/reportExport.ts';
@@ -87,15 +87,21 @@ const RuntimeSurface = () => {
     React.createElement('span', {'data-testid': 'live-form'}, getTerminologyValue('project').singular),
     React.createElement('span', {'data-testid': 'live-report'}, getTerminologyValue('worklog').plural));
 };
-const render = () => {
-  const content = React.createElement(React.Fragment, null, React.createElement(RuntimeSurface), React.createElement(TerminologyConfigurationEditor));
-  root.render(React.createElement(params.get('strict') === '1' ? React.StrictMode : React.Fragment, null,
-    React.createElement(BrowserRouter, null, params.get('runtime') === '1'
-      ? React.createElement(RuntimeTerminology, null, React.createElement(WorkspacePage, null, content))
-      : content)));
-};
+const content = React.createElement(React.Fragment, null, React.createElement(RuntimeSurface), React.createElement(TerminologyConfigurationEditor));
+const router=createBrowserRouter([
+  {path:'/admin',element:React.createElement(Link,{to:'/tests/fixtures/terminology-configuration.html'},'Open terminology')},
+  {path:'/login',element:React.createElement('h1',null,'Signed out')},
+  {path:'*',element:params.get('runtime')==='1'
+    ? React.createElement(RuntimeTerminology,null,React.createElement(WorkspacePage,null,content)) : content},
+]);
+const render=()=>root.render(React.createElement(params.get('strict')==='1'?React.StrictMode:React.Fragment,null,
+  React.createElement(RouterProvider,{router})));
 window.terminologyConfigurationHarness = {
   pending, calls, unexpectedFetches, initialScope, syntheticToken: token,
+  navigate:path=>{void router.navigate(path);},
+  captureButton(label,text) {
+    captured.set(label,reactHandler([...document.querySelectorAll('button')].find(button=>button.textContent.trim()===text),'onClick'));
+  },
   runtimeSnapshot: snapshot,
   runtimeBrand: () => [productConfig.productName,productConfig.organizationName,productConfig.logoUrl,productConfig.compactMarkUrl,
     document.querySelector('#workos-favicon').getAttribute('href'),...['--color-primary','--color-heading'].map(k=>document.documentElement.style.getPropertyValue(k)),
