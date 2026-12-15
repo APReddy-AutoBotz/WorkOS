@@ -15,7 +15,9 @@ const params = new URLSearchParams(location.search);
 const pending: any[] = [], calls: any[] = [], unexpectedFetches: any[] = [];
 const captured = new Map<string, (...args: any[]) => unknown>();
 let sequence = 0;
-const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : ['commercial.contracts.view', 'commercial.contracts.manage'];
+const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : [
+  'commercial.contracts.view', 'commercial.contracts.manage', ...(access === 'release' ? ['commercial.purchase_orders.release'] : [])
+];
 const session = (id = 'synthetic-commercial-admin', role = 'ProjectManager', access = 'manage') => ({id, employeeId: id, name: 'Synthetic Commercial Operator', role, permissionRole: role, permissions: permissions(access)});
 if (params.get('live') !== '1') {
   sessionStorage.setItem('workos_session', JSON.stringify(session(undefined, undefined, params.get('access') || 'manage')));
@@ -26,6 +28,7 @@ if (params.get('live') !== '1') {
     const method = String(init.method || 'GET').toUpperCase();
     const prefix = '/api/v1/commercial-drafting';
     const kind = method === 'GET' && url.pathname === `${prefix}/workspace` ? 'workspace'
+      : method === 'GET' && url.pathname === `${prefix}/purchase-order-risks` ? 'po-risks'
       : method === 'GET' && new RegExp(`^${prefix}/contracts/[^/]+$`).test(url.pathname) ? 'contract'
       : method === 'POST' && url.pathname === `${prefix}/contracts` ? 'create-contract'
       : method === 'POST' && new RegExp(`^${prefix}/contracts/[^/]+/versions$`).test(url.pathname) ? 'append-version'

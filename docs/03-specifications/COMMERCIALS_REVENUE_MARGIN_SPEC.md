@@ -426,6 +426,8 @@ A fixed-fee risk notice policy versions the engagement-specific commercial manag
 
 WOS-CTR-002 and WOS-COM-013 require dated order visibility and exact consumption warnings. The register uses the same scoped release authority and database balance calculation as individual order inspection. Expiry is evaluated on the UTC business date. The order remains in force on its inclusive end date. Availability and threshold warnings are independent of expiry. The caller selects the expiry horizon and can page through every matching order. Inspection is read-only.
 
+The register shows the loaded count, server UTC date and whether more results are available. Pages must advance in server order within the same view, horizon and UTC date. Each alert assignment finding needs evidence of missing assignments or unavailable owners. A failed or inconsistent continuation clears the accumulated results. The reviewer can retry from the first page with the same filters. An access denial requires reloading the workspace. Each page is a live read. A review spanning multiple pages does not freeze balances.
+
 ### Purchase-order alert assignments
 
 A commercial reviewer can assign engagements from the same contract to a released purchase order before its first use. Finance can filter the purchase-order risk register for orders missing assignments or a current owner with inbox access. Assignment revisions retain the reviewer and reason. New commitments retain their before and after balances for threshold and exhaustion review. Older commitments have no reconstructed balance evidence.

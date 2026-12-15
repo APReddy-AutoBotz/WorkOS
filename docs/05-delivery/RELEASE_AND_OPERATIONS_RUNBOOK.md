@@ -1745,6 +1745,12 @@ Inspect the engagement expense budget, then the count of projects with an alloca
 
 Inspect the engagement’s effective amendment and work-through date. Investigate retained labor costs and verified hours separately. Reconcile incomplete work evidence before treating a below-threshold comparison as complete. To retire a setting, clear the warning field, then preview and approve a later amendment.
 
+### Reviewing released purchase orders
+
+In Commercial drafting, check released orders through the selected expiry date. For assignment gaps, switch to the alert assignments view and check again. The UTC date and loaded count describe the pages already received. Continue while more results are available. Recheck from the start after balance or assignment changes because each page reads current records.
+
+An interrupted, inconsistent or cross-date review clears the results. Check the expiry date and start again. After an access denial verify the active role, selected entity and contract management and purchase-order release permissions, then reload the workspace. These checks create no releases, commitments or notifications. To roll back, restore the previous frontend bundle and reload the workspace after any failed continuation to clear earlier balances. No data conversion is required.
+
 ### Purchase-order risk notifications
 
 Apply migrations 110–112 in order. Give an authorized commercial reviewer the purchase-order release and contract management permissions for engagement assignments. Give the policy administrator `commercial.po_risk.configure` and access to the commercial workspace. In the released order, review the assigned engagements, then configure the effective notice policy with two named recipients, their held roles and the buyer's template.

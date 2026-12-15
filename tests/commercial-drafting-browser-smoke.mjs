@@ -44,6 +44,82 @@ const startContract = async () => {await button('New contract / SOW').click();co
 const chooseContract = async target => {const after = await lastId();await target.getByLabel('Contract / SOW', {exact: true}).selectOption('contract-a');const request = await pending('contract', after);assertOwned(request);await settle(request, detail);await history().getByRole('heading', {name: detail.number, exact: true}).waitFor();assert.equal(await target.getByLabel('Pinned contract version', {exact: true}).inputValue(), 'term-a-1');};
 const create = async (kind, result, updated) => {const after = await lastId();await button('Save draft').click();const request = await pending(kind, after);assertOwned(request);assert.equal(request.method, 'POST');await settle(request, result);const refresh = await pending('workspace', request.id);assert.equal(refresh.method, 'GET');await settle(refresh, updated);await ready();await page.getByRole('status').getByText('Draft saved. Server records refreshed.', {exact: true}).waitFor();return request;};
 try {
+  // Released orders can span pages. Never keep partial balances after an interrupted inspection.
+  await boot(empty(), '?access=release');
+  const risks = page.getByRole('group', {name: 'Released purchase-order risks'});
+  const horizon = risks.getByLabel('Include orders expiring through');
+  const checkRisks = risks.getByRole('button', {name:'Check purchase-order risks'});
+  const moreRisks = risks.getByRole('button', {name:'Load more at-risk orders'});
+  const inspectRisks = async (control, query) => {
+    const previous = await lastId();
+    await control.click();
+    const read = await pending('po-risks', previous);
+    assertOwned(read);
+    assert.equal(read.url, '/api/v1/commercial-drafting/purchase-order-risks?expiresBy=' + query);
+    assert(await checkRisks.isDisabled());
+    return read;
+  };
+  const orders = Array.from({length:50}, (_, index) => ({
+    id:'po-' + (100 + index), number:'SYN-PO-' + (100 + index), currency:'GBP', endsOn:future, contractVersionId:terms.id,
+    committed:'7000.0000', consumed:'6500.0000', remaining:'500.4500', warning:true, expired:false, exhausted:false, expiresInWindow:true
+  }));
+  const firstRisks = {asOf:today, expiresBy:future, orders, nextAfter:'po-149'};
+  const following = async () => {
+    await settle(await inspectRisks(checkRisks, future), firstRisks);
+    await risks.getByText('SYN-PO-100', {exact:true}).waitFor();
+    return inspectRisks(moreRisks, future + '&after=po-149');
+  };
+  await horizon.fill(future);
+  await settle(await following(), undefined, 403);
+  await risks.getByRole('alert').waitFor();
+  assert.equal(await risks.getByText('SYN-PO-100', {exact:true}).count(), 0, 'denied continuation must clear previously loaded balances');
+  assert.equal(await moreRisks.count(), 0);
+  await noPrivate();
+  assert(await checkRisks.isDisabled(), 'a denied inspection must wait for workspace reload');
+  await risks.getByRole('alert').filter({hasText:'Reload the workspace'}).waitFor();
+  await boot(empty(), '?access=release');
+  await horizon.fill(future);
+  const lastOrder = {...orders[0], id:'po-150', number:'SYN-PO-150'};
+  const finalPage = {...firstRisks, orders:[lastOrder], nextAfter:null};
+  for (const [payload, failure] of [[undefined, 'network'], [firstRisks], [{...finalPage, asOf:future}],
+    [{...finalPage, orders:[orders[0]]}], [{...finalPage, orders:[lastOrder, lastOrder]}]]) {
+    await settle(await following(), payload, failure);
+    await risks.getByRole('alert').waitFor();
+    assert.equal(await risks.getByRole('listitem').count(), 0, 'an interrupted or inconsistent register is unavailable');
+    assert.equal(await horizon.inputValue(), future);
+    assert(await checkRisks.isEnabled());
+    await noPrivate();
+  }
+  await settle(await following(), finalPage);
+  await risks.getByRole('status').filter({hasText:'51 orders loaded'}).waitFor();
+  assert.equal(await risks.getByRole('listitem').count(), 51);
+  assert.equal(await moreRisks.count(), 0);
+  assert(await risks.getByRole('listitem').last().evaluate(item => document.activeElement === item));
+  const routing = risks.getByRole('checkbox');
+  await routing.check();
+  assert.equal(await risks.getByRole('listitem').count(), 0);
+  assert.equal(await horizon.count(), 0);
+  await settle(await inspectRisks(checkRisks, today + '&view=routing'), {...finalPage, expiresBy:today});
+  await risks.getByRole('alert').waitFor();
+  assert.equal(await risks.getByRole('listitem').count(), 0, 'routing requires assignment evidence');
+  await settle(await inspectRisks(checkRisks, today + '&view=routing'), {
+    ...finalPage, expiresBy:today, orders:[{...lastOrder, expiresInWindow:false, assignedCount:2, unavailableOwners:1}]
+  });
+  await risks.getByText('Assigned engagements with an unavailable owner: 1', {exact:true}).waitFor();
+  await risks.getByText('GBP 500.4500', {exact:true}).waitFor();
+  await page.setViewportSize({width:390, height:844});
+  await flush();
+  assert(await risks.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await page.setViewportSize({width:1100, height:900});
+  await routing.uncheck();
+  const lateOrders = await following();
+  await page.evaluate(() => window.commercialHarness.scope({organizationId:'org-b',legalEntityId:'legal-b'}));
+  await blocked();
+  await settle(lateOrders, finalPage);
+  await flush();
+  assert.equal(await risks.count(), 0);
+  assert.equal(await page.getByText(lastOrder.number, {exact:true}).count(), 0);
+
   await boot();await page.getByText('Legacy projects mapped: 1 of 1.', {exact: false}).waitFor();
   let after = await lastId();await button(`Inspect ${detail.number}`).focus();await page.keyboard.press('Enter');let request = await pending('contract', after);await settle(request, detail);
   await history().getByText(`Billing terms: ${terms.billingTerms}`, {exact: true}).waitFor();

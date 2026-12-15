@@ -1305,6 +1305,10 @@ The commercial amendments React/API/PostgreSQL journey verifies a project expens
 
 WOS-COM-007 and WOS-RPT-004. The commercial amendment browser and fixed-fee PostgreSQL journeys cover opt-in configuration, disabled and missing settings, authorization, exact threshold equality, incomplete evidence and future amendments.
 
+### Released purchase-order risk review
+
+WOS-CTR-002, WOS-COM-013, WOS-RPT-004 and WOS-NFR-UX-001/002/005. The [register](../../src/components/PurchaseOrderRiskRegister.tsx) distinguishes incomplete reviews, denied access and empty results. The [browser checks](../../tests/commercial-drafting-browser-smoke.mjs) cover 51 orders, repeated pages, interrupted reads, the UTC boundary, role and scope changes, routing evidence and narrow screens. The [PostgreSQL browser journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks both expiry and missing assignments with a released order.
+
 ### Purchase-order alert assignments
 
 WOS-CTR-002 and WOS-COM-013 use migrations 110–112 for opening exposure, commitment balances and threshold evidence. WOS-INT-002 routes mandatory in-app notices through explicit engagement assignments and a versioned policy. WOS-INT-005 is supported by per-order delivery status and immutable attempts. The commercial drafting journey covers unused orders and conflicting assignments. The billing reconciliation journeys exercise two engagement owners, an overlapping named recipient, a current and a populated-upgrade order, retries, inbox acknowledgement and revoked access.
