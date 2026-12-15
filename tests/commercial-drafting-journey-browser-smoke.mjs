@@ -240,6 +240,13 @@ const verifyCommercialDrafting = async reversalScenario => {
       const missing=await apiRequest(riskPath+'&view=routing',{identity:identities.reader});
       assert.equal(missing.status,200,JSON.stringify(missing.body));
       assert(missing.body.orders.some(row=>row.id===po.result.id));
+      const routing = register.getByRole('checkbox', {name:'Show orders missing alert assignments or owners'});
+      await routing.check();
+      assert.equal(await register.getByText(po.result.number,{exact:true}).count(),0);
+      await register.getByRole('button',{name:'Check purchase-order risks'}).click();
+      await register.getByText('No engagements assigned for alerts',{exact:true}).waitFor();
+      await register.getByText('GBP 7500.4500',{exact:true}).waitFor();
+      await routing.uncheck();
       assert.equal((await apiRequest(assignmentPath,{identity:identities.denied})).status,403);
       assert.equal((await assign({...desired,engagementIds:['outside-this-contract']})).status,409);
       assert.equal((await assign({...desired,engagementIds:[engagement.result.id,engagement.result.id]})).status,400);

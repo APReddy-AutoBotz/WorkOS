@@ -1175,7 +1175,18 @@ export const commercialDraftingService = {
       assignedCount:z.number().int().nonnegative().optional(),unavailableOwners:z.number().int().nonnegative().optional(),warning:z.boolean(),expired:z.boolean(),exhausted:z.boolean(),expiresInWindow:z.boolean()}).strict();
     return request(context,'GET','/purchase-order-risks?'+query,undefined,value=>{
       const result=z.object({asOf:z.string().date(),expiresBy:z.literal(expiresBy),orders:z.array(order).max(50),nextAfter:z.string().nullable()}).strict().parse(value);
-      if(result.nextAfter!==null && (result.orders.length!==50 || result.nextAfter!==result.orders[49].id)) throw invalid();
+      if (result.nextAfter !== null && (result.orders.length !== 50 || result.nextAfter !== result.orders[49].id)) throw invalid();
+      // The server pages by generated ASCII order ID with PostgreSQL C collation.
+      let previous = after;
+      for (const row of result.orders) {
+        if (previous !== null && row.id <= previous) throw invalid();
+        previous = row.id;
+        if (routing) {
+          if (row.assignedCount === undefined || row.unavailableOwners === undefined
+            || row.unavailableOwners > row.assignedCount || (row.assignedCount > 0 && row.unavailableOwners === 0)) throw invalid();
+        } else if (row.assignedCount !== undefined || row.unavailableOwners !== undefined
+          || !(row.expired || row.expiresInWindow || row.warning || row.exhausted)) throw invalid();
+      }
       return result;
     },true);
   },
