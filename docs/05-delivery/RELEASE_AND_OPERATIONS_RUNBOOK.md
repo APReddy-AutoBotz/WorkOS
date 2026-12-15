@@ -147,6 +147,10 @@ Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm 
 
 ## Verify administration workspace
 
+If setup checks are unavailable, keep the current draft open and use **Retry setup checks**. This reads the selected organization and legal entity again without reloading other panels or saving business rules. A missing result gives no assurance of readiness. If access is restricted, check the active role and settings management permission. After a scope change request, reload Administration to inspect the selected scope.
+
+For verification, simulate a failed setup response, a different legal entity, incomplete checks and an inconsistent readiness status. Confirm that no badge or progress value appears. Edit a rule and retry with the keyboard. Verify that the restored count matches the server and the edit survives without a save. Delay a response across a scope switch and confirm it stays hidden. Restore the previous frontend bundle for rollback. No database changes are required.
+
 In the settings browser journey, interrupt a department load. Verify that business rules still open and that a catalog reload preserves unsaved rules. Test search at 320, 375, 768 and 1280 pixels. Check that operators without settings management can inspect the list without seeing mutation controls. Confirm the configured owner name and plural appear in the owner list and actions.
 
 Use synthetic entries to add and retire a job role, department, country and industry. Remove a synthetic regional owner without dependencies. Check that a department referenced by a job role stays active after a refusal. Interrupt a save response and the first refresh. Reload the list without another write. An unexpected receipt or a late reply after a scope change must never report success.

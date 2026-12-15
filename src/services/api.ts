@@ -2024,9 +2024,24 @@ export const adminService = {
     normalizeLegalEntityProfile(await api.post<Record<string, unknown>>('/api/organization-setup/legal-entities', profile)),
   updateLegalEntity: async (profile: LegalEntityProfile): Promise<LegalEntityProfile> =>
     normalizeLegalEntityProfile(await api.put<Record<string, unknown>>(`/api/organization-setup/legal-entities/${profile.id}`, profile)),
-  getOrganizationSetupReadiness: async (): Promise<OrganizationSetupReadiness | null> => {
-    if (!(await checkBackend())) return null;
-    return api.get<OrganizationSetupReadiness>('/api/organization-setup/readiness');
+  getOrganizationSetupReadiness: async (context: PermissionContext): Promise<OrganizationSetupReadiness> => {
+    const {scope} = context;
+    if (!scope?.organizationId || !scope.legalEntityId || !(await checkBackend())) {
+      throw new Error('Setup checks need an active organization and legal entity.');
+    }
+    const value = await administrationRequest<OrganizationSetupReadiness>(context, 'GET', '/api/organization-setup/readiness');
+    const required = [
+      'organization', 'legal_entity', 'calendars', 'roles', 'identity', 'initial_users',
+      'imports', 'commercial_defaults', 'notifications', 'production_readiness', 'worker_type', 'reporting_period',
+    ] as const satisfies readonly (keyof OrganizationSetupReadiness['checks'])[];
+    if (value?.authority !== 'persisted-server-state' || value.organizationId !== scope.organizationId ||
+        value.legalEntityId !== scope.legalEntityId || !value.checks ||
+        Object.keys(value.checks).length !== required.length ||
+        !required.every(key => typeof value.checks[key] === 'boolean') ||
+        value.ready !== required.every(key => value.checks[key])) {
+      throw new Error('Setup checks could not be verified.');
+    }
+    return value;
   },
   // Strict presentation reader: keep legacy Dashboard/report-export fallback semantics separate.
   getScopedAuditHistory: async (): Promise<AuditLog[]> => {
