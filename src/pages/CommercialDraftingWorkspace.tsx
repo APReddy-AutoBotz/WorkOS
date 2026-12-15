@@ -1,4 +1,5 @@
 import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
+import {CommercialSectionIndex, commercialSectionId, type CommercialSection} from '../components/CommercialSectionIndex';
 import {CommercialDraftReview} from '../components/CommercialDraftReview';
 import {FixedFeeEffort} from './FixedFeeEffort';
 import {ServicePeriodReview} from './ServicePeriodReview';
@@ -110,13 +111,20 @@ export const CommercialDraftingWorkspace = () => {
 };
 
 const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
+  const indexId = useId();
+  const sectionId = (section: CommercialSection) => commercialSectionId(indexId, section);
   const generation = useRef(0);
   const detailSequence = useRef(0);
   const draftLease = useRef(0);
+  const editor = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const initial: WorkspaceState = {generation: 0, context: null, status: 'loading'};
   const [state, setState] = useState<WorkspaceState>(initial);
   const live = useRef(initial);
+  useEffect(() => {
+    editor.current?.focus({preventScroll:true});
+    editor.current?.scrollIntoView({block:'start'});
+  }, [state.draft?.lease]);
   const publish = (next: WorkspaceState) => { live.current = next; setState(next); };
   const current = (owner: WorkspaceState) => mounted.current && owner.generation === generation.current
     && Boolean(owner.context && isCommercialDraftingContextCurrent(owner.context));
@@ -389,44 +397,25 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
     {action && <CommercialDraftReview reload={action === 'reload'} uncertain={Boolean(state.uncertain)}
       destination={action === 'reload' || action === 'discard' ? undefined : draftTitle(action, state.review?.source?.value?.number)}
       onKeep={() => resolveReview(false)} onDiscard={() => resolveReview(true)}/>}
-    <PageHeader title="Commercial drafting" subtitle={`Confidential contract terms, ${engagementPlural.toLowerCase()}, purchase orders and draft milestones.`} breadcrumb={['Delivery', 'Commercial drafting']} />
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <p className="max-w-3xl text-sm text-slate-600">Draft contract terms here, and use the review panels to inspect and manage governed commercial records.</p>
-      <button type="button" className={buttonClass} onClick={() => requestAction('reload')} disabled={Boolean(owned && (state.saving || state.status === 'loading'))}>{state.status === 'error' ? 'Retry workspace' : 'Reload workspace'}</button>
-    </div>
+    <PageHeader title="Commercial drafting" subtitle={`Confidential contract terms, ${engagementPlural.toLowerCase()}, purchase orders and draft milestones.`}
+      breadcrumb={['Delivery', 'Commercial drafting']}
+      actions={<button type="button" className={buttonClass+' min-h-11 bg-white text-heading'}
+        onClick={() => requestAction('reload')} disabled={Boolean(owned && (state.saving || state.status === 'loading'))}>
+        {state.status === 'error' ? 'Retry workspace' : 'Reload workspace'}
+      </button>} />
     {(!owned && state.status !== 'loading') && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Content and draft cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status" className="mb-5">{state.message || 'Loading commercial drafting…'}</p>}
     {owned && state.message && state.status !== 'loading' && <p role={state.status === 'error' ? 'alert' : 'status'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
-    <ReviewedCommercialDecisions/>
     {workspace && <>
-      <GovernedTmWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
-      <InvoiceNoticeConfiguration choices={deliveryChoices}/>
-      <InvoiceBillingConfirmation choices={deliveryChoices}/>
-      <BillingReconciliation choices={[...invoiceChoices,...installmentChoices,...retainerChoices,...serviceChoices]}/>
-      <MilestoneBillingWorkspace choices={workspace.engagements.filter(x=>x.model==='milestone').map(x=>({id:x.id,label:x.name}))}/>
-      {state.context && hasRatePermission('commercial.milestone_earned.view') &&
-        <MilestoneEarnedWorkspace context={state.context} choices={workspace.engagements.filter(x=>x.origin==='manual' && x.model==='milestone').map(x=>({id:x.id,label:x.name}))}
-          milestones={workspace.milestones}/>}
-      <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.origin==='manual' && x.billable).map(x=>({id:x.id,label:x.name}))}/>
-      <InvoiceCsvWorkspace choices={deliveryChoices}/>
-      <InvoiceNoticeRecovery choices={deliveryChoices}/>
-      <ReviewedInvoiceBatch choices={deliveryChoices}/>
-      <InvoiceBatchApprovalWorkspace choices={deliveryChoices}/>
-      <InvoiceDraftWorkspace choices={[...draftEngagements.flatMap(x=>x.clientId&&x.contractId&&x.currency?[{id:x.id,label:x.name,clientId:x.clientId,contractId:x.contractId,currency:x.currency,...(x.model==='managed_service'?{sourceType:'MANAGED_SERVICE_UNIT' as const}:x.model==='retainer'?{sourceType:'RETAINER_PERIOD' as const}:x.model==='fixed_fee'?{sourceType:'FIXED_FEE_INSTALLMENT' as const}:x.model==='milestone'?{sourceType:'MILESTONE_ACCEPTANCE' as const}:{})}]:[]),...workspace.engagements.flatMap(x=>x.model==='managed_service' && state.context?.canIssuePeriods && x.clientId && x.contractId && x.currency ? [{id:x.id,label:x.name+' · fixed-period charges',clientId:x.clientId,contractId:x.contractId,currency:x.currency,sourceType:'MANAGED_SERVICE_PERIOD' as const}]:[])]}/>
-      <TmBillingEligibilityWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
-      <RateCandidates kind="billing" choices={[...workspace.contracts.map(x=>({type:'contract' as const,id:x.id,label:x.number})),...workspace.engagements.map(x=>({type:'engagement' as const,id:x.id,label:x.name}))]}/>
-      <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
-        <p>Server snapshot: {workspace.asOf}. {canManage ? 'Commercial drafting access enabled.' : 'Read-only commercial access. A separate manage permission is required to create drafts.'}</p>
-        <p className="mt-1">Legacy {termPluralTitle('project').toLowerCase()} mapped: {workspace.legacyMappings.mappedProjects} of {workspace.legacyMappings.totalProjects}. Neutral migration snapshot coverage only; governed bindings appear separately below. Mapping does not establish invoice eligibility.</p>
-        {Object.values(workspace.limits.truncated).some(Boolean) && <p role="status" className="mt-2 font-semibold">Some records or choices were truncated at {workspace.limits.pageSize}. These are bounded results, not an exhaustive absence claim.</p>}
-      </div>
-      {canManage && <div className="mb-6 flex flex-wrap gap-2" aria-label="Create commercial drafts">
-        <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('contract')}>New contract / SOW</button>
+      {!canManage && <p className="mb-4 rounded-xl border border-border-light bg-white p-3 text-sm">Read-only commercial access. Creating a draft requires permission to manage contracts.</p>}
+      {canManage && <div className="mb-4 grid grid-cols-2 gap-2 md:flex md:flex-wrap [&_button]:min-h-11 [&_button]:cursor-pointer [&_button]:disabled:cursor-not-allowed [&_button:not(:first-child)]:bg-white [&_button:not(:first-child)]:text-heading" aria-label="Create commercial drafts">
+        <button type="button" className={buttonClass+' bg-heading text-white'} disabled={state.saving || state.uncertain} onClick={() => requestAction('contract')}>New contract / SOW</button>
         <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('engagement')}>New {engagementTitle.toLowerCase()}</button>
         <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('purchaseOrder')}>New purchase order</button>
         <button type="button" className={buttonClass} disabled={state.saving || state.uncertain} onClick={() => requestAction('milestone')}>New draft milestone</button>
       </div>}
-      {draft && <section className={`${panelClass} mb-6`} aria-label="Commercial draft editor">
+      <CommercialSectionIndex prefix={indexId} workspace={workspace} editing={!!draft} />
+      {draft && <section ref={editor} id={sectionId('editor')} tabIndex={-1} className={`${panelClass} mb-6`} aria-label="Commercial draft editor">
         <h2 className="mb-4 text-lg font-bold">{title}</h2>
         {state.saveError && <p role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">{state.saveError}</p>}
         {draft.kind === 'revision' && <p className="mb-4 text-sm">Source version {draft.expectedVersion}. Choose a future effective date after the latest version and within the coverage dates. {draft.termReviewPolicyId && 'Save this proposal for staged review before publication.'}</p>}
@@ -562,7 +551,7 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
         </form>
       </section>}
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">
-        <section className={panelClass} aria-label="Contracts and SOWs"><h2 className="mb-4 text-lg font-bold">Contracts / SOWs ({workspace.contracts.length})</h2>
+        <section id={sectionId('contracts')} tabIndex={-1} className={panelClass} aria-label="Contracts and SOWs"><h2 className="mb-4 text-lg font-bold">Contracts / SOWs ({workspace.contracts.length})</h2>
           {state.context?.canInspectRetainerRisks && <div key={state.generation}><RetainerRiskRegister context={state.context}/></div>}
           {!workspace.contracts.length && <p>No contracts returned for this scope.</p>}
           <ul className="space-y-4">{workspace.contracts.map(contract => <li key={contract.id} className="min-w-0 rounded-xl border border-slate-200 p-4">
@@ -572,7 +561,7 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
             <button type="button" className={`${buttonClass} mt-3`} disabled={state.saving || (detail?.id === contract.id && detail.status === 'loading')} onClick={() => inspect(contract.id)}>Inspect {contract.number}</button>
           </li>)}</ul>
         </section>
-        <section className={panelClass} aria-label="Contract version history"><h2 className="mb-4 text-lg font-bold">Immutable contract version history</h2>
+        <section id={sectionId('history')} tabIndex={-1} className={panelClass} aria-label="Contract version history"><h2 className="mb-4 text-lg font-bold">Immutable contract version history</h2>
           {!detail && <p>Select a contract to load its saved versions and full billing terms.</p>}
           {detail?.status === 'loading' && <p role="status">Loading contract versions…</p>}
           {detail?.status === 'error' && <><p role="alert">Contract versions could not be loaded. No version history is being shown.</p><button type="button" className={`${buttonClass} mt-3`} onClick={() => inspect(detail.id)}>Retry contract versions</button></>}
@@ -619,7 +608,7 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
             </li>)}</ol>
           </>}
         </section>
-        <section className={panelClass} aria-label={`${engagementPlural} drafts`}><h2 className="mb-4 text-lg font-bold">{engagementPlural} ({workspace.engagements.length})</h2>
+        <section id={sectionId('engagements')} tabIndex={-1} className={panelClass} aria-label={`${engagementPlural} drafts`}><h2 className="mb-4 text-lg font-bold">{engagementPlural} ({workspace.engagements.length})</h2>
             {state.context?.canViewServiceMargin && <div key={state.generation}><MarginPortfolio context={state.context} today={workspace.asOf.slice(0,10)}/></div>}
           {!workspace.engagements.length && <p>No {engagementPlural.toLowerCase()} returned for this scope.</p>}
           <ul className="space-y-3">{workspace.engagements.map(engagement => <li key={engagement.id} className="break-words rounded-xl border border-slate-200 p-3">
@@ -634,20 +623,39 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
           </li>)}</ul>
         </section>
         <div className="min-w-0 space-y-6">
-          <section className={panelClass} aria-label="Purchase order drafts"><h2 className="mb-4 text-lg font-bold">Purchase orders ({workspace.purchaseOrders.length})</h2>
+          <section id={sectionId('purchaseOrders')} tabIndex={-1} className={panelClass} aria-label="Purchase order drafts"><h2 className="mb-4 text-lg font-bold">Purchase orders ({workspace.purchaseOrders.length})</h2>
             {state.context?.canManage && state.context.canReleasePurchaseOrder && <div key={state.generation}><PurchaseOrderRiskRegister context={state.context} today={workspace.asOf.slice(0,10)}/></div>}
             {!workspace.purchaseOrders.length && <p>No purchase orders returned for this scope.</p>}
             <ul className="space-y-3">{workspace.purchaseOrders.map(order => <li key={state.generation+'-'+order.id} className="break-words rounded-xl border border-slate-200 p-3"><h3 className="font-bold">{order.number}</h3>
               <p className="mt-1 text-sm">{order.currency} {order.value}. {order.startsOn} to {order.endsOn}. Warning threshold {order.warningThresholdPercent}%.</p><p className="mt-1 text-xs">Pinned terms ID: {order.contractVersionId}. Inspect release for the current order status.</p>
               {state.context && <PurchaseOrderReleasePanel order={order} context={state.context} engagements={workspace.engagements}/>}</li>)}</ul>
           </section>
-          <section className={panelClass} aria-label="Draft milestones"><h2 className="mb-4 text-lg font-bold">Draft milestones ({workspace.milestones.length})</h2>
+          <section id={sectionId('milestones')} tabIndex={-1} className={panelClass} aria-label="Draft milestones"><h2 className="mb-4 text-lg font-bold">Draft milestones ({workspace.milestones.length})</h2>
             {!workspace.milestones.length && <p>No milestones returned for this scope.</p>}
             <ul className="space-y-3">{workspace.milestones.map(milestone => <li key={milestone.id} className="break-words rounded-xl border border-slate-200 p-3"><h3 className="font-bold">{milestone.code} · {milestone.name}</h3>
               <p className="mt-1 text-sm">Due {milestone.dueOn}. {milestone.currency} {milestone.amount}. Draft, not accepted, not billing eligible.</p></li>)}</ul>
           </section>
         </div>
       </div>
+    </>}
+    <ReviewedCommercialDecisions/>
+    {workspace && <>
+      <GovernedTmWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
+      <InvoiceNoticeConfiguration choices={deliveryChoices}/>
+      <InvoiceBillingConfirmation sectionId={sectionId('confirmation')} choices={deliveryChoices}/>
+      <BillingReconciliation sectionId={sectionId('reconciliation')} choices={[...invoiceChoices,...installmentChoices,...retainerChoices,...serviceChoices]}/>
+      <MilestoneBillingWorkspace choices={workspace.engagements.filter(x=>x.model==='milestone').map(x=>({id:x.id,label:x.name}))}/>
+      {state.context && hasRatePermission('commercial.milestone_earned.view') &&
+        <MilestoneEarnedWorkspace context={state.context} choices={workspace.engagements.filter(x=>x.origin==='manual' && x.model==='milestone').map(x=>({id:x.id,label:x.name}))}
+          milestones={workspace.milestones}/>}
+      <InvoiceActionNotice choices={workspace.engagements.filter(x=>x.origin==='manual' && x.billable).map(x=>({id:x.id,label:x.name}))}/>
+      <InvoiceCsvWorkspace sectionId={sectionId('export')} choices={deliveryChoices}/>
+      <InvoiceNoticeRecovery choices={deliveryChoices}/>
+      <ReviewedInvoiceBatch choices={deliveryChoices}/>
+      <InvoiceBatchApprovalWorkspace choices={deliveryChoices}/>
+      <InvoiceDraftWorkspace sectionId={sectionId('drafts')} choices={[...draftEngagements.flatMap(x=>x.clientId&&x.contractId&&x.currency?[{id:x.id,label:x.name,clientId:x.clientId,contractId:x.contractId,currency:x.currency,...(x.model==='managed_service'?{sourceType:'MANAGED_SERVICE_UNIT' as const}:x.model==='retainer'?{sourceType:'RETAINER_PERIOD' as const}:x.model==='fixed_fee'?{sourceType:'FIXED_FEE_INSTALLMENT' as const}:x.model==='milestone'?{sourceType:'MILESTONE_ACCEPTANCE' as const}:{})}]:[]),...workspace.engagements.flatMap(x=>x.model==='managed_service' && state.context?.canIssuePeriods && x.clientId && x.contractId && x.currency ? [{id:x.id,label:x.name+' · fixed-period charges',clientId:x.clientId,contractId:x.contractId,currency:x.currency,sourceType:'MANAGED_SERVICE_PERIOD' as const}]:[])]}/>
+      <TmBillingEligibilityWorkspace choices={workspace.engagements.filter(x=>x.model==='time_and_materials').map(x=>({id:x.id,label:x.name}))}/>
+      <RateCandidates kind="billing" choices={[...workspace.contracts.map(x=>({type:'contract' as const,id:x.id,label:x.number})),...workspace.engagements.map(x=>({type:'engagement' as const,id:x.id,label:x.name}))]}/>
     </>}
   </div>;
 };

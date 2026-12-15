@@ -9,10 +9,10 @@ import {
   type InvoiceConfirmation,
   type InvoiceConfirmationOperation,
 } from '../services/invoiceCsv';
-import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
-import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { canViewInvoiceWorkspace, invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
+import { isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
-export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) => {
+export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [engagement, setEngagement] = useState(''),
     [drafts, setDrafts] = useState<InvoiceDraft[]>([]),
     [next, setNext] = useState<string | null>(null),
@@ -33,15 +33,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
     generation = useRef(0),
     inFlight = useRef(false),
     context = useRef<RateContext | null>(null),
-    allowed = [
-      'commercial.contracts.view',
-      'commercial.tm_billing.view',
-      'commercial.invoice_drafts.view',
-      'commercial.invoice_export.view',
-      'commercial.invoice_batch.confirm',
-      'employees.view',
-      'notifications.view',
-    ].every(hasRatePermission);
+    allowed = canViewInvoiceWorkspace('confirmation');
   const clearInputs = () => {
     setReference('');
     setReason('');
@@ -237,7 +229,7 @@ export const InvoiceBillingConfirmation = ({ choices }: { choices: Choice[] }) =
       });
   };
   return (
-    <section aria-label="Invoice billing confirmation" className="invoice-confirmation my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Invoice billing confirmation" className="invoice-confirmation my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
       <h2 className="text-lg">Invoice billing confirmation</h2>
       <p>
         Confirm that a downstream system billed this invoice or applied this credit. Enter the external reference and check the

@@ -6,6 +6,7 @@ import { InvoiceCancellationReview } from './InvoiceCancellationReview';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
+  canViewInvoiceWorkspace,
   invoiceDrafts,
   type InvoiceDraft,
   type InvoiceDraftDetail,
@@ -38,7 +39,7 @@ async function availableCharges(batch:InvoiceDraft,context:RateContext|null,afte
   const page=await invoiceDrafts.availableInstallments(batch.id,context,after);
   return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:'fixed:'+x.id,label:`Installment ${x.installment} · ${x.dueOn} · ${x.currency} ${x.amount}`}))};
 }
-export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
+export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [batches, setBatches] = useState<InvoiceDraft[]>([]),
     [batchNext, setBatchNext] = useState<string | null>(null),
     [register, setRegister] = useState<RegisterItem[]>([]),
@@ -261,13 +262,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
         : 'The original request was confirmed by a read-only receipt. Reload.');
     });
   };
-  const canRead = [
-      'commercial.contracts.view',
-      'commercial.tm_billing.view',
-      'commercial.invoice_drafts.view',
-      'employees.view',
-      'notifications.view',
-    ].every(hasRatePermission),
+  const canRead = canViewInvoiceWorkspace('drafts'),
     canPrepare = hasRatePermission('commercial.invoice_drafts.prepare'),
     canCancel = hasRatePermission('commercial.invoice_drafts.cancel'),
     choice = choices.find((x) => choiceKey(x) === engagementId),
@@ -392,7 +387,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     });
   };
   return (
-    <section aria-label="Invoice-ready draft batches" className="my-4 min-w-0 space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full">
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Invoice-ready draft batches" className="my-4 min-w-0 space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full">
       <h2>Invoice-ready draft batches</h2>
       <p>
         Drafts reserve whole approved-unbilled items. Approval, export, billing confirmation and statutory

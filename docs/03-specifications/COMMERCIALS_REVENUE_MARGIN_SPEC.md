@@ -25,6 +25,8 @@ WorkOS deterministically resolves commercial terms, values approved evidence acr
 
 ### Protect unfinished commercial drafts
 
+Commercial drafting shows the create actions before review panels. The record index reports only the current authorized workspace snapshot and identifies partial lists. In-page shortcuts transfer keyboard focus without changing history, refreshing data, submitting or discarding edits. Invoice destinations require the same grants as the panels they open. A new draft receives focus once. Typing and revisiting other sections must preserve its contents.
+
 In the commercial draft editor, compare entered values with the initial blank or prefilled terms. Include document links and nested schedules. Before replacing, discarding or reloading a changed contract, revision, engagement, purchase order or milestone, show the consequence and focus the safe choice. Cancellation preserves the editor. Confirmation applies only to the reviewed action in the same active scope. A server publication must leave any other open draft available for review.
 
 Review an in-app departure through a link or browser history before abandoning changes. Preserve edits on cancellation and same-page jumps. A confirmation must retire only the current visit, including when the user immediately returns. During a pending or unconfirmed save, explain that leaving cannot cancel a submitted operation. Either dialog choice must recheck session ownership. Access redirects take priority. Keep only one discard review open at a time.
