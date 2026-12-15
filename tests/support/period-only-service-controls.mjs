@@ -62,7 +62,7 @@ export async function verifyPeriodOnlyControls({pool,request,baseUrl,tokenFor,id
     await row.getByText(/Current evidence · GBP/).waitFor();
     await row.getByText(/Margin unavailable/).waitFor();
     await row.getByRole('button',{name:'Inspect valuation policy'}).click();
-    await row.getByText('Current policy: Disabled').waitFor();
+    await row.getByText('Current policy: None').waitFor();
     await row.getByRole('button',{name:'Review monthly margin alert recipients'}).click();
     await row.getByLabel('Notification title').fill('Synthetic monthly alert');
     await row.getByRole('button',{name:'Check warning deliveries'}).click();
@@ -83,6 +83,71 @@ export async function verifyPeriodOnlyControls({pool,request,baseUrl,tokenFor,id
     assert.ok(reads.every(r=>r.method==='GET' && !r.url.includes('service-unit-evidence')));
     for (const url of [margin,policy,notice,path+'/service-margin-risk-deliveries'])
       assert.ok(reads.some(r=>r.url.endsWith(url)),url);
+    const policyForm=row.getByRole('form',{name:'Schedule valuation policy'});
+    const reason=policyForm.getByLabel('Policy decision reason');
+    const save=policyForm.getByRole('button',{name:'Schedule policy'});
+    assert.equal(await policyForm.getByLabel('Operational valuation profile').inputValue(),'');
+    await policyForm.getByLabel('Operational valuation profile').selectOption('approved_period');
+    await policyForm.getByLabel('Policy effective date').fill(today);
+    await policyForm.getByLabel('Round half up to decimal places').selectOption('0');
+    await reason.fill('Synthetic fixed-period decision');
+    const policyWrites=()=>reads.filter(r=>r.url.endsWith(policy) && r.method==='POST');
+    // Only the returned precision is damaged. The original schedule is committed and readable.
+    await page.route('**'+policy,async route=>{
+      const response=await route.fetch();
+      assert.equal(response.status(),201);
+      const json=await response.json();
+      assert.equal(json.precision,0);
+      await route.fulfill({response,json:{...json,precision:2}});
+    },{times:1});
+    await save.click();
+    await row.getByText(/Schedule change could not be verified/).waitFor();
+    assert.equal(await save.isDisabled(),true);
+    assert.equal(await reason.inputValue(),'Synthetic fixed-period decision');
+    await row.getByText('Previously inspected policy: None').waitFor();
+    assert.equal(await row.getByText(/Current policy:/).count(),0);
+    if (process.env.WORKOS_BROWSER_SCREENSHOT)
+      await row.getByRole('region',{name:'Operational valuation policy'}).screenshot({
+        path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-unverified.png')});
+    const check=row.getByRole('button',{name:'Check saved schedule'});
+    await page.route('**'+policy,route=>route.abort('failed'),{times:1});
+    await check.click();
+    await row.getByText(/Could not check the schedule/).waitFor();
+    assert.equal(await save.isDisabled(),true);
+    await check.click();
+    await row.getByText(/Latest policy matches the submitted settings/).waitFor();
+    await row.getByText('Current policy: Approved fixed periods',{exact:true}).waitFor();
+    await row.getByText('Round half up to 0 decimal places',{exact:true}).waitFor();
+    assert.equal(await reason.inputValue(),'');
+    assert.equal(policyWrites().length,1,'checking must not repeat the schedule change');
+    const current=(await request(policy)).body;
+    assert.equal(current.effective.precision,0);
+    assert.equal(current.latest.id,current.effective.id);
+    const future=await request(policy,{method:'POST',body:{previousId:current.latest.id,
+      effectiveFrom:end,profile:'disabled',precision:null,reason:'Synthetic later decision'}});
+    assert.equal(future.status,201,JSON.stringify(future.body));
+    await policyForm.getByLabel('Operational valuation profile').selectOption('disabled');
+    await policyForm.getByLabel('Policy effective date').fill(end);
+    await reason.fill('Synthetic conflicting revision');
+    await save.click();
+    await row.getByText(/Schedule change was refused/).waitFor();
+    await check.click();
+    await row.getByText(/Latest policy differs from the submitted settings/).waitFor();
+    assert.equal(await reason.inputValue(),'Synthetic conflicting revision');
+    await row.getByRole('button',{name:'Discard draft and load schedule'}).click();
+    await row.getByText('Latest scheduled policy: '+end+' · Disabled',{exact:true}).waitFor();
+    await row.getByText('Current policy: Approved fixed periods',{exact:true}).waitFor();
+    assert.equal(await reason.inputValue(),'');
+    if (process.env.WORKOS_BROWSER_SCREENSHOT)
+      await row.getByRole('region',{name:'Operational valuation policy'}).screenshot({
+        path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-next.png')});
+    assert.equal(policyWrites().length,2);
+    assert.equal((await pool.query('select count(*)::int n from commercial_service_unit_policies where engagement_id=$1',[engagement.id])).rows[0].n,2);
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key=$1",[policyGrant]);
+    await row.getByRole('button',{name:'Inspect valuation policy'}).click();
+    await row.getByText(/Valuation policy access could not be verified/).waitFor();
+    assert.equal(await policyForm.count(),0);
+    await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key=$1",[policyGrant]);
     await page.close();
     for (const [available,visible] of [[[],[]],[[noticeGrant],['notice']],[[policyGrant],['policy']],[marginGrants,['margin']],[marginGrants.slice(1),[]]]) {
       const limited=await open(available);
