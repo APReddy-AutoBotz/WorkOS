@@ -320,6 +320,8 @@ Review approval and entry screens at phone and desktop widths after changing sha
 
 Run `npm run test:planned-utilization-read`, the hosted Planned Utilization browser journey and `npm run test:native-forecast-postgres` against an isolated synthetic database. Verify that the UTC date comes from the report. Configure a high threshold different from the 100% chart marker and check the overload filter. Check duplicate group memberships, visibility gaps, keyboard paging and mobile profile links. Compare a later-page CSV with every matching plan in the same order.
 
+With incomplete project visibility, verify that Average planned and Overload share are unavailable. Both comparison panels should say **Visible plans only**. Compare the averages and counts with the visible eligible workers and check that a group with no eligible plans has no percentage. If everyone visible is below the threshold, verify that the overload panel says **No overload among visible plans.** With all plans hidden, verify that there are no measurements. Restore full visibility and refresh to clear the labels.
+
 A changed report requires a refresh. Check history before retrying an unconfirmed export. Roll back the frontend as one bundle. The existing API, authorization and export receipts remain unchanged.
 
 ## Verify monthly actual utilization
