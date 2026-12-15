@@ -8,7 +8,7 @@ Before edits, the isolated snapshot matched that exact tree. At 08:58 UTC, all f
 
 ## Unfinished draft recovery
 
-The [discard review](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#protect-unfinished-commercial-drafts) covers only the central commercial editor. The initial keyboard regression replaced local contract terms immediately on opening a purchase order. The browser journey now checks the editor, focus, native warning, obsolete actions and recovery lock. The contract review journey covers publication with an unfinished purchase order. [Operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-drafting-foundation-pr-007a) include frontend rollback. No schema, permission, valuation or approval change.
+The [discard review](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#protect-unfinished-commercial-drafts) covers only the central commercial editor. The initial keyboard regression replaced local contract terms immediately on opening a purchase order. The browser journey now checks the editor, focus, native warning, obsolete actions and recovery lock. The contract review journey covers publication with an unfinished purchase order. The shared navigation dialog also protects in-app departures. Browser coverage includes a rapid return, Back during a local discard review, late submission results, silent session replacement and switching to Administration through the application sidebar. Separate lifecycle, rate and invoice editors retain their existing behavior. [Operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-drafting-foundation-pr-007a) include frontend rollback. No schema, permission, valuation or approval change.
 
 ## Outcome and requirements
 

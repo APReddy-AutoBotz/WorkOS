@@ -250,7 +250,7 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
 
   return (
     <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
-      {protectRules && <RuleDepartureReview context={context} onDiscard={onDiscard} pending={saveStatus === 'saving'} unverified={refreshing || !!review} />}
+      {canConfigure && <RuleDepartureReview enabled={protectRules} isCurrent={isCurrent} onDiscard={onDiscard} pending={saveStatus === 'saving'} unverified={refreshing || !!review} />}
       <PageHeader title="Administration" subtitle="Review setup, manage access and configure business rules."
         breadcrumb={['System', 'Administration']} />
       <nav aria-label="Administration sections" className="flex flex-wrap gap-2">

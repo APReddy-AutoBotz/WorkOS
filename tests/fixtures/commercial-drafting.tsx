@@ -3,7 +3,7 @@
 // synthetic session and the native fetch for the disposable-PostgreSQL journey.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
+import {createBrowserRouter, Link, RouterProvider} from 'react-router-dom';
 import {CommercialDraftingWorkspace} from '../../src/pages/CommercialDraftingWorkspace';
 import {verifyServiceInvoiceCsv,verifyPeriodInvoiceCsv,verifyFixedFeeInvoiceCsv} from '../../src/services/milestoneInvoiceCsv';
 import '../../src/index.css';
@@ -60,8 +60,18 @@ const invoke = (labels: string[]) => labels.forEach(label => {
   const handler = captured.get(label);if (!handler) throw new Error(`Missing captured handler ${label}`);
   handler({preventDefault() {}, currentTarget: document.querySelector('form')});
 });
+const router = createBrowserRouter([
+  {path:'/draft-preview', element:<Link to="/tests/fixtures/commercial-drafting.html">Return to drafts</Link>},
+  {path:'*', element:<>
+    <nav className="flex gap-4" aria-label="Fixture navigation">
+      <Link to="/draft-preview">Leave editor</Link>
+      <Link to="#history">Jump to history</Link>
+    </nav>
+    <CommercialDraftingWorkspace/>
+  </>},
+]);
 const render = () => root.render(React.createElement(params.get('strict') === '1' ? React.StrictMode : React.Fragment, null,
-  React.createElement(BrowserRouter, null, React.createElement(CommercialDraftingWorkspace))));
+  <RouterProvider router={router}/>));
 (window as any).commercialHarness = {pending, calls, unexpectedFetches,
   settle(id: number, result: unknown, status?: number | string) {
     const index = pending.findIndex(call => call.id === id);if (index < 0) throw new Error('Missing pending commercial request');

@@ -76,6 +76,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await rule.fill(baseline);
         await forward();
         await historyPage.waitForURL(baseUrl + '/admin/organization-profile#branding');
+        // Switch between both guarded workspaces through the actual application shell.
+        let commercialWrites = 0;
+        historyPage.on('request', req => {
+          if (new URL(req.url()).pathname.startsWith('/api/v1/commercial-drafting/') && req.method() === 'POST') commercialWrites++;
+        });
+        await primary.getByRole('link',{name:'Commercial Drafting',exact:true}).click();
+        await historyPage.getByRole('button',{name:'New purchase order',exact:true}).click();
+        const localOrder = historyPage.getByLabel('Purchase order number', {exact:true});
+        const commercialReview = historyPage.getByRole('dialog',{name:'Leave commercial drafting?'});
+        await localOrder.fill('SYN-SHELL-ORDER');
+        await primary.getByRole('link',{name:'Governance Settings',exact:true}).press('Enter');
+        await commercialReview.getByRole('button',{name:'Keep editing'}).click();
+        assert.equal(await localOrder.inputValue(),'SYN-SHELL-ORDER');
+        await primary.getByRole('link',{name:'Governance Settings',exact:true}).click();
+        await commercialReview.getByRole('button',{name:'Discard edits and leave'}).click();
+        await rule.waitFor();
+        await rule.fill('123');
+        await previous();
+        await review.getByRole('button',{name:'Discard edits and leave'}).click();
+        await historyPage.getByRole('button',{name:'New purchase order',exact:true}).waitFor();
+        assert.equal(await localOrder.count(),0);
+        assert.equal(commercialWrites,0);
         assert.equal(ruleSaves,0,'leaving or cancelling navigation must not submit the rule form');
       } finally {
         await historyPage.close();
