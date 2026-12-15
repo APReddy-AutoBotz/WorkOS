@@ -1,5 +1,6 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
+import { verifyExportPresentation } from './support/invoice-export-presentation.mjs';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
@@ -1118,9 +1119,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Load invoice export batches' }).click();
           await body(ew);
           await exportUi.getByLabel('Invoice export batch').selectOption(draft.batch.id);
+          await exportUi.getByText('Selected batch '+draft.batch.id,{exact:true}).waitFor();
           ew = wait(requester.p, '/api/v1/invoice-csv/batches/' + draft.batch.id);
           await exportUi.getByRole('button', { name: 'Inspect invoice export source' }).click();
-          assert.equal((await body(ew)).batch.state, 'Approved');
+          const reviewedBatch=(await body(ew)).batch;
+          assert.equal(reviewedBatch.state,'Approved');
+          await verifyExportPresentation(requester.p,exportUi,'approval',reviewedBatch);
           await exportUi.getByLabel('Invoice CSV schema').selectOption('workos.invoice-tm-csv/1');
           await exportUi
             .getByLabel('I inspected the final approval, retained lineage and control total')
@@ -1296,6 +1300,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Retrieve retained invoice CSV' }).click();
           assert.equal((await body(ew)).artifact.sha256, artifact.sha256);
           await exportUi.getByText('The retained artifact bytes and checksum were verified.').waitFor();
+          await verifyExportPresentation(requester.p,exportUi,'receipt',artifact);
           const redownload = requester.p.waitForEvent('download');
           await exportUi.getByRole('button', { name: 'Download verified invoice CSV' }).click();
           assert.deepEqual(
