@@ -190,8 +190,54 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
       const priorRiskPolicy=(await request(policyPath)).body.latest;
       await policyDesk.getByLabel('Reason for change').fill('Synthetic template revision');
       await policyDesk.getByLabel('Notification title').fill('Check budget usage');
-      await policyDesk.getByRole('button',{name:'Save notice policy'}).click();
+      const policySave=policyDesk.getByRole('button',{name:'Save notice policy'});
+      const policyWrites=[];
+      page.on('request',r=>{if(r.url().endsWith(policyPath) && r.method()==='POST') policyWrites.push(r.postDataJSON());});
+      // Commit once, then corrupt only the returned recipient. The real version stays available by GET.
+      await page.route('**'+policyPath, async route=>{
+        const response=await route.fetch();
+        assert.equal(response.status(),201);
+        const json=await response.json();
+        json.latest.finance.role='Different synthetic role';
+        await route.fulfill({response,json});
+      },{times:1});
+      await policySave.click();
+      const status=policyDesk.getByRole('status');
+      await status.waitFor();
+      assert.equal(await policyDesk.getByText('Notice policy saved.').count(),0,'a different recipient cannot confirm the save');
+      assert.match(await status.innerText(),/could not be verified/);
+      assert.equal(await policySave.isDisabled(),true);
+      assert.equal(await policyDesk.getByLabel('Reason for change').inputValue(),'Synthetic template revision');
+      assert.equal(policyWrites.length,1);
+      const checkPolicy=policyDesk.getByRole('button',{name:'Check latest notice policy'});
+      await page.route('**'+policyPath,route=>route.abort('failed'),{times:1});
+      await checkPolicy.click();
+      await policyDesk.getByText(/Could not check the latest policy/).waitFor();
+      assert.equal(await policySave.isDisabled(),true);
+      await page.route('**'+policyPath,route=>route.fulfill({json:{engagementId:engagement.id,latest:priorRiskPolicy}}),{times:1});
+      await checkPolicy.click();
+      await policyDesk.getByText(/current policy differs/).waitFor();
+      assert.equal(await policySave.isDisabled(),true);
+      await policyDesk.getByRole('button',{name:'Discard draft and reload'}).waitFor();
+      const previousSize=page.viewportSize();
+      for (const width of [375,1280]) {
+        await page.setViewportSize({width,height:920});
+        const form=policyDesk.locator('form');
+        assert.ok(await form.evaluate(node=>node.scrollWidth<=node.clientWidth+1),'notice settings fit the panel');
+        if (process.env.WORKOS_BROWSER_SCREENSHOT)
+          await policyDesk.screenshot({path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/, '-policy-'+width+'.png')});
+      }
+      await page.setViewportSize(previousSize);
+      await checkPolicy.click();
       await policyDesk.getByText('Notice policy version 2 · Effective '+today).waitFor();
+      await policyDesk.getByText(/match the submitted version/).waitFor();
+      assert.equal(await policyDesk.getByLabel('Reason for change').inputValue(),'');
+      assert.equal(await policyDesk.getByLabel('Finance or billing owner role').inputValue(),priorRiskPolicy.finance.role);
+      await page.route('**'+policyPath,route=>route.fulfill({status:403,json:{}}),{times:1});
+      await policyDesk.getByRole('button',{name:'Review budget warning recipients'}).click();
+      await policyDesk.getByText(/Notice access could not be verified/).waitFor();
+      assert.equal(await policyDesk.locator('form').count(),0,'a denied review clears recipient fields');
+      assert.equal(policyWrites.length,1,'checking the saved policy never replays a write');
       await assertRiskNoticePolicyAudit({pool,scope:commercialFixture,actor:identities.manager,sourceId:engagement.id,
         action:'Configure Fixed Fee Risk Notices',entityType:'Fixed Fee Risk Policy',prior:priorRiskPolicy,
         policy:(await request(policyPath)).body.latest,changes:{managerChanged:false,financeChanged:false,templateChanged:true}});

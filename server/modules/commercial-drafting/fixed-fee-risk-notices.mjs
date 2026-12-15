@@ -1,19 +1,10 @@
 import {randomUUID} from 'node:crypto';
-import {z} from 'zod';
+export {riskPolicyCommand} from '../../../shared/risk-notice-policy.mjs';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
 import {riskNoticePolicyAuditValues} from './risk-notice-policy-audit.mjs';
 
 export const riskConfigureGrant='commercial.fixed_fee_risk.configure';
-const namedRecipient=z.object({userId:z.string().uuid().toLowerCase(),role:z.string().trim().min(1).max(100)}).strict();
-const locale=z.string().min(2).max(64).refine(value=>{
-  try {return Intl.getCanonicalLocales(value)[0]===value;} catch {return false;}
-});
-export const riskPolicyCommand=z.object({
-  expectedVersion:z.number().int().nonnegative(),effectiveFrom:z.string().date(),
-  manager:namedRecipient,finance:namedRecipient,locale,title:z.string().trim().min(1).max(200),
-  body:z.string().trim().min(1).max(2000),reason:z.string().trim().min(3).max(1000)
-}).strict();
 const policyFields=`id,version,effective_from::text "effectiveFrom",locale,title,body,
   jsonb_build_object('userId',manager_id,'role',manager_role) manager,
   jsonb_build_object('userId',finance_id,'role',finance_role) finance`;
