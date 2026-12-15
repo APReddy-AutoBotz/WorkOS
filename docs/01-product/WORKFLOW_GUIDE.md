@@ -343,6 +343,12 @@ In Commercial amendments, enter the expense budget in the engagement currency. P
 
 After the engagement has adopted an expense budget, select a fixed-fee project in Commercial amendments and allocate part of that budget. Check allocation risk shows how many in-term projects have budgets, the total allocated and the amount still available.
 
+#### Check a notice policy after an interrupted save
+
+For fixed-fee budget, monthly margin, retainer or purchase-order alerts, select **Check latest notice policy** if the editor cannot confirm your change. Your entries stay visible and locked while you check. You can repeat the check without resending the change.
+
+If the settings match, check the author in the audit history. Another person may have saved the same settings. If the settings differ, review the history before choosing **Discard draft and reload**. This removes your unsaved entries and loads the current policy for editing. If access changes, the editor clears the details. Verify your account and legal entity before reopening the policy.
+
 #### Fixed-fee budget warnings
 
 In Commercial amendments, set **Budget warning (% used)** to a whole percentage from 1 to 100. After approval, **Check allocation risk** shows whether verified delivery hours or retained labor costs have reached that share of their respective budgets. Clear the field in a later amendment to disable the warning. With the **Configure fixed-fee risk notices** permission, open **Review budget warning recipients** to version the commercial manager, finance or billing owner, and localized in-app title and body. The engagement supplies the third required recipient through its owner. Each named account must hold its selected role and have access to the engagement owner in the selected legal entity. WorkOS checks active warning terms in the background. Required recipients receive one in-app alert per metric and source approval, even if they have disabled optional notifications. If database validation fails after the receipts are written, the worker rolls them back and schedules a retry. Use **Check warning deliveries** to inspect recent attempts and **Load my governed notifications** to open an alert. The budget warning API identifies the approval that last changed the percentage or the corresponding budget separately for hours and cost.

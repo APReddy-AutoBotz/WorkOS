@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {matchesRiskPolicy, publishedRiskPolicy, riskPolicyCommand} from '../../shared/risk-notice-policy.mjs';
 import {matchesRiskScan, retainerRiskPage} from './retainerRiskPage';
 import {validServiceEffort} from '../../shared/service-unit-effort.mjs';
 import {canonicalHours,decimalQuantity,formatQuantity,sumHours as sumExactAmounts} from '../../shared/work-hours.mjs';
@@ -322,6 +323,24 @@ const request = async <T>(context: CommercialDraftingContext | null, method: 'GE
   assertCommercialDraftingContext(owner, manage);
   return normalize(result);
 };
+export type RiskNoticeCommand = z.infer<typeof riskPolicyCommand>;
+export type RiskNoticePolicy = z.infer<typeof publishedRiskPolicy>;
+
+function noticePolicyRequest<T extends {orderId:string} | {versionId:string} | {engagementId:string}>(context: CommercialDraftingContext, path: string,
+  target: T, input?: RiskNoticeCommand) {
+  const parsed = riskPolicyCommand.optional().safeParse(input);
+  if (!parsed.success) throw new ApiClientError('Check the notice policy fields.', {status: 400});
+  const command = parsed.data;
+  const [key, id] = Object.entries(target)[0];
+  return request(context, command ? 'POST' : 'GET', path, command, value => {
+    const envelope = object(value);
+    if (Object.keys(envelope).length !== 2 || envelope[key] !== id) throw invalid();
+    const result = publishedRiskPolicy.nullable().safeParse(envelope.latest);
+    if (!result.success || (command && !matchesRiskPolicy(result.data, command))) throw invalid();
+    return {...target, latest: result.data};
+  }, false);
+}
+
 // Explicit allowlists keep strict commands free of response/actor/scope fields.
 const termsBody = (input: ContractTermsInput) => ({name: input.name, model: input.model, startsOn: input.startsOn,
   endsOn: input.endsOn, effectiveFrom: input.effectiveFrom, currency: input.currency, value: input.value,
@@ -590,16 +609,10 @@ export const commercialDraftingService = {
     return request(context,'GET','/retainer-versions/'+encodeURIComponent(versionId)+'/risk-deliveries',undefined,
       value=>z.object({versionId:z.literal(versionId),scanFailure:z.literal('EVALUATION_UNAVAILABLE').nullable(),events:z.array(event).max(20)}).strict().parse(value),false);
   },
-  retainerNoticePolicy(versionId:string,context:CommercialDraftingContext,command?:{
-    expectedVersion:number;effectiveFrom:string;locale:string;title:string;body:string;reason:string;
-    manager:{userId:string;role:string};finance:{userId:string;role:string}
-  }) {
+  retainerNoticePolicy(versionId:string,context:CommercialDraftingContext,command?:RiskNoticeCommand) {
     if (!assertCommercialDraftingContext(context).canConfigureRetainerRisk) throw invalid();
-    const recipient=z.object({userId:z.string().uuid(),role:z.string().min(1)}).strict();
-    const policy=z.object({id:z.string().uuid(),version:z.number().int().positive(),effectiveFrom:z.string().date(),
-      manager:recipient,finance:recipient,locale:z.string(),title:z.string(),body:z.string()}).strict();
-    return request(context,command?'POST':'GET','/retainer-versions/'+encodeURIComponent(versionId)+'/risk-policy',command,
-      value=>z.object({versionId:z.literal(versionId),latest:policy.nullable()}).strict().parse(value),false);
+    return noticePolicyRequest(context,'/retainer-versions/'+encodeURIComponent(versionId)+'/risk-policy',
+      {versionId},command);
   },
   purchaseOrderDeliveryStatus(order:string,context:CommercialDraftingContext) {
     if (!assertCommercialDraftingContext(context).canConfigurePoRiskNotices) throw invalid();
@@ -611,28 +624,16 @@ export const commercialDraftingService = {
     return request(context,'GET','/purchase-orders/'+encodeURIComponent(order)+'/risk-deliveries',undefined,
       value=>z.object({orderId:z.literal(order),events:z.array(event).max(20)}).strict().parse(value),false);
   },
-  poRiskNoticePolicy(order:string,context:CommercialDraftingContext,command?:{
-    expectedVersion:number;effectiveFrom:string;locale:string;title:string;body:string;reason:string;
-    manager:{userId:string;role:string};finance:{userId:string;role:string}
-  }) {
+  poRiskNoticePolicy(order:string,context:CommercialDraftingContext,command?:RiskNoticeCommand) {
     if (!assertCommercialDraftingContext(context).canConfigurePoRiskNotices) throw invalid();
-    const recipient=z.object({userId:z.string().uuid(),role:z.string().min(1)}).strict();
-    const policy=z.object({id:z.string().uuid(),version:z.number().int().positive(),effectiveFrom:z.string().date(),
-      manager:recipient,finance:recipient,locale:z.string(),title:z.string(),body:z.string()}).strict();
-    return request(context,command?'POST':'GET','/purchase-orders/'+encodeURIComponent(order)+'/risk-policy',command,
-      value=>z.object({orderId:z.literal(order),latest:policy.nullable()}).strict().parse(value),false);
+    return noticePolicyRequest(context,'/purchase-orders/'+encodeURIComponent(order)+'/risk-policy',
+      {orderId:order},command);
   },
-  riskNoticePolicy(eng:string,context:CommercialDraftingContext,command?:{
-    expectedVersion:number;effectiveFrom:string;locale:string;title:string;body:string;reason:string;
-    manager:{userId:string;role:string};finance:{userId:string;role:string}
-  },model:'fixed_fee'|'managed_service'='fixed_fee') {
+  riskNoticePolicy(eng:string,context:CommercialDraftingContext,command?:RiskNoticeCommand,model:'fixed_fee'|'managed_service'='fixed_fee') {
     const current=assertCommercialDraftingContext(context);
     if (!(model==='managed_service'?current.canConfigureMarginRiskNotices:current.canConfigureRiskNotices)) throw invalid();
-    const recipient=z.object({userId:z.string().uuid(),role:z.string().min(1)}).strict();
-    const policy=z.object({id:z.string().uuid(),version:z.number().int().positive(),effectiveFrom:z.string().date(),
-      manager:recipient,finance:recipient,locale:z.string(),title:z.string(),body:z.string()}).strict();
-    return request(context,command?'POST':'GET',serviceEngPath(eng)+(model==='managed_service'?'/service-margin-risk-notice-policy':'/fixed-fee-risk-notice-policy'),command,
-      value=>z.object({engagementId:z.literal(eng),latest:policy.nullable()}).strict().parse(value),false);
+    return noticePolicyRequest(context,serviceEngPath(eng)+(model==='managed_service'?'/service-margin-risk-notice-policy':'/fixed-fee-risk-notice-policy'),
+      {engagementId:eng},command);
   },
   fixedFeeStatement(eng:string,through:string,frequency:'Weekly'|'Monthly'|'Fiscal',context:CommercialDraftingContext,
     options:{version?:number;command?:{expectedToken:string;reason:string;reductionExplanation?:string}}={}) {

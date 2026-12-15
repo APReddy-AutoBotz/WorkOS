@@ -170,9 +170,51 @@ const empty = {...workspace, contracts: [], engagements: [], purchaseOrders: [],
 assert.deepEqual(normalizeCommercialWorkspace(empty), empty);
 const future = {...workspace, contracts: [{...summary, currentTerms: null}]};assert.equal(normalizeCommercialWorkspace(future).contracts[0].currentTerms, null, 'future-only terms do not become current implicitly');
 
+// Each recipient policy save must acknowledge the new version and every public setting.
+const manager = {userId:crypto.randomUUID(), role:'Manager'};
+const finance = {userId:crypto.randomUUID(), role:'Finance'};
+const notice = {manager, finance, effectiveFrom:'2026-11-05', locale:'en-GB', title:'Budget warning', body:'Check this threshold.'};
+const change = {...notice, expectedVersion:2, reason:'Synthetic recipient revision'};
+const latestNotice = {...notice, id:crypto.randomUUID(), version:3};
+for (const [grant, source, run] of [
+  ['commercial.fixed_fee_risk.configure', 'engagementId', (ctx, cmd) => service.riskNoticePolicy('target',ctx,cmd)],
+  ['commercial.service_margin_risk.configure', 'engagementId', (ctx, cmd) => service.riskNoticePolicy('target',ctx,cmd,'managed_service')],
+  ['commercial.po_risk.configure', 'orderId', (ctx, cmd) => service.poRiskNoticePolicy('target',ctx,cmd)],
+  ['commercial.retainer_risk.configure', 'versionId', (ctx, cmd) => service.retainerNoticePolicy('target',ctx,cmd)],
+]) {
+  reset();
+  assert.throws(() => run(capture(),change));
+  assert.equal(calls.length,0);
+  setUser({...user,permissions:[...user.permissions,grant]});
+  payload = {[source]:'target',latest:null};
+  assert.equal((await run(capture())).latest,null);
+  for (const patch of [null, {version:2}, {version:4}, {manager:finance}, {finance:manager},
+    {manager:{...manager,role:'Changed'}}, {finance:{...finance,role:'Changed'}}, {effectiveFrom:'2026-11-06'},
+    {locale:'fr'}, {body:'Other text'}, {title:'Other title'}, {title:' Budget warning '},
+    {finance:{...finance,role:'Finance '}}, {actor:'unrequested'}]) {
+    payload = {[source]:'target',latest:patch && {...latestNotice,...patch}};
+    const before = calls.length;
+    await assert.rejects(run(capture(),change), invalid, grant + ' mismatched policy');
+    assert.equal(calls.length,before+1,'no automatic retry');
+  }
+  payload = {[source]:'other',latest:latestNotice};
+  await assert.rejects(run(capture(),change), invalid);
+  payload = {[source]:'target',latest:latestNotice};
+  const normalized = {...change,manager:{userId:manager.userId.toUpperCase(),role:' Manager '},title:' Budget warning '};
+  assert.deepEqual((await run(capture(),normalized)).latest,latestNotice);
+  const before = calls.length;
+  await assert.rejects(async () => run(capture(),{...change,actorId:'unexpected'}));
+  assert.equal(calls.length,before);
+  gate=deferred();
+  const completion=assert.rejects(run(capture(),change),denied);
+  setScope(otherScope);
+  gate.resolve();
+  await completion;
+}
+
 // The shared explicit-context transport remains pinned even if global state is already different.
 reset();payload = workspace;setScope(otherScope);storage.set('workos_api_token', 'example-commercial-session-b');
 assert.deepEqual(await api.requestWithContext('GET', operations[0].path, undefined, {scope: {...scope}, token}), workspace);assertRequest(operations[0]);
 assert.deepEqual(getOrganizationScope(), otherScope);assert.equal(getToken(), 'example-commercial-session-b');
 assert.deepEqual(localAccesses, [], 'no successful/error/read/write path accesses browser-local fallback records');
-console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; all seven API operations; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');
+console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; seven drafting operations and four notice policy variants; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');

@@ -424,6 +424,12 @@ WOS-COM-007. The engagement amendment may specify a nonnegative expense budget i
 
 WOS-COM-007. Project expense budgets draw on the expense budget in the parent’s adopted terms. Apply the existing exact-decimal sibling reservation rule across current and pending amendments. A parent reduction must still cover its remaining project expense allocations. Report current in-term project allocations by work date. Open and held projects retain their allocation through their approved term.
 
+### Verify risk notice policy changes
+
+For fixed-fee budget, managed-service margin, retainer and purchase-order alerts, the editor confirms a save only when the response identifies the selected source and the next version with both submitted account and role pairs, effective date, locale, title and body. The server retains the actor and reason on the scoped revision. A read of current settings cannot establish who submitted it.
+
+If a save is uncertain or conflicts with another revision, keep the submitted fields read-only while checking the latest policy in the same scope. A failed check permits another read. If the settings differ, require an explicit choice to discard the draft before editing the current revision. Access denial clears the fields. A matching read after a conflict preserves the refusal. No check resends a change or schedules a delivery.
+
 ### Fixed-fee effort and labor-cost warnings
 
 An authorized fixed-fee engagement amendment may set a common warning percentage (1–100 inclusive) for its approved effort and labor-cost budgets. Each metric is evaluated separately. Positive verified usage reaches the warning when usage × 100 is at least budget × percentage, using exact decimals. Any positive usage reaches a zero budget. An absent budget is identified separately. Incomplete evidence below threshold suppresses a favorable result. Omission carries forward the effective setting and explicit disablement applies from the replacement amendment date.

@@ -2005,9 +2005,11 @@ The billing event, approved-unbilled item and audit commit together. If the resp
 
 ### Commercial risk-notice policy audits
 
-Apply migration 180 before activating expanded audit history for fixed-fee risk, managed-service margin, purchase-order risk and retainer risk notice policies. Look for the corresponding **Configure** action under **Commercial Notifications** in the authorized legal entity. Compare the source, policy revision, effective date and locale. The audit marks changes to the commercial manager, finance owner and template. Open the authorized policy to inspect account assignments, the template or the reason for the change.
+Apply migration 180 before activating expanded audit history for fixed-fee risk, managed-service margin, purchase-order risk and retainer risk notice policies. Look for the corresponding **Configure** action under **Commercial Notifications** in the authorized legal entity. Compare the source, policy revision, effective date and locale. The audit marks changes to the commercial manager, finance owner and template. The policy editor shows the latest assignments and template. The server retains the reason on the scoped revision and omits it from the settings response.
 
-An incomplete current audit rolls back the policy revision. Retry the original configuration to recover a committed version after an uncertain response. Keep migration 180 and existing audit receipts when rolling back the application. The earlier application can continue to publish with its original audit format.
+An incomplete current audit rolls back the policy revision. After an uncertain save, use **Check latest notice policy** in the original scope. Compare the version, effective date, accounts, roles, locale and template. Verify the author in the audit history even when the settings match. If the check fails, repeat the read. If the settings differ, reconcile the audit before discarding the local draft. A version conflict remains a refusal even when another change produced the same settings. If access is denied, verify scope and permissions before reopening the policy.
+
+To roll back the editor, restore the previous client, server and shared validation module together. Keep migration 180, all policy versions and audit receipts. With the prior client, check each save against the retained revision before reporting success.
 
 ### Commercial risk-routing assignment audits
 
