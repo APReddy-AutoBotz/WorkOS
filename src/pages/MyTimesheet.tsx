@@ -15,7 +15,7 @@ import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,c
 import type {TimesheetEntry,DuplicateEntryCheck,OvertimeWarning} from '../types';
 import {getOrganizationScope,getToken,ApiClientError,resetBackendCheck} from '../services/apiClient';
 import { TerminologyRevision } from '../config/RuntimeTerminology';
-import { Fragment, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { Fragment, useCallback, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -217,9 +217,24 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
 
   // Only compare immutable, full-week rows on departure. Invalid text lives
   // outside the rows so the last valid exact quantity can still be displayed.
-  const hasEdits = () => hasInvalidHours ||
-    (rows !== savedRows.current && JSON.stringify(rows) !== JSON.stringify(savedRows.current));
+  const hasEdits = useCallback(() => hasInvalidHours ||
+    (rows !== savedRows.current && JSON.stringify(rows) !== JSON.stringify(savedRows.current)),
+  [rows, hasInvalidHours]);
   const savingEdits = saving && hasEdits();
+
+  useEffect(() => {
+    if (!loadedOwner || (status !== 'Draft' && status !== 'Rejected')) return;
+    if (rows === savedRows.current && !hasInvalidHours) return;
+    // Keep conflicted edits protected even when the editor requires a reload.
+    const confirmExit = (event: BeforeUnloadEvent) => {
+      if (!isWorkCaptureContextCurrent(loadedOwner) || !hasEdits()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', confirmExit);
+    return () => window.removeEventListener('beforeunload', confirmExit);
+  }, [loadedOwner, status, rows, hasInvalidHours, hasEdits]);
+
   const requestNavigation = (days: -7 | 0 | 7, discard = false) => {
     const context = loadedContext.current;
     if (!ownsView() || (context && !isWorkCaptureContextCurrent(context))) {
