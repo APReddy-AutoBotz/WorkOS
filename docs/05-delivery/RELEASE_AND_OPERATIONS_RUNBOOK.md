@@ -2353,6 +2353,8 @@ Release the API, shared schemas and editor together. The editor requests `view=i
 
 After a lost reply, use **Check saved rate**. This reads history without writing. Check the audit actor and revision before attributing a matching entry. Only use **Retry original request** when offered. It reuses the request ID and inputs. If the base or revision differs, reconcile against the audit trail, then choose **Discard and inspect latest rate**. Confirm the effective pair and source before entering another change. If access is denied, verify the active role and legal entity before returning.
 
+Check that profile reload and workspace departure include changed rate fields and that a stale conversion preview leaves those edits visible with saving disabled. A rate-only discard preserves profile edits. Scope changes clear local entries. Before reverting the editor, finish pending saves and reconcile uncertain submissions. Restore the rate panel and profile departure components together. No local draft store or migration is required.
+
 Migration 233 adds exchange-rate history and requires no data backfill. To roll back the application, keep the table and its audit records. Restore the previous application using its matching package and database recovery procedure if its migration manifest cannot accept a later ledger.
 
 
