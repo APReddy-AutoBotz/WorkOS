@@ -59,6 +59,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const previousWeek = page.getByRole('button',{name:'Previous week',exact:true});
       const reloadWork = page.getByRole('button',{name:'Reload work',exact:true});
       const beforeReview = writes.length;
+      const leaveWeek = page.getByRole('dialog',{name:'Leave this week?'});
+      const configure = page.getByRole('button',{name:'Configure capture modes',exact:true});
+      await configure.press('Enter');
+      await page.waitForFunction(() => document.querySelector('dialog[open]') || location.pathname === '/capture-settings');
+      assert.equal(await leaveWeek.count(), 1, 'leaving the workspace must protect unsaved daily work');
+      assert.equal(await leaveWeek.getByRole('button',{name:'Keep editing'}).evaluate(el=>el===document.activeElement),true);
+      assert((await leaveWeek.innerText()).includes(currentFriday));
+      await page.keyboard.press('Escape');
+      await leaveWeek.waitFor({state:'detached'});
+      assert.equal(await configure.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await row.getByPlaceholder('0.0',{exact:true}).inputValue(),'0.25');
+      await page.getByRole('link',{name:'Entry section'}).click();
+      await page.waitForURL('**#entry');
+      assert.equal(await leaveWeek.count(),0);
+      await page.evaluate(()=>window.history.back());
+      await page.waitForURL('**/tests/fixtures/work-capture-modes.html');
+      assert.equal(await leaveWeek.count(),0);
+      await page.evaluate(()=>window.history.back());
+      await leaveWeek.getByRole('button',{name:'Keep editing'}).click();
+      await page.waitForURL('**/tests/fixtures/work-capture-modes.html');
+      assert.equal(await row.getByPlaceholder('0.0',{exact:true}).inputValue(),'0.25');
+      assert.equal(writes.length,beforeReview);
       // Exercise Chromium's own exit prompt after a user gesture. Cancelling
       // must leave this document and every local edit intact.
       const cancelExit = async (owner, action) => {
@@ -115,6 +137,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const nextWeek = page.getByRole('button',{name:'Next week',exact:true});
       const beforeDiscard = writes.length;
       assert.equal(await exitGuarded(page),true,'Hidden invalid hours must survive browser departure');
+      await page.setViewportSize({width:320,height:640});
+      await configure.click();
+      await leaveWeek.waitFor();
+      assert(await leaveWeek.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+      }));
+      await leaveWeek.getByRole('button',{name:'Keep editing'}).click();
+      await page.setViewportSize({width:1700,height:1200});
       await nextWeek.click();
       await keepEditing.click();
       await workDate.selectOption('2');
@@ -143,6 +174,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await save(),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();const winner=await workSnapshot(pool);assert.equal(await save(second),409);await second.getByText(/Work changed since it was loaded/).waitFor();assert.deepEqual(await workSnapshot(pool),winner);assert.equal(await second.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
       await cancelExit(second, () => second.close({runBeforeUnload:true}));
       assert.equal(await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'2');
+      await second.getByRole('button',{name:'Configure capture modes'}).click();
+      const staleReview = second.getByRole('dialog',{name:'Leave this week?'});
+      await staleReview.getByText(/The last save needs review/).waitFor();
+      await staleReview.getByRole('button',{name:'Stay on this week'}).click();
+      assert.equal(await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'2');
+      assert.equal(await second.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
       await second.getByRole('button',{name:'Reload work',exact:true}).click();
       const conflict = second.getByRole('dialog',{name:'Discard unsaved work?'});
       await conflict.getByRole('button',{name:'Stay on this week'}).click();
@@ -184,7 +221,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         const started=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.method()==='POST'),pending=response(page,'/api/timesheets');await page.getByRole('button',{name:'Save Draft',exact:true}).click();await started;
         assert(await previousWeek.isDisabled() && await nextWeek.isDisabled() && await reloadWork.isDisabled(),
           'An outstanding save of local changes cannot be discarded');
-        await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));await page.getByText('Access or scope changed. Reload work explicitly for the selected legal entity.',{exact:true}).waitFor();await blocker.query('commit');assert.equal((await pending).status(),200);
+        await configure.click();
+        await leaveWeek.getByText(/Saving work/).waitFor();
+        assert.equal(await leaveWeek.getByRole('button',{name:'Discard edits and leave'}).isDisabled(),true);
+        await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+        await leaveWeek.waitFor({state:'detached'});
+        await page.getByText('Access or scope changed. Reload work explicitly for the selected legal entity.',{exact:true}).waitFor();await blocker.query('commit');assert.equal((await pending).status(),200);
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.equal(await page.getByText('Draft timesheet saved.',{exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
       }finally{await blocker.query('rollback').catch(()=>{});blocker.release();}
       assert.equal(await page.evaluate(()=>window.syntheticModesExecuted),undefined);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();

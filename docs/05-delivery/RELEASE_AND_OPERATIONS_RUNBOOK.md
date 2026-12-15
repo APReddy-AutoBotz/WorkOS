@@ -61,9 +61,11 @@ In a draft, enter invalid hours and move to another day. Try both week arrows an
 
 Run `npm run test:work-capture-modes-journey` with Chromium and a disposable PostgreSQL database. Edit a draft and refresh the browser. Cancel the browser warning and check that the value remains. Try closing a second tab after a save conflict. Cancelling should keep the local value without retrying the save. After a successful save, discarding the conflict or losing access, expect no browser warning.
 
-Save before leaving the editor. The browser controls exit warnings and can suppress them, especially on mobile. Switching sections within the app may leave the editor without unloading the document. No draft is copied to browser storage.
+Run `npm run test:own-work-planning-journey` with the same setup. Change a rejected Friday week and open the current week. Cancel, check the entered hours and try Back and Forward. Discard and return immediately. Check that the saved hours and original submission evidence remain intact. In the capture modes journey, verify that an outstanding save of edited work disables in-app discard. Losing access must dismiss the review and clear the editor.
 
-For rollback, revert the navigation guard, confirmation and journey assertions together. Existing timesheets and submission evidence need no migration. Remind employees to save before changing weeks or reloading.
+Save before leaving the editor. The browser controls refresh and tab-close warnings and can suppress them, especially on mobile. No draft is copied to browser storage.
+
+For rollback, restore the previous compatible timesheet frontend and shared departure dialog together. Existing timesheets and submission evidence need no migration. Remind employees to save before changing weeks or reloading.
 
 With Chromium and a disposable local `WORKOS_TEST_DATABASE_URL`, run `npm run test:work-capture-role-journey`, `npm run test:work-capture-modes-journey` and `npm run test:work-reference-journey`. Verify draft actions at 320, 390, 768 and 1440 CSS pixels. A daily edit belongs to the same week as the weekly grid. The weekly total includes retained entries and dates outside the current view. The daily totals below the grid summarize visible rows.
 

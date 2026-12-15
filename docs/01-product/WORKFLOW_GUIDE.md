@@ -51,7 +51,9 @@ In the employee workspace, load a period to continue a saved draft or correct a 
 
 Changing the day or switching between daily and weekly entry keeps your edits. If you choose **Previous week**, **Next week** or **Reload work** with changes pending, choose **Keep editing** or press Escape to stay. Discarding drops local edits across the whole week. It never saves or submits work. After an unconfirmed save, reload and check the stored week before trying again.
 
-A label update preserves your unsaved client and hours in the current editor. Save the draft before leaving the page or switching organization.
+If you follow a link, use Back or Forward, or open a different saved week, **Leave this week?** shows the dates of the work you would lose. Choose **Keep editing** to stay. **Discard edits and leave** clears local changes for all seven days. You can reopen the saved version from your workspace. Wait for an active save to finish before leaving.
+
+A label update preserves your unsaved client and hours in the current editor. Save before closing the tab or switching organizations.
 
 Buyers can adopt effective-dated work categories for project, descriptive client and non-client work. Capture and CSV imports retain the selected catalog version with the submitted entry. [Work category specification](../tasks/WOS-04-WORK-CATEGORY-CONTEXT.md)
 
