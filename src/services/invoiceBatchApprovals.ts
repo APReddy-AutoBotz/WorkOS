@@ -429,6 +429,24 @@ const canonical = (value: unknown) =>
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
       : v,
   );
+const reviewPage = z.object({ ...envelope, approvals: z.array(approval).max(50), nextAfter: uuid.nullable() }).strict();
+
+const parseReviewPage = (raw: unknown, engagementId: string, after: string | null, overdueOnly: boolean) => {
+  const parsed = reviewPage.safeParse(raw);
+  if (!parsed.success) return bad();
+  // PostgreSQL pages by ascending UUID. Only a full page can have a continuation.
+  let previous = after?.toLowerCase();
+  for (const row of parsed.data.approvals) {
+    const key = row.id.toLowerCase();
+    if ((previous && key <= previous) || row.policy.engagementId !== engagementId ||
+        (overdueOnly && !row.stageDeadline?.overdue)) return bad();
+    previous = key;
+  }
+  const { approvals, nextAfter } = parsed.data;
+  if (nextAfter && (approvals.length !== 50 || nextAfter !== approvals[49].id)) return bad();
+  return parsed.data;
+};
+
 export { captureRateContext };
 export const invoiceBatchApprovals = {
   load: async (engagementId: string, c: RateContext | null) => {
@@ -447,26 +465,21 @@ export const invoiceBatchApprovals = {
         })
         .strict()
         .safeParse(a),
-      i = z
-        .object({ ...envelope, approvals: z.array(approval).max(50), nextAfter: uuid.nullable() })
-        .strict()
-        .safeParse(b);
+      reviews = parseReviewPage(b, engagementId, null, false);
     if (
       !p.success ||
-      !i.success ||
-      p.data.actorUserId !== i.data.actorUserId ||
+      p.data.actorUserId !== reviews.actorUserId ||
       (p.data.effectivePolicy &&
         (p.data.effectivePolicy.engagementId !== engagementId ||
           p.data.effectivePolicy.effectiveFrom > p.data.serverDate)) ||
-      p.data.policies.some((x) => x.engagementId !== engagementId) ||
-      i.data.approvals.some((x) => x.policy.engagementId !== engagementId)
+      p.data.policies.some((x) => x.engagementId !== engagementId)
     )
       return bad();
     return {
       policies: p.data.policies,
-      approvals: i.data.approvals,
+      approvals: reviews.approvals,
       effectivePolicy: p.data.effectivePolicy,
-      approvalsNext: i.data.nextAfter,
+      approvalsNext: reviews.nextAfter,
     };
   },
   page: async (engagementId: string, after: string | null, c: RateContext | null, overdueOnly = false) => {
@@ -474,12 +487,8 @@ export const invoiceBatchApprovals = {
     const params = new URLSearchParams({ engagementId });
     if (after) params.set('after', after);
     if (overdueOnly) params.set('timing', 'overdue');
-    const out = z
-      .object({ ...envelope, approvals: z.array(approval).max(50), nextAfter: uuid.nullable() })
-      .strict()
-      .safeParse(await call('GET', '/instances?' + params, c, 'read'));
-    if (!out.success || out.data.approvals.some((x) => x.policy.engagementId !== engagementId || (overdueOnly && !x.stageDeadline?.overdue))) return bad();
-    return out.data;
+    const raw = await call('GET', '/instances?' + params, c, 'read');
+    return parseReviewPage(raw, engagementId, after, overdueOnly);
   },
   correctionDrafts: async(engagementId:string,after:string|null,c:RateContext)=>{
     const params=new URLSearchParams({engagementId});

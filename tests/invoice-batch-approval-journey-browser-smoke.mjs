@@ -1144,6 +1144,91 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             1,
           );
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Under Review');
+          // Refreshing the queue must retire the old inspection before any response, including a failed one.
+          await load(requester);
+          const reviewPicker = ui.getByLabel('Invoice batch review', { exact:true });
+          const reviewPanel = ui.getByRole('region', { name:'Inspected invoice review' });
+          const inspectReview = ui.getByRole('button', { name:'Inspect invoice review' });
+          const openCurrentReview = async () => {
+            await reviewPicker.selectOption(review.id);
+            await inspectReview.click();
+            await reviewPanel.getByLabel('Invoice approval withdrawal reason').fill('Synthetic unsent reason');
+            assert(await reviewPanel.getByRole('button', { name:'Review withdrawal' }).isEnabled());
+          };
+          const queueWrites = [];
+          const trackWrites = req => {
+            if (new URL(req.url()).pathname.startsWith(approvalRoute + '/') && req.method() !== 'GET')
+              queueWrites.push(req.method());
+          };
+          p.on('request', trackWrites);
+          await openCurrentReview();
+          const policyReason = ui.getByLabel('Invoice approval policy reason');
+          await policyReason.fill('Unrelated synthetic policy input');
+          const queuePath = url => url.pathname === approvalRoute + '/instances';
+          let releaseRefresh;
+          const held = new Promise(resolve => { releaseRefresh = resolve; });
+          await p.route(queuePath, async route => {
+            await held;
+            await route.fulfill({ status:503, json:{} });
+          }, { times:1 });
+          const refreshing = p.waitForRequest(req => queuePath(new URL(req.url())));
+          await ui.getByRole('button', { name:'Show overdue invoice reviews' }).click();
+          await refreshing;
+          try {
+            assert.equal(await reviewPanel.count(), 0, 'retire inspected review while the filter is loading');
+            await ui.getByText('Loading invoice reviews…').waitFor();
+          } finally {
+            releaseRefresh();
+          }
+          const retryQueue = ui.getByRole('button', { name:'Retry overdue invoice reviews' });
+          await retryQueue.waitFor();
+          await ui.getByText(/Invoice reviews could not be loaded/).waitFor();
+          assert.equal(await reviewPanel.count(), 0);
+          assert.equal(await reviewPicker.count(), 0);
+          assert.equal(await ui.getByText(/No overdue invoice reviews/).count(), 0);
+          assert.equal(await policyReason.inputValue(), 'Unrelated synthetic policy input');
+          const retried = wait(p, approvalRoute + '/instances');
+          await retryQueue.click();
+          assert.equal(new URL((await retried).url()).searchParams.get('timing'), 'overdue');
+          // Simulate a full page followed by a repeated cursor. Never use the synthetic rows for a write.
+          await p.route(queuePath, async route => {
+            const result = await (await route.fetch()).json();
+            const rows = [result.approvals[0], ...Array.from({length:49}, () => ({ ...result.approvals[0], id:randomUUID() }))]
+              .sort((a,b) => a.id.localeCompare(b.id));
+            await route.fulfill({ json:{ ...result, approvals:rows, nextAfter:rows.at(-1).id } });
+          }, { times:1 });
+          await ui.getByRole('button', { name:'Show all invoice reviews' }).click();
+          await reviewPicker.waitFor();
+          assert.equal(await reviewPicker.inputValue(), '');
+          assert(await inspectReview.isDisabled());
+          await openCurrentReview();
+          const more = ui.getByRole('button', { name:'More invoice reviews' });
+          await p.route(queuePath, async route => {
+            const after = new URL(route.request().url()).searchParams.get('after');
+            const result = await (await route.fetch()).json();
+            await route.fulfill({ json:{ ...result, approvals:[], nextAfter:after } });
+          }, { times:1 });
+          await more.click();
+          const retryAll = ui.getByRole('button', { name:'Retry all invoice reviews' });
+          await retryAll.waitFor();
+          assert.equal(await more.count(), 0);
+          assert.equal(await reviewPanel.count(), 0);
+          const restarted = wait(p, approvalRoute + '/instances');
+          await retryAll.click();
+          assert.equal(new URL((await restarted).url()).searchParams.has('after'), false);
+          await openCurrentReview();
+          await p.route(queuePath, route => route.fulfill({ status:403, json:{} }), { times:1 });
+          await ui.getByRole('button', { name:'Show overdue invoice reviews' }).click();
+          await ui.getByText(/Invoice approval access could not be verified/).waitFor();
+          assert.equal(await reviewPicker.count(), 0);
+          assert.equal(await reviewPanel.count(), 0);
+          assert.equal(await policyReason.count(), 0);
+          await load(requester);
+          await reviewPicker.waitFor();
+          assert.equal(await policyReason.inputValue(), '');
+          assert.equal(await reviewPicker.inputValue(), '');
+          assert.deepEqual(queueWrites, []);
+          p.off('request', trackWrites);
           const timedReviewId = review.id;
           await seedRequiredApprovalStageChannels(pool,ids.manager.id);
           const grantPath = '/api/v1/work-approvals/delegations';
