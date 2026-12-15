@@ -193,7 +193,7 @@ for (const operation of operations.filter(item => item.path === profilePath)) {
   payloadOverride = {...rawProfile, profile_effective_from: '2026-10-01T00:00:00.000Z'};
   assert.deepEqual(await operation.run(), expectedProfile, `${operation.name} converts serialized UTC API dates to the date-input contract`);
   assertDispatch(operation);
-  for (const invalidDate of ['2026-10-19T18:30:00.000Z', '2026-10-20T00:00:00.001Z']) {
+  for (const invalidDate of ['2026-10-19T18:30:00.000Z', '2026-10-20T00:00:00.001Z','2026-02-30','2026-00-10']) {
     reset();
     payloadOverride = {...rawProfile, profile_effective_from: invalidDate};
     const before = snapshot();
@@ -202,6 +202,34 @@ for (const operation of operations.filter(item => item.path === profilePath)) {
     assertDispatch(operation);
     assert.deepEqual(snapshot(), before, 'invalid date transport cannot mutate session, scope or navigation');
   }
+}
+
+const {profileDifferences}=await import('../src/services/organizationProfileReceipt.ts');
+for (const field of Object.keys(expectedProfile)) {
+  const changed={...expectedProfile,[field]:field==='defaultWeekStart'?6:'different'};
+  assert.equal(profileDifferences(expectedProfile,changed).length,1,field+' mismatch');
+}
+for (const key of ['logoUrl','compactMarkUrl','faviconUrl','emailBrand','reportBrand','primaryAccent','secondaryAccent']) {
+  const branded={...expectedProfile,branding:{[key]:'submitted'}};
+  assert.equal(profileDifferences(branded,expectedProfile).length,1);
+  assert.equal(profileDifferences(expectedProfile,branded).length,1);
+}
+assert.deepEqual(profileDifferences({...expectedProfile,name:'  '+expectedProfile.name+' ',branding:{}},expectedProfile),[]);
+assert.deepEqual(profileDifferences({...expectedProfile,branding:{emailBrand:' Inbox ',reportBrand:'Report'}},
+  {...expectedProfile,branding:{reportBrand:'Report',emailBrand:'Inbox'}}),[]);
+for (const patch of [{organization_name:null},{default_week_start:null},{default_week_start:false},{base_currency:''},
+  {support_contact:undefined},{branding:[]},{branding:{other:true}},{branding:{logoUrl:4}}]) {
+  for (const operation of operations.filter(item=>item.path===profilePath)) {
+    reset();
+    payloadOverride={...rawProfile,...patch};
+    await assert.rejects(operation.run(),error=>error instanceof ApiClientError && error.status===502);
+    assertDispatch(operation);
+  }
+}
+for (const asOf of ['2026-11-31','2026-12-01T00:00:00Z','2026-01-01&asOf=2026-02-01']) {
+  reset();
+  await assert.rejects(adminService.getOrganizationProfile(captureOrganizationProfileContext(),asOf));
+  assert.equal(calls.length,0,'malformed inspection dates cannot dispatch');
 }
 
 // The actual response normalizer, not a test-local surrogate, owns conversions for all profile fields.

@@ -43,6 +43,7 @@ import { validateDeactivateManager, validateEmployeeHierarchy } from './orgChart
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_DEFINITIONS, SYSTEM_ROLES, getEffectivePermissions, hasPermission } from './permissions';
 
 import {normalizeTerminologyConfiguration, rememberTerminologySave, TERMINOLOGY_KEYS, type TerminologyConfiguration} from './terminologyConfiguration';
+import {normalizeOrganizationProfile,normalizeOrganizationProfileDate} from './organizationProfileReceipt';
 import {captureOrganizationProfileContext, assertOrganizationProfileContext, isOrganizationProfileContextCurrent, type OrganizationProfileContext} from './organizationProfileScope';
 
 import { productConfig } from '../config/productConfig';
@@ -1947,19 +1948,6 @@ export const integrationService = {
   },
 };
 
-const normalizeOrganizationProfileDate = (value: unknown) => {
-  const text = String(value);
-  // The profile API returns PostgreSQL DATE as text. Retain only unambiguous
-  // legacy UTC-midnight compatibility, never truncate a timezone-shifted date.
-  if (/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.000)?Z)?$/.test(text)) return text.slice(0, 10);
-  throw new ApiClientError('Organization profile effective date is invalid.', {status: 502});
-};
-const normalizeOrganizationProfile = (row: Record<string, unknown>): OrganizationProfile => ({
-  organizationId:String(row.organization_id), code:String(row.organization_code), name:String(row.organization_name),
-  ...(row.branding ? {branding:row.branding as OrganizationProfile['branding']} : {}), legalName:String(row.legal_name), productDisplayName:String(row.product_display_name), supportContact:String(row.support_contact),
-  defaultLocale:String(row.default_locale), defaultTimeZone:String(row.default_time_zone), baseCurrency:String(row.base_currency),
-  fiscalYearStart:String(row.fiscal_year_start), defaultWeekStart:Number(row.default_week_start), effectiveFrom:normalizeOrganizationProfileDate(row.profile_effective_from),
-});
 const normalizeLegalEntityProfile = (row: Record<string, unknown>): LegalEntityProfile => ({
   id:String(row.id), organizationId:String(row.organization_id), code:String(row.code), legalName:String(row.legal_name),
   registrationIdentifier:row.registration_identifier as string|null|undefined, taxIdentifier:row.tax_identifier as string|null|undefined,
@@ -1988,12 +1976,14 @@ export const adminService = {
     }
     return saved;
   },
-  getOrganizationProfile: async (context: OrganizationProfileContext | null = captureOrganizationProfileContext()): Promise<OrganizationProfile> => {
+  getOrganizationProfile: async (context: OrganizationProfileContext | null = captureOrganizationProfileContext(), asOf?:string): Promise<OrganizationProfile> => {
+    if (asOf!==undefined && normalizeOrganizationProfileDate(asOf)!==asOf) throw new ApiClientError('Invalid inspection date.',{status:400});
     const captured = assertOrganizationProfileContext(context);
     const connected = await checkBackend();
     assertOrganizationProfileContext(captured);
     if (!connected) throw new ApiClientError('Organization profile requires the server.', {status: 503});
-    return normalizeOrganizationProfile(await api.getWithScope<Record<string, unknown>>('/api/organization-setup/profile', captured.scope));
+    const path='/api/organization-setup/profile'+(asOf?'?asOf='+asOf:'');
+    return normalizeOrganizationProfile(await api.getWithScope<Record<string, unknown>>(path, captured.scope));
   },
   updateOrganizationProfile: async (profile: OrganizationProfile, context: OrganizationProfileContext | null = captureOrganizationProfileContext()): Promise<OrganizationProfile> => {
     const captured = assertOrganizationProfileContext(context);
