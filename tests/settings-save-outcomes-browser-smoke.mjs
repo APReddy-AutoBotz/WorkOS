@@ -68,6 +68,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('button',{name:'Retry loading settings',exact:true}).click();
    const high=page.getByLabel('Over-allocation Trigger (%)',{exact:true});
    await high.waitFor();
+   const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
+   assert.equal(await guarded(),false,'a clean business rules form must not block browser exit');
+   const originalHigh = await high.inputValue();
+   await high.fill('116');
+   assert.equal(await guarded(),true,'protect an unsaved business rule during browser exit');
+   const dismissExit = page.waitForEvent('dialog').then(async dialog => {
+     await dialog.dismiss();
+     assert.equal(dialog.type(),'beforeunload');
+   });
+   await Promise.all([dismissExit,page.evaluate(()=>location.reload())]);
+   assert.equal(await high.inputValue(),'116');
+   assert.equal(saveCount,0);
+   await high.fill(originalHigh);
+   assert.equal(await guarded(),false,'returning to the saved values clears the prompt');
    await high.fill('116');
    await page.setViewportSize({width:320,height:720});
    const retry=setup.getByRole('button',{name:'Retry setup checks'});
@@ -122,6 +136,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('button',{name:'Saving...',exact:true}).waitFor();
    for(let i=0;!held&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,20));
    assert.ok(held);assert.equal(saveCount,1);
+   await high.fill(originalHigh);
+   assert.equal(await guarded(),true,'a pending save can still change the baseline');
+   await high.fill('117');
    assert.equal(await page.getByRole('button',{name:'Saving...',exact:true}).isDisabled(),true);
    assert.equal(await page.getByRole('button',{name:'Save business rules',exact:true}).isDisabled(),true);
    assert.equal(await page.getByRole('button',{name:'Settings Saved',exact:true}).count(),0);
@@ -134,6 +151,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('button',{name:'Save Changes',exact:true}).click();assert.equal((await saved).status(),200);
    await page.getByText('Settings were saved.',{exact:true}).waitFor();
    assert.equal(Number((await request('/api/settings')).body.find(row=>row.key==='utilizationThresholdHigh').value),117);
+   assert.equal(await guarded(),false,'a confirmed save clears exit protection');
    await high.fill('128');holdSave=true;
    await page.getByRole('button',{name:'Save business rules',exact:true}).click();
    await page.getByRole('button',{name:'Saving...',exact:true}).waitFor();
@@ -143,10 +161,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await high.inputValue(),'129');
    assert.equal(Number((await request('/api/settings')).body.find(row=>row.key==='utilizationThresholdHigh').value),128);
    assert.equal(saveCount,3);
+   assert.equal(await guarded(),true,'a receipt for an older draft cannot release newer edits');
    const detachedSave=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/settings'&&r.request().method()==='POST');
    await page.getByRole('button',{name:'Save Changes',exact:true}).click();
    for(let i=0;!held&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,20));assert.ok(held);
-   await page.getByRole('button',{name:'Hide settings',exact:true}).click();await held.continue();held=null;
+   await page.getByRole('button',{name:'Hide settings',exact:true}).click();
+   assert.equal(await guarded(),false,'unmount removes the listener');
+   await held.continue();held=null;
    assert.equal((await detachedSave).status(),200);
    await page.getByRole('button',{name:'Show settings',exact:true}).click();
    await page.getByRole('button',{name:'Save Changes',exact:true}).waitFor();
@@ -206,6 +227,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await comparison.getByRole('radio',{name:'Saved now · 144'}).click();
    await comparison.getByRole('button',{name:'Merge into draft'}).click();
    assert.equal(await high.inputValue(),'144');
+   assert.equal(await guarded(),false,'merging the saved values leaves no outstanding changes');
    await page.setViewportSize({width:1280,height:900});
    const pendingSave=async()=>{
      held=null;holdSave=true;
@@ -236,10 +258,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await dropped.abort('connectionreset');
    const recovery=page.getByRole('region',{name:'The save could not be verified'});
    await recovery.getByRole('button',{name:'Reload current rules'}).waitFor();
+   assert.equal(await guarded(),true,'an uncertain save still needs a decision');
    assert.equal(await save.isDisabled(),true);
    await recovery.getByRole('button',{name:'Reload current rules'}).click();
    await recovery.getByRole('button',{name:'Use verified rules'}).click();
    assert.equal(saveCount,droppedCount);
+   assert.equal(await guarded(),false,'accepting verified rules clears exit protection');
    assert.equal((await latest()).utilizationThresholdHigh,148);
    assert.equal(await high.inputValue(),'148');
 
@@ -256,6 +280,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const stale=await pendingSave();
    const replacement=randomUUID();
    await page.evaluate(value=>sessionStorage.setItem('workos_api_token',value),replacement);
+   assert.equal(await guarded(),false,'a replacement token immediately retires the old draft');
    await stale.fulfill({status:401,json:{error:'Old session expired'}});
    await page.getByText(/Your session or scope changed/).waitFor();
    assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_api_token')),replacement);
@@ -272,8 +297,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await checkStarted;
    await setup.getByText('Checking setup…',{exact:true}).waitFor();
    await high.fill('152');
+   assert.equal(await guarded(),true);
    await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
    await page.getByText(/Business rules paused after a scope switch request/).waitFor();
+   assert.equal(await guarded(),false,'a paused workspace can reload after an abandoned scope switch');
    const late=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/organization-setup/readiness');
    resumeCheck();
    await late;

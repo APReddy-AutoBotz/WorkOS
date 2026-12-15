@@ -183,6 +183,19 @@ export const AdminSettings = () => {
   };
 
   const canConfigure = hasPermission(currentUser, 'settings.manage');
+  const protectRules = canConfigure && !expired && !rulesPaused && !!settings && !!baseline &&
+    (!sameRules(settings, baseline) || saveStatus === 'saving' || refreshing || !!review);
+  useEffect(() => {
+    if (!protectRules) return;
+    const confirmExit = (event: BeforeUnloadEvent) => {
+      if (!context.isCurrent()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', confirmExit);
+    return () => window.removeEventListener('beforeunload', confirmExit);
+  }, [context, protectRules]);
+
   const canRetain = hasPermission(currentUser, 'retention.manage') ||
     (currentUser?.role === 'Admin' && hasPermission(currentUser, 'retention.deployment.manage'));
   const canRelease = hasPermission(currentUser, 'releases.manage');

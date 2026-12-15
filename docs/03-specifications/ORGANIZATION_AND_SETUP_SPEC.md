@@ -56,6 +56,8 @@ The form sends the original six values as `expected` and the proposed six as `ch
 
 Success requires a complete response matching the submitted values. On conflict or uncertain outcome, read current rules without replaying the write. Keep newer edits, compare changed values and require a choice when both parties changed the same field differently. Merging only updates the draft. A further save uses the reviewed baseline.
 
+While the same administrator and scope own the form, a browser reload or tab close requests the native exit warning for changed values, an in-flight save or an unresolved comparison. Cancelling an exit keeps the live form. A verified baseline with no remaining edits releases the warning. The form stores no local copy and never sends a save on exit. Browser support and prior user interaction determine whether a prompt appears.
+
 A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
 
 ### Access review
