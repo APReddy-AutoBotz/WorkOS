@@ -2347,7 +2347,11 @@ For application rollback, keep migration 154, its guard and review history. Use 
 
 ### Configure dated exchange rates
 
-Open Organization Profile, select the legal entity and inspect the source currency and rate date. Record the directed rate, its source reference and the reason. Inspect Rate history for earlier revisions. Specify decimal places and a rounding rule before previewing an amount. After an uncertain save, retry with the same inputs. After a conflict, inspect the date again before revising.
+Open Organization Profile, select the legal entity and inspect the source currency and rate date. Check the directed pair against the effective organization profile. Record units per source unit, the source reference and reason. Rate history may include earlier base currencies. Only preview a current pair, with explicit decimal places and rounding.
+
+Release the API, shared schemas and editor together. The editor requests `view=inspection` and sends `expectedBaseCurrency`. Legacy callers omitting the expectation still use the server’s effective base but lack the stale-base check. Upgrade those callers before relying on that check.
+
+After a lost reply, use **Check saved rate**. This reads history without writing. Check the audit actor and revision before attributing a matching entry. Only use **Retry original request** when offered. It reuses the request ID and inputs. If the base or revision differs, reconcile against the audit trail, then choose **Discard and inspect latest rate**. Confirm the effective pair and source before entering another change. If access is denied, verify the active role and legal entity before returning.
 
 Migration 233 adds exchange-rate history and requires no data backfill. To roll back the application, keep the table and its audit records. Restore the previous application using its matching package and database recovery procedure if its migration manifest cannot accept a later ledger.
 

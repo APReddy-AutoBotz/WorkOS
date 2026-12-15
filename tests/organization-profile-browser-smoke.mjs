@@ -788,25 +788,50 @@ try {
   await currencies.getByLabel('Rate date').fill('2026-04-15');
   await button('Inspect rate').click();
   const rates = await pending('fx-read');
-  assert.equal(rates.url,'/api/organization-setup/exchange-rates?fromCurrency=EUR&rateOn=2026-04-15');
+  assert.equal(rates.url,'/api/organization-setup/exchange-rates?fromCurrency=EUR&rateOn=2026-04-15&view=inspection');
   assert.equal(rates.headers['x-legal-entity-id'],'legal-a');
   assert.equal(rates.headers.authorization,'Bearer '+fixtureToken);
-  await settle(rates,{baseCurrency:'USD',versions:[]});
+  const rateHistory={organizationId:'org-a',legalEntityId:'legal-a',fromCurrency:'EUR',rateOn:'2026-04-15',baseCurrency:'USD',versions:[]};
+  await settle(rates,{...rateHistory,legalEntityId:'legal-b'});
+  await currencies.getByRole('alert').waitFor();
+  assert.equal(await button('Save rate').count(),0);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),rateHistory);
   await currencies.getByLabel('Rate',{exact:true}).fill('1.005000000000');
   await currencies.getByLabel('Source reference').fill('Synthetic rate bulletin');
   await currencies.getByLabel('Reason').fill('Record the daily rate');
   await button('Save rate').click();
   const rateSave = await pending('fx-save');
   assert.deepEqual(rateSave.body,{
-    fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:null,requestId:rateSave.body.requestId,
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedBaseCurrency:'USD',expectedId:null,requestId:rateSave.body.requestId,
     rate:'1.005000000000',sourceReference:'Synthetic rate bulletin',reason:'Record the daily rate',
   });
   assert.match(rateSave.body.requestId,/^[0-9a-f-]{36}$/);
-  const rate = {...rateSave.body,id:'b7f20083-0914-419b-89ff-adb0887ba637',revision:1,toCurrency:'USD'};
-  await settle(rateSave,{rate});
-  await currencies.getByRole('status').getByText('Exchange-rate revision 1 saved.').waitFor();
+  const rate = {fromCurrency:'EUR',rateOn:rateHistory.rateOn,id:'b7f20083-0914-419b-89ff-adb0887ba637',
+    rate:rateSave.body.rate,sourceReference:rateSave.body.sourceReference,reason:rateSave.body.reason,
+    createdAt:'2026-04-15T12:00:00.000Z',revision:1,toCurrency:'USD'};
+  const savedRates={...rateHistory,versions:[rate]};
+  await settle(rateSave,{rate:{...rate,toCurrency:'GBP'}});
+  await currencies.getByText(/Rate change could not be verified/).waitFor();
+  assert.equal(await currencies.getByText(/revision 1 saved/).count(),0);
+  assert.equal(await currencies.getByText(/GBP/).count(),0);
+  assert.equal(await button('Save rate').isDisabled(),true);
+  await button('Check saved rate').click();
+  await settle(await pending('fx-read'),undefined,'network');
+  await currencies.getByRole('alert').waitFor();
+  await button('Check saved rate').click();
+  await settle(await pending('fx-read'),rateHistory);
+  await button('Retry original request').click();
+  const retryRate=await pending('fx-save');
+  assert.deepEqual(retryRate.body,rateSave.body);
+  await settle(retryRate,{rate});
+  const readBack=await pending('fx-read');
+  assert.equal(await currencies.getByText(/revision 1 saved/).count(),0);
+  await settle(readBack,savedRates);
+  await currencies.getByText('Exchange-rate revision 1 saved.',{exact:true}).waitFor();
+  assert.equal(await count('fx-save'),2);
   await currencies.getByText('Rate history').click();
-  await currencies.getByText('1 EUR = 1.005000000000 USD',{exact:false}).waitFor();
+  await currencies.getByRole('listitem').getByText('1 EUR = 1.005000000000 USD',{exact:false}).waitFor();
   await currencies.getByLabel('Amount in EUR').fill('-1');
   await currencies.getByLabel('Decimal places').selectOption('2');
   await currencies.getByLabel('Rounding').selectOption('HALF_UP');
@@ -815,13 +840,58 @@ try {
   assert.deepEqual(conversion.body,{
     fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:rate.id,amount:'-1',precision:2,rounding:'HALF_UP',
   });
-  await settle(conversion,{rate,convertedAmount:'-1.01'});
+  const shown={rate,amount:'-1',precision:2,rounding:'HALF_UP',convertedAmount:'-1.01'};
+  await settle(conversion,{...shown,convertedAmount:'-1.00'});
+  await currencies.getByRole('alert').waitFor();
+  assert.equal(await currencies.getByText('-1.00 USD').count(),0);
+  await button('Preview conversion').click();
+  await settle(await pending('fx-preview'),shown);
   await currencies.getByRole('status').getByText('-1.01 USD').waitFor();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),true);
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:900});
+    assert.ok(await currencies.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'rate panel fits '+width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),true);
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await currencies.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-rate-'+width+'.png')});
+  }
+  await currencies.getByLabel('Rounding').selectOption('HALF_EVEN');
+  assert.equal(await currencies.getByText('-1.01 USD').count(),0);
+  await currencies.getByLabel('Rate',{exact:true}).fill('1.25');
+  await currencies.getByLabel('Source reference').fill('New bulletin');
+  await currencies.getByLabel('Reason').fill('Replace the daily rate');
+  await button('Save rate revision').click();
+  const changeRate=await pending('fx-save');
+  assert.equal(changeRate.body.expectedId,rate.id);
+  await settle(changeRate,undefined,409);
+  await currencies.getByText(/rate change was refused/).waitFor();
+  await expectNoPrivateError();
+  await button('Check saved rate').click();
+  await settle(await pending('fx-read'),{...savedRates,baseCurrency:'GBP'});
+  await currencies.getByText(/latest rate or base currency differs/).waitFor();
+  assert.equal(await button('Retry original request').count(),0);
+  assert.equal(await currencies.getByLabel('Rate',{exact:true}).inputValue(),'1.25');
+  await button('Discard and inspect latest rate').click();
+  await settle(await pending('fx-read'),{...savedRates,baseCurrency:'GBP'});
+  await currencies.getByText(/previous rate uses a different base currency/).waitFor();
+  assert.equal(await currencies.getByLabel('Rate',{exact:true}).inputValue(),'');
+  assert.equal(await button('Preview conversion').count(),0);
+  assert.equal(await currencies.getByLabel('Reason').inputValue(),'');
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),undefined,403);
+  await currencies.getByText(/Rate access could not be verified/).waitFor();
+  await expectNoPrivateError();
+  assert.equal(await currencies.getByRole('listitem').count(),0);
+  assert.equal(await button('Save rate revision').count(),0);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  await currencies.getByLabel('Amount in EUR').fill('-1');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
   await button('Preview conversion').click();
   const oldConversion = await pending('fx-preview',conversion.id);
   await page.evaluate(() => window.organizationProfileHarness.scope('org-b','legal-b'));
-  await settle(oldConversion,{rate,convertedAmount:'-1.01'});
+  await settle(oldConversion,shown);
+  assert.equal(await count('fx-save'),3,'a refused change must not cause write retries');
   await currencies.waitFor({state:'detached'});
   assert.equal(await page.getByText('-1.01 USD',{exact:true}).count(),0);
 

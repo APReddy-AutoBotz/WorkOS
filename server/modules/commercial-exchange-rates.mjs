@@ -1,22 +1,8 @@
 import {z} from 'zod';
 import {asyncHandler} from '../api/async-handler.mjs';
+import {selection,revision,preview} from '../../shared/configured-exchange-rates.mjs';
 
-const currency = z.string().regex(/^[A-Z]{3}$/);
-const rateOn = z.string().date();
-const selection = z.object({fromCurrency:currency, rateOn}).strict();
-const revision = selection.extend({
-  expectedId:z.string().uuid().nullable(),
-  requestId:z.string().uuid(),
-  rate:z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/).refine(value => /[1-9]/.test(value)),
-  sourceReference:z.string().trim().min(1).max(200),
-  reason:z.string().trim().min(3).max(1000),
-});
-const preview = selection.extend({
-  expectedId:z.string().uuid(),
-  amount:z.string().regex(/^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/),
-  precision:z.number().int().min(0).max(4),
-  rounding:z.enum(['HALF_UP','HALF_EVEN','DOWN']),
-});
+const inspection=selection.extend({view:z.literal('inspection').optional()});
 
 const projection = 'id,from_currency as "fromCurrency",to_currency as "toCurrency",rate_on::text as "rateOn",'
   + 'revision,units_per_source::text as rate,source_reference as "sourceReference",reason,created_at as "createdAt"';
@@ -70,12 +56,15 @@ export function registerExchangeRateRoutes(router, {pool, requirePermission, res
     }
   });
 
-  router.get('/exchange-rates',settings,scopedHandler(selection,false,async (client,_req,data,keys) => {
+  router.get('/exchange-rates',settings,scopedHandler(inspection,false,async (client,_req,data,keys) => {
     const baseCurrency = await readBase(client,keys[0],data.rateOn);
     if (!baseCurrency) return baseMissing;
     const {rows} = await client.query('select '+projection+' from commercial_exchange_rate_versions where '+selected
       +' order by revision desc limit 50',keys);
-    return {status:200,body:{baseCurrency,versions:rows}};
+    const identity=data.view==='inspection'?{
+      organizationId:keys[0],legalEntityId:keys[1],fromCurrency:data.fromCurrency,rateOn:data.rateOn,
+    }:{};
+    return {status:200,body:{...identity,baseCurrency,versions:rows}};
   }));
 
   router.put('/exchange-rates',settings,scopedHandler(revision,true,async (client,req,data,keys) => {
@@ -89,12 +78,15 @@ export function registerExchangeRateRoutes(router, {pool, requirePermission, res
       const {rows:[{matches}]} = await client.query('select $6::numeric=$7::numeric and $8::uuid is not distinct from '
         +'(select id from commercial_exchange_rate_versions where '+selected+' and revision=$5) as matches',
       [...keys,receipt.revision-1,receipt.rate,data.rate,data.expectedId]);
-      if (!matches || originalRole!==activeRole || receipt.rateOn!==data.rateOn || receipt.fromCurrency!==data.fromCurrency
+      if ((data.expectedBaseCurrency && data.expectedBaseCurrency!==receipt.toCurrency) ||
+        !matches || originalRole!==activeRole || receipt.rateOn!==data.rateOn || receipt.fromCurrency!==data.fromCurrency
         || receipt.sourceReference!==data.sourceReference || receipt.reason!==data.reason) return conflict;
       return {status:200,body:{rate:receipt}};
     }
     const base = await readBase(client,keys[0],data.rateOn);
     if (!base) return baseMissing;
+    // An expectation can reject an outdated inspection. Only the locked profile supplies the target.
+    if (data.expectedBaseCurrency && data.expectedBaseCurrency!==base) return conflict;
     if (base===data.fromCurrency) return invalid;
     const {rows:[prior]} = await client.query('select '+projection+' from commercial_exchange_rate_versions where '+selected+latest, keys);
     if ((prior?.id ?? null)!==data.expectedId) return conflict;

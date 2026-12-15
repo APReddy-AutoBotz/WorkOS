@@ -416,5 +416,43 @@ for (const method of ['GET', 'PUT']) {
   assert.equal(window.location.href, '/login', `legacy ${method} retains global unauthorized navigation`);
 }
 
+// Verify the dated FX evidence before displaying a conversion or a save confirmation.
+const {inspectRates,rateReceipt,rateChange,checkPreview}=await import('../src/services/exchangeRateReceipts.ts');
+const fxDate='2026-04-15';
+const fx={id:crypto.randomUUID(),fromCurrency:'EUR',toCurrency:'USD',rateOn:fxDate,revision:1,
+  rate:'1.005000000000',sourceReference:'Synthetic bulletin',reason:'Initial input',createdAt:'2026-04-15T12:00:00.000Z'};
+const fxSelection={...originalScope,fromCurrency:'EUR',rateOn:fxDate,baseCurrency:'USD',versions:[fx]};
+const inspectFx=value=>inspectRates(value,originalScope,'EUR',fxDate);
+assert.deepEqual(inspectFx(fxSelection),fxSelection);
+const nextFx={...fx,id:crypto.randomUUID(),revision:2,toCurrency:'GBP'};
+assert.equal(inspectFx({...fxSelection,baseCurrency:'GBP',versions:[nextFx,fx]}).versions[1].toCurrency,'USD');
+for (const patch of [{...nextScope},{legalEntityId:'other'},{rateOn:'2026-04-14'},{fromCurrency:'GBP'},
+  {versions:[nextFx]},{versions:[fx,nextFx]},{versions:[{...nextFx,id:fx.id},fx]},
+  {versions:[{...fx,rateOn:'2026-04-16'}]},{versions:[{...fx,rate:'0'}]},{versions:[{...fx,reason:''}]}]) {
+  assert.throws(()=>inspectFx({...fxSelection,...patch}));
+}
+const fxCommand=rateChange.parse({
+  requestId:crypto.randomUUID(),expectedId:null,fromCurrency:'EUR',expectedBaseCurrency:'USD',rateOn:fxDate,
+  rate:fx.rate,sourceReference:' '+fx.sourceReference+' ',reason:' '+fx.reason+' ',
+});
+assert.deepEqual(rateReceipt({rate:fx},fxCommand,1),fx);
+for (const patch of [{revision:2},{rate:'1.004'},{toCurrency:'GBP'},{fromCurrency:'CAD'},{rateOn:'2026-04-16'},
+  {id:'not-an-id'},{sourceReference:'Other'},{reason:'Changed'},{createdAt:'not an instant'}]) {
+  assert.throws(()=>rateReceipt({rate:{...fx,...patch}},fxCommand,1));
+}
+for (const [amount,precision,rounding,convertedAmount] of [
+  ['1',2,'HALF_UP','1.01'],['1',2,'HALF_EVEN','1.00'],['-1',2,'HALF_UP','-1.01'],
+  ['-3',2,'HALF_EVEN','-3.02'],['-0.0001',0,'DOWN','0'],['1.5',4,'DOWN','1.5075'],
+  ['9007199254740993',4,'HALF_UP','9052235251014697.9650'],
+]) {
+  const command={fromCurrency:'EUR',rateOn:fxDate,expectedId:fx.id,amount,precision,rounding};
+  const row={amount,precision,rounding,rate:fx,convertedAmount};
+  assert.deepEqual(checkPreview(row,command,fx),row);
+  for (const patch of [{amount:'12'},{rounding:'unexpected'},{precision:5},{convertedAmount:'7'},
+    {convertedAmount:convertedAmount+'0'},{rate:{...fx,revision:2}},{rate:{...fx,sourceReference:'Replaced'}}]) {
+    assert.throws(()=>checkPreview({...row,...patch},command,fx));
+  }
+  assert.throws(()=>checkPreview(row,{...command,expectedId:crypto.randomUUID()},fx));
+}
 assert.deepEqual(localAccesses, [], 'production paths never attempt browser-local fallback, even when storage access would throw');
 console.log('Organization profile production service contract passed: complete normalization and exact HTTP/body allowlist; fail-closed health/network/HTTP errors; permission, actor/role/token/scope/generation races; pinned dispatched requests and stale-401 session isolation; legacy 401 compatibility; no fake ETag contract or local fallback.');
