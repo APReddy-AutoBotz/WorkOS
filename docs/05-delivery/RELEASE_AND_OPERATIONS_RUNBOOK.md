@@ -57,7 +57,11 @@ Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-jour
 
 ## Verify weekly work entry
 
-In a draft, enter invalid hours and move to another day. Try both week arrows and Reload work. Escape or Keep editing should preserve the original text. Discard and switch week should load only the selected week. After a save conflict, Discard and reload should restore the stored exact hours. Neither action may send a write. Verify that a successful save removes the prompt and a scope change clears a rejected week and its open confirmation. These checks apply inside the editor. Save before closing the tab or leaving the page.
+In a draft, enter invalid hours and move to another day. Try both week arrows and Reload work. Escape or Keep editing should preserve the original text. Discard and switch week should load only the selected week. After a save conflict, Discard and reload should restore the stored exact hours. Neither action may send a write. Verify that a successful save removes the prompt and a scope change clears a rejected week and its open confirmation.
+
+Run `npm run test:work-capture-modes-journey` with Chromium and a disposable PostgreSQL database. Edit a draft and refresh the browser. Cancel the browser warning and check that the value remains. Try closing a second tab after a save conflict. Cancelling should keep the local value without retrying the save. After a successful save, discarding the conflict or losing access, expect no browser warning.
+
+Save before leaving the editor. The browser controls exit warnings and can suppress them, especially on mobile. Switching sections within the app may leave the editor without unloading the document. No draft is copied to browser storage.
 
 For rollback, revert the navigation guard, confirmation and journey assertions together. Existing timesheets and submission evidence need no migration. Remind employees to save before changing weeks or reloading.
 

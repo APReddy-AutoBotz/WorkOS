@@ -59,6 +59,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const previousWeek = page.getByRole('button',{name:'Previous week',exact:true});
       const reloadWork = page.getByRole('button',{name:'Reload work',exact:true});
       const beforeReview = writes.length;
+      // Exercise Chromium's own exit prompt after a user gesture. Cancelling
+      // must leave this document and every local edit intact.
+      const cancelExit = async (owner, action) => {
+        const prompt = owner.waitForEvent('dialog').then(async dialog => {
+          await dialog.dismiss();
+          assert.equal(dialog.type(),'beforeunload');
+        });
+        await Promise.all([prompt, action()]);
+      };
+      const exitGuarded = owner => owner.evaluate(() =>
+        !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
+      await cancelExit(page, () => page.evaluate(() => location.reload()));
+      assert.equal(await row.getByPlaceholder('0.0',{exact:true}).inputValue(),'0.25');
+      assert.equal(writes.length,beforeReview);
       await page.setViewportSize({width:320,height:640});
       await previousWeek.click();
       const discardReview = page.getByRole('dialog',{name:'Discard unsaved work?'});
@@ -79,6 +93,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(writes.length,beforeReview);
       await page.setViewportSize({width:1700,height:1200});
       assert.equal(await save(page,'dblclick'),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
+      assert.equal(await exitGuarded(page),false,'A saved draft can leave without a warning');
       const current=(await pool.query('select id,status from timesheets where employee_id=$1 and week_ending=$2',[f.ownerId,currentFriday])).rows[0];assert.equal(current.status,'Draft');assert.equal((await pool.query('select work_date::text from timesheet_entries where timesheet_id=$1',[current.id])).rows[0].work_date,today);
       assert.equal((await pool.query('select count(*)::int n from approval_records where entity_id=$1',[current.id])).rows[0].n,0);if(currentFriday>today)assert.equal(await page.getByRole('button',{name:'Submit for Approval',exact:true}).isDisabled(),true);
       await previousWeek.click();
@@ -99,6 +114,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await workDate.selectOption('3');
       const nextWeek = page.getByRole('button',{name:'Next week',exact:true});
       const beforeDiscard = writes.length;
+      assert.equal(await exitGuarded(page),true,'Hidden invalid hours must survive browser departure');
       await nextWeek.click();
       await keepEditing.click();
       await workDate.selectOption('2');
@@ -125,6 +141,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const second=await context.newPage();second.setDefaultTimeout(20000);second.on('pageerror',error=>errors.push(error.message));await second.goto(`${baseUrl}/tests/fixtures/work-capture-modes.html`);await ready(second);await second.getByRole('button',{name:'Previous week',exact:true}).click();await ready(second);
       await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().fill('2');
       assert.equal(await save(),200);await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();const winner=await workSnapshot(pool);assert.equal(await save(second),409);await second.getByText(/Work changed since it was loaded/).waitFor();assert.deepEqual(await workSnapshot(pool),winner);assert.equal(await second.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
+      await cancelExit(second, () => second.close({runBeforeUnload:true}));
+      assert.equal(await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'2');
       await second.getByRole('button',{name:'Reload work',exact:true}).click();
       const conflict = second.getByRole('dialog',{name:'Discard unsaved work?'});
       await conflict.getByRole('button',{name:'Stay on this week'}).click();
@@ -133,6 +151,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await second.waitForFunction(()=>document.querySelector('input[placeholder="0.0"]')?.disabled===false);
       assert.equal(await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'0.75000000000000001');
       assert.deepEqual(await workSnapshot(pool),winner);
+      assert.equal(await exitGuarded(second),false,'Discarding a stale draft clears the exit warning');
       await second.close();
       const latest=(await request('/api/v1/work-capture-modes/settings')).body.latestId;const disabled=await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:latest,enabledModes:['weekly']}});assert.equal(disabled.status,201);
       const modeBefore=await workSnapshot(pool);assert.equal(await save(),409);await page.getByText(/Capture modes changed or this mode is disabled/).waitFor();assert.deepEqual(await workSnapshot(pool),modeBefore);
@@ -149,10 +168,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await page.getByRole('button',{name:'Reload work',exact:true}).click();await ready(page);
       await page.getByText(`"${reason}"`,{exact:true}).waitFor();
       await rowFor(page,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().fill('4');
+      assert.equal(await exitGuarded(page),true,'Corrections must be protected');
       await reloadWork.click();
       await discardReview.waitFor();
       await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
       await discardReview.waitFor({state:'detached'});
+      assert.equal(await exitGuarded(page),false,'Invalidated work must not block departure');
       assert.equal(await page.getByText(`"${reason}"`,{exact:true}).count(),0);
       await reloadWork.click();
       await page.getByText(`"${reason}"`,{exact:true}).waitFor();
