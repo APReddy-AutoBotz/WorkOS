@@ -138,6 +138,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.ok(held);assert.equal(saveCount,1);
    await high.fill(originalHigh);
    assert.equal(await guarded(),true,'a pending save can still change the baseline');
+   const profileTool=page.getByRole('link',{name:'Edit organization profile'});
+   const departure=page.getByRole('dialog',{name:'Leave business rules?'});
+   await profileTool.click();
+   await departure.getByText(/A save is in progress/).waitFor();
+   await departure.getByRole('button',{name:'Keep editing'}).click();
+   assert.equal(saveCount,1);
    await high.fill('117');
    assert.equal(await page.getByRole('button',{name:'Saving...',exact:true}).isDisabled(),true);
    assert.equal(await page.getByRole('button',{name:'Save business rules',exact:true}).isDisabled(),true);
@@ -259,6 +265,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const recovery=page.getByRole('region',{name:'The save could not be verified'});
    await recovery.getByRole('button',{name:'Reload current rules'}).waitFor();
    assert.equal(await guarded(),true,'an uncertain save still needs a decision');
+   await profileTool.click();
+   await departure.getByText(/last save still needs review/).waitFor();
+   await page.keyboard.press('Escape');
+   await departure.waitFor({state:'hidden'});
+   assert.equal(saveCount,droppedCount);
    assert.equal(await save.isDisabled(),true);
    await recovery.getByRole('button',{name:'Reload current rules'}).click();
    await recovery.getByRole('button',{name:'Use verified rules'}).click();
@@ -298,9 +309,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await setup.getByText('Checking setup…',{exact:true}).waitFor();
    await high.fill('152');
    assert.equal(await guarded(),true);
+   await profileTool.click();
+   await departure.waitFor();
    await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
    await page.getByText(/Business rules paused after a scope switch request/).waitFor();
    assert.equal(await guarded(),false,'a paused workspace can reload after an abandoned scope switch');
+   await departure.waitFor({state:'hidden'});
+   assert.equal(new URL(page.url()).pathname,'/tests/fixtures/settings-outcomes.html');
    const late=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/organization-setup/readiness');
    resumeCheck();
    await late;

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
@@ -44,10 +44,9 @@ interface SidebarGroup {
   items: SidebarItem[];
 }
 
-export const Sidebar = ({onDismiss}: {onDismiss?: () => void}) => {
+export const Sidebar = ({onDismiss, onSignOut}: {onDismiss?: () => void; onSignOut: () => Promise<void>}) => {
   const mobile = Boolean(onDismiss);
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const navigate = useNavigate();
   const user = authService.getCurrentUser();
 
   const sidebarGroups: SidebarGroup[] = useMemo(() => [
@@ -139,11 +138,6 @@ export const Sidebar = ({onDismiss}: {onDismiss?: () => void}) => {
     })).filter(group => group.items.length > 0);
   }, [user, sidebarGroups]);
 
-  const handleLogout = async () => {
-    const result = await authService.logout();
-    navigate(result.serverRevoked ? '/login' : '/login?logout=unconfirmed');
-  };
-
   const getInitials = (name: string) => {
     return name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
   };
@@ -208,7 +202,7 @@ export const Sidebar = ({onDismiss}: {onDismiss?: () => void}) => {
               <p className="truncate text-xs text-white/75">{user.role}</p>
             </div>
           </>}
-          <button type="button" onClick={handleLogout} aria-label="Sign out" title="Sign out" className="shell-action hover:bg-white/10">
+          <button type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out" className="shell-action hover:bg-white/10">
             <LogOut size={17} aria-hidden="true" />
           </button>
         </div>

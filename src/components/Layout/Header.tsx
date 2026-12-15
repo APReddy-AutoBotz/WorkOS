@@ -23,10 +23,11 @@ type SearchResult = {
 
 interface HeaderProps {
   onOpenNavigation?: () => void;
+  onSignOut?: () => Promise<void>;
   navigationOpen?: boolean;
 }
 
-export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
+export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProps) => {
   const accountButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -67,10 +68,10 @@ export const Header = ({onOpenNavigation, navigationOpen}: HeaderProps) => {
     }
   }, [isPasswordChangeRequired]);
 
-  const handleLogout = async () => {
+  const handleLogout = onSignOut ?? (async () => {
     const result = await authService.logout();
     navigate(result.serverRevoked ? '/login' : '/login?logout=unconfirmed');
-  };
+  });
 
   const getInitials = (name: string) => {
     return name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);

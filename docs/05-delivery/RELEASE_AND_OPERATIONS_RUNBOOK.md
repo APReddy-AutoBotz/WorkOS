@@ -181,7 +181,13 @@ Restore the previous frontend bundle to roll back the interface. Keep grant reco
 
 ## Verify deployment business rules
 
-After editing a rule in Chromium, reload and cancel the browser warning. Check that the edit remains and no save was sent. Revert the edit or verify the saved values and confirm a clean reload. The warning covers browser exits where supported. Save and verify changes before following an in-app link or switching scope. Rolling back the warning alone requires only the prior frontend bundle. No rules or audit records change.
+After editing a rule in Chromium, reload and cancel the browser warning. Check that the edit remains and no save was sent. Revert the edit or verify the saved values and confirm a clean reload. Browsers control when they display this warning.
+
+For in-app navigation, choose **Keep editing** or press Escape to stay on the form. **Discard edits and leave** continues to the original destination. If a save was already sent, verify the current settings and audit history before retrying. Section links stay within Administration. Save before switching scope or signing out. Confirm a return through Back or Forward reloads saved rules after a discard.
+
+While a sign-out request is pending, verify the workspace is hidden. If the server does not acknowledge sign-out, the login page must report that server revocation is unconfirmed even when a draft was open.
+
+The frontend uses one React Router data router for the existing routes. Deploy and roll back the entire frontend bundle together. The previous bundle protects browser exits but lacks the in-app departure review. No migration or change to saved rules or audit history is required.
 
 1. Open **Administration → Business rules** with settings management access. Confirm the acting role and deployment. Saving affects every organization and legal entity. Test in an isolated deployment with two authorized sessions.
 2. Open the form in both sessions. Save a bench threshold in one session. Change the over-allocation trigger in the other. The second save must display a comparison and preserve the first change. If both sessions changed the same field, choose a value before merging. **Merge into draft** leaves the database unchanged. Review the form and save separately.

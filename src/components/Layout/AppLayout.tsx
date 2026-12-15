@@ -6,9 +6,10 @@ import { TerminologyRevision } from '../../config/RuntimeTerminology';
 
 interface AppLayoutProps {
   children: ReactNode;
+  onSignOut: () => Promise<void>;
 }
 
-export const AppLayout = ({ children }: AppLayoutProps) => {
+export const AppLayout = ({ children, onSignOut }: AppLayoutProps) => {
   const location = useLocation();
   const revision = useContext(TerminologyRevision);
   // These pages subscribe to label changes in place. Keep the remount boundary
@@ -60,15 +61,15 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
     <div className="workspace-shell flex h-dvh min-w-0 overflow-hidden bg-white">
       <a href="#workspace-main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3 focus:text-heading"
         onClick={event => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to workspace</a>
-      <Sidebar />
+      <Sidebar onSignOut={onSignOut} />
       <dialog ref={drawer} id="workspace-drawer" aria-label="Workspace navigation"
         className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(21rem,calc(100vw-2rem))] max-w-none bg-slate-dark p-0 shadow-2xl backdrop:bg-black/45"
         onClose={event => { if (!event.currentTarget.open) setOpen(false); }}
         onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
-        {open && <Sidebar onDismiss={() => drawer.current?.close()} />}
+        {open && <Sidebar onSignOut={onSignOut} onDismiss={() => drawer.current?.close()} />}
       </dialog>
       <div className="flex min-w-0 flex-1 flex-col">
-        <Header navigationOpen={open} onOpenNavigation={() => {
+        <Header onSignOut={onSignOut} navigationOpen={open} onOpenNavigation={() => {
           setOpen(true);
           drawer.current?.showModal();
         }} />

@@ -1,7 +1,8 @@
 import { AdministrationCatalogs } from '../components/admin/AdministrationCatalogs';
 import {FinancialPeriodControl} from '../components/admin/FinancialPeriodControl';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, Fragment, startTransition, type MouseEvent } from 'react';
 import {Link} from 'react-router-dom';
+import {RuleDepartureReview} from '../components/admin/RuleDepartureReview';
 import {hasPermission} from '../services/permissions';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SetupReadiness } from '../components/admin/SetupReadiness';
@@ -32,6 +33,14 @@ type ConfirmState = {
 };
 
 export const AdminSettings = () => {
+  // A quick Back can supersede a route change before React unmounts the old
+  // workspace. A confirmed departure always retires its draft and request owner.
+  const [revision, setRevision] = useState(0);
+  const discard = () => startTransition(() => setRevision(value => value + 1));
+  return <Fragment key={revision}><AdministrationWorkspace onDiscard={discard} /></Fragment>;
+};
+
+const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -232,17 +241,23 @@ export const AdminSettings = () => {
     </div>
   );
 
+  const focusSection = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.button === 0) {
+      document.getElementById(event.currentTarget.hash.slice(1))?.focus();
+    }
+  };
   const canSave = canConfigure && !refreshing && !review && saveStatus !== 'saving';
 
   return (
     <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
+      {protectRules && <RuleDepartureReview context={context} onDiscard={onDiscard} pending={saveStatus === 'saving'} unverified={refreshing || !!review} />}
       <PageHeader title="Administration" subtitle="Review setup, manage access and configure business rules."
         breadcrumb={['System', 'Administration']} />
       <nav aria-label="Administration sections" className="flex flex-wrap gap-2">
-        <a href="#admin-rules"><BarChart3 />Business rules</a>
-        {canConfigure && <a href="#admin-periods"><CalendarDays />Financial periods</a>}
-        {canOpenPermissionSettings && <a href="#admin-access"><ShieldCheck />Permissions</a>}
-        <a href="#admin-catalogs"><Database />Catalogs</a>
+        <Link to="#admin-rules" onClick={focusSection}><BarChart3 />Business rules</Link>
+        {canConfigure && <Link to="#admin-periods" onClick={focusSection}><CalendarDays />Financial periods</Link>}
+        {canOpenPermissionSettings && <Link to="#admin-access" onClick={focusSection}><ShieldCheck />Permissions</Link>}
+        <Link to="#admin-catalogs" onClick={focusSection}><Database />Catalogs</Link>
       </nav>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <SetupReadiness context={context} paused={rulesPaused} canConfigure={canConfigure} />
