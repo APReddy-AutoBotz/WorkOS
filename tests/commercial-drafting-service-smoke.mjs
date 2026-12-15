@@ -280,9 +280,58 @@ for (const [grant, run, envelope, source] of [
   assert.ok(calls.every(call => call.init.method === 'GET'));
 }
 
+// A service policy is engagement-specific, effective-dated and independent of billing.
+reset();
+setUser({...user,permissions:[...user.permissions,'commercial.service_units.policy']});
+const serviceChange = {previousId:crypto.randomUUID(),profile:'approved_period',effectiveFrom:'2026-11-30',
+  precision:0,reason:'Synthetic whole amount decision'};
+const serviceSaved = {engagementId:'target',id:crypto.randomUUID(),profile:serviceChange.profile,
+  effectiveFrom:serviceChange.effectiveFrom,precision:0,reason:serviceChange.reason,ownerId:crypto.randomUUID()};
+const schedule = (command=serviceChange)=>service.setServicePolicy('target', command, capture());
+const readPolicy = ()=>service.servicePolicy('target',capture());
+for (const patch of [{profile:'accepted_unit'}, {profile:'disabled',precision:null}, {engagementId:'other'},
+  {precision:1}, {effectiveFrom:'2026-12-01'}, {id:serviceChange.previousId}, {reason:'Different decision'},
+  {reason:' '+serviceChange.reason}, {precision:null}, {ownerId:''}, {unexpected:true}]) {
+  payload = {...serviceSaved,...patch};
+  const before=calls.length;
+  await assert.rejects(schedule(),invalid,'mismatched service policy');
+  assert.equal(calls.length,before+1,'policy changes cannot retry automatically');
+}
+payload=serviceSaved;
+assert.deepEqual(await schedule({...serviceChange,reason:' '+serviceChange.reason+' '}),serviceSaved);
+assert.deepEqual(JSON.parse(calls.at(-1).init.body),serviceChange);
+for (const patch of [{profile:'disabled'}, {precision:null}, {precision:5}, {precision:0.5},
+  {reason:'   '}, {effectiveFrom:'2026-02-30'}, {actor:serviceSaved.ownerId}]) {
+  const before=calls.length;
+  await assert.rejects(async()=>schedule({...serviceChange,...patch}));
+  assert.equal(calls.length,before,'refuse an invalid service policy locally');
+}
+const planned = {...serviceSaved,id:crypto.randomUUID(),effectiveFrom:'2027-01-01',profile:'disabled',precision:null};
+const currentSchedule={engagementId:'target',asOf:serviceSaved.effectiveFrom,latest:serviceSaved,effective:serviceSaved};
+for (const patch of [{},{effective:null,latest:null},{latest:planned},{latest:planned,effective:null}]) {
+  payload={...currentSchedule,...patch};
+  assert.deepEqual(await readPolicy(),payload);
+}
+for (const patch of [{engagementId:'wrong'},{latest:null},{latest:planned,effective:planned},
+  {effective:null},{latest:{...serviceSaved,precision:3}},{latest:{...planned,engagementId:'other'}},
+  {latest:{...planned,id:serviceSaved.id}},{asOf:'2026-11-29'},{asOf:'invalid'}]) {
+  payload={...currentSchedule,...patch};
+  await assert.rejects(readPolicy(),invalid,'inconsistent service policy schedule');
+}
+gate=deferred();
+payload=serviceSaved;
+const staleSchedule=assert.rejects(schedule(),denied);
+setScope(otherScope);
+gate.resolve();
+await staleSchedule;
+reset();
+assert.throws(readPolicy);
+assert.throws(()=>schedule());
+assert.equal(calls.length,0,'no service policy access without its own grant');
+
 // The shared explicit-context transport remains pinned even if global state is already different.
 reset();payload = workspace;setScope(otherScope);storage.set('workos_api_token', 'example-commercial-session-b');
 assert.deepEqual(await api.requestWithContext('GET', operations[0].path, undefined, {scope: {...scope}, token}), workspace);assertRequest(operations[0]);
 assert.deepEqual(getOrganizationScope(), otherScope);assert.equal(getToken(), 'example-commercial-session-b');
 assert.deepEqual(localAccesses, [], 'no successful/error/read/write path accesses browser-local fallback records');
-console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; seven drafting operations, four notice policies and delivery histories; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');
+console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; seven drafting operations, four notice policies and delivery histories, effective-dated service valuation schedules; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');

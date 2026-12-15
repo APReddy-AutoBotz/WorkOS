@@ -1617,7 +1617,15 @@ Grant commercial.service_units.decide and commercial.contracts.view to independe
 
 Enter an optional decimal price beside each managed-service unit in Commercial drafting. Check the contract currency and effective date before adoption. Older clients cannot display priced dimensions. Suspend commercial drafting for affected contracts during an application rollback and retain migration 082u and its data.
 
-Grant commercial.service_units.policy to engagement policy owners and commercial.service_units.value to authorized valuation operators, each with commercial.contracts.view. Inspect the policy from the engagement in its contract-version history. Schedule accepted-unit valuation or disable it on a later date. After independent acceptance, inspect the receipt policy and record its operational value. A missing policy, price, current linked identity or open weekly financial period blocks valuation. If a write acknowledgement is lost, inspect the receipt again. Revoke the grants to suspend new writes. Retain migration 082v, policies and snapshots during application rollback.
+### Verify a service valuation schedule
+
+Grant `commercial.service_units.policy` to policy owners and `commercial.service_units.value` to authorized unit valuation operators. Both require `commercial.contracts.view`. Under **Service controls**, inspect the valuation policy for the selected engagement. Confirm the server UTC date, the current profile and any later scheduled revision. Verify half-up precision even when it is zero. For a disputed change, compare the engagement, policy ID, author, effective date, profile and precision with the scoped audit. The reason remains on the policy record.
+
+After a lost or inconsistent reply, use **Check saved schedule**. A failed check can be repeated without writing. A conflict requires a new inspection. If the settings differ, resolve the discrepancy before discarding the local draft. Verify access before reopening a denied schedule. Deploy the client, API and shared validator together. Roll back those files together and retain migrations 082v and 086, schedule history and snapshots. Older clients require manual comparison with the saved revision.
+
+### Record accepted-unit value
+
+After independent acceptance, inspect the receipt policy and record its operational value. A missing policy, price, current linked identity or open weekly financial period blocks valuation. If a write acknowledgement is lost, inspect the receipt again. Revoke the recording grant to suspend new writes.
 
 Configure accepted-unit billing and charge precision on a priced service dimension, then adopt that contract version for the billable engagement. Grant commercial.service_units.issue together with commercial.contracts.view to billing operators. From the accepted receipt inspect billing eligibility, enter the decision reason and register the charge. After an uncertain save inspect the same receipt again. Revoke the issuer grant to suspend registration. Retain migration 082w, eligibility rows and register items on rollback. Suspend drafting affected contract versions in older clients that cannot display their billing terms.
 

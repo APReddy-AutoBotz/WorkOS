@@ -417,7 +417,15 @@ Independent reviewers can accept or reject a delivered quantity from its engagem
 
 Commercial managers can set a price per managed-service unit in contract currency. The version history shows the exact price, including explicit zero. A blank price leaves the unit unpriced.
 
-Managed-service operators can retain an operational value for independently accepted units. A policy owner selects the effective date and rounding precision. Each valuation preserves the service-date policy, accepted quantity, versioned contract price and contract currency.
+Managed-service operators can retain an operational value for independently accepted units. Each valuation preserves the service-date policy, accepted quantity, versioned contract price and contract currency.
+
+#### Schedule operational valuation
+
+In **Service controls**, choose **Inspect valuation policy**. Check the engagement code and UTC date. **None** means no policy has taken effect. **Disabled** means an explicit policy stops valuation. A later scheduled profile takes effect on its displayed date.
+
+Choose accepted units or approved fixed periods and a half-up precision from zero to four decimal places. To stop valuation, choose **Disabled**. Enter a reason and a date after the latest scheduled revision, then select **Schedule policy**. The date must be today or later in UTC. Scheduling leaves earlier valuations and billing decisions intact.
+
+If the editor cannot verify the change, choose **Check saved schedule**. This reads the schedule without sending the change again. Verify who made the change in the audit history. If the settings differ, review them before choosing **Discard draft and load schedule**.
 
 ### Bill accepted units
 

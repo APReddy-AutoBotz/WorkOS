@@ -40,7 +40,7 @@ export function ManagedServiceControls({context, engagement, today}: {
     {visited && <div className="@container min-w-0 space-y-4 border-t border-border-light p-3 [overflow-wrap:anywhere]">
       <p className="text-slate-600">Applies across contract versions for <strong>{code}</strong>.</p>
       {context.canViewServiceMargin && <ServicePeriodMargin context={context} engagement={id} today={today}/>}
-      {context.canSetServicePolicy && <ServicePolicyEditor context={context} engagement={id} today={today}/>}
+      {context.canSetServicePolicy && <ServicePolicyEditor context={context} engagement={id}/>}
       {context.canConfigureMarginRiskNotices && <div className="border-t border-border-light pt-3">
         <h4 className="text-base font-semibold">Monthly margin alerts</h4>
         <EngagementNoticePolicy context={context} engagement={id} today={today} model="managed_service"/>

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {policyCommand,policySchedule,scheduledPolicy,matchesScheduledPolicy} from '../../shared/service-valuation-policy.mjs';
 import {engagementDeliveries, orderDeliveries, retainerDeliveries} from './riskDelivery';
 import {matchesRiskPolicy, publishedRiskPolicy, riskPolicyCommand} from '../../shared/risk-notice-policy.mjs';
 import {matchesRiskScan, retainerRiskPage} from './retainerRiskPage';
@@ -964,12 +965,22 @@ export const commercialDraftingService = {
       },false);
   },
   servicePolicy(eng:string,c:CommercialDraftingContext) {
-    return request(c,'GET',serviceEngPath(eng)+'/service-valuation-policy',undefined,v=>{
-      const r=object(v);return {latest:r.latest===null?null:unitPolicy(r.latest),effective:r.effective===null?null:unitPolicy(r.effective)};
+    if (!assertCommercialDraftingContext(c).canSetServicePolicy) throw invalid();
+    return request(c,'GET',serviceEngPath(eng)+'/service-valuation-policy',undefined,value=>{
+      const schedule=policySchedule.safeParse(value);
+      if (!schedule.success || schedule.data.engagementId!==eng) throw invalid();
+      return schedule.data;
     });
   },
-  setServicePolicy(eng:string,command:{previousId:string|null;profile:'accepted_unit'|'approved_period'|'disabled';effectiveFrom:string;precision:number|null;reason:string},c:CommercialDraftingContext) {
-    return request(c,'POST',serviceEngPath(eng)+'/service-valuation-policy',command,unitPolicy,false);
+  setServicePolicy(eng:string,input:z.infer<typeof policyCommand>,c:CommercialDraftingContext) {
+    if (!assertCommercialDraftingContext(c).canSetServicePolicy) throw invalid();
+    const parsed=policyCommand.safeParse(input);
+    if (!parsed.success) throw new ApiClientError('Check the policy settings.',{status:400});
+    return request(c,'POST',serviceEngPath(eng)+'/service-valuation-policy',parsed.data,value=>{
+      const receipt=scheduledPolicy.safeParse(value);
+      if (!receipt.success || receipt.data.engagementId!==eng || !matchesScheduledPolicy(receipt.data,parsed.data)) throw invalid();
+      return receipt.data;
+    },false);
   },
   inspectServiceValue(eng:string,id:string,c:CommercialDraftingContext) {
     return request(c,'GET',serviceValuePath(eng,id),undefined,v=>{

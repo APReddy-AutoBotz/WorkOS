@@ -328,6 +328,14 @@ The commercial workspace exposes one set of service controls per visible managed
 
 A shortcut from unit capture or fixed-period valuation opens the selected engagement's controls. Collapsing and reopening that section preserves unsaved fields within the current workspace. The financial report must still mark incomplete evidence as unavailable. The choice of valuation policy has no effect on invoice eligibility.
 
+### Managed-service valuation schedule
+
+A policy owner with contract visibility chooses an operational profile for one managed-service engagement. Accepted units and approved periods require an explicit half-up precision from zero to four decimal places. Disabling valuation requires an explicit selection with no precision. Each change includes a reason, the latest known policy ID and an effective date no earlier than the server UTC date and strictly later than the latest policy.
+
+The policy read returns the engagement, server UTC date, current policy and latest scheduled policy under one consistent database snapshot. An absent policy and an explicit disabled policy both prevent valuation. The editor distinguishes these cases and shows future changes separately. It confirms a change against the returned engagement, new policy ID, effective date, profile, precision and reason, then checks the latest record and owner against that receipt.
+
+After an interrupted change, check the schedule by reading it again. A matching read alone cannot establish who wrote it. If the schedule differs, keep the draft locked until the operator chooses to discard it and read the schedule. A refused write stays refused. An access denial clears the schedule and draft. Policy changes preserve earlier valuations, billing eligibility and invoice decisions.
+
 ### Managed-service calendar-month margin (WOS-COM-011)
 
 One engagement, legal entity and calendar month define a reporting period across contract versions. The unit service date and fixed-period charge end date determine the reporting month. An issued full-line credit revises its original delivery month on the next inspection. Registered billable value is distinct from operational earned-management revenue. The latter still requires its own effective policy. Supporting worker costs come from immutable accepted-effort cost records. Approved hours come from the engagement’s approved project timesheets.

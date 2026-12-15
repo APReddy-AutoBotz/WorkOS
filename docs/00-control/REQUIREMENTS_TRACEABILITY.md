@@ -1207,17 +1207,19 @@ WOS-NFR-REL-006/007/008 and WOS-NFR-DPL-007: `npm run test:restore` exercises th
 
 WOS-COM-010 (managed-service contract terms): migration 082r, the commercial drafting API and the browser journey verify scoped versioned quantity dimensions, inheritance, explicit clearing, duplicate rejection, model restrictions, and preservation of historical versions.
 
-WOS-COM-010 delivery evidence: migration 082s, the commercial drafting capture API and the commercial drafting browser journey cover scoped quantity capture, effective adopted terms, precision, duplicate references and immutable evidence. Migration 082t and the commercial drafting browser journey cover independent acceptance and rejection, recorder and reviewer identity changes, immutable decisions and concurrent replay. Time/cost links, valuation and eligibility remain open.
+WOS-COM-010 delivery evidence: migration 082s, the commercial drafting capture API and the commercial drafting browser journey cover scoped quantity capture, effective adopted terms, precision, duplicate references and immutable evidence. Migration 082t and the commercial drafting browser journey cover independent acceptance and rejection, recorder and reviewer identity changes, immutable decisions and concurrent replay. Migrations 092 and 093 below cover supporting effort and retained worker costs.
 
 WOS-COM-010, WOS-COM-011 pricing prerequisite. Migration 082u and the commercial drafting browser journey cover optional prices on immutable unit definitions, exact price retention, unpriced and zero-price terms, invalid decimals and revision history.
 
-WOS-COM-004, WOS-COM-010 and WOS-COM-011. Migration 082v, the commercial drafting API and real browser journey verify engagement policy selection, independent acceptance, service-date contract price, deterministic rounding, open-period enforcement and immutable managed-service valuation. Period-charge profiles, optional time/cost links, governed corrections and separate billing eligibility remain open.
+WOS-COM-004, WOS-COM-010 and WOS-COM-011. Migration 082v, the commercial drafting API and real browser journey verify engagement policy selection, independent acceptance, service-date contract price, deterministic rounding, open-period enforcement and immutable managed-service valuation.
 
-WOS-COM-010, WOS-INV-001. Migration 082w and the commercial drafting journey verify accepted-unit contractual eligibility, distinct billing and valuation precisions, explicit issuer grant, immutable register lineage, locked-period rejection and replay. Invoice batch handling of managed-service items remains open.
+WOS-COM-004, WOS-COM-010, WOS-COM-011, WOS-IAM-005, WOS-NFR-DAT-005 and WOS-NFR-UX-005. The [schedule contract](../../shared/service-valuation-policy.mjs) and [valuation editor](../../src/pages/ServiceValuation.tsx) verify the engagement, profile, effective date, rounding precision and reason. [Service checks](../../tests/commercial-drafting-service-smoke.mjs) cover altered receipts, inconsistent schedules, permission and stale scope. The [PostgreSQL browser journey](../../tests/support/period-only-service-controls.mjs) verifies zero precision, interrupted replies, read-only recovery, concurrent changes, future disablement and revoked access. [Specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#managed-service-valuation-schedule) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-service-valuation-schedule)
 
-WOS-INV-001 and WOS-INV-002 managed-service drafting. Migration 082x and the commercial drafting journey cover source-scoped draft creation, whole-item reservation and replay, exclusive occupancy across competing batches, cancellation and rebatching. Managed-service batch review, export and downstream confirmation remain open.
+WOS-COM-010, WOS-INV-001. Migration 082w and the commercial drafting journey verify accepted-unit contractual eligibility, distinct billing and valuation precisions, explicit issuer grant, immutable register lineage, locked-period rejection and replay.
 
-WOS-INV-002 managed-service approval. Migration 082y and the commercial drafting browser journey cover staged policy configuration, protected source inspection, independent reviewer authority, stale lineage rejection and a retained invoice decision on the reserved charge. Export and downstream confirmation remain open.
+WOS-INV-001 and WOS-INV-002 managed-service drafting. Migration 082x and the commercial drafting journey cover source-scoped draft creation, whole-item reservation and replay, exclusive occupancy across competing batches, cancellation and rebatching.
+
+WOS-INV-002 managed-service approval. Migration 082y and the commercial drafting browser journey cover staged policy configuration, protected source inspection, independent reviewer authority, stale lineage rejection and a retained invoice decision on the reserved charge. [CSV delivery and credit evidence](#managed-service-csv-delivery) follows.
 
 ## Managed-service CSV delivery
 
@@ -1225,15 +1227,15 @@ WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-INV-006 and WOS-INV-007 are covered f
 
 ## Managed-service fixed-period contract terms
 
-WOS-COM-010 and the fixed-period source prerequisite of WOS-INV-001 use migration `084_wos06_service_period_charge_terms.sql`. The commercial drafting browser journey exercises capture, version history, inheritance, explicit removal, scope denial and invalid schedules. Period approval and eligibility are pending.
+WOS-COM-010 and the fixed-period source prerequisite of WOS-INV-001 use migration `084_wos06_service_period_charge_terms.sql`. The commercial drafting browser journey exercises capture, version history, inheritance, explicit removal, scope denial and invalid schedules. See [charge approval](#closed-managed-service-charge-decisions) and [billing registration](#approved-fixed-period-billing-registration).
 
 ## Closed managed-service charge decisions
 
-WOS-COM-010 and the approved fixed-period source for WOS-INV-001 use migration `085_wos06_service_period_reviews.sql`. The commercial drafting browser and PostgreSQL journey covers approval, independent worker identity, closed-period terms, replay and historical receipt inspection. Billing eligibility remains pending.
+WOS-COM-010 and the approved fixed-period source for WOS-INV-001 use migration `085_wos06_service_period_reviews.sql`. The commercial drafting browser and PostgreSQL journey covers approval, independent worker identity, closed-period terms, replay and historical receipt inspection.
 
 ## Operational valuation of approved periods
 
-WOS-COM-010 and WOS-COM-011 use migration `086_wos06_service_period_valuation.sql`. The commercial drafting journey tests the effective profile, closed financial period, independent period approval, decimal rounding, audit rollback, replay and immutable snapshot for a fixed charge. WOS-INV-001 period-charge issuance remains pending.
+WOS-COM-010 and WOS-COM-011 use migration `086_wos06_service_period_valuation.sql`. The commercial drafting journey tests the effective profile, closed financial period, independent period approval, decimal rounding, audit rollback, replay and immutable snapshot for a fixed charge.
 
 ## Approved fixed-period billing registration
 
