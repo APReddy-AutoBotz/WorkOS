@@ -522,7 +522,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
               {status === 'Submitted' ? 'Awaiting Review' : status}
             </Badge>}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="entry-period-actions">
             <button className="btn-secondary min-h-11 px-3" disabled={saving} onClick={() => requestNavigation(0)}>Reload work</button>
             {(status === 'Draft' || status === 'Rejected') && <>
               <button onClick={handleSaveDraft} disabled={!canSave} className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3">
@@ -535,16 +535,16 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           </div>
         </div>
         {loaded && (
-          <dl aria-label="Weekly hours" className="grid grid-cols-2 gap-px overflow-hidden rounded-b-2xl border-t border-border-light bg-border-light sm:grid-cols-4">
+          <dl aria-label="Weekly hours" className="entry-weekly-hours">
             {[
               ['Total hours', totalHours],
               [termTitle('project') + ' work', projectHours],
               ['Client misc tasks', miscHours],
               ['Non-client work', nonClientHours],
             ].map(([label, hours]) => (
-              <div key={label} className="bg-bg-secondary p-3 sm:px-5">
-                <dt className="text-xs font-medium">{label}</dt>
-                <dd className="mt-1 text-xl font-semibold tabular-nums text-heading">{canonicalHours(hours)}h</dd>
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{canonicalHours(hours)}h</dd>
               </div>
             ))}
           </dl>
@@ -709,7 +709,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
                       <WorkSourceIdentity value={row.sourceIdentities?.[i]}/><WorkReference value={row.workReferences?.[i]}/><EvidenceLink value={row.evidenceUrls?.[i]}/>
                     </td>
                   );})}
-                  <td className="entry-total text-right text-lg font-semibold tabular-nums text-heading"
+                  <td className="entry-total text-right font-semibold tabular-nums text-heading"
                     aria-label={`Entry ${rowIndex + 1}, ${canonicalHours(rowTotal(row))} hours this week`}>{canonicalHours(rowTotal(row))}</td>
               </tr>
             ))}

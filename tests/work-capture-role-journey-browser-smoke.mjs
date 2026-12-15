@@ -79,6 +79,33 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const totals = worker.locator('dl[aria-label="Weekly hours"]');
    assert.equal(await totals.getByText('1.75000000000000001h',{exact:true}).count(), 1);
    assert.equal(await totals.getByText('1.5h',{exact:true}).count(), 1);
+   // A page can fit while one quantity wraps across several lines inside its cell.
+   const checkHours = async (width, expected) => {
+     await worker.setViewportSize({width, height:844});
+     await assertFits();
+     const figures = await worker.locator('dl[aria-label="Weekly hours"] dd, td.entry-total, section[aria-label="Daily hours"] strong').evaluateAll(elements =>
+       elements.map(el => {
+         const range = document.createRange();
+         range.selectNodeContents(el);
+         // The unit suffix can be a separate text node on the same line.
+         const parts = [...range.getClientRects()];
+         const box = el.getBoundingClientRect();
+         return {
+           text: el.textContent,
+           fits: parts.length > 0 && parts.every(part => Math.abs(part.top - parts[0].top) < 1 &&
+             part.left >= box.left - 1 && part.right <= box.right + 1) && el.scrollWidth <= el.clientWidth + 1,
+         };
+       }));
+     assert.deepEqual(figures.map(figure => figure.text),expected);
+     assert.deepEqual(figures.filter(figure => !figure.fits),[],`exact hours stay together at ${width}px`);
+     const actions = worker.getByRole('region',{name:'Work period'}).getByRole('button');
+     assert(await actions.evaluateAll(buttons => buttons.every(button =>
+       button.offsetHeight >= 44 && button.scrollWidth <= button.clientWidth + 1)), 'period actions fit without losing their touch target');
+   };
+   for (const width of [320, 390, 492, 552, 768, 960, 1000, 1024, 1128, 1180, 1440]) {
+     await checkHours(width,['1.75000000000000001h','0.25000000000000001h','0h','1.5h','0.25000000000000001','1.5','1.75000000000000001h']);
+   }
+   await worker.setViewportSize({width:320,height:844});
    await assertFits();
    await internal.getByRole('button',{name:'Remove visible entry'}).click();
    assert.equal(workerWrites.length,0);
@@ -89,6 +116,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await worker.getByRole('button',{name:'Reload work',exact:true}).click();await ready(worker);await worker.getByLabel('Capture mode',{exact:true}).selectOption('weekly');const submitted=await mutate(worker,'Submit for Approval');await worker.getByText('Timesheet submitted for review.',{exact:true}).waitFor();assert.equal(submitted.id,draft.id);assert.equal(submitted.status,'Submitted');
    await worker.getByText('Awaiting Review',{exact:true}).waitFor();
    assert.equal(await worker.getByText('Draft Status',{exact:true}).count(),0);
+   const exact = '0.25000000000000001';
+   for (const width of [320, 768, 1440]) {
+     await checkHours(width,[exact+'h',exact+'h','0h','0h',exact,exact+'h','0h','0h','0h','0h']);
+   }
    await assertFits();
    await worker.setViewportSize({width:1500,height:1100});
    assert.equal(submitted.work_assurance.sequence,1);const headerId=submitted.id;
