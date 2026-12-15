@@ -287,6 +287,8 @@ Start with the last action you took. Check the engagement, batch ID, currency an
 
 After reloading, inspect the same batch and expand **Request and artifact details**. If another request confirmed it, compare request IDs and references with Finance. Switching batches or repeating the inspection clears unsent details. Editing either input requires a fresh attestation. A manual record does not verify payment.
 
+If a reservation is uncertain, keep its batch and request IDs and choose **Check provider reservation**. This only reads the selected batch. Check the reservation and its status with Finance before delivery, especially if another operator may have reserved it. **Close inspection** clears the local check without cancelling anything. If the reservation is missing, reconcile the request with Finance before starting again.
+
 For operational checks, see [provider delivery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-finance-provider-delivery) and [attestation recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-manual-billing-attestation).
 
 In **Commercial drafting → Billing reconciliation**, choose the level of detail you need.

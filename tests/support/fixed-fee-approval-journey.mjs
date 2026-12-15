@@ -181,20 +181,79 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
           await desk.getByRole('button',{name:'Inspect invoice export source'}).click();
         };
         await financePage.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
-        await inspect();
-        await desk.getByLabel('Invoice CSV schema').selectOption('workos.invoice-fixed-fee-csv/2');
-        await desk.getByLabel('I inspected the final approval, retained lineage and control total').check();
-        await desk.getByLabel('Invoice CSV reason').fill('Deliver approved installment');
+        const prepareReservation=async()=>{
+          await inspect();
+          await desk.getByLabel('Invoice CSV schema').selectOption('workos.invoice-fixed-fee-csv/2');
+          await desk.getByLabel('I inspected the final approval, retained lineage and control total').check();
+          await desk.getByLabel('Invoice CSV reason').fill('Deliver approved installment');
+        };
+        await prepareReservation();
         await desk.getByRole('button',{name:'Reserve finance provider export'}).click();
         await desk.getByText('Configure the invoice notification policy before reserving provider delivery.').waitFor();
         assert.equal((await pool.query('select 1 from invoice_provider_exports where batch_id=$1',[batch.id])).rowCount,0);
         await configureFixedFeeNotices({call:(path,body)=>apiRequest(path,{identity:reviewer,method:'POST',body}),
         ok,reviewerKey,today,engagementId,reviewer,preparer});
-        await desk.getByRole('button',{name:'Reserve finance provider export'}).click();
+        const reserve=desk.getByRole('button',{name:'Reserve finance provider export'});
         const receipt=desk.getByRole('region',{name:'Finance provider delivery'});
         const trigger=receipt.getByRole('button',{name:'Deliver to finance provider',exact:true});
+        const recheck=desk.getByRole('button',{name:'Check provider reservation',exact:true});
+        const batchPath='/api/v1/invoice-csv/batches/'+batch.id;
+        const providerPath='/api/v1/invoice-csv/provider-exports';
+        // An interrupted write can have no visible reservation yet. An empty read
+        // must not re-enable either export path or silently repeat the write.
+        await financePage.route('**'+providerPath,route=>route.abort(),{times:1});
+        await reserve.click();
+        await recheck.click();
+        await desk.getByText('The provider reservation is still unverified. Check again before delivery.').waitFor();
+        assert.equal(await reserve.count(),0);
+        assert.equal(await trigger.count(),0);
+        assert.equal(await desk.getByRole('button',{name:'Accept invoice CSV artifact'}).count(),0);
+        await desk.getByRole('button',{name:'Close inspection',exact:true}).click();
+        assert.equal(await recheck.count(),0);
+        assert.equal((await pool.query('select 1 from invoice_provider_exports where batch_id=$1',[batch.id])).rowCount,0);
+        await prepareReservation();
+        const writes=[], reads=[];
+        financePage.on('request',req=>{
+          const path=new URL(req.url()).pathname;
+          if(req.method()==='POST' && path.startsWith(providerPath)) writes.push(path);
+          if(req.method()==='GET' && path===batchPath) reads.push(path);
+        });
+        const substituted=randomUUID();
+        await financePage.route('**'+providerPath,async route=>{
+          const response=await route.fetch();
+          assert.equal(response.ok(),true);
+          await route.fulfill({response,json:{...await response.json(),exportId:substituted}});
+        },{times:1});
+        await reserve.evaluate(el=>{el.click();el.click();});
+        await trigger.or(recheck).first().waitFor();
+        assert.equal(await trigger.count(),0,'A substituted provider receipt must never enable delivery');
+        assert.equal(await reserve.count(),0);
+        assert.equal(await desk.getByRole('button',{name:'Accept invoice CSV artifact'}).count(),0);
+        assert.equal(await desk.getByLabel('Invoice export batch').isDisabled(),true);
+        assert.equal(await desk.getByLabel('Invoice export engagement').isDisabled(),true);
+        assert.equal((await desk.innerText()).includes(substituted),false);
+        assert.deepEqual(reads,[batchPath]);
+        await financePage.route('**'+batchPath,route=>route.abort(),{times:1});
+        await recheck.click();
+        await desk.getByText('The provider reservation is still unverified. Check again before delivery.').waitFor();
+        assert.equal(await trigger.count(),0);
+        await financePage.route('**'+batchPath,async route=>{
+          const response=await route.fetch();
+          const json=await response.json();
+          json.batch.finalTransitionId=randomUUID();
+          await route.fulfill({response,json});
+        },{times:1});
+        await recheck.click();
+        await desk.getByText('The provider reservation is still unverified. Check again before delivery.').waitFor();
+        assert.equal(await trigger.count(),0);
+        await recheck.evaluate(el=>{el.click();el.click();});
         await trigger.waitFor();
         const reservation=(await pool.query('select id from invoice_provider_exports where batch_id=$1',[batch.id])).rows[0].id;
+        await receipt.getByText('Provider reservation '+reservation+' · reserved').waitFor();
+        assert.deepEqual(writes,[providerPath]);
+        assert.deepEqual(reads,Array(4).fill(batchPath));
+        assert.equal(await recheck.count(),0);
+        console.log('Finance verified the actual approved batch after a substituted reservation, unavailable lookup and changed decision with one reservation and no delivery.');
         const sends=[];
         financePage.on('request',req=>{
           if(req.method()==='POST' && req.url().includes('/provider-exports')) sends.push(new URL(req.url()).pathname);
