@@ -543,13 +543,38 @@ try {
   await settle(partial, scoped);
   await kpi('Average planned').getByText('Unavailable',{exact:true}).waitFor();
   assert.equal(await kpi('Overload share').getByText('Unavailable',{exact:true}).count(),1);
+  await checkGroups(departmentChart, [['Synthetic Delivery',2,118],['Synthetic Engineering',2,95],['Synthetic Support',1,10]]);
   await checkGroups(directorChart, [['Synthetic Lead A',4,73],['Synthetic Lead B',2,135]]);
   await page.getByRole('status').filter({hasText:/incomplete project visibility/}).waitFor();
-  const multiple = await refresh(lastId(partial));
+  const limited = await refresh(lastId(partial));
+  const measuredOnly = bundle('limited-clear', {noOverload:true});
+  measuredOnly.directors = [...directors, {id:'synthetic-unmeasured',name:'Synthetic Unmeasured',country:'Synthetic Country'}];
+  measuredOnly.planned.unavailablePlans = [{id:'hidden-plan'}];
+  await settle(limited, measuredOnly);
+  await page.getByRole('status').filter({hasText:/incomplete project visibility/}).waitFor();
+  assert.equal(await overload.getByText(noOverloadText, {exact:true}).count(), 0,
+    'partial coverage cannot establish that no one is overloaded');
+  await overload.getByText('No overload among visible plans.', {exact:true}).waitFor();
+  for (const region of [departmentChart, directorChart]) {
+    await region.getByText('Visible plans only', {exact:true}).waitFor();
+    assert.equal(await region.evaluate(node => document.getElementById(node.getAttribute('aria-describedby'))?.textContent),
+      'Visible plans only', 'scope is in the accessible description of each comparison');
+  }
+  assert.equal(await directorChart.getByText('Synthetic Unmeasured').count(), 0);
+  assert.equal(await directorChart.getByText('0%', {exact:true}).count(), 0);
+  const hidden = await refresh(lastId(limited));
+  const unavailable = bundle('all-hidden', {empty:true});
+  unavailable.planned.unavailablePlans = [{id:'hidden-plan'}];
+  await settle(hidden, unavailable);
+  await page.getByRole('status').filter({hasText:/No eligible plans are visible/}).waitFor();
+  await expectNoMeasurements();
+  assert.equal(await page.getByText(emptyText, {exact:true}).count(), 0);
+  const multiple = await refresh(lastId(hidden));
   const large = bundle('many');
   large.planned.rows = Array.from({length:43}, (_,i) => employee('many', String(i), i === 0 ? 80 : 145));
   await settle(multiple, large);
   await expectTableRows(large.planned.rows.slice(1,21));
+  assert.equal(await page.getByText('Visible plans only', {exact:true}).count(), 0);
   await button('Next page').focus();
   await page.keyboard.press('Enter');
   await expectTableRows(large.planned.rows.slice(21,41));

@@ -4,16 +4,26 @@ export type PlanGroup = {id: string; name: string; count: number; average: numbe
 
 // Averages are independent, and one person can appear in more than one group.
 // Use the same horizontal scale for both comparisons, including values over 100%.
-export const PlanComparison = ({title, description, groups, scale}: {
+export const PlanComparison = ({title, description, groups, scale, limitedVisibility}: {
   title: string;
   description: string;
   groups: PlanGroup[];
   scale: number;
+  limitedVisibility: boolean;
 }) => {
   const heading = useId();
+  const coverage = useId();
   return (
-    <section aria-labelledby={heading} className="min-w-0 rounded-xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
-      <h2 id={heading} className="text-base">{title}</h2>
+    <section aria-labelledby={heading} aria-describedby={limitedVisibility ? coverage : undefined}
+      className="min-w-0 rounded-xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id={heading} className="text-base">{title}</h2>
+        {limitedVisibility && (
+          <span id={coverage} className="rounded-md bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-950">
+            Visible plans only
+          </span>
+        )}
+      </div>
       <p className="mt-1 text-sm leading-relaxed text-body">{description}</p>
       {groups.length ? (
         <ul className="mt-4 max-h-72 space-y-4 overflow-y-auto pr-2" tabIndex={groups.length > 3 ? 0 : undefined}

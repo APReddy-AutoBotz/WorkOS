@@ -151,6 +151,7 @@ export const PlannedUtilization = () => {
 
   const eligible = useMemo(() => getUtilizationEligibleEmployees(employees, [], [], snapshot?.date), [employees, snapshot?.date]);
   const hasData = status === 'ready' && eligible.length > 0;
+  const limitedVisibility = Boolean(snapshot?.unavailableCount);
   const bandInput = useRef<HTMLSelectElement>(null);
   const filteredEmployees = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -284,8 +285,10 @@ export const PlannedUtilization = () => {
           <span>Bench at or below {settings.benchThreshold}%</span>
         </div>
       )}
-      {Boolean(snapshot?.unavailableCount) && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-        {snapshot?.unavailableCount} unavailable due to incomplete project visibility. Counts, group averages and exports cover visible plans only.
+      {limitedVisibility && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        {snapshot?.unavailableCount} unavailable due to incomplete project visibility.{' '}
+        {hasData ? 'Counts, group averages and exports cover visible plans only.'
+          : 'No eligible plans are visible. Allocation and overload cannot be assessed.'}
       </p>}
       {status === 'ready' && !hasData && !snapshot?.unavailableCount && (
         <p role="status" className="rounded-xl border border-border-light bg-white p-8 text-center text-sm text-body">
@@ -303,9 +306,9 @@ export const PlannedUtilization = () => {
           </div>
           <div className="grid min-w-0 gap-4 @[42rem]:grid-cols-2">
             <PlanComparison title="By department" description="Highest average first. Percentages are rounded to whole numbers."
-              groups={departments} scale={scale} />
+              groups={departments} scale={scale} limitedVisibility={limitedVisibility} />
             <PlanComparison title={`By ${term('regionalOwner')}`} description="Each plan counts once per primary or mapped group. Groups may overlap."
-              groups={owners} scale={scale} />
+              groups={owners} scale={scale} limitedVisibility={limitedVisibility} />
           </div>
         </section>
 
@@ -313,11 +316,13 @@ export const PlannedUtilization = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-2 text-base">
-                {overAllocated.length ? <AlertTriangle aria-hidden="true" className="text-primary-strong" size={18} />
+                {overAllocated.length || limitedVisibility ? <AlertTriangle aria-hidden="true" className="text-primary-strong" size={18} />
                   : <CheckCircle2 aria-hidden="true" className="text-emerald-800" size={18} />}
                 Above {settings.utilizationThresholdHigh}% allocation
               </h2>
-              <p className="mt-1 text-sm">{overAllocated.length ? 'Up to four highest loads across measured plans.' : 'No critical overload'}</p>
+              <p className="mt-1 text-sm">{overAllocated.length
+                ? 'Up to four highest loads across measured plans.'
+                : limitedVisibility ? 'No overload among visible plans.' : 'No critical overload'}</p>
             </div>
             {overAllocated.length > 0 && <button type="button" className="btn-secondary inline-flex min-h-11 items-center gap-2 text-sm"
               onClick={() => { setBandFilter('above'); setOffset(0); bandInput.current?.focus(); }}>
