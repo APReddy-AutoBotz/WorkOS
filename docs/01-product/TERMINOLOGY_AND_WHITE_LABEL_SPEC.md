@@ -46,6 +46,8 @@ The registry may also include short help text. Canonical permission keys, databa
 - Search and deep links use stable routes/IDs, not configured labels.
 - Configuration changes are versioned and identify actor, time and prior/new values.
 - A preview surface shows logo, colors and terminology before activation.
+- The terminology editor confirms publication only for a complete response matching the organization, effective date and all nine structured terms after trimming. Legacy read defaults cannot establish publication.
+- An interrupted submission stays read-only until an administrator checks its effective date or explicitly discards the draft. A matching inspection confirms the stored values. Attribution requires the audit history. No automatic resubmission is permitted.
 
 ## Environment and release controls
 

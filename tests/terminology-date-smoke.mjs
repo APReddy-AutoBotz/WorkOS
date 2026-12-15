@@ -244,6 +244,21 @@ if (!process.env.WORKOS_TERMINOLOGY_DATE_CHILD) {
       }
       assert.equal(connections, 4, 'only authorized write attempts open the established transaction');
       assert.equal(permissionChecks.length, 5, 'each authorized-scope POST requires settings.manage');
+      const inspection=endpoint+'?asOf='+future+'&view=inspection';
+      const beforeInspection=await readAudits();
+      response=await fetch(inspection,{headers:{'x-settings-manage':'deny'}});
+      assert.equal(response.status,403);
+      response=await fetch(inspection,{headers:{'x-organization-id':'terminology-other-org'}});
+      assert.equal(response.status,403);
+      response=await fetch(inspection,{headers:{'x-legal-entity-id':'terminology-date-legal-b'}});
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.deepEqual(await response.json(),{
+        organization_id:organizationId,as_of:future,terms:editedScheduledTerms,effective_from:future,effective_to:null,
+      });
+      assert.deepEqual(await readAudits(),beforeInspection);
+      assert.equal(connections,4,'inspection cannot submit terminology changes');
+      assert.equal(permissionChecks.length,7,'inspection requires settings access within the selected organization');
       const versions = await readVersions();
       assert.equal(versions.filter(row => row.organization_id === organizationId).length, 2,
         'same-date replacement does not create an overlapping extra version');
