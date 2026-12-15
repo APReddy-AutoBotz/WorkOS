@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {matchesRiskScan, retainerRiskPage} from './retainerRiskPage';
 import {validServiceEffort} from '../../shared/service-unit-effort.mjs';
 import {canonicalHours,decimalQuantity,formatQuantity,sumHours as sumExactAmounts} from '../../shared/work-hours.mjs';
 import {authService} from './authService';
@@ -1150,19 +1151,14 @@ export const commercialDraftingService = {
   },
   retainerRisks(after:string|null,context:CommercialDraftingContext,routing=false) {
     if (!assertCommercialDraftingContext(context).canInspectRetainerRisks) throw invalid();
-    const source={contractId:z.string().min(1),number:z.string().min(1),versionId:z.string().min(1),version:z.number().int().positive()};
-    const findings=z.array(z.union([
-      z.object({...source,kind:z.enum(['missing_policy','missing_assignments'])}).strict(),
-      z.object({...source,kind:z.literal('owner_unavailable'),count:z.number().int().positive()}).strict(),
-      z.object({...source,kind:z.literal('review_terms'),startsOn:z.string().date(),endsOn:z.string().date()}).strict(),
-      z.object({...source,kind:z.enum(['overconsumption','expiry']),startsOn:z.string().date(),endsOn:z.string().date(),
-        hours:z.string().regex(/^\d+(?:\.\d+)?$/)}).strict()
-    ])).max(2400);
-    const query=new URLSearchParams();
-    if (after) query.set('after',after);
-    if (routing) query.set('view','routing');
-    return request(context,'GET','/retainer-capacity-risks?'+query,undefined,
-      value=>z.object({asOf:z.string().date(),scannedVersions:z.number().int().min(0).max(10),findings,nextAfter:z.string().min(1).nullable()}).strict().parse(value),false);
+    const query = new URLSearchParams();
+    if (after) query.set('after', after);
+    if (routing) query.set('view', 'routing');
+    return request(context, 'GET', '/retainer-capacity-risks?' + query, undefined, value => {
+      const page = retainerRiskPage.parse(value);
+      if (!matchesRiskScan(page, after, routing)) throw invalid();
+      return page;
+    }, false);
   },
   purchaseOrderRisks(expiresBy:string,after:string|null,context:CommercialDraftingContext,routing=false) {
     const current=assertCommercialDraftingContext(context,true);

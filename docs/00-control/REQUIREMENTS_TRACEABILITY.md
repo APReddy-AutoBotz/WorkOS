@@ -1317,6 +1317,10 @@ WOS-CTR-002 and WOS-COM-013 use migrations 110–112 for opening exposure, commi
 
 WOS-COM-009 and WOS-RPT-004. The commercial drafting PostgreSQL/browser journey checks activation, expired hours, scoped access and navigation. The register is read-only and adds no migration. Application rollback restores the prior commercial workspace.
 
+### Retainer inspection by page
+
+WOS-COM-009, WOS-RPT-004, WOS-IAM-005 and WOS-NFR-UX-001/002/005. The [retainer register](../../src/components/RetainerRiskRegister.tsx) and [page checks](../../src/services/retainerRiskPage.ts) distinguish governed capacity from alert assignments. The [browser fixture](../../tests/commercial-drafting-browser-smoke.mjs) covers empty scans, finding-free pages, forward and backward reads, date changes, contradictory responses, denied access, scope changes and narrow layouts. The [real assignment journey](../../tests/support/retainer-risk-delivery-journey.mjs) verifies that the missing assignment disappears after the authorized change.
+
 ### Retainer risk delivery evidence
 
 WOS-COM-009, WOS-RPT-004, WOS-INT-002 and WOS-INT-005. Migration 113 retains explicit assignments, observed quantities, notice policies, attempts and acknowledgements. The retainer PostgreSQL journey verifies concurrent overconsumption detection, retry against the original event after routing is configured, a required Email with one attempt, and scoped acknowledgement. The commercial browser journey exercises expiry before first use, a shared version, duplicate roles, missing assignments, retry and access revocation.

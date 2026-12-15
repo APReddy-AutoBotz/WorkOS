@@ -16,11 +16,12 @@ const pending: any[] = [], calls: any[] = [], unexpectedFetches: any[] = [];
 const captured = new Map<string, (...args: any[]) => unknown>();
 let sequence = 0;
 const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : [
-  'commercial.contracts.view', 'commercial.contracts.manage', ...(access === 'release' ? ['commercial.purchase_orders.release'] : [])
+  'commercial.contracts.view', 'commercial.contracts.manage', ...(access === 'release' ? ['commercial.purchase_orders.release'] : []),
+  ...(access === 'retainer' ? ['employees.view', 'reports.view_utilization'] : [])
 ];
 const session = (id = 'synthetic-commercial-admin', role = 'ProjectManager', access = 'manage') => ({id, employeeId: id, name: 'Synthetic Commercial Operator', role, permissionRole: role, permissions: permissions(access)});
 if (params.get('live') !== '1') {
-  sessionStorage.setItem('workos_session', JSON.stringify(session(undefined, undefined, params.get('access') || 'manage')));
+  sessionStorage.setItem('workos_session', JSON.stringify(session(undefined, params.get('access') === 'retainer' ? 'Admin' : undefined, params.get('access') || 'manage')));
   sessionStorage.setItem('workos_organization_scope', JSON.stringify({organizationId: 'org-a', legalEntityId: 'legal-a'}));
   sessionStorage.setItem('workos_api_token', 'example-commercial-token-a');
   window.fetch = ((input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -29,6 +30,7 @@ if (params.get('live') !== '1') {
     const prefix = '/api/v1/commercial-drafting';
     const kind = method === 'GET' && url.pathname === `${prefix}/workspace` ? 'workspace'
       : method === 'GET' && url.pathname === `${prefix}/purchase-order-risks` ? 'po-risks'
+      : method === 'GET' && url.pathname === `${prefix}/retainer-capacity-risks` ? 'retainer-risks'
       : method === 'GET' && new RegExp(`^${prefix}/contracts/[^/]+$`).test(url.pathname) ? 'contract'
       : method === 'POST' && url.pathname === `${prefix}/contracts` ? 'create-contract'
       : method === 'POST' && new RegExp(`^${prefix}/contracts/[^/]+/versions$`).test(url.pathname) ? 'append-version'
