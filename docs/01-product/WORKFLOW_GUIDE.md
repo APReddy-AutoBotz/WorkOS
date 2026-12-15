@@ -488,6 +488,8 @@ In **Administration**, review **Organization setup readiness** for the selected 
 - If another administrator saved first, compare both versions. Choose a value for each conflicting field. **Merge into draft** updates only the form. Review and save the merged draft separately.
 - If a reply is interrupted, check the saved values. Choose **Reload current rules** if the read failed. When they match your proposal, **Use verified rules** accepts that read without a second write. Check the deployment audit entry to identify the writer.
 - If you edited the form while saving, review and save the newer edits separately. Reopen Administration after changing account, role or scope.
+- To check another section, use the links at the top of Administration. To stay after selecting another page, choose **Keep editing** or press Escape. **Discard edits and leave** removes the local draft and opens the selected page. A save already sent can still finish.
+- Save before switching workspace or signing out. A browser may warn you when you reload or close a tab. Unsaved rules cannot be recovered after leaving.
 
 #### Review access changes
 

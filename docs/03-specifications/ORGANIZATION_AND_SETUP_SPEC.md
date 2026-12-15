@@ -58,6 +58,8 @@ Success requires a complete response matching the submitted values. On conflict 
 
 While the same administrator and scope own the form, a browser reload or tab close requests the native exit warning for changed values, an in-flight save or an unresolved comparison. Cancelling an exit keeps the live form. A verified baseline with no remaining edits releases the warning. The form stores no local copy and never sends a save on exit. Browser support and prior user interaction determine whether a prompt appears.
 
+An in-app route change while the business rules form has unsaved edits, a pending save or an unresolved comparison requires a departure decision. This includes tools, sidebar links, workspace search and Back or Forward between app routes. The administrator can keep editing or discard the local draft and continue. Changing sections on the same page preserves the draft. Leaving never submits a save and cannot cancel a request already sent. Confirmed departure retires the draft even if the administrator immediately returns. Sign-out, session expiry, access denial and scope invalidation take priority.
+
 A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
 
 ### Access review

@@ -104,6 +104,8 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         && response.request().method() === 'POST');
       await signOut.click();
       await logoutObserved;
+      await page.getByRole('status').filter({hasText:'Signing out…'}).waitFor();
+      assert.equal(await signOut.count(),0,'the protected workspace must close while sign-out is pending');
       assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_api_token')),null,
         'device credentials clear before server acknowledgement');
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${first}`}})).status,200,
@@ -119,6 +121,9 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await page.unroute('**/api/auth/logout');
 
       const second = await login(nextPassword);
+      await page.getByRole('link',{name:'Governance Settings',exact:true}).click();
+      await page.getByLabel('Over-allocation Trigger (%)',{exact:true}).fill('122');
+      await page.getByText('Unsaved changes apply across the deployment when saved.',{exact:true}).waitFor();
       let releaseRefresh, observedRefresh;
       const heldRefresh = new Promise(resolve => {releaseRefresh = resolve;});
       const refreshObserved = new Promise(resolve => {observedRefresh = resolve;});
@@ -133,6 +138,8 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await page.route('**/api/auth/logout',route=>route.abort('connectionfailed'));
       await signOut.click();
       await page.waitForURL(`${origin}/login?logout=unconfirmed`);
+      assert.equal(await page.getByRole('dialog',{name:'Leave business rules?'}).count(),0,
+        'signing out must retire the draft, including when delivery fails');
       await page.getByText('Signed out on this device',{exact:true}).waitFor();
       await page.getByText('Server sign-out could not be confirmed. Your server session may remain active until it expires.',{exact:true}).waitFor();
       releaseRefresh();

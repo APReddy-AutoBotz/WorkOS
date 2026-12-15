@@ -1,6 +1,6 @@
 import React, { Suspense } from 'react';
 import {lazyPage} from './config/lazyPage';
-import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
 import { authService } from './services/authService';
 import { getOrganizationScope } from './services/apiClient';
@@ -146,9 +146,19 @@ const RouteFallback = () => (
   </div>
 );
 
-export default function App() {
+function ApplicationRoutes() {
+  const [signingOut, setSigningOut] = React.useState(false);
+  const navigate = useNavigate();
+  const signOut = async () => {
+    // Local authority clears before the server responds. Keep stale route
+    // guards from overwriting the eventual revocation result during that gap.
+    setSigningOut(true);
+    const result = await authService.logout();
+    await navigate(result.serverRevoked ? '/login' : '/login?logout=unconfirmed', {replace: true, flushSync: true});
+    setSigningOut(false);
+  };
+  if (signingOut) return <main role="status" className="p-8 text-center">Signing out…</main>;
   return (
-    <Router>
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/login" element={<Login />} />
@@ -156,7 +166,7 @@ export default function App() {
 
           <Route path="/*" element={
             <ProtectedRoute>
-              <AppLayout>
+              <AppLayout onSignOut={signOut}>
                 <Routes>
                   <Route path="/no-access" element={<NoAccess />} />
                   <Route path="/" element={<DashboardRoute />} />
@@ -383,6 +393,20 @@ export default function App() {
           } />
         </Routes>
       </Suspense>
-    </Router>
   );
+}
+
+// Keep one history owner for links, programmatic navigation and Back/Forward.
+// Feature routes and access checks remain inside the existing route tree.
+const router = createBrowserRouter([{
+  path: '*',
+  element: <ApplicationRoutes />,
+  errorElement: <main role="alert" className="mx-auto max-w-lg space-y-4 p-8">
+    <h1 className="text-xl font-semibold">This page could not be opened</h1>
+    <a className="btn-secondary inline-block" href="/">Return to the dashboard</a>
+  </main>,
+}]);
+
+export default function App() {
+  return <RouterProvider router={router} />;
 }
