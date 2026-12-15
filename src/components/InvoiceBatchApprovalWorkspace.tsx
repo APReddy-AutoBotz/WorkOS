@@ -14,6 +14,7 @@ import { OverdueMessageFields, StageDeadline } from './StageDeadline';
 import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 import { InvoiceReviewActions } from './InvoiceReviewActions';
+import type { WorkStage } from '../services/workApprovals';
 import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
@@ -167,7 +168,10 @@ const InvoiceApprovalEngagement = ({
       window.removeEventListener('storage', check);
     };
   }, [engagementId]);
-  const run = async (fn: (c: RateContext) => Promise<void>) => {
+  const run = async (
+    fn: (c: RateContext) => Promise<void>,
+    failure = 'The operation could not be confirmed. Read the original receipt if offered; otherwise reload.',
+  ) => {
     if (inFlight.current) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
@@ -187,9 +191,7 @@ const InvoiceApprovalEngagement = ({
       await fn(c);
     } catch {
       if (mounted.current && generation.current === n)
-        setNotice(
-          'The operation could not be confirmed. Read the original receipt if offered; otherwise reload.',
-        );
+        setNotice(failure);
     } finally {
       if (mounted.current && generation.current === n) {
         inFlight.current = false;
@@ -205,8 +207,15 @@ const InvoiceApprovalEngagement = ({
     setCorrectionNext(result.nextAfter);
     if(!result.drafts.length)setNotice('No correction drafts on this page.');
   });
+  const retireInspection = () => {
+    setSource(null);
+    setConfirmed(false);
+  };
   const load = (recoverBatchId?: string) =>
     void run(async (c) => {
+      retireInspection();
+      setInspected(null);
+      setLoaded(false);
       const [a, b, recovered] = await Promise.all([
         invoiceBatchApprovals.load(engagementId, c), invoiceDrafts.list(c),
         recoverBatchId ? invoiceBatchApprovals.source(recoverBatchId, c) : Promise.resolve(null),
@@ -225,11 +234,9 @@ const InvoiceApprovalEngagement = ({
       setBatchId(draft?.id ?? '');
       setSource(draft);
       setSelected('');
-      setInspected(null);
-      setConfirmed(false);
       setRequestReason('');
       if (recoverBatchId && !draft) setNotice('The withdrawn review’s invoice is no longer a Draft. Inspect its current review state.');
-    });
+    }, 'Invoice batches and reviews could not be loaded. Load them again before continuing.');
   const moreDrafts = () => {
     if (draftNext)
       void run(async (c) => {
@@ -252,11 +259,11 @@ const InvoiceApprovalEngagement = ({
   const inspectSource = () => {
     if (batchId)
       void run(async (c) => {
+        retireInspection();
         const x = await invoiceBatchApprovals.source(batchId, c);
         if (x.engagementId !== engagementId) throw Error('Engagement changed');
         setSource(x);
-        setConfirmed(false);
-      });
+      }, 'The draft could not be inspected. Inspect it again and check the lines and total before submitting.');
   };
   const inspect = () => {
     setInspected(null);
@@ -365,6 +372,8 @@ const InvoiceApprovalEngagement = ({
       },
     });
   };
+  const selectedPolicy = effectivePolicy?.id === policyId ? effectivePolicy : null;
+  const trimmedReason = requestReason.trim();
   const readyToRequest =
     source &&
     source.id === batchId &&
@@ -372,9 +381,9 @@ const InvoiceApprovalEngagement = ({
     source.current &&
     source.lineCount > 0 &&
     confirmed &&
-    policyId &&
-    effectivePolicy?.id === policyId &&
-    requestReason.trim().length >= 3;
+    selectedPolicy &&
+    trimmedReason.length >= 3 &&
+    trimmedReason.length <= 1000;
   const request = () => {
     if (!readyToRequest) return;
     perform({
@@ -385,7 +394,7 @@ const InvoiceApprovalEngagement = ({
         expectedPolicyId: policyId,
         expectedLineCount: source.lineCount,
         expectedLineageHash: source.lineageHash,
-        reason: requestReason.trim(),
+        reason: trimmedReason,
       },
     });
   };
@@ -563,17 +572,19 @@ const InvoiceApprovalEngagement = ({
             </fieldset>
           )}
           {canSubmit && (
-            <fieldset disabled={busy || !!pending}>
-              <legend>Submit an inspected invoice Draft</legend>
-              <label>
+            <fieldset disabled={busy || !!pending} className="billing-review min-w-0 space-y-4 rounded-xl border border-border-light bg-white p-4">
+              <legend className="px-1">Submit an inspected invoice Draft</legend>
+              <label className="block">
                 Draft
                 <select
                   aria-label="Invoice approval Draft"
                   value={batchId}
                   onChange={(e) => {
                     setBatchId(e.target.value);
-                    setSource(null);
-                    setConfirmed(false);
+                    retireInspection();
+                    setRequestReason('');
+                    setPolicyId('');
+                    setNotice('');
                   }}
                 >
                   <option value="">Choose a Draft</option>
@@ -592,35 +603,59 @@ const InvoiceApprovalEngagement = ({
                     ))}
                 </select>
               </label>
-              <button type="button" onClick={()=>findCorrections(null)}>Find correction drafts</button>
-              {correctionNext && <button type="button" onClick={()=>findCorrections(correctionNext)}>More correction drafts</button>}
-              {draftNext && (
-                <button type="button" onClick={moreDrafts}>
-                  More invoice Drafts
-                </button>
-              )}
-              <button type="button" disabled={!batchId} onClick={inspectSource}>
-                Inspect invoice Draft source
-              </button>
+              <div className="billing-actions">
+                <button type="button" disabled={!batchId} onClick={inspectSource}>Inspect invoice Draft source</button>
+                <button type="button" onClick={() => findCorrections(null)}>Find correction drafts</button>
+                {correctionNext && (
+                  <button type="button" onClick={() => findCorrections(correctionNext)}>More correction drafts</button>
+                )}
+                {draftNext && <button type="button" onClick={moreDrafts}>More invoice Drafts</button>}
+              </div>
               {source && (
-                <section aria-label="Inspected invoice Draft source">
-                  <p>
-                    {source.lineCount} retained lines · {source.currency} {source.total} · current{' '}
-                    {String(source.current)} · client {source.clientId} · contract {source.contractId} ·{' '}
-                    {source.periodStart}–{source.periodEnd} by {source.periodBasis}.
+                <section aria-label="Inspected invoice Draft source" className="min-w-0 space-y-3 rounded-lg bg-slate-50 p-3 text-sm">
+                  <p className="flex flex-wrap items-baseline justify-between gap-2">
+                    <strong className="text-xl tabular-nums text-heading">{source.currency} {source.total}</strong>
+                    <span>{source.lineCount} retained {source.lineCount === 1 ? 'line' : 'lines'} · {source.state}</span>
                   </p>
-                  <ul>
+                  {(!source.current || source.state !== 'Draft') && (
+                    <p role="status">This draft is no longer current. Reload the batches and reviews.</p>
+                  )}
+                  <dl className="grid gap-3 border-y border-slate-200 py-3 sm:grid-cols-2">
+                    <div>
+                      <dt className="font-semibold text-heading">Batch</dt>
+                      <dd>{source.id}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-heading">
+                        {source.periodBasis === 'WORK_DATE' ? 'Work date' : 'Eligibility date'}
+                      </dt>
+                      <dd>{source.periodStart}{source.periodStart !== source.periodEnd && ' to ' + source.periodEnd}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-heading">Client</dt>
+                      <dd>{source.clientId}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-heading">Contract</dt>
+                      <dd>{source.contractId}</dd>
+                    </div>
+                  </dl>
+                  <ul className="divide-y divide-slate-200">
                     {source.lines.map((x) => (
-                      <li key={x.id}>
-                        Item {x.itemId} version {x.itemVersion} · event {x.eventId} ·{' '}
-                        {invoiceReviewLineDescription(x)}{' '}
-                        · {x.currency} {x.amount}
+                      <li key={x.id} className="space-y-1 py-2">
+                        <div className="flex flex-wrap justify-between gap-2 font-semibold text-heading">
+                          <span className="first-letter:uppercase">{invoiceReviewLineDescription(x)}</span>
+                          <span className="tabular-nums">{x.currency} {x.amount}</span>
+                        </div>
+                        <p className="text-slate-600">Item {x.itemId} version {x.itemVersion} · event {x.eventId}</p>
                       </li>
                     ))}
                   </ul>
-                  <label>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 border-t border-slate-200 pt-2">
                     <input
                       type="checkbox"
+                      className="size-5 shrink-0"
+                      disabled={!source.current || source.state !== 'Draft'}
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
@@ -628,7 +663,7 @@ const InvoiceApprovalEngagement = ({
                   </label>
                 </section>
               )}
-              <label>
+              <label className="block">
                 Review policy
                 <select
                   aria-label="Invoice batch review policy"
@@ -647,7 +682,23 @@ const InvoiceApprovalEngagement = ({
                   )}
                 </select>
               </label>
-              <label>
+              {selectedPolicy && (
+                <section aria-label="Invoice review route" className="min-w-0 space-y-2 rounded-lg border border-border-light p-3 text-sm">
+                  <p className="font-semibold text-heading">
+                    Policy version {selectedPolicy.sequence} · effective {selectedPolicy.effectiveFrom} UTC
+                  </p>
+                  <ol className="grid gap-2 text-slate-700 sm:grid-cols-2">
+                    {(selectedPolicy.definition as { stages: WorkStage[] }).stages.map((stage, index) => (
+                      <li key={index} className="min-w-0 rounded-lg bg-slate-50 p-2">
+                        <strong className="block text-heading">Stage {index + 1} · {stage.role}</strong>
+                        {stage.userId}
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="text-sm">Submission moves this draft to Under Review. It does not export the invoice.</p>
+                </section>
+              )}
+              <label className="block">
                 Request reason
                 <input
                   aria-label="Invoice approval request reason"
@@ -655,6 +706,7 @@ const InvoiceApprovalEngagement = ({
                   onChange={(e) => setRequestReason(e.target.value)}
                 />
               </label>
+              {trimmedReason.length > 1000 && <p role="alert">Use at most 1,000 characters for the request reason.</p>}
               <button type="button" disabled={!readyToRequest} onClick={request}>
                 Submit invoice Draft for review
               </button>

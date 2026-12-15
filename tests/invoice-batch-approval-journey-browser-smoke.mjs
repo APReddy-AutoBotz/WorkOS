@@ -1059,6 +1059,58 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByLabel('I inspected the retained lineage and control total').check();
           await ui.getByLabel('Invoice batch review policy').selectOption(policy.id);
           await ui.getByLabel('Invoice approval request reason').fill('Synthetic review');
+          const submitDraft = ui.getByRole('button', { name: 'Submit invoice Draft for review' });
+          const sourceRegion = ui.getByRole('region', { name: 'Inspected invoice Draft source' });
+          const approvalReason = ui.getByLabel('Invoice approval request reason');
+          const reviewPolicy = ui.getByLabel('Invoice batch review policy');
+          const lineageCheck = ui.getByLabel('I inspected the retained lineage and control total');
+          const inspectDraft = ui.getByRole('button', { name: 'Inspect invoice Draft source' });
+          assert.equal(await submitDraft.isEnabled(), true);
+          const routeSummary = ui.getByRole('region', { name: 'Invoice review route' });
+          await routeSummary.getByText('Policy version ' + policy.sequence + ' · effective ' + policy.effectiveFrom + ' UTC').waitFor();
+          const reviewers = routeSummary.getByRole('listitem');
+          assert.equal(await reviewers.count(), 2);
+          for (const [index, account] of [ids.manager, ids.second].entries()) {
+            const reviewer = reviewers.nth(index);
+            assert.equal(await reviewer.locator('strong').textContent(), 'Stage ' + (index + 1) + ' · Admin');
+            assert.ok((await reviewer.innerText()).includes(account.id));
+          }
+          assert.ok((await sourceRegion.innerText()).includes(source.batch.currency + ' ' + source.batch.total));
+          const draftForm = ui.getByRole('group', { name: 'Submit an inspected invoice Draft' });
+          const previousViewport = p.viewportSize();
+          await p.setViewportSize({ width: 360, height: 740 });
+          await sourceRegion.getByText(draft.batch.id, { exact: true }).waitFor();
+          assert.ok(await draftForm.evaluate(node => node.scrollWidth <= node.clientWidth &&
+            node.getBoundingClientRect().right <= window.innerWidth), 'draft controls and evidence fit a narrow screen');
+          await p.setViewportSize(previousViewport);
+          await p.route('**' + approvalRoute + '/sources/' + draft.batch.id,
+            route => route.abort('failed'), { times: 1 });
+          await inspectDraft.click();
+          await ui.getByRole('status').filter({ hasText: /draft could not be inspected/ }).waitFor();
+          assert.equal(await submitDraft.isDisabled(), true, 'failed reinspection must retire the previous confirmation');
+          assert.equal(await sourceRegion.count(), 0);
+          assert.equal(await approvalReason.inputValue(), 'Synthetic review');
+          await inspectDraft.click();
+          await sourceRegion.waitFor();
+          assert.equal(await lineageCheck.isChecked(), false);
+          assert.equal(await submitDraft.isDisabled(), true);
+          await lineageCheck.check();
+          assert.equal(await submitDraft.isEnabled(), true);
+          await ui.getByLabel('Invoice approval Draft').selectOption('');
+          assert.equal(await approvalReason.inputValue(), '');
+          assert.equal(await reviewPolicy.inputValue(), '');
+          assert.equal(await routeSummary.count(), 0);
+          await ui.getByLabel('Invoice approval Draft').selectOption(draft.batch.id);
+          await inspectDraft.click();
+          await sourceRegion.waitFor();
+          assert.equal(await lineageCheck.isChecked(), false);
+          await lineageCheck.check();
+          await reviewPolicy.selectOption(policy.id);
+          await approvalReason.fill('a'.repeat(1001));
+          assert.equal(await submitDraft.isDisabled(), true);
+          await ui.getByRole('alert').filter({ hasText: '1,000 characters' }).waitFor();
+          await approvalReason.fill('Synthetic review');
+          assert.equal(await submitDraft.isEnabled(), true);
           let accepted, notify;
           const done = new Promise((resolve) => {
             notify = resolve;
