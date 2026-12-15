@@ -355,6 +355,46 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
           .selectOption('synthetic-category-current');
         const lockPeriod = controls.getByRole('button', { name: 'Financially lock period' });
         const reasonField = controls.getByLabel('Financial transition reason');
+        const guarded = () => admin.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
+        const profile = admin.getByRole('link', { name:'Edit organization profile' });
+        const periodDeparture = admin.getByRole('dialog', { name:'Leave financial period controls?' });
+        assert.equal(await guarded(), false, 'inspection alone is read only');
+        await reasonField.fill(' x ');
+        assert.equal(await guarded(), true, 'even an incomplete reason belongs to the current administrator');
+        await profile.click();
+        await periodDeparture.getByText(/unsaved financial transition reason/).waitFor();
+        await admin.keyboard.press('Escape');
+        assert.equal(await reasonField.inputValue(), ' x ');
+        const cancelReload = admin.waitForEvent('dialog').then(async dialog => {
+          assert.equal(dialog.type(), 'beforeunload');
+          await dialog.dismiss();
+        });
+        await Promise.all([cancelReload, admin.evaluate(() => location.reload())]);
+        assert.equal(await reasonField.inputValue(), ' x ');
+        assert.equal(periodWrites.length, 0);
+        const threshold = admin.getByLabel('Over-allocation Trigger (%)', { exact:true });
+        const saved = await threshold.inputValue();
+        await threshold.fill(saved === '116' ? '117' : '116');
+        await profile.click();
+        const both = admin.getByRole('dialog', {name:'Leave Administration?'});
+        await both.getByText(/deployment rules/).waitFor();
+        await both.getByText(/unsaved financial transition reason/).waitFor();
+        await both.getByRole('button', {name:'Keep editing'}).click();
+        await threshold.fill(saved);
+        await reasonField.clear();
+        assert.equal(await guarded(), false);
+        await reasonField.fill('Discard this synthetic reason');
+        await profile.click();
+        await periodDeparture.getByRole('button', {name:'Discard edits and leave'}).click();
+        await admin.waitForURL('**/admin/organization-profile');
+        await admin.goBack();
+        await admin.waitForURL('**/tests/fixtures/settings-outcomes.html');
+        await controls.getByLabel('Reporting date').fill(fx.today);
+        await controls.getByRole('button', { name:'Inspect reporting periods' }).click();
+        await controls.getByLabel('Reporting period', { exact:true }).selectOption('synthetic-category-current');
+        assert.equal(await reasonField.inputValue(), '');
+        assert.equal(await guarded(), false);
+        assert.equal(periodWrites.length, 0);
         await reasonField.fill(' x ');
         assert.equal(await lockPeriod.isDisabled(), true);
         await reasonField.fill('Synthetic financial close');
@@ -369,8 +409,26 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.equal(await reasonField.inputValue(), 'Synthetic financial close');
         assert.equal(periodWrites.length, 0);
         await lockPeriod.click();
+        let releaseLock;
+        const heldLock = new Promise(resolve => { releaseLock = resolve; });
+        await admin.route('**/financial-periods/synthetic-category-current/transitions', async route => {
+          await heldLock;
+          await route.continue();
+        }, {times:1});
         await periodReview.getByRole('button',{name:'Confirm lock'}).click();
+        try {
+          await controls.getByText('Checking the reporting period…').waitFor();
+          assert.equal(await guarded(), true);
+          await profile.click();
+          await periodDeparture.getByText(/period change is in progress/).waitFor();
+          await periodDeparture.getByRole('button', {name:'Leave Administration'}).waitFor();
+          await periodDeparture.getByRole('button', {name:'Keep editing'}).click();
+          assert.equal(periodWrites.length, 1);
+        } finally {
+          releaseLock();
+        }
         await controls.getByText(/is now Financially Locked/).waitFor();
+        assert.equal(await guarded(), false, 'a verified transition releases the warning');
         assert.deepEqual(periodWrites.map(x=>x.action), ['lock']);
 
         const lockResponse = reply(base + '/valuations', 'POST');
@@ -891,6 +949,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await closePeriod.click();
         await admin.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
         await periodReview.waitFor({state:'hidden'});
+        assert.equal(await guarded(), false, 'a scope switch retires the old reason');
         assert.equal(await reasonField.count(),0);
         assert.equal(periodWrites.length,2);
         await controls.getByLabel('Reporting date').fill(fx.today);

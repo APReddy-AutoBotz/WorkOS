@@ -208,6 +208,8 @@ This change does not rewrite previous publications. If a name or status changed 
 
 Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Check that cancel and Escape leave the period untouched, a scope change clears the review and each confirmation sends one transition. Verify locked valuation rejection and the final Closed state using synthetic records only.
 
+Enter a transition reason and dismiss a browser reload. Follow a link to another tool, first with only the reason and then with unsaved business rules as well. Check that one dialog explains both when applicable. Staying preserves the inputs. Confirm departure and return with Back. The reason must be empty and the request count unchanged. Hold a lock request open and verify the warning explains that leaving cannot cancel it. A verified change releases the warning. An interrupted comparison stays protected until dismissed, including after a cancelled scope switch.
+
 The same suite checks the [period comparison](../../src/components/admin/FinancialPeriodOutcome.tsx) at 375 pixels. Interrupt the closure response and the first read. A later check must use the original scope, owner, period identity and dates. Verify that an unchanged revision, a matching revision and a later change produce distinct results. Repeat from two tabs. A 409 remains a refusal even when the other tab reached the requested status. Switching scope while a read is pending must clear the comparison.
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.

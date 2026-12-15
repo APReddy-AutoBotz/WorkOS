@@ -8,12 +8,13 @@ type Props = {
   isCurrent: () => boolean;
   onDiscard: () => void;
   stayLabel?: string;
+  leaveLabel?: string;
   reviewOpen?: boolean;
   recordParam?: string;
   canDiscard?: boolean;
 };
 
-export function WorkspaceDepartureReview({enabled, title, children, isCurrent, onDiscard, stayLabel = 'Keep editing', reviewOpen, recordParam, canDiscard = true}: Props) {
+export function WorkspaceDepartureReview({enabled, title, children, isCurrent, onDiscard, stayLabel = 'Keep editing', leaveLabel = 'Discard edits and leave', reviewOpen, recordParam, canDiscard = true}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   const {pathname, search} = useLocation();
@@ -70,7 +71,7 @@ export function WorkspaceDepartureReview({enabled, title, children, isCurrent, o
     <div className="flex flex-wrap justify-end gap-2 border-t border-border-light bg-bg-secondary p-4">
       <button type="button" className="btn-secondary min-h-11" onClick={() => resolve(false)}>{stayLabel}</button>
       <button type="button" disabled={!canDiscard} className="min-h-11 rounded-lg bg-red-700 px-4 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
-        onClick={() => resolve(true)}>Discard edits and leave</button>
+        onClick={() => resolve(true)}>{leaveLabel}</button>
     </div>
   </dialog>;
 }
