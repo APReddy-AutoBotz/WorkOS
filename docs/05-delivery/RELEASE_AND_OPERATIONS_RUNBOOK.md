@@ -107,7 +107,7 @@ Deploy the server before the web bundle. The POST page reader has no write side 
 
 Run `npm run test:standard-profile-browser` with disposable fixtures. Delay the terminology response, select a region, type a client name into a new entry or search the approval queue. Release the response. Expect the updated label with the same selection, input and focus. Check that the dashboard report and initial approval page each load once.
 
-Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. The three workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.
+Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. These workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.
 
 ## Verify delivery commands
 
@@ -146,6 +146,8 @@ Use **Current → Export weekly CSV** with utilization and export rights. Compar
 Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm run test:native-forecast-postgres` and `npm run test:standard-profile` against synthetic data. Confirm the original Reports Center and selected-plan downloads as well. Roll back the web client and API together. Existing file versions, history and receipts remain readable. No migration or correction to past exports is required.
 
 ## Verify administration workspace
+
+After building the frontend, run `node tests/permission-preview-journey-browser-smoke.mjs` against a disposable database. Hold the terminology response while opening Administration. Refuse the first permission configuration read and edit a threshold. When the catalog label updates, verify the edit remains and the failed read waits for **Reload Permission Settings**. A session or scope change still invalidates access. Rolling back the shell restores the prior remount behavior, so save drafts before reloading.
 
 If setup checks are unavailable, keep the current draft open and use **Retry setup checks**. This reads the selected organization and legal entity again without reloading other panels or saving business rules. A missing result gives no assurance of readiness. If access is restricted, check the active role and settings management permission. After a scope change request, reload Administration to inspect the selected scope.
 
