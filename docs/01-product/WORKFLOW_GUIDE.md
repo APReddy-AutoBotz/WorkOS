@@ -155,7 +155,7 @@ Project, allocation and timesheet CSVs accept true/false, yes/no, y/n and 1/0 in
 
 ### Save commercial terms and review rates
 
-If you start another draft, discard changes or choose **Reload workspace**, the editor asks before clearing your changes. Choose **Keep editing** or press Escape to return. A published revision leaves an open draft in place. Reload after finishing it to see current terms. Your browser may also warn you when you reload or close the tab. Save before leaving the workspace or switching roles or organizations. Unsaved entries stay in this tab only.
+If you start another draft, discard changes or choose **Reload workspace**, the editor asks before clearing your changes. Choose **Keep editing** or press Escape to return. A published revision leaves an open draft in place. Reload after finishing it to see current terms. When following a link or using Back or Forward, choose **Keep editing** to stay or **Discard edits and leave** to abandon the local copy. If a save is pending or needs review, **Stay here** keeps the form available. Leaving cannot cancel a request you already sent. Check the server records before trying again. Your browser may also warn you when you reload or close the tab. Save before switching roles or organizations. Unsaved entries stay in this tab only.
 
 If a commercial draft save has an uncertain outcome, reload the workspace and inspect the server records before creating another draft. If that read fails, use **Retry workspace**.
 

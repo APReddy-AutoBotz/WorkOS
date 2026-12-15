@@ -1,3 +1,4 @@
+import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
 import {CommercialDraftReview} from '../components/CommercialDraftReview';
 import {FixedFeeEffort} from './FixedFeeEffort';
 import {ServicePeriodReview} from './ServicePeriodReview';
@@ -27,7 +28,7 @@ import {InvoiceBatchApprovalWorkspace} from '../components/InvoiceBatchApprovalW
 import {InvoiceDraftWorkspace} from '../components/InvoiceDraftWorkspace';
 import {GovernedTmWorkspace} from '../components/GovernedTmWorkspace';
 import {TmBillingEligibilityWorkspace} from '../components/TmBillingEligibilityWorkspace';
-import {cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode} from 'react';
+import {cloneElement, Fragment, isValidElement, startTransition, useEffect, useId, useRef, useState, type FormEvent, type ReactNode} from 'react';
 import {PageHeader} from '../components/ui/PageHeader';
 import {RateCandidates} from '../components/RateCandidates';
 import {termPluralTitle, termTitle} from '../config/terminology';
@@ -101,6 +102,13 @@ const Field = ({label, children}: {label: string; children: ReactNode; key?: str
 };
 
 export const CommercialDraftingWorkspace = () => {
+  // An immediate history change can keep this route mounted across a confirmed exit.
+  const [visit, setVisit] = useState(0);
+  const discard = () => startTransition(() => setVisit(value => value + 1));
+  return <Fragment key={visit}><DraftingEditor onDeparture={discard}/></Fragment>;
+};
+
+const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
   const generation = useRef(0);
   const detailSequence = useRef(0);
   const draftLease = useRef(0);
@@ -366,6 +374,17 @@ export const CommercialDraftingWorkspace = () => {
   </>;
 
   return <div className="mx-auto max-w-7xl pb-12">
+    {canManage && <WorkspaceDepartureReview enabled={Boolean(draft && needsReview(state))} title="Leave commercial drafting?"
+      reviewOpen={Boolean(action)} stayLabel={state.saving || state.uncertain ? 'Stay here' : 'Keep editing'}
+      isCurrent={() => !discardStale(state) && live.current.draft?.lease === draft?.lease && needsReview(live.current)}
+      onDiscard={() => {
+        ++generation.current;
+        onDeparture();
+      }}>
+      <p>Leaving will discard the local copy of this commercial draft. You can’t undo this.</p>
+      {state.saving && <p className="rounded-lg bg-amber-50 p-3 text-amber-950">A save is in progress. Leaving won’t cancel it. Check the server records before trying again.</p>}
+      {state.uncertain && <p className="rounded-lg bg-amber-50 p-3 text-amber-950">The last save needs review. Check the server records before trying again.</p>}
+    </WorkspaceDepartureReview>}
     {action && <CommercialDraftReview reload={action === 'reload'} uncertain={Boolean(state.uncertain)}
       destination={action === 'reload' || action === 'discard' ? undefined : draftTitle(action, state.review?.source?.value?.number)}
       onKeep={() => resolveReview(false)} onDiscard={() => resolveReview(true)}/>}

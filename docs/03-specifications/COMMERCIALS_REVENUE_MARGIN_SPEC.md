@@ -27,6 +27,8 @@ WorkOS deterministically resolves commercial terms, values approved evidence acr
 
 In the commercial draft editor, compare entered values with the initial blank or prefilled terms. Include document links and nested schedules. Before replacing, discarding or reloading a changed contract, revision, engagement, purchase order or milestone, show the consequence and focus the safe choice. Cancellation preserves the editor. Confirmation applies only to the reviewed action in the same active scope. A server publication must leave any other open draft available for review.
 
+Review an in-app departure through a link or browser history before abandoning changes. Preserve edits on cancellation and same-page jumps. A confirmation must retire only the current visit, including when the user immediately returns. During a pending or unconfirmed save, explain that leaving cannot cancel a submitted operation. Either dialog choice must recheck session ownership. Access redirects take priority. Keep only one discard review open at a time.
+
 Request the browser’s exit warning for changed drafts, pending submissions and uncertain outcomes. Never persist local terms for recovery or automatically repeat a submission. Access loss clears private data immediately. If a save needs reconciliation, discarding the editor must keep creation disabled until a successful server read.
 
 ### Fixed-fee contract schedules

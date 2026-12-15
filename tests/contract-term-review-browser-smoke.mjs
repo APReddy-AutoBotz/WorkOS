@@ -90,6 +90,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button(manager,'New purchase order').click();
       const localOrder = manager.getByLabel('Purchase order number', {exact:true});
       await localOrder.fill('SYN-LOCAL-ORDER');
+      await manager.getByRole('link', {name:'Leave editor'}).click();
+      await manager.getByRole('dialog', {name:'Leave commercial drafting?'}).getByRole('button', {name:'Keep editing'}).click();
+      assert.equal(await localOrder.inputValue(), 'SYN-LOCAL-ORDER');
       const publication=manager.waitForResponse(response=>response.request().method()==='POST'
         && new URL(response.url()).pathname.endsWith(`${base}/term-reviews/${reviewId}/publish`));
       await button(manager,'Publish reviewed contract revision').click();

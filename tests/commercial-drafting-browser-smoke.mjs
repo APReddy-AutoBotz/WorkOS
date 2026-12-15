@@ -52,7 +52,82 @@ const confirmDiscard = async () => {
   await button('Discard draft').click();
   await review.getByRole('button', {name:'Discard changes', exact:true}).click();
 };
+const departure = page.getByRole('dialog', {name:'Leave commercial drafting?'});
+const leaveEditor = page.getByRole('link', {name:'Leave editor'});
+const stayHere = departure.getByRole('button', {name:'Keep editing'});
+const leaveNow = departure.getByRole('button', {name:'Discard edits and leave'});
+const previousPage = () => page.evaluate(() => window.history.back());
+const nextPage = () => page.evaluate(() => window.history.forward());
 try {
+  await boot();
+  const editorUrl = page.url();
+  await button('New contract / SOW').click();
+  const contractName = form('New contract / SOW').getByLabel('Contract name', {exact:true});
+  await contractName.fill('Synthetic local agreement');
+  const cleanReads = await calls();
+  await leaveEditor.press('Enter');
+  await flush();
+  assert.equal(await departure.count(), 1, 'following a link must preserve unsaved commercial terms for review');
+  await stayHere.waitFor();
+  assert.equal(await stayHere.evaluate(el => document.activeElement === el), true);
+  await capture('retired-leave', 'Discard edits and leave');
+  await page.keyboard.press('Escape');
+  await departure.waitFor({state:'detached'});
+  assert.equal(await leaveEditor.evaluate(el => document.activeElement === el), true);
+  assert.equal(await contractName.inputValue(), 'Synthetic local agreement');
+  await page.getByRole('link', {name:'Jump to history'}).click();
+  await page.waitForURL(editorUrl + '#history');
+  assert.equal(await departure.count(), 0);
+  await leaveEditor.click();
+  await stayHere.waitFor();
+  await invoke(['retired-leave']);
+  await stayHere.click();
+  assert.equal(await contractName.inputValue(), 'Synthetic local agreement');
+  await noDispatch(cleanReads, 'navigation cannot submit an unfinished contract');
+  await leaveEditor.click();
+  await leaveNow.click();
+  await page.waitForURL(baseUrl + '/draft-preview');
+  await previousPage();
+  await page.waitForURL(editorUrl + '#history');
+  const returnRead = await pending('workspace', cleanReads.at(-1).id);
+  await settle(returnRead, workspace());
+  await ready();
+  assert.equal(await page.locator('form').count(), 0, 'immediate Back must not restore discarded drafts');
+  await button('New purchase order').click();
+  const orderNumber = form('New purchase order').getByLabel('Purchase order number');
+  await orderNumber.fill('LOCAL-PO');
+  await nextPage();
+  await stayHere.click();
+  await page.waitForURL(editorUrl + '#history');
+  assert.equal(await orderNumber.inputValue(), 'LOCAL-PO');
+  await orderNumber.fill('');
+  await nextPage();
+  await page.waitForURL(baseUrl + '/draft-preview');
+  const previousRead = await lastId();
+  await page.getByRole('link', {name:'Return to drafts'}).click();
+  await settle(await pending('workspace', previousRead), workspace());
+  await ready();
+  await button('New purchase order').click();
+  await orderNumber.fill('SECOND-PO');
+  await previousPage();
+  await stayHere.click();
+  await page.waitForURL(editorUrl);
+  assert.equal(await orderNumber.inputValue(), 'SECOND-PO');
+  await button('Discard draft').click();
+  await review.waitFor();
+  const rollback = page.waitForURL(baseUrl + '/draft-preview');
+  await previousPage();
+  await rollback;
+  await page.waitForURL(editorUrl);
+  await flush();
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'browser history cannot stack a second review');
+  await review.getByRole('button', {name:'Keep editing'}).click();
+  assert.equal(await orderNumber.inputValue(), 'SECOND-PO');
+  await previousPage();
+  await leaveNow.click();
+  await page.waitForURL(baseUrl + '/draft-preview');
+  assert((await calls()).every(call => call.method === 'GET'));
+
   await boot();
   await button('New contract / SOW').click();
   const nameField = form('New contract / SOW').getByLabel('Contract name', {exact:true});
@@ -116,6 +191,8 @@ try {
   const reread = await pending('workspace', originCalls.at(-1).id);
   assert.equal(reread.method, 'GET');
   assert.equal((await calls()).length, originCalls.length + 1);
+  // A synthetic double click can dispatch the read before React commits the loading state.
+  await page.locator('form').waitFor({state:'detached'});
   await settle(reread, workspace());
   await ready();
   assert.equal(await page.locator('form').count(), 0);
@@ -420,6 +497,90 @@ try {
     assert.equal((await calls()).filter(call => call.method === 'POST').length, writesBeforeReload);
   }
 
+  // While the user reviews a departure, the original operation still owns its result.
+  await boot();
+  await startContract();
+  await button('Save draft').click();
+  const pendingWrite = await pending('create-contract');
+  await leaveEditor.click();
+  await departure.getByText('A save is in progress.', {exact:false}).waitFor();
+  await settle(pendingWrite, undefined, 'network');
+  await departure.getByText('The last save needs review.', {exact:false}).waitFor();
+  await departure.getByRole('button', {name:'Stay here'}).click();
+  assert.equal(await button('Save draft').isDisabled(), true);
+  assert.equal(await button('New engagement').isDisabled(), true);
+  assert.equal((await calls()).filter(call => call.method === 'POST').length, 1);
+  await leaveEditor.click();
+  await leaveNow.click();
+  await page.waitForURL(baseUrl + '/draft-preview');
+  await previousPage();
+  const postReviewRead = await pending('workspace', pendingWrite.id);
+  await settle(postReviewRead, workspace());
+  await ready();
+  assert.equal(await page.locator('form').count(), 0);
+  assert.equal((await calls()).filter(call => call.method === 'POST').length, 1);
+
+  await startContract();
+  await button('Save draft').click();
+  const savingDraft = await pending('create-contract', postReviewRead.id);
+  await leaveEditor.click();
+  await departure.getByText('A save is in progress.', {exact:false}).waitFor();
+  await capture('before-receipt', 'Discard edits and leave');
+  await settle(savingDraft, createdDetail);
+  const confirmedRead = await pending('workspace', savingDraft.id);
+  await settle(confirmedRead, workspace());
+  await ready();
+  await departure.waitFor({state:'detached'});
+  await invoke(['before-receipt']);
+  await flush();
+  assert.equal(page.url(), editorUrl, 'superseded confirmation cannot navigate after a receipt');
+  assert.equal(await warnsOnExit(), false);
+  await leaveEditor.click();
+  await page.waitForURL(baseUrl + '/draft-preview');
+
+  await boot();
+  await startContract();
+  await leaveEditor.click();
+  await stayHere.waitFor();
+  await capture('before-identity-change', 'Discard edits and leave');
+  await page.evaluate(() => window.commercialHarness.identity('replacement'));
+  await blocked();
+  await departure.waitFor({state:'detached'});
+  await invoke(['before-identity-change']);
+  await flush();
+  assert.equal(page.url(), editorUrl);
+  assert.equal(await warnsOnExit(), false);
+
+  await boot();
+  await startContract();
+  await leaveEditor.click();
+  await stayHere.waitFor();
+  await page.evaluate(() => window.commercialHarness.token('replacement-token', null));
+  await leaveNow.click();
+  await flush();
+  assert.equal(page.url(), editorUrl, 'silent token replacement invalidates a departure confirmation');
+  assert.equal(await page.locator('form').count(), 0, 'private terms cannot remain visible after a stale confirmation');
+
+  await boot();
+  await startContract();
+  await button('Save draft').click();
+  const lateWrite = await pending('create-contract');
+  await leaveEditor.click();
+  await departure.getByText('A save is in progress.', {exact:false}).waitFor();
+  await leaveNow.click();
+  await page.waitForURL(baseUrl + '/draft-preview');
+  await previousPage();
+  const readBack = await pending('workspace', lateWrite.id);
+  await settle(readBack, workspace());
+  await ready();
+  await button('New purchase order').click();
+  await orderNumber.fill('REPLACEMENT-PO');
+  const callsAfterReturn = await calls();
+  await settle(lateWrite, createdDetail);
+  await noDispatch(callsAfterReturn, 'late save cannot refresh or overwrite a new visit');
+  assert.equal(await orderNumber.inputValue(), 'REPLACEMENT-PO');
+  await confirmDiscard();
+
   // No completed read or save may restore content after a scope/access switch.
   const changes = [() => page.evaluate(() => window.commercialHarness.scope({organizationId: 'org-b', legalEntityId: 'legal-b'})),
     () => page.evaluate(() => window.commercialHarness.scope({organizationId: 'org-a', legalEntityId: 'legal-b'}, 'storage')),
@@ -444,6 +605,10 @@ try {
   await open('?strict=1');await page.waitForFunction(() => window.commercialHarness.pending.filter(call => call.kind === 'workspace').length >= 2);const strictRequests = await page.evaluate(() => window.commercialHarness.pending.map(({id}) => ({id})));await settle(strictRequests.at(-1), workspace());await ready();for (const stale of strictRequests.slice(0, -1)) await settle(stale, empty());await flush();await button(`Inspect ${detail.number}`).waitFor();
   await boot();await page.setViewportSize({width: 390, height: 844});await startContract();await flush();assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '390px forms have no horizontal overflow');assert.equal(await page.evaluate(() => window.syntheticCommercialExecuted), undefined);
 
+  await leaveEditor.click();
+  await departure.waitFor();
+  assert(await departure.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await stayHere.click();
   await button('Discard draft').click();
   assert(await review.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
   await capture('stale-confirm', 'Discard changes');
@@ -457,5 +622,5 @@ try {
 
   await collect();assert.deepEqual(errors, []);assert.deepEqual(unexpectedApi, []);assert.deepEqual(unexpectedRemote, []);assert.deepEqual(allUnexpected, []);assert.equal(downloads, 0);
   assert(allCalls.every(call => ['GET','POST'].includes(call.method) && call.url.startsWith('/api/v1/commercial-drafting/')), 'no legacy writes, acceptance or billing mutation exists');
-  console.log('Commercial drafting actual React/service mocked browser journey passed: create contract, commercial/internal/pre-sales engagement, PO, milestone and immutable future revision; commercial draft review, native exit, exact pinned decimal commands, read-only/no-access states, escaped content, failed-load/retry, uncertain-save lock, double-submit/scope/token/generation/selection/unmount/StrictMode races, keyboard and 390px layout.');
+  console.log('Commercial drafting actual React/service mocked browser journey passed: create contract, commercial/internal/pre-sales engagement, PO, milestone and immutable future revision; commercial draft review, native exit, link and browser history navigation, exact pinned decimal commands, read-only/no-access states, escaped content, failed-load/retry, uncertain-save lock, double-submit/scope/token/generation/selection/unmount/StrictMode races, keyboard and 390px layout.');
 } finally {await browser.close();}
