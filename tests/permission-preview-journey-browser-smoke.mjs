@@ -18,6 +18,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     "insert into user_permission_grants(user_id,permission_key) values ($1,'commercial.clients.view') returning id",[target.id],
   );
   await pool.query("delete from role_permissions where role_name='TeamLead' and permission_key='commercial.clients.view'");
+  await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Employee','commercial.fixed_fee_cost.view',true) on conflict(role_name,permission_key) do update set enabled=true");
   await withCommercialApi({databaseUrl,identities,serveStatic:true},async({baseUrl,request,tokenFor})=>{
     const who=await request('/api/auth/me');
     assert.equal(who.status,200);
@@ -182,7 +183,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         const role=panel.getByLabel('Active role to preview');
         await role.selectOption('Employee');
         const adminOnly=panel.getByText('permissions.manage',{exact:true});
-        await panel.getByText('commercial.clients.view',{exact:true}).waitFor();
+        await panel.getByText('commercial.clients.view',{exact:true}).waitFor({timeout:8000});
+        await panel.getByText('commercial.fixed_fee_cost.view',{exact:true}).waitFor();
+        await panel.getByText('View fixed-fee worker costs',{exact:true}).waitFor();
         assert.equal(await adminOnly.count(),0);
         const stale=page.waitForResponse(response=>{
           const url=new URL(response.url());
@@ -193,8 +196,53 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await page.waitForLoadState('networkidle');
         assert.equal(await role.inputValue(),'Employee');
         assert.equal(await adminOnly.count(),0);
-        await role.selectOption('Admin');
+        // A valid result for another account, role or scope must never appear
+        // under the currently selected heading, even after a successful read.
+        const retryPreview=panel.getByRole('button',{name:'Retry preview'});
+        const previewPath='**'+targetPath+'?role=Admin';
+        for (const [index,patch] of [
+          {userId:randomUUID()}, {role:'Employee'}, {organizationId:'another-org'},
+          {legalEntityId:'another-entity'}, {legalEntityId:undefined},
+          {permissions:['permissions.manage','permissions.manage']},
+          {permissions:['permissions.manage','unknown.permission']},
+          {permissions:['permissions.manage',false]}, {permissions:'permissions.manage'},
+        ].entries()){
+          await page.route(previewPath,async route=>{
+            const response=await route.fetch();
+            assert.equal(response.status(),200);
+            const actual=await response.json();
+            await route.fulfill({response,json:{...actual,...patch}});
+          },{times:1});
+          if(!index) await role.selectOption('Admin');
+          else await retryPreview.click();
+          await adminOnly.or(retryPreview).first().waitFor();
+          assert.equal(await adminOnly.count(),0,'Access preview must reject inconsistent result '+index);
+          assert.equal(await panel.getByRole('listitem').count(),0);
+          await panel.getByRole('alert').waitFor();
+        }
+        await retryPreview.click();
+        await adminOnly.waitFor({timeout:8000});
+        for(const value of [scope.organizationId,scope.legalEntityId,target.name])
+          assert.ok((await panel.innerText()).includes(value),'Missing preview account or scope');
+        const refreshPreview=panel.getByRole('button',{name:'Refresh preview'});
+        const previewStarted=Promise.withResolvers(),finishPreview=Promise.withResolvers();
+        await page.route(previewPath,async route=>{
+          previewStarted.resolve();
+          await finishPreview.promise;
+          await route.abort('failed');
+        },{times:1});
+        try {
+          await refreshPreview.click();
+          await Promise.race([previewStarted.promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Preview refresh missing')),8000).unref())]);
+          assert.equal(await panel.getByRole('listitem').count(),0);
+          await panel.getByText('Loading effective permissions…').waitFor();
+        } finally {finishPreview.resolve();}
+        await retryPreview.waitFor();
+        assert.equal(await adminOnly.count(),0);
+        await retryPreview.click();
         await adminOnly.waitFor();
+        assert.equal(await threshold.inputValue(),'117');
+        console.log('Access preview rejected wrong account, role, organization, legal entity and invalid keys. Interrupted refresh hid prior access and recovered by read only.');
 
         const roleToggle=page.getByRole('button',{name:'TeamLead: commercial.clients.view',exact:true});
         assert.equal(await roleToggle.getAttribute('aria-pressed'),'false');

@@ -37,7 +37,7 @@ export function permissionPreview({pool, systemRoles, getEffectivePermissionsFor
       const keys = await getEffectivePermissionsForUser(client, userId.data, role);
       const permissions = keys.filter(key => key !== 'audit.organization.view' || target.organization_audit).sort();
       await client.query('commit');
-      return res.json({userId: userId.data, role, permissions});
+      return res.json({userId: userId.data, role, organizationId, legalEntityId, permissions});
     } catch (error) {
       if (client) await client.query('rollback').catch(() => {});
       console.error('Permission preview unavailable.', error?.code ?? 'UNKNOWN');

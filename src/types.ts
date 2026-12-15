@@ -75,6 +75,7 @@ export interface PermissionUserSummary {
 
 export interface PermissionConfig {
   permissions: PermissionDefinition[];
+  previewPermissionKeys?: PermissionKey[];
   rolePermissions: RolePermissionSetting[];
   userGrants: UserPermissionGrant[];
   users: PermissionUserSummary[];
