@@ -49,6 +49,8 @@ Planners can review assigned percentages at one-, two- and three-month checkpoin
 
 In the employee workspace, load a period to continue a saved draft or correct a rejected timesheet. Each action opens that worker’s saved week in work capture.
 
+**Total hours** includes the entire week, even on days hidden from the current view. Each row shows its own weekly hours. The daily totals below the grid cover the visible rows. On smaller screens the weekly breakdown stacks and each row’s total appears below its fields.
+
 Changing the day or switching between daily and weekly entry keeps your edits. If you choose **Previous week**, **Next week** or **Reload work** with changes pending, choose **Keep editing** or press Escape to stay. Discarding drops local edits across the whole week. It never saves or submits work. After an unconfirmed save, reload and check the stored week before trying again.
 
 If you follow a link, use Back or Forward, or open a different saved week, **Leave this week?** shows the dates of the work you would lose. Choose **Keep editing** to stay. **Discard edits and leave** clears local changes for all seven days. You can reopen the saved version from your workspace. Wait for an active save to finish before leaving.

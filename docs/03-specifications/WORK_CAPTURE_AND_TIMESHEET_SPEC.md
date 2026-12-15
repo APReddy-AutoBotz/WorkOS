@@ -12,6 +12,10 @@ Personal Actions uses the server's Saturday-through-Friday UTC work week. An uns
 
 Workers record reviewable daily or weekly work evidence under buyer-configurable assignment, category, timing, comment and evidence policies.
 
+## Reading hours
+
+Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
+
 ## Leaving an unfinished week
 
 Before following a link, going Back or Forward, or opening another saved week, review unsaved changes on a draft or rejected week. Check the entire Saturday through Friday period, including invalid text on a hidden day. A jump within the same editor preserves edits. Cancellation keeps the local values. Explicit discard retires the editor even on an immediate return. Reopen the week from the server without submitting, resubmitting or altering retained history.
