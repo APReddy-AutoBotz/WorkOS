@@ -87,6 +87,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await button(reviewer,'Publish reviewed contract revision').count(),0);
       assert.equal((await request(base)).body.latestVersion,1);
       await button(manager,'Load contract term reviews').click();
+      await button(manager,'New purchase order').click();
+      const localOrder = manager.getByLabel('Purchase order number', {exact:true});
+      await localOrder.fill('SYN-LOCAL-ORDER');
       const publication=manager.waitForResponse(response=>response.request().method()==='POST'
         && new URL(response.url()).pathname.endsWith(`${base}/term-reviews/${reviewId}/publish`));
       await button(manager,'Publish reviewed contract revision').click();
@@ -94,6 +97,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(published.status(),201,await published.text());
       const {publishedVersionId}=await published.json();
       assert.ok(publishedVersionId);
+      await manager.getByText('Contract revision published. Reload server records after finishing your draft.', {exact:true}).waitFor();
+      assert.equal(await localOrder.inputValue(), 'SYN-LOCAL-ORDER');
+      await button(manager,'Reload workspace').click();
+      await button(manager,'Keep editing').click();
+      assert.equal(await localOrder.inputValue(), 'SYN-LOCAL-ORDER');
+      await button(manager,'Reload workspace').click();
+      await button(manager,'Discard and reload').click();
+      await localOrder.waitFor({state:'detached'});
       await inspect();
       await closure.getByText('No visible reviews are pending or awaiting application.',{exact:true}).waitFor();
       const contractRow=manager.getByRole('listitem').filter({has:manager.getByRole('heading',{name:new RegExp(`^${number} ·`)})});
