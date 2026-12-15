@@ -445,7 +445,7 @@ Inspect a managed-service contract version and select a period under **Fixed-per
 
 #### Value a managed-service period
 
-Select the engagement in **Fixed-period operational valuation**. A policy owner can schedule the approved fixed-period profile and rounding precision. After independent period approval, finance can inspect the period-end policy and record the operational management value.
+Select the engagement in **Fixed-period operational valuation**. Choose **Open service controls** to move to that engagement. A policy owner can use **Inspect valuation policy** to schedule the approved fixed-period profile and rounding precision. After independent period approval, finance can inspect the period-end policy and record the operational management value.
 
 #### Register an approved fixed-period charge
 
@@ -481,7 +481,7 @@ Choose **Compare approved effort** on a service receipt to compare recorded hour
 
 #### Inspect a managed-service month
 
-In Commercial drafting, select the managed-service engagement and a reporting month, then choose **Inspect month**. The report uses all contract versions for that engagement. Registered billable value includes unit and fixed-period charges and their issued credits. The cost figure shows retained worker cost. Gross margin appears once accepted effort, approved timesheets and cost snapshots reconcile. **Retain month** saves the inspected evidence and amounts. **Previous retained version** opens the earlier record.
+In Commercial drafting, expand **Service controls** on the managed-service engagement. Choose a reporting month and select **Inspect month**. Fixed-period services use this same view even when there are no delivered units. If you are recording units, select the engagement and choose **Open service controls** to jump to its settings. Check the displayed code before editing. Collapsing the panel keeps your entries until you reload or leave the workspace. The report uses all contract versions for that engagement. Registered billable value includes unit and fixed-period charges and their issued credits. The cost figure shows retained worker cost. Gross margin appears once accepted effort, approved timesheets and cost snapshots reconcile. **Retain month** saves the inspected evidence and amounts. **Previous retained version** opens the earlier record.
 
 Managed-service reporting supports a read-only comparison of a retained monthly margin percentage with a user-entered threshold (WOS-RPT-004). Finance can also page through the latest visible engagement margins for a month, including engagements with no retained version. An unavailable percentage stays unavailable. If the next page fails to load, choose **Retry next engagements** to request that page again. Changing the month or threshold starts a new search. A buyer can adopt a standing managed-service margin threshold through a governed engagement amendment. After UTC month-end, a retained engagement margin below its approved closing threshold triggers an in-app alert for the engagement owner, scoped commercial manager and finance/billing owner. Finance can inspect delivery attempts and recover a pending notice. [Configure and troubleshoot margin notices](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-managed-service-margin-notices)
 

@@ -1,10 +1,10 @@
 import {useState} from 'react';
 import {commercialDraftingService,isCommercialDraftingContextCurrent,type CommercialDraftingContext,type ContractTerms,type Engagement,type ServicePeriodCharge} from '../services/commercialDrafting';
-import {ServicePolicyEditor} from './ServiceValuation';
+import {ServiceControlsLink} from './ManagedServiceControls';
 
-type Props={context:CommercialDraftingContext;version:ContractTerms;engagements:Engagement[];term?:ServicePeriodCharge;reviewId?:string;today:string};
+type Props={context:CommercialDraftingContext;version:ContractTerms;engagements:Engagement[];term?:ServicePeriodCharge;reviewId?:string};
 
-export function ServicePeriodValuation({context,version,engagements,term,reviewId,today}:Props) {
+export function ServicePeriodValuation({context,version,engagements,term,reviewId}:Props) {
   const [engagement,setEngagement]=useState('');
   const [result,setResult]=useState<Awaited<ReturnType<typeof commercialDraftingService.periodValue>>|null>(null);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -21,7 +21,7 @@ export function ServicePeriodValuation({context,version,engagements,term,reviewI
     <label>Period valuation engagement <select value={engagement} disabled={busy} onChange={e=>{setEngagement(e.target.value);setResult(null);setMessage('');}}>
       <option value="">Select an engagement</option>{engagements.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
     </select></label>
-    {engagement && context.canSetServicePolicy && <div key={engagement}><ServicePolicyEditor context={context} engagement={engagement} today={today}/></div>}
+    <ServiceControlsLink context={context} engagement={engagement}/>
     {engagement && term && reviewId && context.canValuePeriods && <>
       <button type="button" disabled={busy} onClick={()=>run()}>Inspect period valuation</button>
       {result?.valuation ? <p>Operational management value · {result.valuation.currency} {result.valuation.amount}</p> :
