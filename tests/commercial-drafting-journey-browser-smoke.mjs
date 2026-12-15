@@ -1,3 +1,4 @@
+import {verifyValue} from './support/service-valuation-receipt.mjs';
 import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
 import {verifyCrossModelReconciliation} from './support/cross-model-reconciliation.mjs';
@@ -2320,9 +2321,9 @@ const verifyCommercialDrafting = async reversalScenario => {
       const valuationDesk=periodBrowser.page.getByRole('region',{name:'Fixed-period operational valuation'});
       await valuationDesk.getByLabel('Period valuation engagement').selectOption(serviceEng.body.id);
       await valuationDesk.getByRole('button',{name:'Inspect period valuation'}).click();
-      await valuationDesk.getByRole('button',{name:'Record period value'}).click();
-      await valuationDesk.getByText('Operational management value · GBP 100.03',{exact:true}).waitFor();
+      await verifyValue(valuationDesk,periodBrowser.page,pvPath,'Record period value','period',writes,prefix);
       const retained=(await periodValue()).body.valuation;
+      assert.equal((await periodValue()).body.policy.engagementId,serviceEng.body.id);
       assert.equal(await registerCount(),registerBeforePeriodValue,'Operational valuation must not issue a billing item');
       assert.deepEqual([retained.sourceAmount,retained.amount,retained.policyId,retained.reviewId],['100.025','100.03',historicPolicy,periodReview.id]);
       await pool.query("update reporting_periods set status='Financially Locked' where id='syn-period-valuation'");
@@ -2755,10 +2756,12 @@ const verifyCommercialDrafting = async reversalScenario => {
       await refuseManagedServiceAudit(pool,'Service Unit Valuation','reviewId',()=>valuePost(valuationPath,valuateBody));
       assert.equal((await valueRead(valuationPath)).body.valuation,null);
       assert.equal((await pool.query("select from audit_logs where entity_type='Service Unit Valuation'")).rowCount,0);
-      await op.getByRole('region',{name:'Recorded service evidence'}).getByRole('listitem').filter({hasText:'SYN-SHIFT-1'}).getByRole('button',{name:'Inspect operational valuation',exact:true}).click();
-      await op.getByRole('button',{name:'Record operational value',exact:true}).click();
-      await op.getByText('Operational management value · GBP 150.02 · 1.25 units at 120.0123',{exact:true}).waitFor();
+      const acceptedUnit=op.getByRole('region',{name:'Recorded service evidence'}).getByRole('listitem').filter({hasText:'SYN-SHIFT-1'});
+      await acceptedUnit.getByRole('button',{name:'Inspect operational valuation',exact:true}).click();
+      await verifyValue(acceptedUnit,op,valuationPath,'Record operational value','unit',writes,prefix);
       const snapshot=await valuePost(valuationPath,valuateBody);
+      assert.equal(snapshot.body.engagementId,serviceEng.body.id);
+      assert.equal(snapshot.body.serviceDate,today);
       assert.equal(snapshot.status,201);assert.equal(snapshot.body.versionId,serviceVersion);assert.equal(snapshot.body.amount,'150.02');
       const unitValueAudit=await verifyServiceAudit(finance,'Service Unit Valuation',snapshot.body.id,'Recorded',null,
         {evidenceId:replay.body.id,reviewId:accepted.body.id,policyId:policy.id,versionId:serviceVersion,currency:'GBP'});

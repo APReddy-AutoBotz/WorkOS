@@ -1,5 +1,7 @@
+import {CircleCheck,RefreshCw} from 'lucide-react';
 import {useRef,useState,type FormEvent} from 'react';
 import {matchesScheduledPolicy,policyCommand} from '../../shared/service-valuation-policy.mjs';
+import {canRecordValue,type ValuationPolicy,type ValuationSource} from '../services/serviceValuationReceipt';
 import {ApiClientError} from '../services/apiClient';
 import {commercialDraftingService as api,isCommercialDraftingContextCurrent,type CommercialDraftingContext} from '../services/commercialDrafting';
 
@@ -151,23 +153,94 @@ export function ServicePolicyEditor({context,engagement}:Props) {
   </section>;
 }
 
-export function ServiceValueReceipt({context,engagement,evidenceId,reviewId}:Props & {evidenceId:string;reviewId:string}) {
+type ValueCheck={policy:ValuationPolicy; receiptId?:string; refused?:boolean};
+
+export function ServiceValueReceipt({context,source}:{context:CommercialDraftingContext;source:ValuationSource}) {
   const [state,setState]=useState<Awaited<ReturnType<typeof api.inspectServiceValue>>|null>(null);
-  const [pending,setPending]=useState(false),[message,setMessage]=useState('');
+  const [checking,setChecking]=useState<ValueCheck|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const running=useRef(false);
+  const unit='evidenceId' in source;
+  const current=()=>isCommercialDraftingContextCurrent(context);
+
   async function run(save:boolean) {
-    if(pending || !isCommercialDraftingContextCurrent(context)) return;
-    setPending(true);setMessage('');
+    if (running.current || !current() || (save && (!state?.policy || state.valuation || checking))) return;
+    const pending:ValueCheck|null=save && state?.policy?{policy:state.policy}:checking;
+    running.current=true;
+    setState(null);
+    setBusy(true);
+    setMessage('');
     try {
-      if(save && state?.policy) await api.recordServiceValue(engagement,evidenceId,reviewId,state.policy.id,context);
-      const view=await api.inspectServiceValue(engagement,evidenceId,context);
-      if(isCommercialDraftingContextCurrent(context)) setState(view);
-    } catch {setState(null);setMessage('Valuation could not be confirmed. Check the price, policy, identities and financial period.');}
-    finally {setPending(false);}
+      if (save && pending) {
+        const result=await api.recordServiceValue(source,pending.policy,context);
+        if (!current()) return;
+        pending.receiptId=result.id;
+      }
+      const view=await api.inspectServiceValue(source,context);
+      if (!current()) return;
+      if (pending) {
+        if (view.valuation) {
+          if (view.policy?.id!==pending.policy.id || view.policy.precision!==pending.policy.precision ||
+              view.policy.effectiveFrom!==pending.policy.effectiveFrom || view.policy.ownerId!==pending.policy.ownerId ||
+              (pending.receiptId && view.valuation.id!==pending.receiptId)) {
+            setChecking(pending);
+            setMessage('The retained value differs from the submitted record. Check the audit history.');
+            return;
+          }
+          setMessage(pending.refused?'The request was refused. Showing the existing record.':
+            pending.receiptId?'Retained value verified.':'A matching value is on file. Verify the author in the audit history.');
+        } else if (pending.receiptId) {
+          setChecking(pending);
+          setMessage('The recorded receipt could not be found. Check again or review the audit history.');
+          return;
+        } else setMessage('No value was found. Review the policy and financial period before recording.');
+      }
+      setChecking(null);
+      setState(view);
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiClientError && [401,403].includes(error.status)) {
+        setChecking(null);
+        setMessage('Valuation access could not be verified. Check your role and scope.');
+      } else if (pending) {
+        if (save && !pending.receiptId && error instanceof ApiClientError && error.status===409) pending.refused=true;
+        setChecking(pending);
+        setMessage(pending.refused?'The request was refused. Check the current record before continuing.':
+          'Value could not be verified. Check the record without submitting again.');
+      } else setMessage('Could not verify this valuation. Check the review, terms and policy.');
+    } finally {
+      running.current=false;
+      setBusy(false);
+    }
   }
-  return <div><button type="button" disabled={pending} onClick={()=>void run(false)}>Inspect operational valuation</button>
-    {state?.valuation ? <p>Operational management value · {state.valuation.currency} {state.valuation.amount} · {state.valuation.quantity} units at {state.valuation.unitPrice}</p> :
-      state?.policy?.profile==='accepted_unit' ? <div><p>Policy effective {state.policy.effectiveFrom} · round half up to {state.policy.precision} decimal places</p>
-        <button type="button" disabled={pending} onClick={()=>void run(true)}>Record operational value</button></div> :
-        state && <p>Valuation disabled on the service date.</p>}
-    {message && <p role="status">{message}</p>}</div>;
+
+  const value=state?.valuation;
+  const policy=state?.policy;
+  return <div className="my-2 min-w-0 space-y-3 rounded-xl border border-border-light bg-white p-3 text-left">
+    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-heading hover:bg-slate-50 disabled:opacity-60"
+      disabled={busy} onClick={()=>void run(false)}>
+      <RefreshCw aria-hidden="true" size={15} className={busy?'motion-safe:animate-spin':''}/>
+      {checking?'Check retained value':unit?'Inspect operational valuation':'Inspect period valuation'}
+    </button>
+    {busy && <p role="status" className="text-sm text-slate-600">Verifying operational value…</p>}
+    {value && <dl className="rounded-lg bg-slate-50 px-3 py-2 tabular-nums [overflow-wrap:anywhere]">
+      <dt className="text-xs font-medium text-slate-600">Operational management value</dt>
+      <dd className="mt-1 text-xl font-semibold tracking-tight text-heading">{value.currency} {value.amount}</dd>
+      <dt className="sr-only">Source</dt>
+      <dd className="mt-1 text-sm text-slate-700">{'quantity' in value
+        ? value.quantity+' units at '+value.unitPrice
+        : 'Approved charge · '+value.currency+' '+value.sourceAmount}</dd>
+    </dl>}
+    {policy && canRecordValue(source,policy) ? <>
+      <p className="text-sm text-slate-600">Policy effective {policy.effectiveFrom}<br/>
+        Round half up to {policy.precision} {policy.precision===1?'decimal place':'decimal places'}</p>
+      {!value && <button type="button" className="btn-primary min-h-11" disabled={busy} onClick={()=>void run(true)}>
+        {unit?'Record operational value':'Record period value'}
+      </button>}
+    </> : state && <p>{unit?'No accepted-unit policy was effective on the service date.':'No approved-period policy was effective on the period end date.'}</p>}
+    {message && <p role="status" className={'flex items-start gap-2 rounded-lg p-2 text-sm '+(value?'bg-emerald-50 text-emerald-900':'bg-amber-50 text-amber-950')}>
+      {value && <CircleCheck size={16} aria-hidden="true" className="mt-0.5 shrink-0"/>}{message}
+    </p>}
+  </div>;
 }

@@ -336,6 +336,14 @@ The policy read returns the engagement, server UTC date, current policy and late
 
 After an interrupted change, check the schedule by reading it again. A matching read alone cannot establish who wrote it. If the schedule differs, keep the draft locked until the operator chooses to discard it and read the schedule. A refused write stays refused. An access denial clears the schedule and draft. Policy changes preserve earlier valuations, billing eligibility and invoice decisions.
 
+### Managed-service valuation receipts
+
+An authorized operator inspects an accepted unit or approved fixed period under its own valuation permission. For new valuations, load the policy effective on the service date or period end. For an existing snapshot, return its original policy under the same engagement and legal scope. A missing unit price blocks recording. An explicit zero price remains valid.
+
+The operator submits only the selected policy ID and, for a unit, its accepted review ID. PostgreSQL calculates the amount and enforces the approval, financial period, scope and audit rules. Before displaying the saved value, the client verifies the engagement, contract version, review, policy, currency, date and source amounts against the selected record. It checks the server amount against the policy's exact half-up precision, including zero. The client never submits its own monetary result.
+
+Check a successful receipt against a new inspection. An interrupted response, mismatched record or conflict requires a read before any further write. A denied request clears the displayed amount. A matching record after an interrupted write cannot establish authorship. These actions leave billing eligibility, invoice readiness and registration unchanged.
+
 ### Managed-service calendar-month margin (WOS-COM-011)
 
 One engagement, legal entity and calendar month define a reporting period across contract versions. The unit service date and fixed-period charge end date determine the reporting month. An issued full-line credit revises its original delivery month on the next inspection. Registered billable value is distinct from operational earned-management revenue. The latter still requires its own effective policy. Supporting worker costs come from immutable accepted-effort cost records. Approved hours come from the engagement’s approved project timesheets.

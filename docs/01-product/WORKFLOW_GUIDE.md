@@ -427,6 +427,12 @@ Choose accepted units or approved fixed periods and a half-up precision from zer
 
 If the editor cannot verify the change, choose **Check saved schedule**. This reads the schedule without sending the change again. Verify who made the change in the audit history. If the settings differ, review them before choosing **Discard draft and load schedule**.
 
+#### Check a recorded value
+
+For an accepted unit, open its evidence and choose **Inspect operational valuation**. For an approved period, choose the engagement and **Inspect period valuation**. Check the effective date and precision, then choose **Record operational value** or **Record period value**. The display shows a management value. Billing has a separate review.
+
+If the response is interrupted, choose **Check retained value**. This reads the existing record. If a value is on file, verify its author in the audit history. If the receipt differs, resolve the discrepancy before proceeding. If no record exists, check the review, price, policy and reporting period before recording again.
+
 ### Bill accepted units
 
 Managed-service contract versions can authorize billing by accepted unit and specify the charge precision. Billing operators inspect an independently accepted receipt and record its contractual charge in the approved-unbilled register. The receipt retains the eligibility event and register item.

@@ -1623,9 +1623,13 @@ Grant `commercial.service_units.policy` to policy owners and `commercial.service
 
 After a lost or inconsistent reply, use **Check saved schedule**. A failed check can be repeated without writing. A conflict requires a new inspection. If the settings differ, resolve the discrepancy before discarding the local draft. Verify access before reopening a denied schedule. Deploy the client, API and shared validator together. Roll back those files together and retain migrations 082v and 086, schedule history and snapshots. Older clients require manual comparison with the saved revision.
 
-### Record accepted-unit value
+### Verify a managed-service valuation receipt
 
-After independent acceptance, inspect the receipt policy and record its operational value. A missing policy, price, current linked identity or open weekly financial period blocks valuation. If a write acknowledgement is lost, inspect the receipt again. Revoke the recording grant to suspend new writes.
+Use contract visibility and the separate `commercial.service_units.value` or `commercial.service_periods.value` grant. Confirm the accepted unit or approved period, the engagement and legal entity, contract version and currency. Check the service-date price or period-end charge, policy revision and precision. Verify current linked identities and the open financial period before recording.
+
+Use **Check retained value** after an interrupted response. This runs a read only. Compare the retained valuation ID with the scoped audit event and its actor and role. Investigate any mismatch before another write. A later policy does not replace a historical receipt. Revoke the affected valuation grant to suspend inspection and recording. Billing grants remain separate.
+
+Deploy or roll back both valuation endpoints, service client and valuation panels together. Keep migrations 082v and 086, historic policies, immutable approvals, values and audit records. Older clients need manual receipt reconciliation.
 
 Configure accepted-unit billing and charge precision on a priced service dimension, then adopt that contract version for the billable engagement. Grant commercial.service_units.issue together with commercial.contracts.view to billing operators. From the accepted receipt inspect billing eligibility, enter the decision reason and register the charge. After an uncertain save inspect the same receipt again. Revoke the issuer grant to suspend registration. Retain migration 082w, eligibility rows and register items on rollback. Suspend drafting affected contract versions in older clients that cannot display their billing terms.
 

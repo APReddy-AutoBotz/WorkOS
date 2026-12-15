@@ -7,9 +7,9 @@ import {fail} from './contracts.mjs';
 export const policyGrant='commercial.service_units.policy',valueGrant='commercial.service_units.value';
 export {policyCommand} from '../../../shared/service-valuation-policy.mjs';
 export const valueCommand=z.object({reviewId:z.string().uuid(),policyId:z.string().uuid()}).strict();
-export const policyFields='id,effective_from::text as "effectiveFrom",profile,precision_digits as precision,reason,actor_id as "ownerId"';
+const policyFields='id,effective_from::text as "effectiveFrom",profile,precision_digits as precision,reason,actor_id as "ownerId"';
 const scheduleFields=policyFields+',engagement_id as "engagementId"';
-const valueFields='id,evidence_id as "evidenceId",review_id as "reviewId",policy_id as "policyId",version_id as "versionId",currency,quantity::text,unit_price::text as "unitPrice",amount::text';
+const valueFields='id,engagement_id as "engagementId",service_date::text as "serviceDate",evidence_id as "evidenceId",review_id as "reviewId",policy_id as "policyId",version_id as "versionId",currency,quantity::text,unit_price::text as "unitPrice",amount::text';
 const keys=req=>[req.organizationScope.organizationId,req.organizationScope.legalEntityId,req.params.id];
 const where='organization_id=$1 and legal_entity_id=$2 and engagement_id=$3';
 async function mark(client,req,id) {
@@ -41,6 +41,13 @@ export async function servicePolicy(client,req,command,audit) {
     source:'Web',details:'Operational management valuation policy recorded.'},oldValue??null);
   return record;
 }
+// An existing snapshot always identifies its own policy, even after another schedule takes effect.
+export async function valuationPolicy(client,req,date,prior) {
+  const {rows:[policy]}=await client.query(`select ${scheduleFields} from commercial_service_unit_policies
+    where ${where} and effective_from<=$4::date and ($5::uuid is null or id=$5)
+    order by effective_from desc limit 1`,[...keys(req),date,prior?.policyId??null]);
+  return policy;
+}
 export async function serviceValue(client,req,command,audit) {
   await assertCommercialAuthority(client,req,valueGrant);
   const {evidenceId}=req.params;
@@ -48,8 +55,8 @@ export async function serviceValue(client,req,command,audit) {
   const scope=[...keys(req),evidenceId];
   const {rows:[e]}=await client.query(`select id,service_date::text as day from commercial_service_unit_evidence where ${where} and id=$4`,scope);
   if (!e) fail(404,'COMMERCIAL_NOT_FOUND','Evidence not found.');
-  const {rows:[policy]}=await client.query(`select ${policyFields} from commercial_service_unit_policies where ${where} and effective_from<=$4::date order by effective_from desc limit 1`,[...keys(req),e.day]);
   const {rows:[prior]}=await client.query(`select ${valueFields} from commercial_service_unit_valuations where ${where} and evidence_id=$4`,scope);
+  const policy=await valuationPolicy(client,req,e.day,prior);
   if (!command) return {policy:policy??null,valuation:prior??null};
   if (prior?.reviewId===command.reviewId && prior.policyId===command.policyId) return prior;
   if (policy?.profile!=='accepted_unit' || policy.id!==command.policyId || prior) fail(409,'SERVICE_VALUE_UNAVAILABLE','An effective accepted-unit policy is required.');
@@ -57,7 +64,9 @@ export async function serviceValue(client,req,command,audit) {
   const {rows:[record]}=await client.query(`insert into commercial_service_unit_valuations
     (organization_id,legal_entity_id,engagement_id,evidence_id,review_id,policy_id,id,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning ${valueFields}`,[...scope,command.reviewId,command.policyId,id,req.user.sub,req.user.activeRole,req.operationId]);
-  const {id:recordId,...material}=record;
+  // Preserve the pre-migration audit shape for upgrade rehearsals.
+  const {id:recordId,engagementId,serviceDate,...material}=record;
+  if (engagementId!==req.params.id || serviceDate!==e.day) fail(409,'SERVICE_VALUE_UNAVAILABLE','Service source changed.');
   await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Recorded',entityType:'Service Unit Valuation',
     entityId:recordId,oldValue:null,newValue:material,source:'Web',details:'Operational management valuation record.'});
   return record;

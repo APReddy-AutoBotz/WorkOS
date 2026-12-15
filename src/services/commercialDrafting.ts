@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {canRecordValue,inspectValuation,recordedValuation,valuationSource,type ValuationSource,type ValuationPolicy} from './serviceValuationReceipt';
 import {policyCommand,policySchedule,scheduledPolicy,matchesScheduledPolicy} from '../../shared/service-valuation-policy.mjs';
 import {engagementDeliveries, orderDeliveries, retainerDeliveries} from './riskDelivery';
 import {matchesRiskPolicy, publishedRiskPolicy, riskPolicyCommand} from '../../shared/risk-notice-policy.mjs';
@@ -458,19 +459,6 @@ const normalizeUnitReview=(value:unknown,evidenceId:string)=>{
   if(r.evidenceId!==evidenceId) throw invalid();
   return {id:text(r.id),decision:model(r.decision,['Accepted','Rejected'] as const),reason:text(r.reason),createdAt:text(r.createdAt)};
 };
-const unitPolicy=(value:unknown)=>{
-  const r=object(value),profile=model(r.profile,['accepted_unit','approved_period','disabled'] as const);
-  const precision=r.precision===null?null:integer(r.precision);
-  if ((profile==='disabled')!==(precision===null) || (precision!==null && precision>4)) throw invalid();
-  return {id:text(r.id),effectiveFrom:date(r.effectiveFrom),profile,precision,reason:text(r.reason),ownerId:text(r.ownerId)};
-};
-const unitValue=(value:unknown,evidenceId:string)=>{
-  const r=object(value);
-  if(r.evidenceId!==evidenceId) throw invalid();
-  const amount=text(r.amount);
-  if(!/^\d+(?:\.\d{1,4})?$/.test(amount)) throw invalid();
-  return {id:text(r.id),reviewId:text(r.reviewId),policyId:text(r.policyId),versionId:text(r.versionId),quantity:text(r.quantity),unitPrice:decimal(r.unitPrice),currency:currency(r.currency),amount};
-};
 const effortReconciliationLabels:Record<string,string>={
   matched:'Recorded effort matches approved work.', hours_differ:'Recorded and approved hours differ.',
   no_recorded_effort:'No effort was recorded.', pending_review:'Service evidence awaits review.', rejected:'Service evidence was rejected.',
@@ -478,7 +466,14 @@ const effortReconciliationLabels:Record<string,string>={
   unverified_work:'Approved work could not be verified against the retained submission and contract terms.'
 };
 const serviceEngPath=(id:string)=>'/engagements/'+encodeURIComponent(id);
-const serviceValuePath=(eng:string,id:string)=>serviceEngPath(eng)+'/service-unit-evidence/'+encodeURIComponent(id)+'/valuation';
+function valuationPath(source:ValuationSource,context:CommercialDraftingContext) {
+  const current=assertCommercialDraftingContext(context);
+  if (!valuationSource.safeParse(source).success) throw invalid();
+  const unit='evidenceId' in source;
+  if (!(unit?current.canValueUnits:current.canValuePeriods)) throw new ApiClientError('Valuation access changed.',{status:403});
+  const item=unit?'/service-unit-evidence/'+encodeURIComponent(source.evidenceId):'/service-period-reviews/'+encodeURIComponent(source.reviewId);
+  return serviceEngPath(source.engagementId)+item+'/valuation';
+}
 const baseCurrencyCode=z.string().regex(/^[A-Z]{3}$/);
 const baseCurrencyPrecision=z.number().int().min(0).max(4);
 const baseCurrencyRounding=z.enum(['HALF_UP','HALF_EVEN','DOWN']);
@@ -934,22 +929,6 @@ export const commercialDraftingService = {
       return {label:effortReconciliationLabels[status],approvedHours:verified?decimal(r.approvedHours):null,entryCount:verified?Number(r.entryCount):null};
     },false);
   },
-  periodValue(engagementId:string,reviewId:string,version:ContractTerms,term:ServicePeriodCharge,context:CommercialDraftingContext,policyId?:string) {
-    if (!assertCommercialDraftingContext(context).canValuePeriods) throw invalid();
-    const receipt=(value:unknown)=>{
-      const r=object(value);
-      if (r.reviewId!==reviewId || r.engagementId!==engagementId || r.versionId!==version.id || r.currency!==version.currency || r.endsOn!==term.endsOn ||
-        decimal(r.sourceAmount)!==term.amount.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'') || (policyId && r.policyId!==policyId)) throw invalid();
-      const amount=text(r.amount);
-      if (!/^(0|[1-9]\d{0,14})(\.\d{1,4})?$/.test(amount)) throw invalid();
-      return {id:text(r.id),amount,currency:currency(r.currency),policyId:text(r.policyId)};
-    };
-    return request(context,policyId?'POST':'GET',serviceEngPath(engagementId)+'/service-period-reviews/'+encodeURIComponent(reviewId)+'/valuation',
-      policyId?{policyId}:undefined,v=>{
-        if (policyId) return {valuation:receipt(v),policy:null};
-        const r=object(v); return {valuation:r.valuation===null?null:receipt(r.valuation),policy:r.policy===null?null:unitPolicy(r.policy)};
-      },false);
-  },
   effortCost(eng:string,id:string,reviewId:string,c:CommercialDraftingContext,adoptionId?:string) {
     if (!assertCommercialDraftingContext(c).canViewEffortCost || (adoptionId && !c.canRecordEffortCost)) throw new ApiClientError('Worker cost access changed.',{status:403});
     return request(c,adoptionId?'POST':'GET','/engagements/'+encodeURIComponent(eng)+'/service-unit-evidence/'+encodeURIComponent(id)+'/effort-cost',
@@ -982,14 +961,21 @@ export const commercialDraftingService = {
       return receipt.data;
     },false);
   },
-  inspectServiceValue(eng:string,id:string,c:CommercialDraftingContext) {
-    return request(c,'GET',serviceValuePath(eng,id),undefined,v=>{
-      const r=object(v);return {policy:r.policy===null?null:unitPolicy(r.policy),valuation:r.valuation===null?null:unitValue(r.valuation,id)};
+  inspectServiceValue(source:ValuationSource,c:CommercialDraftingContext) {
+    return request(c,'GET',valuationPath(source,c),undefined,value=>{
+      const result=inspectValuation(source,value);
+      if (!result) throw invalid();
+      return result;
     });
   },
-  recordServiceValue(eng:string,id:string,reviewId:string,policyId:string,c:CommercialDraftingContext) {
-    return request(c,'POST',serviceValuePath(eng,id),{reviewId,policyId},v=>{
-      const result=unitValue(v,id);if (result.reviewId!==reviewId || result.policyId!==policyId) throw invalid();return result;
+  recordServiceValue(source:ValuationSource,policy:ValuationPolicy,c:CommercialDraftingContext) {
+    const path=valuationPath(source,c);
+    if (!scheduledPolicy.safeParse(policy).success || !canRecordValue(source,policy)) throw invalid();
+    const command='evidenceId' in source?{reviewId:source.reviewId,policyId:policy.id}:{policyId:policy.id};
+    return request(c,'POST',path,command,value=>{
+      const result=recordedValuation(source,policy,value);
+      if (!result) throw invalid();
+      return result;
     },false);
   },
   reviewUnits(engagementId:string,evidenceId:string,decision:UnitDecision,reason:string,context:CommercialDraftingContext) {
