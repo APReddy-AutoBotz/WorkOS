@@ -126,8 +126,17 @@ export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,re
   assert.equal(seen.status,200,JSON.stringify(seen.body));
   assert.equal(seen.body.notification.versionId,versionId);
   assert.equal(seen.body.notification.kind,'retainer-risk');
-  await config.getByRole('button',{name:'Check retainer alert deliveries'}).click();
-  await config.getByText(/expiry.*Delivered/).waitFor();
+  const checkDelivery=config.getByRole('button',{name:'Check retainer alert deliveries'});
+  await viewer.page.route('**'+prefix+'/risk-deliveries',route=>route.fulfill({
+    json:{versionId,scanFailure:'EVALUATION_UNAVAILABLE',events:[]},
+  }),{times:1});
+  await checkDelivery.click();
+  await config.getByText('Capacity evaluation needs a retry.').waitFor();
+  assert.equal(await config.getByText('No recorded retainer alerts.').count(),0);
+  await checkDelivery.click();
+  await config.locator('summary').filter({hasText:/expiry.*Delivered/}).click();
+  await config.getByText(/Attempt 1 · Policy unavailable/).waitFor();
+  await config.getByText(/Attempt 3 · Delivered/).waitFor();
   const status=(await request(prefix+'/risk-deliveries')).body;
   assert.deepEqual(status.events[0].history.map(h=>h.failure),[null,'RECIPIENTS_UNAVAILABLE','POLICY_UNAVAILABLE']);
   assert.equal((await post(assignments,{...body,expectedVersion:3})).status,201);

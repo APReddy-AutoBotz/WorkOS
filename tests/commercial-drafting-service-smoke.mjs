@@ -212,9 +212,77 @@ for (const [grant, source, run] of [
   await completion;
 }
 
+// The delivery summary and its retained attempt evidence must describe the same outcome.
+const deliveredAt = '2026-11-05T09:45:00.000Z';
+const failure = 'RECIPIENTS_UNAVAILABLE';
+const delivered = {attempts:2, deliveredAt, failure:null, nextAttempt:null, history:[
+  {attempt:2, at:deliveredAt, failure:null}, {attempt:1, at:'2026-11-05T09:44:00.000Z', failure},
+]};
+const budgetEvent = {metric:'effort', through:'2026-11-05', sourceAmendmentId:'approved-terms'};
+const scan = {scanDate:budgetEvent.through, scanFailure:null};
+for (const [grant, run, envelope, source] of [
+  ['commercial.fixed_fee_risk.configure', ctx=>service.riskDeliveryStatus('target',ctx),
+    {engagementId:'target',scan}, budgetEvent],
+  ['commercial.service_margin_risk.configure', ctx=>service.riskDeliveryStatus('target',ctx,'managed_service'),
+    {engagementId:'target',scan:null}, {...budgetEvent,metric:'margin',marginVersionId:crypto.randomUUID(),through:'2026-11-30'}],
+  ['commercial.po_risk.configure', ctx=>service.purchaseOrderDeliveryStatus('target',ctx),
+    {orderId:'target'}, {id:crypto.randomUUID(),kind:'expiry',basis:'expiry_date',riskDate:budgetEvent.through}],
+  ['commercial.retainer_risk.configure', ctx=>service.retainerDeliveryStatus('target',ctx),
+    {versionId:'target',scanFailure:null}, {id:crypto.randomUUID(),kind:'expiry',startsOn:'2026-11-01',endsOn:'2026-11-30'}],
+]) {
+  reset();
+  assert.throws(() => run(capture()));
+  assert.equal(calls.length,0);
+  setUser({...user,permissions:[...user.permissions,grant]});
+  const event = {...source,...delivered};
+  const pending = {...source,attempts:0,deliveredAt:null,nextAttempt:deliveredAt,failure:null,history:[]};
+  const failed = {...pending,attempts:1,failure,history:[delivered.history[1]]};
+  const retried = {...failed,attempts:7,history:[7,6,5,4,3].map(attempt=>({...failed.history[0],attempt}))};
+  for (const row of [event,pending,failed,retried]) {
+    payload = {...envelope,events:[row]};
+    assert.deepEqual(await run(capture()),payload);
+  }
+  for (const row of [{...retried,history:retried.history.concat({...failed.history[0],attempt:2})},
+    {...retried,history:retried.history.filter(item=>item.attempt!==5)},
+    {...event,failure}, {...event,nextAttempt:deliveredAt}, {...event,attempts:0},
+    {...event,history:[{...delivered.history[0],failure}]}, {...event,history:delivered.history.slice(1)},
+    {...event,history:[...delivered.history,delivered.history[1]]},
+    {...event,history:[delivered.history[0],{...delivered.history[1],failure:null}]},
+    {...failed,failure:null}, {...failed,nextAttempt:null}, {...pending,failure},
+    {...pending,nextAttempt:null}]) {
+    payload = {...envelope,events:[row]};
+    await assert.rejects(run(capture()),invalid,grant+' inconsistent attempt evidence');
+  }
+  payload = {...envelope,events:[event,event]};
+  await assert.rejects(run(capture()),invalid,grant+' duplicate alert');
+  payload = {...envelope,events:Array.from({length:21},()=>({...event,id:crypto.randomUUID()}))};
+  await assert.rejects(run(capture()),invalid,grant+' oversized delivery history');
+  if (source.metric === 'effort') {
+    // Migration 109 enabled recording without inventing history for older fixed-fee sends.
+    payload = {...envelope,events:[{...event,history:[]},{...event,metric:'laborCost',history:delivered.history.slice(0,1)}]};
+    assert.deepEqual(await run(capture()),payload);
+  } else {
+    payload = {...envelope,events:[{...event,history:[]}]};
+    await assert.rejects(run(capture()),invalid,grant+' missing history');
+  }
+  if (source.metric === 'margin') {
+    payload = {...envelope,scan,events:[]};
+    await assert.rejects(run(capture()),invalid);
+  }
+  if (envelope.orderId) {
+    payload = {...envelope,events:[{...event,basis:'commitment'}]};
+    await assert.rejects(run(capture()),invalid);
+  }
+  if (envelope.versionId) {
+    payload = {...envelope,events:[{...event,endsOn:'2026-10-31'}]};
+    await assert.rejects(run(capture()),invalid);
+  }
+  assert.ok(calls.every(call => call.init.method === 'GET'));
+}
+
 // The shared explicit-context transport remains pinned even if global state is already different.
 reset();payload = workspace;setScope(otherScope);storage.set('workos_api_token', 'example-commercial-session-b');
 assert.deepEqual(await api.requestWithContext('GET', operations[0].path, undefined, {scope: {...scope}, token}), workspace);assertRequest(operations[0]);
 assert.deepEqual(getOrganizationScope(), otherScope);assert.equal(getToken(), 'example-commercial-session-b');
 assert.deepEqual(localAccesses, [], 'no successful/error/read/write path accesses browser-local fallback records');
-console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; seven drafting operations and four notice policy variants; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');
+console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; seven drafting operations, four notice policies and delivery histories; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');

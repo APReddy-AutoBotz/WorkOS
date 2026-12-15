@@ -125,8 +125,31 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   const diagnostic=status.body.events.find(e=>e.id===pending.id);
   assert.equal(diagnostic.basis,historicalOrder?'opening_balance':'commitment');
   assert.equal(diagnostic.history.length,3);
-  await form.getByRole('button',{name:'Check order alert deliveries'}).click();
-  await form.getByText(/threshold.*Delivered/).waitFor();
+  const checkDelivery=form.getByRole('button',{name:'Check order alert deliveries'});
+  const deliveryPanel=form.getByRole('region',{name:'Warning delivery status'});
+  await checkDelivery.click();
+  const summary=deliveryPanel.locator('summary').filter({hasText:/threshold.*Delivered/});
+  await summary.waitFor();
+  const damaged=structuredClone(status.body);
+  damaged.events.find(e=>e.id===pending.id).failure='DELIVERY_UNAVAILABLE';
+  await reviewer.p.route('**/purchase-orders/'+orderId+'/risk-deliveries',route=>route.fulfill({json:damaged}),{times:1});
+  await checkDelivery.click();
+  await form.getByText(/Could not load notice delivery status/).waitFor();
+  assert.equal(await deliveryPanel.count(),0,'a failed refresh must retire prior delivery evidence');
+  await checkDelivery.click();
+  await summary.press('Enter');
+  await deliveryPanel.getByText('3 attempts in total').waitFor();
+  await deliveryPanel.getByText(/Attempt 3 · Delivered/).waitFor();
+  await deliveryPanel.getByText(/Attempt 2 · Recipients unavailable/).waitFor();
+  assert.doesNotMatch(await deliveryPanel.innerText(),/_UNAVAILABLE/);
+  const previousSize=reviewer.p.viewportSize();
+  for (const width of [375,1280]) {
+    await reviewer.p.setViewportSize({width,height:900});
+    assert.ok(await deliveryPanel.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT)
+      await deliveryPanel.screenshot({path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/, '-delivery-'+width+'.png')});
+  }
+  await reviewer.p.setViewportSize(previousSize);
   const unrelated=await request(work+'/inbox/'+receipt.id+'/read',{identity:ids.second,method:'POST',
     body:{expectedOwnerKey:(await request(work+'/inbox',{identity:ids.second})).body.ownerKey}});
   assert.equal(unrelated.status,404);

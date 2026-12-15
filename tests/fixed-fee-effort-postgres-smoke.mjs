@@ -241,6 +241,15 @@ const runFixedFeeJourney=profile=>withCommercialDatabase(async ({pool,databaseUr
       await assertRiskNoticePolicyAudit({pool,scope:commercialFixture,actor:identities.manager,sourceId:engagement.id,
         action:'Configure Fixed Fee Risk Notices',entityType:'Fixed Fee Risk Policy',prior:priorRiskPolicy,
         policy:(await request(policyPath)).body.latest,changes:{managerChanged:false,financeChanged:false,templateChanged:true}});
+      const checkDelivery=policyDesk.getByRole('button',{name:'Check warning deliveries'});
+      await checkDelivery.click();
+      await policyDesk.getByText('No budget evaluation recorded yet.').waitFor();
+      await page.route('**/engagements/'+engagement.id+'/fixed-fee-risk-deliveries',route=>route.fulfill({
+        json:{engagementId:engagement.id,scan:{scanDate:today,scanFailure:'EVALUATION_UNAVAILABLE'},events:[]},
+      }),{times:1});
+      await checkDelivery.click();
+      await policyDesk.getByText('Budget evaluation needs a retry. The latest scan failed for '+today+'.').waitFor();
+      assert.equal(await policyDesk.getByText('No recorded alerts.').count(),0);
       await exposure.getByLabel('Include work through').fill(today);
       await exposure.getByRole('button',{name:'Check allocation risk'}).click();
       await exposure.getByText('Engagement allocation GBP 50 · Retained labor cost 30.864 · Allocation less retained cost 19.136').waitFor();

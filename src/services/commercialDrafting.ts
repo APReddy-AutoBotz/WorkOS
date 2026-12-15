@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {engagementDeliveries, orderDeliveries, retainerDeliveries} from './riskDelivery';
 import {matchesRiskPolicy, publishedRiskPolicy, riskPolicyCommand} from '../../shared/risk-notice-policy.mjs';
 import {matchesRiskScan, retainerRiskPage} from './retainerRiskPage';
 import {validServiceEffort} from '../../shared/service-unit-effort.mjs';
@@ -323,6 +324,14 @@ const request = async <T>(context: CommercialDraftingContext | null, method: 'GE
   assertCommercialDraftingContext(owner, manage);
   return normalize(result);
 };
+function verifiedDeliveries<T>(schema: z.ZodType<T>) {
+  return (value: unknown) => {
+    const result = schema.safeParse(value);
+    if (!result.success) throw invalid();
+    return result.data;
+  };
+}
+
 export type RiskNoticeCommand = z.infer<typeof riskPolicyCommand>;
 export type RiskNoticePolicy = z.infer<typeof publishedRiskPolicy>;
 
@@ -590,24 +599,13 @@ export const commercialDraftingService = {
   riskDeliveryStatus(eng:string,context:CommercialDraftingContext,model:'fixed_fee'|'managed_service'='fixed_fee') {
     const monthly=model==='managed_service',current=assertCommercialDraftingContext(context);
     if (!(monthly?current.canConfigureMarginRiskNotices:current.canConfigureRiskNotices)) throw invalid();
-    const scan=z.object({scanDate:z.string().date(),scanFailure:z.literal('EVALUATION_UNAVAILABLE').nullable()}).strict();
-    const history=z.object({attempt:z.number().int().positive(),at:z.string().datetime({offset:true}),
-      failure:z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable()}).strict();
-    const event=z.object({history:z.array(history).max(5),metric:monthly?z.literal('margin'):z.enum(['effort','laborCost']),...(monthly?{marginVersionId:z.string().uuid()}:{}),through:z.string().date(),sourceAmendmentId:z.string(),
-      attempts:z.number().int().nonnegative(),failure:z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable(),
-      deliveredAt:z.string().datetime().nullable(),nextAttempt:z.string().datetime().nullable()}).strict();
     return request(context,'GET',serviceEngPath(eng)+(monthly?'/service-margin-risk-deliveries':'/fixed-fee-risk-deliveries'),undefined,
-      value=>z.object({engagementId:z.literal(eng),scan:scan.nullable(),events:z.array(event).max(20)}).strict().parse(value),false);
+      verifiedDeliveries<z.infer<ReturnType<typeof engagementDeliveries>>>(engagementDeliveries(eng,monthly)),false);
   },
   retainerDeliveryStatus(versionId:string,context:CommercialDraftingContext) {
     if (!assertCommercialDraftingContext(context).canConfigureRetainerRisk) throw invalid();
-    const failure=z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable();
-    const history=z.object({attempt:z.number().int().positive(),at:z.string().datetime({offset:true}),failure}).strict();
-    const event=z.object({id:z.string().uuid(),kind:z.enum(['expiry','overconsumption']),startsOn:z.string().date(),endsOn:z.string().date(),
-      attempts:z.number().int().nonnegative(),failure,deliveredAt:z.string().datetime({offset:true}).nullable(),
-      nextAttempt:z.string().datetime({offset:true}).nullable(),history:z.array(history).max(5)}).strict();
     return request(context,'GET','/retainer-versions/'+encodeURIComponent(versionId)+'/risk-deliveries',undefined,
-      value=>z.object({versionId:z.literal(versionId),scanFailure:z.literal('EVALUATION_UNAVAILABLE').nullable(),events:z.array(event).max(20)}).strict().parse(value),false);
+      verifiedDeliveries(retainerDeliveries(versionId)),false);
   },
   retainerNoticePolicy(versionId:string,context:CommercialDraftingContext,command?:RiskNoticeCommand) {
     if (!assertCommercialDraftingContext(context).canConfigureRetainerRisk) throw invalid();
@@ -616,13 +614,8 @@ export const commercialDraftingService = {
   },
   purchaseOrderDeliveryStatus(order:string,context:CommercialDraftingContext) {
     if (!assertCommercialDraftingContext(context).canConfigurePoRiskNotices) throw invalid();
-    const failure=z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable();
-    const history=z.object({attempt:z.number().int().positive(),at:z.string().datetime({offset:true}),failure}).strict();
-    const event=z.object({id:z.string().uuid(),kind:z.enum(['expiry','exhaustion','threshold']),basis:z.enum(['expiry_date','opening_balance','commitment']),riskDate:z.string().date(),
-      attempts:z.number().int().nonnegative(),failure,deliveredAt:z.string().datetime({offset:true}).nullable(),
-      nextAttempt:z.string().datetime({offset:true}).nullable(),history:z.array(history).max(5)}).strict();
     return request(context,'GET','/purchase-orders/'+encodeURIComponent(order)+'/risk-deliveries',undefined,
-      value=>z.object({orderId:z.literal(order),events:z.array(event).max(20)}).strict().parse(value),false);
+      verifiedDeliveries(orderDeliveries(order)),false);
   },
   poRiskNoticePolicy(order:string,context:CommercialDraftingContext,command?:RiskNoticeCommand) {
     if (!assertCommercialDraftingContext(context).canConfigurePoRiskNotices) throw invalid();

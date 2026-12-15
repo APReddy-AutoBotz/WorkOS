@@ -343,6 +343,12 @@ In Commercial amendments, enter the expense budget in the engagement currency. P
 
 After the engagement has adopted an expense budget, select a fixed-fee project in Commercial amendments and allocate part of that budget. Check allocation risk shows how many in-term projects have budgets, the total allocated and the amount still available.
 
+#### Check in-app alert delivery
+
+In the alert recipient area, choose the delivery check for the selected engagement, order or retainer version. Expand an alert to see the delivery or next retry time in UTC, total attempts and up to five recent outcomes. **Delivered** confirms the in-app notice. Check email and collaboration channels separately.
+
+If evaluation failed, previously recorded alerts may still appear. Wait for a successful evaluation before drawing conclusions about current risk. If a refresh fails, repeat the check. This reads delivery history without sending a new alert.
+
 #### Check a notice policy after an interrupted save
 
 For fixed-fee budget, monthly margin, retainer or purchase-order alerts, select **Check latest notice policy** if the editor cannot confirm your change. Your entries stay visible and locked while you check. You can repeat the check without resending the change.

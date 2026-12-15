@@ -76,8 +76,12 @@ export function RiskNoticePolicyPanel<T>({context, today, label, deliveriesLabel
   function inspectDelivery() {
     void run(async () => {
       setDelivery(null);
+      setMessage('Checking in-app delivery…');
       const result = await deliveryRequest();
-      if (isCommercialDraftingContextCurrent(context)) setDelivery(result);
+      if (isCommercialDraftingContextCurrent(context)) {
+        setDelivery(result);
+        setMessage('');
+      }
     }, () => setMessage('Could not load notice delivery status. Try again.'));
   }
 
