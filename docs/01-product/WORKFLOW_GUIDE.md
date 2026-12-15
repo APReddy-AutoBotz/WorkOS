@@ -527,6 +527,8 @@ In **Organization profile**, choose the date the change should take effect. A fu
 
 If a save is interrupted, choose **Check submitted version**. The editor checks the selected date and keeps your submitted fields visible. Review any differences and check the audit history for the author. **Discard and load current profile** clears your local submission and opens today's version. It leaves any saved change in place.
 
+The editor shows the number of unsaved profile fields. **Reload profile** and links to another workspace ask you to review those changes. Choose **Keep editing** or press Escape to stay. If you leave during a save, check the effective version and audit history when you return. Closing the tab can also trigger a browser warning.
+
 #### Save business rules
 
 **Save Changes** and **Save business rules** submit the same deployment-wide settings. They affect every organization and legal entity.

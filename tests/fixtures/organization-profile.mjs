@@ -3,7 +3,7 @@
 // so assertions inspect the exact production request headers, body and ordering.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
+import {createBrowserRouter, RouterProvider, Link} from 'react-router-dom';
 import {OrganizationProfileEditor} from '../../src/pages/OrganizationProfileEditor.tsx';
 import {resetBackendCheck} from '../../src/services/apiClient.ts';
 import '../../src/index.css';
@@ -75,8 +75,13 @@ const invoke = labels => {
   }
 };
 const strict = new URLSearchParams(window.location.search).get('strict') === '1';
+const router = createBrowserRouter([
+  {path:'/admin',element:React.createElement(Link,{to:'/tests/fixtures/organization-profile.html'},'Open profile')},
+  {path:'/login',element:React.createElement('h1',null,'Signed out')},
+  {path:'*',element:React.createElement(OrganizationProfileEditor)},
+]);
 const render = () => root.render(React.createElement(strict ? React.StrictMode : React.Fragment, null,
-  React.createElement(BrowserRouter, null, React.createElement(OrganizationProfileEditor))));
+  React.createElement(RouterProvider, {router})));
 window.organizationProfileHarness = {
   pending, calls, unexpectedFetches, initialScope, syntheticToken: token,
   settle(id, result, status) {
@@ -94,6 +99,10 @@ window.organizationProfileHarness = {
   },
   capture(label, kind = 'submit') { captured.set(label, kind === 'reload' ? reloadHandler() : submitHandler()); },
   invoke,
+  navigate: path => { void router.navigate(path); },
+  captureButton(label, text) {
+    captured.set(label,reactHandler([...document.querySelectorAll('button')].find(item=>item.textContent.trim()===text),'onClick'));
+  },
   submitTwice() {
     const handler = submitHandler();
     const event = {preventDefault() {}, currentTarget: document.querySelector('form')};
