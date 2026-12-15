@@ -1763,6 +1763,10 @@ For application rollback, stop the new worker by reverting the application relea
 
 ### Retainer capacity alerts
 
+In **Commercial drafting → Contracts / SOWs**, check governed versions to review expired hours, overuse and incomplete terms. Select **Show missing retainer assignments or owners** to inspect the alert routing of saved versions. A page without findings only covers the displayed check and page. Continue while more versions are available. Returning to a previous page reads it again. Confirm assignments by repeating the check after corrections.
+
+Restart after a UTC date change or an interrupted review. For an access denial, verify contract viewing, worker viewing, utilization reporting and entity-wide worker access before reloading the workspace. To roll back this review interface, restore the preceding frontend and confirm the selected check before interpreting an empty page. The review creates no notices or financial changes.
+
 Apply migration 113 and grant commercial.retainer_risk.configure to authorized commercial administrators. In contract version history, assign the intended engagements, then set the effective notice policy. Finance can find unconfigured versions and unavailable engagement owners using the routing filter. Review the named roles, template and inbox permissions before treating delivery as operational.
 
 The API worker polls every 30 seconds and schedules each governed retainer version for reassessment after five minutes. An observation records the exact capacity inputs and hours at detection. A later observation can resolve an episode. Unverified coverage does not establish recovery. Pending notices retain their observed event and retry with bounded backoff. External delivery and point-in-time reconstruction between scans are outside this gate. For an application rollback, retain migration 113 and its evidence. Restoring the worker resumes pending deliveries.

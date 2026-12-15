@@ -44,6 +44,99 @@ const startContract = async () => {await button('New contract / SOW').click();co
 const chooseContract = async target => {const after = await lastId();await target.getByLabel('Contract / SOW', {exact: true}).selectOption('contract-a');const request = await pending('contract', after);assertOwned(request);await settle(request, detail);await history().getByRole('heading', {name: detail.number, exact: true}).waitFor();assert.equal(await target.getByLabel('Pinned contract version', {exact: true}).inputValue(), 'term-a-1');};
 const create = async (kind, result, updated) => {const after = await lastId();await button('Save draft').click();const request = await pending(kind, after);assertOwned(request);assert.equal(request.method, 'POST');await settle(request, result);const refresh = await pending('workspace', request.id);assert.equal(refresh.method, 'GET');await settle(refresh, updated);await ready();await page.getByRole('status').getByText('Draft saved. Server records refreshed.', {exact: true}).waitFor();return request;};
 try {
+  await boot(empty(), '?access=retainer');
+  const register = page.getByRole('group', {name:'Retainer capacity risks'});
+  const assignments = register.getByRole('checkbox', {name:'Show missing retainer assignments or owners'});
+  const capacity = register.getByRole('button', {name:'Check governed retainer versions'});
+  const routingCheck = register.getByRole('button', {name:'Check retainer alert assignments'});
+  const readRegister = async (control, query = '') => {
+    const previous = await lastId();
+    await control.click();
+    const read = await pending('retainer-risks', previous);
+    assertOwned(read);
+    assert.equal(read.method, 'GET');
+    assert.equal(read.url, '/api/v1/commercial-drafting/retainer-capacity-risks' + query);
+    assert(await assignments.isDisabled());
+    return read;
+  };
+  const cleanScan = {asOf:today, scannedVersions:1, findings:[], nextAfter:null};
+  await assignments.check();
+  await settle(await readRegister(routingCheck, '?view=routing'), cleanScan);
+  await flush();
+  assert.equal(await register.getByText('No retainer capacity findings on this page.').count(), 0,
+    'an assignment review must never make a claim about capacity');
+  const scanStatus = register.getByRole('status');
+  const nextScan = register.getByRole('button', {name:'Check next retainer versions'});
+  const previousScan = register.getByRole('button', {name:'Previous retainer versions'});
+  const sourceVersion = {contractId:'retainer-a', number:'SYN-RET-01', versionId:'v-010', version:2};
+  const ownerGap = {...sourceVersion, kind:'owner_unavailable', count:2};
+  const expiry = {...sourceVersion, kind:'expiry', startsOn:'2020-01-01', endsOn:'2020-01-31', hours:'12.2500'};
+  const firstScan = {...cleanScan, scannedVersions:10, nextAfter:'v-010'};
+  await scanStatus.filter({hasText:'No missing assignments or unavailable owners on this page.'}).waitFor();
+  await settle(await readRegister(routingCheck, '?view=routing'), {...cleanScan, scannedVersions:0});
+  await scanStatus.filter({hasText:'No saved retainer versions to check.'}).waitFor();
+  await settle(await readRegister(routingCheck, '?view=routing'), firstScan);
+  await scanStatus.filter({hasText:'More versions available'}).waitFor();
+  const ownerPage = await readRegister(nextScan, '?after=v-010&view=routing');
+  await settle(ownerPage, {...cleanScan, findings:[{...ownerGap, versionId:'v-013'}]});
+  await register.getByText('Assigned engagements needing an eligible owner: 2').waitFor();
+  assert(await scanStatus.evaluate(el => document.activeElement === el));
+  assert.equal(await nextScan.count(),0);
+  await settle(await readRegister(previousScan, '?view=routing'), {...firstScan, findings:[{...sourceVersion,kind:'missing_assignments'}]});
+  await register.getByText('No engagements assigned for alerts').waitFor();
+  assert.equal(await register.getByText(/eligible owner/).count(),0);
+  await settle(await readRegister(routingCheck, '?view=routing'), {...cleanScan, findings:[expiry]});
+  await register.getByRole('alert').waitFor();
+  assert.equal(await register.getByRole('listitem').count(),0);
+  await assignments.uncheck();
+  await settle(await readRegister(capacity), {...cleanScan,scannedVersions:0});
+  await scanStatus.filter({hasText:'No governed retainer versions to check.'}).waitFor();
+  await settle(await readRegister(capacity), firstScan);
+  await scanStatus.filter({hasText:'No retainer capacity findings on this page.'}).waitFor();
+  await settle(await readRegister(nextScan, '?after=v-010'), {...cleanScan, asOf:future});
+  await register.getByRole('alert').filter({hasText:'UTC date changed'}).waitFor();
+  assert.equal(await previousScan.count(),0);
+  for (const invalid of [
+    {...cleanScan, findings:[ownerGap]}, {...cleanScan, nextAfter:'v-010'},
+    {...cleanScan, findings:[expiry, expiry]}, {...cleanScan, findings:[{...expiry,hours:'0.00'}]},
+    {...cleanScan, findings:[{...expiry,endsOn:today}]}, {...cleanScan, scannedVersions:0, findings:[expiry]},
+    {...firstScan, findings:[{...expiry,versionId:'v-020'}]},
+  ]) {
+    await settle(await readRegister(capacity), invalid);
+    await register.getByRole('alert').waitFor();
+    assert.equal(await register.getByRole('listitem').count(),0,'inconsistent findings must not render');
+  }
+  await settle(await readRegister(capacity), firstScan);
+  await settle(await readRegister(nextScan, '?after=v-010'), firstScan);
+  await register.getByRole('alert').waitFor();
+  assert.equal(await nextScan.count(),0,'a repeated page must not loop');
+  await settle(await readRegister(capacity), {...firstScan,findings:[expiry,
+    {...sourceVersion,kind:'overconsumption',startsOn:'2020-02-01',endsOn:'2020-02-29',hours:'0.125'},
+    {...sourceVersion,kind:'review_terms',startsOn:'2020-03-01',endsOn:'2020-03-31'}
+  ]});
+  await register.getByText('12.2500 unused hours expired').waitFor();
+  await register.getByText('0.125 hours over capacity').waitFor();
+  await register.getByText('Review capacity coverage').waitFor();
+  assert.equal(await register.getByRole('listitem').count(),3);
+  await page.setViewportSize({width:390, height:844});
+  await flush();
+  assert(await register.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await page.setViewportSize({width:1100,height:900});
+  const deniedPage = await readRegister(nextScan, '?after=v-010');
+  assert.equal(await register.getByRole('listitem').count(),0);
+  await settle(deniedPage, undefined, 403);
+  await register.getByRole('alert').filter({hasText:'Reload the workspace'}).waitFor();
+  assert(await capacity.isDisabled());
+  await noPrivate();
+  await boot(empty(), '?access=retainer');
+  const abandoned = await readRegister(capacity);
+  await page.evaluate(() => window.commercialHarness.scope({organizationId:'org-b',legalEntityId:'legal-b'}));
+  await blocked();
+  await settle(abandoned, {...cleanScan, findings:[expiry]});
+  await flush();
+  assert.equal(await register.count(),0);
+  assert.equal(await page.getByText('12.2500 unused hours expired').count(),0);
+
   // Released orders can span pages. Never keep partial balances after an interrupted inspection.
   await boot(empty(), '?access=release');
   const risks = page.getByRole('group', {name: 'Released purchase-order risks'});

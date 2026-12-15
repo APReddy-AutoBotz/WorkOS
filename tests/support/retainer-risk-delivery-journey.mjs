@@ -36,6 +36,13 @@ export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,re
   const viewer=await createContext(manager,['commercial.contracts.view','commercial.contracts.manage','employees.view','reports.view_utilization',grant]);
   await viewer.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
   await viewer.page.getByRole('button',{name:'Inspect '+contract.number,exact:true}).click();
+  const register=viewer.page.getByRole('group',{name:'Retainer capacity risks'});
+  await register.getByRole('checkbox',{name:'Show missing retainer assignments or owners'}).check();
+  const inspectRouting=register.getByRole('button',{name:'Check retainer alert assignments'});
+  await inspectRouting.click();
+  const missing=register.getByRole('listitem').filter({hasText:contract.number});
+  await missing.getByText('No engagements assigned for alerts',{exact:true}).waitFor();
+  assert.equal(await register.getByText(/unused hours expired/).count(),0);
   const edit=viewer.page.getByRole('group',{name:'Retainer version alert assignments'});
   await edit.getByRole('button',{name:'Review alert assignments'}).click();
   await edit.getByText('No engagements assigned for alerts.').waitFor();
@@ -53,6 +60,10 @@ export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,re
   },sets);
   await verifyAssignments([both]);
   assert(!(await request(gaps)).body.findings.some(f=>f.versionId===versionId));
+  await inspectRouting.click();
+  await register.getByRole('status').filter({hasText:/saved versions? checked/}).waitFor();
+  assert.equal(await missing.count(),0,'rechecking after assignment removes the original finding');
+  assert.equal(await register.getByText('No retainer capacity findings on this page.').count(),0);
   const config=viewer.page.getByRole('region',{name:'Retainer risk recipients'});
   await config.getByRole('button',{name:'Review retainer risk recipients'}).click();
   for (const [label,value] of [['Commercial manager user ID',manager.id],['Commercial manager role',manager.role],
