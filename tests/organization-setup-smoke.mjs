@@ -48,7 +48,9 @@ const timesheetImportRouter = operationalImportRouter.slice(
 );
 const identityMiddleware = readFileSync('server/modules/identity-access/middleware.mjs', 'utf8');
 const identityReadRoutes = readFileSync('server/modules/identity-access/read-router.mjs', 'utf8');
-const ui = readFileSync('src/pages/AdminSettings.tsx', 'utf8');
+const administration = readFileSync('src/pages/AdminSettings.tsx', 'utf8');
+const ui = readFileSync('src/components/admin/SetupReadiness.tsx', 'utf8');
+assert.match(administration, /<SetupReadiness context=\{context\}/, 'Administration must mount the scoped setup panel');
 const api = readFileSync('src/services/api.ts', 'utf8');
 const runtimeTerminology = readFileSync('src/config/RuntimeTerminology.tsx', 'utf8');
 const apiClient = readFileSync('src/services/apiClient.ts', 'utf8');
@@ -199,7 +201,7 @@ assert.match(service, /a\.module='Import'[\s\S]*a\.action like 'Import %'/,
   'readiness must require an actual import action rather than a generic audit marker');
 assert.match(service, /a\.organization_id=\$1 and a\.legal_entity_id=\$2[\s\S]*a\.organization_id is null and a\.legal_entity_id is null[\s\S]*a\.new_value->>'organization_id'=\$1 and a\.new_value->>'legal_entity_id'=\$2/,
   'readiness may use exact persisted scope from a legacy import payload without assigning scope to its audit row');
-assert.match(ui, /Object\.entries\(setupReadiness\.checks\)/, 'AdminSettings must dynamically expose every server readiness area');
+assert.match(ui, /Object\.entries\(report\.checks\)/, 'AdminSettings must dynamically expose every server readiness area');
 
 for (const table of ['organizations','legal_entities','user_organization_scopes','organization_catalog_items','working_calendars','reporting_periods','terminology_versions','worker_profiles','organization_history','worker_history']) {
   assert.match(migration, new RegExp(`create table if not exists ${table}`), `${table} must be migration-owned`);
@@ -344,7 +346,7 @@ assert.match(service, /Update Terminology':'Version Terminology'[\s\S]*oldValue:
 assert.match(service, /created_by=\$4[\s\S]*req\.user\.sub/, 'same-effective terminology updates must record the current actor');
 assert.match(server, /registerOrganizationSetupRoutes/, 'canonical API must register the setup module');
 assert.match(ui, /Organization setup readiness/, 'governance UI must expose setup readiness');
-assert.match(ui, /setupReadiness\.checks/, 'UI must render server-derived checks');
+assert.match(ui, /report\.checks/, 'UI must render server-derived checks');
 assert.match(api, /\/api\/organization-setup\/readiness/, 'UI service must call the canonical readiness endpoint');
 assert.match(runtimeTerminology, /\/api\/organization-setup\/terminology/, 'runtime must consume effective persisted terminology');
 assert.match(productConfig, /new Proxy\(defaultTerminology/, 'covered product labels must resolve through the central runtime terminology layer');

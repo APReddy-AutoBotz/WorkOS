@@ -41,12 +41,55 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     return;
    }
    await page.getByRole('alert').filter({hasText:'Governance settings could not be loaded'}).waitFor();
-   await page.getByRole('button',{name:'Retry loading settings',exact:true}).click();
-   const high=page.getByLabel('Over-allocation Trigger (%)',{exact:true});
-   await high.waitFor();
    const setup=page.getByRole('region',{name:'Organization setup readiness'});
    const readiness=await request('/api/organization-setup/readiness');
    assert.equal(readiness.status,200);
+   const path='**/api/organization-setup/readiness';
+   const good=readiness.body;
+   const incomplete={...good.checks};
+   delete incomplete.reporting_period;
+   const faulty=[
+     {status:503,json:{error:'Synthetic unavailable'}},
+     {json:{...good,legalEntityId:'other-entity'}},
+     {json:{...good,authority:'unverified'}},
+     {json:{...good,checks:incomplete}},
+     {json:{...good,checks:{...good.checks,identity:'false'}}},
+     {json:{...good,ready:!good.ready}},
+   ];
+   let reads=0;
+   await page.route(path,route=>{
+     assert.equal(route.request().method(),'GET');
+     const failure=faulty[reads++];
+     return failure ? route.fulfill(failure) : route.continue();
+   });
+   await page.getByRole('button',{name:'Retry loading settings',exact:true}).click();
+   const high=page.getByLabel('Over-allocation Trigger (%)',{exact:true});
+   await high.waitFor();
+   await high.fill('116');
+   await page.setViewportSize({width:320,height:720});
+   const retry=setup.getByRole('button',{name:'Retry setup checks'});
+   const captureSetup=async label=>{
+     if(process.env.WORKOS_BROWSER_SCREENSHOT) await setup.screenshot({
+       path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/, '-'+label+'.png'),
+     });
+   };
+   for(let index=0;index<faulty.length;index++){
+     await retry.waitFor();
+     if(index===0) await captureSetup('unavailable');
+     assert.equal(reads,index+1);
+     assert.equal(await setup.getByRole('progressbar').count(),0);
+     assert.equal(await setup.getByText(/other-entity|^Ready$|Action required/).count(),0);
+     assert.equal(await high.inputValue(),'116');
+     assert.equal(await retry.evaluate(button=>button.getBoundingClientRect().right<=innerWidth),true);
+     const next=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/organization-setup/readiness');
+     await retry.press('Enter');
+     await next;
+   }
+   await page.unroute(path);
+   await setup.getByRole('progressbar').waitFor();
+   assert.equal(reads,faulty.length+1);
+   assert.equal(await high.inputValue(),'116');
+   assert.equal(saveCount,0);
    const checks=Object.values(readiness.body.checks);
    const progress=setup.getByRole('progressbar',{name:'Configured setup checks'});
    assert.equal(await progress.getAttribute('value'),String(checks.filter(Boolean).length));
@@ -58,6 +101,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    for(const width of [1280,768,375]){
      await page.setViewportSize({width,height:900});
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Admin overflow at '+width);
+     await captureSetup(width);
    }
    await high.fill('117');
    const rule=page.getByRole('switch',{name:'Block Over-allocation'});
@@ -214,10 +258,25 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_api_token')),replacement);
    assert.equal((await latest()).utilizationThresholdHigh,149);
    const invalidatedCount=saveCount;
-   await page.reload();
+   let resumeCheck;
+   const pendingCheck=new Promise(resolve=>{resumeCheck=resolve;});
+   const checkStarted=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/organization-setup/readiness');
+   await page.route(path,async route=>{
+     await pendingCheck;
+     await route.fulfill({json:good});
+   });
+   await page.reload({waitUntil:'domcontentloaded'});
+   await checkStarted;
+   await setup.getByText('Checking setup…',{exact:true}).waitFor();
    await high.fill('152');
    await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
    await page.getByText(/Business rules paused after a scope switch request/).waitFor();
+   const late=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/organization-setup/readiness');
+   resumeCheck();
+   await late;
+   await setup.getByText(/Setup checks paused/).waitFor();
+   assert.equal(await setup.getByRole('progressbar').count(),0);
+   assert.equal(await retry.count(),0);
    assert.equal(await save.count(),0);
    await page.getByRole('region',{name:'Financial period controls'}).getByLabel('Reporting date').fill('2026-12-01');
    assert.equal(saveCount,invalidatedCount);

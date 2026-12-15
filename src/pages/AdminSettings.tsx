@@ -4,9 +4,9 @@ import { useState, useEffect, useRef } from 'react';
 import {Link} from 'react-router-dom';
 import {hasPermission} from '../services/permissions';
 import { PageHeader } from '../components/ui/PageHeader';
-import { Badge } from '../components/ui/Badge';
+import { SetupReadiness } from '../components/admin/SetupReadiness';
 import {
-  BarChart3, BookOpen, CalendarDays, CircleAlert, CircleCheck, ClipboardList,
+  BarChart3, BookOpen, CalendarDays, ClipboardList,
   Clock, Database, Layers, Palette, Save, Settings, ShieldCheck,
 } from 'lucide-react';
 import { ApiClientError, isDemoFallbackAllowed } from '../services/apiClient';
@@ -20,7 +20,7 @@ import { PermissionSettings } from '../components/admin/PermissionSettings';
 import { adminService } from '../services/api';
 import { authService } from '../services/authService';
 import { canManagePermissions } from '../services/accessControl';
-import type { OrganizationSetupReadiness, SystemSettings } from '../types';
+import type { SystemSettings } from '../types';
 
 type NoticeState = { type: 'success' | 'warning' | 'danger' | 'info'; message: string };
 type ConfirmState = {
@@ -48,7 +48,6 @@ export const AdminSettings = () => {
   const [refreshing, setRefreshing] = useState(false);
   const latestSettings = useRef<SystemSettings | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
-  const [setupReadiness, setSetupReadiness] = useState<OrganizationSetupReadiness | null>(null);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmState | null>(null);
   const currentUser = authService.getCurrentUser();
@@ -99,14 +98,10 @@ export const AdminSettings = () => {
       setLoading(true);
       setLoadError('');
       try {
-        const [setts, readiness] = await Promise.all([
-          adminService.getSettings(context),
-          adminService.getOrganizationSetupReadiness(),
-        ]);
+        const setts = await adminService.getSettings(context);
         if (!active || !isCurrent()) return;
         setBaseline(setts);
         setSettings(setts);
-        setSetupReadiness(readiness);
       } catch {
         if (active && isCurrent()) setLoadError('Governance settings could not be loaded. Retry to continue.');
       } finally {
@@ -225,8 +220,6 @@ export const AdminSettings = () => {
   );
 
   const canSave = canConfigure && !refreshing && !review && saveStatus !== 'saving';
-  const checks = setupReadiness ? Object.entries(setupReadiness.checks) : [];
-  const configured = checks.filter(([, complete]) => complete).length;
 
   return (
     <div className="admin-workspace mx-auto max-w-7xl space-y-5 pb-12">
@@ -239,29 +232,7 @@ export const AdminSettings = () => {
         <a href="#admin-catalogs"><Database />Catalogs</a>
       </nav>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section aria-labelledby="setup-readiness-title" className="admin-readiness">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="setup-readiness-title" className="text-lg">Organization setup readiness</h2>
-            {setupReadiness && <Badge variant={setupReadiness.ready ? 'success' : 'warning'}>
-              {setupReadiness.ready ? 'Ready' : 'Action required'}
-            </Badge>}
-          </div>
-          {setupReadiness ? <>
-            <p className="mt-2 text-sm text-slate-600">Saved configuration for {setupReadiness.organizationId} / {setupReadiness.legalEntityId}</p>
-            <p className="mt-5 font-semibold text-heading">{configured} of {checks.length} checks configured</p>
-            {checks.length > 0 && <progress aria-label="Configured setup checks" value={configured} max={checks.length} />}
-            <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
-              {checks.map(([key, complete]) => (
-                <li key={key} className="flex items-center justify-between gap-2 border-t border-border-light py-3 text-sm">
-                  <span className="font-medium text-heading first-letter:uppercase">{key.replaceAll('_', ' ')}</span>
-                  {complete
-                    ? <span className="flex items-center gap-1 text-emerald-800"><CircleCheck />Configured</span>
-                    : <span className="flex items-center gap-1 text-amber-900"><CircleAlert />Required</span>}
-                </li>
-              ))}
-            </ul>
-          </> : <p role="status">Setup checks are unavailable.</p>}
-        </section>
+        <SetupReadiness context={context} paused={rulesPaused} canConfigure={canConfigure} />
         {tools}
       </div>
       {notice && (

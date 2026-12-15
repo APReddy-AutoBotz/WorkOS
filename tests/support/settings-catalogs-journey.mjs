@@ -187,10 +187,17 @@ export async function exerciseCatalogs({context, origin, pool}) {
       user.permissions = user.permissions.filter(key => key !== 'settings.manage');
       sessionStorage.setItem('workos_session', JSON.stringify(user));
     });
+    let setupReads = 0;
+    await page.route('**/api/organization-setup/readiness', route => {
+      setupReads++;
+      return route.continue();
+    });
     await page.getByRole('button', {name:'Hide settings'}).click();
     await page.getByRole('button', {name:'Show settings'}).click();
     await search.waitFor();
     await section.getByText('Read only', {exact:true}).waitFor();
+    await page.getByText(/You need settings management access to view setup checks/).waitFor();
+    assert.equal(setupReads, 0, 'A read-only session must not request protected setup checks');
     assert.equal(await section.getByRole('button', {name:/^(Add|Retire|Delete) /}).count(), 0);
     assert.equal(writes.length, 13);
     assert.deepEqual(errors, []);

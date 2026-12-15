@@ -35,8 +35,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const page=await context.newPage();
       const pageErrors=[];
       page.on('pageerror',error=>pageErrors.push(error.message));
+      // A workspace can finish loading before its configurable labels arrive.
+      const labels=Promise.withResolvers();
+      await page.route('**/api/organization-setup/terminology?includeBrand=1&includeReleases=1',async route=>{
+        const response=await route.fetch();
+        const current=await response.json();
+        await labels.promise;
+        await route.fulfill({response,json:{...current,terms:{...current.terms,regionalOwner:'area coordinator'}}});
+      },{times:1});
       let refuseConfig=true;
+      let configReads=0;
       await page.route('**/api/permissions/config',async route=>{
+        configReads++;
         if (!refuseConfig) return route.continue();
         refuseConfig=false;
         await route.fulfill({status:503,json:{error:'Synthetic permission settings read unavailable.'}});
@@ -56,6 +66,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await page.goto(baseUrl+'/admin',{waitUntil:'domcontentloaded'});
         const reload=page.getByRole('button',{name:'Reload Permission Settings',exact:true});
         await reload.waitFor();
+        const threshold=page.getByLabel('Over-allocation Trigger (%)',{exact:true});
+        await threshold.fill('117');
+        labels.resolve();
+        await page.getByRole('group',{name:'Choose catalog'}).getByRole('button',{name:/area coordinators/i}).waitFor();
+        assert.equal(await threshold.inputValue(),'117','A late label update must preserve the business rule draft');
+        assert.equal(configReads,1,'A label update must not silently retry a refused permissions read');
         await reload.click();
         await page.getByRole('heading',{name:'Permission Settings',exact:true}).waitFor();
         await page.getByPlaceholder('Search user').fill(target.name);
@@ -274,6 +290,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assert.deepEqual(pageErrors,[]);
         console.log('Permission preview roles, delayed responses, sparse role saves, interrupted acknowledgements, grant recovery, reviewed organization auditors, dismissal, stale sessions and current session expiry passed.');
       } finally {
+        labels.resolve();
         release.resolve();
       }
     } finally {
