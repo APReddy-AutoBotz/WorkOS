@@ -1152,7 +1152,13 @@ const verifyCommercialDrafting = async reversalScenario => {
         evidence:[lineId, a.id, a.currency+' '+amount, 'Billed/Confirmed'],
       });
       await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
-      await csvDesk.getByRole('button',{name:'Submit reversal for independent review'}).click();
+      const recordedReversal=(await apiRequest(reversalPath,{identity:finance})).body.request;
+      await confirmCorrection(csvBrowser.page, {
+        title:'Review reversal routing', action:'Submit reversal for independent review',
+        reason:requestBody.reason, panel:csvDesk, narrow:true,
+        evidence:[recordedReversal.id, batchId, lineId, a.currency+' '+amount, 'Billed/Confirmed', policyId,
+          identities.manager.role+' · '+identities.manager.id],
+      });
       await csvDesk.getByText(/Submitted reversal review/).waitFor();
       assert.equal((await reverse('',requestBody)).body.replayed,true);
       const savedReview=(await apiRequest(reversalPath+'/review',{identity:finance})).body.review;
@@ -1235,8 +1241,33 @@ const verifyCommercialDrafting = async reversalScenario => {
               id=(await saved.json()).request.id;
               path=reversalPath.replace('/reversal-request','/adjustments/'+id);
               await csvDesk.getByRole('button',{name:'Check adjustment reviewers'}).click();
-              await csvDesk.getByRole('button',{name:'Submit adjustment for independent review'}).click();
-              await csvDesk.getByText(/Submitted adjustment review/).waitFor();
+              // Lose a committed reply, then read the same request without a second submission.
+              const reviewPath=path+'/review';
+              const reviewWrites=[];
+              const intercept=async route=>{
+                if (route.request().method()!=='POST') return route.continue();
+                const response=await route.fetch();
+                reviewWrites.push({status:response.status(),body:await response.json()});
+                await route.abort();
+              };
+              await csvBrowser.page.route('**'+reviewPath,intercept);
+              try {
+                await confirmCorrection(csvBrowser.page, {
+                  title:'Review adjustment routing', action:'Submit adjustment for independent review',
+                  reason:command.reason, panel:csvDesk, narrow:true,
+                  evidence:[id, batchId, lineId, kind, a.currency+' '+requested, policyId, 'Billed/Confirmed'],
+                });
+                await csvBrowser.page.getByText(/The operation could not be confirmed/).waitFor();
+                assert.equal(await csvDesk.getByRole('button',{name:'Review adjustment routing'}).count(),0);
+                await csvDesk.getByRole('button',{name:'Check adjustment reviewers'}).click();
+                const recovered=csvDesk.getByText(/Submitted adjustment review/);
+                await recovered.waitFor();
+                assert.equal(reviewWrites.length,1);
+                assert.equal(reviewWrites[0].status,201);
+                assert.ok((await recovered.innerText()).includes(reviewWrites[0].body.review.id));
+              } finally {
+                await csvBrowser.page.unroute('**'+reviewPath,intercept);
+              }
             }else{
               const saved=await post('',command);
               assert.equal(saved.status,201,JSON.stringify(saved.body));

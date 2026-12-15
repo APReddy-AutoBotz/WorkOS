@@ -184,7 +184,23 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
           ]}
           onConfirm={replaceReview} />
       </fieldset>}
-      {canSubmit && <button type="button" onClick={submitReview}>{receipt?.kind ? 'Submit adjustment for independent review' : 'Submit reversal for independent review'}</button>}
+      {canSubmit && receipt && charge && <InvoiceCorrectionReview
+        title={receipt.kind ? 'Review adjustment routing' : 'Review reversal routing'}
+        action={receipt.kind ? 'Submit adjustment for independent review' : 'Submit reversal for independent review'}
+        impact="This sends the recorded request to the named reviewers in order. The original charge stays reserved. No credit is issued."
+        amountLabel={receipt.kind ?? 'Full line reversal'} currency={charge.currency}
+        amount={receipt.amount ?? charge.amount} lineId={line} reason={receipt.reason}
+        details={[
+          ['Request', receipt.id],
+          ['Batch', source.id],
+          ['Batch state', state],
+          ['Review policy', route.policyId],
+          ['Effective from', route.effectiveFrom],
+          ...route.stages.map((stage, index): [string, string] => [
+            'Reviewer ' + (index + 1), stage.role + ' · ' + stage.userId,
+          ]),
+        ]}
+        onConfirm={submitReview} />}
       <ol>{route.stages.map(stage => <li key={stage.userId}>{stage.role} · {stage.userId}</li>)}</ol>
     </div>}
   </fieldset>;

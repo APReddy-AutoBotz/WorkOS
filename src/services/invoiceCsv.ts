@@ -698,16 +698,22 @@ export const invoiceCsv = {
       if (!record.success || record.data.requestId !== request.id || record.data.review.requestId !== request.id ||
         record.data.review.policyId !== submission.policyId || record.data.review.reviewerId !== submission.firstReviewer.userId ||
         record.data.review.reviewerRole !== submission.firstReviewer.role ||
+        record.data.review.state === 'Superseded' || record.data.review.replacement ||
+        (request.confirmationId !== null && request.confirmationId !== record.data.review.confirmationId) ||
         Boolean(record.data.review.confirmationId) !== (submission.inspectedState === 'Billed/Confirmed')) return bad();
       return { review: record.data.review, canSubmit: false, recovery:null };
     }
     const raw = await call('GET', path, c, 'view');
     const result = z.object({ ...envelope, requestId: uuid, review: submittedReview.nullable(), canSubmit: z.boolean(),
       recovery:z.object({confirmationId:uuid.nullable()}).strict().optional() }).strict().safeParse(raw);
-    if (!result.success || result.data.requestId !== request.id || (result.data.review && result.data.review.requestId !== request.id) ||
-      result.data.review?.state==='Superseded' || result.data.recovery && (!result.data.canSubmit || result.data.review?.state!=='Pending' ||
-      result.data.review.sequence===undefined || result.data.review.sequence>=10)) return bad();
-    return { review: result.data.review, canSubmit: result.data.canSubmit, recovery:result.data.recovery??null };
+    if (!result.success || result.data.requestId !== request.id) return bad();
+    const {review, canSubmit, recovery} = result.data;
+    // Billing can add a confirmation between steps, but an already recorded ID must persist.
+    if (review && (review.requestId !== request.id || review.state === 'Superseded' ||
+      (request.confirmationId !== null && review.confirmationId !== request.confirmationId))) return bad();
+    if (recovery && (!canSubmit || review?.state !== 'Pending' || review.sequence === undefined ||
+      review.sequence >= 10 || (review.confirmationId !== null && recovery.confirmationId !== review.confirmationId))) return bad();
+    return {review, canSubmit, recovery: recovery ?? null};
   },
   replaceReversalReview: async (batchId:string,request:InvoiceLineReversalRequest,review:SubmittedReversalReview,c:RateContext,input:{
     policyId:string;firstReviewer:{userId:string;role:string};confirmationId:string|null;replacementRequestId:string;reason:string;
@@ -762,6 +768,7 @@ export const invoiceCsv = {
     if (!out.success || (out.data.request && (out.data.request.lineId !== lineId || out.data.request.artifactId !== artifactId))) return bad();
     if (write && (!out.data.request || out.data.request.reason !== write.reason || out.data.request.actorId !== out.data.actorUserId ||
       out.data.request.activeRole !== out.data.activeRole || Boolean(out.data.request.confirmationId) !== (write.inspectedState === 'Billed/Confirmed'))) return bad();
+    if (!adjustment && (out.data.request?.kind || out.data.request?.amount)) return bad();
     if (adjustment && (out.data.request?.id !== adjustment.id || out.data.request.kind !== adjustment.kind || out.data.request.amount !== adjustment.amount)) return bad();
     const adjustments = out.data.adjustments ?? [];
     if (adjustments.some(x => !x.kind || !x.amount || x.lineId !== lineId || x.artifactId !== artifactId)) return bad();
