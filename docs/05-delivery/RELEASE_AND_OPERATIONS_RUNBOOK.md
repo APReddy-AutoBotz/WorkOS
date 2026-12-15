@@ -181,6 +181,8 @@ Restore the previous frontend bundle to roll back the interface. Keep grant reco
 
 ## Verify deployment business rules
 
+After editing a rule in Chromium, reload and cancel the browser warning. Check that the edit remains and no save was sent. Revert the edit or verify the saved values and confirm a clean reload. The warning covers browser exits where supported. Save and verify changes before following an in-app link or switching scope. Rolling back the warning alone requires only the prior frontend bundle. No rules or audit records change.
+
 1. Open **Administration → Business rules** with settings management access. Confirm the acting role and deployment. Saving affects every organization and legal entity. Test in an isolated deployment with two authorized sessions.
 2. Open the form in both sessions. Save a bench threshold in one session. Change the over-allocation trigger in the other. The second save must display a comparison and preserve the first change. If both sessions changed the same field, choose a value before merging. **Merge into draft** leaves the database unchanged. Review the form and save separately.
 3. For an interrupted reply, inspect the saved values. Use **Reload current rules** after a failed read. **Use verified rules** accepts a matching read without another write. If another version appears, compare again. Verify the deployment audit entry for the actual writer before attributing a change. A scope or session change requires reopening administration.
