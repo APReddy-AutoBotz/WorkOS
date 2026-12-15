@@ -261,6 +261,8 @@ Retrieve the retained invoice CSV, select the exported line and choose **Check r
 
 T&M invoice CSV generation and download check that each line, register item, eligibility event and valuation snapshot occurs once in the batch. Milestone invoices also require a distinct accepted milestone per line. Milestone identifiers preserve their original casing.
 
+In **Invoice CSV export**, select a batch and choose **Inspect invoice export source**. Check the approval and total, choose the matching schema, confirm the inspection and enter a reason. A new inspection clears those choices. If an export response is lost, select **Read original invoice export receipt**. You can repeat that check without creating another export. For a completed export, use **Retrieve retained invoice CSV** and download only after verification.
+
 #### Request a full reversal of an exported line
 
 A completed invoice batch review is final. Before export, use protected cancellation and prepare a replacement batch if a correction is needed. After export or downstream billing confirmation, use the correction workflow to retain the original invoice evidence.

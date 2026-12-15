@@ -1991,6 +1991,12 @@ Deploy migration 220 before enabling the withdrawal command. If reverting the ap
 
 In **Invoice batch approvals**, inspect the pending review. The original requester uses their original role, enters a reason and selects **Withdraw invoice review**. If the acknowledgement is lost, read the original receipt from the workspace. A confirmed withdrawal unlocks **Inspect withdrawn invoice draft**. Inspect the reserved lines and total, select the currently effective approval policy, confirm the retained lineage and submit the Draft for review. The fresh review starts at its first stage. Check the original review and its withdrawal receipt in retained history.
 
+### Recover an interrupted invoice export inspection
+
+In **Invoice CSV export**, verify the selected batch, approval, line evidence, schema and total. Reloading batches or inspecting again clears prior inputs and download access immediately. After a failed read, inspect again before confirming an export. If an export may already have committed, use **Read original invoice export receipt**. A failed receipt lookup keeps the original request available for another read. Reconcile unresolved requests against server operations before making another submission.
+
+For an exported or billed batch, retrieve the retained artifact. If verification fails, investigate the stored checksum and access scope. Do not recreate the export. Exercise `tests/invoice-export-notification-ui-browser-smoke.mjs` with disposable data. Revert the workspace and browser tests together if necessary. Retain immutable artifacts, audit events and batch occupancy.
+
 ### Invoice review cancellation audit
 
 On migration 173, inspect the **Cancel Review** event in the authorized legal entity after a requester withdraws a review or an operator cancels a batch under review. The entry records the review moving from Pending to Cancelled, the linked batch and invalidation IDs, the acting account and role, and the operation and correlation IDs. The original reason remains in the protected review receipt. The general event uses a fixed reason and limits the before and after values to status and identifiers.
