@@ -18,7 +18,7 @@ import {isRateContextCurrent,type RateContext} from './rateCandidates';
 import type { Employee, Project, Allocation, TimesheetSummary, AuditLog, ImportExportLog, SystemSettings, CountryDirector, RoleDefinition, Client, CatalogItem, UtilizationReport, UtilizationReportMode, UserAccount, DataQualityReport, DashboardReport, LeaveType, LeavePolicy, HolidayCalendar, LeaveBalance, LeaveRequest, LeaveAvailabilityEntry, ApprovalRecord, ApprovalDelegation, ApprovalSlaReport, NotificationEvent, NotificationTemplate, NotificationPreference, NotificationDeliveryAttempt, IdentityProviderLink, EntraRoleMapping, TeamsUserLink, TeamsActionToken, IntegrationEventLog, IntegrationHealthReport, ResourcePlanningReport, WorkforceCommandCenterReport, PermissionConfig, PermissionDefinition, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserRole, UserPermissionGrant, OrganizationAuditScope, OrganizationAuditGrantConfig, OrganizationAuditGrant, OrganizationSetupReadiness, OrganizationProfile, LegalEntityProfile } from '../types';
 import { DataStorage, STORAGE_KEYS } from './storage';
 import { authService } from './authService';
-import { administrationRequest, capturePermissionContext, permissionRequest, type PermissionContext } from './permissionContext';
+import { administrationRequest, capturePermissionContext, permissionRequest, requestPermissionPreview, type PermissionContext } from './permissionContext';
 import { businessRules, rulesFromRows, sameRules } from '../../shared/deployment-business-rules.mjs';
 import {
   api, checkBackend, getToken, getOrganizationScope, ApiClientError, isDemoFallbackAllowed,
@@ -118,6 +118,9 @@ const buildDefaultRolePermissionSettings = (): RolePermissionSetting[] =>
   );
 
 const normalizePermissionConfig = (raw: Record<string, unknown>): PermissionConfig => ({
+  previewPermissionKeys: Array.isArray(raw.previewPermissionKeys) &&
+    raw.previewPermissionKeys.every(key => typeof key === 'string' && key.length > 0)
+    ? raw.previewPermissionKeys : undefined,
   permissions: Array.isArray(raw.permissions) ? raw.permissions as PermissionDefinition[] : PERMISSION_DEFINITIONS,
   rolePermissions: Array.isArray(raw.rolePermissions)
     ? raw.rolePermissions as RolePermissionSetting[]
@@ -2550,12 +2553,9 @@ export const adminService = {
       })),
     };
   },
-  getPermissionPreview: async (userId: string, role: UserRole, context = capturePermissionContext()): Promise<PermissionKey[]> => {
+  getPermissionPreview: async (userId: string, role: UserRole, registry: readonly PermissionKey[] | undefined, context = capturePermissionContext()): Promise<PermissionKey[]> => {
     if (await checkBackend()) {
-      const result = await permissionRequest<{permissions: PermissionKey[]}>(
-        context, 'GET', 'users/' + encodeURIComponent(userId) + '/preview?' + new URLSearchParams({role}),
-      );
-      return result.permissions;
+      return requestPermissionPreview(context, userId, role, registry);
     }
     requireLocalPermissionManager(context);
     const {users, rolePermissions, userGrants} = await adminService.getPermissionConfig();

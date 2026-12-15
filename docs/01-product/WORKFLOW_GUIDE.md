@@ -575,6 +575,8 @@ For the native percentage forecast, keep the balanced floor between the bench th
 
 Open **Permission Settings** with the active Admin role and permission-management access. On a phone, select **Role to review**. Compare the target and permission key with the current role and individual exceptions. A role default affects everyone using that role across the deployment. An individual grant supplements that user's role.
 
+In **Access Preview**, compare the account, organization and legal entity, then choose the directly assigned role to inspect. **Refresh preview** reads the effective permissions again. A key can appear here even when the role matrix cannot edit it. If a check fails, choose **Retry preview**. A failed read does not mean the account has no permissions.
+
 Choose **Keep unchanged** or press Escape to cancel. Choose **Confirm change** once to apply the change. If the response is interrupted, read the current matrix or user exceptions and check the corresponding audit entry before acting again. Confirming an existing individual permission preserves its original grantor.
 
 See [business rule recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-deployment-business-rules), [permission changes](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-permission-changes) and [UTC profile checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-utc-profile-dates).

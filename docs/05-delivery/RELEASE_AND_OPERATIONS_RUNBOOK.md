@@ -770,6 +770,8 @@ Buyer policy defines frequency, retention, encryption and RPO/RTO. Restore rehea
 
 ## Review account permissions
 
+Deploy the API before the new frontend. The configuration response adds `previewPermissionKeys` from PostgreSQL. The preview response includes `organizationId` and `legalEntityId`. Older responses without these fields cannot verify access. Compare a registered commercial permission outside the matrix with its effective session. Interrupt **Refresh preview** and check that the old keys disappear. **Retry preview** must read only the selected account and role. On repeated failures, verify the deployed versions, assignment and scope, then reload Permission Settings. During rollback, suspend reliance on previews until both versions match again. Preserve role defaults, individual grants and audit evidence.
+
 In Permission Settings, select the legal entity, the account and an active role under **Access Preview**. Compare the listed permission keys with the role template and extra grants. For an account whose roles come solely from Entra groups, review its configured group-role mappings and confirm the active role in a named sign-in. After an account or role change, refresh Permission Settings and review the updated keys. Application rollback requires no migration.
 
 If the permission change response is interrupted, use the refreshed role matrix and account preview to review the current state. If Permission Settings cannot load current access, use **Reload Permission Settings** before making changes.

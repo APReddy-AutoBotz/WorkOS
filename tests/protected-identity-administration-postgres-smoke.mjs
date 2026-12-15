@@ -9,6 +9,12 @@ async function verifyRoleScopedPreview(pool, request, identities) {
   const userId = randomUUID();
   const target = {id:userId, username:'synthetic-permission-preview'};
   const grantKey = 'commercial.clients.view';
+  const registry=await request('/api/permissions/config');
+  assert.equal(registry.status,200);
+  assert.ok(registry.body.previewPermissionKeys.includes('commercial.fixed_fee_cost.view'));
+  assert.ok(registry.body.previewPermissionKeys.includes('releases.manage'));
+  assert.deepEqual(registry.body.previewPermissionKeys,(await pool.query(
+    'select permission_key from permission_definitions order by permission_key')).rows.map(row=>row.permission_key));
   const previewFor = (role, options={}, id=userId) =>
     request('/api/permissions/users/' + id + '/preview?' + new URLSearchParams({role}), options);
   await pool.query("insert into users(id,username,email,status) values ($1,$2,'access-preview@example.test','Active')",
@@ -23,6 +29,7 @@ async function verifyRoleScopedPreview(pool, request, identities) {
     assert.equal(preview.status,200,JSON.stringify(preview.body));
     assert.equal(preview.response.headers.get('cache-control'),'no-store');
     assert.deepEqual([preview.body.userId,preview.body.role],[userId,role]);
+    assert.deepEqual([preview.body.organizationId,preview.body.legalEntityId],[fixture.organizationId,fixture.legalEntityId]);
     const session = await request('/api/auth/me',{identity:{...target,role}});
     assert.equal(session.status,200,JSON.stringify(session.body));
     assert.deepEqual(preview.body.permissions,[...session.body.permissions].sort());
@@ -51,6 +58,8 @@ async function verifyRoleScopedPreview(pool, request, identities) {
     [[identities.manager.id,userId],foreignScope.organizationId,foreignScope.legalEntityId]);
   const foreignAudit = await previewFor('Employee',{scope:foreignScope});
   assert.equal(foreignAudit.status,200);
+  assert.equal(foreignAudit.body.organizationId,foreignScope.organizationId);
+  assert.equal(foreignAudit.body.legalEntityId,foreignScope.legalEntityId);
   assert(foreignAudit.body.permissions.includes('audit.organization.view'));
   await pool.query('delete from user_organization_scopes where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
     [identities.manager.id,foreignScope.organizationId,foreignScope.legalEntityId]);

@@ -157,13 +157,17 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     preview.config === config && preview.version === previewVersion ? preview : undefined;
 
   useEffect(() => {
+    setPreview(undefined);
     if (expired || !config || loadingConfig || configurationError || !previewUserId || !previewRole) return;
     let current = true;
     const selection = {userId: previewUserId, role: previewRole, config, version: previewVersion};
-    adminService.getPermissionPreview(previewUserId, previewRole, context)
+    adminService.getPermissionPreview(previewUserId, previewRole, config.previewPermissionKeys, context)
       .then(keys => { if (current && isCurrent()) setPreview({...selection, keys}); })
       .catch(error => {
-        if (current && isCurrent()) setPreview({...selection, error: error instanceof Error ? error.message : 'Access preview could not be loaded.'});
+        if (current && isCurrent()) setPreview({...selection, error:
+          error instanceof ApiClientError && error.status===404
+            ? 'This account or role is unavailable in the selected legal entity.'
+            : 'Access preview could not be verified. Check the selected account, role and scope.'});
       });
     return () => {
       current = false;
@@ -578,8 +582,15 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   </div>
                 </div>
 
-                <section aria-labelledby="permission-access-preview">
-                  <h5 id="permission-access-preview" className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">Access Preview</h5>
+                <section aria-labelledby="permission-access-preview" className="space-y-3 [overflow-wrap:anywhere]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h5 id="permission-access-preview" className="text-sm font-bold text-heading">Access Preview</h5>
+                    {currentPreview?.keys && <button type="button" className="btn-secondary min-h-11 px-3 text-sm"
+                      onClick={() => setPreviewVersion(version => version + 1)}>Refresh preview</button>}
+                  </div>
+                  <p className="text-sm text-slate-600">
+                    {selectedUser.userName}{context.scope && <> · Organization {context.scope.organizationId} · Legal entity {context.scope.legalEntityId}</>}
+                  </p>
                   {selectedUser.status !== 'Active' ? (
                     <p className="text-xs text-slate-500">This account is inactive.</p>
                   ) : !previewRole ? (
@@ -591,7 +602,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                         <select
                           value={previewRole}
                           onChange={event => setSelectedPreviewRole(event.target.value as UserRole)}
-                          className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                          className="mt-1 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
                         >
                           {selectedUser.roles.map(role => <option key={role} value={role}>{role}</option>)}
                         </select>
@@ -599,7 +610,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                       {currentPreview?.error ? (
                         <div className="space-y-2">
                           <p role="alert" className="text-xs text-danger">{currentPreview.error}</p>
-                          <button type="button" className="btn-secondary px-3 py-2 text-xs"
+                          <button type="button" className="btn-secondary min-h-11 px-3 py-2 text-sm"
                             onClick={() => setPreviewVersion(version => version + 1)}>Retry preview</button>
                         </div>
                       ) : !currentPreview?.keys ? (
@@ -609,10 +620,11 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                       ) : (
                         <ul className="max-h-72 overflow-y-auto rounded-xl border border-slate-100 divide-y divide-slate-100">
                           {currentPreview.keys.map(key => {
-                            const permission = config.permissions.find(definition => definition.key === key);
+                            const permission = config.permissions.find(definition => definition.key === key)
+                              ?? PERMISSION_DEFINITIONS.find(definition => definition.key === key);
                             return <li key={key} className="px-3 py-2.5">
-                              <p className="text-xs font-bold text-heading">{permission?.label ?? key}</p>
-                              <p className="text-[10px] font-mono text-slate-500">{key}</p>
+                              <p className="text-sm font-semibold text-heading">{permission?.label ?? 'Registered permission'}</p>
+                              <p className="font-mono text-xs text-slate-600">{key}</p>
                             </li>;
                           })}
                         </ul>

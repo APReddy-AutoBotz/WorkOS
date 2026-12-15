@@ -4168,7 +4168,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
 
 app.get('/api/permissions/config', requireDatabase, requireAuth, requirePermission('permissions.manage'), async (_req, res) => {
   try {
-    const [rolePermissions, userGrants, users] = await Promise.all([
+    const [rolePermissions, userGrants, users, previewKeys] = await Promise.all([
       pool.query('select role_name, permission_key, enabled, updated_at from role_permissions order by permission_key, role_name'),
       pool.query(`
         select upg.*, u.username, u.employee_id, e.name as display_name
@@ -4193,9 +4193,12 @@ app.get('/api/permissions/config', requireDatabase, requireAuth, requirePermissi
         group by u.id, e.id, e.name
         order by display_name
       `),
+      // Preview also covers registered opt-ins outside the editable role matrix.
+      pool.query('select permission_key from permission_definitions order by permission_key'),
     ]);
     res.json({
       permissions: permissionPayloadDefinitions(),
+      previewPermissionKeys: previewKeys.rows.map(row => row.permission_key),
       role_permissions: rolePermissions.rows,
       user_grants: userGrants.rows,
       users: users.rows,
