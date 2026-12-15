@@ -1556,6 +1556,8 @@ WOS-06, PR-012, WOS-INV-006/007, WOS-IAM-005 and WOS-NFR-UX-003/005. [Invoice CS
 
 WOS-06, PR-012, WOS-INV-003/006/007, WOS-IAM-005 and WOS-NFR-UX-003/005. [Invoice CSV export](../../src/components/InvoiceCsvWorkspace.tsx) retires reviewed inputs and retained downloads before a new inspection. The [browser and PostgreSQL journey](../../tests/invoice-export-notification-ui-browser-smoke.mjs) covers failed queue and source reads, confirmation reset, lost export response, failed receipt recovery, changed checksum and one export request across retries.
 
+WOS-06, PR-012, WOS-INV-003/006/007 and WOS-IAM-005. [Retained CSV verification](../../src/services/invoiceCsv.ts) checks the inspected approval and provider reservation before [download or reversal](../../src/components/InvoiceCsvWorkspace.tsx). [Service checks](../../tests/invoice-csv-service-smoke.mjs) cover control totals, changed approval evidence, terminal states and historical reads. The [browser journey](../../tests/invoice-export-notification-ui-browser-smoke.mjs) checks changed approval, decision and lineage with valid payloads, a corrupted checksum and historical retrieval.
+
 ### UTC profile authority
 
 WOS-ORG-001/002, WOS-CORE-005 and WOS-IAM-005. [Organization setup](../../server/organization-setup.mjs) uses the UTC date for current profile selection and publication. [Settings audit tests](../../tests/settings-audit-postgres-smoke.mjs) put PostgreSQL on a different local day, then verify current and scheduled organization names, legal entity scope, same-day corrections, audit and rollback. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-utc-profile-dates)

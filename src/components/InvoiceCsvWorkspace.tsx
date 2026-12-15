@@ -313,11 +313,15 @@ const InvoiceCsvEngagement = ({
     if (source?.artifactId)
       void run(async (c) => {
         setVerified(null);
-        const x = await invoiceCsv.artifact(source.artifactId!, c);
-        if (!isRateContextCurrent(c)) return;
-        if (x.artifact.batchId !== source.id) throw Error('Batch changed');
-        setVerified(x);
-        setNotice('The retained artifact bytes and checksum were verified.');
+        try {
+          const x = await invoiceCsv.retainedArtifact(source,c);
+          if (!isRateContextCurrent(c)) return;
+          setVerified(x);
+          setNotice('The retained artifact bytes and checksum were verified.');
+        } catch {
+          if (isRateContextCurrent(c))
+            setNotice('The retained CSV could not be verified against this batch. Inspect the batch again before downloading.');
+        }
       });
   };
   const checkReservation = () => reservationCheck && void run(async c => {

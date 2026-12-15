@@ -246,6 +246,28 @@ assert.equal(calls.length,beforeStale+1);
 mutate=()=>{};
 reset();
 console.log('Provider review rejects incomplete or terminal reservations, retains the original operation for recovery and discards stale responses.');
+const exported={...reservation,state:'Exported',artifactId,provider:{...reservation.provider,status:'accepted'}};
+const retained=(patch={})=>invoiceCsv.retainedArtifact({...exported,...patch},capture());
+raw={...base,artifact};
+const beforeReads=calls.length;
+for(const patch of [{},{state:'Billed/Confirmed'}, {sourceCurrent:false,control:null},
+  {control:{...reservation.control,total:'125.150'}}, {provider:undefined,providerReserved:undefined}]) {
+  assert.deepEqual(Buffer.from((await retained(patch)).bytes),rendered.bytes);
+}
+for(const patch of [
+  {id:randomUUID()},{approvalId:randomUUID()},{finalTransitionId:randomUUID()},{lineageHash:'f'.repeat(64)},
+  {sourceType:'MILESTONE_ACCEPTANCE'},{lines:[]},{control:null},{currency:'EUR'},
+  {control:{...reservation.control,total:'125.16'}},{control:{...reservation.control,lineCount:2}},
+  {provider:{...exported.provider,exportId:randomUUID()}}
+]) await assert.rejects(retained(patch),{status:503},JSON.stringify(patch));
+for(const {url,init} of calls.slice(beforeReads)){
+  assert.equal(init.method,'GET');
+  assert.equal(url,'/api/v1/invoice-csv/artifacts/'+artifactId);
+}
+const beforeInvalid=calls.length;
+for(const patch of [{state:'Approved'},{state:'Cancelled'},{artifactId:null}]) await assert.rejects(retained(patch),{status:503});
+assert.equal(calls.length,beforeInvalid);
+console.log('Retained downloads require the inspected approval, controls and reservation and preserve historical retrieval.');
 const checkStart=calls.length;
 const {providerReserved:reserved, ...initial}=reservation;
 raw={...base,batch:{...initial,provider:{exportId:null,available:true,status:null}}};

@@ -220,6 +220,18 @@ export function reviewableProviderReservation(batch: InvoiceCsvSource) {
 }
 
 export type InvoiceCsvArtifact = z.infer<typeof artifact>;
+// A valid digest binds the bytes to the artifact. Also bind that artifact
+// to the approval the operator inspected. Historical sources can lose their
+// live rendering controls while the accepted artifact remains retrievable.
+function matchesInspectedBatch(a: InvoiceCsvArtifact, b: InvoiceCsvSource) {
+  if (a.batchId!==b.id || a.approvalId!==b.approvalId || a.finalTransitionId!==b.finalTransitionId ||
+      a.lineageHash!==b.lineageHash || a.currency!==b.currency || a.schemaVersion!==invoiceSchemaFor(b) ||
+      a.lineCount!==b.lines.length || (b.provider?.exportId && a.requestId!==b.provider.exportId)) return false;
+  if (!b.control) return !b.sourceCurrent;
+  return a.lineCount===b.control.lineCount && a.currency===b.control.currency &&
+    (a.schemaVersion===CREDIT_CSV_SCHEMA ? a.total===b.control.total : canonicalHours(a.total)===canonicalHours(b.control.total));
+}
+
 export type InvoiceCsvOperation = {
   requestId: string;
   batchId: string;
@@ -807,11 +819,7 @@ export const invoiceCsv = {
     const raw=await call('POST','/provider-exports/'+exportId+'/deliver',c,'create',{});
     if (raw.artifact) {
       const a=artifact.parse(raw.artifact);
-      if (a.batchId!==batch.id || a.requestId!==exportId || a.approvalId!==batch.approvalId ||
-        a.finalTransitionId!==batch.finalTransitionId || a.lineageHash!==batch.lineageHash ||
-        a.currency!==batch.currency || a.schemaVersion!==invoiceSchemaFor(batch) || !batch.control ||
-        a.lineCount!==batch.control.lineCount || (a.schemaVersion===CREDIT_CSV_SCHEMA ? a.total!==batch.control.total :
-          canonicalHours(a.total)!==canonicalHours(batch.control.total))) return bad();
+      if (!batch.control || !matchesInspectedBatch(a,batch)) return bad();
       const bytes=await checkArtifact(a);
       current(c,'create');
       return {status:'accepted' as const,verified:{artifact:a,bytes}};
@@ -879,7 +887,15 @@ export const invoiceCsv = {
       .strict()
       .safeParse(await call('GET', '/artifacts/' + artifactId, c, 'view'));
     if (!out.success || out.data.artifact.id !== artifactId) return bad();
-    return { artifact: out.data.artifact, bytes: await checkArtifact(out.data.artifact) };
+    const bytes=await checkArtifact(out.data.artifact);
+    current(c,'view');
+    return { artifact: out.data.artifact, bytes };
+  },
+  retainedArtifact: async (batch: InvoiceCsvSource, c: RateContext) => {
+    if (!batch.artifactId || !['Exported','Billed/Confirmed'].includes(batch.state)) return bad();
+    const verified=await invoiceCsv.artifact(batch.artifactId,c);
+    if (!matchesInspectedBatch(verified.artifact,batch)) return bad();
+    return verified;
   },
   confirmationSource: async (batchId: string, c: RateContext | null) => {
     if (!uuid.safeParse(batchId).success) return bad();
