@@ -7,7 +7,9 @@ const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
   ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath: process.env.WORKOS_CHROMIUM_PATH} : {}),
 });
-const page = await browser.newPage({viewport: {width: 1100, height: 900}});
+// The test owns the context independently of the tab so a cancelled close can keep the page alive.
+const browserContext=await browser.newContext({viewport:{width:1100,height:900}});
+const page=await browserContext.newPage();
 page.setDefaultTimeout(10000);
 const pageErrors = [];
 const unexpectedApi = [];
@@ -129,9 +131,12 @@ const completeSave = async (request, value) => {
   await expectConfiguration(value);
   assert.equal((await calls()).filter(call => call.kind === 'terminology' && call.id > request.id).length, 0, 'without a runtime wrapper the POST response owns the accepted draft; no synthetic follow-up GET');
 };
-const explicitReload = async (value = configuration(), scope = {organizationId: 'org-a', legalEntityId: 'legal-a'}) => {
+const reloadReview=page.getByRole('dialog',{name:'Reload current terminology?'});
+const exitReview=page.getByRole('dialog',{name:'Leave terminology?'});
+const explicitReload = async (value = configuration(), scope = {organizationId: 'org-a', legalEntityId: 'legal-a'}, discard=false) => {
   const after = await lastId();
   await reload().click();
+  if (discard) await reloadReview.getByRole('button',{name:'Discard and reload'}).click();
   await expectNoSuccess();
   await health(after);
   const request = await reader(after, scope.organizationId, scope.legalEntityId);
@@ -226,9 +231,59 @@ try {
   await completeSave(firstSave, changed);
   assert.equal((await runtimeState()).scopeEvents, 1, 'successful POST publishes the existing runtime refresh event exactly once');
   assert.deepEqual(await runtimeSnapshot(), beforeDraftRuntime, 'the plain editor does not bypass the real runtime GET to globally apply draft or POST labels');
+  const exitWarning=()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  const adminLink=page.getByRole('link',{name:'Governance Settings',exact:true});
+  assert.equal(await exitWarning(),false);
   await input('project', 'singular').fill('Synthetic Unsaved After Success');
+  assert.equal(await exitWarning(),true,'unsaved terminology must request an exit warning');
   await expectNoSuccess();
-  await explicitReload(changed);
+  const projectSingular=input('project','singular');
+  await projectSingular.fill(changed.terms.project.singular);
+  assert.equal(await exitWarning(),false);
+  await projectSingular.fill(changed.terms.project.singular+' ');
+  assert.equal(await exitWarning(),true,'raw whitespace is protected until save');
+  await input('worklog','helpText').fill('');
+  await dateInput().fill(futureDate);
+  await page.getByText('3 unsaved fields',{exact:true}).waitFor();
+  const beforeReview=await calls();
+  await capture('review-stale-submit');
+  await reload().click();
+  for (const label of ['Effective date','project singular','worklog help text'])
+    await reloadReview.getByText(label,{exact:true}).waitFor();
+  await page.evaluate(()=>window.terminologyConfigurationHarness.captureButton('old-discard','Discard and reload'));
+  await invoke(['review-stale-submit']);
+  await page.evaluate(()=>window.terminologyConfigurationHarness.navigate('/admin'));
+  await reloadReview.waitFor();
+  assert.equal(await exitReview.count(),0);
+  await page.keyboard.press('Escape');
+  assert.ok(await reload().evaluate(el=>el===document.activeElement));
+  await reload().click();
+  await invoke(['old-discard']);
+  await reloadReview.getByRole('button',{name:'Keep editing'}).click();
+  await adminLink.click();
+  await exitReview.getByText('project singular',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await projectSingular.inputValue(),changed.terms.project.singular+' ');
+  await expectNoDispatch(beforeReview,'cancelled reviews and stale callbacks cannot submit or reload');
+  const cancelNativeExit=async action=>{
+    await projectSingular.click();
+    const prompt=page.waitForEvent('dialog').then(async dialog=>{
+      assert.equal(dialog.type(),'beforeunload');
+      await dialog.dismiss();
+    });
+    await Promise.all([prompt,action()]);
+    assert.equal(await dateInput().inputValue(),futureDate);
+  };
+  await cancelNativeExit(()=>page.evaluate(()=>location.reload()));
+  await cancelNativeExit(()=>page.close({runBeforeUnload:true}));
+  await explicitReload(changed,undefined,true);
+  assert.equal(await exitWarning(),false);
+  // Test tab closure with a fresh document and an independent edit.
+  await boot();
+  await dateInput().fill(futureDate);
+  await cancelNativeExit(()=>page.close({runBeforeUnload:true}));
+  await dateInput().fill(today);
+  assert.equal(await exitWarning(),false);
 
   // A future POST remains visibly scheduled. Explicit reload is current state,
   // not the saved future draft, and a plain GET alone never claims a save.
@@ -272,12 +327,21 @@ try {
   await edit(proposedTerms);
   await capture('before-uncertain-reload','reload');
   await save().click();
-  await settle(await pending('save'),wrongLabels);
+  const unverifiedPost=await pending('save');
+  assert.equal(await exitWarning(),true);
+  await adminLink.click();
+  await exitReview.getByText(/submission still needs verification/).waitFor();
+  await exitReview.getByRole('button',{name:'Stay on terminology'}).click();
+  await settle(unverifiedPost,wrongLabels);
   await checkPanel.waitFor();
   assert.equal(await checkPanel.evaluate(el=>el===document.activeElement),true);
   assert.equal(await save().count(),0);
   assert.equal(await input('manager','plural').isDisabled(),true);
   assert.equal(await input('manager','plural').inputValue(),proposedTerms.terms.manager.plural);
+  await button('Discard and reload current terms').click();
+  await reloadReview.getByText(/submission still needs verification/).waitFor();
+  await reloadReview.getByRole('button',{name:'Keep submission'}).click();
+  assert.equal(await exitWarning(),true);
   const uncertainCalls=await calls();
   await invoke(['before-uncertain-reload']);
   await expectNoDispatch(uncertainCalls,'stale reload cannot drop the unverified publication');
@@ -313,6 +377,7 @@ try {
   await settle(await startInspection(),datedReply);
   await page.getByRole('status').getByText(/matches your submission/).waitFor();
   await expectConfiguration(proposedTerms);
+  assert.equal(await exitWarning(),false,'matching inspection releases exit warning');
   await expectNoSuccess();
   assert.equal(await count('save'),1,'no save performed during recovery');
   assert.equal((await runtimeState()).scopeEvents,1);
@@ -702,6 +767,68 @@ try {
   await page.evaluate(() => window.terminologyConfigurationHarness.event('focus'));
   await expectInvalidated();
 
+  // Section links, publication and review work across widths. The fixture
+  // supplies synthetic terminology and a real router for Back and sign-out.
+  const samples=configuration();
+  for (const key of keys) {
+    const label=key.replace(/[A-Z]/g,ch=>' '+ch.toLowerCase());
+    const title=label[0].toUpperCase()+label.slice(1);
+    samples.terms[key]={singular:title,plural:title+'s',helpText:'Describe how your organization uses this term.'};
+  }
+  samples.terms.employee={singular:'Consultant',plural:'Consultants',helpText:'A team member who records time against client work.'};
+  samples.terms.manager={singular:'Supervisor',plural:'Supervisors',helpText:'The person who reviews a consultant’s work.'};
+  await boot(samples);
+  await input('employee','plural').fill('Associates');
+  await input('employee','singular').fill('Associate');
+  const jump=page.getByRole('navigation',{name:'Terminology sections'});
+  for (const [title,id] of [['Organization','organization'],['Work and delivery','work'],['Publication','publish'],['People and roles','people']]) {
+    await jump.getByRole('button',{name:title,exact:true}).click();
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'terms-'+id);
+  }
+  const compare=page.getByText('Compare changes',{exact:true});
+  await compare.click();
+  const differencesList=page.getByRole('list',{name:'Edited terminology'});
+  assert.equal(await differencesList.getByRole('listitem').count(),2);
+  await differencesList.getByText('Consultant',{exact:true}).waitFor();
+  await differencesList.getByText('Associate',{exact:true}).waitFor();
+  await compare.click();
+  await page.evaluate(()=>document.querySelector('h1').scrollIntoView());
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await flush();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'editor fits '+width);
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await page.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-workspace-'+width+'.png')});
+    await adminLink.click();
+    await exitReview.waitFor();
+    assert.ok(await exitReview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await exitReview.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-exit-'+width+'.png')});
+    await exitReview.getByRole('button',{name:'Keep editing'}).click();
+  }
+  await input('employee','helpText').fill('X'.repeat(500));
+  await input('employee','plural').fill('Y'.repeat(100));
+  await compare.click();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+  await adminLink.click();
+  await exitReview.getByRole('button',{name:'Discard edits and leave'}).click();
+  await page.getByRole('link',{name:'Open terminology'}).waitFor();
+  assert.equal(await exitWarning(),false);
+  await page.getByRole('link',{name:'Open terminology'}).click();
+  await health();
+  await settle(await reader(),raw(original));
+  await expectConfiguration(original);
+  await input('employee','plural').fill('Before Back');
+  await page.evaluate(()=>history.back());
+  await exitReview.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await input('employee','plural').inputValue(),'Before Back');
+  await page.evaluate(()=>window.terminologyConfigurationHarness.navigate('/login'));
+  await page.getByRole('heading',{name:'Signed out'}).waitFor();
+  assert.equal(await exitWarning(),false);
+  assert.equal(await count('save'),0);
+
   // Keyboard-only input/submit, labels and all fields fit a narrow viewport.
   await boot();
   await page.setViewportSize({width: 390, height: 844});
@@ -728,7 +855,7 @@ try {
   assert.deepEqual(unexpectedApi, [], 'mocked fetch never reaches a real API socket');
   assert.deepEqual(unexpectedRemote, [], 'browser acceptance uses no live remote services');
   assert.deepEqual(pageErrors, []);
-  console.log('Terminology configuration browser passed: nine structured terms, scoped real POST/GET, exact body and immutable keys, isolated previews, current/scheduled feedback and dated recovery through real runtime remounts, safe failures, health/access/token/generation races, duplicate submit, unmount/StrictMode, keyboard and 390px layout.');
+  console.log('Terminology configuration browser passed: nine structured terms, scoped real POST/GET, exact body and immutable keys, isolated previews, current/scheduled feedback and dated recovery through real runtime remounts, safe failures, health/access/token/generation races, duplicate submit, unmount/StrictMode, comparison, verified exits, focus, keyboard and 320 to 1280px layout.');
 } finally {
   await browser.close();
 }

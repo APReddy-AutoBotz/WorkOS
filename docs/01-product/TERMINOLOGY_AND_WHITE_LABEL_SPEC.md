@@ -48,6 +48,8 @@ The registry may also include short help text. Canonical permission keys, databa
 - A preview surface shows logo, colors and terminology before activation.
 - The terminology editor confirms publication only for a complete response matching the organization, effective date and all nine structured terms after trimming. Legacy read defaults cannot establish publication.
 - An interrupted submission stays read-only until an administrator checks its effective date or explicitly discards the draft. A matching inspection confirms the stored values. Attribution requires the audit history. No automatic resubmission is permitted.
+- Show all approved keys in read-only form with editable singular, plural and optional help text. Provide keyboard navigation between groups and publication controls. Keep draft previews separate from live labels.
+- Review exact field changes before reloading or leaving. Keep pending or unverified publications protected even when the submitted values are unchanged. Request a browser exit warning while protection is active. Scope invalidation and sign-out take precedence. Unsaved terms remain in memory only.
 
 ## Environment and release controls
 

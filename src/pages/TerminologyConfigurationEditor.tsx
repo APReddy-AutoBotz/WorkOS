@@ -1,10 +1,12 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {Link} from 'react-router-dom';
+import {RefreshCw} from 'lucide-react';
+import {TerminologyWorkspace} from '../components/admin/TerminologyWorkspace';
+import {TerminologyDepartureReview} from '../components/admin/TerminologyDepartureReview';
 import {PageHeader} from '../components/ui/PageHeader';
 import {adminService} from '../services/api';
 import {ApiClientError, resetBackendCheck} from '../services/apiClient';
 import {captureOrganizationProfileContext, isOrganizationProfileContextCurrent, type OrganizationProfileContext} from '../services/organizationProfileScope';
-import {TERMINOLOGY_KEYS, takeTerminologyFeedback, type TerminologyConfiguration} from '../services/terminologyConfiguration';
+import {terminologyChanges, takeTerminologyFeedback, type TerminologyConfiguration} from '../services/terminologyConfiguration';
 import type {TerminologyKey, TerminologyValue} from '../config/productConfig';
 
 type EditorState = {
@@ -13,10 +15,11 @@ type EditorState = {
   status: 'loading' | 'ready' | 'saving' | 'blocked' | 'error' | 'review' | 'checking';
   differences?: string[];
   draft?: TerminologyConfiguration;
+  baseline?: TerminologyConfiguration;
+  confirmReload?: boolean;
   message?: string;
 };
 const buttonClass = 'rounded-xl border border-slate-300 px-4 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
-const inputClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-3 text-heading focus-visible:outline focus-visible:outline-2 disabled:bg-slate-100';
 const safeError = (error: unknown, saving: boolean) => {
   const status = error instanceof ApiClientError ? error.status : 0;
   if ([401, 403].includes(status)) return 'Terminology access could not be confirmed. Reload after checking your access.';
@@ -57,14 +60,22 @@ export const TerminologyConfigurationEditor = () => {
     void adminService.getTerminologyConfiguration(context).then(profile => {
       if (discardStale(owner)) return;
       takeTerminologyFeedback(context);
-      publish({...owner, status: 'ready', draft: profile});
+      publish({...owner, status: 'ready', draft: profile,baseline:profile});
     }).catch(error => {
       if (!discardStale(owner)) publish({...owner, status: 'error', message: safeError(error, false)});
     });
   };
 
   const reload = () => {
-    if (live.current===state) reloadForGeneration(state.generation);
+    if (live.current!==state || state.confirmReload || ['saving','checking'].includes(state.status)) return;
+    if (state.context && discardStale(state)) return;
+    if (protect) publish({...state,confirmReload:true});
+    else reloadForGeneration(state.generation);
+  };
+  const resolveReload=(discard:boolean)=>{
+    if (live.current!==state || !state.confirmReload || discardStale(state)) return;
+    if (discard) reloadForGeneration(state.generation);
+    else publish({...state,confirmReload:false});
   };
 
   useEffect(() => {
@@ -98,7 +109,7 @@ export const TerminologyConfigurationEditor = () => {
 
   const edit = (key: TerminologyKey | 'effectiveFrom', field: keyof TerminologyValue | null, value: string) => {
     const owner = live.current;
-    if (owner.generation !== state.generation || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
+    if (owner!==state || owner.confirmReload || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
     const draft = key === 'effectiveFrom' ? {...owner.draft, effectiveFrom: value}
       : {...owner.draft, terms: {...owner.draft.terms, [key]: {...owner.draft.terms[key], [field!]: value}}};
     publish({...owner, draft, message: undefined});
@@ -108,12 +119,12 @@ export const TerminologyConfigurationEditor = () => {
     const owner = live.current;
     // Lock synchronously, before the first await or React rerender. Retained
     // callbacks carry their render generation, not permission to use a new draft.
-    if (owner.generation !== state.generation || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
+    if (owner!==state || owner.confirmReload || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
     publish({...owner, status: 'saving', message: undefined});
     try {
       const profile = await adminService.saveTerminologyConfiguration({...owner.draft}, owner.context);
       if (discardStale(owner)) return;
-      publish({...owner, status: 'ready', draft: profile, message: takeTerminologyFeedback(owner.context, false)});
+      publish({...owner, status: 'ready', draft: profile, baseline:profile, message: takeTerminologyFeedback(owner.context, false)});
     } catch (error) {
       if (discardStale(owner)) return;
       const knownRejection = error instanceof ApiClientError && [400, 409].includes(error.status);
@@ -127,7 +138,7 @@ export const TerminologyConfigurationEditor = () => {
 
   const checkSubmitted=async()=>{
     const owner=live.current;
-    if (owner!==state || owner.status!=='review' || !owner.draft || !current(owner)) return;
+    if (owner!==state || owner.confirmReload || owner.status!=='review' || !owner.draft || !current(owner)) return;
     const checking={...owner,status:'checking' as const,message:undefined,differences:undefined};
     publish(checking);
     try {
@@ -136,7 +147,7 @@ export const TerminologyConfigurationEditor = () => {
       if (differences.length) {
         publish({...owner,differences,message:'The version on file differs from your submission.'});
       } else {
-        publish({...owner,status:'ready',draft:saved,differences:undefined,message:takeTerminologyFeedback(owner.context,false)});
+        publish({...owner,status:'ready',draft:saved,baseline:saved,differences:undefined,message:takeTerminologyFeedback(owner.context,false)});
       }
     } catch (error) {
       if (discardStale(owner) || live.current!==checking) return;
@@ -151,13 +162,18 @@ export const TerminologyConfigurationEditor = () => {
   useEffect(()=>{if (state.status==='review') review.current?.focus();},[state.status]);
   const owned = state.context && current(state);
   const visibleDraft = owned && (reviewing || state.status==='ready' || state.status==='saving') ? state.draft : undefined;
-  return <div className="mx-auto max-w-5xl pb-12">
-    <PageHeader title="Terminology configuration" subtitle="Configure organization-wide labels without changing canonical data keys." breadcrumb={['System', 'Terminology']} />
-    <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-      <Link className="font-semibold underline focus-visible:outline focus-visible:outline-2" to="/admin">Governance Settings</Link>
-      {(!owned || !reviewing) && <button type="button" className={buttonClass} onClick={reload} disabled={Boolean(owned && state.status === 'saving')}>Reload terminology</button>}
-    </div>
-    <p className="mb-5 text-sm text-slate-600">Terms apply across this organization's legal entities. These previews do not change the live interface until you explicitly save. Canonical keys, permissions, routes and export filenames stay unchanged. This does not configure branding or production email templates.</p>
+  const changes=visibleDraft && state.baseline?terminologyChanges(visibleDraft,state.baseline,'draft'):[];
+  const submitted=reviewing || state.status==='saving';
+  const protect=!!owned && (submitted || changes.length>0);
+  return <div className="mx-auto min-w-0 max-w-7xl pb-12">
+    <TerminologyDepartureReview enabled={protect} submitted={submitted} changes={changes.map(field=>field.label)}
+      reload={!!state.confirmReload} resolveReload={resolveReload} isCurrent={()=>live.current===state && current(state)}
+      onLeave={()=>publish({generation:++generation.current,context:null,status:'blocked'})}/>
+    <PageHeader title="Terminology configuration"
+      subtitle="Set the labels people see in navigation, forms and reports. Keys, permissions, routes and export filenames stay the same."
+      breadcrumb={[{label:'Governance Settings',to:'/admin'}, 'Terminology']}
+      actions={(!owned || !reviewing) && <button type="button" className="btn-secondary inline-flex min-h-11 items-center gap-2 disabled:opacity-50"
+        onClick={reload} disabled={Boolean(owned && state.status==='saving')}><RefreshCw className="size-4" aria-hidden="true"/>Reload terminology</button>}/>
     {(state.status === 'blocked' || (state.context && !owned)) && <p role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Draft cleared. Reload terminology with settings-management access and a selected organization and legal entity. An already submitted save may still complete in its original scope.</p>}
     {owned && state.status === 'loading' && <p role="status">Loading terminology…</p>}
     {owned && state.message && <p role={state.status === 'ready' && /^(Terminology (saved|scheduled)|The terminology version effective)/.test(state.message) ? 'status' : 'alert'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
@@ -175,31 +191,7 @@ export const TerminologyConfigurationEditor = () => {
         <button type="button" className={buttonClass+' min-h-11 bg-white'} onClick={reload} disabled={state.status==='checking'}>Discard and reload current terms</button>
       </div>
     </section>}
-    {visibleDraft && <form onSubmit={save} aria-label="Terminology configuration editor" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-      <fieldset disabled={reviewing || state.status === 'saving'}>
-        <legend className="mb-4 text-lg font-bold">Approved domain terms</legend>
-        <div className="grid min-w-0 gap-5 md:grid-cols-2">
-          {TERMINOLOGY_KEYS.map(key => <section key={key} className="min-w-0 rounded-xl border border-slate-200 p-4" aria-labelledby={`term-${key}`}>
-            <h2 id={`term-${key}`} className="font-bold">Canonical key: {key}</h2>
-            {(['singular', 'plural', 'helpText'] as const).map(name => <div key={name} className="mt-3 text-sm font-semibold">
-              <label htmlFor={`term-${key}-${name}`}>{key} {name === 'helpText' ? 'help text' : name}</label>
-              {name === 'helpText' ? <textarea id={`term-${key}-${name}`} className={inputClass} maxLength={500} value={visibleDraft.terms[key][name]} onChange={event => edit(key, name, event.target.value)} />
-                : <input id={`term-${key}-${name}`} className={inputClass} required pattern={'.*\\S.*'} maxLength={100} value={visibleDraft.terms[key][name]} onChange={event => edit(key, name, event.target.value)} />}
-            </div>)}
-          </section>)}
-        </div>
-        <label className="mt-5 block text-sm font-semibold" htmlFor="terminology-effective-from">Effective from</label>
-        <input id="terminology-effective-from" className={inputClass} type="date" required value={visibleDraft.effectiveFrom} onChange={event => edit('effectiveFrom', null, event.target.value)} />
-        <p className="mt-4 text-sm text-slate-600">Reload reads currently effective terms, not a future scheduled version. Same-date saves replace that version, so the last save wins. Earlier dates can conflict with a newer scheduled version. This is not an edit lock. Future labels require a runtime reload or navigation on or after their date; no midnight activation timer is provided.</p>
-        {!reviewing && <button className="btn-primary mt-5 min-h-11" type="submit">{state.status === 'saving' ? 'Saving terminology…' : 'Save terminology'}</button>}
-      </fieldset>
-      <section className="mt-6 rounded-xl bg-slate-50 p-4" aria-labelledby="terminology-preview-title">
-        <h2 id="terminology-preview-title" className="font-bold">Representative previews, not live changes</h2>
-        <p className="mt-3 break-words" data-testid="navigation-preview">Navigation: {visibleDraft.terms.employee.plural} · {visibleDraft.terms.project.plural}</p>
-        <p className="mt-2 break-words" data-testid="form-preview">Form: {visibleDraft.terms.project.singular} name · {visibleDraft.terms.manager.singular}</p>
-        <p className="mt-2 break-words" data-testid="report-preview">Report: {visibleDraft.terms.worklog.plural} · {visibleDraft.terms.engagement.plural}</p>
-        <p className="mt-2 whitespace-pre-wrap break-words" data-testid="help-preview">Help: {visibleDraft.terms.employee.helpText || '(No help text)'}</p>
-      </section>
-    </form>}
+    {visibleDraft && state.baseline && <TerminologyWorkspace draft={visibleDraft} baseline={state.baseline} changes={changes}
+      saving={state.status==='saving'} reviewing={reviewing} edit={edit} save={save}/>}
   </div>;
 };
