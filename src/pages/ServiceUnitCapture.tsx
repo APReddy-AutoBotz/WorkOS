@@ -53,6 +53,15 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
       if (isCommercialDraftingContextCurrent(context)) setMessage('Decision could not be confirmed. Reload the evidence history and check independent review authority.');
     } finally {busy.current=false;setPending(false);}
   };
+  function valuation(row:Awaited<ReturnType<typeof commercialDraftingService.serviceUnitHistory>>['records'][number]) {
+    if (!context.canValueUnits || row.review?.decision!=='Accepted') return null;
+    const unitPrice=version.serviceDimensions?.find(item=>item.code===row.dimensionCode)?.unitPrice;
+    if (!unitPrice) return <p>No unit price was set for this contract version.</p>;
+    return <ServiceValueReceipt context={context} source={{
+      engagementId,versionId:version.id,currency:version.currency,reviewId:row.review.id,evidenceId:row.id,
+      serviceDate:row.serviceDate,quantity:row.quantity,unitPrice,
+    }}/>;
+  }
   if (!engagements.length) return null;
   return <form aria-label="Record delivered units" className="mt-3 space-y-2" onSubmit={async event=>{
     event.preventDefault();
@@ -94,7 +103,7 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
         {context.canReconcileEffort && <EffortReconciliation context={context} engagement={engagementId} id={row.id}/>}
         {context.canViewEffortCost && row.review?.decision==='Accepted' && <ServiceEffortCost context={context} engagement={engagementId} evidenceId={row.id} reviewId={row.review.id}/>}
         {context.canIssueServiceUnits && row.review?.decision==='Accepted' && <ServiceUnitBilling context={context} engagement={engagementId} evidenceId={row.id} reviewId={row.review.id}/>}
-        {context.canValueUnits && row.review?.decision==='Accepted' && <ServiceValueReceipt context={context} engagement={engagementId} evidenceId={row.id} reviewId={row.review.id}/>}
+        {valuation(row)}
         {row.review ? <p>{row.review.decision} · {row.review.reason}</p> : <>
           <p>Pending acceptance</p>
           {context.canReviewUnits && (selected===row.id ? <fieldset disabled={pending}>
