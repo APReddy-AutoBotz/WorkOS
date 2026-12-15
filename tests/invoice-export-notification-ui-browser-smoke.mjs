@@ -1303,6 +1303,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             Buffer.from(artifact.payloadBase64, 'base64'),
           );
           const downloadAgain=exportButton('Download verified invoice CSV');
+          const verifiedMessage=exportUi.getByText('The retained artifact bytes and checksum were verified.');
+          const mismatched=exportUi.getByText('The retained CSV could not be verified against this batch. Inspect the batch again before downloading.');
+          for (const patch of [{approvalId:randomUUID()},{finalTransitionId:randomUUID()},{lineageHash:'b'.repeat(64)}]) {
+            await requester.p.route('**/api/v1/invoice-csv/artifacts/'+artifact.id,async route=>{
+              const response=await route.fetch();
+              const actual=await response.json();
+              assert.equal(actual.artifact.sha256,artifact.sha256);
+              Object.assign(actual.artifact,patch);
+              await route.fulfill({response,json:actual});
+            },{times:1});
+            await exportButton('Retrieve retained invoice CSV').click();
+            await verifiedMessage.or(mismatched).first().waitFor();
+            assert.equal(await downloadAgain.count(),0,'An approval mismatch must block download even with valid bytes');
+            await mismatched.waitFor();
+            await exportButton('Retrieve retained invoice CSV').click();
+            await downloadAgain.waitFor();
+          }
           await requester.p.route('**/api/v1/invoice-csv/artifacts/'+artifact.id,async route=>{
             const response=await route.fetch();
             const actual=await response.json();
@@ -1310,8 +1327,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await route.fulfill({response,json:actual});
           },{times:1});
           await exportButton('Retrieve retained invoice CSV').click();
-          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          await mismatched.waitFor();
           assert.equal(await downloadAgain.count(),0,'a failed retrieval cannot leave previously verified bytes downloadable');
+          await exportButton('Retrieve retained invoice CSV').click();
+          await downloadAgain.waitFor();
+          // Retrieval is independent of whether a historical source can still render.
+          await requester.p.route('**'+sourcePath,async route=>{
+            const response=await route.fetch();
+            const actual=await response.json();
+            actual.batch.sourceCurrent=false;
+            actual.batch.control=null;
+            await route.fulfill({response,json:actual});
+          },{times:1});
+          await inspectExport.click();
+          await downloadAgain.waitFor({state:'hidden'});
           await exportButton('Retrieve retained invoice CSV').click();
           await downloadAgain.waitFor();
           await requester.p.route('**'+sourcePath,r=>r.abort('failed'),{times:1});

@@ -1995,6 +1995,8 @@ In **Invoice batch approvals**, inspect the pending review. The original request
 
 ### Recover an interrupted invoice export inspection
 
+In a disposable test, change only the approval, final decision or lineage in the artifact reply. Keep its payload and checksum intact. Verify **Download verified invoice CSV** and reversal actions are unavailable. Restore the response and confirm retrieval without another export. Repeat with an inactive historical source and no live control total. A matching retained artifact must still download. On a real mismatch, stop distribution and compare the retained approval, artifact and audit history. If reverting the frontend, suspend downloads until those checks can be made independently.
+
 In **Invoice CSV export**, verify the selected batch, approval, line evidence, schema and total. Reloading batches or inspecting again clears prior inputs and download access immediately. After a failed read, inspect again before confirming an export. If an export may already have committed, use **Read original invoice export receipt**. A failed receipt lookup keeps the original request available for another read. Reconcile unresolved requests against server operations before making another submission.
 
 For an exported or billed batch, retrieve the retained artifact. If verification fails, investigate the stored checksum and access scope. Do not recreate the export. Exercise `tests/invoice-export-notification-ui-browser-smoke.mjs` with disposable data. Revert the workspace and browser tests together if necessary. Retain immutable artifacts, audit events and batch occupancy.
