@@ -326,6 +326,10 @@ For a presentation regression, revert this UI change and rebuild the client. Lea
 
 ## Verify commercial closure checks
 
+For staged project work, run `npm run test:work-approval-postgres` on a disposable database. After the first decision, verify that a refused withdrawal leaves the project review pending. A committed requester withdrawal returns the sheet to correction and clears only that review. Closure checks use the retained cancellation decision for the exact submission. Run `npm run test:commercial-lifecycle-postgres` to confirm that preflight still reports blocking dependencies on schemas that predate the withdrawal table. Resubmission on the same sheet must block closure again. Check the retained receipt and earlier decisions. Inspect other dependencies independently before attempting closure.
+
+To roll back this query change, restore the previous server revision. Withdrawn reviews can then block closure again. Preserve the withdrawal and decision history and defer affected closures until the corrected query is restored.
+
 Use an isolated synthetic database. Run `npm run test:commercial-lifecycle-contract`, `npm run test:commercial-lifecycle-service`, `npm run test:commercial-lifecycle-postgres` and `npm run test:commercial-lifecycle-journey`. Reviewers can inspect scoped dependencies. A lifecycle manager also needs the required entity-wide access to run the closure check. Confirm the UTC date, state and sequence. Missing evidence and blocked dependencies both prevent confirmation. The browser removes prior evidence after an unsuccessful check. Confirm that the final action remains absent for read-only users.
 
 For a passing synthetic case, open the confirmation, verify the record and cancel before testing a new check. A submission uses the expected sequence and a request ID. The server rechecks access and dependencies before committing a terminal event. If a response is uncertain, reload and inspect the exact record’s history before taking any further action.
