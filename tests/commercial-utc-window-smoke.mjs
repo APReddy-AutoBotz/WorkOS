@@ -35,6 +35,18 @@ test('the last two minutes defer setup once, with extra time for delegated remin
   }
 });
 
+test('the drafting browser reserves four minutes for each day-sensitive scenario', async () => {
+  for (const [time, expected] of [
+    ['2026-12-15T23:55:59.999Z', []],
+    ['2026-12-15T23:56:00Z', [240_050]],
+    ['2026-12-15T23:59:16Z', [44_050]],
+  ]) {
+    const { pool, wait, waits } = fixture(time);
+    await startCommercialDay(pool, { browserJourney: true, wait });
+    assert.deepEqual(waits, expected);
+  }
+});
+
 test('a clock that fails to advance cannot start a stale scenario', async () => {
   const { pool, wait, waits } = fixture('2026-12-13T23:59:58Z', false);
   await assert.rejects(startCommercialDay(pool, { wait }), /did not reach the next UTC day/);
