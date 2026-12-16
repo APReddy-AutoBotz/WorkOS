@@ -124,6 +124,38 @@ globalThis.fetch = async (url, init) => {
   return new Response(JSON.stringify(raw), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
 assert.equal((await s.route(routeCmd, capture())).id, route.id);
+for (const read of [false, true]) {
+  const response = read ? {} : { replayed: false };
+  for (const patch of [{routeKind: 'OPS_HTTPS'}, {sequence: 2}, {id: routeCmd.routeKey, previousId: routeCmd.routeKey}]) {
+    raw = { ...base, route: { ...route, ...patch }, ...response };
+    await assert.rejects(s.route(routeCmd, capture(), read), { status: 503 });
+  }
+  raw = { ...base, route, ...response };
+  await assert.rejects(s.route({ ...routeCmd, routeKind: 'OPS_HTTPS' }, capture(), read), { status: 503 });
+  assert.equal((await s.route(routeCmd, capture(), read)).id, route.id);
+  for (const patch of [{engagementId: 'another-engagement'}, {sequence: 2}]) {
+    raw = { ...base, policy: { ...policy, ...patch }, ...response };
+    await assert.rejects(s.policy(cmd, capture(), read), { status: 503 });
+  }
+  raw = { ...base, policy, ...response };
+  assert.equal((await s.policy(cmd, capture(), read)).id, policy.id);
+}
+const readPolicies = () => s.policies(definition.engagementId, capture());
+const replacement = { ...policy, requestId: randomUUID(), id: randomUUID(), previousId: policy.id, sequence: 2 };
+raw = { ...base, policies: [policy, replacement] };
+assert.deepEqual(await readPolicies(), [policy, replacement]);
+for (const page of [
+  [replacement], [policy, policy], [policy, {...replacement, id: policy.id}],
+  [policy, {...replacement, previousId: randomUUID()}],
+  [policy, {...replacement, sequence: 3}],
+  [{...policy, definition: {...definition, engagementId: 'another-engagement'}}],
+  [{...policy, definition: {...definition, templates: [definition.templates[0], definition.templates[0]]}}],
+]) {
+  raw = { ...base, policies: page };
+  await assert.rejects(readPolicies(), { status: 503 });
+}
+console.log('Invoice notification setup verified route kind, version history, engagement, templates and recovered receipts.');
+
 raw = { ...base, policy, replayed: false };
 assert.equal((await s.policy(cmd, capture())).id, policy.id);
 raw = {

@@ -468,6 +468,12 @@ WOS-INT-002 covers the in-app delivery record separately from email or collabora
 
 A failed read or inconsistent history clears the prior result. Report a failed evaluation separately from the last recorded alerts. A missing fixed-fee scan means that evaluation is unconfirmed. A managed-service alert refers to a retained margin version and has no budget scan. Reading history never requests another delivery.
 
+### Verify invoice notification settings
+
+WOS-INT-002, WOS-IAM-005 and WOS-NFR-REL-004/005. Verify the requested route transport, activation, version and actor on both save and receipt lookup. The internal outbox is the default when no transport is specified. HTTPS uses the deployment receiver. Only an active saved route may populate the policy route field automatically.
+
+The engagement's returned policies must form a sequence from version one, with distinct IDs, matching previous versions, consistent engagement references and one template per event. Hide the previous history and editing controls until a reload succeeds. Preserve unsaved entries for that same engagement. Discard them when changing engagement or after a verified save. An unconfirmed write keeps its original request. Read the receipt without submitting again.
+
 ### Verify invoice notice recovery
 
 WOS-INT-002, WOS-IAM-005 and WOS-NFR-REL-004/005. Invoice and credit recovery must identify the selected batch and the requested starting point in every response. Show at most 20 targets per page in ascending ID order. A continuation requires a full page and the final target ID. Retire the entire selection and reason if the next page cannot be verified. The operator reviews the original policy, target and reason. The browser supplies that policy ID as a condition on recovery. The server resolves the original policy from retained evidence and rejects a mismatch before recording an attempt. A receipt confirms an attempt only.
