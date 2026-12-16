@@ -983,9 +983,9 @@ export const invoiceCsv = {
     return out.data.status;
   },
   recoveryTargets: async (batchId: string, c: RateContext | null, after?: string) => {
-    if (!uuid.safeParse(batchId).success || (after && !uuid.safeParse(after).success)) return bad();
+    if (!uuid.safeParse(batchId).success || (after !== undefined && !uuid.safeParse(after).success)) return bad();
     const out = z
-      .object({ ...envelope, targets: z.array(recoveryTarget), nextAfter: uuid.nullable() })
+      .object({ ...envelope, batchId: uuid, after: uuid.nullable(), targets: z.array(recoveryTarget).max(20), nextAfter: uuid.nullable() })
       .strict()
       .safeParse(
         await call(
@@ -995,9 +995,17 @@ export const invoiceCsv = {
           'recover',
         ),
       );
-    if (!out.success || new Set(out.data.targets.map((x) => x.id)).size !== out.data.targets.length)
-      return bad();
-    return { targets: out.data.targets, nextAfter: out.data.nextAfter };
+    if (!out.success || out.data.batchId !== batchId || out.data.after !== (after ?? null)) return bad();
+    const { targets, nextAfter } = out.data;
+    // Canonical UUIDs sort in the same order as the PostgreSQL keyset query.
+    let previous = after?.toLowerCase() ?? '';
+    for (const target of targets) {
+      const currentId = target.id.toLowerCase();
+      if (currentId <= previous) return bad();
+      previous = currentId;
+    }
+    if (nextAfter !== null && (targets.length !== 20 || nextAfter !== targets[19].id)) return bad();
+    return { targets, nextAfter };
   },
   recoveryReceipt: async (batchId: string, requestId: string, c: RateContext | null) => {
     if (!uuid.safeParse(batchId).success || !uuid.safeParse(requestId).success) return bad();
@@ -1030,7 +1038,7 @@ export const invoiceCsv = {
           record.producerFailureId !== op.producerFailureId || record.reason !== op.reason) return bad();
       return record;
     }
-    const raw = await call('POST', '/notice-recoveries', c, 'recover', command),
+    const raw = await call('POST', '/notice-recoveries', c, 'recover', { ...command, expectedPolicyId: policyId }),
       out = z
         .object({ ...envelope, recovery, replayed: z.boolean() })
         .strict()

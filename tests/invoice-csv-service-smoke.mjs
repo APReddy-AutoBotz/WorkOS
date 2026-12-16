@@ -347,6 +347,41 @@ for (const { url, init } of calls.slice(beforeLookup)) {
 }
 console.log('Notice recovery checks use scoped read-only receipts and reject mismatched attempts.');
 
+const targetStart = calls.length;
+const targets = Array.from({ length: 21 }, (_, i) => ({
+  id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+  kind: i % 2 ? 'event' : 'producer', policyId: notice.policyId, createdAt: receipt.createdAt,
+}));
+const readTargets = after => invoiceCsv.recoveryTargets(batchId, capture(), after);
+const cursor = targets[19].id;
+const firstPage = { ...base, batchId, after: null, targets: targets.slice(0, 20), nextAfter: cursor };
+const lastPage = { ...base, batchId, after: cursor, targets: targets.slice(20), nextAfter: null };
+raw = { ...base, targets: [targets[0]], nextAfter: null };
+await assert.rejects(readTargets(), { status: 503 }, 'An unbound recovery page must not be actionable');
+raw = firstPage;
+assert.deepEqual(await readTargets(), { targets: firstPage.targets, nextAfter: cursor });
+raw = lastPage;
+assert.deepEqual(await readTargets(cursor), { targets: lastPage.targets, nextAfter: null });
+raw = { ...lastPage, targets: [] };
+assert.deepEqual(await readTargets(cursor), { targets: [], nextAfter: null });
+for (const patch of [
+  { batchId: randomUUID() }, { after: cursor }, { targets }, { nextAfter: targets[18].id },
+  { targets: targets.slice(0, 19) }, { targets: [], nextAfter: cursor },
+  { targets: [targets[0], targets[0]], nextAfter: null },
+  { targets: [targets[1], targets[0]], nextAfter: null },
+]) {
+  raw = { ...firstPage, ...patch };
+  await assert.rejects(readTargets(), { status: 503 });
+}
+for (const patch of [
+  { after: null }, { after: targets[18].id }, { targets: [targets[19]] }, { targets: [targets[0]] },
+]) {
+  raw = { ...lastPage, ...patch };
+  await assert.rejects(readTargets(cursor), { status: 503 });
+}
+assert.ok(calls.slice(targetStart).every(call => call.init.method === 'GET'));
+console.log('Recovery target reads require the selected batch, requested cursor, strict order and a complete continuation page.');
+
 // A replay can return the original review after another user replaced it.
 user.permissions.push('commercial.invoice_drafts.prepare');
 reset();

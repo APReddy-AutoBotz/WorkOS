@@ -144,10 +144,16 @@ export const InvoiceNoticeRecovery = ({ choices }: { choices: Choice[] }) => {
     if (batch)
       void run(async (c) => {
         if (!after) resetTargets();
-        const x = await invoiceCsv.recoveryTargets(batch, c, after);
-        setTargets((old) => (after ? [...old, ...x.targets] : x.targets));
-        setNextTarget(x.nextAfter);
-        if (!after && !x.targets.length) setNotice('No incomplete notices found for this batch.');
+        try {
+          const x = await invoiceCsv.recoveryTargets(batch, c, after);
+          setTargets((old) => (after ? [...old, ...x.targets] : x.targets));
+          setNextTarget(x.nextAfter);
+          if (!after && !x.targets.length) setNotice('No incomplete notices found for this batch.');
+        } catch (error) {
+          if (!isRateContextCurrent(c)) throw error;
+          resetTargets();
+          setNotice('Unable to verify the notice list. Load invoice recovery targets again.');
+        }
       });
   };
   const execute = (op: InvoiceNoticeRecoveryOperation, receipt = false) =>
