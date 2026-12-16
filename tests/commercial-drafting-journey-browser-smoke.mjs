@@ -1,3 +1,4 @@
+import { startCommercialDay } from './support/commercial-utc-window.mjs';
 import {verifyValue} from './support/service-valuation-receipt.mjs';
 import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
@@ -75,6 +76,8 @@ const verifyCommercialDrafting = async reversalScenario => {
   let recoveryEvidence;
   const currentSchema=reversalScenario==='stale reviewer';
   await withCommercialDraftingApi(async ({pool, databaseUrl, baseUrl: apiUrl, tokenFor, identities, actorId, scope, ownerId, clientId, request: apiRequest}) => {
+  // Each scenario seeds its own one-day period for issuance and billing.
+  await startCommercialDay(pool, { browserJourney: true });
   const checkBillingIssuanceAudit=(actor,receipt,action,source)=>
     assertBillingIssuanceAudit(pool,scope,actor,receipt,action,source);
   const registrationPreflight=(identity,contractId,engagementIds=[],client=pool)=>readClosureContractRegistrationDependencies(client,

@@ -1,3 +1,4 @@
+import { startCommercialDay } from './support/commercial-utc-window.mjs';
 import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
 import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
@@ -77,6 +78,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     ).rows[0].n,
     0,
   );
+  // The replacement policy must still be effective today at publication.
+  await startCommercialDay(pool);
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
   await seedApprovalCompletionPolicy(pool,ids.manager.id);
