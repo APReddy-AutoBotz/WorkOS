@@ -298,6 +298,10 @@ The [bounded recovery task](../tasks/UTILIZATION-OVERVIEW-READ-RECOVERY.md) docu
 
 ## Planned Utilization detail read recovery
 
+With a reviewer who can see only some assigned projects, compare the planned report with a fully authorized view. The partial view should announce the unavailable plan count, omit department and regional breakdowns and qualify any overload conclusion. Check that the table and audited export contain only visible workers. A filter must never restore missing coverage. With every plan unavailable, verify that the report distinguishes missing visibility from an empty roster. Refresh with complete coverage and confirm both charts return.
+
+The [browser journey](../../tests/planned-utilization-browser-smoke.mjs) covers these transitions. To roll back the display change, revert the report component and matching tests and documentation together. Keep the dependency update, access checks and export history intact. Withhold partial breakdowns from operational decisions until a corrected build is available.
+
 The planned detail page treats report, director and settings reads as one current snapshot. Loading, genuine empty, filter-empty, access-unconfirmed, unavailable and error presentation must remain distinct. On failure, measurements, charts, no-overload conclusions and exports stay unavailable. Check sign-in/report access for access guidance; otherwise check connectivity and use Retry planned utilization. Refresh/retry rechecks frontend availability after a cached health failure. Escalate persistent failure to the administrator.
 
 Export Plan and CSV require current successfully loaded evidence; a refresh invalidates it immediately. Existing successful output/audit behavior is unchanged. The [bounded task](../tasks/PLANNED-UTILIZATION-READ-RECOVERY.md) records exact-head verification and limitations. Revert the isolated frontend increment for rollback; no database, grant or credential action is required. Broader reporting/export and release acceptance remain open.

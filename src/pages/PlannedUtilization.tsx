@@ -110,6 +110,8 @@ export const PlannedUtilization = () => {
   const directors = snapshot?.directors || [];
   const settings: Partial<SystemSettings> = snapshot?.settings || {};
   const hasData = status === 'ready' && employees.length > 0;
+  // Unavailable plans lack the complete group memberships needed to prove coverage.
+  const limitedVisibility = Boolean(snapshot?.unavailableCount);
   const canExport = status === 'ready' && mounted.current && result.generation === requestVersion.current;
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -165,6 +167,7 @@ export const PlannedUtilization = () => {
   }, [employees, settings, snapshot?.unavailableCount]);
 
   const deptChartData = useMemo(() => {
+    if (limitedVisibility) return [];
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
     const depts = Array.from(new Set(eligibleEmployees.map(e => e.department)));
     return depts.map(dept => {
@@ -174,9 +177,10 @@ export const PlannedUtilization = () => {
         : 0;
       return { name: dept, value: Math.round(avg) };
     }).sort((a, b) => b.value - a.value);
-  }, [employees]);
+  }, [employees, limitedVisibility]);
 
   const cdChartData = useMemo(() => {
+    if (limitedVisibility) return [];
     const eligibleEmployees = getUtilizationEligibleEmployees(employees);
     return directors.map(cd => {
       const cdEmps = eligibleEmployees.filter(e =>
@@ -188,7 +192,7 @@ export const PlannedUtilization = () => {
         : 0;
       return { name: cd.name, value: Math.round(avg) };
     }).slice(0, 5);
-  }, [employees, directors]);
+  }, [employees, directors, limitedVisibility]);
 
   const overAllocated = useMemo(() => {
     return getUtilizationEligibleEmployees(employees).filter(e => e.plannedUtilization > settings.utilizationThresholdHigh).sort((a,b) => b.plannedUtilization - a.plannedUtilization).slice(0, 4);
@@ -245,9 +249,22 @@ export const PlannedUtilization = () => {
       />
 
       <PlannedUtilizationStatus status={status} retry={loadReport} />
-      {Boolean(snapshot?.unavailableCount) && <p role="status">Planned figures and exports cover workers with complete project visibility. Unavailable worker plans: {snapshot?.unavailableCount}.</p>}
+      {limitedVisibility && (
+        <div role="status" className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <Info aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">Group averages are unavailable</p>
+            <p className="mt-1">
+              Unavailable worker plans: {snapshot?.unavailableCount}.{' '}
+              {hasData
+                ? 'Counts and exports include only workers whose projects you can see in full.'
+                : 'No worker plans are visible. Allocation and overload cannot be assessed.'}
+            </p>
+          </div>
+        </div>
+      )}
 
-      {status === 'ready' && employees.length === 0 && !snapshot?.unavailableCount && (
+      {status === 'ready' && employees.length === 0 && !limitedVisibility && (
         <div role="status" className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           No planned utilization data was returned.
         </div>
@@ -256,7 +273,7 @@ export const PlannedUtilization = () => {
       {hasData && <>
       <KPIStrip kpis={kpis} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      {!limitedVisibility && <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         {/* Main Chart Case */}
         <div className="lg:col-span-2 bg-white border border-border-light rounded-3xl p-6 shadow-sm">
           <div className="flex items-center justify-between mb-8">
@@ -341,7 +358,7 @@ export const PlannedUtilization = () => {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <div className="bg-orange-50 border border-primary/20 rounded-2xl p-5 shadow-sm">
@@ -359,16 +376,20 @@ export const PlannedUtilization = () => {
                    <span className="text-xs font-bold text-danger">{formatPercent(e.plannedUtilization)}</span>
                 </div>
               ))}
-              {overAllocated.length === 0 && <p className="text-[10px] text-gray-400 font-bold uppercase py-2">No critical overload</p>}
+              {overAllocated.length === 0 && (
+                <p className="py-2 text-xs font-medium text-slate-700">
+                  {limitedVisibility ? 'No overload among visible plans.' : 'No critical overload'}
+                </p>
+              )}
            </div>
         </div>
 
         <div className="bg-white border border-border-light rounded-2xl p-5 shadow-sm">
            <div className="flex items-center gap-2 mb-4">
               <TrendingUp size={16} className="text-success" />
-              <h4 className="text-[10px] font-bold text-heading uppercase tracking-widest">High Capacity Tech</h4>
+              <h4 className="text-[10px] font-bold text-heading uppercase tracking-widest">Review high allocations</h4>
            </div>
-           <p className="text-xs text-body/70 font-medium mb-3 leading-relaxed">System Engineering units in EMEA show elevated planned load for the next quarter.</p>
+           <p className="text-xs text-body/70 font-medium mb-3 leading-relaxed">Filter visible plans above the {settings.utilizationThresholdHigh}% allocation threshold.</p>
            <button onClick={() => setBandFilter('above')} className="text-[10px] font-bold text-primary uppercase tracking-widest flex items-center gap-1 hover:underline">
              Deep Audit <ChevronRight size={14} />
            </button>
