@@ -1,8 +1,7 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { PERMISSION_DEFINITIONS } from '../../services/permissions';
 import type { OrganizationScope } from '../../services/apiClient';
-import type { PermissionKey } from '../../types';
+import type { PermissionDefinition, PermissionKey } from '../../types';
 
 export type PermissionChange = {
   action: string;
@@ -26,18 +25,18 @@ function impact({permissionKey, userId}: PermissionChange) {
 
 type Props = {
   change: PermissionChange;
+  permission?: PermissionDefinition;
   actor: string;
   scope: OrganizationScope | null;
   dismiss: () => void;
   confirm: () => void;
 };
 
-export function PermissionReview({change, actor, scope, dismiss, confirm}: Props) {
+export function PermissionReview({change, permission, actor, scope, dismiss, confirm}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = useId();
   const description = useId();
-  const permission = PERMISSION_DEFINITIONS.find(item => item.key === change.permissionKey);
   useLayoutEffect(() => {
     dialog.current?.showModal();
     heading.current?.focus();
@@ -61,7 +60,9 @@ export function PermissionReview({change, actor, scope, dismiss, confirm}: Props
           </div>
           <div className="py-3">
             <dt className="text-xs text-slate-600">Permission</dt>
-            <dd className="font-semibold">{permission?.label}</dd>
+            <dd className="font-semibold">{permission?.label ?? 'Existing grant'}</dd>
+            {permission?.module === 'Commercial' &&
+              <dd className="my-1 text-sm text-slate-700">{permission.description}</dd>}
             <dd className="font-mono text-xs text-slate-600">{change.permissionKey}</dd>
           </div>
         </dl>

@@ -5,6 +5,74 @@ const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
 
+async function verifyCommercialOptIns(pool, request, identities, userId, previewFor, registry) {
+  const delivery = 'commercial.invoice_export.deliver';
+  const fixedCost = 'commercial.fixed_fee_cost.view';
+  const registered = (await pool.query(
+    "select permission_key from permission_definitions where permission_key like 'commercial.%' and module='Commercial' and not protected order by permission_key"
+  )).rows.map(row => row.permission_key);
+  const commercial = registry.permissions.filter(row => row.key.startsWith('commercial.'));
+  const missing = registered.filter(key => !commercial.some(row => row.key === key));
+  assert.equal(missing.length,0,'Commercial permissions omitted from settings: '+missing.join(', '));
+  assert.equal(new Set(commercial.map(row => row.key)).size,commercial.length);
+  const additions = commercial.filter(row => row.optIn);
+  assert.equal(additions.length,38);
+  assert.ok(additions.every(row => !row.protected && row.module === 'Commercial' && row.label && row.description));
+  const keys = additions.map(row => row.key);
+  assert.ok(keys.includes(delivery) && keys.includes(fixedCost));
+  assert.equal(registry.role_permissions.some(row => row.enabled && keys.includes(row.permission_key)),false);
+  for (const role of ['Employee','Admin']) {
+    assert.equal((await previewFor(role)).body.permissions.some(key => keys.includes(key)),false);
+  }
+
+  const patch = (permissionKey,enabled,identity=identities.manager) =>
+    request('/api/permissions/roles/Employee',{method:'PATCH',body:{permissionKey,enabled},identity});
+  const grant = (permissionKey,identity=identities.manager) =>
+    request('/api/permissions/user-grants',{method:'POST',body:{userId,permissionKey},identity});
+  const revoke = id => request('/api/permissions/user-grants/'+id,{method:'DELETE'});
+  assert.equal((await patch(delivery,true,identities.reader)).status,403);
+  assert.equal((await grant(delivery,identities.reader)).status,403);
+  const unknown = 'commercial.synthetic.unreviewed';
+  await pool.query("insert into permission_definitions(permission_key,module,label,description,protected) values($1,'Commercial','Synthetic','Unreviewed',false)",[unknown]);
+  const unavailable = async key => {
+    const config = (await request('/api/permissions/config')).body;
+    assert.ok(config.previewPermissionKeys.includes(key));
+    assert.ok(!config.permissions.some(row => row.key === key));
+    assert.equal((await patch(key,true)).status,400);
+    assert.equal((await grant(key)).status,400);
+  };
+  await unavailable(unknown);
+  await pool.query("update permission_definitions set protected=true where permission_key=$1",[delivery]);
+  await unavailable(delivery);
+  await pool.query("update permission_definitions set protected=false,module='Synthetic' where permission_key=$1",[delivery]);
+  await unavailable(delivery);
+  await pool.query("update permission_definitions set module='Commercial' where permission_key=$1",[delivery]);
+  assert.equal((await patch(delivery,true)).status,200);
+  assert.ok((await previewFor('Employee')).body.permissions.includes(delivery));
+  assert.ok(!(await previewFor('Admin')).body.permissions.includes(delivery));
+  assert.equal((await patch(delivery,false)).status,200);
+  assert.ok(!(await previewFor('Employee')).body.permissions.includes(delivery));
+
+  const saved = await grant(fixedCost);
+  assert.equal(saved.status,200);
+  assert.ok(saved.body.id);
+  assert.equal((await grant(fixedCost)).body.id,saved.body.id);
+  for (const role of ['Employee','Admin']) assert.ok((await previewFor(role)).body.permissions.includes(fixedCost));
+  assert.equal((await revoke(saved.body.id)).status,200);
+  assert.ok(!(await previewFor('Employee')).body.permissions.includes(fixedCost));
+  const history = (await pool.query(
+    'select * from permission_change_history where permission_key=any($1::text[]) order by created_at,id',
+    [[unknown,delivery,fixedCost]]
+  )).rows;
+  assert.deepEqual(history.map(row => row.change_type),['RolePermission','RolePermission','UserGrant','UserGrantRevoked']);
+  assert.ok(history.every(row => row.changed_by === identities.manager.id && row.active_role === 'Admin'));
+  assert.equal(history[0].new_value.enabled,true);
+  assert.equal(history[1].old_value.enabled,true);
+  assert.equal(history[1].new_value.enabled,false);
+  assert.equal(history[2].new_value.id,history[3].old_value.id);
+  console.log('38 commercial opt-ins verified. No default grants. Role, individual, replay, revoke, registry and authority checks passed.');
+}
+
 async function verifyRoleScopedPreview(pool, request, identities) {
   const userId = randomUUID();
   const target = {id:userId, username:'synthetic-permission-preview'};
@@ -23,6 +91,7 @@ async function verifyRoleScopedPreview(pool, request, identities) {
     [userId]);
   await pool.query("insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values ($1,$2,$3,true)",
     [userId,fixture.organizationId,fixture.legalEntityId]);
+  await verifyCommercialOptIns(pool,request,identities,userId,previewFor,registry.body);
   await pool.query('insert into user_permission_grants(user_id,permission_key) values ($1,$2)',[userId,grantKey]);
   for (const role of ['Admin','Employee']) {
     const preview = await previewFor(role);

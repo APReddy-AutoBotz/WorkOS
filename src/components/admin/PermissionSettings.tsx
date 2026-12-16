@@ -136,12 +136,27 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     };
   }, []);
 
+  const editablePermissions = useMemo(() => {
+    // The deployed API determines which commercial actions can be assigned.
+    const commercial = (config?.permissions ?? []).filter(permission =>
+      permission?.module === 'Commercial' && typeof permission.key === 'string' &&
+      permission.key.startsWith('commercial.') && !permission.protected &&
+      typeof permission.label === 'string' && typeof permission.description === 'string');
+    return [
+      ...PERMISSION_DEFINITIONS.filter(permission => !permission.key.startsWith('commercial.')),
+      ...commercial.map(permission => permission.optIn ? permission :
+        PERMISSION_DEFINITIONS.find(item => item.key === permission.key) ?? permission),
+    ];
+  }, [config?.permissions]);
+  const grantOptions = editablePermissions.filter(permission => permission.key !== 'audit.organization.view');
+  const grantSelection = grantOptions.find(permission => permission.key === selectedPermission);
+
   const visiblePermissions = useMemo(() => {
     const query = permissionSearch.trim().toLowerCase();
-    return PERMISSION_DEFINITIONS.filter(permission =>
+    return editablePermissions.filter(permission =>
       (moduleFilter === 'All' || permission.module === moduleFilter) &&
       [permission.key, permission.label, permission.description].some(value => value.toLowerCase().includes(query)));
-  }, [moduleFilter, permissionSearch]);
+  }, [editablePermissions, moduleFilter, permissionSearch]);
 
   const users = config?.users || [];
   const filteredUsers = users.filter(user => {
@@ -220,7 +235,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     });
 
   const grantPermission = () => {
-    if (!selectedUser || !selectedPermission) return;
+    if (!selectedUser || !grantSelection) return;
     requestReview({
       action: 'Grant extra permission', principal: selectedUser.displayName, userId: selectedUser.id,
       permissionKey: selectedPermission,
@@ -313,7 +328,8 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
   return (
     <div className="bg-white border border-border-light rounded-3xl min-w-0 p-4 sm:p-8 shadow-sm space-y-8 [overflow-wrap:anywhere]">
       {review && (
-        <PermissionReview change={review} scope={context.scope} actor={actor?.userName + ' · ' + actor?.role}
+        <PermissionReview change={review} permission={editablePermissions.find(item => item.key === review.permissionKey)}
+          scope={context.scope} actor={actor?.userName + ' · ' + actor?.role}
           dismiss={() => setReview(null)} confirm={() => {
             setReview(null);
             if (isCurrent() && !saving) void review.commit();
@@ -399,8 +415,8 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                     {permission.protected ? <Lock size={14} className="hidden sm:block shrink-0 mt-0.5 text-primary" /> : <SlidersHorizontal size={14} className="hidden sm:block shrink-0 mt-0.5 text-slate-300" />}
                     <div>
                       <p className="text-xs font-bold text-heading">{permission.label}</p>
-                      <p className="text-[10px] font-mono text-primary mt-1">{permission.key}</p>
-                      <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1 max-w-lg">{permission.description}</p>
+                      <p className="text-xs font-mono text-primary mt-1">{permission.key}</p>
+                      <p className="text-xs text-slate-600 leading-relaxed mt-1 max-w-lg">{permission.description}</p>
                     </div>
                   </div>
                 </td>
@@ -541,17 +557,18 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 min-w-0 sm:min-w-[320px]">
                   <select
                     aria-label="Extra permission to grant"
-                    value={selectedPermission}
+                    value={grantSelection?.key ?? ''}
                     onChange={(event) => setSelectedPermission(event.target.value)}
                     className="min-w-0 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
                   >
-                    {PERMISSION_DEFINITIONS.filter(permission => permission.key !== 'audit.organization.view').map(permission => (
+                    {!grantSelection && <option value="" disabled>Select an available permission</option>}
+                    {grantOptions.map(permission => (
                       <option key={permission.key} value={permission.key}>{permission.label}</option>
                     ))}
                   </select>
                   <button
                     onClick={grantPermission}
-                    disabled={saving}
+                    disabled={saving || !grantSelection}
                     className="btn-primary px-4 py-2.5 text-xs flex items-center justify-center gap-2"
                   >
                     <UserPlus size={14} /> Grant
@@ -565,9 +582,10 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   <div className="space-y-2">
                     {userGrants.length === 0 && <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-500 font-medium">No user-specific grants.</p>}
                     {userGrants.map(grant => (
-                      <div key={grant.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
+                      <div key={grant.id} role="group" aria-label={'Extra grant ' + grant.permissionKey}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
                         <div>
-                          <p className="text-xs font-bold text-heading">{PERMISSION_DEFINITIONS.find(permission => permission.key === grant.permissionKey)?.label || grant.permissionKey}</p>
+                          <p className="text-xs font-bold text-heading">{editablePermissions.find(permission => permission.key === grant.permissionKey)?.label || grant.permissionKey}</p>
                           <p className="text-[10px] font-mono text-slate-500">{grant.permissionKey}</p>
                         </div>
                         <button
