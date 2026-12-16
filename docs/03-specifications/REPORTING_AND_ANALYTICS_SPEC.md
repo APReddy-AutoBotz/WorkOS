@@ -14,7 +14,7 @@ Each worker’s active project count uses distinct project IDs on the reporting 
 
 Resource planning returns assignment details only for visible projects. If any applicable assignment falls outside the reviewer's project scope, whole-worker load, project count and roll-off are unavailable. The worker contributes no staffing band or command-center overload alert.
 
-Compatibility utilization reports withhold worker planned load, project count and band when dated assignments require project visibility outside the reviewer’s scope. Forecast coverage includes the source date through horizon end. Portfolio planned averages require complete coverage. Independently scoped approved actuals remain measurable.
+Compatibility utilization reports withhold worker planned load, project count and band when dated assignments require project visibility outside the reviewer’s scope. Forecast coverage includes the source date through horizon end. Portfolio planned averages require complete coverage. When group membership is incomplete, withhold breakdown charts that cannot distinguish a visible subset from a complete measurement. Visible rows, counts and exports remain scoped to measured workers. A missing plan cannot establish a zero group average or rule out overload. Independently scoped approved actuals remain measurable.
 
 Forecast checkpoints and roll-offs use the UTC source date returned by the report. The chart labels individual checkpoint dates and the audited CSV includes the source and horizon end dates.
 
