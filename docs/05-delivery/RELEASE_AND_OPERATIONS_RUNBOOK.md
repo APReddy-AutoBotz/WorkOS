@@ -285,6 +285,12 @@ For rollback, suspend provider actions and restore the preceding frontend. Indep
 
 Provider receipt bodies must fit within 64 KiB. During an upgrade, verify that existing batches remain readable before installing the provider delivery schema. [Original delivery evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/384)
 
+## Verify invoice notification settings
+
+Run `node --import tsx tests/invoice-notice-config-service-smoke.mjs` and `node tests/invoice-export-notification-ui-browser-smoke.mjs` against isolated fixtures. Verify that a substituted HTTPS route response cannot supply the policy route ID until the original receipt is checked. Refresh the same engagement during an edit and interrupt the read. Confirm a successful read restores the draft and switching engagements clears it. Check mobile and keyboard access, then compare recorded versions and the original route type. Use synthetic recipients and a test receiver.
+
+If rolling back, suspend configuration changes, reconcile outstanding request IDs and restore the previous frontend together. Preserve policy versions, route IDs and delivery evidence. Reverting the frontend does not reverse a recorded change.
+
 ## Verify invoice notice recovery
 
 Roll out and roll back the API and browser together. The new list includes `batchId` and `after`. Mixed versions can reject a list. Suspend new attempts during the switch and retain original request IDs for lookup. Updated clients include `expectedPolicyId` on each new attempt. Earlier requests remain replayable with their original payload. Never replace or edit the retained policy to force recovery.

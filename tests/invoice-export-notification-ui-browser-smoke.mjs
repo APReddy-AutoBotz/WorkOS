@@ -1063,9 +1063,40 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi.getByLabel('Invoice alert route label').fill('Synthetic UI route');
           await configUi.getByLabel('Invoice alert route active').selectOption('yes');
           await configUi.getByLabel('Invoice alert route reason').fill('Synthetic UI route reason');
+          const configPosts = [];
+          requester.p.on('request', request => {
+            if (request.method() === 'POST' && request.url().includes(config + '/')) configPosts.push(request.postDataJSON());
+          });
+          const readConfig = configUi.getByRole('button', { name: 'Read original notification configuration receipt' });
+          const loadPolicy = configUi.getByRole('button', { name: 'Load invoice notification policies' });
+          const reasonField = configUi.getByLabel('Invoice notice policy reason');
+          const formWidth = async width => {
+            await requester.p.setViewportSize({width,height:844});
+            assert.ok(await configUi.evaluate(element=>element.scrollWidth <= element.clientWidth + 1 &&
+              [...element.querySelectorAll('input, select, textarea, button')].every(field =>
+                field.getBoundingClientRect().right <= innerWidth + 1 && field.getBoundingClientRect().height >= 44)));
+          };
+          // The real route is saved. A response for another transport must leave only receipt recovery available.
+          await requester.p.route('**' + config + '/routes', async intercepted => {
+            const response = await intercepted.fetch();
+            assert.equal(response.status(),201);
+            const data = await response.json();
+            await intercepted.fulfill({response,json:{...data,route:{...data.route,routeKind:'INTERNAL_OUTBOX'}}});
+          }, {times:1});
           let configWait = wait(requester.p, config + '/routes', 'POST');
           await configUi.getByRole('button', { name: 'Record invoice alert route' }).click();
-          const uiRoute = (await body(configWait, 201)).route;
+          const unverifiedRoute = (await body(configWait, 201)).route;
+          await readConfig.waitFor({timeout:6000});
+          await configUi.getByRole('status').filter({hasText:'The save could not be confirmed.'}).waitFor();
+          assert.ok(await configUi.getByRole('status').evaluate(element=>element === document.activeElement));
+          assert.equal(await configUi.getByText('Configured HTTPS receiver saved for invoice export alerts.').count(),0);
+          assert.equal(await loadPolicy.isDisabled(),true);
+          await formWidth(375);
+          configWait = wait(requester.p, config + '/route-receipts/' + unverifiedRoute.requestId);
+          await readConfig.click();
+          const uiRoute = (await body(configWait)).route;
+          assert.equal(uiRoute.id,unverifiedRoute.id);
+          assert.equal(configPosts.length,1);
           assert.equal(uiRoute.routeKind, 'OPS_HTTPS');
           await configUi
             .getByText('Configured HTTPS receiver saved for invoice export alerts.')
@@ -1087,6 +1118,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi.getByLabel('Invoice failure notice body').fill('Synthetic failure {{sourceRef}}');
           await configUi.getByLabel('Invoice informational in-app').selectOption('yes');
           await configUi.getByLabel('Invoice notice policy reason').fill('Synthetic UI policy reason');
+          await formWidth(375);
+          for (const name of ['Invoice finance owner user ID', 'Invoice integration administrator user ID', 'Invoice notice route ID']) {
+            assert.ok(await configUi.getByLabel(name).evaluate(field =>
+              field.scrollWidth <= field.clientWidth && field.scrollHeight <= field.clientHeight), name + ' must be readable in full');
+          }
+          await formWidth(1280);
+          await requester.p.route('**' + config + '/policies?*', async route => {
+            await route.fulfill({status:503,json:{error:'Synthetic policy refresh unavailable.'}});
+          }, {times:1});
+          await loadPolicy.click();
+          await configUi.getByText('Policy history could not be verified. Load the policies again to continue.').waitFor({timeout:6000});
+          assert.equal(await reasonField.count(),0);
+          assert.equal(await configUi.getByRole('button',{name:'Record invoice notification policy'}).count(),0);
+          await loadPolicy.click();
+          await reasonField.waitFor();
+          assert.equal(await reasonField.inputValue(),'Synthetic UI policy reason');
+          assert.equal(configPosts.length,1);
           let acceptedPolicy, signalPolicy;
           const policyDone = new Promise((resolve) => {
             signalPolicy = resolve;
@@ -1113,6 +1161,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi
             .getByText('Prospective invoice notification policy recorded. Reload before another change.')
             .waitFor();
+          assert.equal(configPosts.length,2);
+          await loadPolicy.click();
+          await reasonField.waitFor();
+          assert.equal(await reasonField.inputValue(),'');
+          await configUi.getByText(acceptedPolicy.policy.id, {exact:true}).waitFor();
+          await reasonField.fill('Unsubmitted draft');
+          await configUi.getByLabel('Invoice notice engagement').selectOption('');
+          await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
+          await loadPolicy.click();
+          await reasonField.waitFor();
+          assert.equal(await reasonField.inputValue(),'');
+          assert.equal(await configUi.getByLabel('Invoice notice route ID').inputValue(),'');
+          assert.equal(configPosts.length,2);
+          console.log('Invoice notice settings verified mismatched route, interrupted policy, draft isolation and responsive controls with one write per action.');
           const exportUi = requester.p.getByRole('region', { name: 'Invoice CSV export' });
           await exportUi.getByLabel('Invoice export engagement').selectOption(roots.engagement.id);
           let ew = wait(requester.p, route + '/batches');

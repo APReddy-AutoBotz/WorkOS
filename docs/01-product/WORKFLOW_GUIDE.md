@@ -308,6 +308,10 @@ Billing reconciliation exports use a single request ID across engagement and por
 
 Finance can change the engagement selection and still export a loaded portfolio for its selected dates and billing source. Changing the active account, role or organization scope requires loading the reports again.
 
+### Set up invoice notifications
+
+In **Invoice notification configuration**, register an internal outbox or the configured HTTPS receiver. Check the saved route ID and status. Select the engagement and choose **Load invoice notification policies**. Verify the latest version, route, effective date and locale. Enter both user IDs and their held roles, review the two templates and record the reason. Changing engagements clears unsaved policy fields. If a save is interrupted, choose **Read original notification configuration receipt** before making another change.
+
 ### Recover an invoice or credit notice
 
 1. Open **Invoice notification recovery** and choose the engagement. Use **Load invoice recovery batches** for an invoice, including a fixed-fee installment, or **Find credit recovery batches** for a credit. Match the batch ID and currency with the original record.

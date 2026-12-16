@@ -26,7 +26,7 @@ const named = z.object({ userId: uuid, role }).strict(),
       integrationAdmin: named,
       alertRouteId: uuid,
       locale: id,
-      templates: z.array(template).length(2),
+      templates: z.array(template).length(2).refine(items => new Set(items.map(item => item.key)).size === 2),
       completionInApp: z.boolean(),
     })
     .strict();
@@ -61,6 +61,10 @@ const route = z
       createdAt: instant,
     })
     .strict();
+function validVersion(value: z.infer<typeof route> | z.infer<typeof policy>) {
+  return (value.sequence === 1) === (value.previousId === null) && value.previousId !== value.id;
+}
+
 export type NoticeRoute = z.infer<typeof route>;
 export type NoticePolicy = z.infer<typeof policy>;
 export type NoticeDefinition = z.infer<typeof definition>;
@@ -156,8 +160,16 @@ export const invoiceNoticeConfig = {
       .safeParse(
         await call('GET', '/policies?engagementId=' + encodeURIComponent(engagementId), c, policyPermission),
       );
-    if (!out.success || out.data.policies.some((x) => x.engagementId !== engagementId)) return bad();
-    return out.data.policies;
+    if (!out.success) return bad();
+    const { policies } = out.data;
+    const ids = new Set<string>();
+    for (const [index, current] of policies.entries()) {
+      if (current.engagementId !== engagementId || current.definition.engagementId !== engagementId ||
+          current.sequence !== index + 1 || current.previousId !== (policies[index - 1]?.id ?? null) ||
+          ids.has(current.id)) return bad();
+      ids.add(current.id);
+    }
+    return policies;
   },
   route: async (cmd: NoticeRouteCommand, c: RateContext | null, receipt = false) => {
     const out = z
@@ -174,6 +186,8 @@ export const invoiceNoticeConfig = {
       );
     if (
       !out.success ||
+      !validVersion(out.data.route) ||
+      out.data.route.routeKind !== (cmd.routeKind ?? 'INTERNAL_OUTBOX') ||
       out.data.route.requestId !== cmd.requestId ||
       out.data.route.routeKey !== cmd.routeKey ||
       out.data.route.previousId !== cmd.expectedLatestId ||
@@ -201,6 +215,8 @@ export const invoiceNoticeConfig = {
       );
     if (
       !out.success ||
+      !validVersion(out.data.policy) ||
+      out.data.policy.engagementId !== cmd.definition.engagementId ||
       out.data.policy.requestId !== cmd.requestId ||
       out.data.policy.previousId !== cmd.expectedLatestId ||
       out.data.policy.effectiveFrom !== cmd.effectiveFrom ||
