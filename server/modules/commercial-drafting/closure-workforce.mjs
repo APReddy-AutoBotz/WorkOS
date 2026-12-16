@@ -22,7 +22,9 @@ const pendingStagedWork = `from work_approval_instances instance
     on (policy.organization_id,policy.legal_entity_id,policy.id)
       =(instance.organization_id,instance.legal_entity_id,instance.policy_id)
   where instance.organization_id=$1 and instance.legal_entity_id=$2
-    and not exists (select 1 from work_approval_withdrawals withdrawal where withdrawal.instance_id=instance.id)
+    and not exists (select 1 from work_submission_decisions cancelled
+      where cancelled.submission_id=instance.submission_id and cancelled.status='Cancelled'
+        and cancelled.source='Governed requester withdrawal')
     and not exists (select 1 from work_approval_transitions decision where decision.instance_id=instance.id
       and (decision.decision='Rejected' or (decision.decision='Approved'
         and decision.sequence=jsonb_array_length(policy.definition->'stages'))))

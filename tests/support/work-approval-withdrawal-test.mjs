@@ -48,6 +48,7 @@ export async function verifyWorkApprovalWithdrawal({pool,databaseUrl}) {
             (select row_to_json(s) from work_submission_evidence s where s.id=w.submission_id) as submission
             from work_approval_instances w where w.id=$1`,[original.id]).then(r=>r.rows[0]);
         const upgradeOriginal=await snapshot();
+        assert.equal(await pendingReview(),true,'a pending stage blocks closure before the withdrawal migration');
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('221_wos05_work_approval_withdrawal'));
         assert.deepEqual(await snapshot(),upgradeOriginal);
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);

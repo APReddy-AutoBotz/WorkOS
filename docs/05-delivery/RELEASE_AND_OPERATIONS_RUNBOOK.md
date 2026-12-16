@@ -326,7 +326,7 @@ For a presentation regression, revert this UI change and rebuild the client. Lea
 
 ## Verify commercial closure checks
 
-For staged project work, run `npm run test:work-approval-postgres` on a disposable database. After the first decision, verify that a refused withdrawal leaves the project review pending. A committed requester withdrawal returns the sheet to correction and clears only that review. Resubmission on the same sheet must block closure again. Check the retained receipt and earlier decisions. Inspect other dependencies independently before attempting closure.
+For staged project work, run `npm run test:work-approval-postgres` on a disposable database. After the first decision, verify that a refused withdrawal leaves the project review pending. A committed requester withdrawal returns the sheet to correction and clears only that review. Closure checks use the retained cancellation decision for the exact submission. Run `npm run test:commercial-lifecycle-postgres` to confirm that preflight still reports blocking dependencies on schemas that predate the withdrawal table. Resubmission on the same sheet must block closure again. Check the retained receipt and earlier decisions. Inspect other dependencies independently before attempting closure.
 
 To roll back this query change, restore the previous server revision. Withdrawn reviews can then block closure again. Preserve the withdrawal and decision history and defer affected closures until the corrected query is restored.
 
