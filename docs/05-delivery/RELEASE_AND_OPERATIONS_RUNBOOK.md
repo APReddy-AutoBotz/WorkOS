@@ -2,26 +2,28 @@
 
 ## Release evidence
 
-Use the record for the decision you are making. As of 12 December 2026, no buyer release has been selected here.
+Use the record for the decision you are making. As of 16 December 2026, buyer selection and release approval remain open.
 
 | Decision | Evidence | Open work |
 | --- | --- | --- |
-| Engineering integration | [Draft #741](https://github.com/APReddy-AutoBotz/WorkOS/pull/741), [source and archive identifiers](../00-control/engineering-candidate.json), [CI archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/48507806407/artifacts/16385620759) | Independent review of the exact head and owner authorization. Recheck the resulting main commit, CI and packaged image after integration. |
+| Engineering integration | [Draft #833](https://github.com/APReddy-AutoBotz/WorkOS/pull/833), [source and archive identifiers](../00-control/engineering-candidate.json), [CI archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/49683005764/artifacts/16947643589) | Independent review of the exact head and owner authorization. Recheck the resulting main commit, CI and packaged image after integration. |
 | Commercial acceptance | The [Gate C worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) identifies the owner-selected review head and the older archive used to calculate the examples. | Record the independent PR-012 conclusion and product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). Reconcile affected calculations before using another build. |
 | Buyer handover | Record a named buyer, environment, approved release tag, commit and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). | Assign the pilot and UAT owner. Complete the [buyer checklist](BUYER_HANDOVER_CHECKLIST.md) including role walkthroughs, restore and operational acceptance. |
 
 ### Check the engineering archive
 
+[All 13 CI jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/49683005764) passed for the proposed integration. The tested image identifies GitHub's merge commit. Its tree matches the proposed head. The hosted archive expires on 23 December 2026 at 00:35 UTC. Retain the verified ZIP and its digest with restricted access. The [earlier #741 record](https://github.com/APReddy-AutoBotz/WorkOS/blob/e34b35bb8713060c13807a7fa57c638d8a1a2bcb/docs/00-control/engineering-candidate.json) remains available for historical comparisons.
+
 Use a trusted commercial checkout with the candidate head available. Compare the recorded ZIP digest with the original Actions receipt. If hosting has expired, use a retained copy with that digest. Fetch the PR merge immediately before checking the ZIP. Stop on either command's failure.
 
 ```sh
-git fetch --no-tags origin refs/pull/741/merge
+git fetch --no-tags origin refs/pull/833/merge
 node scripts/verify-release-baseline.mjs "<path-to-downloaded.zip>"
 ```
 
 The check compares the fetched merge, ordered parents, head and merge trees, ZIP length and SHA-256 with the record. It reads the archive without extracting it. Follow [container verification](#verifying-the-tested-container) separately with the reported tested merge and compare the resulting configuration digest with the expected value. Keep the local Docker image ID for deployment.
 
-The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. Reverting this verification change only removes documentation and tooling. Never run an older migrator against an upgraded database.
+The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. To restore the previous evidence pointer, revert the candidate record and the matching runbook and status links together. Preserve both archives and their checksums. Never run an older migrator against an upgraded database.
 
 ### Commercial tests at midnight UTC
 

@@ -14,7 +14,7 @@
 
 ### Release decisions
 
-1. **Engineering integration.** Start with the [candidate record](engineering-candidate.json) and [archive verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). Review the exact proposed revision and all required checks before integration. Follow the [merge policy](../05-delivery/PR_REVIEW_AND_MERGE_POLICY.md) and verify the resulting main build. Later drafts need their own evidence.
+1. **Engineering integration.** [Draft #833](https://github.com/APReddy-AutoBotz/WorkOS/pull/833) has a [verified CI run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/49683005764). Start with the [candidate record](engineering-candidate.json) and [archive verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). Review the exact proposed revision and all required checks before integration. Follow the [merge policy](../05-delivery/PR_REVIEW_AND_MERGE_POLICY.md) and verify the resulting main build. Later drafts need their own evidence.
 2. **Commercial acceptance.** The [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) and [technical review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) cover the selected #665 revision. Verify the work package merges, refresh evidence for subsequent changes and record the separate product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8).
 3. **Buyer acceptance.** The pilot buyer is awaiting assignment according to the [last recorded decision](#evidence-history). Record the buyer, UAT owner, environment, approved tag, revision and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). Use the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) for Gate D.
 
@@ -45,6 +45,8 @@ These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md
 | Delivery | [Command checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-delivery-commands) · [Documentation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#maintain-workflow-documentation) · [Brand build isolation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#buyer-branding-wos-org-005) |
 
 ## Evidence history
+
+**16 December 2026 · Engineering review.** The [39 scoped drafts since #793](https://github.com/APReddy-AutoBotz/WorkOS/compare/bdf7572972a022d5ab7efcae09ad00f5d99da85e...e34b35bb8713060c13807a7fa57c638d8a1a2bcb) cover work capture, administration, commercial review and invoice delivery. This range changes 151 files and leaves the schema and migration files unchanged. The [full review against main](https://github.com/APReddy-AutoBotz/WorkOS/pull/833) also includes pending earlier work. The verified ZIP, source revision, tested merge and image configuration are recorded together. The [previous engineering record](https://github.com/APReddy-AutoBotz/WorkOS/blob/e34b35bb8713060c13807a7fa57c638d8a1a2bcb/docs/00-control/engineering-candidate.json) and the selected Finance review remain separately traceable. Formal acceptance stays at 18%.
 
 These records describe specific revisions and dates. Earlier plans, permissions to integrate and references to “current” or “next” work apply only to their original checkpoints. Use the decisions above for release planning.
 
