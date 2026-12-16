@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {collectOverdueWorkStages,collectWorkStageReminders} from '../../server/modules/approvals/overdue-work.mjs';
+import {readClosureWorkforceDependencies} from '../../server/modules/commercial-drafting/closure-workforce.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
 import {commercialFixture as f,withCommercialMigrationsThrough,migrateCommercialDatabase,withCommercialApi} from './commercial-drafting-test.mjs';
 import {WORK_APPROVAL_BASE as api,seedWorkApproval,stagedDefinition,prepareStagedWork,adoptStagedPolicy,submitStagedWork,readApprovalOwner} from './work-approval-test.mjs';
@@ -20,7 +21,12 @@ export async function verifyWorkApprovalWithdrawal({pool,databaseUrl}) {
         await prepareStagedWork(request,identities,today);
         const definition={...stagedDefinition(identities),stageDueMinutes:60,reminderLeadMinutes:30};
         const policy=await adoptStagedPolicy(request,identities,today,definition);
-        const {instance:original}=await submitStagedWork(request,requester,today);
+        const projectWork={entries:[{project_id:f.projectId,work_type:'Project Work',category_code:'BILL',
+            work_date:today,hours:'1.25',billable:true,remark:'Synthetic staged project work'}]};
+        const submitProject=()=>submitStagedWork(request,requester,today,projectWork);
+        const pendingReview=async(scope=f)=>
+            (await readClosureWorkforceDependencies(pool,scope,[f.projectId])).pendingTimesheetApprovals;
+        const {instance:original}=await submitProject();
         const beforeUpgradeLocked=await submitStagedWork(request,locked,today);
         assert.ok(original);
         assert.equal(original.canWithdraw,undefined);
@@ -77,6 +83,8 @@ export async function verifyWorkApprovalWithdrawal({pool,databaseUrl}) {
             await pool.query('drop trigger synthetic_refuse_work_withdrawal_audit on audit_logs; drop function synthetic_refuse_work_withdrawal_audit()');
         }
 
+        assert.equal(await pendingReview(),true,'failed withdrawal must still block project closure');
+        assert.equal(await pendingReview({...f,legalEntityId:f.otherLegalEntityId}),false);
         await pool.query("update users set status='Inactive' where id=$1",[second.id]);
         const results = await Promise.all([withdraw(active,cmd),withdraw(active,cmd)]);
         await pool.query("update users set status='Active' where id=$1",[second.id]);
@@ -101,6 +109,7 @@ export async function verifyWorkApprovalWithdrawal({pool,databaseUrl}) {
         assert.equal(persisted.approval.status,'Cancelled');
         assert.equal(persisted.approval.due_at,null);
         assert.equal(persisted.sheet.status,'Rejected');
+        assert.equal(await pendingReview(),false,'withdrawn work must no longer block project closure as a pending review');
         const {rows:history}=await pool.query('select status,actor_id,active_role,operation_id,reason from work_submission_decisions where submission_id=$1',[original.submissionId]);
         assert.deepEqual(history,[{status:'Cancelled',actor_id:requester.id,active_role:requester.role,operation_id:receipt.operationId,reason:cmd.reason}]);
         const {rows:audit}=await pool.query(`select source,user_id,active_role,operation_id,correlation_id,reason,old_value,new_value
@@ -131,7 +140,8 @@ export async function verifyWorkApprovalWithdrawal({pool,databaseUrl}) {
             expectedOwnerKey:await readApprovalOwner(request,manager),expectedLatestId:policy.id,effectiveFrom:today,
             definition:{...definition,stages:[...definition.stages].reverse()},reason:'Synthetic replacement reviewer order',
         }}),201).policy;
-        const {instance:replacement}=await submitStagedWork(request,requester,today);
+        const {instance:replacement}=await submitProject();
+        assert.equal(await pendingReview(),true,'the replacement review on the same timesheet must block closure');
         assert.equal(replacement.timesheetId,original.timesheetId);
         assert.equal(replacement.submissionSequence,2);
         assert.equal(replacement.policy.id,replacementPolicy.id);
@@ -151,6 +161,7 @@ export async function verifyWorkApprovalWithdrawal({pool,databaseUrl}) {
             assert.equal(approved.state.status,'Approved');
             expectStatus(await withdraw(approved,command(approved)),409);
         }
+        assert.equal(await pendingReview(),false,'finished replacement must not revive the withdrawn review');
         const old=await inspect(original);
         assert.equal(old.source.isCurrentSubmission,false);
         assert.deepEqual(old.withdrawal,receipt);

@@ -23,6 +23,8 @@ Time and materials, fixed fee, milestone, retainer, managed service, internal in
 
 Contracts and material terms use versions/effective dates. Engagement/project status transitions validate dates and dependencies. Closing checks assignments, draft/submitted work, approvals, approved-unbilled lines, milestones, POs, balances and ownership.
 
+A [withdrawn timesheet review](APPROVAL_AND_POLICY_ENGINE_SPEC.md#withdraw-a-pending-timesheet-approval) remains in approval history. Closure checks exclude the instance with a committed withdrawal receipt from pending approvals. A later submission of the same timesheet has its own review. Draft and submitted work, other open approvals and commercial balances remain separate checks.
+
 ## Authorization and confidentiality
 
 Client/engagement access is scoped by organization, legal entity and configured ownership/assignment relationships. Contract value, billing terms and POs require commercial permissions; cost/margin remains separately protected.
