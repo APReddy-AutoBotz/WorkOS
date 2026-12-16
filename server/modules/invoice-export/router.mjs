@@ -1022,6 +1022,8 @@ export const createInvoiceCsvRouter = (o) => {
       ).rows;
       return {
         ...(await envelope(c, r)),
+        batchId: id,
+        after: q.after ?? null,
         targets: rows
           .slice(0, 20)
           .map((x) => ({ id: x.id, kind: x.kind, policyId: x.policy_id, createdAt: x.created_at })),
@@ -1057,6 +1059,7 @@ export const createInvoiceCsvRouter = (o) => {
             batchId: uuid,
             eventId: uuid.nullable(),
             producerFailureId: uuid.nullable(),
+            expectedPolicyId: uuid.optional(),
             reason,
           })
           .strict()
@@ -1138,6 +1141,8 @@ export const createInvoiceCsvRouter = (o) => {
         ])
       ).rows[0];
       if (!policy) throw fail(409, 'INVOICE_NOTICE_RECOVERY', 'Pinned notice policy is unavailable.');
+      if (d.expectedPolicyId && d.expectedPolicyId !== policy.id)
+        throw fail(409, 'INVOICE_NOTICE_RECOVERY', 'The selected policy differs from the original notice. Reload targets.');
       const recoveryId = randomUUID();
       const {rows:[{available: stateAudit}]} = await c.query(
         "select to_regprocedure('public.invoice_notice_recovery_audit_state(uuid,uuid,uuid)') is not null as available",

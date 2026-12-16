@@ -468,6 +468,10 @@ WOS-INT-002 covers the in-app delivery record separately from email or collabora
 
 A failed read or inconsistent history clears the prior result. Report a failed evaluation separately from the last recorded alerts. A missing fixed-fee scan means that evaluation is unconfirmed. A managed-service alert refers to a retained margin version and has no budget scan. Reading history never requests another delivery.
 
+### Verify invoice notice recovery
+
+WOS-INT-002, WOS-IAM-005 and WOS-NFR-REL-004/005. Invoice and credit recovery must identify the selected batch and the requested starting point in every response. Show at most 20 targets per page in ascending ID order. A continuation requires a full page and the final target ID. Retire the entire selection and reason if the next page cannot be verified. The operator reviews the original policy, target and reason. The browser supplies that policy ID as a condition on recovery. The server resolves the original policy from retained evidence and rejects a mismatch before recording an attempt. A receipt confirms an attempt only.
+
 ### Verify risk notice policy changes
 
 For fixed-fee budget, managed-service margin, retainer and purchase-order alerts, the editor confirms a save only when the response identifies the selected source and the next version with both submitted account and role pairs, effective date, locale, title and body. The server retains the actor and reason on the scoped revision. A read of current settings cannot establish who submitted it.

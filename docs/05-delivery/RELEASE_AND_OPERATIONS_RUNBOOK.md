@@ -287,6 +287,10 @@ Provider receipt bodies must fit within 64 KiB. During an upgrade, verify that e
 
 ## Verify invoice notice recovery
 
+Roll out and roll back the API and browser together. The new list includes `batchId` and `after`. Mixed versions can reject a list. Suspend new attempts during the switch and retain original request IDs for lookup. Updated clients include `expectedPolicyId` on each new attempt. Earlier requests remain replayable with their original payload. Never replace or edit the retained policy to force recovery.
+
+Run `node tests/invoice-export-notification-ui-browser-smoke.mjs` and `node tests/invoice-export-event-recovery-postgres-smoke.mjs`. Check that a wrong batch or overlapping continuation clears the selection and reason. A changed policy must return a conflict with no new recovery row. Confirm a single attempt after reloading and read the original receipt after an interrupted acknowledgement.
+
 Use Chromium and an isolated PostgreSQL database in `WORKOS_TEST_DATABASE_URL`. Run `node tests/billing-reconciliation-journey-browser-smoke.mjs`. After the synthetic credit export fails to create a notice, verify that switching between invoice and credit batches clears the target and reason. Confirm one recovery write, keyboard access at 375 pixels and a read-only lookup after reload. The same actor's receipt for the original invoice must fail the credit check. Verify the retained CSV and reconciliation totals.
 
 Run `node --import tsx tests/invoice-csv-service-smoke.mjs` for request, actor, role, session and batch checks. An unavailable receipt alone does not justify another write. Check the original request and reload the remaining targets before deciding whether another attempt is necessary. Follow the [operator steps](../01-product/WORKFLOW_GUIDE.md#recover-an-invoice-or-credit-notice).

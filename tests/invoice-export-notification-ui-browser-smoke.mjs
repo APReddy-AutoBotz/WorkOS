@@ -1235,6 +1235,49 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await recoveryUi.getByRole('button', { name: 'Load invoice recovery batches' }).click();
           await body(recoveryWait);
           await recoveryUi.getByLabel('Invoice recovery batch').selectOption(draft.batch.id);
+          const loadTargets = recoveryUi.getByRole('button', { name: 'Load invoice recovery targets' });
+          const recoveryTarget = recoveryUi.getByLabel('Invoice recovery target', { exact: true });
+          const recoveryReason = recoveryUi.getByLabel('Invoice recovery reason');
+          const recoverButton = recoveryUi.getByRole('button', { name: 'Attempt invoice notice recovery' });
+          const targetPath = '**/api/v1/invoice-csv/notice-recovery-sources/' + draft.batch.id;
+          const unavailableTargets = recoveryUi.getByText('Unable to verify the notice list. Load invoice recovery targets again.');
+          const recoveries = [];
+          recoverActor.p.on('request', req => {
+            if (req.method() === 'POST' && req.url().endsWith('/notice-recoveries')) recoveries.push(req.postDataJSON());
+          });
+          await recoverActor.p.route(targetPath, async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            await route.fulfill({ response, json: { ...data, batchId: randomUUID() } });
+          }, { times: 1 });
+          await loadTargets.click();
+          await unavailableTargets.waitFor({ timeout: 6000 });
+          assert.equal(await recoveryTarget.count(), 0);
+          assert.ok(await recoverButton.isDisabled());
+          const syntheticPage = Array.from({ length: 20 }, (_, i) => ({
+            id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+            kind: 'producer', policyId: fallback.policy_id, createdAt: fallback.created_at,
+          }));
+          const cursor = syntheticPage.at(-1).id;
+          await recoverActor.p.route(targetPath, async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            await route.fulfill({ response, json: { ...data, targets: syntheticPage, nextAfter: cursor } });
+          }, { times: 1 });
+          await loadTargets.click();
+          await recoveryTarget.selectOption(cursor);
+          await recoveryReason.fill('Never carry this failed selection forward');
+          await recoverActor.p.route(targetPath + '?after=' + cursor, async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            await route.fulfill({ response, json: { ...data, targets: [syntheticPage[0]], nextAfter: null } });
+          }, { times: 1 });
+          await recoveryUi.getByRole('button', { name: 'More invoice recovery targets' }).click();
+          await unavailableTargets.waitFor({ timeout: 6000 });
+          assert.equal(await recoveryTarget.count(), 0);
+          assert.equal(await recoveryReason.inputValue(), '');
+          assert.ok(await recoverButton.isDisabled());
+          assert.deepEqual(recoveries, []);
           recoveryWait = wait(
             recoverActor.p,
             '/api/v1/invoice-csv/notice-recovery-sources/' + draft.batch.id,
@@ -1273,6 +1316,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);
+          assert.deepEqual(recoveries.map(x=>[x.batchId,x.expectedPolicyId,x.producerFailureId]),[[draft.batch.id,fallback.policy_id,fallback.id]]);
+          console.log('Wrong-batch and overlapping notice pages cleared. Verified one policy-bound recovery and original receipt.');
           assert.notEqual(recovered.recovery.actorId, artifact.actorId);
           assert.deepEqual(recoverActor.errors, []);
           assert.deepEqual(recoverActor.external, []);

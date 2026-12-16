@@ -1107,11 +1107,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .status,
           403,
         );
-        const recoverCmd = {...historicalCommand, requestId:randomUUID()};
+        assert.equal(recoverSources.batchId,draft.batch.id);
+        assert.equal(recoverSources.after,null);
+        const continued = ok(await request(csv + '/notice-recovery-sources/' + draft.batch.id + '?after=' + fallback.id, { identity: ids.second }));
+        assert.equal(continued.batchId,draft.batch.id);
+        assert.equal(continued.after,fallback.id);
+        assert.ok(continued.targets.every(target => target.id > fallback.id));
+        const recoverCmd = {...historicalCommand, requestId:randomUUID(), expectedPolicyId:fallback.policy_id};
+        const mismatched = await recover({...recoverCmd,expectedPolicyId:randomUUID()});
+        assert.equal(mismatched.status,409);
+        assert.equal(mismatched.body.error.code,'INVOICE_NOTICE_RECOVERY');
+        assert.equal((await pool.query('select id from invoice_export_notice_recoveries where request_id=$1',[recoverCmd.requestId])).rowCount,0);
+        assert.equal(ok(await request(csv + '/notification-status/' + cmd.requestId)).status.state,'EventUnavailable');
         const recoveredResponse = await recover(recoverCmd);
         const recovered = ok(recoveredResponse,201);
         assert.ok((await readDeliveryHealth(pool)).invoiceNoticeProducerFailures15m > 0);
         assert.equal(recovered.recovery.actorId, ids.second.id);
+        assert.equal(recovered.recovery.policyId,recoverCmd.expectedPolicyId);
+        assert.equal((await recover({...recoverCmd,expectedPolicyId:randomUUID()})).status,409);
         assert.notEqual(recovered.recovery.actorId, result.artifact.actorId);
         const event = (
           await pool.query('select * from invoice_export_notice_events where artifact_id=$1', [

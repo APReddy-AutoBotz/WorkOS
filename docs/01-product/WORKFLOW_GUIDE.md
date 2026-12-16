@@ -312,7 +312,7 @@ Finance can change the engagement selection and still export a loaded portfolio 
 
 1. Open **Invoice notification recovery** and choose the engagement. Use **Load invoice recovery batches** for an invoice, including a fixed-fee installment, or **Find credit recovery batches** for a credit. Match the batch ID and currency with the original record.
 2. If you already tried recovery, open **Check a previous recovery** under the batch. Enter the original recovery request ID with the same account and role. Choose **Check recovery receipt**. A missing receipt can mean the request is still running. Check the batch and ID before taking any further action.
-3. Choose **Load invoice recovery targets**. For an incomplete notice, compare its time, target and original policy. Record the reason and select **Attempt invoice notice recovery** once. Changing the engagement, batch or target clears your reason.
+3. Choose **Load invoice recovery targets**. For an incomplete notice, compare its time, target and original policy. Record the reason and select **Attempt invoice notice recovery** once. Changing the engagement, batch or target clears your reason. If the list cannot be verified, load the targets again and check the original policy before reselecting the notice.
 4. Keep the request ID. If the response is interrupted, choose **Read original invoice recovery receipt**. A receipt confirms the attempt. Reload the targets and verify delivery separately. The original CSV remains available throughout recovery.
 
 The [commercial acceptance evidence](../00-control/REQUIREMENTS_TRACEABILITY.md#commercial-acceptance-evidence-for-independent-review) links the PostgreSQL and browser checks for invoice reservations, export and corrections.
