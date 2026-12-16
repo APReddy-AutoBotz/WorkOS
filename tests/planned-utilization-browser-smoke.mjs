@@ -205,6 +205,7 @@ const expectExport = async (name, employees) => {
   assert.equal(history.body.date,'2026-10-20');
   assert.match(history.body.expectedToken,/^[a-f0-9]{64}$/);
   assert.deepEqual(history.body.workerIds,employees.map(employee=>employee.id));
+  return history.body;
 };
 const expectNarrowFit = async locator => {
   await locator.waitFor();
@@ -546,6 +547,12 @@ try {
   await checkGroups(departmentChart, [['Synthetic Delivery',2,118],['Synthetic Engineering',2,95],['Synthetic Support',1,10]]);
   await checkGroups(directorChart, [['Synthetic Lead A',4,73],['Synthetic Lead B',2,135]]);
   await page.getByRole('status').filter({hasText:/incomplete project visibility/}).waitFor();
+  // The high band survives refresh. Its threshold comes from the new report.
+  const visibleHigh = [scoped.planned.rows[1], scoped.planned.rows[3]];
+  await expectTableRows(visibleHigh);
+  const partialExport = await expectExport('Export Plan', visibleHigh);
+  assert.equal(partialExport.expectedToken, scoped.planned.exportToken,
+    'a filtered export must use the report that supplied the visible subset');
   const limited = await refresh(lastId(partial));
   const measuredOnly = bundle('limited-clear', {noOverload:true});
   measuredOnly.directors = [...directors, {id:'synthetic-unmeasured',name:'Synthetic Unmeasured',country:'Synthetic Country'}];
@@ -612,28 +619,29 @@ try {
       readers.map(reader => ({reader, args: []})), 'retry and refresh preserve the exact existing three-reader API contracts');
   }
   assert.equal(await page.evaluate(() => window.plannedHarness.pending.length), 0);
-  assert.equal(downloads.length, 7, 'only seven deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 7, 'each successful export uses one scoped server command');
+  const successfulExports = 8;
+  assert.equal(downloads.length, successfulExports, 'only deliberate current-ready exports downloaded files');
+  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), successfulExports, 'each successful export uses one scoped server command');
   await page.evaluate(() => window.plannedHarness.refuseExport());
   await planButton().click();
   await page.getByRole('alert').getByText('Planned utilization changed. Refresh the report before exporting.',{exact:true}).waitFor();
   assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
-  assert.equal(downloads.length,7);
+  assert.equal(downloads.length, successfulExports);
 
   await page.evaluate(() => window.plannedHarness.holdExport());
   await planButton().click();
-  await page.waitForFunction(() => window.plannedHarness.writes.length === 9);
+  await page.waitForFunction(count => window.plannedHarness.writes.length === count, successfulExports + 2);
   await page.evaluate(() => {
     window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
     window.plannedHarness.finishExport();
   });
   await expectLoading();
-  assert.equal(downloads.length,7,'a response after a scope switch is discarded before download');
+  assert.equal(downloads.length, successfulExports, 'a response after a scope switch is discarded before download');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the browser adds no duplicate legacy audit writes');
   assert.equal(await page.evaluate(() => window.plannedHarness.healthReads.length),0,'the scoped export makes no separate health or history request');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'all service boundary traffic remains inside the synthetic fixture');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');
   assert.deepEqual(pageErrors, [], 'handled failures, stale promises and exports cause no page errors');
-  console.log('Planned utilization browser passed: three-reader safe failures, keyboard retry, genuine/filter empty, dated metrics, overlapping groups, matched filters/order/profile links, generation and unmount suppression, captured export guards, actual CSV/history/audit success, narrow states and no real backend/provider traffic.');
+  console.log('Planned utilization browser passed: three-reader safe failures, keyboard retry, genuine/filter empty, dated metrics, overlapping groups, filtered partial-coverage export and token, matched filters/order/profile links, generation and unmount suppression, captured export guards, actual CSV/history/audit success, narrow states and no real backend/provider traffic.');
 } finally { await browser.close(); }
