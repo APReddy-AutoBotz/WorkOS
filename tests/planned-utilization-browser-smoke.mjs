@@ -377,8 +377,37 @@ try {
   await expectTableRows(eligibleRows('after-failures'));
   await expectExport('CSV', eligibleRows('after-failures'));
 
+  // An unavailable worker has no reliable director mapping in the normalized report.
+  // Only one measured worker remains, leaving the second lead with no measurable plan.
+  const partial = await refresh(lastId(afterFailures));
+  const limited = bundle('limited');
+  limited.planned.rows = limited.planned.rows.slice(0, 1);
+  limited.planned.unavailablePlans = [{id: 'unavailable', employeeId: 'SYN-UNAVAILABLE',
+    name: 'Synthetic unavailable', department: 'Synthetic Delivery', actualUtilization: 45, latestApprovedWeek: null}];
+  await settle(partial, limited);
+  await expectTableRows(limited.planned.rows);
+  assert.equal(await departmentChart.count(), 0, 'a partial department average must not appear as measured');
+  assert.equal(await directorChart.count(), 0, 'a lead without a visible plan must not appear as zero');
+  assert.equal(await page.locator('.recharts-surface').count(), 0);
+  assert.equal(await page.getByText(/% Avg\.$/).count(), 0);
+  for (const title of ['Avg. Planned Util.', 'Overload Density']) {
+    assert.equal(await kpi(title).getByText('Unavailable', {exact: true}).count(), 1);
+  }
+  const notice = page.getByRole('status').filter({hasText: 'Group averages are unavailable'});
+  assert.match(await notice.innerText(), /Unavailable worker plans: 1/);
+  assert.equal(await page.getByText(noOverloadText, {exact: true}).count(), 0);
+  await page.getByText('No overload among visible plans.', {exact: true}).waitFor();
+  await page.getByText('Filter visible plans above the 100% allocation threshold.', {exact: true}).waitFor();
+  await expectExport('Export Plan', limited.planned.rows);
+
+  const allHidden = await refresh(lastId(partial));
+  await settle(allHidden, {...limited, planned: {...limited.planned, rows: []}});
+  await notice.filter({hasText: 'No worker plans are visible.'}).waitFor();
+  await expectNoMeasurements();
+  assert.equal(await page.getByText(emptyText, {exact: true}).count(), 0);
+
   // Genuine-empty ready differs from filter-empty and populated no-overload ready.
-  const empty = await refresh(lastId(afterFailures));
+  const empty = await refresh(lastId(allHidden));
   await settle(empty, bundle('genuine-empty', {empty: true}));
   await expectEmpty();
   await expectExport('Export Plan', []);
@@ -389,6 +418,8 @@ try {
   assert.equal(await page.getByText(emptyText, {exact: true}).count(), 0);
   assert.equal(await kpi('Utilization FTE').getByText('5', {exact: true}).count(), 1);
   assert.equal(await kpi('Overloaded').getByText('0', {exact: true}).count(), 1);
+  await departmentChart.locator('.recharts-surface').waitFor();
+  await directorChart.locator('.recharts-surface').waitFor();
   await captureExports('no-overload');
 
   // Older successes/errors cannot end newer loading or replace settled outcomes.
@@ -510,7 +541,12 @@ try {
   await expectTableRows([configured.planned.rows[4]]);
   await bands.selectOption({label:'Over 125%'});
   await expectTableRows([configured.planned.rows[3]]);
-  const narrowEmpty = await refresh(lastId(custom));
+  const narrowPartial = await refresh(lastId(custom));
+  await settle(narrowPartial, limited);
+  await table().getByText(filteredEmptyText, {exact: true}).waitFor();
+  await expectNarrowFit(notice);
+  assert.equal(await page.locator('.recharts-surface').count(), 0, 'filter changes cannot restore partial charts');
+  const narrowEmpty = await refresh(lastId(narrowPartial));
   await settle(narrowEmpty, bundle('narrow-empty', {empty: true}));
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status'));
@@ -522,13 +558,13 @@ try {
       readers.map(reader => ({reader, args: []})), 'retry and refresh preserve the exact existing three-reader API contracts');
   }
   assert.equal(await page.evaluate(() => window.plannedHarness.pending.length), 0);
-  assert.equal(downloads.length, 6, 'only six deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 6, 'each successful export records history once');
+  assert.equal(downloads.length, 7, 'only seven deliberate current-ready exports downloaded files');
+  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 7, 'each successful export records history once');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the unchanged helper does not add duplicate legacy audit writes');
   assert((await page.evaluate(() => window.plannedHarness.healthReads.length)) > 0, 'successful export exercised actual backend-availability contract through synthetic health');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'all service boundary traffic remains inside the synthetic fixture');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');
   assert.deepEqual(pageErrors, [], 'handled failures, stale promises and exports cause no page errors');
-  console.log('Planned utilization browser passed: three-reader safe failures, keyboard retry, genuine/filter empty, unchanged metrics/charts/filters/order/profile links, generation and unmount suppression, captured export guards, actual CSV/history/audit success, narrow states and no real backend/provider traffic.');
+  console.log('Planned utilization browser passed: three-reader safe failures, keyboard retry, genuine/filter empty, incomplete and restored coverage, scoped export, complete metrics/charts/filters/order/profile links, generation and unmount suppression, captured export guards, actual CSV/history/audit success, narrow states and no real backend/provider traffic.');
 } finally { await browser.close(); }
