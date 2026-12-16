@@ -90,6 +90,8 @@ Access Preview verifies the account, selected role, organization and legal entit
 
 The role matrix supports module and text filters. On narrow screens the administrator selects one role to keep the permission and its switch together. Review the selected role or account, permission key, impact, acting administrator and current scope before confirming a change. Role defaults affect the deployment. Individual grants are additive. Organization audit designations apply only to the selected organization. Closing the review or pressing Escape submits nothing.
 
+For WOS-IAM-003/004/005/006/007 the commercial matrix and individual grant selector use the API's editable list. Additional commercial permissions require explicit inclusion in the server list and an unprotected Commercial registration in PostgreSQL. A new database entry alone grants nothing. The server checks the registration under lock on each edit. Effective access can include registered keys outside the editable list. These remain visible in Access Preview. A permission does not satisfy any separate approval, separation of duties or record scope check.
+
 Permission Settings binds the review and requests to the original session, active role and scope. A change of context invalidates the review. The server remains responsible for authorization and audit. If acknowledgement is interrupted, reload current settings or organization auditors without repeating the write. When that read fails, the affected controls stay unavailable until a successful reload.
 
 ## API/data rules

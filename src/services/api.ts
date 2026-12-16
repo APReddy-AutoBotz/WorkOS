@@ -121,7 +121,7 @@ const normalizePermissionConfig = (raw: Record<string, unknown>): PermissionConf
   previewPermissionKeys: Array.isArray(raw.previewPermissionKeys) &&
     raw.previewPermissionKeys.every(key => typeof key === 'string' && key.length > 0)
     ? raw.previewPermissionKeys : undefined,
-  permissions: Array.isArray(raw.permissions) ? raw.permissions as PermissionDefinition[] : PERMISSION_DEFINITIONS,
+  permissions: Array.isArray(raw.permissions) ? raw.permissions as PermissionDefinition[] : [],
   rolePermissions: Array.isArray(raw.rolePermissions)
     ? raw.rolePermissions as RolePermissionSetting[]
     : Array.isArray(raw.role_permissions)

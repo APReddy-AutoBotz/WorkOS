@@ -6,6 +6,7 @@ import {validFixedHours} from '../shared/assignment-version.mjs';
 import {assignmentPlannedPercentage} from './modules/planning/assignment-planned-load.mjs';
 import {startOverdueWorkWorker} from './modules/approvals/overdue-work.mjs';
 import {createRuntimeShutdown} from './runtime-lifecycle.mjs';
+import { commercialPermissionOptions, canEditCommercialOptIn } from './modules/identity-access/commercial-permissions.mjs';
 import { permissionPreview } from './modules/identity-access/permission-preview.mjs';
 import {processMonthEndMarginAlerts} from './modules/commercial-drafting/month-end-margin-alerts.mjs';
 import {startRetainerRiskWorker} from './modules/commercial-drafting/retainer-risk-worker.mjs';
@@ -4194,10 +4195,10 @@ app.get('/api/permissions/config', requireDatabase, requireAuth, requirePermissi
         order by display_name
       `),
       // Preview also covers registered opt-ins outside the editable role matrix.
-      pool.query('select permission_key from permission_definitions order by permission_key'),
+      pool.query('select permission_key, module, label, description, protected from permission_definitions order by permission_key'),
     ]);
     res.json({
-      permissions: permissionPayloadDefinitions(),
+      permissions: [...permissionPayloadDefinitions(), ...commercialPermissionOptions(previewKeys.rows)],
       previewPermissionKeys: previewKeys.rows.map(row => row.permission_key),
       role_permissions: rolePermissions.rows,
       user_grants: userGrants.rows,
@@ -4231,6 +4232,9 @@ const authorizePermissionEdit = async (client, req) => {
   await assertSecurityAdministrator(client, req, getEffectivePermissionsForUser);
 };
 
+const editablePermission = (client, key) =>
+  permissionDefinitions.some(([known]) => known === key) || canEditCommercialOptIn(client, key);
+
 app.patch('/api/permissions/roles/:roleName', requireDatabase, requireAuth, requirePermission('permissions.manage'), async (req, res) => {
   const schema = z.object({
     permissionKey: z.string().min(1),
@@ -4239,10 +4243,6 @@ app.patch('/api/permissions/roles/:roleName', requireDatabase, requireAuth, requ
   const parsed = schema.safeParse(req.body);
   if (!parsed.success || !systemRoles.includes(req.params.roleName)) {
     res.status(400).json({ error: parsed.success ? 'Invalid role name' : parsed.error.flatten() });
-    return;
-  }
-  if (!permissionDefinitions.some(([key]) => key === parsed.data.permissionKey)) {
-    res.status(400).json({ error: 'Unknown permission key' });
     return;
   }
   if (parsed.data.permissionKey === deploymentAuditPermissionKey && parsed.data.enabled) {
@@ -4265,6 +4265,10 @@ app.patch('/api/permissions/roles/:roleName', requireDatabase, requireAuth, requ
   try {
     await client.query('begin');
     await authorizePermissionEdit(client, req);
+    if (!await editablePermission(client, parsed.data.permissionKey)) {
+      await client.query('rollback');
+      return res.status(400).json({ error: 'Unknown permission key' });
+    }
     const previous = (await client.query(
       'select * from role_permissions where role_name = $1 and permission_key = $2 for update',
       [req.params.roleName, parsed.data.permissionKey],
@@ -4326,10 +4330,6 @@ app.post('/api/permissions/user-grants', requireDatabase, requireAuth, requirePe
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  if (!permissionDefinitions.some(([key]) => key === parsed.data.permissionKey)) {
-    res.status(400).json({ error: 'Unknown permission key' });
-    return;
-  }
   if (parsed.data.permissionKey === organizationAuditPermissionKey) {
     res.status(422).json({ error: 'Organization audit access must be designated for a specific organization.' });
     return;
@@ -4338,6 +4338,10 @@ app.post('/api/permissions/user-grants', requireDatabase, requireAuth, requirePe
   try {
     await client.query('begin');
     await authorizePermissionEdit(client, req);
+    if (!await editablePermission(client, parsed.data.permissionKey)) {
+      await client.query('rollback');
+      return res.status(400).json({ error: 'Unknown permission key' });
+    }
     if (parsed.data.permissionKey === deploymentAuditPermissionKey
         && !(await hasActiveAssignedRole(client, req.user.sub, req.user.activeRole))) {
       await client.query('rollback');

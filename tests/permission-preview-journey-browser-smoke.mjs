@@ -6,6 +6,69 @@ import {
   seedCommercialReferences, withCommercialApi, withCommercialDatabase,
 } from './support/commercial-drafting-test.mjs';
 
+async function verifyCommercialPermissionReview(page, target, panel) {
+  const key = 'commercial.invoice_export.deliver';
+  const label = 'Deliver approved invoices';
+  const matrix = page.getByRole('region',{name:'Role permission matrix'});
+  const grant = page.getByLabel('Extra permission to grant');
+  const toggle = matrix.getByRole('button',{name:'TeamLead: '+key,exact:true});
+  const review = page.getByRole('dialog');
+  const search = page.getByRole('searchbox',{name:'Search permissions'});
+  const absent = 'commercial.fixed_fee_cost.view';
+  assert.equal(await matrix.getByText(absent,{exact:true}).count(),0);
+  assert.equal(await grant.locator('option[value="'+absent+'"]').count(),0);
+  const writes = [];
+  const record = req => {
+    if (req.url().includes('/api/permissions/') && ['PATCH','POST','DELETE'].includes(req.method())) writes.push(req.method());
+  };
+  page.on('request',record);
+  const inspect = async principal => {
+    await review.getByText(label,{exact:true}).waitFor();
+    await review.getByText(key,{exact:true}).waitFor();
+    await review.getByText(principal,{exact:true}).waitFor();
+    await review.getByText('Send an approved invoice payload to the configured finance provider.',{exact:true}).waitFor();
+    assert.ok((await review.innerText()).includes('across the deployment'));
+    assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+  const confirm = async (principal,method) => {
+    await inspect(principal);
+    const response = page.waitForResponse(res => res.url().includes('/api/permissions/') && res.request().method() === method);
+    await review.getByRole('button',{name:'Confirm change'}).click();
+    assert.equal((await response).status(),200);
+    await review.waitFor({state:'hidden'});
+  };
+  await page.setViewportSize({width:375,height:812});
+  await page.getByLabel('Role to review').selectOption('TeamLead');
+  await search.fill(key);
+  await toggle.waitFor({timeout:5000});
+  assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+  assert.ok(await matrix.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await toggle.click();
+  await inspect('TeamLead');
+  await review.getByRole('button',{name:'Keep unchanged'}).click();
+  await review.waitFor({state:'hidden'});
+  assert.deepEqual(writes,[]);
+  for (const pressed of [true,false]) {
+    await toggle.click();
+    await confirm('TeamLead','PATCH');
+    await matrix.getByRole('button',{name:'TeamLead: '+key,pressed}).waitFor();
+  }
+  await search.clear();
+  await page.setViewportSize({width:1280,height:860});
+  await grant.selectOption(key);
+  await page.getByRole('button',{name:'Grant',exact:true}).click();
+  await confirm(target.id,'POST');
+  await panel.getByText(key,{exact:true}).waitFor();
+  const grantRow = page.getByRole('group',{name:'Extra grant '+key,exact:true});
+  await grantRow.getByRole('button',{name:'Remove',exact:true}).click();
+  await confirm(target.id,'DELETE');
+  await panel.getByText('permissions.manage',{exact:true}).waitFor();
+  assert.equal(await panel.getByText(key,{exact:true}).count(),0);
+  page.off('request',record);
+  assert.deepEqual(writes,['PATCH','PATCH','POST','DELETE']);
+  console.log('Commercial permission review verified on mobile and desktop, including cancellation, defaults, extra access, removal and an unavailable opt-in.');
+}
+
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await migrateCommercialDatabase(pool);
   await seedCommercialReferences(pool);
@@ -19,6 +82,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   );
   await pool.query("delete from role_permissions where role_name='TeamLead' and permission_key='commercial.clients.view'");
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Employee','commercial.fixed_fee_cost.view',true) on conflict(role_name,permission_key) do update set enabled=true");
+  // The preview still reports an effective registered key if the registry stops allowing edits.
+  await pool.query("update permission_definitions set protected=true where permission_key='commercial.fixed_fee_cost.view'");
   await withCommercialApi({databaseUrl,identities,serveStatic:true},async({baseUrl,request,tokenFor})=>{
     const who=await request('/api/auth/me');
     assert.equal(who.status,200);
@@ -244,6 +309,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assert.equal(await threshold.inputValue(),'117');
         console.log('Access preview rejected wrong account, role, organization, legal entity and invalid keys. Interrupted refresh hid prior access and recovered by read only.');
 
+        await verifyCommercialPermissionReview(page,target,panel);
         const roleToggle=page.getByRole('button',{name:'TeamLead: commercial.clients.view',exact:true});
         assert.equal(await roleToggle.getAttribute('aria-pressed'),'false');
         let writes=0;
