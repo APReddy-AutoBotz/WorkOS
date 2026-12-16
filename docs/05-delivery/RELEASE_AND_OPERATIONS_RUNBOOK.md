@@ -298,7 +298,7 @@ The [bounded recovery task](../tasks/UTILIZATION-OVERVIEW-READ-RECOVERY.md) docu
 
 ## Planned Utilization detail read recovery
 
-With a reviewer who can see only some assigned projects, compare the planned report with a fully authorized view. The partial view should announce the unavailable plan count, omit department and regional breakdowns and qualify any overload conclusion. Check that the table and audited export contain only visible workers. A filter must never restore missing coverage. With every plan unavailable, verify that the report distinguishes missing visibility from an empty roster. Refresh with complete coverage and confirm both charts return.
+**Percentage-only charts.** On builds with the department bar chart and regional pie chart, compare the planned report for a reviewer with partial project visibility against a fully authorized view. The partial view should announce the unavailable plan count, omit department and regional breakdowns and qualify any overload conclusion. Check that the table and audited export contain only visible workers. A filter must never restore missing coverage. With every plan unavailable, verify that the report distinguishes missing visibility from an empty roster. Refresh with complete coverage and confirm both charts return.
 
 The [browser journey](../../tests/planned-utilization-browser-smoke.mjs) covers these transitions. To roll back the display change, revert the report component and matching tests and documentation together. Keep the dependency update, access checks and export history intact. Withhold partial breakdowns from operational decisions until a corrected build is available.
 
