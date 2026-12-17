@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Commercial release verification
+
+Operators can verify the squash-merged application against the reviewed source and the retained ZIP. The [invoice reservation check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-invoice-reservations) flags duplicate, missing and unexpected reservations on a restored database without changing financial history.
+
 ## Administration workspace
 
 Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. Administrators can compare concurrent rule edits, recover a save from verified values and review the impact of a permission change. Current organization and legal entity profiles now follow the UTC effective date.

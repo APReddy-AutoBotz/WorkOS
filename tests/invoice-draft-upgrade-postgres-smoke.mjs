@@ -1,3 +1,4 @@
+import {checkInvoiceOccupancy, checkAmbiguousInvoiceHistory} from './support/invoice-occupancy-reconciliation.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, copyFile, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -101,6 +102,9 @@ await withCommercialDatabase(async ({ pool }) => {
       assert.equal((await pool.query('select count(*)::int n from ' + t)).rows[0].n, 0);
     assert.deepEqual((await runMigrations({ pool, rootDir: dir, logger: { log() {} } })).applied, []);
     assert.deepEqual(await snapshot(), before);
+    await checkInvoiceOccupancy(pool);
+    await checkAmbiguousInvoiceHistory(pool);
+    await checkInvoiceOccupancy(pool);
     console.log('populated 081 upgrade and replay preserve existing data, permissions and grants.');
   } finally {
     await rm(dir, { recursive: true, force: true });

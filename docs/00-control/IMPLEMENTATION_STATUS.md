@@ -14,15 +14,15 @@
 
 ### Release decisions
 
-1. **Engineering integration.** [Draft #833](https://github.com/APReddy-AutoBotz/WorkOS/pull/833) has a [verified CI run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/49683005764). Start with the [candidate record](engineering-candidate.json) and [archive verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). Review the exact proposed revision and all required checks before integration. Follow the [merge policy](../05-delivery/PR_REVIEW_AND_MERGE_POLICY.md) and verify the resulting main build. Later drafts need their own evidence.
-2. **Commercial acceptance.** The [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) and [technical review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) cover the selected #665 revision. Verify the work package merges, refresh evidence for subsequent changes and record the separate product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8).
+1. **Engineering integration.** [#839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839) merged as [`21c729c5`](https://github.com/APReddy-AutoBotz/WorkOS/commit/21c729c5319557b68adf2c581559b3351ed1fbdd). The [13 main jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914) and offline archive verification passed. Keep the [source record](engineering-candidate.json) with the [verification instructions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive).
+2. **Commercial acceptance.** The [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) maps the integrated controls to PR-010 through PR-012. Use [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) for the technical conclusion, exceptions and subsequent product-owner decision. Keep the [#665 review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) as historical evidence.
 3. **Buyer acceptance.** The pilot buyer is awaiting assignment according to the [last recorded decision](#evidence-history). Record the buyer, UAT owner, environment, approved tag, revision and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). Use the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) for Gate D.
 
 See [work by accountable role](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role), [security decisions](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md) and [release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) for ownership and evidence requirements.
 
 ## Changes under review
 
-These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md) describes behavior. [Requirements traceability](REQUIREMENTS_TRACEABILITY.md) links implementation and tests. Use the runbook procedures below to check the affected roles and roll back a change.
+The following procedures cover the integrated changes and subsequent review work. They carry no additional acceptance weight. See the [changelog](../../CHANGELOG.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY.md).
 
 | Area | Verification procedures |
 | --- | --- |

@@ -10,28 +10,41 @@
 
 ## Release evidence
 
-Use the record for the decision you are making. As of 16 December 2026, buyer selection and release approval remain open.
+The release record identifies the tested application from 17 December 2026. Preserve this revision even if later documentation or tooling changes land on main.
 
 | Decision | Evidence | Open work |
 | --- | --- | --- |
-| Engineering integration | [Draft #833](https://github.com/APReddy-AutoBotz/WorkOS/pull/833), [source and archive identifiers](../00-control/engineering-candidate.json), [CI archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/49683005764/artifacts/16947643589) | Independent review of the exact head and owner authorization. Recheck the resulting main commit, CI and packaged image after integration. |
-| Commercial acceptance | The [Gate C worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md) identifies the owner-selected review head and the older archive used to calculate the examples. | Record the independent PR-012 conclusion and product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). Reconcile affected calculations before using another build. |
+| Engineering integration | [Merged #839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839), [source and archive identifiers](../00-control/engineering-candidate.json), [main CI archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914/artifacts/17142918344) | Repeat verification for any replacement build. |
+| Commercial acceptance | [Finance worksheet and work packages](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) | Resolve exceptions in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) before the separate product-owner decision. |
 | Buyer handover | Record a named buyer, environment, approved release tag, commit and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). | Assign the pilot and UAT owner. Complete the [buyer checklist](BUYER_HANDOVER_CHECKLIST.md) including role walkthroughs, restore and operational acceptance. |
 
 ### Check the engineering archive
 
-[All 13 CI jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/49683005764) passed for the proposed integration. The tested image identifies GitHub's merge commit. Its tree matches the proposed head. The hosted archive expires on 23 December 2026 at 00:35 UTC. Retain the verified ZIP and its digest with restricted access. The [earlier #741 record](https://github.com/APReddy-AutoBotz/WorkOS/blob/e34b35bb8713060c13807a7fa57c638d8a1a2bcb/docs/00-control/engineering-candidate.json) remains available for historical comparisons.
+[All 13 main jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914) passed. GitHub scheduled archive expiration for 24 December 2026 at 17:14 UTC. Retain the ZIP and Actions receipt with restricted access. Compare the receipt to the pinned digest before using any copy. The [previous record](https://github.com/APReddy-AutoBotz/WorkOS/blob/21c729c5319557b68adf2c581559b3351ed1fbdd/docs/00-control/engineering-candidate.json) describes the earlier #833 proposal.
 
-Use a trusted commercial checkout with the candidate head available. Compare the recorded ZIP digest with the original Actions receipt. If hosting has expired, use a retained copy with that digest. Fetch the PR merge immediately before checking the ZIP. Stop on either command's failure.
+Use a trusted checkout. The first fetch makes the reviewed source available even after a squash. The second sets `FETCH_HEAD` to the tested main revision. Stop on any error or mismatch. Do not fetch again between that step and verification.
 
 ```sh
-git fetch --no-tags origin refs/pull/833/merge
+git fetch --no-tags origin refs/pull/839/head
+git fetch --no-tags origin 21c729c5319557b68adf2c581559b3351ed1fbdd
 node scripts/verify-release-baseline.mjs "<path-to-downloaded.zip>"
 ```
 
-The check compares the fetched merge, ordered parents, head and merge trees, ZIP length and SHA-256 with the record. It reads the archive without extracting it. Follow [container verification](#verifying-the-tested-container) separately with the reported tested merge and compare the resulting configuration digest with the expected value. Keep the local Docker image ID for deployment.
+The verifier checks the pinned commit, raw parent list, common source tree, ZIP length and SHA-256. For a squash, the integrated commit has one parent, the exact base. For a conventional merge, both base and reviewed head must be parents in order. Unknown methods fail. The archive check reads the ZIP without extraction. Follow [container verification](#verifying-the-tested-container) for the separate image ID check.
 
-The candidate adds 101 ordered migrations to the 194 inputs on the recorded base, including the initial schema in both totals. Rehearse upgrade and recovery against the chosen release before rollout. A changed head, base, tree or archive needs a fresh evidence record and checks. Preserve prior receipts in Git. To restore the previous evidence pointer, revert the candidate record and the matching runbook and status links together. Preserve both archives and their checksums. Never run an older migrator against an upgraded database.
+The commercial build adds migrations 142–242. Rehearse a restore and upgrade with the target lock settings. A local PostgreSQL 16 replay with 20 connections and 400 KB shared buffers ran out of lock memory (53200). The replay used 100 connections and 128 MB with 64 locks per transaction after that failure. Check capacity on the target. Stop writes after failures, inspect the ledger and reconcile receipts before retrying. Restore a matching backup and compatible image for an incompatible schema. Never run an older migrator on an upgraded database.
+
+### Reconcile invoice reservations
+
+Run [the aggregate check](../../scripts/reconcile-invoice-occupancy.sql) against an isolated, fully migrated restore under a read-only operations account with visibility over every invoice record. Use a trusted search path. The check is for the deployment operator and has no application endpoint.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f scripts/reconcile-invoice-occupancy.sql
+```
+
+Require exactly one result row with `consistent = t` and all five counts zero. Stop acceptance on a query error, incomplete visibility or any discrepancy. The query counts item versions repeated within one batch or across batches, missing or unexpected reservations and duplicate current reservations. It excludes retained lines only for a matching cancellation in the same organization and legal entity. Exported and confirmed lines remain occupied.
+
+Preserve the original backup and ledger. Have Finance compare the affected memberships with register, approval, provider and CSV evidence in restricted review. Never select a winning duplicate automatically, delete history or retry an accepted export. Rehearse any approved correction on another restore, rerun the query and check signed totals by currency. This read-only diagnostic needs no database rollback. Revert the verifier, record, tests and linked release instructions together to recover the earlier verification procedure.
 
 ### Commercial tests at midnight UTC
 

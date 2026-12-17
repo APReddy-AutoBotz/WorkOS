@@ -8,6 +8,9 @@ const root = new URL('../', import.meta.url);
 export const candidate = JSON.parse(readFileSync(new URL('docs/00-control/engineering-candidate.json', root), 'utf8'));
 
 export function validateCandidate(record) {
+  // Records written before the squash workflow always described a PR merge.
+  assert.ok(record.integration === undefined || ['merge', 'squash'].includes(record.integration),
+    'Unknown integration method');
   for (const key of ['base', 'head', 'testedMerge', 'tree']) {
     assert.match(record[key], /^[a-f0-9]{40}$/, key);
   }
@@ -29,10 +32,13 @@ function git(...args) {
 export function verifyMerge(record, readGit = git) {
   validateCandidate(record);
   const merge = readGit('rev-parse', '--verify', 'FETCH_HEAD^{commit}');
-  assert.equal(merge, record.testedMerge, 'Fetch the pinned PR merge ref and check for changes');
+  assert.equal(merge, record.testedMerge, 'Fetch the pinned tested commit and check for changes');
   const headers = readGit('cat-file', 'commit', merge).split('\n\n')[0].split('\n');
+  // A squash commit must have exactly the recorded base as its only parent.
+  // Bind the separate reviewed commit by tree in both modes.
+  const parents = record.integration === 'squash' ? [record.base] : [record.base, record.head];
   assert.deepEqual(headers.filter(line => line.startsWith('parent ')),
-    ['parent ' + record.base, 'parent ' + record.head], 'Unexpected merge parents');
+    parents.map(parent => 'parent ' + parent), 'Unexpected merge parents');
   assert.equal(headers[0], 'tree ' + record.tree, 'Unexpected merge tree');
   assert.equal(readGit('rev-parse', '--verify', record.head + '^{tree}'), record.tree, 'Unexpected head tree');
 }

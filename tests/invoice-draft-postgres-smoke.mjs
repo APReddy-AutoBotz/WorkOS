@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {checkInvoiceOccupancy} from './support/invoice-occupancy-reconciliation.mjs';
 import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
 import {assertInvoiceDraftAudit,withLegacyInvoiceDraftAudit} from './support/invoice-draft-lifecycle-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
@@ -807,6 +808,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           sourceType:'TM_SNAPSHOT',eventId:added.line.eventId,itemVersion:1}});
       assert.equal(added.total.lineCount, 1);
       assert.equal(added.total.amount, '125.15');
+      await checkInvoiceOccupancy(pool);
       // A fresh key with the current line count must still respect this batch's existing reservation.
       const duplicateLine = extras => request(route+'/batches/'+first.batch.id+'/lines',{
         method:'POST',body:{...addBody,expectedLineCount:1,requestId:randomUUID(),...extras},
@@ -1376,6 +1378,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await checkClient.query('rollback');
         checkClient.release();
       }
+      await checkInvoiceOccupancy(pool);
       console.log(
         'invoice draft occupancy, duplicate, owner loss and cancellation API passed in disposable PostgreSQL.',
       );
