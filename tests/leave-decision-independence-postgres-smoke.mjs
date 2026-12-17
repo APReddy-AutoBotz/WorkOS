@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertLeaveDecisionAudit, readLeaveDecision, refuseLeaveDecisionAudit} from './support/leave-decision-audit.mjs';
 import {withCommercialDatabase, migrateCommercialDatabase, seedCommercialReferences, seedCommercialIdentities, withCommercialApi, commercialFixture as f} from './support/commercial-drafting-test.mjs';
 
 await withCommercialDatabase(async ({pool, databaseUrl}) => {
@@ -11,7 +12,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   const independent = {...identities.reader,role:'Admin'};
   await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name='Admin'",[identities.denied.id]);
   const third = {...identities.denied,role:'Admin'};
-  const snapshot = async () => Object.fromEntries(await Promise.all(['leave_requests','leave_balances','approval_records','audit_logs','notification_events','teams_action_tokens','integration_event_logs'].map(async t=>[t,(await pool.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows])));
+  const snapshot = async () => Object.fromEntries(await Promise.all(['leave_requests','leave_balances','approval_records','audit_logs','notification_events','notification_delivery_attempts','legacy_notification_channel_deliveries','teams_action_tokens','integration_event_logs'].map(async t=>[t,(await pool.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows])));
   await withCommercialApi({enableLeave:true, databaseUrl,identities},async ({request})=>{
     const enabled = await request('/api/organization-setup/module-releases/teams',{method:'PUT',body:{enabled:true,evidence:'Synthetic Teams leave boundary check',expectedRevision:0}});
     assert.equal(enabled.status,201,JSON.stringify(enabled.body));
@@ -40,14 +41,40 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(teams.status,409,JSON.stringify(teams.body));
     assert.equal(teams.body.code,'LEAVE_SOURCE_DECISION_REQUIRED');
     assert.deepEqual(await snapshot(),beforeTeams);
-    assert.equal((await generic(own,independent)).status,200,'independent scoped approver remains valid');
+    const beforeDecision = await readLeaveDecision(pool, own.id);
+    await refuseLeaveDecisionAudit(pool, async () => {
+      const failed = await generic(own, independent);
+      assert.equal(failed.status, 500, 'a failed leave source audit rejects the decision');
+      assert.deepEqual(await snapshot(), beforeTeams);
+    });
+    const accepted = await generic(own,independent);
+    assert.equal(accepted.status,200,'independent scoped approver remains valid');
+    await assertLeaveDecisionAudit(pool, {id:own.id, actor:independent, response:accepted.response,
+      before:beforeDecision, status:'Approved', reason:'Synthetic decision'});
+    const joined = await pool.query(`select entity_id from audit_logs where entity_type='ApprovalRecord'
+      and operation_id=$1 and action='Approved Approval'`, [accepted.response.headers.get('x-operation-id')]);
+    assert.deepEqual(joined.rows, [{entity_id:approval.id}]);
+    const history = await request('/api/audit-logs', {identity:independent});
+    assert.equal(history.status,200);
+    assert(history.body.some(row=>row.entity_type==='LeaveRequest' && row.entity_id===own.id &&
+      row.operation_id===accepted.response.headers.get('x-operation-id') && row.new_value.status==='Approved'));
     assert.equal((await decide(own,owner,'Cancelled')).status,200,'owner cancellation remains valid');
+    for (const [status, actor] of [['Rejected', independent], ['Cancelled', owner]]) {
+      const leave = await create(), before = await readLeaveDecision(pool, leave.id);
+      const decision = await generic(leave, actor, status);
+      assert.equal(decision.status,200);
+      await assertLeaveDecisionAudit(pool, {id:leave.id, actor, response:decision.response,
+        before, status, reason:'Synthetic decision'});
+    }
     const behalf=await create(independent),beforeBehalf=await snapshot();
     assert.equal((await decide(behalf,independent)).status,403,'on-behalf submitter cannot decide');
     assert.equal((await generic(behalf,independent)).status,403);
     assert.equal((await decide(behalf,owner)).status,403,'affected worker cannot decide on-behalf request');
     assert.deepEqual(await snapshot(),beforeBehalf);
     await pool.query('insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active)values($1,$2,$3,true)',[third.id,f.organizationId,f.otherLegalEntityId]);
+    const otherHistory = await request('/api/audit-logs', {identity:third,scope:{...f,legalEntityId:f.otherLegalEntityId}});
+    assert.equal(otherHistory.status,200);
+    assert.equal(otherHistory.body.some(row=>row.operation_id===accepted.response.headers.get('x-operation-id')),false);
     assert.equal((await generic(behalf,third,'Approved',{...f,legalEntityId:f.otherLegalEntityId})).status,403);
     assert.deepEqual(await snapshot(),beforeBehalf);
     await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='leave.approve'");

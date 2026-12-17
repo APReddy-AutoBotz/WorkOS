@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import {processRetainerRisks} from '../../server/modules/commercial-drafting/retainer-risk-worker.mjs';
+import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
+import {commercialFixture} from './commercial-drafting-test.mjs';
+import {verifyRiskNoticePolicyRevisions} from './risk-notice-policy-audit-test.mjs';
+import {assertRiskRoutingAssignmentAudits,rejectIncompleteRiskRoutingAudit} from './risk-routing-assignment-audit-test.mjs';
 
-export async function verifyRetainerRiskDelivery({pool,request,manager,finance,contract,versionId,engagement,otherEngagementId,
+export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,request,manager,finance,contract,versionId,engagement,otherEngagementId,
   siblingInput,createContext,baseUrl}) {
   const prefix='/retainer-versions/'+versionId;
+  await seedCommercialRiskEmailPolicy(pool,manager.id);
   const assignments=prefix+'/risk-assignments',policy=prefix+'/risk-policy';
   const post=(path,body)=>request(path,{method:'POST',body});
   const grant='commercial.retainer_risk.configure';
@@ -43,6 +48,10 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   assert.equal(replay.status,201);
   assert.deepEqual(replay.body.assignments.map(a=>[a.engagementId,a.ownerAvailable]),both.map(id=>[id,true]));
   assert.equal((await post(assignments,body)).status,409);
+  const verifyAssignments=(sets)=>assertRiskRoutingAssignmentAudits({
+    pool,scope:commercialFixture,actor:manager,sourceId:versionId,family:'retainer',
+  },sets);
+  await verifyAssignments([both]);
   assert(!(await request(gaps)).body.findings.some(f=>f.versionId===versionId));
   const config=viewer.page.getByRole('region',{name:'Retainer risk recipients'});
   await config.getByRole('button',{name:'Review retainer risk recipients'}).click();
@@ -54,7 +63,16 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   await config.getByRole('button',{name:'Save notice policy'}).click();
   const saved=await saving;
   assert.equal(saved.status(),201,await saved.text());
-  assert.equal((await post(assignments,{...body,expectedVersion:1,engagementIds:[]})).status,201);
+  await verifyRiskNoticePolicyRevisions({pool,scope:commercialFixture,actor:manager,sourceId:versionId,
+    action:'Configure Retainer Risk Notices',entityType:'Retainer Risk Policy',prior:(await saved.json()).latest,
+    publish:input=>post(policy,input),read:()=>request(policy)});
+  const clearCommand={...body,expectedVersion:1,engagementIds:[]};
+  await rejectIncompleteRiskRoutingAudit({pool,clearCommand,publish:input=>post(assignments,input),
+    read:()=>request(assignments)});
+  await verifyAssignments([both]);
+  const clear=await post(assignments,clearCommand);
+  assert.equal(clear.status,201,JSON.stringify(clear.body));
+  assert.deepEqual((await post(assignments,clearCommand)).body,clear.body);
   const retry=async()=>{await pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[event.id]);await processRetainerRisks(pool);};
   await retry();
   assert.equal((await state())[0].failure,'RECIPIENTS_UNAVAILABLE');
@@ -64,9 +82,12 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   assert((await state())[0].delivered_at);
   const receipts=(await pool.query('select id,user_id,reasons from retainer_risk_inbox where event_id=$1',[event.id])).rows;
   assert.equal(receipts.length,2);
-  assert.deepEqual(receipts.find(r=>r.user_id===manager.id).reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+  const managerReceipt=receipts.find(r=>r.user_id===manager.id);
+  assert.deepEqual(managerReceipt.reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
   const ownerReceipt=receipts.find(r=>r.user_id===finance.id);
   assert.deepEqual(ownerReceipt.reasons,['engagement_owner']);
+  await assertCommercialRiskIntent(pool,'RetainerRisk',managerReceipt.id,manager.id,event.id,managerReceipt.reasons);
+  await assertCommercialRiskIntent(pool,'RetainerRisk',ownerReceipt.id,finance.id,event.id,ownerReceipt.reasons);
   const inbox='/api/v1/work-approvals/inbox';
   const read=async()=>request(inbox+'/'+ownerReceipt.id+'/read',{method:'POST',identity:finance,
     body:{expectedOwnerKey:(await request(inbox,{identity:finance})).body.ownerKey}});
@@ -99,6 +120,13 @@ export async function verifyRetainerRiskDelivery({pool,request,manager,finance,c
   const status=(await request(prefix+'/risk-deliveries')).body;
   assert.deepEqual(status.events[0].history.map(h=>h.failure),[null,'RECIPIENTS_UNAVAILABLE','POLICY_UNAVAILABLE']);
   assert.equal((await post(assignments,{...body,expectedVersion:3})).status,201);
+  await verifyAssignments([both,[],both,body.engagementIds]);
   assert.equal((await read()).status,404);
   await viewer.context.close();
+  // Dispatch before the later invoice scenarios change workforce link generations.
+  await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind:'RetainerRisk',eventId:event.id,expected:[
+    [manager.id,'Accepted','Accepted',null],
+    [finance.id,'Suppressed','Suppressed','RECIPIENT_NOT_AUTHORIZED'],
+  ]});
+  console.log('Retainer expiry Email sent once and was withheld from the removed engagement owner.');
 }

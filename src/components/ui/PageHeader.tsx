@@ -50,32 +50,35 @@ const getBreadcrumbRoute = (item: BreadcrumbItem) => typeof item === 'string' ? 
 
 export const PageHeader = ({ title, subtitle, breadcrumb, actions }: PageHeaderProps) => {
   return (
-    <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 mb-8 pt-2">
-      <div className="space-y-1">
-        {breadcrumb && (
-          <div className="flex items-center gap-2 text-[10px] font-bold text-gray-400 uppercase tracking-[0.2em] mb-1">
-            {breadcrumb.map((item, idx) => {
-              const label = getBreadcrumbLabel(item);
-              const route = idx < breadcrumb.length - 1 ? getBreadcrumbRoute(item) : undefined;
-              return (
-                <div key={`${label}-${idx}`} className="flex items-center gap-2">
-                  {route ? (
-                    <Link to={route} className="transition-colors hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
-                      {label}
-                    </Link>
-                  ) : (
-                    <span>{label}</span>
-                  )}
-                  {idx < breadcrumb.length - 1 && <span className="opacity-30">/</span>}
-                </div>
-              );
-            })}
-          </div>
+    <header className="mb-6 flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-4">
+      <div className="min-w-0 flex-[1_1_22rem] [overflow-wrap:anywhere]">
+        {breadcrumb && breadcrumb.length > 0 && (
+          <nav aria-label="Breadcrumb" className="mb-1">
+            <ol className="flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
+              {breadcrumb.map((item, index) => {
+                const label = getBreadcrumbLabel(item);
+                const current = index === breadcrumb.length - 1;
+                const route = current ? undefined : getBreadcrumbRoute(item);
+                return (
+                  <li key={`${label}-${index}`} className="flex min-w-0 items-center gap-2">
+                    {index > 0 && <span aria-hidden="true" className="text-slate-400">/</span>}
+                    {route ? (
+                      <Link to={route} className="inline-flex min-h-8 min-w-0 items-center rounded font-medium text-heading underline underline-offset-4 hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-offset-2">
+                        {label}
+                      </Link>
+                    ) : (
+                      <span aria-current={current ? 'page' : undefined}>{label}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
         )}
-        <h1 className="text-3xl font-bold text-heading tracking-tight">{title}</h1>
-        {subtitle && <p className="text-sm font-medium text-body/70 max-w-2xl">{subtitle}</p>}
+        <h1 className="text-2xl font-bold tracking-tight text-heading sm:text-3xl">{title}</h1>
+        {subtitle && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-body">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-3 shrink-0">{actions}</div>}
-    </div>
+      {actions && <div className="page-actions flex min-w-0 max-w-full flex-wrap items-center gap-3">{actions}</div>}
+    </header>
   );
 };

@@ -53,6 +53,7 @@ const pool = {
     return {
       async query(sql, params = []) {
         transactionQueries.push({sql, params});
+        if (sql.startsWith('select pg_advisory_xact_lock(')) return {rows: []};
         if (sql.startsWith('select pg_advisory_lock(') || sql.startsWith('select pg_advisory_unlock(')) return {rows: []};
         if (sql.includes('from leave_approval_instances') || sql.includes('from leave_selected_approval_policy')) return {rows: [], rowCount: 0};
         if (['begin', 'commit', 'rollback'].includes(sql)) return {rows: []};
@@ -70,9 +71,9 @@ const pool = {
         }
         if (sql.includes('from employees e') && sql.includes('limit 1')) {
           employeeScopeQueries.push({sql, params: [...params]});
-          assert.match(sql, /where e\.id = \$1 and e\.organization_id = \$2 and e\.legal_entity_id = \$3/,
-            'decision scope lookup must bind the exact employee and organization/legal-entity pair');
-          assert.deepEqual(params.slice(1), ['org-a', 'legal-a']);
+          assert.match(sql, /where e\.id = \$1 and \(?e\.organization_id = \$2 and e\.legal_entity_id = \$3/,
+            'leave scope lookup must bind the exact employee and organization/legal-entity pair');
+          assert.deepEqual(params.slice(1,3), ['org-a', 'legal-a']);
           return {rows: inScopeEmployeeIds.has(params[0]) ? [{id: params[0]}] : []};
         }
         if (sql.includes('update leave_requests')) {
@@ -92,7 +93,7 @@ const pool = {
         }
         if (sql.includes('insert into leave_types')) {
           return {rows: [{
-            id: params[0] || 'leave-type-created', code: params[1].toUpperCase(), name: params[2],
+            id: params[0], code: params[1].toUpperCase(), name: params[2],
             paid: params[3], requires_approval: params[4], active: params[5],
           }]};
         }
@@ -143,7 +144,6 @@ const leaveRouter = createLeaveRouter({
   requirePermission,
   buildEmployeeScopeWhere,
   audit,
-  getBusinessLeaveDays: async () => 1,
   getLeaveYear: () => 2026,
   ensureLeaveBalanceForRequest: async () => ({leaveType: {paid: false}, balance: null}),
   refreshLeaveBalancesForEmployee: async (client, employeeId, year) => balanceRefreshes.push({client, employeeId, year}),
@@ -213,14 +213,16 @@ try {
     body: {code: 'special', name: 'Special Leave', paid: false},
   });
   assert.equal(createType.status, 200);
-  assert.deepEqual(await createType.json(), {
-    id: 'leave-type-created', code: 'SPECIAL', name: 'Special Leave',
+  const {id: createdTypeId, ...createdType} = await createType.json();
+  assert.match(createdTypeId, /^leave-type-[0-9a-f-]{36}$/);
+  assert.deepEqual(createdType, {
+    code: 'SPECIAL', name: 'Special Leave',
     paid: false, requires_approval: true, active: true,
   });
   assert.equal(auditEvents.at(-1).actor.username, 'synthetic-user');
   assert.equal(auditEvents.at(-1).event.action, 'Create Leave Type');
   assert.equal(auditEvents.at(-1).event.oldValue, null);
-  assert.equal(auditEvents.at(-1).event.newValue.id, 'leave-type-created');
+  assert.equal(auditEvents.at(-1).event.newValue.id, createdTypeId);
   assert.equal(auditEvents.at(-1).event.organizationScope, null,
     'shared leave catalog audit ownership must remain deployment-wide');
   assert(transactionQueries.some(({sql}) => sql === 'commit'));
@@ -329,6 +331,18 @@ try {
   assert(!transactionQueries.some(({sql}) => sql === 'rollback'));
 
   const submittedForCancellation = {...leaveRequests.get('request-cancel-own')};
+  inScopeEmployeeIds.delete('employee-row-1');
+  try {
+    const unscopedOwn = await request('/leave/requests/request-cancel-own/cancel', {
+      method: 'PATCH', role: 'Employee', body: {expectedStatus: 'Submitted'},
+    });
+    assert.equal(unscopedOwn.status, 403);
+    assert.deepEqual(employeeScopeQueries.at(-1).params, ['employee-row-1', 'org-a', 'legal-a', 'employee-row-1', 'E-1']);
+    assert.deepEqual(leaveRequests.get('request-cancel-own'), submittedForCancellation);
+    assert(!transactionQueries.some(({sql}) => sql.includes('update leave_requests')));
+  } finally {
+    inScopeEmployeeIds.add('employee-row-1');
+  }
   const cancellationAuditIndex = auditEvents.length;
   const cancellationDecisionIndex = approvalDecisions.length;
   const cancellationBalanceIndex = balanceRefreshes.length;
@@ -391,7 +405,7 @@ try {
     'leave.self_service', 'leave.admin', 'leave.admin', 'leave.admin',
     'leave.self_service', 'leave.self_service', 'leave.approve', 'leave.approve',
     'leave.approve', 'leave.approve', 'leave.approve', 'leave.self_service',
-    'leave.approve', 'leave.self_service',
+    'leave.self_service', 'leave.approve', 'leave.self_service',
   ]);
 } finally {
   await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

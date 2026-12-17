@@ -34,7 +34,7 @@ export async function verifyDataQualityExport(pool,baseUrl,actorId,token) {
   assert.equal(await missingTeamsLink(),true);
   const response = await send();
   assert.equal(response.status,200);
-  const {fileName,csv,issueCount,generatedAt} = await response.json();
+  const {fileName,csv,issueCount,generatedAt,sha256} = await response.json();
   const [columns,...rows] = parseCsv(csv);
   assert.equal(fileName,'data-quality-report-'+generatedAt.slice(0,10)+'.csv');
   assert.equal(rows.length,issueCount);
@@ -42,6 +42,7 @@ export async function verifyDataQualityExport(pool,baseUrl,actorId,token) {
   assert.ok(rows.some(row => row[columns.indexOf('issueType')] === 'Missing Teams identity link'));
   assert.ok(rows.every(row => row[columns.indexOf('entityId')]==='availability-self'));
   const [receipt] = await evidence();
+  assert.equal(sha256,receipt.new_value.sha256);
   assert.equal(receipt.new_value.sha256,createHash('sha256').update(csv).digest('hex'));
   assert.equal(receipt.new_value.issueCount,issueCount);
   assert.equal(receipt.new_value.generatedAt,generatedAt);

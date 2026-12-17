@@ -9,3 +9,11 @@ Retain one idempotent operation and versioned source observation, sanitized even
 Acceptance must exercise real React/API/PostgreSQL explicit configuration, empty Draft assessment, exact source and owner/preparer reasons, same/different recipients, inbox/read, idempotency and concurrency; no event for nonempty/pending/rejected/exported or foreign/unauthorized cases; complete rollback on second-recipient/audit failure, user/role/scope loss, source mutation races and replay. Prove additive fresh/populated upgrade/replay without grants or historical rewrites and existing invoice approval/CSV regressions. Run targeted development checks, affected clean-checkout evidence and unchanged hosted CI. This slice supports only the explicit empty-Draft trigger; other evidence, reconciliation and export-preparation deficiencies remain open.
 
 For application rollback, stop initiating assessments and revert the application release. Retain the additive migration and ledger rows for audit and subsequent upgrades.
+
+## Migration 168 follow-up
+
+The scoped Draft inspector now recognizes evidence failures from the canonical source guard, amount and currency mismatches against retained billing events, invalid whole-item reservations and unsuccessful CSV preparation. It also preserves the explicit empty T&M assessment. When multiple deficiencies coexist, the assessment reports reconciliation first, then reservation validation, evidence and CSV preparation. The command pins the specific blocker and retained lineage, and PostgreSQL rechecks both at insert and commit. Drafts in generic review and the same lineage returned by rejection cannot emit the remediation event.
+
+Current source authorization covers supported manual billable T&M, milestone, fixed-fee, retainer, managed-service units and periods, and full-line reversals. The inspection uses the existing signed decimal and evidence controls. Previewing export preparation does not create an artifact or invoke the finance provider. In-app delivery remains mandatory. Prospective Email and Teams policies use the same retained receipts and revalidate the blocker and channel authority before delivery.
+
+Use the [invoice remediation runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#pre-submission-invoice-remediation) for policy configuration, sanitized delivery inspection and rollback.

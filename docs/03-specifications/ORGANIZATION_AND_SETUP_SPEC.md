@@ -22,6 +22,8 @@ All primary records are organization owned. Dependency-safe retirement replaces 
 
 ## Configuration behavior
 
+Organization and legal entity profiles use UTC calendar dates for publication, scope selection and readiness. Publishing a future version preserves the current name and authority. A correction effective today updates current authority, even when the database session and API host are on different local dates. An explicit as-of read can preview a scheduled version without changing current access.
+
 - Canonical keys remain stable; display labels and help text are configurable.
 - Brand/terminology changes are previewed, validated, versioned and audited.
 - Calendar precedence is explicit: worker override/group, legal entity, country, organization default.
@@ -34,7 +36,29 @@ Readiness is server-derived from completed records and validated provider/config
 
 ## Authorization and audit
 
+The initial chooser and header verify the organization and legal entity together against a current server response. Only the active selection for the initiating session can replace the stored pair. A failed choice at sign-in offers a new access check. A failed header switch offers an explicit reload, preserving the earlier stored selection for revalidation unless the session has expired. Neither path replays a write or resumes an invalidated export. Separately designated audit readers retain their existing scope-free read path.
+
 Organization configuration, legal entities, permission templates and release settings use separate protected permissions. Reads/writes are organization scoped. Audit captures actor, active role, prior/new version and reason for high-risk changes.
+
+Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.
+
+### Deployment business rules
+
+The administration form edits the standard week, three utilization thresholds, over-allocation blocking and demo submission mode. These rules apply across the deployment. A form save never sends currency or the separate timesheet limit. The actor, active role and selected organization and legal entity must stay current throughout the edit.
+
+The form sends the original six values as `expected` and the proposed six as `changes` to `POST /api/settings`. After obtaining the writer lock the server verifies identity, scope and permission again and compares the effective values. Unset switches read as off. A changed baseline returns 409 without changing settings or recording a successful mutation. The existing flat request format remains available for compatibility and has no comparison against a previously read version.
+
+Success requires a complete response matching the submitted values. On conflict or uncertain outcome, read current rules without replaying the write. Keep newer edits, compare changed values and require a choice when both parties changed the same field differently. Merging only updates the draft. A further save uses the reviewed baseline.
+
+A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
+
+### Access review
+
+Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
+
+The role matrix supports module and text filters. On narrow screens the administrator selects one role to keep the permission and its switch together. Review the selected role or account, permission key, impact, acting administrator and current scope before confirming a change. Role defaults affect the deployment. Individual grants are additive. Organization audit designations apply only to the selected organization. Closing the review or pressing Escape submits nothing.
+
+Permission Settings binds the review and requests to the original session, active role and scope. A change of context invalidates the review. The server remains responsible for authorization and audit. If acknowledgement is interrupted, reload current settings or organization auditors without repeating the write. When that read fails, the affected controls stay unavailable until a successful reload.
 
 ## API/data rules
 

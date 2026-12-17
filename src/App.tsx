@@ -50,6 +50,7 @@ const ImportExport = lazyPage('ImportExport', () => import('./pages/ImportExport
 const AuditTrail = lazyPage('AuditTrail', () => import('./pages/AuditTrail').then(module => ({ default: module.AuditTrail })));
 const WorkingCalendarInspector = lazyPage('WorkingCalendarInspector', () => import('./pages/WorkingCalendarInspector').then(module => ({ default: module.WorkingCalendarInspector })));
 const TerminologyConfigurationEditor = lazyPage('TerminologyConfigurationEditor', () => import('./pages/TerminologyConfigurationEditor').then(module => ({ default: module.TerminologyConfigurationEditor })));
+const RetentionPolicy = lazyPage('RetentionPolicy', () => import('./pages/RetentionPolicy').then(module => ({default:module.RetentionPolicy})));
 const ModuleReleases = lazyPage('ModuleReleases', () => import('./pages/ModuleReleases').then(module => ({default:module.ModuleReleases})));
 const OrganizationProfileEditor = lazyPage('OrganizationProfileEditor', () => import('./pages/OrganizationProfileEditor').then(module => ({ default: module.OrganizationProfileEditor })));
 const AdminSettings = lazyPage('AdminSettings', () => import('./pages/AdminSettings').then(module => ({ default: module.AdminSettings })));
@@ -352,6 +353,7 @@ export default function App() {
                   </RoleRoute>
                 } />
                 <Route path="/admin/module-releases" element={<ModuleReleases/>} />
+                <Route path="/admin/retention" element={<RetentionPolicy/>} />
                 <Route path="/admin/organization-profile" element={
                   <RoleRoute roles={ROUTE_ROLES.adminSettings}>
                     <OrganizationProfileEditor />

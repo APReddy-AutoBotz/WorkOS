@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {ServiceMarginBase} from '../components/ServiceMarginBase';
 import {commercialDraftingService,isCommercialDraftingContextCurrent,type CommercialDraftingContext} from '../services/commercialDrafting';
 
 export function ServicePeriodMargin({context,engagement,today}:{context:CommercialDraftingContext;engagement:string;today:string}) {
@@ -45,6 +46,8 @@ export function ServicePeriodMargin({context,engagement,today}:{context:Commerci
         {(state.version??state.latestVersion+1)>1 && <button type="button" onClick={()=>void inspect({version:(state.version??state.latestVersion+1)-1})}>Previous retained version</button>}
       </>}
     </fieldset>
+    {state?.version && <div key={engagement+month+state.version}><ServiceMarginBase context={context}
+      source={{engagementId:engagement,monthStart:month+'-01',version:state.version,currency:state.currency}}/></div>}
     {message && <p role="status">{message}</p>}
   </section>;
 }

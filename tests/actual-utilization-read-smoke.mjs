@@ -34,6 +34,7 @@ const settings = [
   {key: 'expectedWeeklyHours', value: 37.5},
 ];
 let emptyReport = false;
+let reportOverride = {};
 let emptyTimesheets = false;
 const rawReport = () => ({
   mode: 'actual', asOfDate: '2026-10-20', sourceDate: '2026-10-20', forecastMonths: null, expectedWeeklyHours: 37.5,
@@ -74,7 +75,7 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({error: {message: privateMessage, code: 'SYNTHETIC_PRIVATE_FAILURE'}}), {status: failureStatus});
   }
   if (url === gatePath && gate) await gate;
-  const payload = url === paths[0] ? rawReport() : url === paths[1] ? rawTimesheets() : url === paths[2] ? rawEmployees : settings;
+  const payload = url === paths[0] ? {...rawReport(), ...reportOverride} : url === paths[1] ? rawTimesheets() : url === paths[2] ? rawEmployees : settings;
   return new Response(JSON.stringify(payload), {status: 200});
 };
 const assertAllReaders = start => {
@@ -87,6 +88,23 @@ const assertParity = snapshot => {
   assert.deepEqual(snapshot.settings, normalizeSettings(settings), 'the existing settings reader retains the denominator and thresholds');
 };
 
+// A reset may start a new scope's health probe while the previous probe is still in flight.
+const reportFetch = globalThis.fetch;
+const probes = [];
+globalThis.fetch = () => new Promise(resolve => probes.push(resolve));
+resetBackendCheck();
+const olderProbe = checkBackend();
+resetBackendCheck();
+const currentProbe = checkBackend();
+assert.equal(checkBackend(), currentProbe);
+assert.equal(probes.length, 2);
+probes[1](Response.json({database:'connected'}));
+assert.equal(await currentProbe, true);
+probes[0](Response.json({database:'connected'}, {status:503}));
+await assert.rejects(olderProbe, /Backend API is required/);
+assert.equal(await checkBackend(), true, 'the old failure cannot invalidate the current scope probe');
+globalThis.fetch = reportFetch;
+
 resetBackendCheck();
 await assert.rejects(checkBackend(), /Backend API is required/);
 health = 'connected';
@@ -94,6 +112,12 @@ let start = calls.length;
 assertParity(await readActualUtilization());
 assertAllReaders(start);
 assert.equal(calls.filter(call => call.url === '/api/health').length, 2, 'retry recovers a previously cached failed health check');
+
+for (const mismatch of [{sourceDate:'2026-02-30'}, {sourceDate:undefined}, {asOfDate:'2026-10-19'}, {mode:'forecast'}]) {
+  reportOverride = mismatch;
+  await assert.rejects(readActualUtilization(), TypeError, 'only a valid dated actual report can supply the plan baseline');
+}
+reportOverride = {};
 
 for (const path of paths) {
   failedPath = path;

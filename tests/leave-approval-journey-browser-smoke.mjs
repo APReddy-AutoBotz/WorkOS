@@ -7,7 +7,7 @@ import { commercialFixture as f, withCommercialDatabase, migrateCommercialDataba
 import { seedWorkApproval } from './support/work-approval-test.mjs';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import { configureStagedLeave, proveStagedLeave, stagedLeavePaths, stagedLeaveDigest } from './support/staged-leave-test.mjs';
-import {currentLeaveReview,readLeaveReview,leaveCommand,leaveCapacity,proveConfiguredLeaveStages} from './support/leave-approval-test.mjs';
+import {adoptLeavePolicy,currentLeaveReview,readLeaveReview,leaveCommand,leaveCapacity,proveConfiguredLeaveStages} from './support/leave-approval-test.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool); const fx = await seedWorkApproval(pool), { today, identities: ids } = fx, paths = stagedLeavePaths(today);
@@ -52,9 +52,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await config.getByLabel('Leave informational completion in-app',{exact:true}).selectOption('enabled');
       await config.getByLabel('Leave policy adoption reason',{exact:true}).fill('Synthetic explicit configured leave flow');
       const policyReply=reply(leaveManager,paths.work+'/leave/policies','POST');
-      await config.getByRole('button',{name:'Record prospective leave approval policy',exact:true}).click();await result(policyReply,201);
+      await config.getByRole('button',{name:'Record prospective leave approval policy',exact:true}).click();
+      const {policy:originalPolicy}=await result(policyReply,201);
+      assert.equal(originalPolicy.effectiveFrom,today);
       const decideLeaveOnUI=async(identity,current,reason,decision='Approved')=>{
-const p=identity===ids.manager?leaveManager:leaveSecond;await nav(p,'Staged work approvals');const q=region(p,'Configured leave approval inbox');await q.getByRole('button',{name:'Show overdue configured leave approvals',exact:true}).click();
+const p=identity===ids.manager?leaveManager:identity===ids.second?leaveSecond:await make(identity);await nav(p,'Staged work approvals');const q=region(p,'Configured leave approval inbox');await q.getByRole('button',{name:'Show overdue configured leave approvals',exact:true}).click();
 await q.getByText('No overdue stages in your current scope.',{exact:true}).waitFor();
 await q.getByLabel('Leave approval instance',{exact:true}).fill(current.id);let pending=reply(p,paths.work+'/leave/instances/'+current.id);await q.getByRole('button',{name:'Inspect current leave approval',exact:true}).click();const inspected = await result(pending); await q.getByText(inspected.instance.stageDeadline.dueAt,{exact:true}).first().waitFor();await q.getByRole('region',{name:'Retained leave source',exact:true}).getByText('1 day(s)',{exact:false}).waitFor();await q.getByLabel('Leave stage decision reason',{exact:true}).fill(reason);pending=reply(p,paths.work+'/leave/instances/'+current.id+'/decisions','POST');await q.getByRole('button',{name:decision==='Approved'?'Approve current leave stage':'Reject current leave stage',exact:true}).click();const out=await result(pending,201);await q.getByRole('article',{name:'Configured leave stage receipt',exact:true}).waitFor();return out;
       };
@@ -90,8 +92,144 @@ await q.getByLabel('Leave approval instance',{exact:true}).fill(current.id);let 
       const fresh=await currentLeaveReview(request,editable.id);assert.equal(fresh.revision,2);assert.equal(fresh.state.sequence,0);assert.equal(fresh.policy.id,oldReview.policy.id);assert.notEqual(fresh.sourceToken,oldReview.sourceToken);assert.deepEqual((await readLeaveReview(request,oldReview.id)).transitions,oldPending.transitions);
       const stale=await request(paths.work+'/leave/instances/'+oldReview.id+'/decisions',{method:'POST',identity:ids.second,body:await leaveCommand(request,ids.second,oldPending)});assert.equal(stale.status,409);
       await nav(leaveSecond,'Staged work approvals');const staleUi=region(leaveSecond,'Configured leave approval inbox');await staleUi.getByLabel('Leave approval instance',{exact:true}).fill(oldReview.id);response=reply(leaveSecond,paths.work+'/leave/instances/'+oldReview.id);await staleUi.getByRole('button',{name:'Inspect current leave approval',exact:true}).click();await result(response);await staleUi.getByText('Retained review; decisions are unavailable.',{exact:false}).waitFor();assert.equal(await staleUi.getByRole('button',{name:'Approve current leave stage',exact:true}).count(),0);
-      await decideLeaveOnUI(ids.manager,fresh,'Synthetic fresh retained leave review');const pending=await readLeaveReview(request,fresh.id);await decideLeaveOnUI(ids.second,pending,'Synthetic named leave rejection','Rejected');assert.equal((await readLeaveReview(request,fresh.id)).state.status,'Rejected');assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+      await decideLeaveOnUI(ids.manager,fresh,'Synthetic fresh retained leave review');
+      const pending=await readLeaveReview(request,fresh.id);
+      const rejected=await decideLeaveOnUI(ids.second,pending,'Synthetic named leave rejection','Rejected');
+      assert.equal((await readLeaveReview(request,fresh.id)).state.status,'Rejected');
+      assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+      const {rows:sourceAudit}=await pool.query(`select operation_id, user_id,
+        old_value->>'status' as previous, new_value->>'status' as saved
+        from audit_logs where entity_type='LeaveRequest' and entity_id=$1 and action='Rejected Leave'`,[editable.id]);
+      assert.deepEqual(sourceAudit,[{operation_id:rejected.receipt.operationId,user_id:ids.second.id,
+        previous:'Submitted',saved:'Rejected'}]);
       console.log('Real UI Submitted edit after an intermediate leave stage retained old history, created fresh pinned review, hid stale decision controls, rejected old API token and completed named rejection with unchanged capacity.');
+      // Model a version adopted on an earlier UTC day in the disposable database.
+      // The replacement itself is adopted using the real prospective policy command.
+      const policyFixture=await pool.connect();
+      try {
+        await policyFixture.query('begin');
+        await policyFixture.query('alter table leave_approval_policies disable trigger immutable_leave_approval_policies');
+        const aged=await policyFixture.query('update leave_approval_policies set effective_from=effective_from-1 where id=$1 and effective_from=$2',
+          [originalPolicy.id,today]);
+        assert.equal(aged.rowCount,1);
+        await policyFixture.query('alter table leave_approval_policies enable trigger immutable_leave_approval_policies');
+        await policyFixture.query('commit');
+      } finally {
+        await policyFixture.query('rollback');
+        policyFixture.release();
+      }
+      const createLeaveOnUI=async(page,reason)=>{
+        await nav(page,'My calendar leave');
+        await page.getByLabel('Start',{exact:true}).fill(today);
+        await page.getByLabel('End',{exact:true}).fill(today);
+        await page.getByLabel('Reason',{exact:true}).fill(reason);
+        let reading=reply(page,paths.quote);
+        await region(page,'Request calendar authority').getByRole('button',{name:'Calculate leave dates',exact:true}).click();
+        assert.equal((await result(reading)).quote.totalDaysExact,'1');
+        reading=reply(page,'/api/leave/requests','POST');
+        await page.getByRole('button',{name:'Submit Request',exact:true}).click();
+        const source=await result(reading);
+        await page.getByText('Leave request submitted for approval.',{exact:true}).waitFor();
+        return source;
+      };
+      const original=await createLeaveOnUI(leaveWorker,'Synthetic leave awaiting unavailable reviewer');
+      const originalReview=await currentLeaveReview(request,original.id);
+      await decideLeaveOnUI(ids.manager,originalReview,'Synthetic earlier leave approval stage');
+      const held=await readLeaveReview(request,originalReview.id);
+      assert.equal(held.state.sequence,1);
+      assert.equal(held.policy.id,originalPolicy.id);
+      const balanceUsed=async()=>(await pool.query(`select used_days::float8 used from leave_balances
+        where employee_id=$1 and leave_type_id='leave-type-annual' and balance_year=$2`,[f.ownerId,today.slice(0,4)])).rows[0].used;
+      const originalUsed=await balanceUsed();
+      const oldCommand=await leaveCommand(request,ids.second,held);
+      const originalDecisionPath=paths.work+'/leave/instances/'+held.id+'/decisions';
+      const disabled=await pool.query('update user_organization_scopes set active=false where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+        [ids.second.id,f.organizationId,f.legalEntityId]);
+      assert.equal(disabled.rowCount,1);
+      const refused=await request(originalDecisionPath,{method:'POST',identity:ids.second,body:oldCommand});
+      assert.equal(refused.status,403,JSON.stringify(refused.body));
+      const replacement=await adoptLeavePolicy(request,fx,{...originalPolicy.definition,stages:[
+        originalPolicy.definition.stages[0],{userId:ids.requester.id,role:ids.requester.role},
+      ]},originalPolicy.id,today);
+      const attemptedReassignment=await request(originalDecisionPath,{method:'POST',identity:ids.requester,
+        body:await leaveCommand(request,ids.requester,held)});
+      assert.equal(attemptedReassignment.status,409,JSON.stringify(attemptedReassignment.body));
+      const retained=await readLeaveReview(request,held.id);
+      assert.equal(retained.policy.id,originalPolicy.id);
+      assert.deepEqual(retained.transitions,held.transitions);
+      assert.equal(await balanceUsed(),originalUsed);
+      const cancelPath='/api/leave/requests/'+original.id+'/cancel';
+      const foreignSelfCancel=await request(cancelPath,{method:'PATCH',identity:ids.requester,body:{expectedStatus:'Submitted'}});
+      assert.equal(foreignSelfCancel.status,403,JSON.stringify(foreignSelfCancel.body));
+
+      await pool.query(`insert into user_roles(user_id,role_id) select $1,id from roles
+        where name='Admin' on conflict do nothing`,[ids.reader.id]);
+      const approverWorker=await make({...ids.reader,role:'Admin'});
+      await nav(approverWorker,'My calendar leave');
+      const originalRow=approverWorker.getByRole('row').filter({hasText:held.id});
+      await originalRow.getByText('Submitted',{exact:true}).waitFor();
+      let cancellationStatus,operationId,cancellationBody;
+      await approverWorker.route('**'+cancelPath,async route=>{
+        cancellationBody=route.request().postDataJSON();
+        const written=await route.fetch();
+        cancellationStatus=written.status();
+        operationId=written.headers()['x-operation-id'];
+        await route.abort();
+      },{times:1});
+      const lostReply=approverWorker.waitForEvent('requestfailed',{
+        predicate:request=>new URL(request.url()).pathname===cancelPath && request.method()==='PATCH',
+      });
+      await originalRow.getByRole('button',{name:'Cancel',exact:true}).click();
+      await lostReply;
+      assert.equal(cancellationStatus,200,'The cancellation must commit before the browser loses its response.');
+      assert.deepEqual(cancellationBody,{expectedStatus:'Submitted',comments:'Cancelled before approval.'});
+      // Reopen My Leave to read the durable result after losing the response.
+      await nav(approverWorker,'Own capacity and actual');
+      await nav(approverWorker,'My calendar leave');
+      await originalRow.getByText('Cancelled',{exact:true}).waitFor();
+      const recovered=region(approverWorker,'Configured leave approval inbox');
+      await recovered.getByLabel('Leave approval instance',{exact:true}).fill(held.id);
+      const recoveryReply=reply(approverWorker,paths.work+'/leave/instances/'+held.id);
+      await recovered.getByRole('button',{name:'Inspect current leave approval',exact:true}).click();
+      const {instance:closed}=await result(recoveryReply);
+      const cancellationReceipt=region(recovered,'Leave cancellation receipt');
+      await cancellationReceipt.getByText('Cancelled before approval.',{exact:true}).waitFor();
+      await cancellationReceipt.getByText('Operation '+operationId,{exact:true}).waitFor();
+      assert.equal(closed.current,false);
+      assert.equal(closed.currentStatus,'Cancelled');
+      assert.deepEqual(closed.transitions,held.transitions);
+      assert.equal(closed.cancelled.actorId,ids.reader.id);
+      assert.equal(closed.cancelled.activeRole,'Admin');
+      assert.equal(closed.cancelled.operationId,operationId);
+      const {rows:cancellationAudit}=await pool.query(`select operation_id, user_id, active_role, source, reason,
+        old_value->>'status' as previous, new_value->>'status' as saved
+        from audit_logs where entity_type='LeaveRequest' and entity_id=$1 and action='Cancelled Leave'`,[original.id]);
+      assert.deepEqual(cancellationAudit,[{operation_id:operationId,user_id:ids.reader.id,active_role:'Admin',source:'Web',
+        reason:'Cancelled before approval.',previous:'Submitted',saved:'Cancelled'}]);
+      assert.equal(await balanceUsed(),originalUsed);
+      assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+
+      const newSource=await createLeaveOnUI(leaveWorker,'Synthetic fresh leave with replacement reviewer');
+      assert.notEqual(newSource.id,original.id);
+      const replacementReview=await currentLeaveReview(request,newSource.id);
+      assert.equal(replacementReview.policy.id,replacement.id);
+      assert.equal(replacementReview.state.sequence,0);
+      assert.deepEqual(replacementReview.transitions,[]);
+      await decideLeaveOnUI(ids.manager,replacementReview,'Synthetic fresh first leave decision');
+      assert.equal(await balanceUsed(),originalUsed);
+      assert.equal(await leaveCapacity(request,today,ids.reader),'8');
+      const nextStage=await readLeaveReview(request,replacementReview.id);
+      const final=await decideLeaveOnUI(ids.requester,nextStage,'Synthetic independent replacement reviewer decision');
+      assert.equal(final.receipt.actorId,ids.requester.id);
+      assert.equal(final.receipt.outcome.status,'Approved');
+      assert.equal(await balanceUsed(),originalUsed+1);
+      assert.equal(await leaveCapacity(request,today,ids.reader),'0');
+      await pool.query('update user_organization_scopes set active=true where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+        [ids.second.id,f.organizationId,f.legalEntityId]);
+      const retired=await request(originalDecisionPath,{method:'POST',identity:ids.second,body:oldCommand});
+      assert.equal(retired.status,409,JSON.stringify(retired.body));
+      assert.deepEqual((await readLeaveReview(request,held.id)).cancelled,closed.cancelled);
+      console.log('An unavailable named leave reviewer could not finish the old stage. My Leave recovered the scoped cancellation receipt after an interrupted response and a new request used the effective replacement policy.');
       assert.deepEqual(errors, []); assert.deepEqual(external, []);
       console.log('Configured named leave stages -> staged work/current full-day leave approval/cancellation -> own/report exact ratio and immutable downloaded CSV/history passed through actual React/API/PostgreSQL. Real UTC date; API submission distinguished from UI approval/request/export. No UAT, conversion or full milestone claim.');
     } finally { await browser?.close(); await fixtureServer.close(); }

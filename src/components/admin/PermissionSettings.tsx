@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, Search, ShieldCheck, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { Badge } from '../ui/Badge';
 import { cn } from '../../lib/utils';
 import { adminService } from '../../services/api';
 import { hasPermission, PERMISSION_DEFINITIONS, PROTECTED_PERMISSION_KEYS, SYSTEM_ROLES } from '../../services/permissions';
-import { OrganizationAuditGrantConfig, PermissionConfig, PermissionKey, PermissionUserSummary, RolePermissionSetting, UserPermissionGrant, UserRole } from '../../types';
+import { OrganizationAuditGrant, OrganizationAuditGrantConfig, PermissionConfig, PermissionKey, UserPermissionGrant, UserRole } from '../../types';
 import { authService } from '../../services/authService';
-import { getOrganizationScope } from '../../services/apiClient';
+import { ApiClientError } from '../../services/apiClient';
+import { capturePermissionContext } from '../../services/permissionContext';
+import { PermissionReview, type PermissionChange } from './PermissionReview';
 
 type NoticeState = { type: 'success' | 'warning' | 'danger' | 'info'; message: string };
 
@@ -16,20 +18,24 @@ interface PermissionSettingsProps {
 
 const moduleOptions = ['All', ...Array.from(new Set(PERMISSION_DEFINITIONS.map(permission => permission.module)))];
 
-const Toggle = ({ checked, disabled, onClick }: { checked: boolean; disabled?: boolean; onClick: () => void }) => (
+const Toggle = ({checked, disabled, onClick, label}: {
+  checked: boolean; disabled?: boolean; onClick: () => void; label: string;
+}) => (
   <button
     type="button"
     disabled={disabled}
+    aria-label={label}
+    aria-pressed={checked}
     onClick={onClick}
     className={cn(
-      'relative h-5 w-10 rounded-full transition-colors',
+      'relative h-6 w-11 rounded-full transition-colors',
       checked ? 'bg-primary' : 'bg-slate-300',
       disabled && 'cursor-not-allowed opacity-50'
     )}
     title={disabled ? 'Protected core permission' : checked ? 'Enabled' : 'Disabled'}
   >
     <span className={cn(
-      'absolute top-1 h-3 w-3 rounded-full bg-white shadow-sm transition-all',
+      'absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-all',
       checked ? 'right-1' : 'left-1'
     )} />
   </button>
@@ -38,43 +44,131 @@ const Toggle = ({ checked, disabled, onClick }: { checked: boolean; disabled?: b
 export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
   const [config, setConfig] = useState<PermissionConfig | null>(null);
   const [moduleFilter, setModuleFilter] = useState('All');
+  const [permissionSearch, setPermissionSearch] = useState('');
+  const [mobileRole, setMobileRole] = useState<UserRole>(SYSTEM_ROLES[0]);
   const [userSearch, setUserSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
+  const [selectedPreviewRole, setSelectedPreviewRole] = useState<UserRole>();
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const [preview, setPreview] = useState<{
+    userId: string; role: UserRole; config: PermissionConfig; version: number;
+    keys?: PermissionKey[]; error?: string;
+  }>();
   const [selectedPermission, setSelectedPermission] = useState<PermissionKey>('dashboard.view');
-  const [savingKey, setSavingKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [configurationError, setConfigurationError] = useState('');
   const [organizationAuditConfig, setOrganizationAuditConfig] = useState<OrganizationAuditGrantConfig | null>(null);
   const [organizationAuditUserId, setOrganizationAuditUserId] = useState('');
   const [organizationAuditError, setOrganizationAuditError] = useState('');
-  const canManagePermissions = hasPermission(authService.getCurrentUser(), 'permissions.manage');
+  const [review, setReview] = useState<PermissionChange | null>(null);
+  const [expired, setExpired] = useState(false);
+  const active = useRef(true);
+  const [context] = useState(() => capturePermissionContext(() => active.current));
+  const actor = authService.getCurrentUser();
+  const canManagePermissions = hasPermission(actor, 'permissions.manage');
+
+  const invalidate = () => {
+    active.current = false;
+    setExpired(true);
+    setReview(null);
+  };
+  const isCurrent = () => {
+    if (context.isCurrent()) return true;
+    if (active.current) invalidate();
+    return false;
+  };
+  const requestReview = (change: PermissionChange) => {
+    if (!saving && !review && isCurrent()) setReview(change);
+  };
 
   const load = async () => {
-    setConfig(await adminService.getPermissionConfig());
+    if (!isCurrent()) return false;
+    setLoadingConfig(true);
+    try {
+      const next = await adminService.getPermissionConfig(context);
+      if (!isCurrent()) return false;
+      setConfig(next);
+      setConfigurationError('');
+      return true;
+    } catch (error) {
+      if (isCurrent()) setConfigurationError(error instanceof Error ? error.message : 'Permission settings could not be loaded.');
+      return false;
+    } finally {
+      if (isCurrent()) setLoadingConfig(false);
+    }
+  };
+
+  const loadAuditors = async () => {
+    if (!isCurrent()) return false;
+    setOrganizationAuditError('');
+    try {
+      const next = await adminService.getOrganizationAuditGrantConfig(context);
+      if (!isCurrent()) return false;
+      setOrganizationAuditConfig(next);
+      setOrganizationAuditUserId(current => next.eligibleUsers.some(user => user.id === current)
+        ? current : next.eligibleUsers[0]?.id || '');
+      return true;
+    } catch (error) {
+      if (isCurrent()) {
+        setOrganizationAuditConfig(null);
+        setOrganizationAuditError(error instanceof Error ? error.message : 'Organization audit grants could not be loaded.');
+      }
+      return false;
+    }
   };
 
   useEffect(() => {
-    load();
-    if (canManagePermissions && getOrganizationScope()) {
-      adminService.getOrganizationAuditGrantConfig()
-        .then(config => {
-          setOrganizationAuditConfig(config);
-          setOrganizationAuditUserId(config.eligibleUsers[0]?.id || '');
-        })
-        .catch(error => setOrganizationAuditError(error instanceof Error ? error.message : 'Organization audit grants could not be loaded.'));
-    }
+    active.current = true;
+    const check = () => { isCurrent(); };
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', invalidate);
+    window.addEventListener('storage', check);
+    window.addEventListener('focus', check);
+    void load();
+    if (canManagePermissions && context.scope) void loadAuditors();
+    return () => {
+      active.current = false;
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', invalidate);
+      window.removeEventListener('storage', check);
+      window.removeEventListener('focus', check);
+    };
   }, []);
 
   const visiblePermissions = useMemo(() => {
-    return PERMISSION_DEFINITIONS.filter(permission => moduleFilter === 'All' || permission.module === moduleFilter);
-  }, [moduleFilter]);
+    const query = permissionSearch.trim().toLowerCase();
+    return PERMISSION_DEFINITIONS.filter(permission =>
+      (moduleFilter === 'All' || permission.module === moduleFilter) &&
+      [permission.key, permission.label, permission.description].some(value => value.toLowerCase().includes(query)));
+  }, [moduleFilter, permissionSearch]);
 
   const users = config?.users || [];
   const filteredUsers = users.filter(user => {
     const haystack = `${user.displayName} ${user.userName} ${user.employeeId} ${user.email}`.toLowerCase();
     return haystack.includes(userSearch.toLowerCase());
-  });
-  const selectedUser = users.find(user => user.id === selectedUserId) || filteredUsers[0];
+  }).slice(0, 50);
+  const selectedUser = filteredUsers.find(user => user.id === selectedUserId) || filteredUsers[0];
   const userGrants = (config?.userGrants || []).filter(grant => selectedUser && grant.userId === selectedUser.id);
   const roleSettings = config?.rolePermissions || [];
+  const previewUserId = selectedUser?.status === 'Active' ? selectedUser.id : undefined;
+  const previewRole = selectedUser?.roles.find(role => role === selectedPreviewRole) ?? selectedUser?.roles[0];
+  const currentPreview = preview && preview.userId === previewUserId && preview.role === previewRole &&
+    preview.config === config && preview.version === previewVersion ? preview : undefined;
+
+  useEffect(() => {
+    if (expired || !config || loadingConfig || configurationError || !previewUserId || !previewRole) return;
+    let current = true;
+    const selection = {userId: previewUserId, role: previewRole, config, version: previewVersion};
+    adminService.getPermissionPreview(previewUserId, previewRole, context)
+      .then(keys => { if (current && isCurrent()) setPreview({...selection, keys}); })
+      .catch(error => {
+        if (current && isCurrent()) setPreview({...selection, error: error instanceof Error ? error.message : 'Access preview could not be loaded.'});
+      });
+    return () => {
+      current = false;
+    };
+  }, [expired, config, configurationError, loadingConfig, previewUserId, previewRole, previewVersion]);
 
   const isRolePermissionEnabled = (roleName: UserRole, permissionKey: PermissionKey) =>
     roleSettings.find(setting => setting.roleName === roleName && setting.permissionKey === permissionKey)?.enabled ?? false;
@@ -85,132 +179,166 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
     (PROTECTED_PERMISSION_KEYS.has(permissionKey) && roleName !== 'Admin') ||
     (permissionKey === 'permissions.manage' && roleName === 'Admin');
 
-  const updateRolePermission = async (roleName: UserRole, permissionKey: PermissionKey, enabled: boolean) => {
-    const key = `${roleName}:${permissionKey}`;
-    setSavingKey(key);
+  const changePermission = async (change: () => Promise<void>, message: string) => {
+    setSaving(true);
     try {
-      await adminService.setRolePermission(roleName, permissionKey, enabled);
-      setConfig(current => current ? {
-        ...current,
-        rolePermissions: current.rolePermissions.map(setting =>
-          setting.roleName === roleName && setting.permissionKey === permissionKey
-            ? { ...setting, enabled, updatedAt: new Date().toISOString() }
-            : setting
-        ),
-      } : current);
-      onNotice({ type: 'success', message: `${permissionKey} was ${enabled ? 'enabled' : 'disabled'} for ${roleName}.` });
+      await change();
+      if (isCurrent()) onNotice({type: 'success', message});
     } catch (error) {
-      onNotice({ type: 'danger', message: error instanceof Error ? error.message : 'Permission change was blocked.' });
+      if (!isCurrent()) return;
+      if (error instanceof ApiClientError && [400, 401, 403, 422].includes(error.status)) {
+        onNotice({type: 'danger', message: error.message});
+      } else {
+        const refreshed = await load();
+        if (isCurrent()) onNotice({type: 'warning', message: refreshed
+          ? 'The change could not be confirmed. Current permissions were reloaded.'
+          : 'The change could not be confirmed. Reload Permission Settings to review current access.'});
+      }
     } finally {
-      setSavingKey('');
+      if (isCurrent()) setSaving(false);
     }
   };
 
-  const grantPermission = async () => {
-    if (!selectedUser || !selectedPermission) return;
-    setSavingKey(`grant:${selectedUser.id}:${selectedPermission}`);
-    try {
-      const grant = await adminService.grantUserPermission(selectedUser.id, selectedPermission);
-      setConfig(current => current ? {
-        ...current,
-        userGrants: [grant, ...current.userGrants.filter(item => item.id !== grant.id)],
-      } : current);
-      onNotice({ type: 'success', message: `${selectedPermission} was granted to ${selectedUser.displayName}.` });
-    } catch (error) {
-      onNotice({ type: 'danger', message: error instanceof Error ? error.message : 'User grant was blocked.' });
-    } finally {
-      setSavingKey('');
-    }
-  };
-
-  const revokeGrant = async (grant: UserPermissionGrant) => {
-    setSavingKey(`revoke:${grant.id}`);
-    await adminService.deleteUserPermissionGrant(grant.id);
-    setConfig(current => current ? {
-      ...current,
-      userGrants: current.userGrants.filter(item => item.id !== grant.id),
-    } : current);
-    setSavingKey('');
-    onNotice({ type: 'success', message: `${grant.permissionKey} was removed from ${grant.displayName || grant.userName || 'the user'}.` });
-  };
-
-  const reloadOrganizationAuditGrants = async () => {
-    const config = await adminService.getOrganizationAuditGrantConfig();
-    setOrganizationAuditConfig(config);
-    setOrganizationAuditUserId(current => config.eligibleUsers.some(user => user.id === current)
-      ? current
-      : config.eligibleUsers[0]?.id || '');
-  };
-
-  const grantOrganizationAudit = async () => {
-    if (!organizationAuditUserId) return;
-    setSavingKey(`organization-audit:${organizationAuditUserId}`);
-    setOrganizationAuditError('');
-    try {
-      await adminService.grantOrganizationAuditAccess(organizationAuditUserId);
-      await reloadOrganizationAuditGrants();
-      onNotice({type: 'success', message: 'Organization audit access was designated. The user will receive the updated access on their next sign-in.'});
-    } catch (error) {
-      setOrganizationAuditError(error instanceof Error ? error.message : 'Organization audit access could not be granted.');
-    } finally {
-      setSavingKey('');
-    }
-  };
-
-  const revokeOrganizationAudit = async (grantId: string) => {
-    setSavingKey(`organization-audit-revoke:${grantId}`);
-    setOrganizationAuditError('');
-    try {
-      await adminService.revokeOrganizationAuditAccess(grantId);
-      await reloadOrganizationAuditGrants();
-      onNotice({type: 'success', message: 'Organization audit access was revoked.'});
-    } catch (error) {
-      setOrganizationAuditError(error instanceof Error ? error.message : 'Organization audit access could not be revoked.');
-    } finally {
-      setSavingKey('');
-    }
-  };
-
-  const previewPermissions = (user: PermissionUserSummary | undefined) => {
-    if (!user) return [];
-    const baseline = new Set<PermissionKey>();
-    user.roles.forEach(role => {
-      roleSettings
-        .filter(setting => setting.roleName === role && setting.enabled)
-        .forEach(setting => baseline.add(setting.permissionKey));
+  const updateRolePermission = (roleName: UserRole, permissionKey: PermissionKey, enabled: boolean) =>
+    requestReview({
+      action: enabled ? 'Enable role permission' : 'Disable role permission',
+      principal: roleName, permissionKey,
+      commit: () => changePermission(async () => {
+        const saved = await adminService.setRolePermission(roleName, permissionKey, enabled, context);
+        if (isCurrent()) setConfig(current => current ? {
+          ...current,
+          rolePermissions: [
+            ...current.rolePermissions.filter(setting => setting.roleName !== roleName || setting.permissionKey !== permissionKey),
+            saved,
+          ],
+        } : current);
+      }, `${permissionKey} was ${enabled ? 'enabled' : 'disabled'} for ${roleName}.`),
     });
-    (config?.userGrants || [])
-      .filter(grant => grant.userId === user.id)
-      .forEach(grant => baseline.add(grant.permissionKey));
-    return PERMISSION_DEFINITIONS.filter(permission => baseline.has(permission.key));
+
+  const grantPermission = () => {
+    if (!selectedUser || !selectedPermission) return;
+    requestReview({
+      action: 'Grant extra permission', principal: selectedUser.displayName, userId: selectedUser.id,
+      permissionKey: selectedPermission,
+      commit: () => changePermission(async () => {
+        const grant = await adminService.grantUserPermission(selectedUser.id, selectedPermission, context);
+        if (isCurrent()) setConfig(current => current ? {
+          ...current,
+          userGrants: [grant, ...current.userGrants.filter(item => item.id !== grant.id)],
+        } : current);
+      }, `${selectedPermission} was granted to ${selectedUser.displayName}.`),
+    });
   };
 
-  if (!config) {
+  const revokeGrant = (grant: UserPermissionGrant) =>
+    requestReview({
+      action: 'Remove extra permission', principal: selectedUser.displayName, userId: grant.userId,
+      permissionKey: grant.permissionKey,
+      commit: () => changePermission(async () => {
+        await adminService.deleteUserPermissionGrant(grant.id, context);
+        if (isCurrent()) setConfig(current => current ? {
+          ...current,
+          userGrants: current.userGrants.filter(item => item.id !== grant.id),
+        } : current);
+      }, `${grant.permissionKey} was removed from ${selectedUser.displayName}.`),
+    });
+
+  const changeAuditor = (grant?: OrganizationAuditGrant) => {
+    const target = grant ?? organizationAuditConfig?.eligibleUsers.find(user => user.id === organizationAuditUserId);
+    if (!target) return;
+    const userId = grant?.userId ?? target.id;
+    requestReview({
+      action: grant ? 'Revoke organization auditor' : 'Designate organization auditor',
+      principal: target.displayName, userId, permissionKey: 'audit.organization.view',
+      commit: async () => {
+        setSaving(true);
+        let acknowledged = false;
+        try {
+          if (grant) await adminService.revokeOrganizationAuditAccess(grant.id, context);
+          else await adminService.grantOrganizationAuditAccess(userId, context);
+          acknowledged = true;
+        } catch (error) {
+          if (!isCurrent()) return;
+          if (error instanceof ApiClientError && [400, 401, 403, 422].includes(error.status)) {
+            setOrganizationAuditError(error.message);
+            setSaving(false);
+            return;
+          }
+        }
+        if (!isCurrent()) return;
+        setPreviewVersion(version => version + 1);
+        const refreshed = await loadAuditors();
+        if (!isCurrent()) return;
+        setSaving(false);
+        if (!refreshed || !acknowledged) {
+          onNotice({type: 'warning', message: refreshed
+            ? 'The change could not be confirmed. Current organization auditors were reloaded.'
+            : 'Reload organization auditors before making another change.'});
+        } else {
+          onNotice({type: 'success', message: grant ? 'Organization audit access was revoked.'
+            : 'Organization audit access was designated. The user will receive the updated access on their next sign-in.'});
+        }
+      },
+    });
+  };
+
+  if (expired) return (
+    <div role="status" className="rounded-2xl border border-border-light bg-white p-5 text-sm">
+      Your session or scope changed. Reload to review current access.
+      <button type="button" className="btn-secondary mt-3 block px-3 py-2" onClick={() => window.location.reload()}>
+        Reload Permission Settings
+      </button>
+    </div>
+  );
+
+  if (!config || loadingConfig || configurationError) {
     return (
       <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm">
-        <p className="text-sm text-slate-500 font-medium">Loading permission settings...</p>
+        {loadingConfig ? <p role="status" className="text-sm text-slate-500 font-medium">Loading Permission Settings…</p> : (
+          <>
+            <p role="alert" className="text-sm text-danger">{configurationError}</p>
+            <button type="button" className="btn-secondary mt-3 px-3 py-2 text-xs" onClick={load}>
+              Reload Permission Settings
+            </button>
+          </>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="bg-white border border-border-light rounded-3xl p-8 shadow-sm space-y-8">
+    <div className="bg-white border border-border-light rounded-3xl min-w-0 p-4 sm:p-8 shadow-sm space-y-8 [overflow-wrap:anywhere]">
+      {review && (
+        <PermissionReview change={review} scope={context.scope} actor={actor?.userName + ' · ' + actor?.role}
+          dismiss={() => setReview(null)} confirm={() => {
+            setReview(null);
+            if (isCurrent() && !saving) void review.commit();
+          }} />
+      )}
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5 border-b border-slate-100 pb-6">
         <div className="flex items-start gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
+          <div className="w-11 h-11 shrink-0 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
             <ShieldCheck size={22} />
           </div>
           <div>
             <h3 className="text-lg font-bold text-heading">Permission Settings</h3>
-            <p className="text-xs text-body/60 font-medium mt-1 max-w-2xl">
-              Configure role defaults and grant extra user access without code changes. Protected core permissions stay locked to prevent accidental security drift.
+            <p className="text-sm leading-relaxed text-slate-600 mt-1 max-w-2xl">
+              Review role defaults, individual grants and organization auditors. Protected permissions stay locked.
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs font-semibold text-heading sm:hidden">
+          Module
+          <select value={moduleFilter} onChange={event => setModuleFilter(event.target.value)}
+            className="mt-1 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
+            {moduleOptions.map(module => <option key={module}>{module}</option>)}
+          </select>
+        </label>
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           {moduleOptions.map(module => (
             <button
               key={module}
+              aria-pressed={moduleFilter === module}
               onClick={() => setModuleFilter(module)}
               className={cn(
                 'rounded-lg border px-3 py-2 text-[10px] font-bold uppercase tracking-widest transition-colors',
@@ -226,23 +354,45 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
       </div>
 
       <div>
-        <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Role Permission Matrix</p>
-      <div className="max-h-[640px] overflow-auto rounded-2xl border border-slate-100">
-        <table className="w-full min-w-[1120px] text-left">
+        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h4 className="text-sm font-bold text-heading">Role Permission Matrix</h4>
+          <label className="relative">
+            <Search size={16} className="absolute left-3 top-3.5 text-slate-400" aria-hidden />
+            <input type="search" aria-label="Search permissions" value={permissionSearch}
+              onChange={event => setPermissionSearch(event.target.value)}
+              placeholder="Search permissions"
+              className="min-h-11 w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-sm sm:w-64" />
+          </label>
+          <label className="text-xs font-semibold text-heading sm:hidden">
+            Role to review
+            <select value={mobileRole} onChange={event => setMobileRole(event.target.value as UserRole)}
+              className="mt-1 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
+              {SYSTEM_ROLES.map(role => <option key={role}>{role}</option>)}
+            </select>
+          </label>
+        </div>
+        {visiblePermissions.length === 0 && (
+          <p role="status" className="mb-3 text-sm text-slate-600">No permissions match this module and search.</p>
+        )}
+      <div role="region" aria-label="Role permission matrix" tabIndex={0} className="max-h-[640px] overflow-auto rounded-2xl border border-slate-100">
+        <table className="w-full table-fixed text-left sm:min-w-[1120px]">
           <thead className="sticky top-0 z-10 bg-slate-50">
             <tr>
-              <th className="sticky left-0 z-20 w-[360px] bg-slate-50 px-5 py-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Permission</th>
+              <th className="sm:sticky left-0 z-20 sm:w-[320px] bg-slate-50 px-3 sm:px-5 py-3 text-xs font-semibold text-slate-600">Permission</th>
               {SYSTEM_ROLES.map(role => (
-                <th key={role} className="w-[120px] px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">{role}</th>
+                <th key={role} className={cn('w-24 sm:w-auto px-2 py-3 text-center text-xs font-semibold text-slate-600',
+                  mobileRole !== role && 'hidden sm:table-cell')}>
+                  <span className="sm:hidden">{role.replace(/([a-z])([A-Z])/g, '$1 $2')}</span><span className="hidden sm:inline">{role}</span>
+                </th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {visiblePermissions.map(permission => (
               <tr key={permission.key} className="align-top">
-                <td className="sticky left-0 z-[1] bg-white px-5 py-4 shadow-[1px_0_0_0_rgba(226,232,240,0.75)]">
+                <td className="sm:sticky left-0 z-[1] bg-white px-3 sm:px-5 py-4 shadow-[1px_0_0_0_rgba(226,232,240,0.75)]">
                   <div className="flex items-start gap-3">
-                    {permission.protected ? <Lock size={14} className="mt-0.5 text-primary" /> : <SlidersHorizontal size={14} className="mt-0.5 text-slate-300" />}
+                    {permission.protected ? <Lock size={14} className="hidden sm:block shrink-0 mt-0.5 text-primary" /> : <SlidersHorizontal size={14} className="hidden sm:block shrink-0 mt-0.5 text-slate-300" />}
                     <div>
                       <p className="text-xs font-bold text-heading">{permission.label}</p>
                       <p className="text-[10px] font-mono text-primary mt-1">{permission.key}</p>
@@ -254,10 +404,11 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   const checked = isRolePermissionEnabled(role, permission.key);
                   const locked = isLocked(role, permission.key);
                   return (
-                    <td key={role} className="px-3 py-4 text-center">
+                    <td key={role} className={cn('px-3 py-4 text-center', mobileRole !== role && 'hidden sm:table-cell')}>
                       <Toggle
                         checked={checked}
-                        disabled={locked || savingKey === `${role}:${permission.key}`}
+                        label={role + ': ' + permission.key}
+                        disabled={locked || saving}
                         onClick={() => updateRolePermission(role, permission.key, !checked)}
                       />
                     </td>
@@ -278,8 +429,13 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
               Designate an active user for the currently selected organization. This grants access only to organization-owned audit records and does not grant legal-entity data access.
             </p>
           </div>
-          {!getOrganizationScope() && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Select a verified organization and legal entity before managing organization auditors.</p>}
+          {!context.scope && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Select a verified organization and legal entity before managing organization auditors.</p>}
           {organizationAuditError && <p className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700" role="alert">{organizationAuditError}</p>}
+          {organizationAuditError && !organizationAuditConfig && (
+            <button type="button" className="btn-secondary px-3 py-2 text-sm" onClick={() => void loadAuditors()}>
+              Reload organization auditors
+            </button>
+          )}
           {organizationAuditConfig && (
             <>
               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
@@ -291,7 +447,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   value={organizationAuditUserId}
                   onChange={event => setOrganizationAuditUserId(event.target.value)}
                   disabled={organizationAuditConfig.eligibleUsers.length === 0}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
+                  className="min-w-0 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
                 >
                   {organizationAuditConfig.eligibleUsers.length === 0 && <option value="">No eligible active users</option>}
                   {organizationAuditConfig.eligibleUsers.map(user => (
@@ -300,8 +456,8 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                 </select>
                 <button
                   type="button"
-                  onClick={() => void grantOrganizationAudit()}
-                  disabled={!organizationAuditUserId || Boolean(savingKey)}
+                  onClick={() => changeAuditor()}
+                  disabled={!organizationAuditUserId || saving}
                   className="btn-primary px-4 py-2.5 text-xs flex items-center justify-center gap-2"
                 >
                   <UserPlus size={14} /> Designate auditor
@@ -317,8 +473,8 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => void revokeOrganizationAudit(grant.id)}
-                      disabled={Boolean(savingKey)}
+                      onClick={() => changeAuditor(grant)}
+                      disabled={saving}
                       className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-danger"
                     >
                       Revoke
@@ -331,7 +487,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
         </section>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] gap-6">
         <div className="rounded-2xl border border-slate-100 bg-slate-50 p-5 space-y-4">
           <div>
             <h4 className="text-sm font-bold text-heading">User Exceptions</h4>
@@ -347,10 +503,10 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
             />
           </div>
           <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-            {filteredUsers.slice(0, 50).map(user => (
+            {filteredUsers.map(user => (
               <button
                 key={user.id}
-                onClick={() => setSelectedUserId(user.id)}
+                onClick={() => { setSelectedUserId(user.id); setSelectedPreviewRole(undefined); }}
                 className={cn(
                   'w-full rounded-xl border p-3 text-left transition-colors',
                   selectedUser?.id === user.id ? 'border-primary bg-white shadow-sm' : 'border-slate-100 bg-white hover:border-primary/30'
@@ -378,11 +534,12 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   <h4 className="text-sm font-bold text-heading">{selectedUser.displayName}</h4>
                   <p className="text-[10px] text-slate-500 font-medium">{selectedUser.email}</p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 min-w-[320px]">
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 min-w-0 sm:min-w-[320px]">
                   <select
+                    aria-label="Extra permission to grant"
                     value={selectedPermission}
                     onChange={(event) => setSelectedPermission(event.target.value)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
+                    className="min-w-0 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-primary/20"
                   >
                     {PERMISSION_DEFINITIONS.filter(permission => permission.key !== 'audit.organization.view').map(permission => (
                       <option key={permission.key} value={permission.key}>{permission.label}</option>
@@ -390,7 +547,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   </select>
                   <button
                     onClick={grantPermission}
-                    disabled={savingKey.startsWith('grant:')}
+                    disabled={saving}
                     className="btn-primary px-4 py-2.5 text-xs flex items-center justify-center gap-2"
                   >
                     <UserPlus size={14} /> Grant
@@ -411,7 +568,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                         </div>
                         <button
                           onClick={() => revokeGrant(grant)}
-                          disabled={savingKey === `revoke:${grant.id}`}
+                          disabled={saving}
                           className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-danger"
                         >
                           Remove
@@ -421,17 +578,48 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">Access Preview</p>
-                  <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-100 divide-y divide-slate-100">
-                    {previewPermissions(selectedUser).map(permission => (
-                      <div key={permission.key} className="px-3 py-2.5">
-                        <p className="text-xs font-bold text-heading">{permission.label}</p>
-                        <p className="text-[10px] text-slate-500">{permission.module}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <section aria-labelledby="permission-access-preview">
+                  <h5 id="permission-access-preview" className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">Access Preview</h5>
+                  {selectedUser.status !== 'Active' ? (
+                    <p className="text-xs text-slate-500">This account is inactive.</p>
+                  ) : !previewRole ? (
+                    <p className="text-xs text-slate-500">No directly assigned roles. Entra group roles are resolved at sign-in.</p>
+                  ) : (
+                    <>
+                      <label className="block mb-3 text-xs font-semibold text-heading">
+                        Active role to preview
+                        <select
+                          value={previewRole}
+                          onChange={event => setSelectedPreviewRole(event.target.value as UserRole)}
+                          className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                        >
+                          {selectedUser.roles.map(role => <option key={role} value={role}>{role}</option>)}
+                        </select>
+                      </label>
+                      {currentPreview?.error ? (
+                        <div className="space-y-2">
+                          <p role="alert" className="text-xs text-danger">{currentPreview.error}</p>
+                          <button type="button" className="btn-secondary px-3 py-2 text-xs"
+                            onClick={() => setPreviewVersion(version => version + 1)}>Retry preview</button>
+                        </div>
+                      ) : !currentPreview?.keys ? (
+                        <p role="status" className="text-xs text-slate-500">Loading effective permissions…</p>
+                      ) : currentPreview.keys.length === 0 ? (
+                        <p className="text-xs text-slate-500">This role has no effective permissions for this account.</p>
+                      ) : (
+                        <ul className="max-h-72 overflow-y-auto rounded-xl border border-slate-100 divide-y divide-slate-100">
+                          {currentPreview.keys.map(key => {
+                            const permission = config.permissions.find(definition => definition.key === key);
+                            return <li key={key} className="px-3 py-2.5">
+                              <p className="text-xs font-bold text-heading">{permission?.label ?? key}</p>
+                              <p className="text-[10px] font-mono text-slate-500">{key}</p>
+                            </li>;
+                          })}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </section>
               </div>
             </>
           ) : (

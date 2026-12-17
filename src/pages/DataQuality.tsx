@@ -1,25 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Database, Download, RefreshCcw, ShieldCheck } from 'lucide-react';
+import { Download, RefreshCcw } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
-import { Card } from '../components/ui/Card';
+import { KPIStrip } from '../components/ui/KPIStrip';
 import { Badge } from '../components/ui/Badge';
-import { NoticeBanner } from '../components/ui/NoticeBanner';
 import { adminService } from '../services/api';
 import type { DataQualityReport } from '../types';
 import { downloadCsv, downloadCsvText } from '../lib/csv';
-import { api, checkBackend, isDemoFallbackAllowed, normalizeDataQualityReport } from '../services/apiClient';
+import { api, ApiClientError, checkBackend, isDemoFallbackAllowed, qualityPageSize as pageSize, readDataQualityPage } from '../services/apiClient';
 import { captureRateContext, hasRatePermission, isRateContextCurrent } from '../services/rateCandidates';
 
-const scoreVariant = (score: number): 'success' | 'warning' | 'danger' => {
-  if (score >= 95) return 'success';
-  if (score >= 85) return 'warning';
-  return 'danger';
-};
+const title = 'Data Quality';
+const breadcrumb = ['Reports', title];
+const canExport = () => hasRatePermission('reports.data_quality') && hasRatePermission('reports.export');
 
 export const DataQuality = () => {
-  const pageSize = 200;
   const [page, setPage] = useState(1);
+  const [issueType, setIssueType] = useState('');
   const [localReport, setLocalReport] = useState(false);
   const [report, setReport] = useState<DataQualityReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,10 +28,26 @@ export const DataQuality = () => {
   const exportPending = useRef(false);
   const reportContext = useRef<ReturnType<typeof captureRateContext>>(null);
 
-  const loadReport = async (requestedPage = 1) => {
+  const filterRef = useRef<HTMLSelectElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+
+  useEffect(() => {
+    if (!loading && restoreFocus.current) {
+      restoreFocus.current = false;
+      (filterRef.current ?? retryRef.current)?.focus();
+    }
+  }, [loading]);
+
+  const loadReport = async (requestedPage = 1, requestedIssueType = '', fromControl = false) => {
+    restoreFocus.current = fromControl;
     const run = ++generation.current;
     const current = () => generation.current === run;
     const context = captureRateContext(current);
+    setIssueType(requestedIssueType);
+    setPage(requestedPage);
+    setExporting(false);
+    exportPending.current = false;
     setLoading(true);
     setError('');
     setReport(null);
@@ -44,31 +57,40 @@ export const DataQuality = () => {
       reportContext.current = context;
       const demo = isDemoFallbackAllowed() && !await checkBackend();
       if (!demo && (!context || !isRateContextCurrent(context))) throw new Error('Choose an active organization and legal entity.');
-      const result = demo ? await adminService.getDataQualityReport() : normalizeDataQualityReport(
-        await api.requestWithContext<Record<string,unknown>>('GET',`/api/reports/data-quality?page=${requestedPage}`,undefined,context!),
+      const query = new URLSearchParams({ page: String(requestedPage) });
+      if (requestedIssueType) query.set('issueType', requestedIssueType);
+      const result = demo ? await adminService.getDataQualityReport() : readDataQualityPage(
+        await api.requestWithContext('GET', `/api/reports/data-quality?${query}`, undefined, context!),
+        requestedPage, requestedIssueType,
       );
       if (current() && (context ? isRateContextCurrent(context) : isDemoFallbackAllowed())) {
         setReport(result);
-        setPage(requestedPage);
         setLocalReport(demo);
       }
     } catch (err) {
-      if (current()) setError(err instanceof Error ? err.message : 'Data quality report failed.');
+      if (current()) setError(err instanceof ApiClientError && err.status === 403
+        ? 'You no longer have access to this report in the selected workspace.'
+        : 'We could not verify the exceptions for this workspace. Reload to try again.');
     } finally {
       if (current()) setLoading(false);
     }
   };
 
+  const invalidate = () => {
+    generation.current++;
+    reportContext.current = null;
+    restoreFocus.current = false;
+    setReport(null);
+    setIssueType('');
+    setPage(1);
+    setError('');
+    setLoading(false);
+    setNotice('');
+    setExportError('');
+  };
+
   useEffect(() => {
     void loadReport();
-    const invalidate = () => {
-      generation.current++;
-      reportContext.current = null;
-      setReport(null);
-      setLoading(false);
-      setNotice('');
-      setExportError('');
-    };
     const checkIdentity = () => {
       if (reportContext.current && !isRateContextCurrent(reportContext.current)) invalidate();
     };
@@ -95,7 +117,8 @@ export const DataQuality = () => {
 
   const exportDemoReport = () => {
     if (!report) return;
-    const rows = report.issues.map(issue => ({
+    const issues = issueType ? report.issues.filter(issue => issue.issueType === issueType) : report.issues;
+    const rows = issues.map(issue => ({
       generatedAt: report.generatedAt,
       confidenceScore: report.score,
       issueType: issue.issueType,
@@ -118,202 +141,215 @@ export const DataQuality = () => {
       suggestedAction: '',
     }];
     const fileName = `data-quality-report-${new Date().toISOString().slice(0, 10)}.csv`;
-    downloadCsv(fileName, fallback);
-    adminService.logAction('Export', 'Data Quality', `Exported ${report.issueCount} data-quality issue rows with score ${report.score}%`);
-    setNotice(`Exported ${report.issueCount} data-quality issue${report.issueCount === 1 ? '' : 's'}.`);
+    downloadCsv(fileName, issueType ? fallback.map(row => ({ ...row, filterIssueType: issueType })) : fallback);
+    adminService.logAction('Export', 'Data Quality', `Exported ${issues.length} data-quality issue rows with score ${report.score}%`);
+    setNotice(`Exported ${issues.length} data-quality issue${issues.length === 1 ? '' : 's'}.`);
   };
 
   const exportReport = async () => {
-    if (!report || exportPending.current || !hasRatePermission('reports.export')) return;
+    if (!report || exportPending.current || !canExport()) return;
     const run = generation.current;
+    const context = reportContext.current;
     const current = () => generation.current === run;
-    const context = captureRateContext(current);
     exportPending.current = true;
     setExporting(true);
     setExportError('');
     setNotice('');
     try {
-      if (isDemoFallbackAllowed() && !await checkBackend()) {
-        if (current() && hasRatePermission('reports.export')) exportDemoReport();
+      if (context && !isRateContextCurrent(context)) return invalidate();
+      if (localReport && isDemoFallbackAllowed() && !await checkBackend()) {
+        if (current() && (!context || isRateContextCurrent(context)) && canExport()) exportDemoReport();
         return;
       }
-      if (!context || !isRateContextCurrent(context)) throw new Error('Scope unavailable');
-      const result = await api.requestWithContext<{fileName:string; issueCount:number; csv:string}>(
-        'POST','/api/reports/data-quality/export',{},context,
-      );
-      if (!isRateContextCurrent(context)) return;
-      if (!/^data-quality-report-\d{4}-\d{2}-\d{2}\.csv$/.test(result.fileName) ||
-          typeof result.csv !== 'string' || !result.csv.length || !Number.isSafeInteger(result.issueCount) || result.issueCount < 0)
-        throw new Error('Invalid data quality export');
-      downloadCsvText(result.fileName,result.csv);
+      if (!context || localReport) throw new Error('Reload the report');
+      const result = await adminService.exportDataQuality(issueType, context);
+      if (!current()) return;
+      if (!isRateContextCurrent(context) || !canExport()) return invalidate();
+      downloadCsvText(result.fileName, result.csv);
       setNotice(`Exported ${result.issueCount} data-quality issue${result.issueCount === 1 ? '' : 's'}.`);
     } catch {
+      if (current() && context && !isRateContextCurrent(context)) return invalidate();
       if (current()) setExportError('The export could not be confirmed. Check your access and try again.');
     } finally {
-      exportPending.current = false;
-      setExporting(false);
+      if (current()) {
+        exportPending.current = false;
+        setExporting(false);
+      }
     }
   };
 
-  if (loading) {
+  if (loading || !report) {
     return (
-      <div className="flex h-[55vh] items-center justify-center">
-        <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary/20 border-t-primary" />
-      </div>
-    );
-  }
-
-  if (error || !report) {
-    return (
-      <div className="space-y-6">
-        <PageHeader
-          title="Data Quality"
-          subtitle="Production handover checks for employee master, identity, capacity, and allocation integrity."
-          breadcrumb={['Reports', 'Data Quality']}
-        />
-        <NoticeBanner type="danger" title="Report unavailable" message={error || 'No report payload was returned.'} />
-        <button onClick={() => void loadReport()} className="btn-secondary px-4 py-2.5">Reload report</button>
+      <div className="space-y-4">
+        <PageHeader title={title} breadcrumb={breadcrumb} />
+        {loading ? <p role="status" className="text-sm text-body">Checking data quality…</p> : (
+          <>
+            <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-900">
+              {error || 'Workspace access changed. Reload the report for your current workspace.'}
+            </p>
+            <button ref={retryRef} onClick={() => void loadReport(page, issueType, true)} className="btn-secondary min-h-11">Reload report</button>
+          </>
+        )}
       </div>
     );
   }
 
   const offset = (page - 1) * pageSize;
-  const visibleIssues = localReport ? report.issues.slice(offset, offset + pageSize) : report.issues;
+  const matchingCount = issueType ? report.byType[issueType] ?? 0 : report.issueCount;
+  const issueTypes = Object.keys(report.byType);
+  if (issueType && !issueTypes.includes(issueType)) issueTypes.push(issueType);
+  issueTypes.sort((a, b) => a.localeCompare(b));
+  const visibleIssues = localReport
+    ? report.issues.filter(issue => !issueType || issue.issueType === issueType).slice(offset, offset + pageSize)
+    : report.issues;
+  const generated = new Date(report.generatedAt).toISOString();
+  const selectType = (type: string) => void loadReport(1, type, true);
+  const canViewEmployee = hasRatePermission('employees.view');
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 text-sm leading-relaxed text-body [overflow-wrap:anywhere]">
       <PageHeader
-        title="Data Quality"
-        subtitle="Production handover checks for employee master, identity, capacity, and allocation integrity."
-        breadcrumb={['Reports', 'Data Quality']}
+        title={title}
+        subtitle={`${localReport ? 'Demo' : 'Workspace'} snapshot · ${generated.slice(0,10)} at ${generated.slice(11,19)} UTC`}
+        breadcrumb={breadcrumb}
         actions={
           <>
-            <button disabled={exporting || !hasRatePermission('reports.export')} onClick={exportReport} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
-              <Download size={14} /> Export CSV
+            <button disabled={exporting} onClick={() => selectType(issueType)} className="btn-secondary flex items-center gap-2">
+              <RefreshCcw size={16} aria-hidden="true" /> Refresh
             </button>
-            <button onClick={() => void loadReport()} className="btn-secondary flex items-center gap-2 px-4 py-2.5">
-              <RefreshCcw size={14} /> Refresh
-            </button>
+            {canExport() && (
+              <button disabled={exporting} onClick={exportReport} className="btn-primary flex items-center gap-2">
+                <Download size={16} aria-hidden="true" /> {exporting ? 'Verifying CSV…' : 'Export CSV'}
+              </button>
+            )}
           </>
         }
       />
+      {exportError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-900">{exportError}</p>}
+      {notice && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-emerald-900">{notice}</p>}
 
-      {exportError && <NoticeBanner type="danger" title="Data Quality Export" message={exportError} onClose={() => setExportError('')} />}
-      {notice && (
-        <NoticeBanner
-          type="success"
-          title="Data Quality Export"
-          message={notice}
-          onClose={() => setNotice('')}
-        />
-      )}
-
-      <NoticeBanner
-        type={report.issueCount === 0 ? 'success' : report.score >= 85 ? 'warning' : 'danger'}
-        title={report.issueCount === 0 ? 'Ready for production data review' : 'Data issues need owner assignment'}
-        message={`${report.issueCount} issue${report.issueCount === 1 ? '' : 's'} found across ${report.totalRecords} scoped employee records. Generated ${new Date(report.generatedAt).toLocaleString()}.`}
-      />
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-widest text-body/50">Confidence Score</p>
-              <p className="mt-3 text-4xl font-black text-heading">{report.score}%</p>
-            </div>
-            <div className="rounded-2xl bg-orange-50 p-3 text-primary">
-              <ShieldCheck size={22} />
-            </div>
-          </div>
-          <Badge variant={scoreVariant(report.score)} className="mt-4">{report.score >= 95 ? 'Strong' : report.score >= 85 ? 'Review' : 'Blocked'}</Badge>
-        </Card>
-        <Card className="p-5">
-          <p className="text-[10px] font-black uppercase tracking-widest text-body/50">Issue Count</p>
-          <p className="mt-3 text-4xl font-black text-heading">{report.issueCount}</p>
-          <p className="mt-2 text-xs font-medium text-body/60">Open data-quality exceptions</p>
-        </Card>
-        <Card className="p-5">
-          <p className="text-[10px] font-black uppercase tracking-widest text-body/50">Scoped Records</p>
-          <p className="mt-3 text-4xl font-black text-heading">{report.totalRecords}</p>
-          <p className="mt-2 text-xs font-medium text-body/60">Employees visible to active role</p>
-        </Card>
-        <Card className="p-5">
-          <p className="text-[10px] font-black uppercase tracking-widest text-body/50">Top Issue Type</p>
-          <p className="mt-3 text-xl font-black text-heading">{topIssueTypes[0]?.[0] || 'None'}</p>
-          <p className="mt-2 text-xs font-medium text-body/60">{topIssueTypes[0]?.[1] || 0} matching records</p>
-        </Card>
-      </div>
+      <section aria-label="Workspace quality">
+        <KPIStrip kpis={[
+          {title: 'Open exceptions', value: report.issueCount, icon: 'AlertTriangle'},
+          {title: 'Scoped employees', value: report.totalRecords, icon: 'Users'},
+          {title: 'Confidence score', value: report.totalRecords ? report.score + '%' : 'Unavailable', icon: 'Activity'},
+        ]} />
+        <details className="-mt-3">
+          <summary className="cursor-pointer font-medium text-heading">How the score works</summary>
+          <p className="mt-2 max-w-3xl">
+            The score starts at 100% and falls to zero at four exceptions per employee on average.
+            It covers every issue type in this workspace. It cannot certify readiness for release.
+          </p>
+        </details>
+      </section>
+      {!report.totalRecords && <p role="status">No employees are visible in this scope. A confidence score requires employee records.</p>}
 
       {topIssueTypes.length > 0 && (
-        <Card className="p-5">
-          <div className="mb-4 flex items-center gap-2">
-            <Database size={16} className="text-primary" />
-            <h2 className="text-sm font-black uppercase tracking-widest text-heading">Issue Mix</h2>
-          </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <section aria-labelledby="quality-mix" className="@container">
+          <h2 id="quality-mix" className="mb-2 font-semibold text-heading">Most frequent issues</h2>
+          <div className="grid gap-2 @[33rem]:grid-cols-2 @[55rem]:grid-cols-3">
             {topIssueTypes.map(([type, count]) => (
-              <div key={type} className="rounded-xl border border-border-light p-4">
-                <p className="text-xs font-black text-heading">{type}</p>
-                <p className="mt-2 text-2xl font-black text-primary">{count}</p>
-              </div>
+              <button key={type} disabled={exporting} aria-pressed={issueType === type}
+                onClick={() => selectType(type === issueType ? '' : type)}
+                className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-border-light bg-white px-3 py-2 text-left text-heading hover:border-primary aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary">
+                <span>{type}</span>
+                <Badge variant={issueType === type ? 'info' : 'neutral'} className="shrink-0 text-sm tabular-nums">{count}</Badge>
+              </button>
             ))}
           </div>
-        </Card>
+        </section>
       )}
 
-      <Card className="overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border-light p-5">
-          <div className="flex items-center gap-2">
-            {report.issueCount === 0 ? <CheckCircle2 size={17} className="text-success" /> : <AlertTriangle size={17} className="text-primary" />}
-            <h2 className="text-sm font-black uppercase tracking-widest text-heading">Open Exceptions</h2>
+      <section aria-labelledby="quality-exceptions" className="@container dashboard-card">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-light p-4">
+          <div className="min-w-0 flex-[1_1_16rem]">
+            <h2 id="quality-exceptions" className="text-base font-semibold text-heading">Exception review</h2>
+            {issueType && <p className="font-medium">{issueType}</p>}
+            <p role="status">{visibleIssues.length} of {matchingCount} rows</p>
+            {canExport() && <p>CSV includes all current matches across pages.</p>}
           </div>
-          <Badge variant="neutral">{visibleIssues.length} rows</Badge>
+          <label className="min-w-0 max-w-full flex-[1_1_19rem] font-medium text-heading @[42rem]:max-w-sm">
+            Issue type
+            <select ref={filterRef} disabled={exporting} className="report-filter" value={issueType}
+              onChange={event => selectType(event.currentTarget.value)}>
+              <option value="">All issue types</option>
+              {issueTypes.map(type => <option key={type} value={type}>{type} ({report.byType[type] ?? 0})</option>)}
+            </select>
+          </label>
         </div>
-        {visibleIssues.length === 0 ? (
-          <div className="p-10 text-center">
-            <p className="text-sm font-bold text-heading">{report.issueCount ? 'No exceptions remain on this page.' : 'No data-quality exceptions found.'}</p>
-            <p className="mt-2 text-xs text-body/60">Keep this report in the UAT evidence pack before production handover.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-widest text-body/50">
-                <tr>
-                  <th className="px-5 py-3">Issue</th>
-                  <th className="px-5 py-3">Entity</th>
-                  <th className="px-5 py-3">Owner</th>
-                  <th className="px-5 py-3">Impact</th>
-                  <th className="px-5 py-3">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border-light">
-                {visibleIssues.map(issue => (
-                  <tr key={`${issue.entityType}-${issue.entityId}-${issue.issueType}`} className="align-top hover:bg-orange-50/40">
-                    <td className="px-5 py-4">
-                      <Badge variant="warning">{issue.issueType}</Badge>
-                      <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-body/40">{issue.entityType}</p>
-                    </td>
-                    <td className="px-5 py-4 text-xs font-bold text-heading">
-                      {issue.entityType === 'Employee' ? (
-                        <Link to={`/employees/${issue.entityId}`} className="hover:text-primary">{issue.entity}</Link>
-                      ) : issue.entity}
-                    </td>
-                    <td className="px-5 py-4 text-xs font-medium text-body/70">{issue.owner}</td>
-                    <td className="max-w-xs px-5 py-4 text-xs font-medium leading-relaxed text-body/70">{issue.impact}</td>
-                    <td className="max-w-xs px-5 py-4 text-xs font-bold leading-relaxed text-heading">{issue.suggestedAction}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {(page > 1 || report.issueCount > pageSize) && (
-          <nav aria-label="Exception pages" className="flex items-center justify-between border-t border-border-light px-5 py-3">
-            <button className="btn-secondary" disabled={page === 1} onClick={() => void loadReport(page - 1)}>Previous page</button>
-            <span>Page {page}</span>
-            <button className="btn-secondary" disabled={offset + pageSize >= report.issueCount} onClick={() => void loadReport(page + 1)}>Next page</button>
+        {(page > 1 || matchingCount > pageSize) && (
+          <nav aria-label="Exception pages" className="flex flex-wrap items-center justify-between gap-2 border-b border-border-light px-4 py-3">
+            <span className="tabular-nums">Page {page}</span>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-secondary min-h-11 px-2 disabled:opacity-50" disabled={exporting || page === 1}
+                onClick={() => void loadReport(page - 1, issueType, true)}>Previous page</button>
+              <button className="btn-secondary min-h-11 px-2 disabled:opacity-50" disabled={exporting || offset + pageSize >= matchingCount}
+                onClick={() => void loadReport(page + 1, issueType, true)}>Next page</button>
+            </div>
           </nav>
         )}
-      </Card>
+        {visibleIssues.length === 0 ? (
+          <div className="p-5">
+            <p>{matchingCount ? 'No exceptions remain on this page.' : 'No matching data-quality exceptions found.'}</p>
+            {(issueType || page > 1) && <button disabled={exporting} onClick={() => selectType('')}
+              className="btn-secondary mt-3 min-h-11">Show all issue types</button>}
+          </div>
+        ) : (
+          <table className="report-roster w-full table-fixed text-left">
+            <caption className="sr-only">Data quality exceptions · {issueType || 'All issue types'} · Page {page}</caption>
+            <thead className="bg-slate-50 text-heading">
+              <tr>{['Issue', 'Entity', 'Owner', 'Impact', 'Action'].map(label => <th key={label} scope="col">{label}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-border-light">
+              {visibleIssues.map(issue => (
+                <tr key={JSON.stringify([issue.entityType, issue.entityId, issue.issueType])} className="hover:bg-slate-50">
+                  <td>
+                    <Badge className="rounded-md text-sm" variant={issue.rateEvidence ? 'danger' : 'warning'}>{issue.issueType}</Badge>
+                    <p className="mt-1">{issue.entityType}</p>
+                  </td>
+                  <td className="font-medium text-heading">
+                    {issue.entityType === 'Employee' && canViewEmployee ? (
+                      <Link to={`/employees/${encodeURIComponent(issue.entityId)}`} className="underline decoration-slate-400 underline-offset-4 hover:text-primary-strong">{issue.entity}</Link>
+                    ) : issue.entity}
+                    {issue.submissionPeriodEvidence && <details className="mt-2 font-normal text-body">
+                      <summary className="cursor-pointer font-medium text-heading underline underline-offset-4">Submission deadline evidence</summary>
+                      <p>{issue.submissionPeriodEvidence.periodCode} · {issue.submissionPeriodEvidence.periodStartsOn} – {issue.submissionPeriodEvidence.periodEndsOn}</p>
+                      <p>Deadline {issue.submissionPeriodEvidence.deadlineAt.slice(0,16).replace('T',' ')} UTC</p>
+                      <p>Grace ended {issue.submissionPeriodEvidence.graceEndsAt.slice(0,16).replace('T',' ')} UTC</p>
+                    </details>}
+                    {issue.approvalEvidence && <details className="mt-2 font-normal text-body">
+                      <summary className="cursor-pointer font-medium text-heading underline underline-offset-4">Approval evidence</summary>
+                      <p>{issue.approvalEvidence.severity} severity · {issue.approvalEvidence.reviewStatus}</p>
+                      <p>Timesheet {issue.entityId}</p>
+                      {issue.approvalEvidence.submissionId && <p>Submission {issue.approvalEvidence.submissionId}</p>}
+                      {issue.approvalEvidence.approvalInstanceId && <p>Approval {issue.approvalEvidence.approvalInstanceId}</p>}
+                      {issue.approvalEvidence.approvalStage && <p>Stage {issue.approvalEvidence.approvalStage}</p>}
+                    </details>}
+                    {issue.rateEvidence && <details className="mt-2 font-normal text-body">
+                      <summary className="cursor-pointer font-medium text-heading underline underline-offset-4">Approved work evidence</summary>
+                      <p>{issue.rateEvidence.severity} severity · Work date {issue.rateEvidence.workDate}</p>
+                      <p>Submission {issue.rateEvidence.submissionId}</p>
+                      <p>Decision {issue.rateEvidence.decisionId}</p>
+                      <p>Project binding {issue.rateEvidence.projectBindingId}</p>
+                      <p>Engagement {issue.rateEvidence.engagementId}</p>
+                    </details>}
+                  </td>
+                  <td className="col-span-2" data-label="Owner">{issue.owner}</td>
+                  <td className="col-span-2" data-label="Impact">{issue.impact}</td>
+                  <td className="col-span-2 font-medium text-heading" data-label="Action">{issue.suggestedAction}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {visibleIssues.length > 10 && (
+          <div className="border-t border-border-light p-4">
+            <button className="btn-secondary min-h-11" disabled={exporting} onClick={() => filterRef.current?.focus()}>
+              Back to filters and pages
+            </button>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

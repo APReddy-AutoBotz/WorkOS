@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {riskRoutingAssignmentAuditValues} from './risk-routing-assignment-audit.mjs';
 
 export async function retainerAssignments(client,req,command,audit) {
   await assertCommercialAuthority(client,req,'commercial.retainer_risk.configure');
@@ -24,7 +25,8 @@ export async function retainerAssignments(client,req,command,audit) {
       await client.query(`insert into retainer_risk_assignments(id,organization_id,legal_entity_id,contract_version_id,version,engagement_ids,actor_id,active_role,operation_id,reason)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,...scope,version+1,ids,req.user.sub,req.user.activeRole,req.operationId,command.reason]);
       await audit(client,req,{module:'Commercial Notifications',action:'Assign Retainer Risk Engagements',entityType:'Retainer Risk Assignment',
-        entityId:id,oldValue:last?{versionId:last.id}:null,newValue:{versionId:id},details:'Scoped engagement relationships retained in the assignment version.',
+        entityId:id,details:'Scoped engagement relationships retained in the assignment version.',
+        ...await riskRoutingAssignmentAuditValues(client,'retainer',id,last,req.organizationScope),
         reason:'Buyer reason retained on the protected assignment.'});
     }
     return retainerAssignments(client,req);

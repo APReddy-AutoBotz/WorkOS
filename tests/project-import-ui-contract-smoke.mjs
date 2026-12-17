@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import {syntheticCredential} from './support/synthetic-values.mjs';
+import {syntheticCredential, syntheticHexDigest} from './support/synthetic-values.mjs';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {adminService, employeeService} from '../src/services/api.ts';
+import {adminService, utilizationReportService} from '../src/services/api.ts';
+import {captureRateContext} from '../src/services/rateCandidates.ts';
 import {resetBackendCheck} from '../src/services/apiClient.ts';
 import {filterAcceptedImportRows, redactCredentialEchoes} from '../src/lib/importOperation.ts';
-import {downloadAuditedCsv, downloadReportExport} from '../src/lib/reportExport.ts';
+import {downloadAuditedCsv, downloadReportExport, getReportExportOptions} from '../src/lib/reportExport.ts';
 
 const sessionValues = new Map([
   ['workos_api_token', 'synthetic-api-token'],
@@ -31,6 +33,15 @@ let historyWriteStarted = Promise.resolve();
 let historyWriteGate = Promise.resolve();
 let failNextAuditWrite = false;
 const downloadedFiles = [];
+const generatedBlobs = [];
+let controlledUtilizationExport;
+let controlledCatalogExport;
+let catalogResponseStarted;
+let mismatchedCatalogDigest = false;
+let mismatchedUtilizationDigest = false;
+let mismatchedAuditDigest = false;
+const employeeCsv = 'id,name\nsynthetic-worker,Synthetic Employee';
+const utilizationCsv = '"employeeId","sourceDate"\n"SYN-1","2026-12-08"';
 globalThis.document = {createElement: () => ({
   click() { downloadedFiles.push(this.download); },
   href: '',
@@ -38,7 +49,10 @@ globalThis.document = {createElement: () => ({
 })};
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
-URL.createObjectURL = () => 'blob:synthetic-export';
+URL.createObjectURL = value => {
+  generatedBlobs.push(value);
+  return 'blob:synthetic-export';
+};
 URL.revokeObjectURL = () => {};
 const prepareDeferredHealthCheck = () => {
   deferNextHealthCheck = true;
@@ -61,6 +75,26 @@ globalThis.fetch = async (url, init = {}) => {
   }
   const body = JSON.parse(init.body);
   calls.push({url, init, body});
+  if (url === '/api/v1/audit-logs/export') {
+    const csv = '"timestamp","action"\n"2026-12-08","Synthetic action"';
+    return Response.json({fileName:'audit-logs-2026-12-08.csv',generatedAt:'2026-12-08T15:00:00.000Z',
+      recordCount:1,sha256:createHash('sha256').update(csv).digest('hex'),csv:mismatchedAuditDigest ? csv + 'changed' : csv});
+  }
+  if (url === '/api/reports/employee-directory/export') {
+    if (controlledCatalogExport) {
+      catalogResponseStarted();
+      await controlledCatalogExport;
+    }
+    return Response.json({formatVersion:'workos.employee-directory/1',fileName:'employees.csv',
+      sourceDate:'2026-12-08',generatedAt:'2026-12-08T15:00:00.000Z',recordCount:1,
+      sha256:mismatchedCatalogDigest ? '0'.repeat(64) : createHash('sha256').update(employeeCsv).digest('hex'),csv:employeeCsv});
+  }
+  if (url === '/api/reports/utilization-analysis/export') {
+    if (controlledUtilizationExport) await controlledUtilizationExport;
+    return Response.json({formatVersion:'workos.utilization-analysis/1', fileName:'Synthetic-utilization-report.csv',
+      sourceDate:'2026-12-08', generatedAt:'2026-12-08T15:00:00.000Z', recordCount:1,
+      sha256:mismatchedUtilizationDigest ? '0'.repeat(64) : createHash('sha256').update(utilizationCsv).digest('hex'), csv:utilizationCsv});
+  }
   if (url === '/api/import-export-logs' && failNextAuditWrite) {
     failNextAuditWrite = false;
     calls.at(-1).failed = true;
@@ -321,29 +355,108 @@ assert.equal(await unconfirmedCsvExport, 'history-unconfirmed',
 assert.deepEqual(downloadedFiles, ['scope-bound-export.csv', 'audit-unconfirmed-export.csv', 'unconfirmed-export.csv']);
 
 sessionValues.set('workos_organization_scope', JSON.stringify(originalScope));
-const originalEmployeeGetAll = employeeService.getAll;
-let resolveEmployeeReadStarted;
-let resolveEmployeeRows;
-const employeeReadStarted = new Promise(resolve => { resolveEmployeeReadStarted = resolve; });
-employeeService.getAll = () => {
-  resolveEmployeeReadStarted();
-  return new Promise(resolve => { resolveEmployeeRows = resolve; });
+const setPermissions = permissions => sessionValues.set('workos_session', JSON.stringify({
+  id:'synthetic-user',userName:'synthetic-exporter',role:'Admin',permissionRole:'Admin',permissions,
+}));
+const available = (...permissions) => {
+  setPermissions(permissions);
+  return getReportExportOptions().map(option => option.id);
 };
-try {
-  const scopeBoundReportExport = downloadReportExport('master_emp');
-  await employeeReadStarted;
-  sessionValues.set('workos_organization_scope', JSON.stringify({organizationId: 'org-export-changed', legalEntityId: 'entity-export-changed'}));
-  resolveEmployeeRows([]);
-  assert.equal(await scopeBoundReportExport, 'cancelled',
-    'an export whose scoped read finishes after a scope change is discarded before download or history write');
-} finally {
-  employeeService.getAll = originalEmployeeGetAll;
-}
+const beforeDenied = calls.length;
+assert.deepEqual(available('audit.view','employees.view','clients.view','timesheets.submit','projects.view'), []);
+assert.deepEqual(available('reports.export'), []);
+await assert.rejects(downloadReportExport('master_emp'));
+assert.equal(calls.length,beforeDenied,'missing source permissions never start an export request');
+assert.deepEqual(available('reports.export','projects.view'), ['master_prj']);
+assert.deepEqual(available('reports.export','projects.view','timesheets.submit'), ['master_prj','alloc_matrix']);
+assert.deepEqual(available('reports.export','clients.view'), ['master_client']);
+assert.deepEqual(available('reports.export','timesheets.submit','employees.view'), ['timesheet_logs']);
+assert.deepEqual(available('reports.export','reports.view_utilization'), ['util_report']);
+assert.deepEqual(available('reports.export','audit.view'), ['system_audit']);
+const catalogPermissions = ['reports.view_utilization','reports.export','employees.view','projects.view','timesheets.submit'];
+setPermissions(catalogPermissions);
+const startedCatalogExport = new Promise(resolve=>{ catalogResponseStarted=resolve; });
+let releaseCatalogExport;
+controlledCatalogExport = new Promise(resolve=>{ releaseCatalogExport=resolve; });
+const scopeBoundReportExport = downloadReportExport('master_emp');
+await startedCatalogExport;
+const originalDownloadCount = downloadedFiles.length;
+sessionValues.set('workos_organization_scope', JSON.stringify({organizationId:'org-export-changed',legalEntityId:'entity-export-changed'}));
+releaseCatalogExport();
+assert.equal(await scopeBoundReportExport,'cancelled');
+assert.equal(downloadedFiles.length,originalDownloadCount);
+const [catalogCall] = calls.filter(call=>call.url==='/api/reports/employee-directory/export');
+assert.deepEqual(catalogCall.body,{});
+assert.equal(catalogCall.init.headers['X-Legal-Entity-Id'],originalScope.legalEntityId);
+
+controlledCatalogExport = undefined;
+sessionValues.set('workos_organization_scope', JSON.stringify(originalScope));
+mismatchedCatalogDigest = true;
+await assert.rejects(downloadReportExport('master_emp'),/export could not be confirmed/);
+assert.equal(downloadedFiles.length,originalDownloadCount);
+mismatchedCatalogDigest = false;
+assert.equal(await downloadReportExport('master_emp'),'completed');
+assert.equal(downloadedFiles.at(-1),'employees.csv');
+assert.equal(await generatedBlobs.at(-1).text(),employeeCsv);
 assert.equal(calls.filter(call => call.url === '/api/import-export-logs').length, 3,
   'the completed export and two intentional audit-failure cases each write a scoped history row');
 assert.equal(calls.filter(call => call.url === '/api/audit-events').length, 0,
   'history and audit are persisted by one server command');
 assert.equal(calls.filter(call => call.url === '/api/import-export-logs' && call.failed).length, 2);
+
+resetBackendCheck();
+assert.equal(await downloadReportExport('util_report'),'completed');
+assert.equal(downloadedFiles.at(-1),'Synthetic-utilization-report.csv');
+assert.equal(await generatedBlobs.at(-1).text(),utilizationCsv);
+const utilizationCalls=()=>calls.filter(call=>call.url==='/api/reports/utilization-analysis/export');
+assert.equal(utilizationCalls().length,1);
+assert.deepEqual(utilizationCalls()[0].body,{});
+assert.equal(utilizationCalls()[0].init.headers['X-Legal-Entity-Id'],originalScope.legalEntityId);
+assert.equal(calls.filter(call=>call.url==='/api/import-export-logs').length,3,'the server records utilization history before returning bytes');
+
+const oldDownloadCount=downloadedFiles.length;
+let releaseUtilization;
+controlledUtilizationExport=new Promise(resolve=>{releaseUtilization=resolve;});
+const switchedUtilization=downloadReportExport('util_report');
+await Promise.resolve();
+assert.equal(utilizationCalls().length,2);
+sessionValues.set('workos_organization_scope',JSON.stringify({organizationId:'org-next',legalEntityId:'scope-next'}));
+releaseUtilization();
+assert.equal(await switchedUtilization,'cancelled');
+assert.equal(downloadedFiles.length,oldDownloadCount);
+
+sessionValues.set('workos_organization_scope',JSON.stringify(originalScope));
+controlledUtilizationExport = undefined;
+mismatchedUtilizationDigest = true;
+await assert.rejects(downloadReportExport('util_report'), /Utilization export response/);
+assert.equal(downloadedFiles.length,oldDownloadCount,'mismatched utilization export must not be downloaded');
+
+mismatchedUtilizationDigest = false;
+setPermissions(['audit.view','reports.export']);
+mismatchedAuditDigest = true;
+await assert.rejects(downloadReportExport('system_audit'), /Audit export response/);
+assert.equal(downloadedFiles.length,oldDownloadCount,'a changed audit file must not be released');
+mismatchedAuditDigest = false;
+const auditContext = captureRateContext();
+const auditFile = await adminService.exportScopedAuditHistory({mode:'traceability'},auditContext);
+assert.equal(auditFile.sha256,createHash('sha256').update(auditFile.csv).digest('hex'));
+setPermissions(catalogPermissions);
+const weeklyContext = captureRateContext();
+assert.ok(weeklyContext);
+const weekly = {date:'2026-12-08',expectedWeeklyToken:syntheticHexDigest()};
+await assert.rejects(utilizationReportService.exportWeekly({...weekly,date:'2026-12-07'},1,weeklyContext), /Utilization export response/);
+await assert.rejects(utilizationReportService.exportWeekly(weekly,2,weeklyContext), /Weekly report count/);
+controlledUtilizationExport = new Promise(resolve => {releaseUtilization=resolve;});
+const pendingWeekly = utilizationReportService.exportWeekly(weekly,1,weeklyContext);
+await Promise.resolve();
+assert.deepEqual(utilizationCalls().at(-1).body,weekly);
+sessionValues.set('workos_organization_scope',JSON.stringify({organizationId:'org-next',legalEntityId:'scope-next'}));
+releaseUtilization();
+assert.equal(await pendingWeekly,null);
+const weeklyCount = utilizationCalls().length;
+assert.equal(await utilizationReportService.exportWeekly(weekly,1,weeklyContext),null);
+assert.equal(utilizationCalls().length,weeklyCount);
+assert.equal(downloadedFiles.length,oldDownloadCount);
 
 URL.createObjectURL = originalCreateObjectURL;
 URL.revokeObjectURL = originalRevokeObjectURL;

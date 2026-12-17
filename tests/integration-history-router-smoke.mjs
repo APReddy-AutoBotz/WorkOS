@@ -156,7 +156,7 @@ try {
   assert.deepEqual(await singleScopeNoSelector.json(), legacyRowsA);
 
   assert(poolQueries.every(({sql}) => sql.replace(/\s+/g, ' ').trim()
-    === 'select * from integration_event_logs where organization_id=$1 and legal_entity_id=$2 order by created_at desc limit 300'),
+    === 'select * from integration_event_logs where organization_id=$1 and legal_entity_id=$2 order by created_at desc, id desc limit 300'),
   'both aliases must preserve the exact selected-scope query, ordering, and 300-row limit');
   assert.deepEqual(poolQueries.slice(0, 4).map(query => query.params), [
     ['org-a', 'legal-a'],

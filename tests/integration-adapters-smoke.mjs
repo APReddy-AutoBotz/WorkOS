@@ -22,6 +22,7 @@ globalThis.sessionStorage = {
 
 const { DataStorage } = await import('../src/services/storage.ts');
 const { authService } = await import('../src/services/authService.ts');
+const { normalizeIntegrationHealthReport } = await import('../src/services/apiClient.ts');
 const { employeeService, leaveService, approvalService, integrationService } = await import('../src/services/api.ts');
 
 DataStorage.resetDemoData();
@@ -112,6 +113,21 @@ assert.ok(sentPortalToken.notificationId, 'Teams action notification should crea
 assert.equal(sentPortalToken.deliveryStatus,'Simulated');
 assert.equal((await integrationService.executeTeamsActionToken(portalToken.token)).action, 'open_portal', 'Teams open portal action should execute deterministically');
 
+assert.equal(normalizeIntegrationHealthReport({financeExportMode:'https'}).financeExportMode,'https');
+assert.equal(normalizeIntegrationHealthReport({financeExportMode:'csv'}).financeExportMode,'csv');
+assert.equal(normalizeIntegrationHealthReport({}).financeExportMode,undefined);
+assert.equal(normalizeIntegrationHealthReport({financeExportMode:'unrecognized'}).financeExportMode,undefined);
+const recordedAt = '2026-06-01T10:20:30.000Z';
+for (const status of ['accepted','unconfirmed','permanently_rejected']) {
+  assert.deepEqual(normalizeIntegrationHealthReport({latestFinanceDelivery:{status,recordedAt,privateField:'ignored'}})
+    .latestFinanceDelivery,{status,recordedAt});
+}
+assert.equal(normalizeIntegrationHealthReport({latestFinanceDelivery:null}).latestFinanceDelivery,null);
+assert.equal(normalizeIntegrationHealthReport({}).latestFinanceDelivery,undefined);
+assert.equal(normalizeIntegrationHealthReport({latestFinanceDelivery:{status:'accepted',recordedAt:'invalid'}})
+  .latestFinanceDelivery,undefined);
+assert.equal(normalizeIntegrationHealthReport({latestFinanceDelivery:{status:'unknown',recordedAt}})
+  .latestFinanceDelivery,undefined);
 const health = await integrationService.getHealth();
 assert.ok(health.linkedIdentityCount >= 1, 'integration health should count identity links');
 assert.ok(health.linkedTeamsCount >= 1, 'integration health should count Teams links');

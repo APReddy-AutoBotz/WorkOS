@@ -38,7 +38,7 @@ const route = z
       previousId: uuid.nullable(),
       label: id,
       active: z.boolean(),
-      routeKind: z.literal('INTERNAL_OUTBOX'),
+      routeKind: z.enum(['INTERNAL_OUTBOX','OPS_HTTPS']),
       requestId: uuid,
       actorId: uuid,
       activeRole: role,
@@ -70,6 +70,7 @@ export type NoticeRouteCommand = {
   expectedLatestId: string | null;
   label: string;
   active: boolean;
+  routeKind?: NoticeRoute['routeKind'];
   reason: string;
 };
 export type NoticePolicyCommand = {

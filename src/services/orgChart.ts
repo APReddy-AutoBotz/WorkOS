@@ -1,4 +1,6 @@
-import { Allocation, Employee, Project, UserSession } from '../types';
+import { Employee } from '../types';
+export {filterEmployeesByOrgVisibility, filterProjectsByOrgVisibility, getDirectReports}
+  from '../../shared/operational-visibility.mjs';
 
 import { productConfig } from '../config/productConfig';
 export type OrgChartNodeType = 'root' | 'group' | 'employee';
@@ -55,9 +57,6 @@ const leadershipPattern = /(ceo|chief|group leadership|head of operations|countr
 
 export const getOrgUnit = (employee: Employee) =>
   employee.businessUnit || employee.region || employee.country || 'Other';
-
-export const getDirectReports = (employees: Employee[], employeeId: string) =>
-  employees.filter(employee => employee.reportingManagerId === employeeId);
 
 export const detectHierarchyCycles = (employees: Employee[]) => {
   const byId = new Map(employees.map(employee => [employee.id, employee]));
@@ -249,131 +248,6 @@ export const filterEmployeesForOrgChart = (
       manager?.name,
     ].some(value => (value || '').toLowerCase().includes(query));
   });
-};
-
-const collectManagerChain = (employeesById: Map<string, Employee>, employee: Employee | undefined) => {
-  const chain = new Set<string>();
-  let current = employee;
-  while (current?.reportingManagerId && !chain.has(current.reportingManagerId)) {
-    chain.add(current.reportingManagerId);
-    current = employeesById.get(current.reportingManagerId);
-  }
-  return chain;
-};
-
-export const filterEmployeesByOrgVisibility = ({
-  user,
-  employees,
-  allocations,
-  projects,
-}: {
-  user: UserSession | null | undefined;
-  employees: Employee[];
-  allocations: Allocation[];
-  projects: Project[];
-}) => {
-  if (!user) return [];
-  if (user.role === 'Admin' || user.role === 'HR') return employees;
-
-  if (user.role === 'CountryDirector' && user.cdId) {
-    return employees.filter(employee =>
-      employee.primaryCountryDirectorId === user.cdId ||
-      employee.mappedCountryDirectorIds.includes(user.cdId!)
-    );
-  }
-
-  const employeesById = new Map(employees.map(employee => [employee.id, employee]));
-  const self = employees.find(employee => employee.id === user.id || employee.employeeId === user.employeeId);
-
-  if (user.role === 'ProjectManager') {
-    const managedProjectIds = new Set(projects
-      .filter(project => project.managerId === user.id || project.managerId === user.employeeId || project.managerName === user.name)
-      .map(project => project.id));
-    const projectEmployeeIds = new Set(allocations
-      .filter(allocation => managedProjectIds.has(allocation.projectId))
-      .map(allocation => allocation.employeeId));
-    if (self) {
-      projectEmployeeIds.add(self.id);
-      collectManagerChain(employeesById, self).forEach(id => projectEmployeeIds.add(id));
-    }
-    return employees.filter(employee => projectEmployeeIds.has(employee.id));
-  }
-
-  if (user.role === 'TeamLead' || user.role === 'Employee') {
-    const visible = new Set<string>();
-    if (self) {
-      visible.add(self.id);
-      collectManagerChain(employeesById, self).forEach(id => visible.add(id));
-      getDirectReports(employees, self.id).forEach(report => visible.add(report.id));
-    }
-    return employees.filter(employee => visible.has(employee.id));
-  }
-
-  return [];
-};
-
-export const filterProjectsByOrgVisibility = ({
-  user,
-  projects,
-  allocations,
-  employees,
-}: {
-  user: UserSession | null | undefined;
-  projects: Project[];
-  allocations: Allocation[];
-  employees: Employee[];
-}) => {
-  if (!user) return [];
-  if (user.role === 'Admin' || user.role === 'HR') return projects;
-
-  const userEmployeeIds = new Set([user.id, user.employeeId].filter((value): value is string => Boolean(value)));
-  const self = employees.find(employee =>
-    employee.id === user.id ||
-    employee.id === user.employeeId ||
-    employee.employeeId === user.employeeId ||
-    employee.employeeId === user.id
-  );
-  if (self) {
-    userEmployeeIds.add(self.id);
-    userEmployeeIds.add(self.employeeId);
-  }
-
-  if (user.role === 'ProjectManager') {
-    const userNames = new Set([user.name, user.userName]
-      .filter((value): value is string => Boolean(value))
-      .map(value => value.toLowerCase()));
-    const assignedProjectIds = new Set(allocations
-      .filter(allocation => userEmployeeIds.has(allocation.employeeId))
-      .map(allocation => allocation.projectId));
-
-    return projects.filter(project =>
-      userEmployeeIds.has(project.managerId) ||
-      userNames.has(project.managerName.toLowerCase()) ||
-      assignedProjectIds.has(project.id)
-    );
-  }
-
-  if (user.role === 'CountryDirector' && user.cdId) {
-    const scopedEmployeeIds = new Set(employees
-      .filter(employee =>
-        employee.primaryCountryDirectorId === user.cdId ||
-        employee.mappedCountryDirectorIds.includes(user.cdId!)
-      )
-      .map(employee => employee.id));
-    const scopedProjectIds = new Set(allocations
-      .filter(allocation => scopedEmployeeIds.has(allocation.employeeId))
-      .map(allocation => allocation.projectId));
-    return projects.filter(project => scopedProjectIds.has(project.id));
-  }
-
-  if (user.role === 'TeamLead' || user.role === 'Employee') {
-    const ownProjectIds = new Set(allocations
-      .filter(allocation => userEmployeeIds.has(allocation.employeeId))
-      .map(allocation => allocation.projectId));
-    return projects.filter(project => ownProjectIds.has(project.id));
-  }
-
-  return [];
 };
 
 export const validateEmployeeHierarchy = (employees: Employee[], candidate: Employee): HierarchyValidationResult => {

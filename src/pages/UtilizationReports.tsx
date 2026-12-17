@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Download, Loader2, PieChart, RefreshCw, TrendingUp } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { PageHeader } from '../components/ui/PageHeader';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, BarChart3, Loader2, PieChart, RefreshCw, TrendingUp } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
+import { termPlural } from '../config/terminology';
+import { captureRateContext, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { WeeklyActualExport } from '../components/WeeklyActualExport';
+import { WeeklyActualRoster } from '../components/WeeklyActualRoster';
 import { Card } from '../components/ui/Card';
-import { Badge } from '../components/ui/Badge';
 import { utilizationReportService } from '../services/api';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import type { UtilizationReport } from '../types';
@@ -35,7 +38,7 @@ const reportLenses: Array<{
     title: 'Current',
     path: '/utilization/actual',
     icon: PieChart,
-    badge: 'Timesheet',
+    badge: 'Weekly actual',
     metricLabel: 'Avg actual',
     exceptionLabel: 'Under / bench',
   },
@@ -50,20 +53,33 @@ const reportLenses: Array<{
   },
 ];
 
+function approvedWeekRange(report: UtilizationReport) {
+  if (!report.summary.actualWorkerCount || !(report.expectedWeeklyHours > 0)) return null;
+  let first = '';
+  let last = '';
+  for (const {latestApprovedWeek: week} of [...report.rows, ...(report.unavailablePlans ?? [])]) {
+    if (!week) continue;
+    if (!first || week < first) first = week;
+    if (week > last) last = week;
+  }
+  if (!first) return null;
+  return first === last ? `Approved week ending ${last}` : `Approved week endings from ${first} to ${last}`;
+}
+
 const getPrimaryMetric = (lens: ReportLens, report?: UtilizationReport) => {
-  if (!report || report.rows.length === 0) return '--';
+  if (!report || report.summary.rows === 0) return '--';
   if (lens === 'actual') return report.summary.averageActual == null ? 'Unavailable' : formatPercent(report.summary.averageActual);
-  return formatPercent(report.summary.averagePlanned);
+  return report.summary.averagePlanned === null ? 'Unavailable' : formatPercent(report.summary.averagePlanned);
 };
 
 const getExceptionCount = (lens: ReportLens, report?: UtilizationReport) => {
-  if (!report || report.rows.length === 0) return '--';
+  if (!report || report.summary.rows === 0) return '--';
   if (lens === 'actual') return report.summary.actualWorkerCount ? report.summary.actualBelowThreshold : 'Unavailable';
   return report.summary.overloaded;
 };
 
 type OverviewStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type OverviewResult = { status: OverviewStatus; reports: Partial<Record<ReportLens, UtilizationReport>> };
+type OverviewResult = { status: OverviewStatus; context?: RateContext | null; reports: Partial<Record<ReportLens, UtilizationReport>> };
 
 // Keep successful reports, normalizers and calculations on their existing service path.
 export const readUtilizationOverview = async () => {
@@ -90,7 +106,7 @@ export const UtilizationOverviewStatus = ({ status, retry }: {status: OverviewSt
     : status === 'unavailable' ? 'Utilization reports are unavailable.'
     : 'Utilization reports could not be loaded.';
   return (
-    <div role="alert" className="space-y-3 rounded-2xl border border-orange-200 bg-orange-50 p-5 text-heading">
+    <div role="alert" className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-heading">
       <p className="text-sm font-bold">{message}</p>
       <p className="text-sm">{status === 'access'
         ? 'Check your sign-in and report access, then retry.'
@@ -103,7 +119,12 @@ export const UtilizationOverviewStatus = ({ status, retry }: {status: OverviewSt
 };
 
 export const UtilizationReports = () => {
-  const [selectedLens, setSelectedLens] = useState<ReportLens>('planned');
+  useContext(TerminologyRevision);
+  const { search } = useLocation();
+  const requested = new URLSearchParams(search).get('lens');
+  const initialLens = reportLenses.find(lens => lens.id === requested)?.id ?? 'planned';
+  const [selectedLens, setSelectedLens] = useState<ReportLens>(initialLens);
+  useEffect(() => { setSelectedLens(initialLens); }, [initialLens]);
   const [result, setResult] = useState<OverviewResult>({ status: 'loading', reports: {} });
   const requestVersion = useRef(0);
   const mounted = useRef(false);
@@ -111,8 +132,14 @@ export const UtilizationReports = () => {
     const request = ++requestVersion.current;
     setResult({ status: 'loading', reports: {} });
     const current = () => mounted.current && request === requestVersion.current;
+    const context = captureRateContext(current);
     void Promise.resolve().then(() => current() ? readUtilizationOverview() : null).then(reports => {
-      if (current() && reports) setResult({ status: 'ready', reports });
+      if (!current() || !reports) return;
+      if (context && !isRateContextCurrent(context)) {
+        setResult({ status: 'access', reports: {} });
+        return;
+      }
+      setResult({ status: 'ready', reports, context });
     }).catch(error => {
       if (!current()) return;
       const status = error instanceof ApiClientError
@@ -126,16 +153,28 @@ export const UtilizationReports = () => {
   useEffect(() => {
     mounted.current = true;
     loadReports();
-    return () => { mounted.current = false; requestVersion.current += 1; };
+    const invalidate = () => {
+      requestVersion.current += 1;
+      setResult({status: 'loading', reports: {}});
+    };
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', loadReports);
+    return () => {
+      mounted.current = false;
+      requestVersion.current += 1;
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', loadReports);
+    };
   }, [loadReports]);
 
   const { reports, status } = result;
   const selectedReport = status === 'ready' ? reports[selectedLens] : undefined;
   const selectedConfig = reportLenses.find(report => report.id === selectedLens) || reportLenses[0];
+  const weekRange = useMemo(() => selectedReport && approvedWeekRange(selectedReport), [selectedReport]);
   const exceptionRows = useMemo(() => {
     if (!selectedReport) return [];
     if (selectedLens === 'actual') {
-      return selectedReport.rows
+      return [...selectedReport.rows,...(selectedReport.unavailablePlans ?? [])]
         .filter(row => row.latestApprovedWeek && selectedReport.expectedWeeklyHours > 0 &&
           (row.actualUtilization < selectedReport.thresholds.low || row.actualUtilization <= selectedReport.thresholds.bench))
         .sort((a, b) => a.actualUtilization - b.actualUtilization)
@@ -150,26 +189,33 @@ export const UtilizationReports = () => {
   }, [selectedLens, selectedReport]);
 
   return (
-    <div className="space-y-6 pb-12">
-      <PageHeader
-        title="Utilization Reports"
-        subtitle="Planned, current, and forecast utilization in one reporting workspace."
-        breadcrumb={['Reports', 'Utilization']}
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={loadReports} aria-label="Refresh utilization reports" className="btn-secondary flex items-center gap-2 px-4 py-2.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-              <RefreshCw aria-hidden="true" size={14} /> Refresh
-            </button>
-            <Link to={selectedConfig.path} className="btn-primary flex items-center gap-2 px-5 py-2.5 text-xs">
-              <Download aria-hidden="true" size={14} /> Open {selectedConfig.title}
-            </Link>
-          </div>
-        }
-      />
+    <div className="utilization-overview space-y-5 pb-12 tabular-nums [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Utilization Reports</h1>
+          <p className="mt-1 text-sm">Compare planned load, approved weekly work and the three-month forecast.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={loadReports} aria-label="Refresh utilization reports" className="btn-secondary inline-flex min-h-11 items-center gap-2 text-sm">
+            <RefreshCw aria-hidden="true" size={14} /> Refresh
+          </button>
+          {selectedLens === 'actual' && selectedReport && selectedReport.summary.rows > 0
+            ? <button type="button" onClick={() => {
+                const roster = document.getElementById('weekly-workers');
+                roster?.focus({preventScroll:true});
+                roster?.scrollIntoView({block:'start'});
+              }} className="inline-flex min-h-11 items-center rounded-lg bg-slate-dark px-4 py-2 text-sm font-semibold text-white hover:brightness-110">
+                View workers
+              </button>
+            : <Link to={selectedConfig.path} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-slate-dark px-4 py-2 text-sm font-semibold text-white hover:brightness-110">
+                Open {selectedConfig.title} <ArrowUpRight aria-hidden="true" size={16} />
+              </Link>}
+        </div>
+      </div>
 
       <UtilizationOverviewStatus status={status} retry={loadReports} />
 
-      {status === 'ready' && <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      {status === 'ready' && <div className="grid gap-3 md:grid-cols-3" role="group" aria-label="Choose a utilization report">
         {reportLenses.map(report => {
           const Icon = report.icon;
           const data = reports[report.id];
@@ -181,25 +227,25 @@ export const UtilizationReports = () => {
               aria-pressed={isSelected}
               onClick={() => setSelectedLens(report.id)}
               className={cn(
-                'rounded-2xl border bg-white p-5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md',
-                isSelected ? 'border-primary/40 ring-2 ring-primary/10' : 'border-border-light'
+                'min-w-0 rounded-xl border bg-white p-4 text-left shadow-sm transition-colors hover:border-heading focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-heading xl:p-5',
+                isSelected ? 'border-heading ring-1 ring-heading' : 'border-border-light'
               )}
             >
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-orange-50 text-primary">
-                  <Icon size={20} />
-                </div>
-                <Badge variant={isSelected ? 'info' : 'neutral'}>{report.badge}</Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={cn('grid size-8 place-items-center rounded-lg', isSelected ? 'bg-slate-dark text-white' : 'bg-bg-secondary text-heading')}>
+                  <Icon size={17} aria-hidden="true" />
+                </span>
+                <h2 className="text-base font-semibold">{report.title}</h2>
+                <span className="ml-auto text-xs font-medium text-slate-600">{report.badge}</span>
               </div>
-              <div className="mt-5 flex items-end justify-between gap-4">
+              <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-black text-heading">{report.title}</h2>
-                  <p className="mt-2 text-[10px] font-black uppercase tracking-widest text-slate-400">{report.metricLabel}</p>
-                  <p className="mt-1 text-2xl font-black text-heading">{getPrimaryMetric(report.id, data)}</p>
+                  <p className="text-xs font-medium text-slate-600">{report.metricLabel}</p>
+                  <p className="mt-1 text-xl font-bold text-heading xl:text-2xl">{getPrimaryMetric(report.id, data)}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{report.exceptionLabel}</p>
-                  <p className="mt-1 text-2xl font-black text-heading">{getExceptionCount(report.id, data)}</p>
+                  <p className="text-xs font-medium text-slate-600">{report.exceptionLabel}</p>
+                  <p className="mt-1 text-lg font-semibold text-heading">{getExceptionCount(report.id, data)}</p>
                 </div>
               </div>
             </button>
@@ -207,58 +253,85 @@ export const UtilizationReports = () => {
         })}
       </div>}
 
-      {selectedReport?.rows.length === 0 && (
+      {Boolean(selectedReport?.unavailablePlans?.length) && <p role="status">Planned bands cover workers with complete project visibility. Unavailable worker plans: {selectedReport?.unavailablePlans?.length}.</p>}
+      {selectedReport?.summary.rows === 0 && (
         <div role="status" className="rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           No utilization data was returned for the selected report.
         </div>
       )}
 
-      {selectedReport && selectedReport.rows.length > 0 && <div className="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr_1.1fr]">
-        <Card title={`${selectedConfig.title} Snapshot`}>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {[
-              { label: 'Population', value: selectedReport.summary.rows },
-              { label: 'Avg Planned', value: formatPercent(selectedReport.summary.averagePlanned) },
-              { label: 'Avg Current', value: getPrimaryMetric('actual', selectedReport) },
-              { label: 'Planned bench', value: selectedReport.summary.bench },
-            ].map(item => (
-              <div key={item.label} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{item.label}</p>
-                <p className="mt-2 text-xl font-black text-heading">{item.value}</p>
-              </div>
-            ))}
-          </div>
-          <p className="mt-4 text-sm text-slate-600">Current utilization uses the latest approved week through {selectedReport.sourceDate}. {selectedReport.summary.actualWorkerCount} of {selectedReport.summary.rows} workers contribute, using {selectedReport.expectedWeeklyHours} expected hours per week.</p>
-          <div className="mt-5 flex flex-wrap gap-3">
-            <Link to={selectedConfig.path} className="btn-secondary px-4 py-2 text-[10px]">
-              Open Detailed Report
-            </Link>
-            <Link to="/reports/center" className="btn-secondary px-4 py-2 text-[10px]">
-              Reports Center
-            </Link>
-          </div>
-        </Card>
-
-        <Card title={`${selectedConfig.title} Exceptions`}>
-          <div className="divide-y divide-slate-100">
-            {exceptionRows.map(row => (
-              <div key={row.id} className="grid grid-cols-[1fr_90px_90px] items-center gap-4 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-black text-heading">{row.name}</p>
-                  <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">{row.employeeId} | {row.department}</p>
+      {selectedReport && selectedReport.summary.rows > 0 && <>
+        <div className="grid gap-4 xl:grid-cols-[1.15fr_1fr]">
+          <Card title={`${selectedConfig.title} Snapshot`} className="min-w-0 rounded-xl">
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[
+                { label: 'Population', value: selectedReport.summary.rows },
+                { label: 'Avg Planned', value: getPrimaryMetric('planned',selectedReport) },
+                { label: 'Avg Current', value: getPrimaryMetric('actual', selectedReport) },
+                { label: 'Planned bench', value: selectedReport.summary.bench },
+              ].map(item => (
+                <div key={item.label}>
+                  <dt className="text-xs font-medium text-slate-600">{item.label}</dt>
+                  <dd className="mt-1 text-base font-bold text-heading">{item.value}</dd>
                 </div>
-                <p className="text-right text-sm font-black text-heading">{formatPercent(row.value)}</p>
-                <Link to={`/employees/${row.id}`} className="text-right text-[10px] font-black uppercase tracking-widest text-primary hover:text-primary-dark">
-                  Profile
-                </Link>
+              ))}
+            </dl>
+            <div className="mt-5 space-y-2 rounded-xl bg-bg-secondary p-4 text-sm text-slate-700">
+              <div className="flex flex-wrap justify-between gap-1">
+                <strong className="text-heading">{selectedReport.summary.actualWorkerCount} of {selectedReport.summary.rows} measured</strong>
+                <span>Weeks ending by {selectedReport.sourceDate} UTC</span>
               </div>
-            ))}
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
+                <div className="h-full rounded-full bg-slate-dark" style={{width: `${100 * selectedReport.summary.actualWorkerCount / selectedReport.summary.rows}%`}} />
+              </div>
+              {weekRange && <p className="font-semibold text-heading">{weekRange}</p>}
+              <p>{selectedReport.expectedWeeklyHours > 0
+                ? `Weekly actual averages the billable share of a ${selectedReport.expectedWeeklyHours}-hour week. Each worker contributes their latest approved week.`
+                : 'Weekly hours must be positive to measure utilization.'}</p>
+              {selectedLens === 'actual'
+                ? <p>The monthly report averages all approved {termPlural('worklog')} in the selected period.</p>
+                : <p>{selectedLens === 'forecast' ? 'Forecast' : 'Planned'} load uses allocations effective on {selectedReport.asOfDate}.</p>}
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link to={selectedConfig.path} className="btn-secondary inline-flex min-h-11 items-center text-sm">
+                {selectedLens === 'actual' ? 'Open monthly report' : 'Open Detailed Report'}
+              </Link>
+              <Link to="/reports/center" className="btn-secondary inline-flex min-h-11 items-center text-sm">
+                Reports Center
+              </Link>
+            </div>
+            {selectedLens === 'actual' && <WeeklyActualExport report={selectedReport} context={result.context} />}
+          </Card>
+
+          <Card title={`${selectedConfig.title} Exceptions`} className="min-w-0 rounded-xl">
+            <p className="mb-2 text-sm">
+              {selectedLens === 'actual'
+                ? selectedReport.thresholds.low > selectedReport.thresholds.bench
+                  ? `Up to five measured workers below ${selectedReport.thresholds.low}%. Bench includes values up to ${selectedReport.thresholds.bench}%.`
+                  : `Up to five measured workers at or below ${selectedReport.thresholds.bench}%.`
+                : `Up to five workers above ${selectedReport.thresholds.high}% planned load.`}
+            </p>
+            <ul className="divide-y divide-border-light">
+              {exceptionRows.map(row => (
+                <li key={row.id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 py-2">
+                  <div>
+                    <p className="text-sm font-semibold text-heading">{row.name}</p>
+                    <p className="mt-1 text-xs text-slate-600">{row.employeeId} · {row.department}</p>
+                  </div>
+                  <p className="text-right text-sm font-semibold text-heading">{formatPercent(row.value)}</p>
+                  <Link to={`/employees/${encodeURIComponent(row.id)}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-heading underline underline-offset-4">
+                    Profile
+                  </Link>
+                </li>
+              ))}
+            </ul>
             {exceptionRows.length === 0 && (
-              <p className="py-8 text-center text-sm font-bold text-slate-400">{selectedLens === 'actual' && !selectedReport.summary.actualWorkerCount ? 'Current exceptions are unavailable.' : 'No exceptions in the selected report.'}</p>
+              <p className="py-6 text-center text-sm font-medium text-slate-600">{selectedLens === 'actual' && !selectedReport.summary.actualWorkerCount ? 'Current exceptions are unavailable.' : 'No exceptions in the selected report.'}</p>
             )}
-          </div>
-        </Card>
-      </div>}
+          </Card>
+        </div>
+        {selectedLens === 'actual' && <WeeklyActualRoster report={selectedReport} />}
+      </>}
     </div>
   );
 };

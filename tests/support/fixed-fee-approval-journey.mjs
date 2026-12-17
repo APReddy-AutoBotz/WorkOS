@@ -2,8 +2,11 @@ import {expectedMigrationsFrom} from './expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {attestFixedFeeInBrowser,configureFixedFeeNotices,verifyFixedFeeExport} from './fixed-fee-export-journey.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
-import {withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
+import {commercialFixture as scope,withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
 import {randomUUID} from 'node:crypto';
+import {executeReviewedInvoiceSource,queueInvoiceSource} from './reviewed-invoice-source-journey.mjs';
+import {withMissingInvoiceReservation} from './invoice-action-remediation.mjs';
+import {assertPoCommitmentAudit} from './invoice-po-commitment-audit-test.mjs';
 
 export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext,baseUrl,identities,engagementId,today,draftGrants,grant,createCommand,lineCommand,registered,reversalScenario,order,releaseCommand}) {
   const preparer=identities.reader,reviewer=identities.manager;
@@ -34,6 +37,30 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
     const source=ok(await act('/sources/'+batch.id,preparer),200);
     assert.equal(source.batch.total,'12000');
     assert.equal(source.batch.lines[0].eventId,registered.eventId);
+    if (reversalScenario === 'stale reviewer') {
+      const action = (path, body) => apiRequest('/api/v1/invoice-action-notices' + path, body
+        ? {identity:preparer, method:'POST', body} : {identity:preparer});
+      const inspect = async () => ok(await action('/sources/' + batch.id),200).source;
+      const healthy = await inspect();
+      assert.equal(healthy.triggerKind,null);
+      const {template} = ok(await action('/templates',{
+        expectedOwnerKey:source.ownerKey, requestId:randomUUID(), expectedLatestId:null, effectiveFrom:today,
+        definition:{entityType:'InvoiceBatch',engagementId,key:'invoice_batch.action_required',locale:'en-US',
+          subject:'Review invoice draft',body:'Check {{sourceRef}}.'},
+        reason:'Synthetic fixed-fee remediation template',
+      }));
+      const assessment = {
+        expectedOwnerKey:source.ownerKey, requestId:randomUUID(), batchId:batch.id,
+        templateId:template.id, lineageHash:healthy.lineageHash, expectedTrigger:'VALIDATION_REQUIRED',
+        reason:'Synthetic fixed-fee invoice assessment',
+      };
+      assert.equal((await action('/assessments',assessment)).status,409);
+      await withMissingInvoiceReservation(pool,batch.id,async () => {
+        assert.equal((await inspect()).triggerKind,'VALIDATION_REQUIRED');
+        assert.equal(ok(await action('/assessments',assessment)).event.triggerKind,'VALIDATION_REQUIRED');
+      });
+      assert.equal((await inspect()).triggerKind,null);
+    }
     const configure=(who,prior)=>act('/policies',preparer,{expectedOwnerKey:source.ownerKey,engagementId,requestId:randomUUID(),
       expectedLatestId:prior,effectiveFrom:today,definition:{entityType:'InvoiceBatch',engagementId,locale:'en-US',completionInApp:true,
         stages:[{userId:who.id,role:who.role}],templates:['approval.action_required','approval.rejected_or_correction_required','approval.completed']
@@ -71,11 +98,16 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await desk.getByRole('button',{name:'Inspect invoice review'}).click();
       await desk.getByText(/installment 1 due/).first().waitFor();
       const decision=reversalScenario==='approved credit'?'Approved':'Rejected';
-      await desk.getByLabel('Invoice approval decision',{exact:true}).selectOption(decision);
-      await desk.getByLabel('Invoice approval decision reason').fill('Checked the installment amount, due date and original approval');
-      const response=page.waitForResponse(r=>r.url().endsWith('/instances/'+instance+'/decisions') && r.request().method()==='POST');
-      await desk.getByRole('button',{name:'Record invoice approval decision'}).click();
-      const r=await response;assert.equal(r.status(),201,await r.text());
+      const select=()=>queueInvoiceSource(page,{engagementId,instance,evidence:/installment 1 due/,decision});
+      let reviewed=await select();
+      await change(reviewer.role,[grant],false);
+      try {
+        await executeReviewedInvoiceSource(page,reviewed,{status:403,outcome:'Denied'});
+        assert.equal((await pool.query('select 1 from invoice_batch_approval_transitions where instance_id=$1',[instance])).rowCount,0);
+      } finally {await change(reviewer.role,[grant],true);}
+      await reviewed.row.getByRole('button',{name:'Remove reviewed invoice '+instance,exact:true}).click();
+      reviewed=await select();
+      await executeReviewedInvoiceSource(page,reviewed);
       assert.equal(ok(await act('/sources/'+batch.id,preparer),200).batch.state,decision==='Approved'?'Approved':'Draft');
       if (decision==='Approved') {
         const prior=ok(await act('/sources/'+batch.id,preparer),200).batch;
@@ -127,9 +159,15 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await csv.getByRole('button',{name:'Inspect order allocation'}).click();
       await csv.getByLabel('Released order number').fill(number);
       await csv.getByLabel('Allocation reason').fill(commitment.reason);
+      const committedResponse=page.waitForResponse(r=>r.url().endsWith(poPath) && r.request().method()==='POST');
       await csv.getByRole('button',{name:'Commit invoice line'}).click();
+      const committed=await committedResponse;
+      assert.equal(committed.status(),201,await committed.text());
       await csv.getByText(/Order committed 12000.0000.*Available 300.6789.*Warning threshold reached/).waitFor();
       assert.equal(ok(await postOrder({...commitment,number}),200).replayed,true);
+      await assertPoCommitmentAudit(pool,{scope,actor:reviewer,lineId:line.line.id,batchId:batch.id,orderId:covering.id,
+        sourceType:'FIXED_FEE_INSTALLMENT',reason:commitment.reason,headers:new Headers(await committed.allHeaders()),
+        balances:['12300.6789','300.6789']});
       assert.equal((await orderEvidence()).ordersWithCommittedBalance, initialCommitted + 1);
       assert.deepEqual(await balances(),[priorHeld+installmentUnits,priorUsed,priorRemaining-installmentUnits]);
       const finance=await createContext(preparer,access);
@@ -154,19 +192,76 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
         ok,reviewerKey,today,engagementId,reviewer,preparer});
         await desk.getByRole('button',{name:'Reserve finance provider export'}).click();
         const receipt=desk.getByRole('region',{name:'Finance provider delivery'});
-        await receipt.getByRole('button',{name:'Deliver to finance provider'}).click();
-        await desk.getByText('Provider delivery is unconfirmed. Retry the same reservation.').waitFor();
+        const trigger=receipt.getByRole('button',{name:'Deliver to finance provider',exact:true});
+        await trigger.waitFor();
         const reservation=(await pool.query('select id from invoice_provider_exports where batch_id=$1',[batch.id])).rows[0].id;
+        const sends=[];
+        financePage.on('request',req=>{
+          if(req.method()==='POST' && req.url().includes('/provider-exports')) sends.push(new URL(req.url()).pathname);
+        });
+        const review=financePage.getByRole('dialog',{name:/Review (provider delivery|delivery retry)/});
+        const checkReview=async retry=>{
+          await review.getByRole('heading',{name:retry?'Review delivery retry':'Review provider delivery'}).waitFor();
+          const text=await review.innerText();
+          for(const value of [reservation,batch.id,engagementId,scope.organizationId,scope.legalEntityId,
+            preparer.username,preparer.role,order.currency,'12000']) assert.ok(text.includes(value),'Missing reviewed value '+value);
+          if(retry) assert.match(text,/same reservation/);
+          assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth && el.offsetWidth<=innerWidth));
+        };
+        const confirm=review.getByRole('button',{name:'Confirm delivery',exact:true});
+        await trigger.click();
+        await checkReview(false);
+        await financePage.keyboard.press('Escape');
+        await review.waitFor({state:'hidden'});
+        assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
+        await financePage.setViewportSize({width:375,height:812});
+        await trigger.click();
+        await checkReview(false);
+        await review.getByRole('button',{name:'Go back'}).click();
+        await review.waitFor({state:'hidden'});
+        await trigger.click();
+        await checkReview(false);
+        await financePage.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+        await review.waitFor({state:'hidden'});
+        assert.equal(sends.length,0);
+        await financePage.reload();
+        await inspect();
+        await trigger.click();
+        await checkReview(false);
+        await financePage.evaluate(token=>sessionStorage.setItem('workos_api_token',token),randomUUID());
+        await confirm.click();
+        await review.waitFor({state:'hidden'});
+        assert.equal(sends.length,0);
+        await financePage.reload();
+        await inspect();
+        await trigger.click();
+        await checkReview(false);
+        await confirm.evaluate(el=>{el.click();el.click();});
+        await desk.getByText('Provider delivery is unconfirmed. Retry the same reservation.').waitFor();
+        const deliveryPath='/api/v1/invoice-csv/provider-exports/'+reservation+'/deliver';
+        assert.deepEqual(sends,[deliveryPath]);
+        await financePage.setViewportSize({width:1100,height:900});
         await pool.query("update employees set status='On Leave' where id=$1",[author]);
         try {
           await financePage.reload();
           await inspect();
           await receipt.getByText('Provider reservation '+reservation+' · unconfirmed').waitFor();
           const recover=receipt.getByRole('button',{name:'Retry provider delivery'});
+          const confirmRetry=review.getByRole('button',{name:'Confirm retry',exact:true});
           await recover.click();
+          await checkReview(true);
+          assert.equal(sends.length,1);
+          await confirmRetry.click();
           await desk.getByText('Provider receipt is still pending. Retry the same reservation.').waitFor();
           await recover.click();
+          await checkReview(true);
+          assert.equal(sends.length,2);
+          await confirmRetry.click();
           await desk.getByRole('region',{name:'Verified invoice CSV'}).waitFor();
+          assert.deepEqual(sends,[deliveryPath,deliveryPath,deliveryPath]);
+          assert.equal(await recover.count(),0);
+          assert.equal((await pool.query('select id from invoice_provider_exports where batch_id=$1',[batch.id])).rowCount,1);
+          console.log('Finance provider review passed keyboard and narrow cancellation, scope and owner invalidation, double confirmation and original reservation recovery.');
           await receipt.getByText('Provider reservation '+reservation+' · accepted').waitFor();
           const confirmation=await attestFixedFeeInBrowser(financePage,engagementId,batch.id,'Synthetic provider settlement','Matched recovered installment receipt');
           const retained=(await confirmation.json()).confirmation;

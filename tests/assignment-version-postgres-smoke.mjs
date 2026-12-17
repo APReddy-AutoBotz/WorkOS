@@ -8,8 +8,14 @@ import {commercialFixture as f,commercialServerDir,withCommercialDatabase,withPr
 import {runMigrations} from '../server/migrate.mjs';
 import {seedCapacity,capacityDefinition,approveCapacityLeave,rejectCalendarHolidayAndRetainLegacyFixture} from './support/worker-capacity-test.mjs';
 import {seedWorkPeriods,workInput} from './support/work-assignment-test.mjs';
+import {verifyAllocationChangeDates} from './support/allocation-change-dates.mjs';
 const prefix='/api/v1/assignment-versions/assignments/',table=async(p,t)=>(await p.query(`select to_jsonb(t) value from ${t} t order by to_jsonb(t)::text`)).rows;
 const legacy=(today,end,extra={})=>({employee_id:f.ownerId,project_id:f.projectId,role_on_project:'Synthetic assignment role',percentage:20,start_date:today,end_date:end,billable:false,status:'Active',comments:'Synthetic assignment source',...extra});
+await withCommercialDatabase(async ({pool,databaseUrl}) => {
+  await migrateCommercialDatabase(pool);
+  const {dates,identities} = await seedCapacity(pool);
+  await verifyAllocationChangeDates({pool,databaseUrl,identities,dates});
+});
 const def=s=>Object.fromEntries(['role','quantityUnit','quantityExact','startsOn','endsOn','billable','status','comment'].map(k=>[k,s[k]]));
 await withCommercialDatabase(async({pool,databaseUrl})=>withPreCommercialMigrations(async rootDir=>{
  for(const name of(await readdir(join(commercialServerDir,'migrations'))).filter(n=>/^0(?:4\d|5[0-6][a-z]?)_/.test(n)))await copyFile(join(commercialServerDir,'migrations',name),join(rootDir,'migrations',name));await runMigrations({pool,rootDir,logger:{log(){}}});const fixture=await seedCapacity(pool),keep=['project_allocations','employees','working_calendars','leave_requests','role_permissions','timesheets','timesheet_entries','work_submission_evidence','commercial_contract_versions','resource_demand_versions','worker_capacity_versions','worker_capacity_evidence'],before=Object.fromEntries(await Promise.all(keep.map(async t=>[t,await table(pool,t)])));for(const row of before.project_allocations)row.value.fixed_hours=null;for(const row of before.leave_requests){row.value.calendar_evidence_id=null;}for(const row of before.timesheet_entries){row.value.category_code=null;row.value.category_reference=null;}
@@ -23,6 +29,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await withCommercialApi({enableLeave:true, databaseUrl,identities},async({request})=>{
   const created=await request('/api/allocations',{method:'POST',body:legacy(today,dates[4])});assert.equal(created.status,200,JSON.stringify(created.body));const id=created.body.id,path=prefix+id,get=(options={})=>request(path,options),save=(current,definition=def(current.snapshot),options={})=>request(path+'/versions',{method:'POST',body:{expectedRevision:current.revision,expectedLatestId:current.versionId,definition,reason:'Synthetic guarded assignment change'},...options});let page=(await get()).body,current=page.current;assert.equal(current.sequence,1);assert.equal((await request(path+'/versions',{method:'POST',body:{expectedRevision:current.revision,expectedLatestId:null,definition:def(current.snapshot),reason:'Synthetic stale ledger'}})).status,409);assert.equal(page.versions[0].source,'Web');assert.equal(page.versions[0].changeKind,'Created');const first=page.versions[0];
   assert.equal((await get({authenticated:false})).status,401);assert.equal((await get({identity:identities.reader})).status,200);assert.equal((await get({identity:identities.denied})).status,404);assert.equal((await save(current,def(current.snapshot),{identity:identities.reader})).status,403);assert.equal((await request(prefix+f.allocationId,{identity:identities.reader})).status,200);assert.equal((await request(prefix+'absent')).status,404);assert.equal((await get({scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}})).status,403);
+  const creationEvidence = (await pool.query('select operation_id, correlation_id, approval_transition_id from assignment_notice_sources where version_id=$1', [first.id])).rows[0];
+  assert.deepEqual(creationEvidence, {
+    operation_id: created.response.headers.get('x-operation-id'),
+    correlation_id: created.response.headers.get('x-correlation-id'),
+    approval_transition_id: null,
+  });
+  await assert.rejects(pool.query('update assignment_notice_sources set operation_id=$1 where version_id=$2', ['synthetic-rewrite', first.id]), { code: '55000' });
   for(const bad of[{quantityUnit:'minutes'},{quantityExact:20},{quantityExact:'20.0'},{status:'Approved'},{startsOn:'2026-02-30'},{employeeId:f.otherOwnerId}])assert.equal((await save(current,{...def(current.snapshot),...bad})).status,400);
   const precise='20.00000000000000001',changed=await save(current,{...def(current.snapshot),quantityExact:precise,comment:'Synthetic exact version é›ª'});assert.equal(changed.status,201,JSON.stringify(changed.body));current=changed.body.current;assert.equal(current.snapshot.quantityExact,precise);assert.equal(changed.body.version.reason,'Synthetic guarded assignment change');assert.equal((await save(page.current)).status,409);assert.equal((await pool.query('select percentage::text q from project_allocations where id=$1',[id])).rows[0].q,precise);
   const unknown=await request(path+'/context?'+new URLSearchParams({startsOn:monday,endsOn:dates[4],expectedRevision:current.revision}));assert.equal(unknown.status,200);assert.equal(unknown.body.capacity.totals.availableHoursExact,null);assert(unknown.body.capacity.reasonCodes.includes('CAPACITY_PROFILE_NOT_ADOPTED'));
@@ -96,10 +109,54 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const future = await request('/api/allocations', {method:'POST', body:legacy(dates[5], dates[6])});
   assert.equal(future.status, 200, JSON.stringify(future.body));
   const workEvidence = await table(pool, 'work_submission_evidence');
+  const projectState=async ()=>(await pool.query('select id,status,end_date::text from projects where id=$1',[f.projectId])).rows[0];
+  const projectAudit=async ()=>(await pool.query(`select user_id,active_role,source,organization_id,legal_entity_id,
+      operation_id,correlation_id,created_at,reason,old_value,new_value from audit_logs
+    where entity_id=$1 and entity_type='Project' and action='Update Project Status'`,[f.projectId])).rows;
+  const previousProject=await projectState();
+  const previousAudit=await projectAudit();
   assert.equal((await complete({identity:identities.reader})).status, 403);
   assert.deepEqual(await history(id), prior);
+  assert.deepEqual(await projectAudit(),previousAudit);
+  const previousCascade={assignments:await table(pool,'project_allocations'),versions:await table(pool,'assignment_versions'),
+    operations:await table(pool,'assignment_notice_sources')};
+  await pool.query(`create function reject_synthetic_project_completion_audit() returns trigger language plpgsql as $$
+    begin if new.action='Update Project Status' then raise exception 'Synthetic project status audit failure'; end if;
+    return new; end $$;
+    create trigger reject_synthetic_project_completion_audit before insert on audit_logs
+    for each row execute function reject_synthetic_project_completion_audit()`);
+  try {
+    assert.equal((await complete()).status,500);
+    assert.deepEqual(await projectState(),previousProject);
+    assert.deepEqual(await projectAudit(),previousAudit);
+    assert.deepEqual(await table(pool,'project_allocations'),previousCascade.assignments);
+    assert.deepEqual(await table(pool,'assignment_versions'),previousCascade.versions);
+    assert.deepEqual(await table(pool,'assignment_notice_sources'),previousCascade.operations);
+    assert.deepEqual(await table(pool,'work_submission_evidence'),workEvidence);
+  } finally {
+    await pool.query(`drop trigger reject_synthetic_project_completion_audit on audit_logs;
+      drop function reject_synthetic_project_completion_audit()`);
+  }
   const completion = await complete();
   assert.equal(completion.status, 200, JSON.stringify(completion.body));
+  const operationId=completion.response.headers.get('x-operation-id');
+  const correlationId=completion.response.headers.get('x-correlation-id');
+  assert(operationId&&correlationId);
+  const auditRows=(await projectAudit()).filter(row=>row.operation_id===operationId);
+  assert.equal(auditRows.length,1);
+  const [event]=auditRows;
+  assert.deepEqual([event.user_id,event.active_role,event.source,event.organization_id,event.legal_entity_id,event.reason,event.correlation_id],
+    [identities.manager.id,'Admin','Web',f.organizationId,f.legalEntityId,reason,correlationId]);
+  assert(event.created_at instanceof Date);
+  const material=project=>({id:project.id,status:project.status,end_date:String(project.end_date).slice(0,10)});
+  assert.deepEqual(material(event.old_value),previousProject);
+  assert.deepEqual(material(event.new_value),await projectState());
+  assert.equal(event.new_value.status,'Completed');
+  const {rows:cascade}=await pool.query(`select v.assignment_id,s.operation_id,s.correlation_id,s.approval_transition_id
+    from assignment_notice_sources s join assignment_versions v on v.id=s.version_id where s.operation_id=$1`,[operationId]);
+  assert.deepEqual(cascade.sort((a,b)=>a.assignment_id.localeCompare(b.assignment_id)),[id,future.body.id].sort().map(assignment_id=>({
+    assignment_id,operation_id:operationId,correlation_id:correlationId,approval_transition_id:null,
+  })));
   const after = await history(id);
   assert.deepEqual(after.slice(0, -1), prior);
   assert.equal(after.length, prior.length + 1);

@@ -1,4 +1,5 @@
 import {categoryContext} from '../../shared/work-category.mjs';
+import { UnsavedWorkReview } from '../components/UnsavedWorkReview';
 import {WorkCategory} from '../components/WorkCategory';
 import {captureCategoryContext,workCategoryService,type CategoryDay} from '../services/workCategories';
 import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
@@ -6,13 +7,15 @@ import {normalizeWorkSourceIdentity,workSourceIdentityIsValid} from '../../share
 import {SubmissionDeadlinePreview} from '../components/SubmissionTiming';
 import {WorkCaptureWarnings} from '../components/WorkCaptureWarnings';
 import {WorkSubmissionHistory} from '../components/WorkSubmissionHistory';
+import {MyTimesheetApprovalRecovery} from '../components/GovernedWorkApprovals';
 import {workReferenceIsValid,normalizeWorkReference} from '../../shared/work-reference.mjs';
 import {evidenceUrlIsValid,normalizeEvidenceUrl} from '../../shared/work-evidence.mjs';
 import {canonicalHours,sumHours,compareHours} from '../../shared/work-hours.mjs';
 import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,captureUtcDate,captureHeaderMonday,captureCellText,captureCellHours,captureCellPresent,setCaptureRowHours,patchVisibleCaptureRow,removeVisibleCaptureRow} from '../services/workCaptureGrid';
 import type {TimesheetEntry,DuplicateEntryCheck,OvertimeWarning} from '../types';
 import {getOrganizationScope,getToken,ApiClientError,resetBackendCheck} from '../services/apiClient';
-import { Fragment, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
+import { Fragment, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -29,20 +32,15 @@ import {
   Save,
   Send,
   Trash2,
-  Clock,
-  Briefcase,
-  AlertCircle,
-  Target,
   MessageSquare,
   X,
-  XCircle,
-  ShieldCheck
+  XCircle
 } from 'lucide-react';
 import { WorkType, WorkSubmissionAssurance as Assurance } from '../types';
 import { WorkSubmissionAssurance } from '../components/WorkSubmissionAssurance';
 import { isProjectAvailableForPlanning, overlapsDateRange } from '../services/calculations';
 
-import { productConfig } from '../config/productConfig';
+import { termTitle } from '../config/terminology';
 const toIsoDate=captureUtcDate;
 const shiftDate=(date:Date,days:number)=>{const next=new Date(date);next.setUTCDate(next.getUTCDate()+days);return next;};
 // Preserve the existing Friday header identity. Saturday/Sunday belong to the
@@ -50,6 +48,9 @@ const shiftDate=(date:Date,days:number)=>{const next=new Date(date);next.setUTCD
 const getWeekStart=(date:Date)=>new Date(`${captureHeaderMonday(toIsoDate(date))}T00:00:00Z`);
 const getWeekEnding=(weekStart:Date)=>toIsoDate(shiftDate(weekStart,4));
 const allDays=['Saturday','Sunday','Monday','Tuesday','Wednesday','Thursday','Friday'];
+const hasEntryDetails = (row: any, index: number) => Boolean(
+  row.evidenceUrls?.[index] || row.workReferences?.[index] || row.sourceIdentities?.[index] || row.categoryCodes?.[index]
+);
 const WorkReference=({value}:{value?:string|null})=>value?<span className="block text-xs text-body break-words">Reference: {value}</span>:null;
 const EvidenceLink=({value}:{value?:string|null})=>{
   if(!value)return null;
@@ -64,6 +65,7 @@ const currentOwner = () => {
 };
 
 export const MyTimesheet = () => {
+  useContext(TerminologyRevision);
   const [params] = useSearchParams();
   const savedWeek = params.get('savedWeek');
   if (savedWeek !== null && (!validCapabilityDate(savedWeek) || new Date(`${savedWeek}T00:00:00Z`).getUTCDay() !== 5)) {
@@ -104,6 +106,13 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [duplicateEntryCheck,setDuplicateEntryCheck]=useState<DuplicateEntryCheck|undefined>();
   const [workAssurance, setWorkAssurance] = useState<Assurance | undefined>();
   const [rows, setRows] = useState<any[]>([]);
+  const savedRows = useRef(rows);
+  const [departure, setDeparture] = useState<-7 | 0 | 7 | null>(null);
+  const loadRows = (next: typeof rows) => {
+    savedRows.current = next;
+    setRows(next);
+    setDeparture(null);
+  };
   const [hourDrafts,setHourDrafts]=useState<Record<string,string>>({});
   const hasInvalidHours=rows.some(row=>row.hours.some((_,index)=>{
     const raw=hourDrafts[`${row.id}:${index}`];return raw!==undefined&&parseCaptureHourInput(raw)===null;
@@ -111,6 +120,12 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const hasInvalidSource=rows.some(row=>row.sourceIdentities?.some(value=>!workSourceIdentityIsValid(value)));
   const hasInvalidReference=rows.some(row=>row.workReferences?.some(value=>!workReferenceIsValid(value)));
   const hasInvalidEvidence=rows.some(row=>row.evidenceUrls?.some(value=>!evidenceUrlIsValid(value)));
+  // A comment alone does not create an entry in the save payload. Point to
+  // the affected date even when a different day is currently being edited.
+  const unlinkedRemarkDay = allDays.findIndex((_, index) => rows.some(row =>
+    row.remarks[index] && !hasEntryDetails(row, index) && compareHours(captureCellHours(row, index, hourDrafts), '0') === 0
+  ));
+  const unlinkedRemark = unlinkedRemarkDay < 0 ? null : toIsoDate(shiftDate(currentWeek, unlinkedRemarkDay - 2));
   const [preservedEntries,setPreservedEntries]=useState<TimesheetEntry[]>([]);
   const [categoryDays,setCategoryDays]=useState<CategoryDay[]>([]);
   const [loaded,setLoaded]=useState(false);
@@ -120,7 +135,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [scopeRevision,setScopeRevision]=useState(0);
   const blockWork=()=>{
     blocked.current=true;++generation.current;loadedContext.current=null;
-    setCategoryDays([]);setLoaded(false);setLoadedOwner(null);setRows([]);setHourDrafts({});setPreservedEntries([]);setActiveRemark(null);
+    setCategoryDays([]);setLoaded(false);setLoadedOwner(null);loadRows([]);setHourDrafts({});setPreservedEntries([]);setActiveRemark(null);
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     setNotice({type:'warning',message:'Access or scope changed. Reload work explicitly for the selected legal entity.'});
   };
@@ -141,7 +156,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     if(!user||blocked.current)return;
     const request=++generation.current;let cancelled=false;
     const context=captureWorkCaptureContext(()=>!cancelled&&request===generation.current&&ownsView());
-    setLoaded(false);setLoadedOwner(null);loadedContext.current=null;setRows([]);setPreservedEntries([]);setHourDrafts({});setNotice(null);setActiveRemark(null);
+    setLoaded(false);setLoadedOwner(null);loadedContext.current=null;loadRows([]);setPreservedEntries([]);setHourDrafts({});setNotice(null);setActiveRemark(null);
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     const categoryOwner=captureCategoryContext('capture',()=>!cancelled&&request===generation.current&&ownsView());
     setCategoryDays([]);
@@ -167,10 +182,10 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         return;
       }
       if(existing){
-        const hydrated=hydrateWorkCaptureGrid(existing.entries,gridStart,7);setRows(hydrated.rows);setPreservedEntries(hydrated.preservedEntries);
+        const hydrated=hydrateWorkCaptureGrid(existing.entries,gridStart,7);loadRows(hydrated.rows);setPreservedEntries(hydrated.preservedEntries);
         setStatus(existing.status);setWriteToken(existing.writeToken!);setWorkAssurance(existing.workAssurance);setDuplicateEntryCheck(existing.duplicateEntryCheck);setHistoryHeader(existing.id);setCaptureWarnings(existing.captureWarnings);setRejectionNote(existing.rejectionNote||existing.rejectionReason);
       }else{
-        const first=assigned[0];setRows(first?[{id:crypto.randomUUID(),workType:'Project Work',category:'',clientName:'',projectId:first.id,projectName:first.name,
+        const first=assigned[0];loadRows(first?[{id:crypto.randomUUID(),workType:'Project Work',category:'',clientName:'',projectId:first.id,projectName:first.name,
           hours:Array(7).fill(0),exactHours:Array(7).fill('0'),remarks:Array(7).fill(''),evidenceUrls:Array(7).fill(null),workReferences:Array(7).fill(null),rowRemark:'',billable:true}]:[]);
         setStatus('Draft');setWriteToken(null);setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);
       }
@@ -178,6 +193,15 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     }).catch(()=>{if(!cancelled&&request===generation.current&&ownsView())setNotice({type:'danger',message:'Work could not be loaded. Reload before editing.'});});
     return()=>{cancelled=true;};
   },[currentUserId,currentWeekKey,scopeRevision,user?.role]);
+  const reloadWork=()=>{
+    resetBackendCheck();
+    blocked.current=false;
+    ++generation.current;
+    setLoaded(false);
+    setLoadedOwner(null);
+    setActiveRemark(null);
+    setScopeRevision(value=>value+1);
+  };
   const editable=()=>ownsView()&&loaded&&!saving&&!savePending.current&&['Draft','Rejected'].includes(status)&&Boolean(mode&&loadedOwner&&isWorkCaptureContextCurrent(loadedOwner));
   const patchRow=(rowId:string,patch:Record<string,unknown>)=>{
     if(!editable()||visibleIndices.some(index=>rows.find(row=>row.id===rowId)?.sourceIdentityRecorded?.[index]))return;const next=patchVisibleCaptureRow(rows,hourDrafts,rowId,visibleIndices,patch,crypto.randomUUID());setRows(next.rows);setHourDrafts(next.drafts);
@@ -191,8 +215,31 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     setCurrentWeek(previous=>shiftDate(previous,days));
   };
 
+  // Only compare immutable, full-week rows on departure. Invalid text lives
+  // outside the rows so the last valid exact quantity can still be displayed.
+  const hasEdits = () => hasInvalidHours ||
+    (rows !== savedRows.current && JSON.stringify(rows) !== JSON.stringify(savedRows.current));
+  const savingEdits = saving && hasEdits();
+  const requestNavigation = (days: -7 | 0 | 7, discard = false) => {
+    const context = loadedContext.current;
+    if (!ownsView() || (context && !isWorkCaptureContextCurrent(context))) {
+      blockWork();
+      return;
+    }
+    if (discard && (!context || blocked.current || savePending.current)) return;
+    if (!discard && context && (status === 'Draft' || status === 'Rejected')) {
+      if (hasEdits()) {
+        if (!savePending.current) setDeparture(days);
+        return;
+      }
+    }
+    setDeparture(null);
+    if (days === 0) reloadWork();
+    else changeWeek(days);
+  };
+
   const persistTimesheet = async (nextStatus: 'Draft' | 'Submitted') => {
-    if (!user||!editable()||hasInvalidHours||hasInvalidEvidence||hasInvalidReference||hasInvalidSource||!mode||!loadedOwner) return;
+    if (!user||!editable()||unlinkedRemark||hasInvalidHours||hasInvalidEvidence||hasInvalidReference||hasInvalidSource||!mode||!loadedOwner) return;
     const owner=generation.current,context=loadedOwner;
     const current=()=>ownsView()&&owner===generation.current&&isWorkCaptureContextCurrent(context);
     savePending.current=true;setSaving(true);setActiveRemark(null);
@@ -234,7 +281,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     rows.forEach(row => {
       row.hours.forEach((h: number, i: number) => {
         const quantity=canonicalCaptureHourInput(hourDrafts[`${row.id}:${i}`]??row.exactHours?.[i]??String(h));
-        if (quantity!==null&&(compareHours(quantity,'0')>0||Boolean(row.evidenceUrls?.[i])||Boolean(row.workReferences?.[i])||Boolean(row.sourceIdentities?.[i])||Boolean(row.categoryCodes?.[i]))) {
+        if (quantity!==null&&(compareHours(quantity,'0')>0||hasEntryDetails(row,i))) {
           const d = shiftDate(currentWeek,i-2);
           entries.push({
             id: Math.random().toString(),
@@ -266,7 +313,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         {writeToken,mode,modePolicyId:modes?.latestId||null},context);
       if(!current())return;
       setWriteToken(saved.writeToken);setStatus(nextStatus);setWorkAssurance(saved.workAssurance);setDuplicateEntryCheck(saved.duplicateEntryCheck);setHistoryHeader(saved.timesheetId);setCaptureWarnings(saved.captureWarnings);
-      setRows(currentRows=>currentRows.map(row=>({...row,categoryReferences:row.hours.map((_:number,index:number)=>saved.categoryEvidence.find(e=>e.date===toIsoDate(shiftDate(currentWeek,index-2))&&e.code===row.categoryCodes?.[index])?.reference??row.categoryReferences?.[index]??null),sourceIdentityRecorded:row.hours.map((_:number,index:number)=>Boolean(row.sourceIdentities?.[index]))})));
+      loadRows(rows.map(row=>({...row,categoryReferences:row.hours.map((_:number,index:number)=>saved.categoryEvidence.find(e=>e.date===toIsoDate(shiftDate(currentWeek,index-2))&&e.code===row.categoryCodes?.[index])?.reference??row.categoryReferences?.[index]??null),sourceIdentityRecorded:row.hours.map((_:number,index:number)=>Boolean(row.sourceIdentities?.[index]))})));
       setRejectionNote(undefined);
       setNotice({
         type: 'success',
@@ -299,6 +346,22 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   };
 
   const [activeRemark, setActiveRemark] = useState<{rowId: string, dayIdx: number} | null>(null);
+
+  const remarkDialog = useRef<HTMLDialogElement>(null);
+  const remarkTrigger = useRef<HTMLButtonElement>(null);
+  const remarkRow = rows.find(row => row.id === activeRemark?.rowId);
+  const closeRemark = () => {
+    remarkDialog.current?.close();
+    setActiveRemark(null);
+    remarkTrigger.current?.focus();
+  };
+  useEffect(() => {
+    const dialog = remarkDialog.current;
+    if (!activeRemark || !dialog) return;
+    dialog.showModal();
+    dialog.querySelector('textarea')?.focus();
+    return () => dialog.close();
+  }, [activeRemark]);
 
   const days=visibleIndices.map(index=>allDays[index]);
   const dates=visibleIndices.map(index=>shiftDate(currentWeek,index-2).toLocaleDateString('en-GB',{day:'2-digit',month:'short',timeZone:'UTC'}));
@@ -344,7 +407,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       category: '',
       clientName: '',
       projectId: type === 'Project Work' ? firstProject?.id || '' : undefined,
-      projectName: type === 'Project Work' ? firstProject?.name || 'Select Assigned Project' : 'Client Support Activity',
+      projectName: type === 'Project Work' ? firstProject?.name : undefined,
       hours: Array(7).fill(0), exactHours:Array(7).fill('0'),
       remarks: Array(7).fill(''), evidenceUrls:Array(7).fill(null),workReferences:Array(7).fill(null),
       rowRemark: '',
@@ -368,82 +431,101 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     'Non-client Work'
   ];
 
-  const headerSubtitle = user?.role === 'Admin'
-    ? "Testing view for project-level effort entries. Audit restricted to demo scenarios."
-    : `Log work using the categories and contexts configured by ${productConfig.organizationName}. Absence remains separate availability.`;
+  const nonClientHours = sumHours([
+    ...preservedEntries.filter(entry => entry.workType === 'Non-client Work').map(entry => entry.hoursExact ?? entry.hours),
+    ...rows.filter(row => row.workType === 'Non-client Work').map(rowTotal),
+  ]);
+  const canSave = !isFutureWeek && editable() && !unlinkedRemark && !hasInvalidHours && !hasInvalidEvidence && !hasInvalidReference && !hasInvalidSource;
+  const weekOpen = getWeekEnding(currentWeek) > serverDate;
+  const showAssuranceFirst = status !== 'Draft' || Boolean(workAssurance || duplicateEntryCheck?.groups.length);
+  const assurancePanel = loaded && <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} />;
 
   if (user?.role === 'CountryDirector') {
     return <Navigate to="/timesheets/approval" replace />;
   }
 
   return (
-    <div className="animate-in fade-in duration-500 pb-12">
+    <div className="work-entry space-y-4 pb-12 text-sm text-body [overflow-wrap:anywhere]">
+      {departure !== null && (
+        <UnsavedWorkReview
+          weekLabel={weekLabel}
+          destination={departure === 0 ? null : getWeekEnding(shiftDate(currentWeek, departure))}
+          needsReload={!loaded}
+          onStay={() => setDeparture(null)}
+          onDiscard={() => requestNavigation(departure, true)}
+        />
+      )}
+      <PageHeader title={`My ${termTitle('worklog')}`}
+        subtitle="Record hours and supporting details by day. Saving or submitting includes the entire week." />
+      <section aria-label="Work period" className="rounded-2xl border border-border-light bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="inline-flex max-w-full items-center rounded-xl border border-border-light">
+              <button aria-label="Previous week" disabled={savingEdits} onClick={() => requestNavigation(-7)} className="shell-action hover:bg-bg-secondary disabled:opacity-40">
+                <ChevronLeft size={17} />
+              </button>
+              <span className="flex min-w-0 items-center gap-2 text-center text-xs font-semibold tabular-nums text-heading sm:text-sm">
+                <Calendar className="hidden shrink-0 sm:block" size={16} aria-hidden="true" />{weekLabel}
+              </span>
+              <button onClick={() => requestNavigation(7)} disabled={savingEdits || currentWeek >= currentSystemWeek}
+                className="shell-action hover:bg-bg-secondary disabled:opacity-40"
+                aria-label="Next week" title={currentWeek >= currentSystemWeek ? 'Future weeks are locked' : 'Next week'}>
+                <ChevronRight size={17} />
+              </button>
+            </div>
+            {loaded && <Badge variant={status === 'Approved' ? 'success' : status === 'Rejected' ? 'danger' : 'neutral'}>
+              {status === 'Submitted' ? 'Awaiting Review' : status}
+            </Badge>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="btn-secondary min-h-11 px-3" disabled={saving} onClick={() => requestNavigation(0)}>Reload work</button>
+            {(status === 'Draft' || status === 'Rejected') && <>
+              <button onClick={handleSaveDraft} disabled={!canSave} className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3">
+                <Save size={15} /> Save Draft
+              </button>
+              <button onClick={handleSubmit} disabled={!canSave || weekOpen} className="entry-submit">
+                <Send size={15} /> Submit for Approval
+              </button>
+            </>}
+          </div>
+        </div>
+        {loaded && (
+          <dl aria-label="Weekly hours" className="grid grid-cols-2 gap-px overflow-hidden rounded-b-2xl border-t border-border-light bg-border-light sm:grid-cols-4">
+            {[
+              ['Total hours', totalHours],
+              [termTitle('project') + ' work', projectHours],
+              ['Client misc tasks', miscHours],
+              ['Non-client work', nonClientHours],
+            ].map(([label, hours]) => (
+              <div key={label} className="bg-bg-secondary p-3 sm:px-5">
+                <dt className="text-xs font-medium">{label}</dt>
+                <dd className="mt-1 text-xl font-semibold tabular-nums text-heading">{canonicalHours(hours)}h</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+      {loaded && editable() && weekOpen && (
+        <p className="text-sm">Save a draft now. Submission opens on {getWeekEnding(currentWeek)} (UTC).</p>
+      )}
+      {loaded && unlinkedRemark && (
+        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
+          A remark on {unlinkedRemark} has no work entry. Add hours or clear the remark before saving.
+        </p>
+      )}
       {loaded&&<WorkCaptureWarnings warnings={captureWarnings}/>}
       {loaded&&!saving&&!['Submitted','Approved'].includes(status)&&<SubmissionDeadlinePreview dates={[getWeekEnding(currentWeek),...preservedEntries.map(entry=>entry.date),...rows.flatMap(row=>row.hours.flatMap((_,index)=>captureCellPresent(row,index,hourDrafts)?[toIsoDate(shiftDate(currentWeek,index-2))]:[]))]}/>}
-      {loaded ? <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} /> : !notice && <p role="status" className="text-sm text-slate-500">Loading current work assurance...</p>}
+      {showAssuranceFirst && assurancePanel}
+      {loaded&&historyHeader&&status==='Submitted'&&!saving&&
+        <MyTimesheetApprovalRecovery key={historyHeader+':'+writeToken} timesheetId={historyHeader} reloadWork={reloadWork}/>}
       {loaded&&historyHeader&&!saving&&<div key={`${historyHeader}:${writeToken}`}><WorkSubmissionHistory timesheetId={historyHeader}/></div>}
-      <PageHeader
-        title={user?.role === 'Admin' ? 'Admin Self-Log Test' : 'My Timesheet'}
-        subtitle={headerSubtitle}
-        breadcrumb={['Self Service', 'Timesheets']}
-        actions={
-          <div className="flex items-center gap-3">
-             <div className="flex items-center bg-white border border-border-light rounded-xl p-1 shadow-sm mr-2">
-                <button
-                  aria-label="Previous week" onClick={() => changeWeek(-7)}
-                  className="p-1.5 hover:bg-slate-50 rounded-lg transition-colors"
-                ><ChevronLeft size={16} /></button>
-                <div className="px-4 flex items-center gap-2">
-                   <Calendar size={14} className="text-primary" />
-                   <span className="text-[10px] font-bold uppercase tracking-widest text-heading">{weekLabel}</span>
-                </div>
-                 <button
-                  onClick={() => changeWeek(7)}
-                  disabled={currentWeek >= currentSystemWeek}
-                  className={cn(
-                    "p-1.5 rounded-lg transition-colors",
-                    currentWeek >= currentSystemWeek
-                      ? "text-slate-300 cursor-not-allowed"
-                      : "hover:bg-slate-50"
-                  )}
-                  aria-label="Next week" title={currentWeek >= currentSystemWeek ? 'Future weeks are locked' : 'Next week'}
-                ><ChevronRight size={16} /></button>
-             </div>
-             <button className="btn-secondary px-3 py-2" disabled={saving} onClick={()=>{resetBackendCheck();blocked.current=false;++generation.current;setLoaded(false);setLoadedOwner(null);setActiveRemark(null);setScopeRevision(value=>value+1);}}>Reload work</button>
-             {(status === 'Draft' || status === 'Rejected') ? (
-               <>
-                 <button
-                    onClick={handleSaveDraft}
-                    disabled={isFutureWeek||!editable()||hasInvalidHours||hasInvalidEvidence||hasInvalidReference||hasInvalidSource}
-                    className="hidden sm:flex btn-secondary py-2.5 px-5 items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                 >
-                    <Save size={14} /> Save Draft
-                 </button>
-                 <button
-                  onClick={handleSubmit}
-                  disabled={isFutureWeek||getWeekEnding(currentWeek)>serverDate||!editable()||hasInvalidHours||hasInvalidEvidence||hasInvalidReference||hasInvalidSource}
-                  className="btn-primary py-2.5 px-5 flex items-center gap-2 shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed"
-                 >
-                    <Send size={14} /> Submit for Approval
-                 </button>
-               </>
-             ) : (
-               <Badge variant={status === 'Approved' ? 'success' : 'neutral'} className="py-2.5 px-5">
-                 {status === 'Submitted' ? 'Awaiting Review' : status}
-               </Badge>
-             )}
-          </div>
-        }
-      />
-
       {notice && (
-        <NoticeBanner
-          type={notice.type}
-          title="Timesheet"
-          message={notice.message}
-          onClose={() => setNotice(null)}
-          className="mt-6"
-        />
+        <div role={notice.type === 'success' ? 'status' : 'alert'}>
+          <NoticeBanner type={notice.type}
+            title={termTitle('worklog')}
+            message={notice.message}
+            onClose={loaded ? () => setNotice(null) : undefined} />
+        </div>
       )}
 
       {status === 'Rejected' && rejectionNote && (
@@ -455,44 +537,39 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
             <div className="flex-1">
               <h4 className="text-sm font-bold text-rose-900">Timesheet Sent Back for Correction</h4>
               <p className="text-xs text-rose-700 mt-1 font-medium italic">"{rejectionNote}"</p>
-              <p className="text-[10px] text-rose-500 font-bold uppercase tracking-widest mt-2">Action Required: Revise the entries and resubmit for approval.</p>
+              <p className="mt-2 text-sm font-medium text-rose-900">Revise the entries and resubmit for approval.</p>
             </div>
           </div>
         </div>
       )}
 
-      <section aria-label="Capture presentation" className="my-4 flex flex-wrap items-center gap-4">
-        <label>Capture mode <select aria-label="Capture mode" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={mode||''} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setMode(event.target.value as CaptureMode);}}>
+      <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
+        <label className="w-full min-w-0 text-xs font-medium sm:w-44">Capture mode <select className="entry-control mt-1" aria-label="Capture mode" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={mode||''} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setMode(event.target.value as CaptureMode);}}>
           {!mode&&<option value="">Not configured</option>}{modes?.enabledModes.map(value=><option key={value} value={value}>{value==='weekly'?'Weekly grid':'Daily entry'}</option>)}
         </select></label>
-        {mode==='daily'&&<label>Work date <select aria-label="Work date" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={dailyIndex} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setDailyIndex(Number(event.target.value));}}>{allDays.map((day,index)=><option key={day} value={index}>{day} {toIsoDate(shiftDate(currentWeek,index-2))}</option>)}</select></label>}
-        <p>Daily and weekly views share one whole-header submission and approval. Submitted headers cannot end after {serverDate} (UTC).</p>
+        {mode==='daily'&&<label className="w-full min-w-0 text-xs font-medium sm:w-60">Work date <select className="entry-control mt-1" aria-label="Work date" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={dailyIndex} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setDailyIndex(Number(event.target.value));}}>{allDays.map((day,index)=><option key={day} value={index}>{day} {toIsoDate(shiftDate(currentWeek,index-2))}</option>)}</select></label>}
+        <p className="min-w-[min(100%,14rem)] flex-1 self-center leading-6">Use the note button beside each day for remarks, references and evidence. Client misc tasks require remarks.</p>
         {loaded&&!mode&&<p role="status">No capture modes enabled. Ask an authorized administrator to configure modes explicitly.</p>}
       </section>
       <fieldset disabled={!editable()} className="min-w-0">
-      <div className="mt-8 bg-white border border-border-light rounded-3xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead className="bg-slate-50 border-b border-border-light">
-              <tr>
-                <th className="py-5 px-8 text-[10px] font-bold text-gray-400 uppercase tracking-widest min-w-[120px]">Work Type</th>
-                <th className="py-5 px-8 text-[10px] font-bold text-gray-400 uppercase tracking-widest min-w-[280px]">Assignment / Client Context</th>
-                {days.map((day, i) => (
-                  <th key={day} className="py-5 px-4 text-[10px] font-bold text-center uppercase tracking-widest border-l border-gray-100">
-                    <div className="text-gray-400">{day}</div>
-                    <div className="text-heading mt-1">{dates[i]}</div>
-                  </th>
-                ))}
-                <th className="py-5 px-8 text-[10px] font-bold text-gray-400 uppercase tracking-widest min-w-[200px] border-l border-gray-100">Notes / Remarks</th>
-                <th className="py-5 px-8 text-[10px] font-bold text-right uppercase tracking-widest border-l border-gray-100 bg-orange-50/30 text-primary">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border-light">
-              {visibleRows.map((row) => (
-                <tr key={row.id} className="group hover:bg-slate-50/30 transition-colors">
-                  <td className="py-5 px-8">
-                    <select
-                      className="w-full bg-transparent text-[10px] font-bold text-slate-500 uppercase tracking-wider focus:outline-none cursor-pointer appearance-none"
+        <legend className="sr-only">Work entries</legend>
+        <table aria-label="Work entries" className="entry-table block w-full text-left">
+          <thead className="sr-only">
+            <tr>
+              <th scope="col">Work type</th>
+              <th scope="col">Assignment or client</th>
+              {days.map((day, i) => <th key={day} scope="col">{day} {dates[i]}</th>)}
+              <th scope="col">Row hours</th>
+            </tr>
+          </thead>
+          <tbody className="block space-y-4">
+            {visibleRows.map((row, rowIndex) => (
+              <tr key={row.id} className="entry-row rounded-2xl border border-border-light bg-white p-4 shadow-sm">
+                  <td className="entry-kind">
+                    <span className="entry-label">Work type</span>
+                    <select aria-label={`Work type for entry ${rowIndex + 1}`}
+                      disabled={visibleIndices.some(index=>row.sourceIdentityRecorded?.[index])}
+                      className="entry-control"
                       value={row.workType}
                       onChange={(e) => {
                         const val = e.target.value as WorkType;
@@ -503,25 +580,20 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
                       {workTypes.map(wt => <option key={wt} value={wt}>{wt}</option>)}
                     </select>
                   </td>
-                  <td className="py-5 px-8">
-                    <div className="flex items-center gap-4">
-                      <div className={cn(
-                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border",
-                        row.workType === 'Project Work' ? "bg-orange-50 border-primary/10 text-primary" : "bg-slate-50 border-slate-200 text-slate-400"
-                      )}>
-                        {row.workType === 'Project Work' ? <Briefcase size={16} /> : <Target size={16} />}
-                      </div>
-                      <div className="flex-1 min-w-0">
+                  <td className="entry-context">
+                    <span className="entry-label">{row.workType === 'Project Work' ? termTitle('project') : row.workType === 'Client Misc Task' ? 'Client and task' : 'Context'}</span>
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">
                         {row.workType === 'Project Work' ? (
                           <select
-                            className="w-full bg-transparent text-sm font-bold text-heading focus:outline-none cursor-pointer appearance-none"
+                            className="entry-control" aria-label={`${termTitle('project')} for entry ${rowIndex + 1}`}
                             value={row.projectId} disabled={visibleIndices.some(index=>row.sourceIdentityRecorded?.[index])}
                             onChange={(e) => {
                               const p = assignedProjects.find(pr => pr.id === e.target.value);
                               patchRow(row.id,{projectId:e.target.value,projectName:p?.name||''});
                             }}
                           >
-                            <option value="">{row.projectName}</option>
+                            <option value="">{row.projectName || 'Choose an assignment'}</option>
                             {assignedProjects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                           </select>
                         ) : row.workType==='Client Misc Task' ? (
@@ -529,241 +601,159 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
                             <input
                               type="text"
                               readOnly={visibleIndices.some(index=>row.sourceIdentityRecorded?.[index])} placeholder="Client Name..."
-                              className="w-full bg-transparent text-sm font-bold text-heading outline-none"
+                              className="entry-control" aria-label={`Client for entry ${rowIndex + 1}`}
                               value={(row as any).clientName || ''}
                               onChange={(e) => patchRow(row.id,{clientName:e.target.value})}
                             />
                             <input
                               type="text"
                               readOnly={visibleIndices.some(index=>row.sourceIdentityRecorded?.[index])} placeholder="Misc Task (e.g. Call, Escalation)..."
-                              className="w-full bg-transparent text-[10px] text-slate-400 font-medium outline-none"
+                              className="entry-control" aria-label={`Task for entry ${rowIndex + 1}`}
                               value={row.category || ''}
                               onChange={(e) => patchRow(row.id,{category:e.target.value})}
                             />
                           </div>
                         ) : <p>Non-client work · no project or client</p>}
-                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-0.5">
-                          {row.workType === 'Project Work' ? 'Client Engagement' : row.workType==='Client Misc Task'?'Descriptive client context':'Non-client context'}
-                        </p>
+                        {row.workType === 'Project Work' && row.projectId && (
+                          <p className="mt-1 text-xs sm:hidden">{row.projectName}</p>
+                        )}
                       </div>
                       <button
                         disabled={visibleIndices.some(index=>row.sourceIdentityRecorded?.[index])} aria-label="Remove visible entry" onClick={() => removeRow(row.id)}
-                        className="opacity-0 group-hover:opacity-100 p-2 text-gray-300 hover:text-danger transition-all"
+                        className="shell-action text-body hover:bg-red-50 hover:text-red-800 disabled:opacity-40"
                       >
                         <Trash2 size={14} />
                       </button>
                     </div>
                   </td>
-                  {visibleIndices.map(i => {const hour=row.hours[i];return (
-                    <td key={i} className="py-5 px-4 border-l border-gray-100 relative group/cell">
-                      <div className="relative">
+                  {visibleIndices.map((i, position) => {const hour=row.hours[i];return (
+                    <td key={i} className={cn("entry-day", mode === 'daily' && 'entry-single-day')}>
+                      <span className="entry-label">{allDays[i]} <span className="font-normal">{dates[position]}</span></span>
+                      <div className="flex min-w-0 items-center gap-1">
                         <input
-                          type="text"
+                          type="text" inputMode="decimal"
+                          aria-label={`${allDays[i]} hours for entry ${rowIndex + 1}`}
                           value={hourDrafts[`${row.id}:${i}`]??(row.exactHours?.[i]&&row.exactHours[i]!=='0'?row.exactHours[i]:hour === 0 ? '' : String(hour))}
                           aria-invalid={parseCaptureHourInput(hourDrafts[`${row.id}:${i}`]??row.exactHours?.[i]??String(hour))===null}
                           readOnly={Boolean(row.sourceIdentityRecorded?.[i])} placeholder="0.0"
                           onChange={(e) => updateHours(row.id, i, e.target.value)}
                           className={cn(
-                            "w-full bg-white border border-slate-200 rounded-lg py-3 text-center text-sm font-bold text-heading focus:ring-2 focus:ring-primary/20 outline-none transition-all shadow-sm pr-6",
+                            "entry-control px-1 text-center font-semibold tabular-nums aria-invalid:border-red-700",
                             row.remarks[i] && "border-primary/30",
                             (row.workType === 'Client Misc Task' && hour > 0 && !row.remarks[i]) && "border-rose-300 ring-rose-100"
                           )}
                         />
                         <button
-                          aria-label={`Edit ${allDays[i]} remark`} onClick={() => {if(editable())setActiveRemark({rowId: row.id, dayIdx: i});}}
-                          className={cn(
-                            "absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all",
-                            row.remarks[i] ? "text-primary opacity-100" : "text-slate-200 opacity-40 hover:opacity-100 hover:text-primary"
-                          )}
-                        >
-                          <MessageSquare size={12} />
+                          type="button" aria-label={`Edit ${allDays[i]} remark`} aria-haspopup="dialog"
+                          title={row.remarks[i] || 'Add remarks, reference or evidence'}
+                          onClick={event => {
+                            if (!editable()) return;
+                            remarkTrigger.current = event.currentTarget;
+                            setActiveRemark({rowId: row.id, dayIdx: i});
+                          }}
+                          className={cn("shell-action hover:bg-bg-secondary", row.remarks[i] ? "bg-slate-dark text-white hover:bg-heading" : "text-body")}>
+                          <MessageSquare size={17} />
                         </button>
                       </div>
-                      {categoryDays[i]?.enabled&&<><label className="block text-xs">Category {allDays[i]}<select aria-label={`Category ${allDays[i]}`} className="block w-full rounded border p-1" disabled={!editable()||Boolean(row.sourceIdentityRecorded?.[i])} value={row.categoryCodes?.[i]??''} onChange={e=>{
+                      {row.remarks[i] && <p className="mt-1 whitespace-pre-wrap text-xs">{row.remarks[i]}</p>}
+                      {categoryDays[i]?.enabled&&<><label className="mt-1 block min-w-0 text-xs">Category {allDays[i]}<select aria-label={`Category ${allDays[i]}`} className="block w-full rounded border p-1" disabled={!editable()||Boolean(row.sourceIdentityRecorded?.[i])} value={row.categoryCodes?.[i]??''} onChange={e=>{
                         const choice=categoryDays[i].categories.find(c=>c.code===e.target.value);setRows(current=>current.map(r=>r.id===row.id?{...r,categoryCodes:r.hours.map((_:number,j:number)=>j===i?choice?.code??null:r.categoryCodes?.[j]??null),categoryReferences:r.hours.map((_:number,j:number)=>j===i?null:r.categoryReferences?.[j]??null),categoryLabels:r.hours.map((_:number,j:number)=>j===i?choice?.label??null:r.categoryLabels?.[j]??null),billables:r.hours.map((_:number,j:number)=>j===i?choice?.billability==='non_billable'?false:r.billables?.[j]??r.billable:r.billables?.[j]??null)}:r));
                       }}><option value="">Choose category explicitly</option>{categoryDays[i].categories.filter(c=>c.contexts.includes(categoryContext(row.workType))).map(c=><option key={c.code} value={c.code}>{c.label} ({c.code})</option>)}</select></label>
                       {categoryDays[i].categories.find(c=>c.code===row.categoryCodes?.[i])?.billability==='project_bound'&&<label className="block text-xs"><input type="checkbox" aria-label={`Billable ${allDays[i]}`} disabled={!editable()||Boolean(row.sourceIdentityRecorded?.[i])} checked={row.billables?.[i]??row.billable} onChange={e=>setRows(current=>current.map(r=>r.id===row.id?{...r,billables:r.hours.map((_:number,j:number)=>j===i?e.target.checked:r.billables?.[j]??null)}:r))}/>Request billable within project/assignment eligibility</label>}</>}
-                      <WorkCategory value={row.categoryReferences?.[i]} code={row.categoryCodes?.[i]}/>
+                      {captureCellPresent(row,i,hourDrafts) && <WorkCategory value={row.categoryReferences?.[i]} code={row.categoryCodes?.[i]}/>}
                       <WorkSourceIdentity value={row.sourceIdentities?.[i]}/><WorkReference value={row.workReferences?.[i]}/><EvidenceLink value={row.evidenceUrls?.[i]}/>
                     </td>
                   );})}
-                  <td className="py-5 px-4 border-l border-gray-100">
-                    <input
-                      type="text"
-                      placeholder="Overall activity notes..."
-                      className="w-full bg-slate-50 border border-slate-100 rounded-lg py-2 px-3 text-[11px] font-medium text-heading placeholder:text-slate-300 outline-none focus:bg-white focus:border-primary/20 transition-all"
-                      value={row.rowRemark || ''}
-                      onChange={(e) => patchRow(row.id,{rowRemark:e.target.value})}
-                    />
-                  </td>
-                  <td className="py-5 px-8 text-right font-mono font-bold text-primary bg-orange-50/10 border-l border-gray-100">
-                    {rowTotal(row)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="bg-slate-50 border-t-2 border-border-light font-bold">
-              <tr>
-                <td colSpan={2} className="py-6 px-8 flex items-center gap-4">
-                  <button
-                    onClick={() => addRow('Project Work')}
-                    className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-primary hover:text-orange-600 transition-colors"
-                  >
-                    <Plus size={14} /> Add Project Entry
-                  </button>
-                  <button
-                    onClick={() => addRow('Client Misc Task')}
-                    className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-blue-600 hover:text-blue-700 transition-colors"
-                  >
-                    <Plus size={14} /> Add Client Misc Task
-                  </button>
-                </td>
-                {visibleIndices.map(i => (
-                  <td key={i} className="py-6 px-4 text-center text-heading border-l border-gray-100">
-                    {sumHours(rows.map(row=>captureCellHours(row,i,hourDrafts)))}
-                  </td>
-                ))}
-                <td className="py-6 px-8 border-l border-gray-100 bg-slate-50/50"></td>
-                <td className="py-6 px-8 text-right text-xl text-primary border-l border-gray-100 bg-orange-50/30">
-                  {canonicalHours(totalHours)}
-                </td>
+                  <td className="entry-total text-right text-lg font-semibold tabular-nums text-heading"
+                    aria-label={`Entry ${rowIndex + 1}, ${canonicalHours(rowTotal(row))} hours this week`}>{canonicalHours(rowTotal(row))}</td>
               </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-
+            ))}
+          </tbody>
+        </table>
+        {loaded && mode && !visibleRows.length && (
+          <p className="rounded-xl border border-dashed border-border-light bg-white p-5 text-center">No entries in this view.</p>
+        )}
+        {editable() && <div className="mt-4 flex flex-wrap gap-2">
+          <button onClick={() => addRow('Project Work')} className="entry-add"><Plus size={16} /> Add Project Entry</button>
+          <button onClick={() => addRow('Client Misc Task')} className="entry-add"><Plus size={16} /> Add Client Misc Task</button>
+          <button onClick={() => addRow('Non-client Work')} className="entry-add"><Plus size={16} /> Add Non-client Work</button>
+        </div>}
       </fieldset>
+      {loaded && mode && (
+        <section aria-label="Daily hours" className="flex flex-wrap gap-x-6 gap-y-2 rounded-xl border border-border-light bg-white p-4">
+          {visibleIndices.map(i => (
+            <div className="flex flex-wrap gap-2" key={i}>
+              <span>{allDays[i]}</span>
+              <strong className="font-semibold tabular-nums text-heading">{canonicalHours(sumHours(rows.map(row => captureCellHours(row,i,hourDrafts))))}h</strong>
+            </div>
+          ))}
+        </section>
+      )}
       {hasInvalidHours&&<p role="alert">Correct invalid hours before saving. Use a decimal quantity from 0 to 24; invalid values have not changed the work totals.</p>}
       {hasInvalidSource&&<p role="alert">Provide both exact source identity fields, or leave both blank before capture. Recorded source-linked content is create-only.</p>}
       {hasInvalidReference&&<p role="alert">Use a single-line work reference of at most 200 characters without control characters.</p>}
       {hasInvalidEvidence&&<p role="alert">Use an absolute HTTP or HTTPS evidence URL of at most 2048 characters without embedded credentials.</p>}
-      <button type="button" className="rounded border p-2" disabled={!editable()} onClick={()=>addRow('Non-client Work')}>Add Non-client Work</button>
       {preservedEntries.length>0&&<section aria-label="Preserved off-grid entries" className="mt-4 rounded-xl border p-4"><p>{preservedEntries.length} existing entries are outside this compatibility grid or have zero hours. They are retained unchanged on save and included in totals.</p>{preservedEntries.map(entry=><p key={entry.id}>{entry.date}: {canonicalHours(entry.hoursExact??entry.hours)}h, {entry.projectName||entry.clientName||entry.workType}, {entry.remark||'No comment'} <WorkCategory value={entry.categoryReference} code={entry.categoryCode}/><WorkSourceIdentity value={entry.sourceIdentity}/><WorkReference value={entry.workReference}/><EvidenceLink value={entry.evidenceUrl}/></p>)}</section>}
       {hiddenCells.length>0&&<section aria-label="Preserved unseen entries" className="mt-4 rounded-xl border p-4"><p>These cells are outside the current view and remain in the same whole-header save. Change their context only in a view that includes their dates.</p>{hiddenCells.map(({row,index})=><p key={`${row.id}:${index}`}>{toIsoDate(shiftDate(currentWeek,index-2))}: {captureCellText(row,index,hourDrafts)}h, {row.projectName||row.clientName||row.workType}, {row.category||'No category'}, {row.remarks[index]||'No comment'} <WorkCategory value={row.categoryReferences?.[index]} code={row.categoryCodes?.[index]}/><WorkSourceIdentity value={row.sourceIdentities?.[index]}/><WorkReference value={row.workReferences?.[index]}/><EvidenceLink value={row.evidenceUrls?.[index]}/></p>)}</section>}
-      {!loaded&&<p role="status">Work is not ready for editing. Reload this page after checking connection and access.</p>}
+      {!showAssuranceFirst && assurancePanel}
+      {!loaded && !notice && <p role="status">Loading work entries…</p>}
       {saving&&<p role="status">Saving work…</p>}
-      {/* Remark Input Modal/Overlay */}
       {activeRemark && (
-        <div role="dialog" aria-label="Entry remarks" aria-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/20 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-border-light w-full max-w-sm max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200">
-            <div className="p-4 bg-slate-50 border-b border-border-light flex justify-between items-center">
-              <div>
-                <h4 className="text-xs font-bold text-heading">Entry Remarks</h4>
-                <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">
-                  {allDays[activeRemark.dayIdx]} • {rows.find(r => r.id === activeRemark.rowId)?.projectName}
+        <dialog ref={remarkDialog} aria-label="Entry remarks"
+          onCancel={event => { event.preventDefault(); closeRemark(); }}
+          className="fixed inset-0 m-auto max-h-[90dvh] w-[min(30rem,calc(100vw-2rem))] max-w-none overflow-y-auto rounded-2xl border border-border-light bg-white text-body shadow-xl backdrop:bg-black/45">
+            <div className="flex items-start justify-between gap-3 border-b border-border-light bg-bg-secondary p-4">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold text-heading">Entry remarks</h2>
+                <p className="mt-1 text-sm">
+                  {allDays[activeRemark.dayIdx]} · {remarkRow?.projectName || remarkRow?.clientName || remarkRow?.workType}
                 </p>
               </div>
-              <button aria-label="Close entry remarks" onClick={() => setActiveRemark(null)} className="p-1 hover:bg-white rounded-lg transition-colors">
-                <X size={16} className="text-slate-400" />
+              <button aria-label="Close entry remarks" onClick={closeRemark} className="shell-action hover:bg-white">
+                <X size={18} />
               </button>
             </div>
             <div className="p-4">
-              <p className="text-[9px] font-bold text-rose-500 uppercase mb-2">Remarks mandatory for Client Misc Tasks</p>
-              <textarea
-                autoFocus disabled={!editable()||Boolean(rows.find(row=>row.id===activeRemark.rowId)?.sourceIdentityRecorded?.[activeRemark.dayIdx])}
-                className="w-full h-32 bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm text-heading placeholder:text-slate-300 focus:ring-2 focus:ring-primary/20 outline-none transition-all resize-none shadow-inner"
+              <label htmlFor="daily-remark" className="mb-2 block text-sm font-medium text-heading">
+                Remark {remarkRow?.workType === 'Client Misc Task' ? '(required for submission)' : ''}
+              </label>
+              <textarea id="daily-remark"
+                disabled={!editable()||Boolean(remarkRow?.sourceIdentityRecorded?.[activeRemark.dayIdx])}
+                className="h-28 w-full rounded-lg border border-border-light p-3 text-base text-heading sm:text-sm"
                 placeholder="Describe your work for this day in detail..."
-                value={rows.find(r => r.id === activeRemark.rowId)?.remarks[activeRemark.dayIdx] || ''}
+                value={remarkRow?.remarks[activeRemark.dayIdx] || ''}
                 onChange={(e) => updateRemark(activeRemark.rowId, activeRemark.dayIdx, e.target.value)}
               />
               <label className="block mt-3 text-sm">Task / ticket / milestone reference (optional)
-                <input type="text" maxLength={400} disabled={!editable()||Boolean(rows.find(row=>row.id===activeRemark.rowId)?.sourceIdentityRecorded?.[activeRemark.dayIdx])} placeholder="Task ID, ticket ID or milestone label"
+                <input type="text" maxLength={400} disabled={!editable()||Boolean(remarkRow?.sourceIdentityRecorded?.[activeRemark.dayIdx])} placeholder="Task ID, ticket ID or milestone label"
                   className="w-full border rounded-lg p-2 mt-1 text-sm"
-                  value={rows.find(row=>row.id===activeRemark.rowId)?.workReferences?.[activeRemark.dayIdx]??''}
-                  aria-invalid={!workReferenceIsValid(rows.find(row=>row.id===activeRemark.rowId)?.workReferences?.[activeRemark.dayIdx]??null)}
+                  value={remarkRow?.workReferences?.[activeRemark.dayIdx]??''}
+                  aria-invalid={!workReferenceIsValid(remarkRow?.workReferences?.[activeRemark.dayIdx]??null)}
                   onChange={event=>updateReference(activeRemark.rowId,activeRemark.dayIdx,event.target.value)}/>
               </label>
               <p className="text-xs mt-1">Up to 200 characters. An empty reference clears it.</p>
               <label className="block mt-3 text-sm">Evidence URL (optional)
-                <input type="url" maxLength={2048} disabled={!editable()||Boolean(rows.find(row=>row.id===activeRemark.rowId)?.sourceIdentityRecorded?.[activeRemark.dayIdx])} placeholder="https://example.test/work-reference"
+                <input type="url" maxLength={2048} disabled={!editable()||Boolean(remarkRow?.sourceIdentityRecorded?.[activeRemark.dayIdx])} placeholder="https://example.test/work-reference"
                   className="w-full border rounded-lg p-2 mt-1 text-sm"
-                  value={rows.find(row=>row.id===activeRemark.rowId)?.evidenceUrls?.[activeRemark.dayIdx]??''}
-                  aria-invalid={!evidenceUrlIsValid(rows.find(row=>row.id===activeRemark.rowId)?.evidenceUrls?.[activeRemark.dayIdx]??null)}
+                  value={remarkRow?.evidenceUrls?.[activeRemark.dayIdx]??''}
+                  aria-invalid={!evidenceUrlIsValid(remarkRow?.evidenceUrls?.[activeRemark.dayIdx]??null)}
                   onChange={event=>updateEvidence(activeRemark.rowId,activeRemark.dayIdx,event.target.value)}/>
               </label>
               <p className="text-xs mt-1">An empty URL clears this entry's link. The link is stored without a preview.</p>
-              <fieldset disabled={!editable()||Boolean(rows.find(row=>row.id===activeRemark.rowId)?.sourceIdentityRecorded?.[activeRemark.dayIdx])} className="mt-3 space-y-2">
+              <fieldset disabled={!editable()||Boolean(remarkRow?.sourceIdentityRecorded?.[activeRemark.dayIdx])} className="mt-3 min-w-0 space-y-2">
                 <legend className="text-sm font-semibold">Source identity (optional)</legend>
-                <label className="block text-sm">Source namespace<input className="w-full border rounded-lg p-2 mt-1" maxLength={128} value={rows.find(row=>row.id===activeRemark.rowId)?.sourceIdentities?.[activeRemark.dayIdx]?.namespace??''} onChange={event=>updateSource(activeRemark.rowId,activeRemark.dayIdx,'namespace',event.target.value)}/></label>
-                <label className="block text-sm">External worklog ID<input className="w-full border rounded-lg p-2 mt-1" maxLength={400} value={rows.find(row=>row.id===activeRemark.rowId)?.sourceIdentities?.[activeRemark.dayIdx]?.externalId??''} onChange={event=>updateSource(activeRemark.rowId,activeRemark.dayIdx,'externalId',event.target.value)}/></label>
+                <label className="block text-sm">Source namespace<input className="w-full border rounded-lg p-2 mt-1" maxLength={128} value={remarkRow?.sourceIdentities?.[activeRemark.dayIdx]?.namespace??''} onChange={event=>updateSource(activeRemark.rowId,activeRemark.dayIdx,'namespace',event.target.value)}/></label>
+                <label className="block text-sm">External worklog ID<input className="w-full border rounded-lg p-2 mt-1" maxLength={400} value={remarkRow?.sourceIdentities?.[activeRemark.dayIdx]?.externalId??''} onChange={event=>updateSource(activeRemark.rowId,activeRemark.dayIdx,'externalId',event.target.value)}/></label>
               </fieldset>
               <p className="text-xs mt-1">Enter exact, case-sensitive values. These are user-entered keys without provider verification. After saving, linked work cannot be changed, cleared or moved here. Leave both blank for ordinary editable work.</p>
-              <button
-                onClick={() => setActiveRemark(null)}
-                className="w-full mt-4 btn-primary py-3 text-xs font-bold shadow-lg shadow-primary/20"
-              >
+              <p className="mt-4 text-sm font-medium">Add hours for this day and save the draft or submit the week to keep your changes.</p>
+              <button onClick={closeRemark} className="entry-submit mt-4 w-full">
                 Save Daily Remark
               </button>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
 
-      <div className="mt-8 grid grid-cols-1 lg:grid-cols-4 gap-6">
-         <div className="bg-white border border-border-light rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center gap-3 mb-4">
-               <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-dark">
-                  <Clock size={20} />
-               </div>
-               <h4 className="text-sm font-bold tracking-tight">Total Client Hours</h4>
-            </div>
-            <div className="flex items-end gap-2">
-               <span className="text-3xl font-black text-heading leading-none tabular-nums">{canonicalHours(totalHours)}</span>
-               <span className="text-xs font-bold text-gray-400 mb-1">HOURS</span>
-            </div>
-            <div className="mt-4 space-y-2">
-               <div className="flex justify-between items-end">
-                  <p className="text-xs text-body">Project Hours</p>
-                  <p className="text-xs font-bold text-primary">{canonicalHours(projectHours)}h</p>
-               </div>
-               <div className="flex justify-between items-end">
-                  <p className="text-xs text-body">Client Misc Hours</p>
-                  <p className="text-xs font-bold text-blue-600">{canonicalHours(miscHours)}h</p>
-               </div>
-               <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-primary"
-                    style={{ width: `${Math.min((Number(projectHours) / (Number(totalHours) || 1)) * 100, 100)}%` }}
-                  />
-               </div>
-            </div>
-         </div>
-
-         <div className="lg:col-span-2 bg-slate-dark text-white rounded-2xl p-6 shadow-sm flex flex-col justify-between">
-            <div className="flex justify-between items-start">
-               <div className="flex items-center gap-3">
-                  <AlertCircle size={18} className="text-primary" />
-                  <h4 className="text-sm font-bold tracking-tight">System Guidance</h4>
-               </div>
-               <Badge variant="neutral" className="border-white/20 bg-white/10 text-white">Server capture policy</Badge>
-            </div>
-            <p className="text-xs text-white/50 mt-4 leading-relaxed font-medium">{`
-               Log only client/project-related effort. Internal ${productConfig.organizationName} activities should not be submitted here.
-               Effective capture increments, all-work daily/Weekly limits and required comments are validated by the server. Client Misc Task remarks remain required by this grid.
-               Every timesheet is reviewed directly by your ${productConfig.terminology.regionalOwner} for actual utilization reporting.
-            `}</p>
-         </div>
-
-         <div className="bg-white border border-border-light rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center gap-3 mb-4">
-               <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-dark">
-                  <ShieldCheck size={20} />
-               </div>
-               <h4 className="text-sm font-bold tracking-tight">Approval Status</h4>
-            </div>
-            <div className="space-y-4">
-               <div>
-                  <Badge variant="neutral">Draft Status</Badge>
-                  <p className="text-[10px] text-slate-400 font-bold uppercase mt-2">Week Ending: {getWeekEnding(currentWeek)}</p>
-               </div>
-               <div className="pt-4 border-t border-slate-50">
-                  <p className="text-xs font-bold text-heading">{`Reviewer: ${productConfig.terminology.regionalOwner}`}</p>
-                  <p className="text-[10px] text-slate-400 font-medium">Approved hours directly affect actual utilization.</p>
-               </div>
-            </div>
-         </div>
-      </div>
     </div>
   );
 };

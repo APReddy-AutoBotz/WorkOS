@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { FinancialPeriodOutcome, samePeriod, type PeriodCheck } from './FinancialPeriodOutcome';
 import { api, ApiClientError } from '../../services/apiClient';
 import {
   captureOrganizationProfileContext,
@@ -36,7 +37,29 @@ const identity = {
 };
 const list = z.object({ ...identity, periods: z.array(period).max(3) }).strict();
 const receipt = z.object({ ...identity, period }).strict();
+const transitions = {
+  lock: {
+    label: 'Financially lock period',
+    target: 'Financially Locked',
+    impact: 'New valuations are blocked. An authorized reviewer can reopen the period for valuation.',
+  },
+  reopen: {
+    label: 'Reopen for financial valuation',
+    target: 'Approval Closed',
+    impact: 'Reopening permits valuation of approved work. Submissions and approval decisions stay closed.',
+  },
+  close: {
+    label: 'Permanently close period',
+    target: 'Closed',
+    impact: 'This permanently closes the period. It cannot be reopened for submissions, approvals or valuation.',
+  },
+} as const;
+type Transition = keyof typeof transitions;
+
 export function FinancialPeriodControl() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [check, setCheck] = useState<PeriodCheck | null>(null);
+  const [review, setReview] = useState<Transition | null>(null);
   const [date, setDate] = useState(''),
     [reason, setReason] = useState(''),
     [selected, setSelected] = useState('');
@@ -47,6 +70,8 @@ export function FinancialPeriodControl() {
     owner = useRef<OrganizationProfileContext | null>(null),
     inFlight = useRef(false);
   const clear = () => {
+    setCheck(null);
+    setReview(null);
     ++gen.current;
     owner.current = null;
     inFlight.current = false;
@@ -84,10 +109,21 @@ export function FinancialPeriodControl() {
       ? hasRatePermission('periods.financial_reopen')
       : ['Open', 'Submission Closed', 'Approval Closed'].includes(current.status));
   const canClose = current && current.status !== 'Closed';
-  const run = async (action?: 'lock' | 'reopen' | 'close') => {
-    if (inFlight.current) return;
-    if (owner.current && !isOrganizationProfileContextCurrent(owner.current)) {
+  const allowed = (action: Transition) => action === 'close'
+    ? canClose
+    : canAct && action === (reopen ? 'reopen' : 'lock');
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (review && element) {
+      element.showModal();
+      return () => element.close();
+    }
+  }, [review]);
+  const run = async (action?: Transition | 'verify') => {
+    if (inFlight.current || (action === 'verify') !== Boolean(check)) return;
+    if ((action && !owner.current) || (owner.current && !isOrganizationProfileContextCurrent(owner.current))) {
       clear();
+      setNotice('Access changed. Inspect the period again.');
       return;
     }
     const sequence = ++gen.current,
@@ -101,8 +137,8 @@ export function FinancialPeriodControl() {
     setBusy(true);
     setNotice('');
     try {
-      if (action) {
-        if (!current || !data || !(action === 'close' ? canClose : canAct) || reason.trim().length < 3) return;
+      if (action && action !== 'verify') {
+        if (!current || !data || !allowed(action) || reason.trim().length < 3) return;
         const raw = await api.requestWithContext(
           'POST',
           base + '/' + encodeURIComponent(current.id) + '/transitions',
@@ -120,15 +156,16 @@ export function FinancialPeriodControl() {
           result.ownerKey !== data.ownerKey ||
           result.organizationId !== c.scope.organizationId ||
           result.legalEntityId !== c.scope.legalEntityId ||
-          result.period.id !== current.id ||
+          !samePeriod(result.period, current) ||
           result.period.revision !== current.revision + 1 ||
-          result.period.status !== { reopen: 'Approval Closed', lock: 'Financially Locked', close: 'Closed' }[action]
+          result.period.status !== transitions[action].target
         )
           throw new Error();
         setData({ ...data, periods: data.periods.map((p) => (p.id === current.id ? result.period : p)) });
         setReason('');
         setNotice(current.code + ' is now ' + result.period.status + '.');
       } else {
+        if (check) setCheck({ ...check, observed: undefined });
         setData(null);
         setSelected('');
         setReason('');
@@ -143,21 +180,52 @@ export function FinancialPeriodControl() {
         if (
           result.organizationId !== c.scope.organizationId ||
           result.legalEntityId !== c.scope.legalEntityId ||
+          new Set(result.periods.map((p) => p.id)).size !== result.periods.length ||
           result.periods.some((p) => p.startsOn > date || p.endsOn < date)
         )
           throw new Error();
-        setData(result);
+        if (!check) {
+          setData(result);
+          return;
+        }
+        const observed = result.periods.find((p) => p.id === check.before.id);
+        if (result.ownerKey !== check.ownerKey || !observed || !samePeriod(observed, check.before) ||
+            observed.revision < check.before.revision ||
+            (observed.revision === check.before.revision && observed.status !== check.before.status)) {
+          throw new Error();
+        }
+        setCheck({ ...check, observed });
+        if (observed.revision === check.before.revision) {
+          setNotice('The inspected revision is unchanged. Check again before making another request.');
+        } else if (observed.revision === check.before.revision + 1 && observed.status === check.target) {
+          setNotice('The current status and revision match the requested change. This check cannot identify the writer.');
+        } else {
+          setNotice('The period changed since inspection. Review the latest revision and audit history.');
+        }
       }
     } catch (e) {
-      if (sequence === gen.current) {
-        setData(null);
-        setSelected('');
-        setReason('');
-        setNotice(
-          e instanceof ApiClientError && e.status === 403
-            ? 'Access to the period changed.'
-            : 'Reload the period to verify its current state.',
-        );
+      if (sequence !== gen.current) return;
+      const status = e instanceof ApiClientError ? e.status : undefined;
+      if (!isOrganizationProfileContextCurrent(c) || status === 401 || status === 403) {
+        clear();
+        setDate('');
+        setNotice('Access to the period changed.');
+        return;
+      }
+      setData(null);
+      setSelected('');
+      setReason('');
+      if (action && action !== 'verify' && current && data) {
+        const refused = status === 400 || status === 409 || status === 422;
+        setCheck({
+          before: current, target: transitions[action].target, refused,
+          ownerKey: data.ownerKey, organizationId: data.organizationId, legalEntityId: data.legalEntityId,
+        });
+        setNotice(refused ? 'Change refused. Verify the latest revision.' :
+          'The change could not be confirmed. Check the period without repeating the request.');
+      } else {
+        setNotice(check ? 'Unable to verify this period. Check again or return to inspection.' :
+          'Reload the period to verify its current state.');
       }
     } finally {
       if (sequence === gen.current) {
@@ -169,10 +237,14 @@ export function FinancialPeriodControl() {
   return (
     <section
       aria-label="Financial period controls"
-      className="mt-8 space-y-3 rounded-3xl border border-border-light bg-white p-6"
+      className="period-controls space-y-4 rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-6"
     >
       <h2 className="text-lg font-bold">Financial period controls</h2>
-      <fieldset disabled={busy} className="space-y-2">
+      <p className="text-sm">Inspect the reporting date, then review the period and the effect of a change before confirming.</p>
+      {check ? (
+        <FinancialPeriodOutcome check={check} busy={busy} verify={() => void run('verify')} dismiss={clear} />
+      ) : (
+      <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-end gap-4">
         <label>
           Reporting date{' '}
           <input
@@ -197,6 +269,7 @@ export function FinancialPeriodControl() {
                 aria-label="Reporting period"
                 value={selected}
                 onChange={(e) => {
+                  setReview(null);
                   setSelected(e.target.value);
                   setReason('');
                   setNotice('');
@@ -212,7 +285,7 @@ export function FinancialPeriodControl() {
             </label>
           ))}
         {current && (
-          <p>
+          <p className="w-full rounded-lg bg-bg-secondary p-3 text-sm font-semibold text-heading">
             {current.name} · {current.startsOn} through {current.endsOn} · {current.status} · revision{' '}
             {current.revision}
           </p>
@@ -220,31 +293,59 @@ export function FinancialPeriodControl() {
         {(canAct || canClose) && (
           <>
             {reopen && canAct && (
-              <p>
-                Reopening permits valuation of approved work. Submissions and approval decisions stay closed.
-              </p>
+              <p className="w-full text-sm">{transitions.reopen.impact}</p>
             )}
-            <label>
+            <label className="w-full">
               Financial transition reason{' '}
-              <input value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} />
+              <input value={reason} maxLength={1000} onChange={(e) => {
+                setReview(null);
+                setReason(e.target.value);
+              }} />
             </label>
             {canAct && (
               <button
                 type="button"
                 disabled={reason.trim().length < 3}
-                onClick={() => void run(reopen ? 'reopen' : 'lock')}
+                onClick={() => setReview(reopen ? 'reopen' : 'lock')}
               >
-                {reopen ? 'Reopen for financial valuation' : 'Financially lock period'}
+                {transitions[reopen ? 'reopen' : 'lock'].label}
               </button>
             )}
             {canClose && (
-              <button type="button" disabled={reason.trim().length < 3} onClick={() => void run('close')}>
-                Permanently close period
+              <button type="button" className="period-close" disabled={reason.trim().length < 3} onClick={() => setReview('close')}>
+                {transitions.close.label}
               </button>
             )}
           </>
         )}
       </fieldset>
+      )}
+      {review && current && data && (
+        <dialog ref={dialog} aria-labelledby="period-review-title" aria-describedby="period-impact"
+          onCancel={() => setReview(null)}
+          className="m-auto max-h-[90dvh] w-[min(32rem,92vw)] space-y-4 overflow-auto rounded-2xl bg-white p-5 text-sm text-body shadow-xl backdrop:bg-slate-950/50">
+          <h3 id="period-review-title" className="text-lg">{transitions[review].label}</h3>
+          <p id="period-impact" className={review === 'close' ? 'font-semibold text-red-800' : ''}>
+            {transitions[review].impact}
+          </p>
+          <dl className="space-y-3 rounded-xl bg-bg-secondary p-4">
+            <div><dt>Organization / legal entity</dt><dd>{data.organizationId} / {data.legalEntityId}</dd></div>
+            <div><dt>Reporting period</dt><dd>{current.code} · {current.name} · {current.frequency}</dd></div>
+            <div><dt>Dates</dt><dd>{current.startsOn} through {current.endsOn}</dd></div>
+            <div><dt>Revision {current.revision}</dt><dd>{current.status} → {transitions[review].target}</dd></div>
+            <div><dt>Reason</dt><dd className="whitespace-pre-wrap">{reason.trim()}</dd></div>
+          </dl>
+          <div className="flex flex-wrap justify-end gap-3">
+            <button type="button" className="period-cancel" onClick={() => setReview(null)}>Cancel</button>
+            <button type="button" className={review === 'close' ? 'period-close' : ''}
+              disabled={busy || !allowed(review) || reason.trim().length < 3}
+              onClick={() => { setReview(null); void run(review); }}>
+              {review === 'close' ? 'Confirm permanent closure' : review === 'lock' ? 'Confirm lock' : 'Confirm reopening'}
+            </button>
+          </div>
+        </dialog>
+      )}
+      {busy && <p role="status">Checking the reporting period…</p>}
       {notice && <p role="status">{notice}</p>}
     </section>
   );

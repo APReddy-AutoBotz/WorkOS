@@ -188,6 +188,51 @@ try {
     baseCurrency: 'GBP', fiscalYearStart: '04-01', defaultWeekStart: 0,
   });
   await edit(changed);
+  // Measure rendered sRGB pixels, including color-mix() on a buyer's hover state.
+  const buttonColors = () => save().evaluate(async button => {
+    const css = getComputedStyle(button);
+    void css.backgroundColor;
+    await Promise.all(button.getAnimations().map(animation => animation.finished));
+    const canvas = document.createElement('canvas').getContext('2d');
+    const rgb = color => {
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      return Array.from(canvas.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    };
+    const background = rgb(css.backgroundColor);
+    const [r,g,b] = background.map(n => n <= 10 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4);
+    return {background, foreground: rgb(css.color), contrast: 1.05 / (0.2126*r + 0.7152*g + 0.0722*b + 0.05)};
+  });
+  const fallback = await buttonColors();
+  assert.deepEqual(fallback.foreground, [255,255,255]);
+  assert.ok(fallback.contrast >= 4.5, 'default accent contrast ' + fallback.contrast);
+  const primary = page.getByLabel('Primary accent', {exact:true});
+  const secondary = page.getByLabel('Secondary accent', {exact:true});
+  const beforeBrand = await calls();
+  await page.setViewportSize({width:320, height:800});
+  await primary.fill('#777777');
+  await secondary.fill('white');
+  assert.equal(await primary.getAttribute('aria-invalid'), 'true');
+  assert.equal(await secondary.getAttribute('aria-invalid'), 'true');
+  assert.match(await primary.evaluate(el => document.getElementById(el.getAttribute('aria-describedby')).textContent), /4\.47:1.*4\.5:1/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'errors fit at 320px');
+  await page.setViewportSize({width:1100, height:900});
+  assert.equal(await save().isDisabled(), true);
+  await page.getByRole('form', {name:'Organization profile editor'}).evaluate(form => form.requestSubmit());
+  await expectNoDispatch(beforeBrand, 'invalid colors must not be submitted');
+  await primary.fill('#767676');
+  assert.equal(await primary.getAttribute('aria-invalid'), 'false');
+  assert.equal(await save().isDisabled(), true, 'both colors must validate');
+  await secondary.fill('');
+  assert.equal(await save().isEnabled(), true, 'removing an override restores the default');
+  assert.deepEqual(await buttonColors(), fallback, 'unsaved edits stay inside the preview');
+  await page.evaluate(() => document.documentElement.style.setProperty('--color-primary','#123456'));
+  assert.deepEqual((await buttonColors()).background, [18,52,86]);
+  await save().hover();
+  const hover = await buttonColors();
+  assert.ok(hover.contrast >= 4.5 && hover.background.every((n,i) => n < [18,52,86][i]), 'hover darkens the active accent');
+  await page.mouse.move(0,0);
+  await page.evaluate(() => document.documentElement.style.removeProperty('--color-primary'));
   changed.branding = {primaryAccent:'#334455'};
   await page.getByLabel('Primary accent', {exact:true}).fill(changed.branding.primaryAccent);
   assert.equal(await page.getByLabel('Brand preview').evaluate(el => el.style.borderColor),'rgb(51, 68, 85)');
@@ -513,6 +558,48 @@ try {
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391, `${fieldNames[key]} fits the narrow viewport`);
   }
   await expectNoPrivateError();
+  const currencies = page.getByRole('region',{name:'Exchange rates'});
+  await currencies.getByLabel('Source currency').fill('eur');
+  await currencies.getByLabel('Rate date').fill('2026-04-15');
+  await button('Inspect rate').click();
+  const rates = await pending('fx-read');
+  assert.equal(rates.url,'/api/organization-setup/exchange-rates?fromCurrency=EUR&rateOn=2026-04-15');
+  assert.equal(rates.headers['x-legal-entity-id'],'legal-a');
+  assert.equal(rates.headers.authorization,'Bearer '+fixtureToken);
+  await settle(rates,{baseCurrency:'USD',versions:[]});
+  await currencies.getByLabel('Rate',{exact:true}).fill('1.005000000000');
+  await currencies.getByLabel('Source reference').fill('Synthetic rate bulletin');
+  await currencies.getByLabel('Reason').fill('Record the daily rate');
+  await button('Save rate').click();
+  const rateSave = await pending('fx-save');
+  assert.deepEqual(rateSave.body,{
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:null,requestId:rateSave.body.requestId,
+    rate:'1.005000000000',sourceReference:'Synthetic rate bulletin',reason:'Record the daily rate',
+  });
+  assert.match(rateSave.body.requestId,/^[0-9a-f-]{36}$/);
+  const rate = {...rateSave.body,id:'b7f20083-0914-419b-89ff-adb0887ba637',revision:1,toCurrency:'USD'};
+  await settle(rateSave,{rate});
+  await currencies.getByRole('status').getByText('Exchange-rate revision 1 saved.').waitFor();
+  await currencies.getByText('Rate history').click();
+  await currencies.getByText('1 EUR = 1.005000000000 USD',{exact:false}).waitFor();
+  await currencies.getByLabel('Amount in EUR').fill('-1');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await button('Preview conversion').click();
+  const conversion = await pending('fx-preview');
+  assert.deepEqual(conversion.body,{
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:rate.id,amount:'-1',precision:2,rounding:'HALF_UP',
+  });
+  await settle(conversion,{rate,convertedAmount:'-1.01'});
+  await currencies.getByRole('status').getByText('-1.01 USD').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),true);
+  await button('Preview conversion').click();
+  const oldConversion = await pending('fx-preview',conversion.id);
+  await page.evaluate(() => window.organizationProfileHarness.scope('org-b','legal-b'));
+  await settle(oldConversion,{rate,convertedAmount:'-1.01'});
+  await currencies.waitFor({state:'detached'});
+  assert.equal(await page.getByText('-1.01 USD',{exact:true}).count(),0);
+
   assert.equal(downloads, 0, 'profile maintenance does not add export/download side effects');
   assert.deepEqual(await page.evaluate(() => window.organizationProfileHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'no synthetic request reaches an API socket');

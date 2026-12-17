@@ -56,7 +56,7 @@ try {
   await settle(await pending());
   await page.getByText('No audit records were returned for the selected organization and legal entity.', {exact: true}).waitFor();
   assert.equal(await page.getByRole('alert').count(), 0);
-  assert.equal(await page.getByRole('button', {name: 'Export Logs', exact: true}).isDisabled(), false);
+  assert.equal(await page.getByRole('button', {name: 'Export Logs', exact: true}).isDisabled(), true);
 
   await page.evaluate(() => window.auditHarness.scope('org-synthetic', 'entity-synthetic'));
   await settle(await pending(), [row('current-evidence')]);

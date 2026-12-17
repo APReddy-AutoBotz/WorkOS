@@ -6,6 +6,16 @@ Migration 076 stores one append-only scoped release per order. Its foreign key i
 
 To suspend new releases, withdraw the dedicated release grant and preserve existing receipts.
 
+## Staged release review
+
+WOS-APR-001/002/003/006, WOS-CTR-002, WOS-COM-014 and WOS-INT-002. Migration 152 lets a scoped operator require review before a saved order is released. The policy names an active change owner and up to ten independent accounts with held roles. It applies to the selected order from an explicit UTC date. The order's creator saves a release proposal, confirms the retained amount, dates and warning threshold, and submits it. The database binds the proposal to the order and current contract lifecycle and amendment records.
+
+Saving an eligible proposal prompts the creator and change owner. Submission and stage handoff notify the current independent reviewer. Rejection retains the decision and notifies the creator and owner. An approved proposal enables a separate release action through the existing release permission and independent-author check. A release receipt retains the exact review ID. A changed contract, disabled policy or unavailable owner requires the operator to inspect the current source before proceeding.
+
+The PostgreSQL acceptance uses a populated migration 151 database and verifies legacy replay, release protection, scoped recipients, ordered stages, failed-notice rollback, direct-write refusal, and stale contract evidence. The Chromium journey exercises the commercial workspace and notice inbox through configuration, proposal, review and separate release. Policy is configured per order. Amount-based routing, timed delegation and external delivery are tracked separately.
+
+Retain migration 152, release links and protected review history during rollback. Use a compatible application to disable active policies for orders that must use the prior release path. Rehearse readiness, legacy release and retained-history access on the rollback candidate before promoting it.
+
 ## Assign an approved invoice line
 
 WOS-COM-013 and WOS-RPT-003. Inspect an approved T&M or milestone batch in Invoice CSV export, inspect the line’s order allocation, then enter the released order number and reason. The order must match the contract, the retained contract version, currency and applicable charge date. The server obtains the amount from the immutable invoice line. Assignment requires current invoice preparation and export-view authority, access to the batch’s source evidence, commercial management and purchase-order release authority. Each line can use one order. Unassigned lines remain outside PO balances.

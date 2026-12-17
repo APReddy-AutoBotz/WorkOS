@@ -1,4 +1,6 @@
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {ExchangeRatesPanel} from './ExchangeRatesPanel';
+import {contrastAgainstWhite, isAccessibleAccent, minimumAccentContrast} from '../../shared/brand-colors.mjs';
+import {useEffect, useId, useRef, useState, type FormEvent} from 'react';
 import {Link} from 'react-router-dom';
 import {PageHeader} from '../components/ui/PageHeader';
 import {adminService} from '../services/api';
@@ -23,6 +25,33 @@ const safeError = (error: unknown, saving: boolean) => {
   if (saving && status === 409) return 'Profile was not saved because its effective date conflicts with the latest server version. Reload before making another change.';
   return saving ? 'Save could not be confirmed. Reload profile before trying again.' : 'Organization profile could not be loaded. Check your connection and try again.';
 };
+
+type Branding = NonNullable<OrganizationProfile['branding']>;
+const validAccents = (brand?: Branding) => [brand?.primaryAccent, brand?.secondaryAccent]
+  .every(value => value === undefined || isAccessibleAccent(value));
+
+function AccentField({label, value, onChange}: {label: string; value?: string; onChange: (value: string) => void}) {
+  const id = useId();
+  const contrast = contrastAgainstWhite(value);
+  const invalid = value !== undefined && !isAccessibleAccent(value);
+  // Truncate the displayed ratio so an invalid value never rounds up to a pass.
+  const ratio = contrast === null ? '' : (Math.floor(contrast * 100) / 100).toFixed(2) + ':1';
+  const hint = value === undefined ? 'Using the default color.'
+    : contrast === null ? 'Enter # followed by six hex digits, such as #334455.'
+    : invalid ? `${ratio} against white. Choose a darker color for ${minimumAccentContrast}:1 or higher.`
+    : `${ratio} contrast against white.`;
+  return <div className="min-w-0">
+    <label htmlFor={id} className="text-sm font-semibold text-heading">{label}</label>
+    <div className="relative">
+      <input id={id} className={`${inputClass} pr-12 font-mono aria-invalid:border-red-700`} value={value ?? ''}
+        aria-invalid={invalid} aria-describedby={id + '-contrast'} autoComplete="off" spellCheck={false}
+        placeholder="#334455" onChange={event => onChange(event.target.value)} />
+      {value && !invalid && <span aria-hidden="true" className="absolute right-3 top-1/2 size-6 -translate-y-1/2 rounded-md"
+        style={{backgroundColor:value}} />}
+    </div>
+    <p id={id + '-contrast'} aria-live="polite" className={`mt-1.5 text-sm tabular-nums ${invalid ? 'text-red-800' : 'text-slate-600'}`}>{hint}</p>
+  </div>;
+}
 
 export const OrganizationProfileEditor = () => {
   const generation = useRef(0);
@@ -126,6 +155,7 @@ export const OrganizationProfileEditor = () => {
     // Lock synchronously, before the first await or React rerender. Retained
     // callbacks carry their render generation, not permission to use a new draft.
     if (owner.generation !== state.generation || owner.status !== 'ready' || !owner.draft || !current(owner)) return;
+    if (!validAccents(owner.draft.branding)) return;
     publish({...owner, status: 'saving', message: undefined});
     try {
       const profile = await adminService.updateOrganizationProfile({...owner.draft,branding:owner.draft.branding ?? {}}, owner.context);
@@ -143,6 +173,13 @@ export const OrganizationProfileEditor = () => {
 
   const owned = state.context && current(state);
   const visibleDraft = owned && ['ready', 'saving'].includes(state.status) ? state.draft : undefined;
+  const brand = visibleDraft?.branding;
+  const updateBrand = (key: keyof Branding, value: string) => {
+    const next = {...brand};
+    if (value) next[key] = value;
+    else delete next[key];
+    edit('branding', next);
+  };
   const field = (name: keyof OrganizationProfile, label: string, options: {maxLength?: number; pattern?: string; type?: string} = {}) => <label className="block min-w-0 text-sm font-semibold text-heading" key={name}>
     {label}<input className={inputClass} name={name} value={String(visibleDraft?.[name] ?? '')} required {...options}
       onChange={event => edit(name, event.target.value)} />
@@ -159,7 +196,7 @@ export const OrganizationProfileEditor = () => {
     {owned && state.status === 'loading' && <p role="status">Loading organization profile…</p>}
     {owned && state.message && <p role={state.status === 'ready' && /^Organization profile (saved|scheduled)/.test(state.message) ? 'status' : 'alert'} className="mb-5 rounded-xl border border-slate-300 p-4">{state.message}</p>}
     {visibleDraft && <form onSubmit={save} aria-label="Organization profile editor" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-      <fieldset disabled={state.status === 'saving'}>
+      <fieldset className="min-w-0" disabled={state.status === 'saving'}>
         <legend className="mb-4 text-lg font-bold">Profile details</legend>
         <div className="grid min-w-0 gap-5 sm:grid-cols-2">
           <label className="block min-w-0 text-sm font-semibold">Organization ID<input className={inputClass} value={visibleDraft.organizationId} readOnly /></label>
@@ -177,34 +214,35 @@ export const OrganizationProfileEditor = () => {
           </select></div>
           {field('effectiveFrom', 'Effective from', {type: 'date'})}
         </div>
-        <fieldset id="branding" className="mt-6 grid gap-4 md:grid-cols-2">
-          <legend className="font-semibold text-heading">Branding</legend>
-          <p className="md:col-span-2 text-sm text-slate-600">Use image paths hosted by your deployment. Accent colors must have at least 4.5:1 contrast against white.</p>
+        <fieldset id="branding" className="mt-6 grid min-w-0 gap-4 border-t border-border-light pt-4 md:grid-cols-6">
+          <legend className="pr-3 text-lg font-bold text-heading">Branding</legend>
+          <p className="text-sm text-slate-600 md:col-span-6">Use image paths hosted by your deployment. Accent colors must have at least 4.5:1 contrast against white.</p>
           {([['logoUrl','Logo path'],['compactMarkUrl','Compact mark path'],['faviconUrl','Favicon path'],
-            ['primaryAccent','Primary accent'],['secondaryAccent','Secondary accent'],
             ['emailBrand','Email branding label'],['reportBrand','Report branding label']] as const).map(([key,label]) =>
-            <label key={key} className="text-sm font-semibold">{label}
+            <label key={key} className={`min-w-0 text-sm font-semibold text-heading ${key.endsWith('Url') ? 'md:col-span-2' : 'md:col-span-3'}`}>{label}
               <input className={inputClass} value={visibleDraft.branding?.[key] ?? ''}
-                placeholder={key.endsWith('Url') ? '/brand/asset.svg' : key.endsWith('Accent') ? '#003761' : undefined}
-                onChange={event => {
-                  const next = {...visibleDraft.branding};
-                  if (event.target.value) next[key] = event.target.value;
-                  else delete next[key];
-                  edit('branding',next);
-                }} />
+                placeholder={key.endsWith('Url') ? '/brand/asset.svg' : undefined}
+                onChange={event => updateBrand(key, event.target.value)} />
             </label>)}
-          <div className="md:col-span-2 rounded-lg border p-4" aria-label="Brand preview"
-            style={{borderColor:visibleDraft.branding?.primaryAccent,color:visibleDraft.branding?.secondaryAccent}}>
+          <div className="grid min-w-0 gap-4 md:col-span-6 md:grid-cols-2">
+            <AccentField label="Primary accent" value={brand?.primaryAccent} onChange={value => updateBrand('primaryAccent', value)} />
+            <AccentField label="Secondary accent" value={brand?.secondaryAccent} onChange={value => updateBrand('secondaryAccent', value)} />
+          </div>
+          <div className="min-w-0 rounded-lg border border-l-4 p-4 [overflow-wrap:anywhere] md:col-span-6" role="group" aria-label="Brand preview"
+            style={{borderColor:isAccessibleAccent(brand?.primaryAccent) ? brand?.primaryAccent : 'var(--color-default-primary)',
+              color:isAccessibleAccent(brand?.secondaryAccent) ? brand?.secondaryAccent : 'var(--color-default-heading)'}}>
+            <p className="mb-2 text-sm text-slate-600">{validAccents(brand) ? 'Brand preview' : 'Preview uses defaults for invalid colors.'}</p>
             {visibleDraft.branding?.logoUrl && /^\/(?!\/)[a-zA-Z0-9_./-]+\.(?:svg|png|jpe?g|webp|gif|ico)$/i.test(visibleDraft.branding.logoUrl) &&
               !visibleDraft.branding.logoUrl.split('/').some(part => part === '.' || part === '..') &&
-              <img src={visibleDraft.branding.logoUrl} alt="" className="mb-2 h-8" />}
+              <img src={visibleDraft.branding.logoUrl} alt="" className="mb-2 h-8 max-w-full object-contain object-left" />}
             <strong>{visibleDraft.productDisplayName}</strong> · {visibleDraft.name}
           </div>
         </fieldset>
-        <p className="mt-5 text-sm text-slate-600">Use an effective date on or after the latest saved version. Saving on the same date updates that version; earlier dates can conflict. Reload returns the currently effective profile, not a future scheduled version.</p>
-        <button className={`${buttonClass} mt-5 bg-primary text-white`} type="submit">{state.status === 'saving' ? 'Saving profile…' : 'Save profile'}</button>
+        <p className="mt-5 text-sm text-slate-600">Use an effective date on or after the latest saved version. Saving on the same date updates that version. Reload returns the profile in effect today.</p>
+        <button className="btn-primary mt-5 min-h-11" disabled={!validAccents(brand)} type="submit">{state.status === 'saving' ? 'Saving profile…' : 'Save profile'}</button>
       </fieldset>
     </form>}
+    {owned && state.context && <div key={state.generation}><ExchangeRatesPanel context={state.context} current={() => current(state)} /></div>}
     {owned && <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" aria-labelledby="profile-readiness-title">
       <h2 id="profile-readiness-title" className="text-lg font-bold">Organization setup readiness</h2>
       <p className="mt-1 text-sm text-slate-600">Separate server-derived checks for the selected organization and legal entity. Saving a profile does not mark other sections complete.</p>

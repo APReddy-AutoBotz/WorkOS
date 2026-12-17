@@ -1,7 +1,8 @@
 import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
-import { invoiceDraftTotal } from '../../shared/invoice-batch-draft.mjs';
+import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
 import { useEffect, useRef, useState } from 'react';
 import { InvoiceLineReversal } from './InvoiceLineReversal';
+import { ProviderDeliveryReview } from './ProviderDeliveryReview';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -92,7 +93,6 @@ const InvoiceCsvEngagement = ({
   const [creditCursor,setCreditCursor] = useState<string|null>(null);
   const [evidence,setEvidence]=useState<CorrectionEvidence|null>(null);
   const [chosen,setChosen] = useState<IssuedCredit[]>([]);
-  const [creditReason,setCreditReason] = useState('');
   const [corrections,setCorrections]=useState<{id:string;currency:string;state:string}[]>([]);
   const [correctionNext,setCorrectionNext]=useState<string|null>(null);
   const mounted = useRef(false),
@@ -108,7 +108,6 @@ const InvoiceCsvEngagement = ({
     context.current = null;
     inFlight.current = false;
     setChosen([]);
-    setCreditReason('');
     setEvidence(null);
     setCredits(null);
     setCreditCursor(null);
@@ -179,7 +178,6 @@ const InvoiceCsvEngagement = ({
   };
   const loadCredits = (after:string|null) => void run(async c => {
     setChosen([]);
-    setCreditReason('');
     setEvidence(null);
     setCredits(null);
     setCreditCursor(null);
@@ -187,16 +185,18 @@ const InvoiceCsvEngagement = ({
     setCredits(result.credits);
     setCreditCursor(result.nextAfter);
   });
-  const changeReservation = (originalId:string,selection:string[]|string,expectedState:'Draft'|'Under Review'|'Approved'='Draft',expectedReviewId?:string) => void run(async c=>{
-    const why=creditReason.trim();
+  const changeReservation = ({originalId, reason, currency, total, itemIds, release}: BatchCommand) => void run(async c=>{
     setChosen([]);
     setEvidence(null);
     setCredits(null);
-    setCreditReason('');
     setCreditCursor(null);
-    const receipt=await invoiceCsv.correctionDraft(originalId,crypto.randomUUID(),why,selection,c,expectedState,expectedReviewId);
-    if(Array.isArray(selection) && (receipt.currency!==chosen[0]?.currency || receipt.total!== '-'+invoiceDraftTotal(chosen.map(x=>x.amount.slice(1))).amount)) {
-      throw Error('Correction total changed');
+    const receipt=await invoiceCsv.correctionDraft(originalId,crypto.randomUUID(),reason,
+      release?.batchId ?? itemIds,c,release?.state,release?.reviewId);
+    const expectedItems = [...itemIds].sort();
+    const receivedItems = [...receipt.itemIds].sort();
+    if (receipt.currency !== currency || receipt.total !== total || receivedItems.length !== expectedItems.length ||
+        receivedItems.some((id,index) => id !== expectedItems[index])) {
+      throw Error('Correction receipt differs from reviewed credits');
     }
     const result=await invoiceCsv.issuedCredits(engagementId,null,c);
     setCredits(result.credits);
@@ -296,6 +296,10 @@ const InvoiceCsvEngagement = ({
   const deliverProvider = () => source && void run(async c => {
     try {
       const result=await invoiceCsv.deliverProvider(source,c);
+      if (!isRateContextCurrent(c)) {
+        if (c.isCurrent()) clear('Account, role or scope changed. Inspect the reservation again.');
+        return;
+      }
       setSource({...source,provider:{...source.provider!,status:result.status},
         ...(result.verified ? {state:'Exported',artifactId:result.verified.artifact.id} : {})});
       if (result.verified) setVerified(result.verified);
@@ -303,6 +307,10 @@ const InvoiceCsvEngagement = ({
         result.status==='unconfirmed' ? 'Provider delivery is unconfirmed. Retry the same reservation.' :
         'Provider permanently rejected the export. Finance can cancel the batch.');
     } catch (e) {
+      if (!isRateContextCurrent(c)) {
+        if (c.isCurrent()) clear('Account, role or scope changed. Inspect the reservation again.');
+        return;
+      }
       if (!(e instanceof ApiClientError) || e.code!=='INVOICE_PROVIDER_PENDING') throw e;
       setNotice('Provider receipt is still pending. Retry the same reservation.');
     }
@@ -363,20 +371,22 @@ const InvoiceCsvEngagement = ({
     if (lastRequestId)
       void run(async (c) => {
         const x = await invoiceCsv.notificationStatus(lastRequestId, c);
-        setNotificationStatus(
-          x.state === 'Recorded'
-            ? 'Notification event recorded.'
-            : x.state === 'DeliveryIncomplete'
-              ? 'Notification delivery needs recovery.'
-              : 'Notification event needs recovery.',
-        );
-        if (x.alertOutbox === 'Pending')
-          setNotificationStatus(
-            (t) => t + ' Internal alert route is pending; no external delivery was performed.',
-          );
+        const notification = {
+          Recorded: 'Notification event recorded.',
+          DeliveryIncomplete: 'Notification delivery needs recovery.',
+          EventUnavailable: 'Notification event needs recovery.',
+        }[x.state];
+        const alert = x.alertOutbox ? {
+          Pending: 'Operational alert is queued.',
+          Accepted: 'The operational receiver accepted the alert.',
+          Unconfirmed: 'The operational alert is awaiting receiver confirmation.',
+          RouteUnavailable: 'The configured alert route is unavailable.',
+        }[x.alertOutbox] : '';
+        setNotificationStatus(alert ? `${notification} ${alert}` : notification);
       });
   };
   const canCreate = hasRatePermission('commercial.invoice_export.create');
+  const inspectedCredit = evidence && credits?.find(row => row.correctionBatchId === evidence.header.batchId);
   return (
     <div className="space-y-3">
       <button type="button" disabled={busy || !!pending} onClick={load}>
@@ -384,7 +394,8 @@ const InvoiceCsvEngagement = ({
       </button>
       {hasRatePermission('commercial.invoice_drafts.prepare') && <section aria-label="Issued billing credits">
         <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(null)}>View issued credits</button>
-        {credits && (credits.length ? <table>
+        {credits && (credits.length ? <div className="overflow-x-auto rounded-xl border border-border-light">
+        <table className="w-full text-left text-sm [&_td]:p-3 [&_td]:align-top [&_th]:p-3 [&_tr]:border-b [&_tr]:border-border-light">
           <caption>Issued credits for this engagement</caption>
           <thead><tr><th>Eligibility date</th><th>Credit</th><th>Original batch</th><th>Original line</th><th>Register item</th><th>Correction batch</th></tr></thead>
           <tbody>{credits.map(row=><tr key={row.itemId}><td>{row.eligibleOn}</td><td>{row.kind} {row.currency} {row.amount}</td>
@@ -395,17 +406,20 @@ const InvoiceCsvEngagement = ({
                 <dt>Final credit decision</dt><dd>{row.decisionId}</dd>
               </dl></details></td><td>{row.correctionBatchId ? <>{row.correctionState} · {row.correctionBatchId}
               <button type="button" disabled={busy || !!pending} onClick={()=>void run(async c=>{
+                setChosen([]);
                 setEvidence(null);
                 setEvidence(await invoiceCsv.correctionEvidence(row,engagementId,c));
               })}>Inspect correction draft</button>
-              {(row.correctionState==='Draft' || row.correctionState==='Approved' || (row.correctionState==='Under Review' && row.correctionReviewId)) && hasRatePermission('commercial.invoice_drafts.cancel') && <button type="button" disabled={busy || !!pending || creditReason.trim().length<3}
-                onClick={()=>changeReservation(row.batchId,row.correctionBatchId!,row.correctionState==='Approved'?'Approved':row.correctionState==='Under Review'?'Under Review':'Draft',row.correctionReviewId??undefined)}>Cancel correction batch</button>}</>
+              </>
               : hasRatePermission('commercial.invoice_drafts.own') ? <label><input type="checkbox" checked={chosen.some(x=>x.itemId===row.itemId)}
-                disabled={busy || !!pending || (chosen.length>0 && chosen[0].batchId!==row.batchId)}
-                onChange={e=>setChosen(e.target.checked?[...chosen,row]:chosen.filter(x=>x.itemId!==row.itemId))}/>Select credit {row.itemId}</label> : 'Available'}
+                disabled={busy || !!pending || (chosen.length>0 && (chosen[0].batchId!==row.batchId || chosen[0].currency!==row.currency))}
+                onChange={e=>{
+                  setEvidence(null);
+                  setChosen(e.target.checked?[...chosen,row]:chosen.filter(x=>x.itemId!==row.itemId));
+                }}/>Select credit {row.itemId}</label> : 'Available'}
             </td></tr>)}</tbody>
-        </table> : <p>No issued credits on this page.</p>)}
-        {evidence && <section aria-label="Correction draft evidence">
+        </table></div> : <p>No issued credits on this page.</p>)}
+        {evidence && <section aria-label="Correction draft evidence" className="space-y-3 [overflow-wrap:anywhere]">
           <h3>Correction draft {evidence.header.batchId}</h3>
           <p>{evidence.header.state} · {evidence.header.currency} {evidence.header.total} · eligible {evidence.header.periodStart} to {evidence.header.periodEnd}</p>
           <p>{evidence.header.ownerCurrent ? 'Current owner' : 'Owner unavailable'} · {evidence.header.ownerRole} · {evidence.header.ownerId}</p>
@@ -413,12 +427,13 @@ const InvoiceCsvEngagement = ({
           <p>Correction line checksum {evidence.header.lineageHash}</p>
           <ol>{evidence.lines.map(x=><li key={x.lineId}>{x.currency} {x.amount} · {x.reserved?'Reserved':'Released'} · original line {x.originalLineId}
             {' · credit item '}{x.itemId} v{x.itemVersion} · eligibility event {x.eventId} v{x.eventVersion} · decision {x.decisionId}</li>)}</ol>
+          {inspectedCredit && hasRatePermission('commercial.invoice_drafts.cancel') &&
+            <CancelCorrectionBatch key={evidence.header.batchId} row={inspectedCredit} evidence={evidence}
+              disabled={busy || !!pending} onConfirm={changeReservation} />}
         </section>}
-        {!!credits?.length && (hasRatePermission('commercial.invoice_drafts.own') || hasRatePermission('commercial.invoice_drafts.cancel')) && <label>
-          Correction batch reason <input disabled={busy || !!pending} maxLength={1000} value={creditReason} onChange={e=>setCreditReason(e.target.value)}/></label>}
-        {chosen.length>0 && <p>Selected credits · {chosen[0].currency} -{invoiceDraftTotal(chosen.map(row=>row.amount.slice(1))).amount} · original batch {chosen[0].batchId}</p>}
-        {chosen.length>0 && <button type="button" disabled={busy || !!pending || creditReason.trim().length<3}
-          onClick={()=>changeReservation(chosen[0].batchId,chosen.map(row=>row.itemId))}>Reserve selected credits</button>}
+        {chosen.length>0 && hasRatePermission('commercial.invoice_drafts.own') &&
+          <ReserveCredits key={chosen.map(row=>row.itemId).join(',')} chosen={chosen}
+            disabled={busy || !!pending} onConfirm={changeReservation} />}
         {creditCursor && <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(creditCursor)}>Next credit page</button>}
       </section>}
 
@@ -529,7 +544,7 @@ const InvoiceCsvEngagement = ({
               )}
               {source.sourceType!=='FULL_LINE_REVERSAL' && verified && source.artifactId === verified.artifact.id && source.id === verified.artifact.batchId &&
                 (source.state === 'Exported' || source.state === 'Billed/Confirmed') && hasRatePermission('commercial.invoice_drafts.prepare') && (
-                  <InvoiceLineReversal key={source.id + source.state} source={source} state={source.state} artifact={verified.artifact}
+                  <InvoiceLineReversal key={source.id + source.state + verified.artifact.id} source={source} state={source.state} artifact={verified.artifact}
                     run={run} disabled={busy || !!pending} />
                 )}
               {source.sourceType!=='FULL_LINE_REVERSAL' && source.artifactId && <ExportedCredits key={source.artifactId} original={source} run={run} disabled={busy || !!pending}/>}
@@ -541,9 +556,9 @@ const InvoiceCsvEngagement = ({
                   {source.provider.status==='permanently_rejected' && source.state==='Approved' && <p>The provider permanently rejected this export. Finance can cancel the batch.</p>}
                   {!source.provider.available && source.provider.status!=='permanently_rejected' && source.state==='Approved' && <p>The original finance provider is unavailable. Restore its configuration to reconcile this reservation.</p>}
                   {source.provider.available && source.state==='Approved' && source.provider.status!=='permanently_rejected' &&
-                    <button type="button" disabled={busy || !!pending} onClick={deliverProvider}>
-                      {source.provider.status==='unconfirmed' ? 'Retry provider delivery' : 'Deliver to finance provider'}
-                    </button>}
+                    <ProviderDeliveryReview batch={source} context={context.current} disabled={busy || !!pending}
+                      invalidate={() => clear('Account, role or scope changed. Inspect the reservation again.')}
+                      deliver={deliverProvider} />}
                 </section>}
               {canCreate && source.state === 'Approved' && !source.providerReserved && (
                 <fieldset disabled={busy || !!pending}>

@@ -1,7 +1,9 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {getRetainerConsumption} from './retainer-consumption.mjs';
 import {fail} from './contracts.mjs';
+import {billingIssuanceAuditValue} from './billing-issuance-audit.mjs';
 
 export const retainerIssueGrant='commercial.retainer_eligibility.issue';
 export const retainerIssueCommand=z.object({statementId:z.string().uuid(),reviewId:z.string().uuid(),
@@ -25,7 +27,9 @@ export async function retainerRegister(c,req,workerScope,command,audit) {
   if (prior) {
     if (command && (prior.actorId!==req.user.sub || prior.activeRole!==req.user.activeRole ||
       ['engagementId','statementId','reviewId','reason'].some(key=>prior[key]!==command[key])))
-      fail(409,'RETAINER_ALREADY_REGISTERED','This period already has a billing register receipt.');
+      return reportBillingEligibilityConflict(c,req,'RETAINER_PERIOD',[prior.eventId,command],{
+        error:{code:'RETAINER_ALREADY_REGISTERED',message:'This period already has a billing register receipt.'},
+      });
     return {receipt:prior,statement:null,engagements:[]};
   }
   const statement=(await c.query(`select s.id as "statementId",r.id as "reviewId",s.evidence->'price'->'periodPrice'->>'total' amount,
@@ -54,7 +58,8 @@ export async function retainerRegister(c,req,workerScope,command,audit) {
   if (!event) fail(409,'RETAINER_INELIGIBLE','The selected engagement does not cover this charge.');
   const issued=await receipt();
   await audit(c,req,{module:'Commercial Drafting',action:'Issue Retainer Charge',entityType:'Billing Eligibility Event',
-    entityId:event.id,oldValue:null,newValue:{eventId:event.id,itemId:issued.itemId},source:'Web',reason:'Registration reason retained in protected billing evidence.',
+    entityId:event.id,oldValue:null,newValue:await billingIssuanceAuditValue(c,issued,req.organizationScope),source:'Web',
+    reason:'Registration reason retained in protected billing evidence.',
     details:'Registered an approved retainer service period.'});
   return {receipt:issued,statement:null,engagements:[]};
 }

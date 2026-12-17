@@ -1,5 +1,7 @@
+import {useRejectionReview} from '../components/RejectionReview';
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
 import {CanonicalDelegations} from '../components/CanonicalDelegations';
+import {CommercialApprovalRecords} from '../components/CommercialApprovalRecords';
 import {GovernedLeaveApprovals} from '../components/GovernedLeaveApprovals';
 import { AssignmentCreationApprovals } from '../components/AssignmentCreationApprovals';
 import {ReviewedApprovalBatch} from '../components/ReviewedApprovalBatch';
@@ -212,15 +214,19 @@ export const ApprovalsWorkspace = () => {
     return Number((total / pending.length).toFixed(1));
   }, [pending]);
 
+  const rejection = useRejectionReview(setNotice, refresh);
   const decide = async (record: ApprovalRecord, status: 'Approved' | 'Rejected') => {
-    const reason = status === 'Rejected' ? window.prompt('Enter the reason for rejecting this approval.') : undefined;
-    if (reason === null) return;
-    if (reason !== undefined && !reason.trim()) {
-      setNotice('Enter a rejection reason before submitting the decision.');
-      return;
+    if (status === 'Rejected') {
+      const leave = record.entityType === 'LeaveRequest' ? leaveRequestsById.get(record.entityId) : undefined;
+      return rejection.open({
+        kind: 'approval', id: record.id,
+        employee: record.subjectEmployeeName || record.subjectEmployeeId || 'Employee unavailable',
+        source: leave ? leave.leaveTypeName || leave.leaveTypeId : record.entityType + ' · ' + record.entityId,
+        dates: leave && leave.startDate + ' to ' + leave.endDate,
+      });
     }
     try {
-      await approvalService.decide(record.id, status, reason?.trim());
+      await approvalService.decide(record.id, status);
       setNotice(`${status} ${record.entityType} approval.`);
       await refresh();
     } catch (error) {
@@ -262,6 +268,8 @@ export const ApprovalsWorkspace = () => {
         subtitle="Shared approval inbox, approval history, delegations, and SLA governance."
         breadcrumb={['Workforce OS', 'Approvals']}
       />
+      {rejection.dialog}
+      <CommercialApprovalRecords/>
       {notice && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
       {loading ? <Card>Loading approval workspace...</Card> : (
         <>

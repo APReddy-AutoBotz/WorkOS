@@ -21,10 +21,10 @@ assert.match(terminologyGet, /order by t\.effective_from desc/,
   'date selection orders by the underlying DATE, not the text output alias');
 assert.match(terminologyPost, /select \*,effective_from::text effective_from,effective_to::text effective_to from terminology_versions where organization_id=\$1 order by terminology_versions\.effective_from desc for update/,
   'locked version comparison and audit use calendar dates in every process timezone');
-assert.equal((terminologyPost.match(/returning \*,effective_from::text effective_from,effective_to::text effective_to/g) || []).length, 2,
-  'both same-date replacement and inserted-version responses transport DATE columns as text');
+assert.equal((terminologyPost.match(/returning \*,effective_from::text effective_from,effective_to::text effective_to/g) || []).length, 3,
+  'replacement, publication and predecessor closure return DATE columns as text');
 assert.match(terminologyPost, /requirePermission\('settings\.manage'\)/);
-assert.match(terminologyPost, /organizationScope:\{organizationId:req\.organizationScope\.organizationId,legalEntityId:null\}/,
+assert.match(terminologyPost, /const organizationScope=\{organizationId:req\.organizationScope\.organizationId,legalEntityId:null\}/,
   'terminology remains organization-wide rather than falsely legal-entity-owned');
 
 const timezones = ['UTC', 'Asia/Kolkata', 'America/Los_Angeles'];
@@ -193,10 +193,16 @@ if (!process.env.WORKOS_TERMINOLOGY_DATE_CHILD) {
       assert.equal(scheduled.effective_to, null);
       assert.deepEqual(scheduled.terms, scheduledTerms);
       audits = await readAudits();
-      assert.equal(audits.length, 2);
-      assert.equal(audits[1].action, 'Version Terminology');
-      assert.equal(audits[1].old_value, null, 'new versions preserve existing version-audit semantics');
-      assert.equal(audits[1].new_value.effective_from, future);
+      assert.equal(audits.length, 3);
+      assert.equal(audits[1].action, 'Close Superseded Terminology Version');
+      assert.equal(audits[1].old_value.effective_from,today);
+      assert.equal(audits[1].old_value.effective_to,null);
+      assert.deepEqual(audits[1].new_value,{...audits[1].old_value,effective_to:beforeFuture});
+      assert.equal(audits[2].action, 'Version Terminology');
+      assert.equal(audits[2].old_value, null, 'new versions preserve existing version-audit semantics');
+      assert.equal(audits[2].new_value.effective_from, future);
+      assert.equal(audits[1].operation_id,audits[2].operation_id);
+      assert.equal(audits[1].operation_id,response.headers.get('x-operation-id'));
 
       response = await fetch(endpoint);
       assert.equal(response.status, 200);
@@ -214,12 +220,12 @@ if (!process.env.WORKOS_TERMINOLOGY_DATE_CHILD) {
       assert.equal(response.status, 200, 'same-date scheduled replacement retains established last-writer semantics');
       assert.equal((await response.json()).effective_from, future);
       audits = await readAudits();
-      assert.equal(audits.length, 3);
-      assert.equal(audits[2].action, 'Update Terminology');
-      assert.equal(audits[2].old_value.effective_from, future);
-      assert.deepEqual(audits[2].old_value.terms, scheduledTerms);
-      assert.equal(audits[2].new_value.effective_from, future);
-      assert.deepEqual(audits[2].new_value.terms, editedScheduledTerms);
+      assert.equal(audits.length, 4);
+      assert.equal(audits[3].action, 'Update Terminology');
+      assert.equal(audits[3].old_value.effective_from, future);
+      assert.deepEqual(audits[3].old_value.terms, scheduledTerms);
+      assert.equal(audits[3].new_value.effective_from, future);
+      assert.deepEqual(audits[3].new_value.terms, editedScheduledTerms);
       for (const audit of audits) {
         assert.equal(audit.user_id, actor);
         assert.equal(audit.user_name, 'Synthetic date admin');
