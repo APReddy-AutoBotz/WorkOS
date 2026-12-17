@@ -19,11 +19,13 @@ export async function verifyFeeStatement({pool,request,post,today,engagement,ide
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.fixed_fee_statement.sign',true)");
   assert.equal((await request(path,{method:'POST',body:{...cmd,movement:'100'}})).status,400);
   assert.equal((await request(path,{method:'POST',body:{...cmd,expectedToken:createHash('sha256').update(today).digest('hex')}})).status,409);
-  await pool.query(`create function reject_test_statement_audit() returns trigger language plpgsql as $$begin raise exception 'Synthetic statement audit failure';end $$;
+  await pool.query(`create function reject_test_statement_audit() returns trigger language plpgsql as $$begin new.new_value:=new.new_value-'token';return new;end $$;
     create trigger reject_test_statement before insert on audit_logs for each row when(new.entity_type='Fixed Fee Period Statement') execute function reject_test_statement_audit()`);
-  assert.equal((await request(path,{method:'POST',body:cmd})).status,503);
+  const refused=await request(path,{method:'POST',body:cmd});
+  assert.equal(refused.status,409,JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code,'STATEMENT_CHANGED');
   assert.equal((await get()).saved,null);
-  await pool.query('drop trigger reject_test_statement on audit_logs');
+  await pool.query('drop trigger reject_test_statement on audit_logs;drop function reject_test_statement_audit()');
   if (exposure) {
     const desk=exposure.getByRole('region',{name:'Fixed-fee period statement'});
     await desk.getByRole('button',{name:'Inspect period statement'}).click();
@@ -56,8 +58,19 @@ export async function verifyFeeStatement({pool,request,post,today,engagement,ide
   await pool.query("update reporting_periods set status='Financially Locked' where organization_id=$1 and legal_entity_id=$2 and id='synthetic-category-current'",[organizationId,legalEntityId]);
   const next=await get();
   assert.notEqual(next.token,view.token);
-  const signed=await post(path,{...cmd,expectedToken:next.token,reason:'Reverified balances after formal reopening'});
+  const signedResponse=await request(path,{method:'POST',body:{...cmd,expectedToken:next.token,reason:'Reverified balances after formal reopening'}});
+  assert.equal(signedResponse.status,201,JSON.stringify(signedResponse.body));
+  const signed=signedResponse.body;
   assert.equal(signed.saved.version,2);
+  const statementState=saved=>({id:saved.id,engagementId:engagement.id,periodId:saved.report.period.id,
+    revision:saved.report.period.revision,version:saved.version,token:saved.token,reductionExplained:false});
+  const {rows} = await pool.query(`select user_id,active_role,organization_id,legal_entity_id,source,
+    correlation_id,operation_id,old_value,new_value from audit_logs where entity_id=$1 and action='Signed'`,[signed.saved.id]);
+  assert.deepEqual(rows,[{user_id:identities.manager.id,active_role:identities.manager.role,
+    organization_id:organizationId,legal_entity_id:legalEntityId,source:'Web',
+    operation_id:signedResponse.response.headers.get('x-operation-id'),
+    correlation_id:signedResponse.response.headers.get('x-correlation-id'),
+    old_value:statementState(one.saved),new_value:statementState(signed.saved)}]);
   assert.deepEqual((await get(1)).saved,one.saved);
   await reopen();
 }

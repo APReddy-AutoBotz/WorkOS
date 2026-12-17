@@ -33,13 +33,57 @@ export const normalizeTerminologyConfiguration = (raw: Record<string, unknown>):
   return {terms, effectiveFrom, ...(raw.effective_to ? {effectiveTo: calendarDate(raw.effective_to)} : {})};
 };
 
+// Missing keys may be filled for legacy editor reads only. A publication needs all
+// nine structured entries and the dates and organization returned by the server.
+export function terminologyPublication(raw:Record<string,unknown>, organizationId:string) {
+  if (!raw || raw.organization_id!==organizationId || typeof raw.effective_from!=='string' ||
+      (raw.effective_to!==null && raw.effective_to!==undefined && !raw.effective_to)) throw invalid();
+  const saved=normalizeTerminologyConfiguration(raw);
+  const values=raw.terms as Record<string,unknown>;
+  if ((saved.effectiveTo && saved.effectiveTo<saved.effectiveFrom) || TERMINOLOGY_KEYS.some(key=>{
+    const value=values[key];
+    return !value || typeof value!=='object' || Object.keys(value).length!==3;
+  })) throw invalid();
+  return saved;
+}
+
+export type TermChange={label:string;before:string;after:string};
+export function terminologyChanges(submitted:TerminologyConfiguration, saved:TerminologyConfiguration, mode:'publication'|'draft') {
+  const fields:TermChange[]=[];
+  if (submitted.effectiveFrom!==saved.effectiveFrom)
+    fields.push({label:'Effective date',before:saved.effectiveFrom,after:submitted.effectiveFrom});
+  for (const key of TERMINOLOGY_KEYS) {
+    for (const field of ['singular','plural','helpText'] as const) {
+      const value=submitted.terms[key][field];
+      if ((mode==='draft'?value:value.trim())!==saved.terms[key][field])
+        fields.push({label:key+' '+(field==='helpText'?'help text':field),before:saved.terms[key][field],after:value});
+    }
+  }
+  return fields;
+}
+
+export function terminologyDifferences(submitted:TerminologyConfiguration,saved:TerminologyConfiguration) {
+  return terminologyChanges(submitted,saved,'publication').map(field=>field.label);
+}
+
+export function confirmTerminologyPublication(raw:Record<string,unknown>,organizationId:string,submitted:TerminologyConfiguration) {
+  const saved=terminologyPublication(raw,organizationId);
+  if (terminologyDifferences(submitted,saved).length) throw invalid();
+  return saved;
+}
+
+export function terminologyInspectionDate(date:string) {
+  if (calendarDate(date)!==date) throw invalid();
+  return date;
+}
+
 // A one-use, in-memory result survives the existing runtime child remount. It
 // contains no draft and is never persisted across sessions or applied globally.
 let feedback: {identityKey: string; token: string | null; organizationId: string; legalEntityId: string; message: string} | undefined;
-export const rememberTerminologySave = (context: OrganizationProfileContext, saved: TerminologyConfiguration) => {
+export const rememberTerminologySave = (context: OrganizationProfileContext, saved: TerminologyConfiguration, inspected=false) => {
   if (!isOrganizationProfileContextCurrent(context)) return;
   feedback = {identityKey: context.identityKey, token: context.token, ...context.scope,
-    message: saved.effectiveFrom > new Date().toISOString().slice(0, 10)
+    message: inspected ? `The terminology version effective ${saved.effectiveFrom} matches your submission. Verify the author in the audit history.` : saved.effectiveFrom > new Date().toISOString().slice(0, 10)
       ? `Terminology scheduled for ${saved.effectiveFrom}. Currently effective labels remain in use until that date and a runtime reload.`
       : 'Terminology saved. Runtime labels refresh from the currently effective server version.'};
 };

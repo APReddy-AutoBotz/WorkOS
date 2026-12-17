@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { enqueueWorkPeriodChannels } from './protected-approval-channel-queue.mjs';
 import { PERIOD_NOTICE_KEYS, periodNoticePhase, periodNoticeRecipients, periodNoticeIdentity, renderPeriodNotice, validPeriodNoticeDefinition } from '../../../shared/work-period-notices.mjs';
 import { capacityCanonical, capacityHash } from '../planning/worker-capacity-service.mjs';
 import { workApprovalScope, workApprovalUser, workApprovalFail as fail, setWorkApprovalContext } from '../approvals/work-approval-service.mjs';
@@ -16,8 +17,12 @@ export const periodNoticeRecipient = async (c, req, userId, role, workerId, o) =
     if ((await c.query(`select 1 from employees e where e.id=$1 and ${where}`, params)).rowCount)
         return;
 } fail('PERIOD_NOTICE_RELATIONSHIP_UNAVAILABLE', 'A required current recipient role/work-read/inbox relationship is unavailable in this scope.'); };
-export const periodNoticePreview = async (c, req, employeeId, periodId, o) => {
-    const worker = await periodNoticeWorker(c, req, employeeId, o), period = (await c.query("select id,code,starts_on::text,ends_on::text,status,frequency from reporting_periods where id=$1 and organization_id=$2 and legal_entity_id=$3 and frequency='Weekly'", [periodId, ...workApprovalScope(req)])).rows[0];
+export const periodNoticePreview = async (c, req, employeeId, periodId, o, { scheduled = false } = {}) => {
+    const worker = scheduled
+        ? (await c.query('select id,employee_id code,name,status,joining_date::text,exit_date::text from employees where id=$1 and organization_id=$2 and legal_entity_id=$3', [employeeId, ...workApprovalScope(req)])).rows[0]
+        : await periodNoticeWorker(c, req, employeeId, o);
+    if (!worker) fail('PERIOD_NOTICE_NOT_FOUND', 'Worker/period is unavailable in current scope.', 404);
+    const period = (await c.query("select id,code,starts_on::text,ends_on::text,status,frequency from reporting_periods where id=$1 and organization_id=$2 and legal_entity_id=$3 and frequency='Weekly'", [periodId, ...workApprovalScope(req)])).rows[0];
     if (!period)
         fail('PERIOD_NOTICE_NOT_FOUND', 'Worker/period is unavailable in current scope.', 404);
     const now = (await c.query('select clock_timestamp() now')).rows[0].now.toISOString(), policy = (await c.query('select *,effective_from::text from work_period_notice_policies where organization_id=$1 and legal_entity_id=$2 and effective_from<=$3 order by sequence desc limit 1', [...workApprovalScope(req), period.starts_on])).rows[0] ?? null;
@@ -84,8 +89,22 @@ export const evaluatePeriodNotice = async (c, req, input, o) => {
         fail('PERIOD_NOTICE_SOURCE_UNAVAILABLE', v.unavailableReason);
     if (v.sourceToken !== input.expectedSourceToken || v.eventKey !== input.expectedEventKey)
         fail('PERIOD_NOTICE_STALE', 'The source or eligible event changed. Reload before evaluating.');
+    return persistPeriodNotice(c, req, input, o, v, fingerprint);
+};
+
+export async function emitScheduledPeriodNotice(c, req, employeeId, periodId, o) {
+    const v = await periodNoticePreview(c, req, employeeId, periodId, o, {scheduled: true});
+    if (v.state === 'unavailable') fail('PERIOD_NOTICE_SOURCE_UNAVAILABLE', v.unavailableReason);
+    if (!v.eventKey || v.existingEvent) return;
+    const input = {requestId: randomUUID(), reason: 'Scheduled weekly submission notice'};
+    const fingerprint = capacityHash({actorId: null, role: 'System', sourceToken: v.sourceToken, ...input});
+    return persistPeriodNotice(c, req, input, o, v, fingerprint, 'System');
+}
+
+async function persistPeriodNotice(c, req, input, o, v, fingerprint, source = 'Web') {
     const sequence = (await c.query('select coalesce(max(sequence),0)+1 n from work_period_notice_runs where organization_id=$1 and legal_entity_id=$2 and employee_id=$3 and period_id=$4', [...workApprovalScope(req), v.worker.id, v.period.id])).rows[0].n, id = randomUUID(), eventId = v.eventKey ? v.existingEvent ?? periodNoticeIdentity(v.sourceVersion, v.eventKey, req.operationId) : null, outcome = { state: v.state, disposition: v.eventKey ? v.existingEvent ? 'Existing' : 'Emitted' : 'NoEvent', eventKey: v.eventKey, eventId, checkedAt: v.checkedAt, sourceToken: v.sourceToken, sourceVersion: v.sourceVersion };
     await setWorkApprovalContext(c, req);
+    if (source === 'System') await c.query("select set_config('workos.work_period_notice_scheduler','active',true)");
     const row = (await c.query('insert into work_period_notice_runs(id,organization_id,legal_entity_id,employee_id,period_id,sequence,policy_id,request_id,request_fingerprint,actor_id,active_role,reason,operation_id,correlation_id,source_token,source_version,source_canonical,outcome)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)returning *', [id, ...workApprovalScope(req), v.worker.id, v.period.id, sequence, v.policy?.id ?? null, input.requestId, fingerprint, req.user.sub, req.user.activeRole, input.reason, req.operationId, req.correlationId, v.sourceToken, v.sourceVersion, v.sourceCanonical, JSON.stringify(outcome)])).rows[0];
     if (outcome.disposition === 'Emitted') {
         const template = (await c.query('select * from work_period_notice_templates where policy_id=$1 and event_key=$2', [v.policy.id, v.eventKey])).rows[0];
@@ -95,13 +114,17 @@ export const evaluatePeriodNotice = async (c, req, input, o) => {
             rendered = renderPeriodNotice({ key: template.event_key, subject: template.subject, body: template.body }, { workerCode: v.worker.code, periodCode: v.period.code, deadlineAt: v.deadlineAt, graceEndsAt: v.graceEndsAt, reminderAt: v.reminderAt });
         }catch(e){if(e instanceof RangeError)fail('PERIOD_NOTICE_RENDER_LIMIT','Notice template/source expansion exceeds its supported in-app bounds.',422);throw e;}
         await c.query('insert into work_period_notice_events(id,run_id,source_version,event_key,policy_class,template_id,operation_id,correlation_id,locale,title,body,organization_id,legal_entity_id,employee_id,period_id)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)', [eventId, id, v.sourceVersion, v.eventKey, v.eventKey === PERIOD_NOTICE_KEYS[0] ? 'ACTION_REQUIRED' : 'CONTROL_MANDATORY', template.id, req.operationId, req.correlationId, template.locale, rendered.title, rendered.body,...workApprovalScope(req),v.worker.id,v.period.id]);
-        for (const person of v.recipientReasons ?? v.recipients) {
+        for (const person of v.recipients) {
             const recipientId = randomUUID();
             await c.query("insert into work_period_notice_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,true,'Required')", [recipientId, eventId, person.userId, person.reasons]);
             await c.query("insert into work_period_notice_deliveries(id,recipient_id,channel,status,operation_id,correlation_id,attempt)values($1,$2,'InApp','Delivered',$3,$4,1)", [randomUUID(), recipientId, req.operationId, req.correlationId]);
+            await enqueueWorkPeriodChannels(c, req, {
+                eventKey: v.eventKey, eventId, recipientId, accountId: person.userId,
+                operationId: req.operationId, templateId: template.id, locale: template.locale, reasons: person.reasons,
+            });
         }
     }
-    await o.audit(c, req, { module: 'Notifications', action: 'Evaluate Work Period Notice', entityType: 'WorkPeriodNoticeRun', entityId: id, newValue: periodNoticeRunView(row), reason: input.reason, details: 'Explicit real-clock source evaluation; canonical mandatory in-app atomic recipient/delivery evidence; no source mutation, default scheduler, grant or external adapter.' });
+    await o.audit(c, req, { module: 'Notifications', action: 'Evaluate Work Period Notice', entityType: 'WorkPeriodNoticeRun', entityId: id, source, newValue: periodNoticeRunView(row), reason: input.reason, details: 'Recorded the real-clock evaluation, mandatory in-app evidence and configured channel decisions.' });
     return { receipt: periodNoticeRunView(row), replayed: false };
-};
+}
 export const periodNoticeInboxRows = async (c, req, o, { after = null, id = null } = {}) => { const params = [req.user.sub, ...workApprovalScope(req), after, id], where = o.buildEmployeeScopeWhere(req, params, 'w'); return (await c.query(`select 'work-period'kind,n.id,e.id "eventId",r.id "runId",r.employee_id "employeeId",r.period_id "periodId",r.policy_id "policyId",r.source_version "sourceVersion",e.event_key "eventKey",e.policy_class "policyClass",e.template_id "templateId",e.operation_id "operationId",e.correlation_id "correlationId",e.locale,e.title,e.body,n.reasons,n.channel_decision "channelDecision",d.id "deliveryId",d.status "deliveryStatus",e.created_at "createdAt",rd.read_at "readAt" from work_period_notice_recipients n join work_period_notice_events e on e.id=n.event_id join work_period_notice_runs r on r.id=e.run_id join employees w on w.id=r.employee_id and w.organization_id=r.organization_id and w.legal_entity_id=r.legal_entity_id join work_period_notice_deliveries d on d.recipient_id=n.id left join work_period_notice_reads rd on rd.recipient_id=n.id and rd.user_id=n.user_id where n.user_id=$1 and r.organization_id=$2 and r.legal_entity_id=$3 and n.in_app and($4::uuid is null or n.id>$4)and($5::uuid is null or n.id=$5)and ${where} order by n.id limit 21`, params)).rows; };

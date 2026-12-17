@@ -1,9 +1,8 @@
-// Synthetic browser acceptance. The production editor, authentication reader,
-// adminService and API client are deliberately NOT replaced. Only fetch is gated
-// so assertions inspect the exact production request headers, body and ordering.
+// The standard synthetic journey gates fetch to inspect request ordering.
+// The isolated PostgreSQL journey provides its own session and uses the real API.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
+import {createBrowserRouter, RouterProvider, Link} from 'react-router-dom';
 import {OrganizationProfileEditor} from '../../src/pages/OrganizationProfileEditor.tsx';
 import {resetBackendCheck} from '../../src/services/apiClient.ts';
 import '../../src/index.css';
@@ -22,22 +21,28 @@ const session = (id = 'synthetic-admin-a', role = 'Admin', allowed = true) => ({
 });
 const initialScope = {organizationId: 'org-a', legalEntityId: 'legal-a'};
 const token = crypto.randomUUID();
-sessionStorage.setItem('workos_session', JSON.stringify(session('synthetic-admin-a', 'Admin', new URLSearchParams(window.location.search).get('access') !== 'none')));
-sessionStorage.setItem('workos_organization_scope', JSON.stringify(initialScope));
-sessionStorage.setItem('workos_api_token', token);
+const live=new URLSearchParams(window.location.search).get('live')==='1';
+if (!live) {
+  sessionStorage.setItem('workos_session', JSON.stringify(session('synthetic-admin-a', 'Admin', new URLSearchParams(window.location.search).get('access') !== 'none')));
+  sessionStorage.setItem('workos_organization_scope', JSON.stringify(initialScope));
+  sessionStorage.setItem('workos_api_token', token);
+}
 
 const emit = (event, key) => {
   if (event === 'storage') window.dispatchEvent(new StorageEvent('storage', {key, storageArea: sessionStorage, url: window.location.href}));
   else if (event) window.dispatchEvent(new Event(event));
 };
-window.fetch = (input, init = {}) => {
+if (!live) window.fetch = (input, init = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url, window.location.origin);
   const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const headers = Object.fromEntries(new Headers(init.headers || (input instanceof Request ? input.headers : undefined)).entries());
   const kind = url.pathname === '/api/health' && method === 'GET' ? 'health'
     : url.pathname === '/api/organization-setup/profile' && method === 'GET' ? 'profile'
     : url.pathname === '/api/organization-setup/profile' && method === 'PUT' ? 'save'
-    : url.pathname === '/api/organization-setup/readiness' && method === 'GET' ? 'readiness' : null;
+    : url.pathname === '/api/organization-setup/readiness' && method === 'GET' ? 'readiness'
+    : url.pathname === '/api/organization-setup/exchange-rates' && method === 'GET' ? 'fx-read'
+    : url.pathname === '/api/organization-setup/exchange-rates' && method === 'PUT' ? 'fx-save'
+    : url.pathname === '/api/organization-setup/exchange-rates/preview' && method === 'POST' ? 'fx-preview' : null;
   const call = {
     id: ++sequence, kind, url: `${url.pathname}${url.search}`, method, headers,
     credentials: init.credentials || (input instanceof Request ? input.credentials : undefined),
@@ -72,9 +77,14 @@ const invoke = labels => {
   }
 };
 const strict = new URLSearchParams(window.location.search).get('strict') === '1';
+const router = createBrowserRouter([
+  {path:'/admin',element:React.createElement(Link,{to:'/tests/fixtures/organization-profile.html'},'Open profile')},
+  {path:'/login',element:React.createElement('h1',null,'Signed out')},
+  {path:'*',element:React.createElement(OrganizationProfileEditor)},
+]);
 const render = () => root.render(React.createElement(strict ? React.StrictMode : React.Fragment, null,
-  React.createElement(BrowserRouter, null, React.createElement(OrganizationProfileEditor))));
-window.organizationProfileHarness = {
+  React.createElement(RouterProvider, {router})));
+if (!live) window.organizationProfileHarness = {
   pending, calls, unexpectedFetches, initialScope, syntheticToken: token,
   settle(id, result, status) {
     const index = pending.findIndex(call => call.id === id);
@@ -91,6 +101,10 @@ window.organizationProfileHarness = {
   },
   capture(label, kind = 'submit') { captured.set(label, kind === 'reload' ? reloadHandler() : submitHandler()); },
   invoke,
+  navigate: path => { void router.navigate(path); },
+  captureButton(label, text) {
+    captured.set(label,reactHandler([...document.querySelectorAll('button')].find(item=>item.textContent.trim()===text),'onClick'));
+  },
   submitTwice() {
     const handler = submitHandler();
     const event = {preventDefault() {}, currentTarget: document.querySelector('form')};

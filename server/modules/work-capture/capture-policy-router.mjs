@@ -31,8 +31,9 @@ export const createCapturePolicyRouter = ({pool, requireDatabase, requireAuth, r
     try {
       client = await pool.connect(); await client.query('begin'); open = true;
       await lockWorkPolicy(client, req);
+      await client.query("select set_config('workos.capture_policy_audit_context','canonical',true)");
       const {organizationId, legalEntityId} = req.organizationScope;
-      const latest = (await client.query('select id,sequence,effective_from::text,evidence_required,overtime_rule,submission_deadline from work_capture_policy_versions where organization_id=$1 and legal_entity_id=$2 order by sequence desc limit 1', [organizationId, legalEntityId])).rows[0];
+      const latest = (await client.query('select *,effective_from::text from work_capture_policy_versions where organization_id=$1 and legal_entity_id=$2 order by sequence desc limit 1', [organizationId, legalEntityId])).rows[0];
       if ((latest?.id || null) !== parsed.data.expectedLatestId) {
         await client.query('rollback'); open = false;
         res.status(409).json({error: 'The capture policy changed. Reload before appending another version.', code: 'WORK_CAPTURE_POLICY_CONFLICT'}); return;
@@ -47,7 +48,7 @@ export const createCapturePolicyRouter = ({pool, requireDatabase, requireAuth, r
         input.submissionDeadline===undefined?(latest?.submission_deadline?JSON.stringify(latest.submission_deadline):null):JSON.stringify(input.submissionDeadline??DEADLINE_OFF)])).rows[0];
       const result = capturePolicyView(row);
       await audit(client, req, {module: 'Work Capture', action: 'Append Capture Policy', entityType: 'Work Capture Policy', entityId: row.id,
-        oldValue: latest || null, newValue: result, details: 'Appended scoped Weekly-boundary capture policy; existing work and evidence remain unchanged.'});
+        oldValue: latest ? capturePolicyView(latest) : null, newValue: result, details: 'Appended scoped Weekly-boundary capture policy; existing work and evidence remain unchanged.'});
       await client.query('commit'); open = false; res.status(201).json(result);
     } catch (error) {
       if (open) await client.query('rollback').catch(() => {});

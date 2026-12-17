@@ -2,11 +2,25 @@
 
 Employee self-service links editable saved Friday weeks to work capture. The editor resolves the selected week against the current worker’s scoped timesheets. An unavailable saved week cannot initialize a new draft through that action.
 
+In Capacity and work, employees select 1 to 366 dates inclusive. The summary always shows the server totals for that period. Daily capacity opens in groups of up to seven consecutive dates starting on the selected start date. Changing the group leaves the totals and saved work untouched. A date change clears the previous results. Saved weeks show their own history and any available draft or correction action alongside the current status.
+
+Personal Actions uses the server's Saturday-through-Friday UTC work week. An unsaved current week opens regular work capture. A saved current draft or rejected Friday week links to that exact saved week. Older corrections are paged in descending week order and can show the retained reason to the linked worker. The editor rechecks permission, source state and period rules before accepting a write.
+
 **Governing requirements:** WOS-CORE-003 through WOS-CORE-005; WOS-IAM-003, WOS-IAM-005, WOS-IAM-010; WOS-TIM-001 through WOS-TIM-012; WOS-WKF-005, WOS-WKF-007.
 
 ## Outcome
 
 Workers record reviewable daily or weekly work evidence under buyer-configurable assignment, category, timing, comment and evidence policies.
+
+## Reading hours
+
+Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
+
+## Leaving an unfinished week
+
+Before following a link, going Back or Forward, or opening another saved week, review unsaved changes on a draft or rejected week. Check the entire Saturday through Friday period, including invalid text on a hidden day. A jump within the same editor preserves edits. Cancellation keeps the local values. Explicit discard retires the editor even on an immediate return. Reopen the week from the server without submitting, resubmitting or altering retained history.
+
+During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
 
 ## Records and states
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
@@ -80,15 +81,15 @@ const retryButton = () => button('Retry actual utilization');
 const globalButton = () => button('Global Report');
 const auditButton = () => button('Audit Trail');
 const table = () => page.getByRole('table');
-const search = () => page.getByPlaceholder('Search consultant...');
+const search = () => page.getByRole('searchbox', {name:'Search by name'});
 const period = () => page.getByRole('combobox', {name: 'Select actual utilization period', exact: true});
 const statusFilter = () => page.getByRole('combobox', {name: 'Filter actual utilization logs', exact: true});
-const kpi = title => page.locator('p').filter({hasText: title}).locator('..');
-const section = title => page.getByRole('heading', {name: title, exact: true}).locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " bg-white ")][1]');
+const kpi = title => page.locator('dt').filter({hasText: title}).locator('..');
+const section = title => page.getByRole('region', {name: title, exact: true});
 const reconciliation = () => section('Actual vs Planned Reconciliation');
 const watchlist = () => section('Variance Watchlist');
-const reconciliationRows = () => reconciliation().locator('.space-y-4 > div');
-const watchlistRows = () => watchlist().locator('.space-y-3 > div');
+const reconciliationRows = () => reconciliation().locator('[data-week]');
+const watchlistRows = () => watchlist().getByRole('listitem');
 const flush = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const pending = async (after = 0) => {
   await page.waitForFunction(after => window.actualHarness.pending.filter(item => item.id > after).length >= 3, after);
@@ -229,9 +230,14 @@ const expectExport = async (name, source, expectedHours = 40) => {
   assert.deepEqual(await effects(), {downloads: before.downloads + 1, writes: before.writes + 1});
   const [history] = await page.evaluate(start => window.actualHarness.writes.slice(start), before.writes);
   const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
-  assert.deepEqual(history, {path: '/api/import-export-logs', scope, body: {
-    operation: 'Export', channel: 'Actual Utilization', fileName, status: 'Success',
-    totalRows: source.length, validRows: source.length, errorRows: 0,
+  const mode = name === 'Global Report' ? 'global' : 'visible';
+  const sourceDate = '2026-10-20';
+  const expectedDigest = createHash('sha256').update(JSON.stringify([
+    sourceDate, expectedHours, source.map(sheet=>sheet.id), expectedCsv(name,source,expectedHours),
+  ])).digest('hex');
+  assert.deepEqual(history,{path:'/api/reports/actual-utilization/export',scope,body:{
+    sourceDate, month:await period().inputValue(), status:await statusFilter().inputValue(), mode,
+    ...(mode === 'visible' ? {search:await search().count() ? await search().inputValue() : ''} : {}), expectedDigest,
   }});
   deliberateExports++;
 };
@@ -263,7 +269,7 @@ try {
     {value: '2024-03', label: 'March 2024'}, {value: '2024-02', label: 'February 2024'},
   ], 'month choices derive from logs and preserve descending order');
   await expectKpis([['Avg. Actual Util.', '77.9%'], ['Submission Rate', '77.8%'], ['Pending Review', '1'],
-    ['Approved Logs', '6'], ['Logging Variance', '21.3%'], ['Workers Without Logs', '1']]);
+    ['Approved Logs', '6'], ['Logging Variance', '21.3 pp'], ['Workers Without Logs', '1']]);
   assert.equal(await kpi('Avg. Actual Util.').locator('..').getByText('0.5%', {exact:true}).count(),0);
   const firstRow = table().locator('tbody tr').first();
   assert.deepEqual((await firstRow.locator('td').allTextContents()).slice(1), [
@@ -274,15 +280,20 @@ try {
     assert.equal(await row.locator('td').nth(4).getByText('Not approved', {exact: true}).count(), 1, `${state} effort never becomes actual utilization`);
   }
   const week = reconciliationRows().first();
-  assert.deepEqual(await week.locator('p').allTextContents(), ['Week Ending', '26 Apr', 'Gap', '-4%', 'Coverage', '88%', 'Review', '1']);
-  assert.deepEqual(await week.locator('span.w-12').allTextContents(), ['78%', '82%']);
+  assert.equal(await week.locator('time').innerText(), '26 Apr 2024');
+  assert.deepEqual(await week.locator('dt,dd').allTextContents(), ['Gap', '-4 pp', 'Coverage', '88%', 'Review', '1']);
+  assert.deepEqual(await week.locator('[data-measure]').allTextContents(), ['78%', '82%']);
   assert.deepEqual(await week.locator('div.rounded-full[style]').evaluateAll(bars => bars.map(bar => bar.style.width)), ['78%', '82%'], 'actual CSS reconciliation bars preserve approved-only metrics');
-  assert.deepEqual(await watchlistRows().locator('div.min-w-0 > p:first-child').allTextContents(),
+  assert.deepEqual(await watchlistRows().locator('div > strong:first-child').allTextContents(),
     ['Synthetic baseline-alpha', 'Synthetic baseline-beta', 'Synthetic baseline-zeta', 'Synthetic baseline-gamma', 'Synthetic baseline-epsilon'], 'watchlist preserves largest absolute gaps, stable ties and five-row limit');
-  for (const [index, gap, actual] of [[0, '+40%', '120%'], [1, '-40%', '50%'], [2, '-20%', '50%'], [3, '+12.5%', '87.5%'], [4, '-10%', '100%']]) {
+  for (const [index, gap, actual] of [[0, '+40 pp', '120%'], [1, '-40 pp', '50%'], [2, '-20 pp', '50%'], [3, '+12.5 pp', '87.5%'], [4, '-10 pp', '100%']]) {
     assert.equal(await watchlistRows().nth(index).getByText(gap, {exact: true}).count(), 1);
     assert.equal(await watchlistRows().nth(index).getByText(actual, {exact: true}).count(), 1);
   }
+  assert.doesNotMatch(await page.locator('body').innerText(), /Most submitted effort|invoicing integrity|System audit flags/);
+  await page.getByText('6 of 8 non-draft logs approved', {exact:true}).waitFor();
+  await page.getByText('40 hours per approved log', {exact:true}).waitFor();
+  assert.equal(await page.locator('time[datetime="2026-10-20"]').count(),1, 'show the plan date separately from the selected month');
   const approvalBar = section('Approval Health').locator('div.bg-success');
   assert(Math.abs(await approvalBar.evaluate(bar => parseFloat(bar.style.width)) - (6 / 8 * 100)) < 0.001);
   assert.equal(await page.getByText('Synthetic baseline-inactive', {exact: true}).count(), 0);
@@ -295,14 +306,14 @@ try {
   await search().fill('');
   await period().selectOption('all');
   await expectTableRows(logs());
-  assert.deepEqual(await reconciliationRows().evaluateAll(rows => rows.map(row => row.firstElementChild.querySelector('p:nth-child(2)').textContent)),
-    ['26 Apr', '29 Mar', '22 Mar', '15 Mar', '08 Mar', '01 Mar'], 'reconciliation keeps newest six weeks in descending order');
-  assert.deepEqual(await watchlistRows().locator('div.min-w-0 > p:first-child').allTextContents(),
+  assert.deepEqual(await reconciliationRows().evaluateAll(rows => rows.map(row => row.querySelector('time').textContent)),
+    ['26 Apr 2024', '29 Mar 2024', '22 Mar 2024', '15 Mar 2024', '08 Mar 2024', '01 Mar 2024'], 'reconciliation keeps newest six weeks in descending order');
+  assert.deepEqual(await watchlistRows().locator('div > strong:first-child').allTextContents(),
     ['Synthetic baseline-alpha', 'Synthetic baseline-beta', 'Synthetic baseline-zeta', 'Synthetic baseline-gamma', 'Synthetic baseline-epsilon'], 'watchlist uses latest approved scope, not older weeks');
   await expectExport('Global Report', logs());
   await period().selectOption('2024-03');
   await expectTableRows(monthLogs('baseline', '2024-03'));
-  await expectKpis([['Avg. Actual Util.', '80%'], ['Submission Rate', '100%'], ['Pending Review', '0'], ['Approved Logs', '5'], ['Logging Variance', '0%'], ['Workers Without Logs', '7']]);
+  await expectKpis([['Avg. Actual Util.', '80%'], ['Submission Rate', '100%'], ['Pending Review', '0'], ['Approved Logs', '5'], ['Logging Variance', '0 pp'], ['Workers Without Logs', '7']]);
   await statusFilter().selectOption('Pending Review');
   await table().getByText(filteredEmptyText, {exact: true}).waitFor();
   await page.getByText(noWeeksText, {exact: true}).waitFor();
@@ -313,7 +324,7 @@ try {
   await period().selectOption('2024-04');
   await expectTableRows([monthLogs()[6]]);
   await expectKpis([['Avg. Actual Util.', 'Unavailable'], ['Submission Rate', '100%'], ['Pending Review', '1'], ['Approved Logs', '0'], ['Logging Variance', 'Unavailable'], ['Workers Without Logs', '1']]);
-  assert.deepEqual(await reconciliationRows().first().locator('span.w-12').allTextContents(), ['N/A','N/A']);
+  assert.deepEqual(await reconciliationRows().first().locator('[data-measure]').allTextContents(), ['N/A','N/A']);
   const missing=page.getByRole('region',{name:'Workers without logs'});
   await missing.getByRole('button',{name:'Review workers without logs (1)'}).click();
   assert.deepEqual(await missing.getByRole('listitem').allTextContents(),['Synthetic baseline-missing']);
@@ -321,7 +332,7 @@ try {
   await expectExport('Global Report', [monthLogs()[6]]);
   await statusFilter().selectOption('Approved Only');
   await expectTableRows(monthLogs().slice(0, 6));
-  await expectKpis([['Avg. Actual Util.', '77.9%'], ['Submission Rate', '100%'], ['Pending Review', '0'], ['Approved Logs', '6'], ['Logging Variance', '21.3%'], ['Workers Without Logs', '1']]);
+  await expectKpis([['Avg. Actual Util.', '77.9%'], ['Submission Rate', '100%'], ['Pending Review', '0'], ['Approved Logs', '6'], ['Logging Variance', '21.3 pp'], ['Workers Without Logs', '1']]);
   await expectExport('Audit Trail', monthLogs().slice(0, 6));
   await search().fill('no-synthetic-match');
   await table().getByText(filteredEmptyText, {exact: true}).waitFor();
@@ -385,9 +396,9 @@ try {
   const configured = await refresh(lastId(afterFailures));
   await settle(configured, bundle('configured', {expectedHours: 32}));
   await expectSuccess('configured');
-  await expectKpis([['Avg. Actual Util.', '97.4%'], ['Logging Variance', '27.4%']]);
+  await expectKpis([['Avg. Actual Util.', '97.4%'], ['Logging Variance', '27.4 pp']]);
   assert.equal(await table().locator('tbody tr').first().locator('td').nth(4).getByText('150%', {exact: true}).count(), 1);
-  assert.deepEqual(await watchlistRows().locator('div.min-w-0 > p:first-child').allTextContents(),
+  assert.deepEqual(await watchlistRows().locator('div > strong:first-child').allTextContents(),
     ['Synthetic configured-alpha', 'Synthetic configured-gamma', 'Synthetic configured-beta', 'Synthetic configured-epsilon', 'Synthetic configured-delta']);
   await expectExport('Global Report', monthLogs('configured'), 32);
   const zero = await refresh(lastId(configured));
@@ -565,7 +576,51 @@ try {
   const narrowRecovery = await pending(lastId(narrowFailure));
   await settle(narrowRecovery, bundle('narrow-recovery'));
   await expectSuccess('narrow-recovery');
-  const narrowEmpty = await refresh(lastId(narrowRecovery));
+  for (const width of [320,390,720,1024,1440]) {
+    await page.setViewportSize({width, height:844});
+    await flush();
+    const overflow = await page.evaluate(() => {
+      const fields = [...document.querySelectorAll('input, select, a, button, tbody td, [data-week]')];
+      return fields.filter(el => {
+        const rect = el.getBoundingClientRect();
+        if (!rect.width) return false;
+        if (rect.left < -1 || rect.right > innerWidth + 1) return true;
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+          if (getComputedStyle(parent).overflowX === 'visible') continue;
+          const bounds = parent.getBoundingClientRect();
+          if (rect.right > bounds.right + 1 || rect.left < bounds.left - 1) return true;
+        }
+        return false;
+      }).map(el => el.tagName);
+    });
+    assert.deepEqual(overflow, [], 'all worklog cells and controls fit at ' + width);
+  }
+  await page.setViewportSize({width:390,height:844});
+  const many = await refresh(lastId(narrowRecovery));
+  const longList = Array.from({length:44}, (_,i) => log('many', i===0?'other':'selected-'+i, '2024-04-26', 'Submitted', 8));
+  await settle(many,bundle('many',{timesheets:longList}));
+  await expectTableRows(longList.slice(0,20));
+  await page.getByText('0 of 44 non-draft logs approved', {exact:true}).waitFor();
+  await button('Next page').click();
+  await expectTableRows(longList.slice(20,40));
+  await search().fill('selected');
+  await expectTableRows(longList.slice(1,21));
+  await button('Next page').click();
+  await button('Next page').click();
+  await expectTableRows(longList.slice(41));
+  await expectExport('Audit Trail',longList.slice(1));
+  await expectExport('Global Report',longList);
+  await statusFilter().selectOption('Approved Only');
+  await page.getByText('No non-draft logs in this selection.',{exact:true}).waitFor();
+  await expectKpis([['Submission Rate','Unavailable']]);
+  const beforeSwitch = lastId(many);
+  await page.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-changed')));
+  const switched = await pending(beforeSwitch);
+  await settle(switched,bundle('switched'));
+  await expectSuccess('switched');
+  assert.equal(await search().inputValue(),'');
+  assert.equal(await statusFilter().inputValue(),'Consolidated');
+  const narrowEmpty = await refresh(lastId(switched));
   await settle(narrowEmpty, bundle('narrow-empty', {empty: true}));
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status').filter({hasText: emptyText}));
@@ -578,9 +633,23 @@ try {
   }
   assert.equal(await page.evaluate(() => window.actualHarness.pending.length), 0);
   assert.equal(downloads.length, deliberateExports, 'only deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.actualHarness.writes.length), deliberateExports, 'only completed exports wrote synthetic history plus audit');
-  assert.deepEqual(await page.evaluate(() => window.actualHarness.legacyAuditCalls), [], 'unchanged helper adds no duplicate legacy audit');
-  assert((await page.evaluate(() => window.actualHarness.healthReads.length)) > 0, 'successful export exercises actual checkBackend through synthetic health');
+  assert.equal(await page.evaluate(() => window.actualHarness.writes.length), deliberateExports, 'each complete export used one scoped server command');
+  await page.evaluate(() => window.actualHarness.refuseExport());
+  await globalButton().click();
+  await page.getByRole('alert').getByText('Actual utilization changed. Refresh the report before exporting.',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+  assert.equal(downloads.length,deliberateExports);
+  await page.evaluate(() => window.actualHarness.holdExport());
+  await auditButton().click();
+  await page.waitForFunction(count => window.actualHarness.writes.length === count,deliberateExports+2);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
+    window.actualHarness.finishExport();
+  });
+  await expectLoading();
+  assert.equal(downloads.length,deliberateExports,'a response after scope invalidation cannot download');
+  assert.deepEqual(await page.evaluate(() => window.actualHarness.legacyAuditCalls), [], 'the browser adds no duplicate audit write');
+  assert.equal(await page.evaluate(() => window.actualHarness.healthReads.length),0,'export needs no separate health or audit request');
   assert.deepEqual(await page.evaluate(() => window.actualHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'all logical reader and export network boundaries stay synthetic');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');

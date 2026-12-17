@@ -100,23 +100,47 @@ assert.equal(emptyWorkspace.closure.unbilledAmount,undefined);
 assert.equal(emptyWorkspace.limits.pageSize,200);
 
 const evidenceCounts={openAssignments:2,draftSubmittedWorkLines:3,pendingAssignmentApprovals:null,pendingTimesheetApprovals:1,unacceptedMilestones:4,unconfirmedMilestoneItems:2,draftPurchaseOrders:5,ordersWithCommittedBalance:1,purchaseOrderBalances:[]};
+const milestoneBalances=[{currency:'EUR',count:1,gross:'12.3456',credits:'0',net:'12.3456'},
+  {currency:'GBP',count:1,gross:'0',credits:'-3.21',net:'-3.21'}];
+const retainerBalances=[{currency:'USD',count:1,gross:'2',credits:'0',net:'2'}];
+const awaiting=balances=>balances.map(row=>({...row,state:'awaitingConfirmation',confirmationExceptions:0}));
 const readinessQueries=[];
 const readinessClient={query:async(sql,values=[])=>{
   readinessQueries.push({sql,values});
-  if(sql.includes('jsonb_to_recordset'))return {rows:[{source:'MILESTONE_ACCEPTANCE',outstanding:2},{source:'RETAINER_PERIOD',outstanding:1}]};
+  if(sql.includes('as "milestoneSettlement"'))return {rows:[{milestoneSettlement:null}]};
+  if(sql.includes('"commercialReviewReady"'))return {rows:[{commercialReviewReady:false}]};
+  if(sql.includes('tm_billing_eligibility_instances'))return {rows:[{milestone:{pending:1,needsRevalidation:0},tm:null}]};
+  if(sql.includes('with released_orders as materialized'))return {rows:[{balances:{committedOrders:1,balances:[]}}]};
+  if(sql.includes("to_regprocedure('public.invoice_credit_source(uuid)')"))return {rows:[{mode:null}]};
+  if(sql.includes("to_regprocedure('public.invoice_reserved_batch_visible(invoice_draft_batches,uuid,text)')"))
+    return {rows:[{batches:false,credits:false,reservedScope:true}]};
+  if(sql.includes('jsonb_to_recordset'))return {rows:[
+    {source:'MILESTONE_ACCEPTANCE',ledger:{balances:awaiting(milestoneBalances),terms:[]}},
+    {source:'RETAINER_PERIOD',ledger:{balances:awaiting(retainerBalances),terms:[{
+      ...awaiting(retainerBalances)[0],contractVersionId:'terms-retained',contractVersion:1,
+    }]}},
+  ]};
   if(sql.includes('from commercial_project_bindings where') && sql.includes('project_id=$3'))return {rows:[{...root,project_id:'project-synthetic',engagement_id:root.id,manager_id:root.owner_id}],rowCount:1};
   if(sql.includes('from project_allocations'))return {rows:[{total:2}]};
   if(sql.includes('from timesheets t join employees'))return {rows:[{total:3}]};
   if(sql.includes('from approval_records ar'))return {rows:[{total:1}]};
-  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,purchase_orders:{committedOrders:1,balances:[]},unconfirmedMilestoneItems:2}]};
+  if(sql.includes('"draftPurchaseOrders"'))return {rows:[{unacceptedMilestones:4,draftPurchaseOrders:5,unconfirmedMilestoneItems:2}]};
   if(sql.includes('from employees'))return {rows:[{}],rowCount:1};
   if(sql.includes("now() at time zone 'UTC'"))return {rows:[{today:'2026-10-20'}],rowCount:1};
   assert.fail(`Unexpected readiness SQL: ${sql}`);
 }};
 const readiness=await getClosureReadiness(readinessClient,req,'Project','project-synthetic',{buildEmployeeScopeWhere:()=>'false',buildApprovalScopeWhere:()=>'true',getEffectivePermissionsForUser:async()=>['approvals.view','timesheets.submit']});
 assert.equal(readiness.available,false);assert.equal(readiness.checkedOn,'2026-10-20');
-assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true});
-assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/unknown, not zero/);
+assert.deepEqual(readiness.evidence,{...evidenceCounts,unconfirmedContractItems:{RETAINER_PERIOD:1},tmBilling:null,ownerActive:true,unregisteredApprovedCredits:null,
+  unconfirmedBillingBalances:{MILESTONE_ACCEPTANCE:milestoneBalances,RETAINER_PERIOD:retainerBalances},
+  billingLedger:{MILESTONE_ACCEPTANCE:awaiting(milestoneBalances),RETAINER_PERIOD:awaiting(retainerBalances)},
+  billingByContractVersion:{MILESTONE_ACCEPTANCE:[],RETAINER_PERIOD:[{
+    ...awaiting(retainerBalances)[0],contractVersionId:'terms-retained',contractVersion:1,
+  }]},
+  billingEligibilityReviews:{milestone:{pending:1,needsRevalidation:0},tm:null},
+  commercialSourceReviews:null,
+  pendingInvoiceBatchApprovals:null,pendingInvoiceCreditReviews:null,milestoneSettlement:null});
+assert.ok(readiness.unavailableEvidence.length>=3);assert.match(readiness.message,/missing evidence remains unknown/);
 assert.equal(readinessQueries.some(call=>call.sql.includes('for update')),false,'read-only readiness does not acquire mutation row locks');
 const approvalCountQuery=readinessQueries.find(call=>call.sql.includes('from approval_records ar'));
 assert.deepEqual(approvalCountQuery.values,[scope.organizationId,scope.legalEntityId,['project-synthetic']]);
@@ -187,7 +211,7 @@ try{
   auditFails=false;unavailable=true;result=await call('/lifecycle/workspace');assert.equal(result.status,503);assert.equal(result.body.error.code,'COMMERCIAL_UNAVAILABLE');
   assert.equal(connected,released+1,'failed connect has no acquired client to release');
   const close=await fetch(`http://127.0.0.1:${server.address().port}/api/v1/commercial-drafting/lifecycle/Engagement/engagement-synthetic/close`,{method:'POST'});
-  assert.equal(close.status,404,'terminal closure is not exposed without full evidence');
+  assert.equal(close.status,400,'terminal closure requires a valid sequence, request ID and reason');
 }finally{await new Promise(resolve=>server.close(resolve));}
 const migration=await readFile(new URL('../server/migrations/041_wos04_governed_lifecycle.sql',import.meta.url),'utf8');
 assert.doesNotMatch(migration,/insert\s+into\s+(role_permissions|user_permission_grants)/i,'041 adds no grants');

@@ -38,6 +38,7 @@ export const milestoneInvoiceItemMatches = (draft, item) => {
     return false;
   }
   const e = item.evidence;
+  const amended = e?.sourceVersion === 2;
   if (
     !approvalKeys(e, [
       'milestoneId',
@@ -54,9 +55,15 @@ export const milestoneInvoiceItemMatches = (draft, item) => {
       'decisionId',
       'currency',
       'amount',
+      ...(amended ? ['contractAmendmentId','engagementAmendmentId'] : []),
     ]) ||
     !approvalText(e.milestoneId) ||
-    e.sourceVersion !== 1 ||
+    (!amended && e.sourceVersion !== 1) ||
+    (amended && (
+      (e.contractAmendmentId !== null && !approvalText(e.contractAmendmentId)) ||
+      (e.engagementAmendmentId !== null && !approvalText(e.engagementAmendmentId)) ||
+      (!e.contractAmendmentId && !e.engagementAmendmentId)
+    )) ||
     !approvalText(e.contractVersionId) ||
     !approvalText(e.engagementLifecycleId) ||
     !approvalText(e.contractLifecycleId) ||

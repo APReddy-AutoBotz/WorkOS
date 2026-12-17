@@ -1,5 +1,6 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
+import { verifyExportPresentation } from './support/invoice-export-presentation.mjs';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
@@ -83,7 +84,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       [k],
     );
   await withCommercialApi(
-    { databaseUrl, identities: ids, onServerError: (s) => process.stderr.write(s) },
+    { databaseUrl, identities: ids, opsAlertReceiver: true, onServerError: (s) => process.stderr.write(s) },
     async ({ request, tokenFor, baseUrl: apiUrl }) => {
       const end = shift(fx.today, 30),
         roots = await createAmendmentHierarchy(request, 'SYN-TM-VAL', {
@@ -1039,7 +1040,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
             await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
             w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
-            await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
+            await a.getByRole('button', { name: 'Review invoice decision' }).click();
+            await a.getByRole('dialog', { name: 'Review invoice decision' }).getByRole('button', { name: 'Confirm approval' }).click();
             const decided = await body(w, 201);
             assert.equal(decided.approval.state.sequence, sequence + 1);
             assert.equal(
@@ -1055,14 +1057,49 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           }
           assert.equal(ok(await request(route + '/batches/' + draft.batch.id)).batch.state, 'Approved');
           const configUi = requester.p.getByRole('region', { name: 'Invoice notification configuration' });
+          const deliveryRoute = configUi.getByLabel('Invoice alert delivery route');
+          assert.equal(await deliveryRoute.inputValue(), 'INTERNAL_OUTBOX');
+          await deliveryRoute.selectOption('OPS_HTTPS');
           await configUi.getByLabel('Invoice alert route label').fill('Synthetic UI route');
           await configUi.getByLabel('Invoice alert route active').selectOption('yes');
           await configUi.getByLabel('Invoice alert route reason').fill('Synthetic UI route reason');
+          const configPosts = [];
+          requester.p.on('request', request => {
+            if (request.method() === 'POST' && request.url().includes(config + '/')) configPosts.push(request.postDataJSON());
+          });
+          const readConfig = configUi.getByRole('button', { name: 'Read original notification configuration receipt' });
+          const loadPolicy = configUi.getByRole('button', { name: 'Load invoice notification policies' });
+          const reasonField = configUi.getByLabel('Invoice notice policy reason');
+          const formWidth = async width => {
+            await requester.p.setViewportSize({width,height:844});
+            assert.ok(await configUi.evaluate(element=>element.scrollWidth <= element.clientWidth + 1 &&
+              [...element.querySelectorAll('input, select, textarea, button')].every(field =>
+                field.getBoundingClientRect().right <= innerWidth + 1 && field.getBoundingClientRect().height >= 44)));
+          };
+          // The real route is saved. A response for another transport must leave only receipt recovery available.
+          await requester.p.route('**' + config + '/routes', async intercepted => {
+            const response = await intercepted.fetch();
+            assert.equal(response.status(),201);
+            const data = await response.json();
+            await intercepted.fulfill({response,json:{...data,route:{...data.route,routeKind:'INTERNAL_OUTBOX'}}});
+          }, {times:1});
           let configWait = wait(requester.p, config + '/routes', 'POST');
           await configUi.getByRole('button', { name: 'Record invoice alert route' }).click();
-          const uiRoute = (await body(configWait, 201)).route;
+          const unverifiedRoute = (await body(configWait, 201)).route;
+          await readConfig.waitFor({timeout:6000});
+          await configUi.getByRole('status').filter({hasText:'The save could not be confirmed.'}).waitFor();
+          assert.ok(await configUi.getByRole('status').evaluate(element=>element === document.activeElement));
+          assert.equal(await configUi.getByText('Configured HTTPS receiver saved for invoice export alerts.').count(),0);
+          assert.equal(await loadPolicy.isDisabled(),true);
+          await formWidth(375);
+          configWait = wait(requester.p, config + '/route-receipts/' + unverifiedRoute.requestId);
+          await readConfig.click();
+          const uiRoute = (await body(configWait)).route;
+          assert.equal(uiRoute.id,unverifiedRoute.id);
+          assert.equal(configPosts.length,1);
+          assert.equal(uiRoute.routeKind, 'OPS_HTTPS');
           await configUi
-            .getByText('Internal alert route configuration recorded. No external delivery is enabled.')
+            .getByText('Configured HTTPS receiver saved for invoice export alerts.')
             .waitFor();
           await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
           configWait = wait(requester.p, config + '/policies');
@@ -1081,6 +1118,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi.getByLabel('Invoice failure notice body').fill('Synthetic failure {{sourceRef}}');
           await configUi.getByLabel('Invoice informational in-app').selectOption('yes');
           await configUi.getByLabel('Invoice notice policy reason').fill('Synthetic UI policy reason');
+          await formWidth(375);
+          for (const name of ['Invoice finance owner user ID', 'Invoice integration administrator user ID', 'Invoice notice route ID']) {
+            assert.ok(await configUi.getByLabel(name).evaluate(field =>
+              field.scrollWidth <= field.clientWidth && field.scrollHeight <= field.clientHeight), name + ' must be readable in full');
+          }
+          await formWidth(1280);
+          await requester.p.route('**' + config + '/policies?*', async route => {
+            await route.fulfill({status:503,json:{error:'Synthetic policy refresh unavailable.'}});
+          }, {times:1});
+          await loadPolicy.click();
+          await configUi.getByText('Policy history could not be verified. Load the policies again to continue.').waitFor({timeout:6000});
+          assert.equal(await reasonField.count(),0);
+          assert.equal(await configUi.getByRole('button',{name:'Record invoice notification policy'}).count(),0);
+          await loadPolicy.click();
+          await reasonField.waitFor();
+          assert.equal(await reasonField.inputValue(),'Synthetic UI policy reason');
+          assert.equal(configPosts.length,1);
           let acceptedPolicy, signalPolicy;
           const policyDone = new Promise((resolve) => {
             signalPolicy = resolve;
@@ -1107,20 +1161,88 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi
             .getByText('Prospective invoice notification policy recorded. Reload before another change.')
             .waitFor();
+          assert.equal(configPosts.length,2);
+          await loadPolicy.click();
+          await reasonField.waitFor();
+          assert.equal(await reasonField.inputValue(),'');
+          await configUi.getByText(acceptedPolicy.policy.id, {exact:true}).waitFor();
+          await reasonField.fill('Unsubmitted draft');
+          await configUi.getByLabel('Invoice notice engagement').selectOption('');
+          await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
+          await loadPolicy.click();
+          await reasonField.waitFor();
+          assert.equal(await reasonField.inputValue(),'');
+          assert.equal(await configUi.getByLabel('Invoice notice route ID').inputValue(),'');
+          assert.equal(configPosts.length,2);
+          console.log('Invoice notice settings verified mismatched route, interrupted policy, draft isolation and responsive controls with one write per action.');
           const exportUi = requester.p.getByRole('region', { name: 'Invoice CSV export' });
           await exportUi.getByLabel('Invoice export engagement').selectOption(roots.engagement.id);
           let ew = wait(requester.p, route + '/batches');
           await exportUi.getByRole('button', { name: 'Load invoice export batches' }).click();
           await body(ew);
           await exportUi.getByLabel('Invoice export batch').selectOption(draft.batch.id);
+          await exportUi.getByText('Selected batch '+draft.batch.id,{exact:true}).waitFor();
           ew = wait(requester.p, '/api/v1/invoice-csv/batches/' + draft.batch.id);
           await exportUi.getByRole('button', { name: 'Inspect invoice export source' }).click();
-          assert.equal((await body(ew)).batch.state, 'Approved');
+          const reviewedBatch=(await body(ew)).batch;
+          assert.equal(reviewedBatch.state,'Approved');
+          await verifyExportPresentation(requester.p,exportUi,'approval',reviewedBatch);
           await exportUi.getByLabel('Invoice CSV schema').selectOption('workos.invoice-tm-csv/1');
           await exportUi
             .getByLabel('I inspected the final approval, retained lineage and control total')
             .check();
-          await exportUi.getByLabel('Invoice CSV reason').fill('Synthetic export');
+          const exportButton=name=>exportUi.getByRole('button',{name,exact:true});
+          const inspectExport=exportButton('Inspect invoice export source');
+          const loadExports=exportButton('Load invoice export batches');
+          const acceptExport=exportButton('Accept invoice CSV artifact');
+          const schemaSelect=exportUi.getByLabel('Invoice CSV schema');
+          const consent=exportUi.getByLabel('I inspected the final approval, retained lineage and control total');
+          const exportReason=exportUi.getByLabel('Invoice CSV reason');
+          const sourcePath='/api/v1/invoice-csv/batches/'+draft.batch.id;
+          const acceptedWrites=[];
+          requester.p.on('request',request=>{
+            if (request.method()==='POST' && new URL(request.url()).pathname==='/api/v1/invoice-csv/exports')
+              acceptedWrites.push(request.postDataJSON().requestId);
+          });
+          await exportReason.fill('First review only');
+          assert.equal(await acceptExport.isEnabled(),true);
+          const staleAccept=await acceptExport.elementHandle();
+          await requester.p.route('**'+sourcePath,r=>r.abort('failed'),{times:1});
+          await inspectExport.click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await acceptExport.count(),0,'failed source reinspection must retire the prior approval and export controls');
+          await inspectExport.click();
+          await schemaSelect.waitFor();
+          assert.equal(await schemaSelect.inputValue(),'');
+          assert.equal(await exportReason.inputValue(),'');
+          assert.equal(await consent.isChecked(),false);
+          assert.equal(await acceptExport.isDisabled(),true);
+          assert.equal(await staleAccept.evaluate(el=>el.isConnected),false);
+          await schemaSelect.selectOption('workos.invoice-tm-csv/1');
+          await consent.check();
+          await exportReason.fill('  x  ');
+          assert.equal(await acceptExport.isDisabled(),true);
+          await exportReason.fill('Only for this review');
+          const batchSelector=exportUi.getByLabel('Invoice export batch');
+          await batchSelector.selectOption('');
+          assert.equal(await acceptExport.count(),0);
+          await batchSelector.selectOption(draft.batch.id);
+          await inspectExport.click();
+          await schemaSelect.waitFor();
+          assert.equal(await exportReason.inputValue(),'');
+          assert.equal(await consent.isChecked(),false);
+          await requester.p.route('**'+route+'/batches*',r=>r.abort('failed'),{times:1});
+          await loadExports.click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await batchSelector.count(),0,'failed queue refresh retires the previous list');
+          assert.equal(await acceptExport.count(),0);
+          assert.deepEqual(acceptedWrites,[]);
+          await loadExports.click();
+          await batchSelector.selectOption(draft.batch.id);
+          await inspectExport.click();
+          await schemaSelect.selectOption('workos.invoice-tm-csv/1');
+          await consent.check();
+          await exportReason.fill('Synthetic export');
           await pool.query(
             "create function synthetic_ui_event_refusal()returns trigger language plpgsql as $$begin raise exception 'Synthetic event refusal' using errcode='INC02';end$$;create trigger synthetic_ui_event_refusal before insert on invoice_export_notice_events for each row execute function synthetic_ui_event_refusal()",
           );
@@ -1142,6 +1264,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Accept invoice CSV artifact' }).click();
           await exported;
           await exportUi.getByText(/may still be in flight/).waitFor();
+          assert.equal(await loadExports.isDisabled(),true);
+          assert.equal(await inspectExport.isDisabled(),true);
+          assert.deepEqual(acceptedWrites,[artifact.requestId]);
+          await requester.p.route('**/api/v1/invoice-csv/receipts/'+artifact.requestId,r=>r.abort('failed'),{times:1});
+          await exportButton('Read original invoice export receipt').click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await loadExports.isDisabled(),true);
+          assert.equal(await exportButton('Read original invoice export receipt').isEnabled(),true);
+          assert.deepEqual(acceptedWrites,[artifact.requestId]);
           ew = wait(requester.p, '/api/v1/invoice-csv/receipts/' + artifact.requestId);
           await exportUi.getByRole('button', { name: 'Read original invoice export receipt' }).click();
           assert.equal((await body(ew)).artifact.id, artifact.id);
@@ -1166,6 +1297,49 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await recoveryUi.getByRole('button', { name: 'Load invoice recovery batches' }).click();
           await body(recoveryWait);
           await recoveryUi.getByLabel('Invoice recovery batch').selectOption(draft.batch.id);
+          const loadTargets = recoveryUi.getByRole('button', { name: 'Load invoice recovery targets' });
+          const recoveryTarget = recoveryUi.getByLabel('Invoice recovery target', { exact: true });
+          const recoveryReason = recoveryUi.getByLabel('Invoice recovery reason');
+          const recoverButton = recoveryUi.getByRole('button', { name: 'Attempt invoice notice recovery' });
+          const targetPath = '**/api/v1/invoice-csv/notice-recovery-sources/' + draft.batch.id;
+          const unavailableTargets = recoveryUi.getByText('Unable to verify the notice list. Load invoice recovery targets again.');
+          const recoveries = [];
+          recoverActor.p.on('request', req => {
+            if (req.method() === 'POST' && req.url().endsWith('/notice-recoveries')) recoveries.push(req.postDataJSON());
+          });
+          await recoverActor.p.route(targetPath, async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            await route.fulfill({ response, json: { ...data, batchId: randomUUID() } });
+          }, { times: 1 });
+          await loadTargets.click();
+          await unavailableTargets.waitFor({ timeout: 6000 });
+          assert.equal(await recoveryTarget.count(), 0);
+          assert.ok(await recoverButton.isDisabled());
+          const syntheticPage = Array.from({ length: 20 }, (_, i) => ({
+            id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+            kind: 'producer', policyId: fallback.policy_id, createdAt: fallback.created_at,
+          }));
+          const cursor = syntheticPage.at(-1).id;
+          await recoverActor.p.route(targetPath, async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            await route.fulfill({ response, json: { ...data, targets: syntheticPage, nextAfter: cursor } });
+          }, { times: 1 });
+          await loadTargets.click();
+          await recoveryTarget.selectOption(cursor);
+          await recoveryReason.fill('Never carry this failed selection forward');
+          await recoverActor.p.route(targetPath + '?after=' + cursor, async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            await route.fulfill({ response, json: { ...data, targets: [syntheticPage[0]], nextAfter: null } });
+          }, { times: 1 });
+          await recoveryUi.getByRole('button', { name: 'More invoice recovery targets' }).click();
+          await unavailableTargets.waitFor({ timeout: 6000 });
+          assert.equal(await recoveryTarget.count(), 0);
+          assert.equal(await recoveryReason.inputValue(), '');
+          assert.ok(await recoverButton.isDisabled());
+          assert.deepEqual(recoveries, []);
           recoveryWait = wait(
             recoverActor.p,
             '/api/v1/invoice-csv/notice-recovery-sources/' + draft.batch.id,
@@ -1200,10 +1374,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(recoveryWait)).recovery.id, recovered.recovery.id);
           await recoveryUi
             .getByText(
-              'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
+              'Recovery attempt recorded. Reload targets to check remaining work.',
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);
+          assert.deepEqual(recoveries.map(x=>[x.batchId,x.expectedPolicyId,x.producerFailureId]),[[draft.batch.id,fallback.policy_id,fallback.id]]);
+          console.log('Wrong-batch and overlapping notice pages cleared. Verified one policy-bound recovery and original receipt.');
           assert.notEqual(recovered.recovery.actorId, artifact.actorId);
           assert.deepEqual(recoverActor.errors, []);
           assert.deepEqual(recoverActor.external, []);
@@ -1225,16 +1401,66 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ew = wait(requester.p, '/api/v1/invoice-csv/batches/' + draft.batch.id);
           await exportUi.getByRole('button', { name: 'Inspect invoice export source' }).click();
           assert.equal((await body(ew)).batch.state, 'Exported');
+          assert.equal(await exportButton('Check invoice notification status').count(),0);
+          assert.equal(await exportUi.getByText('Notification event recorded.').count(),0);
           ew = wait(requester.p, '/api/v1/invoice-csv/artifacts/' + artifact.id);
           await exportUi.getByRole('button', { name: 'Retrieve retained invoice CSV' }).click();
           assert.equal((await body(ew)).artifact.sha256, artifact.sha256);
           await exportUi.getByText('The retained artifact bytes and checksum were verified.').waitFor();
+          await verifyExportPresentation(requester.p,exportUi,'receipt',artifact);
           const redownload = requester.p.waitForEvent('download');
           await exportUi.getByRole('button', { name: 'Download verified invoice CSV' }).click();
           assert.deepEqual(
             await readFile(await (await redownload).path()),
             Buffer.from(artifact.payloadBase64, 'base64'),
           );
+          const downloadAgain=exportButton('Download verified invoice CSV');
+          const verifiedMessage=exportUi.getByText('The retained artifact bytes and checksum were verified.');
+          const mismatched=exportUi.getByText('The retained CSV could not be verified against this batch. Inspect the batch again before downloading.');
+          for (const patch of [{approvalId:randomUUID()},{finalTransitionId:randomUUID()},{lineageHash:'b'.repeat(64)}]) {
+            await requester.p.route('**/api/v1/invoice-csv/artifacts/'+artifact.id,async route=>{
+              const response=await route.fetch();
+              const actual=await response.json();
+              assert.equal(actual.artifact.sha256,artifact.sha256);
+              Object.assign(actual.artifact,patch);
+              await route.fulfill({response,json:actual});
+            },{times:1});
+            await exportButton('Retrieve retained invoice CSV').click();
+            await verifiedMessage.or(mismatched).first().waitFor();
+            assert.equal(await downloadAgain.count(),0,'An approval mismatch must block download even with valid bytes');
+            await mismatched.waitFor();
+            await exportButton('Retrieve retained invoice CSV').click();
+            await downloadAgain.waitFor();
+          }
+          await requester.p.route('**/api/v1/invoice-csv/artifacts/'+artifact.id,async route=>{
+            const response=await route.fetch();
+            const actual=await response.json();
+            actual.artifact.sha256='0'.repeat(64);
+            await route.fulfill({response,json:actual});
+          },{times:1});
+          await exportButton('Retrieve retained invoice CSV').click();
+          await mismatched.waitFor();
+          assert.equal(await downloadAgain.count(),0,'a failed retrieval cannot leave previously verified bytes downloadable');
+          await exportButton('Retrieve retained invoice CSV').click();
+          await downloadAgain.waitFor();
+          // Retrieval is independent of whether a historical source can still render.
+          await requester.p.route('**'+sourcePath,async route=>{
+            const response=await route.fetch();
+            const actual=await response.json();
+            actual.batch.sourceCurrent=false;
+            actual.batch.control=null;
+            await route.fulfill({response,json:actual});
+          },{times:1});
+          await inspectExport.click();
+          await downloadAgain.waitFor({state:'hidden'});
+          await exportButton('Retrieve retained invoice CSV').click();
+          await downloadAgain.waitFor();
+          await requester.p.route('**'+sourcePath,r=>r.abort('failed'),{times:1});
+          await inspectExport.click();
+          await exportUi.getByText(/operation could not be confirmed/).waitFor();
+          assert.equal(await downloadAgain.count(),0);
+          assert.equal(await exportButton('Retrieve retained invoice CSV').count(),0);
+          assert.deepEqual(acceptedWrites,[artifact.requestId]);
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');

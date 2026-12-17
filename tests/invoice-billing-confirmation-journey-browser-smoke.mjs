@@ -1041,7 +1041,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await a.getByLabel('Invoice approval decision', { exact: true }).selectOption('Approved');
             await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
             w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
-            await a.getByRole('button', { name: 'Record invoice approval decision' }).click();
+            await a.getByRole('button', { name: 'Review invoice decision' }).click();
+            await a.getByRole('dialog', { name: 'Review invoice decision' }).getByRole('button', { name: 'Confirm approval' }).click();
             const decided = await body(w, 201);
             assert.equal(decided.approval.state.sequence, sequence + 1);
             assert.equal(
@@ -1064,7 +1065,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await configUi.getByRole('button', { name: 'Record invoice alert route' }).click();
           const uiRoute = (await body(configWait, 201)).route;
           await configUi
-            .getByText('Internal alert route configuration recorded. No external delivery is enabled.')
+            .getByText('Internal alert route configuration recorded.')
             .waitFor();
           await configUi.getByLabel('Invoice notice engagement').selectOption(roots.engagement.id);
           configWait = wait(requester.p, config + '/policies');
@@ -1202,7 +1203,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(recoveryWait)).recovery.id, recovered.recovery.id);
           await recoveryUi
             .getByText(
-              'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
+              'Recovery attempt recorded. Reload targets to check remaining work.',
             )
             .waitFor();
           assert.equal(recovered.recovery.actorId, ids.second.id);
@@ -1246,6 +1247,45 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           confirmWait = wait(requester.p, '/api/v1/invoice-csv/confirmation-sources/' + draft.batch.id);
           await confirmUi.getByRole('button', { name: 'Inspect exported invoice artifact' }).click();
           assert.equal((await body(confirmWait)).source.artifactSha256, artifact.sha256);
+          const referenceInput = confirmUi.getByLabel('Invoice confirmation reference');
+          const reasonInput = confirmUi.getByLabel('Invoice confirmation reason');
+          const attest = confirmUi.getByRole('checkbox');
+          const record = confirmUi.getByRole('button', {name:'Record manual billing attestation'});
+          const inspectBatch = confirmUi.getByRole('button', {name:'Inspect exported invoice artifact'});
+          const confirmationBatch = confirmUi.getByLabel('Invoice confirmation batch');
+          await referenceInput.fill('Synthetic obsolete reference');
+          await reasonInput.fill('Synthetic obsolete reason');
+          await attest.check();
+          await confirmationBatch.selectOption('');
+          await confirmationBatch.selectOption(draft.batch.id);
+          await inspectBatch.click();
+          assert.equal(await referenceInput.inputValue(), '', 'Selecting a batch must start a fresh attestation');
+          assert.equal(await reasonInput.inputValue(), '');
+          assert.equal(await attest.isChecked(), false);
+          assert.equal(await record.isDisabled(), true);
+          await referenceInput.fill('Synthetic initial reference');
+          await reasonInput.fill('Synthetic initial reason');
+          await attest.check();
+          await referenceInput.fill('Synthetic corrected reference');
+          assert.equal(await attest.isChecked(), false);
+          await attest.check();
+          await reasonInput.fill('Corrected reason');
+          assert.equal(await record.isDisabled(), true);
+          await inspectBatch.click();
+          await confirmUi.getByText(artifact.sha256, {exact:true}).waitFor();
+          await confirmUi.getByText(draft.batch.id, {exact:true}).waitFor();
+          assert.equal(await referenceInput.inputValue(), '');
+          await referenceInput.fill('R'.repeat(201));
+          await reasonInput.fill('OK');
+          await attest.check();
+          assert.equal(await record.isDisabled(), true);
+          assert.equal(await confirmUi.getByRole('alert').count(), 2);
+          await referenceInput.clear();
+          await reasonInput.clear();
+          const previousSize = requester.p.viewportSize();
+          await requester.p.setViewportSize({width:375,height:840});
+          assert.ok(await confirmUi.evaluate(el=>el.scrollWidth<=el.clientWidth && el.offsetWidth<=innerWidth));
+          await requester.p.setViewportSize(previousSize);
           await confirmUi.getByLabel('Invoice confirmation reference').fill('SYNTHETIC-UI-INVOICE-REFERENCE');
           await confirmUi.getByLabel('Invoice confirmation reason').fill('Synthetic UI attestation');
           await confirmUi
@@ -1253,6 +1293,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               'I attest the referenced downstream confirmation matches this exact artifact and total',
             )
             .check();
+          const writes=[];
+          const trackWrites = req => {
+            if(req.method()==='POST' && new URL(req.url()).pathname==='/api/v1/invoice-csv/confirmations')
+              writes.push(req.postDataJSON().requestId);
+          };
+          requester.p.on('request',trackWrites);
           let confirmation, signalConfirmation;
           const confirmationDone = new Promise((resolve) => {
             signalConfirmation = resolve;
@@ -1271,12 +1317,41 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await confirmUi.getByRole('button', { name: 'Record manual billing attestation' }).click();
           await confirmationDone;
           await confirmUi.getByText(/may still be in flight/).waitFor();
-          confirmWait = wait(
-            requester.p,
-            '/api/v1/invoice-csv/confirmation-receipts/' + confirmation.confirmation.requestId,
-          );
-          await confirmUi.getByRole('button', { name: 'Read original billing attestation receipt' }).click();
-          assert.equal((await body(confirmWait)).confirmation.id, confirmation.confirmation.id);
+          assert.equal(await confirmationBatch.isDisabled(), true);
+          assert.equal(await inspectBatch.isDisabled(), true);
+          assert.equal(await record.isDisabled(), true);
+          const original = confirmation.confirmation;
+          const receiptPath = '/api/v1/invoice-csv/confirmation-receipts/' + original.requestId;
+          const statusPath = '/api/v1/invoice-csv/confirmation-notification-status/' + original.requestId;
+          const recovery = confirmUi.getByRole('region',{name:'Attestation recovery'});
+          const fits = el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth;
+          await requester.p.setViewportSize({width:375,height:840});
+          await recovery.getByRole('button',{name:'Read original billing attestation receipt'}).scrollIntoViewIfNeeded();
+          assert.ok(await recovery.evaluate(fits));
+          await requester.p.route('**'+receiptPath,async intercepted=>{
+            const response=await intercepted.fetch();
+            assert.equal(response.status(),200);
+            assert.equal((await response.json()).confirmation.id,original.id);
+            await intercepted.abort('failed');
+          },{times:1});
+          await recovery.getByRole('button', { name: 'Read original billing attestation receipt' }).click();
+          await confirmUi.getByText(/original receipt could not be verified/).waitFor();
+          assert.equal(await record.isDisabled(),true);
+          confirmWait = wait(requester.p,'/api/v1/invoice-csv/confirmation-sources/'+draft.batch.id);
+          const check = recovery.getByRole('button',{name:'Check current billing record'});
+          await check.focus();
+          await requester.p.keyboard.press('Enter');
+          assert.equal((await body(confirmWait)).confirmation.id,original.id);
+          const retained = confirmUi.getByRole('region',{name:'Billing attestation receipt'});
+          await retained.getByText(original.reference,{exact:true}).waitFor();
+          await retained.getByText('Request and artifact details').click();
+          for(const value of [original.artifactSha256,original.requestId,original.operationId,original.reason])
+            await retained.getByText(value,{exact:true}).waitFor();
+          assert.ok(await retained.evaluate(fits));
+          assert.equal(await recovery.count(),0);
+          assert.equal(await record.count(),0);
+          assert.deepEqual(writes,[original.requestId]);
+          await requester.p.setViewportSize(previousSize);
           await confirmUi
             .getByText(
               'Manual downstream attestation recorded. No provider verification or payment is implied.',
@@ -1291,6 +1366,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .click();
           assert.equal((await body(confirmWait)).status.state, 'Recorded');
           await confirmUi.getByText('Confirmation notification event recorded.').waitFor();
+          // A mismatched response must clear the previous status, even after a good read.
+          await requester.p.route('**'+statusPath,async intercepted=>{
+            const response=await intercepted.fetch();
+            const json=await response.json();
+            json.status.batchId=original.artifactId;
+            await intercepted.fulfill({response,json});
+          },{times:1});
+          const statusButton=confirmUi.getByRole('button',{name:'Check billing confirmation notification status'});
+          await statusButton.click();
+          await confirmUi.getByText(/Notification status could not be verified for this receipt/).waitFor();
+          assert.equal(await confirmUi.getByText('Confirmation notification event recorded.').count(),0);
+          await confirmationBatch.selectOption('');
+          assert.equal(await confirmUi.getByText('Confirmation notification event recorded.').count(),0);
+          assert.equal(await confirmUi.getByRole('button',{name:'Check billing confirmation notification status'}).count(),0);
           assert.equal(confirmation.confirmation.method, 'MANUAL_ATTESTATION');
           assert.equal(confirmation.confirmation.artifactSha256, artifact.sha256);
           ew = wait(requester.p, route + '/batches');
@@ -1310,6 +1399,49 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await readFile(await (await afterConfirmationDownload).path()),
             Buffer.from(artifact.payloadBase64, 'base64'),
           );
+          // Reopen the batch with no pending component state. Only the original actor
+          // and role may request notification status, even on a valid scoped read.
+          const reopened=await open(ids.requester);
+          reopened.p.on('request',trackWrites);
+          await reopened.p.reload();
+          const recheck=reopened.p.getByRole('region',{name:'Invoice billing confirmation'});
+          await recheck.getByLabel('Invoice confirmation engagement').selectOption(roots.engagement.id);
+          await recheck.getByRole('button',{name:'Load invoice confirmation batches'}).click();
+          await recheck.getByLabel('Invoice confirmation batch').selectOption(draft.batch.id);
+          const reinspect=recheck.getByRole('button',{name:'Inspect exported invoice artifact'});
+          await reinspect.click();
+          const reopenedReceipt=recheck.getByRole('region',{name:'Billing attestation receipt'});
+          await reopenedReceipt.getByText(original.reference,{exact:true}).waitFor();
+          assert.equal(await recheck.getByRole('checkbox').count(),0);
+          const recheckStatus=recheck.getByRole('button',{name:'Check billing confirmation notification status'});
+          await recheckStatus.click();
+          await recheck.getByText('Confirmation notification event recorded.').waitFor();
+          const sourcePath='/api/v1/invoice-csv/confirmation-sources/'+draft.batch.id;
+          await reopened.p.route('**'+sourcePath,async intercepted=>{
+            const response=await intercepted.fetch();
+            const json=await response.json();
+            json.confirmation.activeRole='Employee';
+            await intercepted.fulfill({response,json});
+          },{times:1});
+          await reinspect.click();
+          await reopenedReceipt.getByText('Request and artifact details').click();
+          await reopenedReceipt.getByText(original.actorId+' · Employee',{exact:true}).waitFor();
+          assert.equal(await recheckStatus.count(),0);
+          await reinspect.click();
+          await recheckStatus.waitFor();
+          await reopened.p.route('**'+statusPath,async intercepted=>{
+            const response=await intercepted.fetch();
+            await reopened.p.evaluate(()=>sessionStorage.setItem('workos_api_token','replacement-session'));
+            await intercepted.fulfill({response});
+          },{times:1});
+          await recheckStatus.click();
+          await recheck.getByText('Account, role or scope changed. Inspect the batch again.').waitFor();
+          assert.equal(await reopenedReceipt.count(),0);
+          assert.equal(await recheck.getByText('Confirmation notification event recorded.').count(),0);
+          assert.deepEqual(writes,[original.requestId]);
+          assert.deepEqual(reopened.errors,[]);
+          assert.deepEqual(reopened.external,[]);
+          console.log('Billing attestation recovered after two interrupted responses, verified mobile and keyboard use, reinspection, mismatched batches, original role and late-session suppression with one POST.');
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');

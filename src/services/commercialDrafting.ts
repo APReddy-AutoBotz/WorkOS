@@ -1,9 +1,16 @@
 import {z} from 'zod';
+import {canRecordValue,inspectValuation,recordedValuation,valuationSource,type ValuationSource,type ValuationPolicy} from './serviceValuationReceipt';
+import {policyCommand,policySchedule,scheduledPolicy,matchesScheduledPolicy} from '../../shared/service-valuation-policy.mjs';
+import {engagementDeliveries, orderDeliveries, retainerDeliveries} from './riskDelivery';
+import {matchesRiskPolicy, publishedRiskPolicy, riskPolicyCommand} from '../../shared/risk-notice-policy.mjs';
+import {matchesRiskScan, retainerRiskPage} from './retainerRiskPage';
 import {validServiceEffort} from '../../shared/service-unit-effort.mjs';
 import {canonicalHours,decimalQuantity,formatQuantity,sumHours as sumExactAmounts} from '../../shared/work-hours.mjs';
 import {authService} from './authService';
 import {api, ApiClientError, getOrganizationScope, getToken, type ApiRequestContext} from './apiClient';
 import {getEffectivePermissions} from './permissions';
+import {commercialReviewNextBefore,commercialReviewPageQuery,commercialReviewStatus,type CommercialReviewPage,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
+import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
 
 const costDecimal=z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
 const fixedFeeCostEntry=z.object({
@@ -63,7 +70,7 @@ export type ContractTermsInput = {
 };
 export type ContractTerms = ContractTermsInput & {id: string; version: number};
 export type ContractSummary = {id: string; number: string; clientId: string; latestVersion: number; terms: ContractTerms; currentTerms: ContractTerms | null};
-export type ContractDetail = {id: string; number: string; clientId: string; latestVersion: number; versions: ContractTerms[]};
+export type ContractDetail = {id: string; number: string; clientId: string; latestVersion: number; versions: ContractTerms[]; termReviewPolicyId?:string};
 export type CreateContractInput = ContractTermsInput & {number: string; clientId: string; reason: string};
 export type AppendContractVersionInput = ContractTermsInput & {expectedVersion: number; reason: string};
 export type CreateEngagementInput = {
@@ -271,7 +278,8 @@ export const normalizeCommercialContract = (value: unknown): ContractDetail => {
   const item = object(value); const versions = rows(item.versions, normalizeTerms); const latestVersion = integer(item.latestVersion, 1);
   if (!versions.length || versions.length !== latestVersion || latestVersion > 200 || !versions.some(version => version.version === latestVersion)
     || new Set(versions.map(version => version.version)).size !== versions.length) throw invalid();
-  return {id: text(item.id), number: text(item.number), clientId: text(item.clientId), latestVersion, versions};
+  return {id: text(item.id), number: text(item.number), clientId: text(item.clientId), latestVersion, versions,
+    ...(item.termReviewPolicyId===undefined?{}:{termReviewPolicyId:z.string().uuid().parse(item.termReviewPolicyId)})};
 };
 const normalizeEngagement = (value: unknown): Engagement => {
   const item = object(value);
@@ -318,6 +326,32 @@ const request = async <T>(context: CommercialDraftingContext | null, method: 'GE
   assertCommercialDraftingContext(owner, manage);
   return normalize(result);
 };
+function verifiedDeliveries<T>(schema: z.ZodType<T>) {
+  return (value: unknown) => {
+    const result = schema.safeParse(value);
+    if (!result.success) throw invalid();
+    return result.data;
+  };
+}
+
+export type RiskNoticeCommand = z.infer<typeof riskPolicyCommand>;
+export type RiskNoticePolicy = z.infer<typeof publishedRiskPolicy>;
+
+function noticePolicyRequest<T extends {orderId:string} | {versionId:string} | {engagementId:string}>(context: CommercialDraftingContext, path: string,
+  target: T, input?: RiskNoticeCommand) {
+  const parsed = riskPolicyCommand.optional().safeParse(input);
+  if (!parsed.success) throw new ApiClientError('Check the notice policy fields.', {status: 400});
+  const command = parsed.data;
+  const [key, id] = Object.entries(target)[0];
+  return request(context, command ? 'POST' : 'GET', path, command, value => {
+    const envelope = object(value);
+    if (Object.keys(envelope).length !== 2 || envelope[key] !== id) throw invalid();
+    const result = publishedRiskPolicy.nullable().safeParse(envelope.latest);
+    if (!result.success || (command && !matchesRiskPolicy(result.data, command))) throw invalid();
+    return {...target, latest: result.data};
+  }, false);
+}
+
 // Explicit allowlists keep strict commands free of response/actor/scope fields.
 const termsBody = (input: ContractTermsInput) => ({name: input.name, model: input.model, startsOn: input.startsOn,
   endsOn: input.endsOn, effectiveFrom: input.effectiveFrom, currency: input.currency, value: input.value,
@@ -330,6 +364,48 @@ const termsBody = (input: ContractTermsInput) => ({name: input.name, model: inpu
   ...(input.installments && {installments: input.installments.map(({dueOn, amount}) => ({dueOn, amount}))}),
   billingTerms: input.billingTerms, documents: input.documents.map(document => ({name: document.name, url: document.url}))});
 export type PurchaseOrderRelease = {actorId:string; activeRole:string; approvalReference:string; reason:string; releasedAt:string};
+const poReviewId=z.string().uuid();
+const poReviewTerms=z.object({orderId:z.string(),contractId:z.string(),contractVersionId:z.string(),currency:z.string().regex(/^[A-Z]{3}$/),
+  value:costDecimal,startsOn:z.string().date(),endsOn:z.string().date(),warningThresholdPercent:costDecimal,
+  lifecycleId:z.string(),amendmentId:z.string().nullable()}).strict();
+const poReviewReceipt=z.object({id:poReviewId,policyId:poReviewId,status:commercialReviewStatus,...commercialWithdrawalFields,
+  stage:z.number().int().min(0).max(9).nullable(),stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,terms:poReviewTerms,reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),
+  history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
+    actorId:poReviewId,role:z.string(),reason:z.string(),createdAt:z.string().datetime({offset:true}).optional(),
+    delegationBindingId:commercialReviewDelegationReference}).strict()).max(11)}).strict();
+const scopedPoReviewReceipt=poReviewReceipt.refine(validCommercialReviewDelegationHistory);
+const poReviewWorkspace=z.object({currentPolicyId:poReviewId.nullable(),latestPolicyId:poReviewId.nullable(),today:z.string().date(),
+  canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,
+  nextBefore:commercialReviewNextBefore,drafts:z.array(scopedPoReviewReceipt).max(20)}).strict();
+export type PurchaseOrderReviewWorkspace=z.infer<typeof poReviewWorkspace>;
+export type PurchaseOrderReview=z.infer<typeof poReviewReceipt>;
+const reviewPath=(order:PurchaseOrder)=>`/purchase-orders/${encodeURIComponent(order.id)}/release-reviews`;
+const reviewReceipt=(value:unknown,order:PurchaseOrder,id?:string,requireCurrentPin=true)=>{
+  const review=scopedPoReviewReceipt.parse(value);
+  if (review.terms.orderId!==order.id || (requireCurrentPin&&review.terms.contractVersionId!==order.contractVersionId) || (id&&review.id!==id)) throw invalid();
+  return review;
+};
+const contractReview=z.object({contractId:z.string(),id:poReviewId,policyId:poReviewId,status:poReviewReceipt.shape.status,...commercialWithdrawalFields,
+  stage:poReviewReceipt.shape.stage,stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,history:poReviewReceipt.shape.history,terms:z.record(z.string(),z.unknown()),
+  previousTerms:z.record(z.string(),z.unknown()),reason:z.string(),owns:z.boolean(),canDecide:z.boolean(),publishedVersionId:z.string().nullable()}).strict()
+  .refine(validCommercialReviewDelegationHistory);
+const contractReviewWorkspace=poReviewWorkspace.extend({drafts:z.array(contractReview).max(20)});
+export type ContractTermReview=Omit<z.infer<typeof contractReview>,'terms'|'previousTerms'>&{terms:ContractTerms;previousTerms:ContractTerms};
+export type ContractTermReviewWorkspace=Omit<z.infer<typeof contractReviewWorkspace>,'drafts'>&{drafts:ContractTermReview[]};
+const contractReviewPath=(id:string)=>`/contracts/${encodeURIComponent(id)}/term-reviews`;
+const contractReviewReceipt=(value:unknown,contractId:string,id?:string):ContractTermReview=>{
+  const row=contractReview.parse(value);
+  if (row.contractId!==contractId || (id&&row.id!==id)) throw invalid();
+  const reviewTerms=(material:Record<string,unknown>)=>{
+    const {serviceDimensions,servicePeriodCharges,...terms}=material;
+    if (terms.model==='managed_service') return normalizeTerms({...terms,serviceDimensions,servicePeriodCharges});
+    if (![serviceDimensions,servicePeriodCharges].every(items=>Array.isArray(items)&&items.length===0)) throw invalid();
+    return normalizeTerms(terms);
+  };
+  const previousTerms=reviewTerms(row.previousTerms);
+  const terms=reviewTerms({...row.terms,id:row.publishedVersionId??row.id,version:previousTerms.version+1});
+  return {...row,previousTerms,terms};
+};
 const releaseResponse = (value:unknown, order:PurchaseOrder): PurchaseOrderRelease | null => {
   const row=object(value);
   if (row.orderId !== order.id || row.contractVersionId !== order.contractVersionId) throw invalid();
@@ -383,19 +459,6 @@ const normalizeUnitReview=(value:unknown,evidenceId:string)=>{
   if(r.evidenceId!==evidenceId) throw invalid();
   return {id:text(r.id),decision:model(r.decision,['Accepted','Rejected'] as const),reason:text(r.reason),createdAt:text(r.createdAt)};
 };
-const unitPolicy=(value:unknown)=>{
-  const r=object(value),profile=model(r.profile,['accepted_unit','approved_period','disabled'] as const);
-  const precision=r.precision===null?null:integer(r.precision);
-  if ((profile==='disabled')!==(precision===null) || (precision!==null && precision>4)) throw invalid();
-  return {id:text(r.id),effectiveFrom:date(r.effectiveFrom),profile,precision,reason:text(r.reason),ownerId:text(r.ownerId)};
-};
-const unitValue=(value:unknown,evidenceId:string)=>{
-  const r=object(value);
-  if(r.evidenceId!==evidenceId) throw invalid();
-  const amount=text(r.amount);
-  if(!/^\d+(?:\.\d{1,4})?$/.test(amount)) throw invalid();
-  return {id:text(r.id),reviewId:text(r.reviewId),policyId:text(r.policyId),versionId:text(r.versionId),quantity:text(r.quantity),unitPrice:decimal(r.unitPrice),currency:currency(r.currency),amount};
-};
 const effortReconciliationLabels:Record<string,string>={
   matched:'Recorded effort matches approved work.', hours_differ:'Recorded and approved hours differ.',
   no_recorded_effort:'No effort was recorded.', pending_review:'Service evidence awaits review.', rejected:'Service evidence was rejected.',
@@ -403,7 +466,88 @@ const effortReconciliationLabels:Record<string,string>={
   unverified_work:'Approved work could not be verified against the retained submission and contract terms.'
 };
 const serviceEngPath=(id:string)=>'/engagements/'+encodeURIComponent(id);
-const serviceValuePath=(eng:string,id:string)=>serviceEngPath(eng)+'/service-unit-evidence/'+encodeURIComponent(id)+'/valuation';
+function valuationPath(source:ValuationSource,context:CommercialDraftingContext) {
+  const current=assertCommercialDraftingContext(context);
+  if (!valuationSource.safeParse(source).success) throw invalid();
+  const unit='evidenceId' in source;
+  if (!(unit?current.canValueUnits:current.canValuePeriods)) throw new ApiClientError('Valuation access changed.',{status:403});
+  const item=unit?'/service-unit-evidence/'+encodeURIComponent(source.evidenceId):'/service-period-reviews/'+encodeURIComponent(source.reviewId);
+  return serviceEngPath(source.engagementId)+item+'/valuation';
+}
+const baseCurrencyCode=z.string().regex(/^[A-Z]{3}$/);
+const baseCurrencyPrecision=z.number().int().min(0).max(4);
+const baseCurrencyRounding=z.enum(['HALF_UP','HALF_EVEN','DOWN']);
+const datedBaseRate=z.object({
+  id:z.string().uuid(),revision:z.number().int().positive(),rate:z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/),
+  rateOn:z.string().date(),fromCurrency:baseCurrencyCode,toCurrency:baseCurrencyCode,sourceReference:z.string().min(1),
+}).strict();
+const forecastBaseAmount=z.string().regex(/^\d+(\.\d{1,4})?$/);
+const forecastBaseMargin=z.string().regex(/^-?\d+(\.\d{1,4})?$/);
+const forecastBasePercent=z.string().regex(/^-?\d+\.\d{2}$/).nullable();
+const forecastBaseResult=z.object({currency:baseCurrencyCode,expectedRevenue:forecastBaseAmount,
+  estimatedLaborCost:forecastBaseAmount,laborMargin:forecastBaseMargin,marginPercent:forecastBasePercent}).strict();
+const forecastBaseSaved=z.object({
+  id:z.string().uuid(),forecastId:z.string().uuid(),rateId:z.string().uuid(),revision:z.number().int().positive(),
+  previousId:z.string().uuid().nullable(),precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,
+  rateEvidence:datedBaseRate,result:z.discriminatedUnion('version',[
+    forecastBaseResult.extend({version:z.literal('fixed-fee-base-forecast/1')}),
+    forecastBaseResult.extend({version:z.literal('fixed-fee-base-forecast/2'),projectCosts:z.object({
+      amount:forecastBaseAmount,entries:z.number().int().nonnegative(),sourceHash:z.string().regex(/^[a-f0-9]{64}$/),
+      totalCost:forecastBaseAmount,grossMargin:forecastBaseMargin,marginPercent:forecastBasePercent,
+    }).strict()}),
+  ]),
+  actorId:z.string().uuid(),activeRole:z.string().min(1),requestId:z.string().uuid(),reason:z.string().min(3),createdAt:z.string().datetime(),
+}).strict().refine(v=>v.rateEvidence.id===v.rateId && v.result.currency===v.rateEvidence.toCurrency &&
+  (v.revision===1)===(v.previousId===null) && (v.result.marginPercent===null)===!/[1-9]/.test(v.result.expectedRevenue) &&
+  (v.result.version==='fixed-fee-base-forecast/1' || (v.result.projectCosts.marginPercent===null)===(v.result.marginPercent===null)));
+const baseCurrencyRevisionCommand=z.object({
+  requestId:z.string().uuid(),rateId:z.string().uuid(),previousId:z.string().uuid().nullable(),
+  precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,reason:z.string().trim().min(3).max(1000),
+}).strict();
+export type BaseCurrencyRevisionCommand=z.infer<typeof baseCurrencyRevisionCommand>;
+const serviceMarginBaseCommand=baseCurrencyRevisionCommand.extend({rateId:z.string().uuid().nullable(),profileId:z.string().uuid()});
+export type ServiceMarginBaseCommand=z.infer<typeof serviceMarginBaseCommand>;
+export type ServiceMarginBaseSource={engagementId:string;monthStart:string;version:number;currency:string};
+const serviceMarginAmount=z.string().regex(/^-?\d+(\.\d{1,4})?$/);
+const serviceMarginBaseRevision=z.object({
+  id:z.string().uuid(),marginId:z.string().uuid(),profileId:z.string().uuid(),rateId:z.string().uuid().nullable(),
+  rateDate:z.string().date(),revision:z.number().int().positive(),previousId:z.string().uuid().nullable(),
+  precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,rateEvidence:datedBaseRate.nullable(),
+  result:z.object({version:z.literal('managed-service-base-month/1'),currency:baseCurrencyCode,billable:serviceMarginAmount,
+    retainedCost:serviceMarginAmount,margin:serviceMarginAmount.nullable(),marginPercent:z.string().regex(/^-?\d+\.\d{2}$/).nullable()}).strict(),
+  actorId:z.string().uuid(),activeRole:z.string().min(1),reason:z.string().min(3),requestId:z.string().uuid(),createdAt:z.string().datetime(),
+}).strict().refine(v=>(v.revision===1)===(v.previousId===null) && (v.rateEvidence?.id ?? null)===v.rateId &&
+  (!v.rateEvidence || (v.rateEvidence.rateOn===v.rateDate && v.rateEvidence.toCurrency===v.result.currency)));
+const serviceMarginBasePath=(selection:ServiceMarginBaseSource)=>
+  serviceEngPath(selection.engagementId)+'/service-period-margin/'+encodeURIComponent(z.string().date().regex(/-01$/).parse(selection.monthStart))
+  +'/versions/'+z.number().int().min(1).max(2147483647).parse(selection.version)+'/base-currency';
+const serviceMarginBaseSelection=(selection:ServiceMarginBaseSource)=>({
+  engagementId:z.literal(selection.engagementId),monthStart:z.literal(selection.monthStart),sourceVersion:z.literal(selection.version),
+  marginId:z.string().uuid(),
+});
+export type FixedFeeBaseForecastSource={id:string;version:number;through:string;currency:string};
+const fixedFeeBasePath=(eng:string,source:FixedFeeBaseForecastSource)=>
+  serviceEngPath(eng)+'/fixed-fee-forecast/'+z.string().uuid().parse(source.id)+'/base-currency';
+const forecastRateMatches=(rate:z.infer<typeof datedBaseRate>,source:FixedFeeBaseForecastSource)=>
+  rate.rateOn===source.through && rate.fromCurrency===source.currency && rate.fromCurrency!==rate.toCurrency;
+const retainerBaseSaved=z.object({
+  id:z.string().uuid(),statementId:z.string().uuid(),reviewId:z.string().uuid(),rateId:z.string().uuid(),
+  revision:z.number().int().positive(),previousId:z.string().uuid().nullable(),
+  precision:baseCurrencyPrecision,rounding:baseCurrencyRounding,rateEvidence:datedBaseRate,
+  result:z.object({version:z.literal('retainer-base-statement/1'),currency:baseCurrencyCode,
+    baseFee:z.string().regex(/^\d+(\.\d{1,4})?$/),overage:z.string().regex(/^\d+(\.\d{1,4})?$/),
+    total:z.string().regex(/^\d+(\.\d{1,4})?$/)}).strict(),
+  actorId:z.string().uuid(),activeRole:z.string().min(1),requestId:z.string().uuid(),reason:z.string().min(3),
+  createdAt:z.string().datetime(),
+}).strict().refine(v=>v.rateEvidence.id===v.rateId && v.result.currency===v.rateEvidence.toCurrency &&
+  (v.revision===1)===(v.previousId===null) && sumExactAmounts([v.result.baseFee,v.result.overage])===sumExactAmounts([v.result.total]));
+export type RetainerBaseStatementSource={contractId:string;versionId:string;startsOn:string;endsOn:string;currency:string;
+  statementId:string;reviewId:string};
+const retainerBasePath=(s:RetainerBaseStatementSource)=>'/contracts/'+encodeURIComponent(s.contractId)
+  +'/versions/'+encodeURIComponent(s.versionId)+'/retainer-statements/'+encodeURIComponent(s.startsOn)
+  +'/'+z.string().uuid().parse(s.statementId)+'/base-currency';
+const retainerRateMatches=(rate:z.infer<typeof datedBaseRate>,s:RetainerBaseStatementSource)=>
+  rate.rateOn===s.endsOn && rate.fromCurrency===s.currency && rate.fromCurrency!==rate.toCurrency;
 export const commercialDraftingService = {
   serviceRegister(eng:string,id:string,reviewId:string,context:CommercialDraftingContext,command?:{reason:string},source:'unit'|'period'='unit') {
     if(source==='period' && !assertCommercialDraftingContext(context).canIssuePeriods) throw invalid();
@@ -451,68 +595,34 @@ export const commercialDraftingService = {
   riskDeliveryStatus(eng:string,context:CommercialDraftingContext,model:'fixed_fee'|'managed_service'='fixed_fee') {
     const monthly=model==='managed_service',current=assertCommercialDraftingContext(context);
     if (!(monthly?current.canConfigureMarginRiskNotices:current.canConfigureRiskNotices)) throw invalid();
-    const scan=z.object({scanDate:z.string().date(),scanFailure:z.literal('EVALUATION_UNAVAILABLE').nullable()}).strict();
-    const history=z.object({attempt:z.number().int().positive(),at:z.string().datetime({offset:true}),
-      failure:z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable()}).strict();
-    const event=z.object({history:z.array(history).max(5),metric:monthly?z.literal('margin'):z.enum(['effort','laborCost']),...(monthly?{marginVersionId:z.string().uuid()}:{}),through:z.string().date(),sourceAmendmentId:z.string(),
-      attempts:z.number().int().nonnegative(),failure:z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable(),
-      deliveredAt:z.string().datetime().nullable(),nextAttempt:z.string().datetime().nullable()}).strict();
     return request(context,'GET',serviceEngPath(eng)+(monthly?'/service-margin-risk-deliveries':'/fixed-fee-risk-deliveries'),undefined,
-      value=>z.object({engagementId:z.literal(eng),scan:scan.nullable(),events:z.array(event).max(20)}).strict().parse(value),false);
+      verifiedDeliveries<z.infer<ReturnType<typeof engagementDeliveries>>>(engagementDeliveries(eng,monthly)),false);
   },
   retainerDeliveryStatus(versionId:string,context:CommercialDraftingContext) {
     if (!assertCommercialDraftingContext(context).canConfigureRetainerRisk) throw invalid();
-    const failure=z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable();
-    const history=z.object({attempt:z.number().int().positive(),at:z.string().datetime({offset:true}),failure}).strict();
-    const event=z.object({id:z.string().uuid(),kind:z.enum(['expiry','overconsumption']),startsOn:z.string().date(),endsOn:z.string().date(),
-      attempts:z.number().int().nonnegative(),failure,deliveredAt:z.string().datetime({offset:true}).nullable(),
-      nextAttempt:z.string().datetime({offset:true}).nullable(),history:z.array(history).max(5)}).strict();
     return request(context,'GET','/retainer-versions/'+encodeURIComponent(versionId)+'/risk-deliveries',undefined,
-      value=>z.object({versionId:z.literal(versionId),scanFailure:z.literal('EVALUATION_UNAVAILABLE').nullable(),events:z.array(event).max(20)}).strict().parse(value),false);
+      verifiedDeliveries(retainerDeliveries(versionId)),false);
   },
-  retainerNoticePolicy(versionId:string,context:CommercialDraftingContext,command?:{
-    expectedVersion:number;effectiveFrom:string;locale:string;title:string;body:string;reason:string;
-    manager:{userId:string;role:string};finance:{userId:string;role:string}
-  }) {
+  retainerNoticePolicy(versionId:string,context:CommercialDraftingContext,command?:RiskNoticeCommand) {
     if (!assertCommercialDraftingContext(context).canConfigureRetainerRisk) throw invalid();
-    const recipient=z.object({userId:z.string().uuid(),role:z.string().min(1)}).strict();
-    const policy=z.object({id:z.string().uuid(),version:z.number().int().positive(),effectiveFrom:z.string().date(),
-      manager:recipient,finance:recipient,locale:z.string(),title:z.string(),body:z.string()}).strict();
-    return request(context,command?'POST':'GET','/retainer-versions/'+encodeURIComponent(versionId)+'/risk-policy',command,
-      value=>z.object({versionId:z.literal(versionId),latest:policy.nullable()}).strict().parse(value),false);
+    return noticePolicyRequest(context,'/retainer-versions/'+encodeURIComponent(versionId)+'/risk-policy',
+      {versionId},command);
   },
   purchaseOrderDeliveryStatus(order:string,context:CommercialDraftingContext) {
     if (!assertCommercialDraftingContext(context).canConfigurePoRiskNotices) throw invalid();
-    const failure=z.enum(['POLICY_UNAVAILABLE','RECIPIENTS_UNAVAILABLE','DELIVERY_UNAVAILABLE']).nullable();
-    const history=z.object({attempt:z.number().int().positive(),at:z.string().datetime({offset:true}),failure}).strict();
-    const event=z.object({id:z.string().uuid(),kind:z.enum(['expiry','exhaustion','threshold']),basis:z.enum(['expiry_date','opening_balance','commitment']),riskDate:z.string().date(),
-      attempts:z.number().int().nonnegative(),failure,deliveredAt:z.string().datetime({offset:true}).nullable(),
-      nextAttempt:z.string().datetime({offset:true}).nullable(),history:z.array(history).max(5)}).strict();
     return request(context,'GET','/purchase-orders/'+encodeURIComponent(order)+'/risk-deliveries',undefined,
-      value=>z.object({orderId:z.literal(order),events:z.array(event).max(20)}).strict().parse(value),false);
+      verifiedDeliveries(orderDeliveries(order)),false);
   },
-  poRiskNoticePolicy(order:string,context:CommercialDraftingContext,command?:{
-    expectedVersion:number;effectiveFrom:string;locale:string;title:string;body:string;reason:string;
-    manager:{userId:string;role:string};finance:{userId:string;role:string}
-  }) {
+  poRiskNoticePolicy(order:string,context:CommercialDraftingContext,command?:RiskNoticeCommand) {
     if (!assertCommercialDraftingContext(context).canConfigurePoRiskNotices) throw invalid();
-    const recipient=z.object({userId:z.string().uuid(),role:z.string().min(1)}).strict();
-    const policy=z.object({id:z.string().uuid(),version:z.number().int().positive(),effectiveFrom:z.string().date(),
-      manager:recipient,finance:recipient,locale:z.string(),title:z.string(),body:z.string()}).strict();
-    return request(context,command?'POST':'GET','/purchase-orders/'+encodeURIComponent(order)+'/risk-policy',command,
-      value=>z.object({orderId:z.literal(order),latest:policy.nullable()}).strict().parse(value),false);
+    return noticePolicyRequest(context,'/purchase-orders/'+encodeURIComponent(order)+'/risk-policy',
+      {orderId:order},command);
   },
-  riskNoticePolicy(eng:string,context:CommercialDraftingContext,command?:{
-    expectedVersion:number;effectiveFrom:string;locale:string;title:string;body:string;reason:string;
-    manager:{userId:string;role:string};finance:{userId:string;role:string}
-  },model:'fixed_fee'|'managed_service'='fixed_fee') {
+  riskNoticePolicy(eng:string,context:CommercialDraftingContext,command?:RiskNoticeCommand,model:'fixed_fee'|'managed_service'='fixed_fee') {
     const current=assertCommercialDraftingContext(context);
     if (!(model==='managed_service'?current.canConfigureMarginRiskNotices:current.canConfigureRiskNotices)) throw invalid();
-    const recipient=z.object({userId:z.string().uuid(),role:z.string().min(1)}).strict();
-    const policy=z.object({id:z.string().uuid(),version:z.number().int().positive(),effectiveFrom:z.string().date(),
-      manager:recipient,finance:recipient,locale:z.string(),title:z.string(),body:z.string()}).strict();
-    return request(context,command?'POST':'GET',serviceEngPath(eng)+(model==='managed_service'?'/service-margin-risk-notice-policy':'/fixed-fee-risk-notice-policy'),command,
-      value=>z.object({engagementId:z.literal(eng),latest:policy.nullable()}).strict().parse(value),false);
+    return noticePolicyRequest(context,serviceEngPath(eng)+(model==='managed_service'?'/service-margin-risk-notice-policy':'/fixed-fee-risk-notice-policy'),
+      {engagementId:eng},command);
   },
   fixedFeeStatement(eng:string,through:string,frequency:'Weekly'|'Monthly'|'Fiscal',context:CommercialDraftingContext,
     options:{version?:number;command?:{expectedToken:string;reason:string;reductionExplanation?:string}}={}) {
@@ -590,6 +700,35 @@ export const commercialDraftingService = {
     if(!current.canViewFixedFeeMargin || !(deciding?current.canDecideProjectCost:current.canPrepareProjectCost))throw invalid();
     return request(context,'POST',serviceEngPath(eng)+'/project-costs'+(deciding?'/decisions':''),command,
       value=>z.object({id:z.literal(command.id)}).strict().parse(value),false);
+  },
+  fixedFeeBaseForecast(eng:string,source:FixedFeeBaseForecastSource,context:CommercialDraftingContext,revision?:number) {
+    if(!assertCommercialDraftingContext(context).canViewFixedFeeMargin) throw invalid();
+    const query=revision===undefined ? '' : '?'+new URLSearchParams({revision:String(revision)});
+    return request(context,'GET',fixedFeeBasePath(eng,source)+query,undefined,value=>{
+      const response=z.object({forecastId:z.literal(source.id),engagementId:z.literal(eng),through:z.literal(source.through),
+        version:z.literal(source.version),nativeCurrency:z.literal(source.currency),
+        offer:z.object({baseCurrency:baseCurrencyCode,rate:datedBaseRate.nullable()}).strict().nullable(),
+        availability:z.object({expectedRevenue:z.boolean(),estimatedLaborCost:z.boolean()}).strict(),
+        saved:forecastBaseSaved.nullable()}).strict().parse(value);
+      const {offer,saved}=response;
+      if((offer?.rate && (!forecastRateMatches(offer.rate,source) || offer.baseCurrency!==offer.rate.toCurrency)) ||
+        (saved && (saved.forecastId!==source.id || !forecastRateMatches(saved.rateEvidence,source))) ||
+        (revision!==undefined && saved?.revision!==revision)) throw invalid();
+      return response;
+    },false);
+  },
+  retainFixedFeeBaseForecast(eng:string,source:FixedFeeBaseForecastSource,context:CommercialDraftingContext,input:BaseCurrencyRevisionCommand) {
+    const current=assertCommercialDraftingContext(context);
+    if(!current.canViewFixedFeeMargin || !current.canRecordFixedFeeForecast) throw invalid();
+    const body=baseCurrencyRevisionCommand.parse(input);
+    return request(context,'POST',fixedFeeBasePath(eng,source),body,value=>{
+      const response=z.object({forecastId:z.literal(source.id),saved:forecastBaseSaved,replayed:z.boolean()}).strict().parse(value);
+      const row=response.saved;
+      if(row.forecastId!==source.id || !forecastRateMatches(row.rateEvidence,source) ||
+        row.requestId!==body.requestId || row.rateId!==body.rateId || row.previousId!==body.previousId ||
+        row.precision!==body.precision || row.rounding!==body.rounding || row.reason!==body.reason) throw invalid();
+      return response;
+    },false);
   },
   fixedFeeForecast(eng:string,through:string,context:CommercialDraftingContext,options:{version?:number;command?:{
     remainingHours:string;remainingCost:string;expectedTotalRevenue?:string;reason:string;expectedToken:string;expectedVersion:number;requestId:string}}={}) {
@@ -697,16 +836,61 @@ export const commercialDraftingService = {
         billableHours:hours(r.billableHours),nonBillableHours:hours(r.nonBillableHours)};
     },false);
   },
-  portfolioMargins(monthStart:string,thresholdPercent:string,after:string|null,context:CommercialDraftingContext) {
+  portfolioMargins(monthStart:string,thresholdPercent:string,after:string|null,context:CommercialDraftingContext,showBase=false) {
     if (!assertCommercialDraftingContext(context).canViewServiceMargin) throw invalid();
     const query=new URLSearchParams({monthStart,thresholdPercent});
     if (after!==null) query.set('after',after);
-    return request(context,'GET','/service-margin-portfolio?'+query,undefined,value=>z.object({
-      monthStart:z.literal(monthStart),thresholdPercent:z.literal(thresholdPercent),next:z.string().nullable(),
-      items:z.array(z.object({id:z.string(),name:z.string(),currency:z.string().regex(/^[A-Z]{3}$/),
-        version:z.number().int().positive().nullable(),percent:z.string().regex(/^-?\d+\.\d{2}$/).nullable(),
-        status:z.enum(['Unretained','Unavailable','Below','AtOrAbove'])}).strict()).max(50)
-    }).strict().parse(value),false);
+    if (showBase) query.set('currencyView','base');
+    const marginPercent=z.string().regex(/^-?\d+\.\d{2}$/).nullable();
+    const amounts=z.object({currency:baseCurrencyCode,billable:serviceMarginAmount,retainedCost:serviceMarginAmount,
+      margin:serviceMarginAmount,marginPercent}).strict();
+    const count=z.number().int().nonnegative();
+    const baseCurrency=z.object({
+      coverage:z.object({visible:count,unretained:count,unconverted:count,incomplete:count,complete:count}).strict(),
+      totals:z.array(amounts.extend({engagementCount:count.positive()})),
+    }).strict();
+    const item=z.object({id:z.string(),name:z.string(),currency:baseCurrencyCode,
+      version:z.number().int().positive().nullable(),percent:marginPercent,
+      status:z.enum(['Unretained','Unavailable','Below','AtOrAbove']),
+      base:amounts.extend({margin:serviceMarginAmount.nullable(),revision:count.positive(),rateDate:z.string().date(),
+        rateRevision:count.positive().nullable()}).nullable().optional(),
+    }).strict();
+    return request(context,'GET','/service-margin-portfolio?'+query,undefined,value=>{
+      const report=z.object({monthStart:z.literal(monthStart),thresholdPercent:z.literal(thresholdPercent),
+        next:z.string().nullable(),items:z.array(item).max(50),baseCurrency:baseCurrency.optional()}).strict().parse(value);
+      if (showBase!==!!report.baseCurrency || report.items.some(row=>showBase!==(row.base!==undefined))) throw invalid();
+      return report;
+    },false);
+  },
+  serviceMarginBase(selection:ServiceMarginBaseSource,context:CommercialDraftingContext,revision?:number) {
+    if(!assertCommercialDraftingContext(context).canViewServiceMargin) throw invalid();
+    const query=revision===undefined?'':'?'+new URLSearchParams({revision:String(revision)});
+    return request(context,'GET',serviceMarginBasePath(selection)+query,undefined,value=>{
+      const result=z.object({...serviceMarginBaseSelection(selection),nativeCurrency:z.literal(selection.currency),
+        retainedAt:z.string().datetime(),rateDate:z.string().date(),
+        offer:z.object({profileId:z.string().uuid(),baseCurrency:baseCurrencyCode,rate:datedBaseRate.nullable()}).strict().nullable(),
+        saved:serviceMarginBaseRevision.nullable(),latestRevision:z.number().int().nonnegative(),
+      }).strict().parse(value);
+      const rate=result.offer?.rate,saved=result.saved;
+      if((rate && (rate.rateOn!==result.rateDate || rate.fromCurrency!==selection.currency || rate.toCurrency!==result.offer?.baseCurrency))
+        || (saved && (saved.marginId!==result.marginId || saved.rateDate!==result.rateDate || saved.revision>result.latestRevision
+          || (saved.rateEvidence ? saved.rateEvidence.fromCurrency!==selection.currency : saved.result.currency!==selection.currency)))
+        || (revision!==undefined && saved?.revision!==revision) || (revision===undefined && (saved?.revision??0)!==result.latestRevision)) throw invalid();
+      return result;
+    },false);
+  },
+  retainServiceMarginBase(selection:ServiceMarginBaseSource,context:CommercialDraftingContext,marginId:string,command:ServiceMarginBaseCommand) {
+    const current=assertCommercialDraftingContext(context);
+    if(!current.canViewServiceMargin || !current.canRetainServiceMargin) throw invalid();
+    return request(context,'POST',serviceMarginBasePath(selection),serviceMarginBaseCommand.parse(command),value=>{
+      const result=z.object({...serviceMarginBaseSelection(selection),saved:serviceMarginBaseRevision,replayed:z.boolean()}).strict().parse(value);
+      const saved=result.saved;
+      if(result.marginId!==marginId || saved.marginId!==marginId || saved.requestId!==command.requestId
+        || saved.rateId!==command.rateId || saved.profileId!==command.profileId || saved.previousId!==command.previousId
+        || saved.precision!==command.precision || saved.rounding!==command.rounding || saved.reason!==command.reason
+        || (saved.rateEvidence ? saved.rateEvidence.fromCurrency!==selection.currency : saved.result.currency!==selection.currency)) throw invalid();
+      return result;
+    },false);
   },
   serviceMargin(eng:string,monthStart:string,context:CommercialDraftingContext,options:{version?:number;expectedToken?:string;thresholdPercent?:string;monthEnd?:boolean}={}) {
     if (!assertCommercialDraftingContext(context).canViewServiceMargin || (options.expectedToken && !context.canRetainServiceMargin)) throw invalid();
@@ -745,22 +929,6 @@ export const commercialDraftingService = {
       return {label:effortReconciliationLabels[status],approvedHours:verified?decimal(r.approvedHours):null,entryCount:verified?Number(r.entryCount):null};
     },false);
   },
-  periodValue(engagementId:string,reviewId:string,version:ContractTerms,term:ServicePeriodCharge,context:CommercialDraftingContext,policyId?:string) {
-    if (!assertCommercialDraftingContext(context).canValuePeriods) throw invalid();
-    const receipt=(value:unknown)=>{
-      const r=object(value);
-      if (r.reviewId!==reviewId || r.engagementId!==engagementId || r.versionId!==version.id || r.currency!==version.currency || r.endsOn!==term.endsOn ||
-        decimal(r.sourceAmount)!==term.amount.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'') || (policyId && r.policyId!==policyId)) throw invalid();
-      const amount=text(r.amount);
-      if (!/^(0|[1-9]\d{0,14})(\.\d{1,4})?$/.test(amount)) throw invalid();
-      return {id:text(r.id),amount,currency:currency(r.currency),policyId:text(r.policyId)};
-    };
-    return request(context,policyId?'POST':'GET',serviceEngPath(engagementId)+'/service-period-reviews/'+encodeURIComponent(reviewId)+'/valuation',
-      policyId?{policyId}:undefined,v=>{
-        if (policyId) return {valuation:receipt(v),policy:null};
-        const r=object(v); return {valuation:r.valuation===null?null:receipt(r.valuation),policy:r.policy===null?null:unitPolicy(r.policy)};
-      },false);
-  },
   effortCost(eng:string,id:string,reviewId:string,c:CommercialDraftingContext,adoptionId?:string) {
     if (!assertCommercialDraftingContext(c).canViewEffortCost || (adoptionId && !c.canRecordEffortCost)) throw new ApiClientError('Worker cost access changed.',{status:403});
     return request(c,adoptionId?'POST':'GET','/engagements/'+encodeURIComponent(eng)+'/service-unit-evidence/'+encodeURIComponent(id)+'/effort-cost',
@@ -776,21 +944,38 @@ export const commercialDraftingService = {
       },false);
   },
   servicePolicy(eng:string,c:CommercialDraftingContext) {
-    return request(c,'GET',serviceEngPath(eng)+'/service-valuation-policy',undefined,v=>{
-      const r=object(v);return {latest:r.latest===null?null:unitPolicy(r.latest),effective:r.effective===null?null:unitPolicy(r.effective)};
+    if (!assertCommercialDraftingContext(c).canSetServicePolicy) throw invalid();
+    return request(c,'GET',serviceEngPath(eng)+'/service-valuation-policy',undefined,value=>{
+      const schedule=policySchedule.safeParse(value);
+      if (!schedule.success || schedule.data.engagementId!==eng) throw invalid();
+      return schedule.data;
     });
   },
-  setServicePolicy(eng:string,command:{previousId:string|null;profile:'accepted_unit'|'approved_period'|'disabled';effectiveFrom:string;precision:number|null;reason:string},c:CommercialDraftingContext) {
-    return request(c,'POST',serviceEngPath(eng)+'/service-valuation-policy',command,unitPolicy,false);
+  setServicePolicy(eng:string,input:z.infer<typeof policyCommand>,c:CommercialDraftingContext) {
+    if (!assertCommercialDraftingContext(c).canSetServicePolicy) throw invalid();
+    const parsed=policyCommand.safeParse(input);
+    if (!parsed.success) throw new ApiClientError('Check the policy settings.',{status:400});
+    return request(c,'POST',serviceEngPath(eng)+'/service-valuation-policy',parsed.data,value=>{
+      const receipt=scheduledPolicy.safeParse(value);
+      if (!receipt.success || receipt.data.engagementId!==eng || !matchesScheduledPolicy(receipt.data,parsed.data)) throw invalid();
+      return receipt.data;
+    },false);
   },
-  inspectServiceValue(eng:string,id:string,c:CommercialDraftingContext) {
-    return request(c,'GET',serviceValuePath(eng,id),undefined,v=>{
-      const r=object(v);return {policy:r.policy===null?null:unitPolicy(r.policy),valuation:r.valuation===null?null:unitValue(r.valuation,id)};
+  inspectServiceValue(source:ValuationSource,c:CommercialDraftingContext) {
+    return request(c,'GET',valuationPath(source,c),undefined,value=>{
+      const result=inspectValuation(source,value);
+      if (!result) throw invalid();
+      return result;
     });
   },
-  recordServiceValue(eng:string,id:string,reviewId:string,policyId:string,c:CommercialDraftingContext) {
-    return request(c,'POST',serviceValuePath(eng,id),{reviewId,policyId},v=>{
-      const result=unitValue(v,id);if (result.reviewId!==reviewId || result.policyId!==policyId) throw invalid();return result;
+  recordServiceValue(source:ValuationSource,policy:ValuationPolicy,c:CommercialDraftingContext) {
+    const path=valuationPath(source,c);
+    if (!scheduledPolicy.safeParse(policy).success || !canRecordValue(source,policy)) throw invalid();
+    const command='evidenceId' in source?{reviewId:source.reviewId,policyId:policy.id}:{policyId:policy.id};
+    return request(c,'POST',path,command,value=>{
+      const result=recordedValuation(source,policy,value);
+      if (!result) throw invalid();
+      return result;
     },false);
   },
   reviewUnits(engagementId:string,evidenceId:string,decision:UnitDecision,reason:string,context:CommercialDraftingContext) {
@@ -822,6 +1007,30 @@ export const commercialDraftingService = {
           r.dimensionCode!==input.dimensionCode || r.quantity!==input.quantity || r.sourceReference!==input.sourceReference ||
           (r.effortHours??null)!==(input.effortHours===undefined?null:canonicalHours(input.effortHours))) throw invalid();
       return text(r.id);
+    },false);
+  },
+  retainerBaseStatement(source:RetainerBaseStatementSource,context:CommercialDraftingContext,revision?:number) {
+    const query=revision===undefined?'':'?'+new URLSearchParams({revision:String(revision)});
+    return request(context,'GET',retainerBasePath(source)+query,undefined,value=>{
+      const r=z.object({statementId:z.literal(source.statementId),reviewId:z.literal(source.reviewId),
+        endsOn:z.literal(source.endsOn),nativeCurrency:z.literal(source.currency),
+        offer:z.object({baseCurrency:baseCurrencyCode,rate:datedBaseRate.nullable()}).strict().nullable(),
+        saved:retainerBaseSaved.nullable()}).strict().parse(value);
+      if((r.offer?.rate && (!retainerRateMatches(r.offer.rate,source) || r.offer.baseCurrency!==r.offer.rate.toCurrency))
+        || (r.saved && (r.saved.statementId!==source.statementId || r.saved.reviewId!==source.reviewId ||
+          !retainerRateMatches(r.saved.rateEvidence,source))) || (revision!==undefined && r.saved?.revision!==revision)) throw invalid();
+      return r;
+    },false);
+  },
+  retainRetainerBaseStatement(source:RetainerBaseStatementSource,context:CommercialDraftingContext,input:BaseCurrencyRevisionCommand) {
+    const body=baseCurrencyRevisionCommand.parse(input);
+    return request(context,'POST',retainerBasePath(source),body,value=>{
+      const r=z.object({statementId:z.literal(source.statementId),saved:retainerBaseSaved,replayed:z.boolean()}).strict().parse(value);
+      const row=r.saved;
+      if(row.statementId!==source.statementId || row.reviewId!==source.reviewId || !retainerRateMatches(row.rateEvidence,source)
+        || row.requestId!==body.requestId || row.rateId!==body.rateId || row.previousId!==body.previousId ||
+        row.precision!==body.precision || row.rounding!==body.rounding || row.reason!==body.reason) throw invalid();
+      return r;
     },false);
   },
   retainerStatement: (contractId:string,version:ContractTerms,startsOn:string,context:CommercialDraftingContext,
@@ -933,19 +1142,14 @@ export const commercialDraftingService = {
   },
   retainerRisks(after:string|null,context:CommercialDraftingContext,routing=false) {
     if (!assertCommercialDraftingContext(context).canInspectRetainerRisks) throw invalid();
-    const source={contractId:z.string().min(1),number:z.string().min(1),versionId:z.string().min(1),version:z.number().int().positive()};
-    const findings=z.array(z.union([
-      z.object({...source,kind:z.enum(['missing_policy','missing_assignments'])}).strict(),
-      z.object({...source,kind:z.literal('owner_unavailable'),count:z.number().int().positive()}).strict(),
-      z.object({...source,kind:z.literal('review_terms'),startsOn:z.string().date(),endsOn:z.string().date()}).strict(),
-      z.object({...source,kind:z.enum(['overconsumption','expiry']),startsOn:z.string().date(),endsOn:z.string().date(),
-        hours:z.string().regex(/^\d+(?:\.\d+)?$/)}).strict()
-    ])).max(2400);
-    const query=new URLSearchParams();
-    if (after) query.set('after',after);
-    if (routing) query.set('view','routing');
-    return request(context,'GET','/retainer-capacity-risks?'+query,undefined,
-      value=>z.object({asOf:z.string().date(),scannedVersions:z.number().int().min(0).max(10),findings,nextAfter:z.string().min(1).nullable()}).strict().parse(value),false);
+    const query = new URLSearchParams();
+    if (after) query.set('after', after);
+    if (routing) query.set('view', 'routing');
+    return request(context, 'GET', '/retainer-capacity-risks?' + query, undefined, value => {
+      const page = retainerRiskPage.parse(value);
+      if (!matchesRiskScan(page, after, routing)) throw invalid();
+      return page;
+    }, false);
   },
   purchaseOrderRisks(expiresBy:string,after:string|null,context:CommercialDraftingContext,routing=false) {
     const current=assertCommercialDraftingContext(context,true);
@@ -958,7 +1162,18 @@ export const commercialDraftingService = {
       assignedCount:z.number().int().nonnegative().optional(),unavailableOwners:z.number().int().nonnegative().optional(),warning:z.boolean(),expired:z.boolean(),exhausted:z.boolean(),expiresInWindow:z.boolean()}).strict();
     return request(context,'GET','/purchase-order-risks?'+query,undefined,value=>{
       const result=z.object({asOf:z.string().date(),expiresBy:z.literal(expiresBy),orders:z.array(order).max(50),nextAfter:z.string().nullable()}).strict().parse(value);
-      if(result.nextAfter!==null && (result.orders.length!==50 || result.nextAfter!==result.orders[49].id)) throw invalid();
+      if (result.nextAfter !== null && (result.orders.length !== 50 || result.nextAfter !== result.orders[49].id)) throw invalid();
+      // The server pages by generated ASCII order ID with PostgreSQL C collation.
+      let previous = after;
+      for (const row of result.orders) {
+        if (previous !== null && row.id <= previous) throw invalid();
+        previous = row.id;
+        if (routing) {
+          if (row.assignedCount === undefined || row.unavailableOwners === undefined
+            || row.unavailableOwners > row.assignedCount || (row.assignedCount > 0 && row.unavailableOwners === 0)) throw invalid();
+        } else if (row.assignedCount !== undefined || row.unavailableOwners !== undefined
+          || !(row.expired || row.expiresInWindow || row.warning || row.exhausted)) throw invalid();
+      }
       return result;
     },true);
   },
@@ -975,6 +1190,35 @@ export const commercialDraftingService = {
         if (command && (!release || release.approvalReference!==command.approvalReference || release.reason!==command.reason)) throw invalid();
         return release;
       }),
+  inspectPurchaseOrderRelease:(order:PurchaseOrder,context:CommercialDraftingContext)=>
+    request(context,'GET',`/purchase-orders/${encodeURIComponent(order.id)}/release`,undefined,value=>({
+      release:releaseResponse(value,order),reviewRequired:object(value).reviewRequired===true,
+    })),
+  purchaseOrderReviews:(order:PurchaseOrder,context:CommercialDraftingContext,page?:CommercialReviewPage)=>request(context,'GET',
+    reviewPath(order)+commercialReviewPageQuery(page),undefined,value=>{
+    const workspace=poReviewWorkspace.parse(value);
+    for (const review of workspace.drafts) reviewReceipt(review,order,undefined,false);
+    return workspace;
+  }),
+  savePurchaseOrderReviewPolicy:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;effectiveFrom:string;
+    enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string;stageDueMinutes?:number;stageNotices?:CommercialStageNoticeSettings})=>
+    request(context,'POST',`${reviewPath(order)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
+  savePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,payload:{draftId:string;expectedPolicyId:string;reason:string})=>
+    request(context,'POST',reviewPath(order),{...payload,contractVersionId:order.contractVersionId},value=>reviewReceipt(value,order,payload.draftId)),
+  submitPurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,requestId:string)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/submit`,{requestId},value=>reviewReceipt(value,order,id)),
+  decidePurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,payload:{requestId:string;
+    expectedStage:number;outcome:'Approved'|'Rejected';reason:string})=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/decide`,payload,value=>reviewReceipt(value,order,id),false),
+  withdrawPurchaseOrderReview:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,body:CommercialWithdrawalCommand)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/withdrawals`,body,
+      value=>confirmCommercialWithdrawal(reviewReceipt(value,order,id,false),id,body)),
+  releaseReviewedPurchaseOrder:(order:PurchaseOrder,context:CommercialDraftingContext,id:string,reason:string)=>
+    request(context,'POST',`${reviewPath(order)}/${encodeURIComponent(id)}/release`,{reason},value=>{
+      const release=releaseResponse(value,order);
+      if (!release || release.approvalReference!==id || release.reason!==reason) throw invalid();
+      return release;
+    }),
 
   getWorkspace: (context: CommercialDraftingContext | null) => request(context, 'GET', '/workspace', undefined, normalizeCommercialWorkspace),
   getContract: (id: string, context: CommercialDraftingContext | null) => request(context, 'GET', `/contracts/${encodeURIComponent(id)}`, undefined, value => {
@@ -988,6 +1232,26 @@ export const commercialDraftingService = {
       if (contract.id !== id || contract.latestVersion !== input.expectedVersion + 1) throw invalid();
       return contract;
     }),
+  contractTermReviews:(id:string,context:CommercialDraftingContext,page?:CommercialReviewPage)=>request(context,'GET',
+    contractReviewPath(id)+commercialReviewPageQuery(page),undefined,value=>{
+    const workspace=contractReviewWorkspace.parse(value);
+    return {...workspace,drafts:workspace.drafts.map(row=>contractReviewReceipt(row,id))};
+  }),
+  saveContractTermReviewPolicy:(id:string,context:CommercialDraftingContext,payload:{expectedPolicyId:string|null;
+    effectiveFrom:string;enabled:boolean;owner:{userId:string;role:string};stages:{userId:string;role:string}[];reason:string;stageDueMinutes?:number;stageNotices?:CommercialStageNoticeSettings})=>
+    request(context,'POST',`${contractReviewPath(id)}/policy`,payload,value=>z.object({id:poReviewId}).strict().parse(value),false),
+  saveContractTermReview:(id:string,input:AppendContractVersionInput,draftId:string,expectedPolicyId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',contractReviewPath(id),{draftId,expectedPolicyId,revision:{...termsBody(input),expectedVersion:input.expectedVersion,reason:input.reason}},
+      value=>contractReviewReceipt(value,id,draftId)),
+  submitContractTermReview:(id:string,draftId:string,requestId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/submit`,{requestId},value=>contractReviewReceipt(value,id,draftId)),
+  decideContractTermReview:(id:string,draftId:string,payload:{requestId:string;expectedStage:number;outcome:'Approved'|'Rejected';reason:string},context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/decide`,payload,value=>contractReviewReceipt(value,id,draftId),false),
+  withdrawContractTermReview:(id:string,draftId:string,context:CommercialDraftingContext,body:CommercialWithdrawalCommand)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/withdrawals`,body,
+      value=>confirmCommercialWithdrawal(contractReviewReceipt(value,id,draftId),draftId,body)),
+  publishContractTermReview:(id:string,draftId:string,context:CommercialDraftingContext)=>
+    request(context,'POST',`${contractReviewPath(id)}/${encodeURIComponent(draftId)}/publish`,{},value=>z.object({publishedVersionId:z.string().min(1)}).strict().parse(value)),
   createEngagement: (input: CreateEngagementInput, context: CommercialDraftingContext | null) => request(context, 'POST', '/engagements', {
     code: input.code, name: input.name, model: input.model, ownerId: input.ownerId, startsOn: input.startsOn, endsOn: input.endsOn, currency: input.currency,
     budget: input.budget, contractId: input.contractId, contractVersionId: input.contractVersionId, clientId: input.clientId, attributionId: input.attributionId, reason: input.reason,

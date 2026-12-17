@@ -3,7 +3,7 @@
 // synthetic session and the native fetch for the disposable-PostgreSQL journey.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
+import {createBrowserRouter, Link, RouterProvider} from 'react-router-dom';
 import {CommercialDraftingWorkspace} from '../../src/pages/CommercialDraftingWorkspace';
 import {verifyServiceInvoiceCsv,verifyPeriodInvoiceCsv,verifyFixedFeeInvoiceCsv} from '../../src/services/milestoneInvoiceCsv';
 import '../../src/index.css';
@@ -15,10 +15,17 @@ const params = new URLSearchParams(location.search);
 const pending: any[] = [], calls: any[] = [], unexpectedFetches: any[] = [];
 const captured = new Map<string, (...args: any[]) => unknown>();
 let sequence = 0;
-const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : ['commercial.contracts.view', 'commercial.contracts.manage'];
+const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : [
+  'commercial.contracts.view', 'commercial.contracts.manage', ...(access === 'release' ? ['commercial.purchase_orders.release'] : []),
+  ...(access === 'retainer' ? ['employees.view', 'reports.view_utilization'] : []),
+  ...(access.startsWith('invoice-') ? ['employees.view','commercial.tm_billing.view','commercial.invoice_drafts.view'] : []),
+  ...(access.startsWith('invoice-') && access!=='invoice-missing-notices' ? ['notifications.view'] : []),
+  ...(['invoice-export','invoice-confirm','invoice-missing-notices'].includes(access) ? ['commercial.invoice_export.view'] : []),
+  ...(['invoice-confirm','invoice-missing-notices'].includes(access) ? ['commercial.invoice_batch.confirm'] : [])
+];
 const session = (id = 'synthetic-commercial-admin', role = 'ProjectManager', access = 'manage') => ({id, employeeId: id, name: 'Synthetic Commercial Operator', role, permissionRole: role, permissions: permissions(access)});
 if (params.get('live') !== '1') {
-  sessionStorage.setItem('workos_session', JSON.stringify(session(undefined, undefined, params.get('access') || 'manage')));
+  sessionStorage.setItem('workos_session', JSON.stringify(session(undefined, params.get('access') === 'retainer' ? 'Admin' : undefined, params.get('access') || 'manage')));
   sessionStorage.setItem('workos_organization_scope', JSON.stringify({organizationId: 'org-a', legalEntityId: 'legal-a'}));
   sessionStorage.setItem('workos_api_token', 'example-commercial-token-a');
   window.fetch = ((input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -26,6 +33,8 @@ if (params.get('live') !== '1') {
     const method = String(init.method || 'GET').toUpperCase();
     const prefix = '/api/v1/commercial-drafting';
     const kind = method === 'GET' && url.pathname === `${prefix}/workspace` ? 'workspace'
+      : method === 'GET' && url.pathname === `${prefix}/purchase-order-risks` ? 'po-risks'
+      : method === 'GET' && url.pathname === `${prefix}/retainer-capacity-risks` ? 'retainer-risks'
       : method === 'GET' && new RegExp(`^${prefix}/contracts/[^/]+$`).test(url.pathname) ? 'contract'
       : method === 'POST' && url.pathname === `${prefix}/contracts` ? 'create-contract'
       : method === 'POST' && new RegExp(`^${prefix}/contracts/[^/]+/versions$`).test(url.pathname) ? 'append-version'
@@ -55,8 +64,18 @@ const invoke = (labels: string[]) => labels.forEach(label => {
   const handler = captured.get(label);if (!handler) throw new Error(`Missing captured handler ${label}`);
   handler({preventDefault() {}, currentTarget: document.querySelector('form')});
 });
+const router = createBrowserRouter([
+  {path:'/draft-preview', element:<Link to="/tests/fixtures/commercial-drafting.html">Return to drafts</Link>},
+  {path:'*', element:<>
+    <nav className="flex gap-4" aria-label="Fixture navigation">
+      <Link to="/draft-preview">Leave editor</Link>
+      <Link to="#history">Jump to history</Link>
+    </nav>
+    <CommercialDraftingWorkspace/>
+  </>},
+]);
 const render = () => root.render(React.createElement(params.get('strict') === '1' ? React.StrictMode : React.Fragment, null,
-  React.createElement(BrowserRouter, null, React.createElement(CommercialDraftingWorkspace))));
+  <RouterProvider router={router}/>));
 (window as any).commercialHarness = {pending, calls, unexpectedFetches,
   settle(id: number, result: unknown, status?: number | string) {
     const index = pending.findIndex(call => call.id === id);if (index < 0) throw new Error('Missing pending commercial request');

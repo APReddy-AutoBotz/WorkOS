@@ -1,7 +1,9 @@
 import {stageDeliveryHistory} from './assignment-leave-escalation.mjs';
+import {enqueueApprovalNoticeChannels} from '../notifications/protected-approval-channel-queue.mjs';
 import {sourceReminderInboxRows} from './source-reminder-inbox.mjs';
 import {currentStageDeadline} from '../../../shared/approval-stage-deadline.mjs';
 import {assertIndependentLeaveDecision} from '../leave/decision-independence.mjs';
+import {applyLeaveApprovalDecision} from '../leave/approval-source-decision.mjs';
 import {delegationBindings,delegationReceiptProof,assertCanonicalActor,canonicalStageRecipients} from './canonical-delegation-service.mjs';
 import {randomUUID} from 'node:crypto';
 import {validLeaveApprovalPolicy,leaveApprovalIdentity} from '../../../shared/leave-approval.mjs';
@@ -55,7 +57,18 @@ const emit=async(c,req,v,key,sequence,stage,reason,o)=>{
  // private leave source reason and calendar payload never enter notifications.
  const rendered=renderApprovalTemplate({key,subject:t.subject,body:t.body},{workerCode:v.a.worker_code,sourceRef:'leave/'+v.i.request_id,stageNumber:String(stage+1),decisionReason:reason??''});if(!approvalText(rendered.title,1200)||!approvalText(rendered.body,12000))fail('LEAVE_APPROVAL_TEMPLATE_UNAVAILABLE','Rendered notice exceeds the canonical inbox contract.',422);
  const id=leaveApprovalIdentity(v.i.id,sequence,key,req.operationId),mandatory=key!=='approval.completed';await c.query('insert into leave_approval_events(id,instance_id,transition_sequence,stage,event_key,policy_class,template_id,operation_id,locale,title,body)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[id,v.i.id,sequence,stage,key,mandatory?'ACTION_REQUIRED':'INFORMATIONAL',t.id,req.operationId,t.locale,rendered.title,rendered.body]);
- for(const r of resolved){const pref=(await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2',[r.userId,key])).rows[0],decision=mandatory?'Required':!v.p.definition.completionInApp?'SuppressedPolicy':pref?.in_app===false?'SuppressedPreference':'Enabled',inApp=['Required','Enabled'].includes(decision),rid=randomUUID();await c.query('insert into leave_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',[rid,id,r.userId,r.reasons,inApp,decision]);if(inApp)await c.query("insert into leave_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",[randomUUID(),rid]);}
+ for (const r of resolved) {
+   const pref = (await c.query('select p.in_app from notification_preferences p join users u on u.employee_record_id=p.employee_id where u.id=$1 and p.event_type=$2', [r.userId,key])).rows[0];
+   const decision = mandatory ? 'Required' : !v.p.definition.completionInApp ? 'SuppressedPolicy' : pref?.in_app === false ? 'SuppressedPreference' : 'Enabled';
+   const inApp = ['Required','Enabled'].includes(decision), rid = randomUUID();
+   await c.query('insert into leave_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)',[rid,id,r.userId,r.reasons,inApp,decision]);
+   if (inApp) await c.query("insert into leave_approval_deliveries(id,recipient_id,channel,status,attempt)values($1,$2,'InApp','Delivered',1)",[randomUUID(),rid]);
+   await enqueueApprovalNoticeChannels(c, req, {
+     eventKey:key,
+     sourceKind:'Leave', eventId:id, recipientId:rid, accountId:r.userId, operationId:req.operationId,
+     templateId:t.id, locale:t.locale, reasons:r.reasons,
+   });
+ }
 };
 export const prepareLeaveSourceEdit=async(c,req,id)=>{const i=(await c.query('select id from leave_approval_instances where request_id=$1 order by sequence desc limit 1',[id])).rows[0];if(i)await setLeaveApprovalContext(c,req,i.id,'Source');};
 export const startLeaveApproval=async(c,req,row,o,isNew)=>{
@@ -85,21 +98,27 @@ export const decideLeaveApproval=async(c,req,id,input,o)=>{
  const sequence=v.state.sequence+1,next=approvalState(v.p.definition.stages,[...v.transitions,{sequence,stage:v.state.currentStage,decision:input.decision}]);
  if(next.status==='Approved'){
   if(!a.calendar_evidence_id)fail('LEAVE_APPROVAL_CALENDAR_UNAVAILABLE','Retained explicit calendar authority is unavailable. Establish the calendar and edit/requote this Submitted request before final approval.',422);
-  await assertCalendarLeaveDecision(c,req,a,'Approved',o.buildEmployeeScopeWhere,o.getBusinessLeaveDays);
+  await assertCalendarLeaveDecision(c,req,a,'Approved',o.buildEmployeeScopeWhere);
   const employee=(await c.query('select * from employees where id=$1 for update',[a.employee_id])).rows[0],year=o.getLeaveYear(a.start_date),{leaveType,balance}=await o.ensureLeaveBalanceForRequest(c,employee,a.leave_type_id,year,a.start_date);
   if(leaveType.paid&&balance){const reserved=(await c.query("select coalesce(sum(total_days),0)n from leave_requests where employee_id=$1 and leave_type_id=$2 and extract(year from start_date)::int=$3 and status in('Approved','Submitted')and id<>$4",[a.employee_id,a.leave_type_id,year,a.id])).rows[0].n,entitlement=Number(balance.opening_days)+Number(balance.accrued_days)+Number(balance.adjusted_days);if(entitlement-Number(reserved)<Number(a.total_days))fail('LEAVE_APPROVAL_BALANCE_CHANGED','Current paid leave balance no longer supports this request.',422);}
  }
  await setLeaveApprovalContext(c,req,id,'Decide');const t=(await c.query('insert into leave_approval_transitions(id,instance_id,sequence,stage,decision,actor_id,active_role,request_id,request_fingerprint,reason,operation_id,outcome)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)returning *',[randomUUID(),id,sequence,v.state.currentStage,input.decision,req.user.sub,req.user.activeRole,input.requestId,fingerprint,input.reason,req.operationId,next])).rows[0];
- if(next.status!=='Pending'){await c.query('update leave_requests set status=$2,comments=$3,approver_id=$4,approver_name=$5,decided_at=now(),updated_at=now()where id=$1',[a.id,next.status,input.reason,req.user.employeeRecordId||req.user.sub,req.user.username]);await o.refreshLeaveBalancesForEmployee(c,a.employee_id,o.getLeaveYear(a.start_date));await o.decideApprovalRecord(c,req,{entityType:'LeaveRequest',entityId:a.id,status:next.status,comments:input.reason,suppressNotification:true});}
+ if(next.status!=='Pending'){
+  await applyLeaveApprovalDecision(c,req,a,next.status,input.reason,o.audit);
+  await o.refreshLeaveBalancesForEmployee(c,a.employee_id,o.getLeaveYear(a.start_date));
+  await o.decideApprovalRecord(c,req,{entityType:'LeaveRequest',entityId:a.id,status:next.status,comments:input.reason,suppressNotification:true});
+ }
  await delegationReceiptProof(c,'Leave',[t]);
  if(next.status==='Pending')await emit(c,req,v,'approval.action_required',sequence,sequence,null,o);else if(next.status==='Rejected')await emit(c,req,v,'approval.rejected_or_correction_required',sequence,v.state.currentStage,input.reason,o);else{
   await c.query('savepoint leave_optional_completion');try{await emit(c,req,v,'approval.completed',sequence,v.state.currentStage,input.reason,o);await c.query('release savepoint leave_optional_completion');}catch{await c.query('rollback to savepoint leave_optional_completion');await c.query('release savepoint leave_optional_completion');await c.query("insert into leave_approval_notification_failures(id,instance_id,transition_sequence,code)values($1,$2,$3,'INFORMATIONAL_NOTIFICATION_UNAVAILABLE')",[randomUUID(),id,sequence]);}
  }
  await o.audit(c,req,{module:'Approvals',action:'Decide Configured Leave Stage',entityType:'LeaveApprovalInstance',entityId:id,oldValue:{status:v.state.status,sequence:v.state.sequence,sourceToken:v.i.source_token},newValue:leaveApprovalReceipt(t),reason:input.reason,details:'Exact current retained leave revision and named stage; only final approval applies current revalidated leave capacity once, with atomic canonical in-app handoff.'});return{receipt:leaveApprovalReceipt(t),sourceToken:v.i.source_token,replayed:false};
 };
-export const leaveApprovalInboxRows=async(c,req,o,{after=null,id=null}={})=>{
+export const leaveApprovalInboxRows=async(c,req,o,{after=null,id = null, completionReceipt = false}={})=>{
  if(!req.user.permissions.includes('leave.self_service')||!(await c.query("select to_regclass('public.leave_approval_recipients')t")).rows[0].t)return[];
- const p=[req.user.sub,...scope(req),after,id],where=o.buildEmployeeScopeWhere(req,p,'worker');const original=(await c.query(`select 'leave-approval'kind,n.id,e.id "eventId",i.id "instanceId",i.request_id "requestId",i.sequence revision,e.transition_sequence "transitionSequence",e.stage,e.event_key "eventKey",e.policy_class "policyClass",e.template_id "templateId",e.operation_id "operationId",e.locale,e.title,e.body,n.reasons,n.channel_decision "channelDecision",d.id "deliveryId",d.status "deliveryStatus",e.created_at "createdAt",rd.read_at "readAt" from leave_approval_recipients n join leave_approval_events e on e.id=n.event_id join leave_approval_instances i on i.id=e.instance_id join employees worker on worker.id=i.employee_id and worker.organization_id=i.organization_id and worker.legal_entity_id=i.legal_entity_id join leave_approval_deliveries d on d.recipient_id=n.id left join leave_approval_reads rd on rd.recipient_id=n.id and rd.user_id=n.user_id where n.user_id=$1 and i.organization_id=$2 and i.legal_entity_id=$3 and n.in_app and($4::uuid is null or n.id>$4)and($5::uuid is null or n.id=$5)and ${where} order by n.id limit 21`,p)).rows;
+  const completionOnly = completionReceipt && id;
+ const p=[req.user.sub,...scope(req),after,id],where=o.buildEmployeeScopeWhere(req,p,'worker');const original=(await c.query(`select 'leave-approval'kind,n.id,e.id "eventId",i.id "instanceId",i.request_id "requestId",i.sequence revision,e.transition_sequence "transitionSequence",e.stage,e.event_key "eventKey",e.policy_class "policyClass",e.template_id "templateId",e.operation_id "operationId",e.locale,e.title,e.body,n.reasons,n.channel_decision "channelDecision",d.id "deliveryId",d.status "deliveryStatus",e.created_at "createdAt",rd.read_at "readAt" from leave_approval_recipients n join leave_approval_events e on e.id=n.event_id join leave_approval_instances i on i.id=e.instance_id join employees worker on worker.id=i.employee_id and worker.organization_id=i.organization_id and worker.legal_entity_id=i.legal_entity_id ${completionOnly ? 'left join' : 'join'} leave_approval_deliveries d on d.recipient_id=n.id left join leave_approval_reads rd on rd.recipient_id=n.id and rd.user_id=n.user_id where n.user_id=$1 and i.organization_id=$2 and i.legal_entity_id=$3 and ${completionOnly ? "e.event_key='approval.completed'" : 'n.in_app'} and($4::uuid is null or n.id>$4)and($5::uuid is null or n.id=$5)and ${where} order by n.id limit 21`,p)).rows;
+  if (completionOnly) return original;
     const reminderParams=[req.user.sub,...scope(req),after,id];
     const workerScope=o.buildEmployeeScopeWhere(req,reminderParams,'e');
     return [...original,...await sourceReminderInboxRows(c,reminderParams,workerScope,true)];

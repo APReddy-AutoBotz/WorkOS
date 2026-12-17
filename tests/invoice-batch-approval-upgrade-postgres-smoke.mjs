@@ -1,4 +1,5 @@
-import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
+import {expectedMigrationsFrom, includeReleaseGrant, chargeReportPermissionKeys, retentionPermissionKeys, workReopenPermissionDefinition, milestoneEarnedPermissionKeys} from './support/expected-migrations.mjs';
+import {stagedCommercialPermissionKeys} from './support/rate-candidate-permission-expectations.mjs';
 import {expectedMilestoneUpgradeSnapshot} from './support/milestone-upgrade-expectations.mjs';
 import { mkdtemp, mkdir, copyFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -835,7 +836,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           defs = (
             await pool.query('select to_jsonb(x)v from permission_definitions x order by to_jsonb(x)::text')
           ).rows,
-          keys = ['commercial.invoice_approval.manage', 'commercial.invoice_approval.decide', 'commercial.invoice_export.view','commercial.invoice_export.create', 'commercial.invoice_export.deliver','commercial.invoice_export.configure','commercial.invoice_export.recover_notices','integrations.invoice_alert_routes.manage', 'commercial.invoice_batch.confirm', 'commercial.milestone_billing.view', 'commercial.milestone_billing.manage', 'commercial.milestone_billing.decide', 'periods.financial_reopen','commercial.reversal_eligibility.create','commercial.purchase_orders.release','commercial.fixed_fee_eligibility.issue','commercial.service_units.policy','commercial.service_units.value','commercial.service_units.issue','commercial.service_cost.view','commercial.service_cost.record','commercial.service_margin.view','commercial.service_margin.record','commercial.fixed_fee_cost.view','commercial.fixed_fee_cost.record','commercial.fixed_fee_forecast.record','commercial.fixed_fee_elapsed.record','commercial.fixed_fee_margin.view','commercial.fixed_fee_progress.record','commercial.fixed_fee_transition.approve','commercial.fixed_fee_statement.sign','commercial.fixed_fee_risk.configure','commercial.po_risk.configure','commercial.retainer_risk.configure','commercial.project_costs.prepare','commercial.project_costs.decide','commercial.service_margin_risk.configure','commercial.service_periods.issue','commercial.service_periods.value','commercial.service_periods.decide','commercial.service_units.decide','commercial.service_units.capture','commercial.retainer_statements.prepare','commercial.retainer_statements.decide','commercial.retainer_eligibility.issue'];
+          keys = [
+            ...stagedCommercialPermissionKeys,
+          workReopenPermissionDefinition.permission_key,
+          ...chargeReportPermissionKeys, ...milestoneEarnedPermissionKeys,
+            'commercial.invoice_approval.manage', 'commercial.invoice_approval.decide', 'commercial.invoice_export.view','commercial.invoice_export.create', 'commercial.invoice_export.deliver','commercial.invoice_export.configure','commercial.invoice_export.recover_notices','integrations.invoice_alert_routes.manage', 'commercial.invoice_batch.confirm', 'commercial.milestone_billing.view', 'commercial.milestone_billing.manage', 'commercial.milestone_billing.decide', 'periods.financial_reopen','commercial.reversal_eligibility.create','commercial.purchase_orders.release','commercial.fixed_fee_eligibility.issue','commercial.service_units.policy','commercial.service_units.value','commercial.service_units.issue','commercial.service_cost.view','commercial.service_cost.record','commercial.service_margin.view','commercial.service_margin.record','commercial.fixed_fee_cost.view','commercial.fixed_fee_cost.record','commercial.fixed_fee_forecast.record','commercial.fixed_fee_elapsed.record','commercial.fixed_fee_margin.view','commercial.fixed_fee_progress.record','commercial.fixed_fee_transition.approve','commercial.fixed_fee_statement.sign','commercial.fixed_fee_risk.configure','commercial.po_risk.configure','commercial.retainer_risk.configure','commercial.project_costs.prepare','commercial.project_costs.decide','commercial.service_margin_risk.configure','commercial.service_periods.issue','commercial.service_periods.value','commercial.service_periods.decide','commercial.service_units.decide','commercial.service_units.capture','commercial.retainer_statements.prepare','commercial.retainer_statements.decide','commercial.retainer_eligibility.issue'];
         assert(!defs.some((x) => keys.includes(x.v.permission_key)));
         assert.equal(before.invoice_draft_occupancies.length, 1);
         assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom('065h_wos06_invoice_batch_approval'));
@@ -845,7 +850,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await pool.query('select to_jsonb(x)v from permission_definitions x order by to_jsonb(x)::text')
         ).rows;
         assert.deepEqual(
-          after.filter((x) => ![...keys, 'releases.manage'].includes(x.v.permission_key)),
+          after.filter((x) => ![...keys, 'releases.manage', ...retentionPermissionKeys].includes(x.v.permission_key)),
           defs,
         );
         assert.deepEqual(

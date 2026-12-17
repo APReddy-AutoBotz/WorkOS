@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {invoiceReviewAuditVersion, invoiceReviewCancellationAudit} from '../invoice-approval/review-cancellation-audit.mjs';
 
 export async function cancelInvoiceReview(c,r,batchId,d,digest,audit,expectedReviewId) {
   const i = (
@@ -19,6 +20,7 @@ export async function cancelInvoiceReview(c,r,batchId,d,digest,audit,expectedRev
       batchId,
       instanceId: i.id,
       invalidationId,
+      reviewAuditVersion: invoiceReviewAuditVersion,
     }),
   ]);
   await c.query(
@@ -29,13 +31,8 @@ export async function cancelInvoiceReview(c,r,batchId,d,digest,audit,expectedRev
     "update approval_records set status='Cancelled',updated_at=now() where entity_type='InvoiceBatchApproval' and entity_id=$1",
     [i.id],
   );
-  await audit(c, r, {
-    module: 'Invoice Batch Approval',
-    action: 'Cancel Review',
-    entityType: 'InvoiceBatchApproval',
-    entityId: invalidationId,
-    newValue: { invalidationId, instanceId: i.id, batchId },
+  await audit(c, r, invoiceReviewCancellationAudit({
+    batchId, instanceId: i.id, invalidationId,
     reason: 'Scoped review cancellation.',
-    details: 'No financial amount in general audit.',
-  });
+  }));
 }

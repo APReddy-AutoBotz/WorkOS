@@ -1,8 +1,210 @@
 # Changelog
 
-All notable WorkOS changes will be recorded here. The project follows semantic versioning once application source is imported.
+For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
+
+## Administration workspace
+
+Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. Administrators can compare concurrent rule edits, recover a save from verified values and review the impact of a permission change. Current organization and legal entity profiles now follow the UTC effective date.
+
+## Financial period review
+
+Before locking, reopening or permanently closing a period, review the organization, legal entity, reporting dates, reason, revision and resulting status. Cancel keeps the current edits. A scope change clears the review.
+
+## Correction batch review
+
+Finance can review the selected credit items and signed total before reserving them. Cancellation moves from individual credit rows to the inspected batch, where the operator can verify every affected item and enter a separate reason.
+
+## Invoice corrections
+
+Finance can verify the original line and reason before requesting a full reversal, replacing a pending review or issuing a credit. Cancel or press Escape to keep editing. Credit review shows the signed amount and eligibility date returned by the server.
+
+## Original charge adjustments
+
+Finance can check a discount or write-off against its original exported line, edit the reason and confirm the request separately from submitting it for independent review.
+
+## Invoice attestation
+
+Changing an invoice batch or inspecting an export again clears unsent references and reasons. Editing the details requires a fresh attestation. Finance can inspect a provider reservation before sending or retrying it. An interrupted attestation can be checked against its original receipt or the retained batch without submitting another write. Reopening the batch restores notification status checks for the original account and role.
+
+## Billing reconciliation
+
+Portfolio filters and engagement evidence now have separate sections. Wide tables scroll within the report and accept keyboard focus. Long references wrap, and reversed dates show a correction beside the filters.
+
+## Brand build isolation
+
+- The metadata test now builds synthetic brands in a disposable copy. It leaves the checkout’s production bundle and public assets in place.
+
+## Release checkpoint navigation
+
+- Find acceptance decisions, open work and verification procedures at the top of the status document. Historical receipts remain available by topic. The [verification index](docs/00-control/IMPLEMENTATION_STATUS.md#changes-under-review) links the procedures for each task. Documentation checks cover these links and reconcile the reported weights against the programme charter.
+
+## Approval queue
+
+- Reviewers can filter by person, project, week and status on narrow screens. Each entry shows its billability. The detail view no longer assumes a 40-hour week or treats all logged work as client work.
+
+## Weekly work entry
+
+- Employees can save drafts on narrow screens and review the status and weekly hours by work type. Add remarks to individual days. The previous overall notes field did not persist its contents.
+
+## Dashboard staffing
+
+- Staffing gaps now show the UTC reporting date, current count and up to three linked projects in the same authorized portfolio. Users with limited visibility see only evidence available in their scope.
+
+## Portfolio review
+
+- Show portfolio totals, freshness, data quality and scoped weekly coverage separately. Use consistent regional headcounts, readable follow-ups and narrow-screen controls.
+
+## Bounded approval history
+
+- Filter the approval queue on the server. Load at most 100 detailed sheets per request, retain the ordered CSV selection and limit bulk preview to visible submissions.
+
+## Preserve work during label refreshes
+
+- Preserve unsaved work entry, approval searches, regional selections and focus when the current session receives its labels. Keep the reset on identity or scope change.
+
+## Delivery command verification
+
+- Restore browser and operations checks, expose the synthetic buyer reconciliation journey and check script references in the default test suite. Retire three unavailable commands and document the buyer checks they cannot establish.
+
+## Workflow documentation
+
+- Replace the long repository overview with a short setup and navigation page. Group planning, approvals, commercial, invoicing and administration instructions in one workflow guide. Check links and encoding with the release evidence tests.
+
+## Weekly actuals drilldown
+
+- Review the workers and approved week endings behind portfolio weekly actuals. Keep monthly and governed reports separate.
+
+## Weekly utilization export
+
+- Export the reviewed weekly roster with its cutoff and approval evidence. Reject changed reports and verify the CSV checksum before downloading utilization analysis and selected plans.
+
+## Commercial closure checks
+
+- Show dated evidence, unresolved checks and blocking dependencies before permanent closure. Keep the target visible, support keyboard review and discard stale results after access changes.
+
+## Accessible brand accents
+
+- Show contrast and color previews before saving a brand. Reject unreadable overrides and keep primary actions legible with the default and buyer palettes.
+
+## Responsive page headings and report summaries
+
+- Wrap header actions, improve breadcrumb navigation, scale report summaries to their container and increase status label contrast.
+
+## Dated planned utilization
+
+- Replace the fixed quarter, target and staffing claims with the dated planning band and measured group comparisons. Make each roster control visible on small screens and keep exports complete across pages.
+
+## Monthly actual utilization review
+
+- Show the plan date and hours basis beside monthly logs, replace fixed approval language with measured counts and keep the worklog table usable on narrow screens.
+
+## Forecast horizons and capacity
+
+- Forecast Utilization separates checkpoint loads from the reported horizon plan, shows pressure at each UTC date and pages the ledger without limiting either download.
+
+## Scoped report downloads
+
+- Reports Center and Data Exports share permission-aware CSV actions and display the actual file name, record count and UTC generation time. Removed the inactive format selector. The client now verifies the audit CSV checksum before releasing a file.
+
+## Workspace selection recovery
+
+- Workspace selection now reports a failed check, offers recovery and ignores responses belonging to a replaced session, role or scope.
+
+## Data Quality review
+
+- Review exceptions by frequency or type on small and large screens. Inconsistent data now prompts a retry and every server CSV from Data Quality is checked against its returned SHA-256 digest.
+
+## Workspace navigation
+
+- Smaller screens now have a navigation drawer. Desktop users can collapse the sidebar and keep named links. The header fits search, account actions and organization selection on narrow screens. Navigation stays open when terminology loads.
+
+## Dashboard reporting
+
+- Weekly actuals now show how many workers have approved hours in the portfolio and each region. An approved zero counts. Missing weeks stay unmeasured. Failed dashboard requests offer a retry and clear old figures.
+
+## Release verification
+
+- Operators can check the engineering ZIP against its exact GitHub merge and distinguish it from Finance and buyer evidence. See the [runbook](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence).
+
+## Permission review
+
+- Permission Settings applies committed values and recovers current permissions after an interrupted save.
+
+- Access Preview shows the effective permission keys for one assigned active role and legal entity.
 
 ## [Unreleased]
+
+- Hosted CI distributes approval, buyer import and milestone tests across existing jobs to shorten the full verification run.
+
+- Tested release bundles include verified Alpine package declarations and the shipped Node.js license with its SHA-256.
+
+- Data Quality and its audited CSV flag missing and conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each issue retains the work date, commercial owner and approved source evidence.
+
+- Production responses set content-type and frame protections and a content security policy. Browser state changes require the configured application origin when an Origin header is present.
+
+- Adopted weekly submission policies can now issue scheduled due and overdue notices from an explicitly configured UTC start date. Scheduled evaluations retain a system audit and use the existing inbox and channel policies.
+
+- Approvals can display shared records for budget amendments, purchase-order releases, contract terms and T&M valuation policy reviews. The records link existing sources, show stages and retained history, and follow the current commercial permissions.
+
+- Assignment creation and material-change proposals show when the named reviewer loses decision authority. The original requester can withdraw the proposal and submit under the replacement policy while keeping the earlier decisions in history.
+
+- Approvals administrators can reassign a pending timesheet stage after its named reviewer loses authority. The replacement keeps the original stage deadline, and the earlier approval decisions stay in history.
+
+- Legal entities can opt in to reopening eligible approved timesheets. An independent administrator can return verified internal or unvalued T&M work to a draft while preserving the approval and its audit history.
+
+- Approved-work correction inspection traces retained period valuations and billing evidence through invoice reservation, export, and confirmation. It distinguishes released reservations from retained draft history.
+
+- New fixed-fee completion forecasts retain their work and labor-cost references. Approval administrators can identify a forecast that used the selected approved submission.
+
+- Approval administrators can inspect reporting periods and retained commercial dependencies for current approved timesheets. The view distinguishes exact references from overlapping aggregates.
+
+- Commercial candidate reviews show when the named reviewer loses authority. A scoped manager can recover the cancellation receipt, inspect earlier decisions and submit a fresh review under an effective policy.
+
+- Governance Settings can publish deployment and legal entity retention rules. Review cutoffs reflect the longest configured minimum and active legal holds. Each publication retains its policy and audit history.
+
+- Named independent budget reviewers can resolve an approved proposal after a newer source revision prevents its application. The proposal keeps its approval history and a separate resolution receipt.
+
+- Closure preflight flags budget reviews that need revalidation after their amendment, lifecycle or contract version changes. Unapplied reviews remain closure blockers.
+
+- My Leave checks the displayed status before cancelling a request and refreshes the list after an interrupted response. Configured leave history shows the retained cancellation receipt alongside earlier stage decisions.
+
+- Budget, purchase order release, contract term and T&M valuation policy workspaces can load older commercial proposals and recover a withdrawal receipt from the same review page.
+
+- Commercial requesters can withdraw pending budget amendments, purchase order releases, contract term changes and time-and-materials valuation policy proposals. The workspaces retain the reason and earlier stage history, and closure preflight drops the retired review.
+
+- Invoice correction requesters can replace a pending reversal or charge-adjustment review under the effective policy and inspect its earlier decisions.
+
+- Timesheet requesters can withdraw a pending governed approval from My Timesheet, read the withdrawal receipt and resubmit the preserved work for review under the effective policy.
+
+- Assignment requesters can withdraw a pending creation or material-change proposal before submitting a fresh review. Both workspaces retain the withdrawal receipt.
+
+- Invoice batch approvals identifies a stale review and lets the original requester re-inspect the same draft after withdrawal before submitting a fresh review.
+
+- The Employee Master, Project Master and Allocation Matrix catalogue downloads return server-scoped CSVs after the audit receipt and export history commit.
+
+- Worklog Audit downloads use a server-generated CSV with an audit receipt and show totals for the entries the active role can view.
+
+- Client Master exports use the server directory scope and save the export history and checksum audit before delivering the CSV.
+
+- The Employee Hub keeps the profile visible when assignments or recent timesheets are unavailable. Workers can retry those work lists from the workspace.
+
+- Revising an event-specific notification channel policy retains the event key in the prior audit snapshot as well as the saved snapshot.
+
+- Allocation CSV previews use the same assignment dates as apply when a batch moves work between days. Manual, imported and approved changes preserve the business dates in their history.
+
+- Organization setup preserves effective dates in catalog, calendar and holiday history. Closing a reporting period with its original boundaries now works on API instances east of UTC.
+
+- Leave approvals and cancellations preserve the requested calendar dates in their receipts and audit history. Workers can submit a holiday-aware leave quote to another application instance with a different time zone.
+
+- Leave balance saves return and audit the balance after approved and pending absences have been counted. This also covers the first balance created for a worker who has already requested unpaid leave.
+
+- Concurrent changes to a shared leave type, leave policy or holiday calendar retain the preceding saved version in audit history. Calendar history includes the holiday rows replaced by each save.
+
+- Legacy approval and allocation notices reach Email and Teams after the source transaction commits. Operators can inspect a refused delivery’s next scheduled retry. An uncertain delivery stays on hold for reconciliation.
+- Submitted paid-leave amendments use the entitlement for the requested year and leave type.
+- The source scan checks shared modules for prohibited branding, and the production build checks compiled frontend assets.
+- Production builds serialize resolved public settings in a stable order so host environment ordering cannot change asset hashes.
+- Utilization reports and CSV exports withhold whole-worker planned totals when project visibility is incomplete. The planning workspace uses the report date for client deployment hours.
 
 - Updated React Router DOM and React Router to 7.18.7 for the upstream security fixes.
 

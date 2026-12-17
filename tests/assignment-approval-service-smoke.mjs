@@ -42,6 +42,15 @@ await assert.rejects(s.choices(capture('configure')), { status: 503 });
 raw = { ...envelope, instance };
 const page = await s.instance(instanceId, capture('assignment'));
 assert.deepEqual(page.instance, instance);
+raw = { ...envelope, instance: { ...instance, reviewerUnavailable: true } };
+const unavailable = await s.instance(instanceId, capture('assignment'));
+assert.equal(unavailable.instance.reviewerUnavailable, true);
+const {reviewApproval} = await import('../src/services/reviewedApprovalBatch.ts');
+assert.throws(() => reviewApproval('Material', unavailable, 'Approved', 'Synthetic decision', requestId), /Inspect a pending source/);
+for (const patch of [{ reviewerUnavailable:false }, { reviewerUnavailable:true, currentRevision:'b'.repeat(64) }]) {
+    raw = { ...envelope, instance: { ...instance, ...patch } };
+    await assert.rejects(s.instance(instanceId, capture('assignment')), { status: 503 });
+}
 for (const patch of [{ sourceToken: randomBytes(1).toString('hex') }, { sourceVersionId: 'invalid' }, { before: { ...before, employeeId: 'redirect' } }, { proposed: { ...proposed, quantityUnit: 'minutes' } }, { state: { status: 'Approved', sequence: 0, currentStage: null } }, { transitions: [receipt] }]) {
     raw = { ...envelope, instance: { ...instance, ...patch } };
     await assert.rejects(s.instance(instanceId, capture('assignment')), { status: 503 });

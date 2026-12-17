@@ -39,6 +39,6 @@ export function ServicePeriodReview({contractId,version,context,today,engagement
       </select></label>
       {billingEng && <div key={billingEng+receipt.id}><ServiceUnitBilling context={context} engagement={billingEng} evidenceId={receipt.id} reviewId={receipt.id} source="period"/></div>}
     </section>}
-    {(context.canSetServicePolicy || context.canValuePeriods) && <div key={start+(receipt?.id??'')}><ServicePeriodValuation context={context} version={version} engagements={engagements} today={today} term={selected} reviewId={inspected && receipt?.decision==='Approved'?receipt.id:undefined}/></div>}
+    {(context.canSetServicePolicy || context.canValuePeriods) && <div key={start+(receipt?.id??'')}><ServicePeriodValuation context={context} version={version} engagements={engagements} term={selected} reviewId={inspected && receipt?.decision==='Approved'?receipt.id:undefined}/></div>}
   </>;
 }

@@ -229,11 +229,56 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         code: '55000',
       });
       const audit = (
-        await pool.query("select new_value,details,reason from audit_logs where module='Commercial Owner'")
+        await pool.query("select * from audit_logs where module='Commercial Owner'")
       ).rows;
       assert.equal(audit.length, 3);
+      const created = [a, b].find(response => response.status === 201);
+      const revised = audit.find(entry => entry.entity_id === created.body.owner.id);
+      assert.deepEqual(
+        [revised.organization_id, revised.legal_entity_id, revised.user_id, revised.active_role,
+          revised.source, revised.entity_type, revised.operation_id, revised.correlation_id],
+        [f.organizationId, f.legalEntityId, fx.identities.manager.id, 'Admin', 'Web', 'CommercialCandidateOwner',
+          created.response.headers.get('x-operation-id'), created.response.headers.get('x-correlation-id')],
+      );
+      assert.deepEqual(revised.old_value, {
+        ownerEventId: assigned.id, candidateId: billing.id, sequence: 1, previousId: null,
+      });
+      assert.deepEqual(revised.new_value, {
+        ownerEventId: created.body.owner.id, candidateId: billing.id, sequence: 2, previousId: assigned.id,
+        ownerUserChanged: false, ownerRoleChanged: false, reasonChanged: true,
+      });
+      const costAudit = audit.find(entry => entry.entity_id === c.id);
+      assert.equal(costAudit.old_value, null);
+      assert.deepEqual(costAudit.new_value, {
+        ownerEventId: c.id, candidateId: cost.id, sequence: 1, previousId: null,
+        ownerUserChanged: false, ownerRoleChanged: false, reasonChanged: false,
+      });
       assert(!JSON.stringify(audit).includes('77.1234'));
       assert(!JSON.stringify(audit).includes('Synthetic assignment'));
+      const values = JSON.stringify(audit.map(({ old_value, new_value }) => [old_value, new_value]));
+      assert(!values.includes(fx.identities.manager.id));
+      assert(!values.includes('Admin'));
+      const third = { ...next, requestId: randomUUID(), expectedOwnerEventId: created.body.owner.id };
+      await pool.query(`
+        create function synthetic_owner_audit_mismatch() returns trigger language plpgsql as $$
+        begin
+          if new.module='Commercial Owner' then new.correlation_id:=gen_random_uuid()::text; end if;
+          return new;
+        end $$;
+        create trigger synthetic_owner_audit_mismatch before insert on audit_logs
+        for each row execute function synthetic_owner_audit_mismatch()
+      `);
+      try {
+        const rejected = await request(base + '/owners', { method: 'POST', body: third });
+        assert.equal(rejected.status, 409);
+        assert.equal(rejected.body.error.code, 'RATE_CONFLICT');
+        assert.equal((await request(base + '/owner-receipts/' + third.requestId)).status, 404);
+        assert.equal(ok(await request(base + '/owners/' + billing.id)).current.id, created.body.owner.id);
+        assert.equal((await pool.query("select count(*)::int n from audit_logs where module='Commercial Owner'")).rows[0].n, 3);
+      } finally {
+        await pool.query('drop trigger synthetic_owner_audit_mismatch on audit_logs; drop function synthetic_owner_audit_mismatch()');
+      }
+      assert.equal(ok(await request(base + '/owners', { method: 'POST', body: third }), 201).owner.sequence, 3);
       console.log(
         'Commercial candidate ownership PostgreSQL/API: scope, role, permissions, immutable owner versions, replay, stale/concurrency, confidential audit.',
       );

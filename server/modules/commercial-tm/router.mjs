@@ -1,5 +1,9 @@
 import { registerPeriodRoutes } from './period-versions.mjs';
+import { registerBaseValuationRoutes } from './base-valuations.mjs';
+import { tmPublicationAudit } from './publication-audit.mjs';
+import { effectiveTmPolicyReview, lockTmPolicyReview, registerTmPolicyReviews } from './policy-reviews.mjs';
 import { Router } from 'express';
+import { tmValuationAuditValue } from '../approvals/commercial-source-lineage-audit.mjs';
 import {approvedTmWorkSources, tmValuationReadPermissions} from './approved-work.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -78,6 +82,10 @@ export const createGovernedTmRouter = (o) => {
     } catch (e) {
       if (begun) await c.query('rollback').catch(() => {});
       if (e.statusCode) res.status(e.statusCode).json({ code: e.code, error: e.message });
+      else if (e.code === 'CTM06')
+        res.status(409).json({code:'TM_BASE_PERIOD_CHANGED',error:'Inspect the current base-currency period again.'});
+      else if (e.code === 'CTM05')
+        res.status(409).json({code:'TM_BASE_CHANGED',error:'Inspect the current base rate and prior valuation again.'});
       else if (e.code === 'CTM04')
         res
           .status(409)
@@ -85,6 +93,12 @@ export const createGovernedTmRouter = (o) => {
             code: 'TM_FINANCIAL_PERIOD_CLOSED',
             error: 'The reporting periods covering this work date do not permit a new valuation.',
           });
+      else if (e.code === 'TMP04')
+        res.status(409).json({code:'TM_POLICY_REVIEW_REQUIRED',error:'The exact current valuation policy needs an approved review.'});
+      else if (e.code==='BAP03')
+        res.status(409).json({code:'TM_POLICY_REVIEW_AUDIT_UNAVAILABLE',error:'Valuation policy review audit evidence could not be recorded.'});
+      else if (['BAP01','BAP02'].includes(e.code))
+        res.status(e.code==='BAP01'?403:409).json({code:'TM_POLICY_REVIEW_STALE',error:'Check the current scoped valuation policy and review stage.'});
       else if (['CTM01', 'CTM02', 'CTM03', '23505', '23514', '40001', '40P01'].includes(e.code))
         res.status(e.code === 'CTM01' ? 403 : 409).json({
           code: e.code === 'CTM01' ? 'TM_AUTHORITY' : 'TM_CONFLICT',
@@ -186,6 +200,7 @@ export const createGovernedTmRouter = (o) => {
         engagementId: q.engagementId,
         policies: rows.slice(0, 20),
         truncated: rows.length > 20,
+        ...await effectiveTmPolicyReview(c,r,q.engagementId),
       };
     }),
   );
@@ -201,83 +216,95 @@ export const createGovernedTmRouter = (o) => {
     );
     return { ...(await envelope(c, r)), engagementId: q.engagementId, workDate: q.workDate, policy: rows[0] ?? null };
   }));
-  router.post(
-    '/policies',
-    handle(true, async (c, r) => {
-      const input = parse(policyCommand, r.body),
-        { expectedOwnerKey, ...d } = input,
-        env = await envelope(c, r);
-      if (expectedOwnerKey !== env.ownerKey) throw fail(409, 'TM_CONTEXT', 'Account, role or scope changed.');
-      await c.query('select pg_advisory_xact_lock(hashtext($1))', [
-        `commercial-tm-policy-request:${scope(r).join(':')}:${r.user.sub}:${d.requestId}`,
-      ]);
-      await authorize(c, r, true, true);
-      await engagement(c, r, d.engagementId, true);
-      const old = await ownedPolicy(c, r, d.requestId);
-      if (old) {
-        if (
-          old.activeRole !== r.user.activeRole ||
-          old.engagementId !== d.engagementId ||
-          old.previousId !== d.expectedLatestId ||
-          old.effectiveFrom !== d.effectiveFrom ||
-          canonical(old.definition) !== canonical(d.definition) ||
-          old.reason !== d.reason
-        )
-          throw fail(409, 'TM_KEY', 'Original policy request differs.');
-        return { ...env, policy: old, replayed: true };
-      }
-      await c.query('select pg_advisory_xact_lock(hashtext($1))', [
-        `commercial-tm-policy:${scope(r).join(':')}:${d.engagementId}`,
-      ]);
-      const prior = (
-        await c.query(
-          `select ${policyProjection} from commercial_tm_policy_versions where organization_id=$1 and legal_entity_id=$2 and engagement_id=$3 order by sequence desc limit 1`,
-          [...scope(r), d.engagementId],
-        )
-      ).rows[0];
-      if ((prior?.id ?? null) !== d.expectedLatestId) throw fail(409, 'TM_STALE', 'Policy changed. Reload.');
-      const eventId = randomUUID();
-      await c.query("select set_config('workos.commercial_tm_context',$1,true)", [
-        JSON.stringify({
+  const publishPolicy = async (c, r, { expectedOwnerKey, ...d }, reviewId) => {
+    const env = await envelope(c, r);
+    if (expectedOwnerKey !== env.ownerKey) throw fail(409, 'TM_CONTEXT', 'Account, role or scope changed.');
+    await authorize(c, r, true, true);
+    await lockTmPolicyReview(c,r);
+    await c.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `commercial-tm-policy-request:${scope(r).join(':')}:${r.user.sub}:${d.requestId}`,
+    ]);
+    await engagement(c, r, d.engagementId, true);
+    const old = await ownedPolicy(c, r, d.requestId);
+    if (old) {
+      if (
+        old.activeRole !== r.user.activeRole ||
+        old.engagementId !== d.engagementId ||
+        old.previousId !== d.expectedLatestId ||
+        old.effectiveFrom !== d.effectiveFrom ||
+        canonical(old.definition) !== canonical(d.definition) ||
+        old.reason !== d.reason
+      )
+        throw fail(409, 'TM_KEY', 'Original policy request differs.');
+      return { ...env, policy: old, replayed: true };
+    }
+    await c.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `commercial-tm-policy:${scope(r).join(':')}:${d.engagementId}`,
+    ]);
+    const prior = (
+      await c.query(
+        `select ${policyProjection} from commercial_tm_policy_versions where organization_id=$1 and legal_entity_id=$2 and engagement_id=$3 order by sequence desc limit 1`,
+        [...scope(r), d.engagementId],
+      )
+    ).rows[0];
+    if ((prior?.id ?? null) !== d.expectedLatestId) throw fail(409, 'TM_STALE', 'Policy changed. Reload.');
+    const eventId = randomUUID();
+    await c.query("select set_config('workos.commercial_tm_context',$1,true)", [
+      JSON.stringify({
+        eventId,
+        organizationId: scope(r)[0],
+        legalEntityId: scope(r)[1],
+        actorId: r.user.sub,
+        activeRole: r.user.activeRole,
+        operationId: r.operationId,
+        ...(reviewId?{reviewId}:{}),
+      }),
+    ]);
+    const row = (
+      await c.query(
+        `insert into commercial_tm_policy_versions(id,organization_id,legal_entity_id,engagement_id,sequence,previous_id,effective_from,definition,actor_id,active_role,request_id,reason,operation_id${reviewId?',policy_review_id':''})
+          values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13${reviewId?',$14':''}) returning ${policyProjection}`,
+        [
           eventId,
-          organizationId: scope(r)[0],
-          legalEntityId: scope(r)[1],
-          actorId: r.user.sub,
-          activeRole: r.user.activeRole,
-          operationId: r.operationId,
-        }),
-      ]);
-      const row = (
-        await c.query(
-          `insert into commercial_tm_policy_versions(id,organization_id,legal_entity_id,engagement_id,sequence,previous_id,effective_from,definition,actor_id,active_role,request_id,reason,operation_id)values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)returning ${policyProjection}`,
-          [
-            eventId,
-            ...scope(r),
-            d.engagementId,
-            (prior?.sequence ?? 0) + 1,
-            prior?.id ?? null,
-            d.effectiveFrom,
-            JSON.stringify(d.definition),
-            r.user.sub,
-            r.user.activeRole,
-            d.requestId,
-            d.reason,
-            r.operationId,
-          ],
-        )
-      ).rows[0];
-      await o.audit(c, r, {
-        module: 'T&M Valuation',
-        action: 'Configure Policy',
-        entityType: 'TMPolicy',
-        entityId: eventId,
-        newValue: { policyId: eventId, engagementId: d.engagementId },
-        reason: 'Protected explicit valuation policy.',
-        details: 'No seeded rounding, grant or invoice authority.',
-      });
-      return { ...env, policy: row, replayed: false };
-    }),
-  );
+          ...scope(r),
+          d.engagementId,
+          (prior?.sequence ?? 0) + 1,
+          prior?.id ?? null,
+          d.effectiveFrom,
+          JSON.stringify(d.definition),
+          r.user.sub,
+          r.user.activeRole,
+          d.requestId,
+          d.reason,
+          r.operationId,
+          ...(reviewId?[reviewId]:[]),
+        ],
+      )
+    ).rows[0];
+    await o.audit(c, r, {
+      module: 'T&M Valuation',
+      action: 'Configure Policy',
+      entityType: 'TMPolicy',
+      entityId: eventId,
+      ...(await tmPublicationAudit(c,r,'policy',eventId,{policyId:eventId,engagementId:d.engagementId})),
+      reason: 'Protected explicit valuation policy.',
+      details: 'No seeded rounding, grant or invoice authority.',
+    });
+    return { ...env, policy: row, replayed: false };
+  };
+  router.post('/policies', handle(true, (c, r) => publishPolicy(c, r, parse(policyCommand, r.body))));
+  const handlePolicyReview=(schema,write,command,permission)=>handle(write,async(c,r)=>{
+    await authorize(c,r);
+    if (permission) await assertCommercialAuthority(c,r,permission);
+    const env=await envelope(c,r);
+    const {expectedOwnerKey,...body}=r.body??{};
+    if (write && expectedOwnerKey!==env.ownerKey) throw fail(409,'TM_CONTEXT','Account, role or scope changed.');
+    const data=parse(schema,write?body:r.query);
+    if (write) await lockTmPolicyReview(c,r);
+    const result=await command(c,r,data);
+    return result.contractVersion==='commercial-approval-records/1'?result:{...env,...result};
+  });
+  registerTmPolicyReviews(router,handlePolicyReview,o.audit,{policyCommand,publishPolicy,ownerKey:workApprovalOwner});
   registerPeriodRoutes(router, { handle, parse, authorize, engagement, scope, envelope, fail, o });
   router.get(
     '/sources',
@@ -350,20 +377,22 @@ export const createGovernedTmRouter = (o) => {
       throw fail(409, 'TM_SOURCE_UNAVAILABLE', 'Exact approved work evidence is required.');
     return { s, h, e, decision, item: item[0] };
   };
+  const loadValuation = async (c,r,id,write) => {
+    await authorize(c,r,write);
+    const {rows:[v]} = await c.query(
+      'select '+snapshotProjection+' from commercial_tm_valuations where id=$1 and organization_id=$2 and legal_entity_id=$3',
+      [id,...scope(r)]);
+    if (!v) throw fail(404,'TM_SOURCE_UNAVAILABLE','Protected valuation is unavailable.');
+    await engagement(c,r,v.engagementId,write);
+    await source(c,r,v,write);
+    return v;
+  };
+  registerBaseValuationRoutes(router,{handle,parse,scope,envelope,loadValuation,fail,audit:o.audit});
   router.get(
     '/valuations/:id',
     handle(false, async (c, r) => {
       const q = parse(z.object({ includeRateEvidence: z.literal('true').optional() }).strict(), r.query);
-      await authorize(c, r);
-      const v = (
-        await c.query(
-          `select ${snapshotProjection} from commercial_tm_valuations where id=$1 and organization_id=$2 and legal_entity_id=$3`,
-          [parse(uuid, r.params.id), ...scope(r)],
-        )
-      ).rows[0];
-      if (!v) throw fail(404, 'TM_SOURCE_UNAVAILABLE', 'Protected valuation is unavailable.');
-      await engagement(c, r, v.engagementId);
-      await source(c, r, v);
+      const v = await loadValuation(c,r,parse(uuid,r.params.id),false);
       const p = (
         await c.query(
           `select ${policyProjection} from commercial_tm_policy_versions where id=$1 and organization_id=$2 and legal_entity_id=$3 and engagement_id=$4`,
@@ -529,7 +558,7 @@ export const createGovernedTmRouter = (o) => {
         action: 'Calculate Work',
         entityType: 'TMValuation',
         entityId: eventId,
-        newValue: { valuationId: eventId, submissionId: d.submissionId, entryId: d.entryId },
+        newValue: await tmValuationAuditValue(c, row, scope(r)),
         reason: 'Protected source-bound valuation.',
         details: 'Operational calculation evidence; no eligibility or invoice.',
       });

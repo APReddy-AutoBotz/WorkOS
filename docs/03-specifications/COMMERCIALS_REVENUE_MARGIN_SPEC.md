@@ -23,6 +23,16 @@ WorkOS deterministically resolves commercial terms, values approved evidence acr
 - Retainer: period capacity/value consumption, rollover/expiry and overage.
 - Managed service: configured service units/tickets/shifts with optional time/cost evidence.
 
+### Protect unfinished commercial drafts
+
+Commercial drafting shows the create actions before review panels. The record index reports only the current authorized workspace snapshot and identifies partial lists. In-page shortcuts transfer keyboard focus without changing history, refreshing data, submitting or discarding edits. Invoice destinations require the same grants as the panels they open. A new draft receives focus once. Typing and revisiting other sections must preserve its contents.
+
+In the commercial draft editor, compare entered values with the initial blank or prefilled terms. Include document links and nested schedules. Before replacing, discarding or reloading a changed contract, revision, engagement, purchase order or milestone, show the consequence and focus the safe choice. Cancellation preserves the editor. Confirmation applies only to the reviewed action in the same active scope. A server publication must leave any other open draft available for review.
+
+Review an in-app departure through a link or browser history before abandoning changes. Preserve edits on cancellation and same-page jumps. A confirmation must retire only the current visit, including when the user immediately returns. During a pending or unconfirmed save, explain that leaving cannot cancel a submitted operation. Either dialog choice must recheck session ownership. Access redirects take priority. Keep only one discard review open at a time.
+
+Request the browser’s exit warning for changed drafts, pending submissions and uncertain outcomes. Never persist local terms for recovery or automatically repeat a submission. Access loss clears private data immediately. If a save needs reconciliation, discarding the editor must keep creation disabled until a successful server read.
+
 ### Fixed-fee contract schedules
 
 In Commercial Drafting, add installments to a fixed-fee contract or its next version. Enter due dates within the contract term in chronological order. Amounts use contract currency and support four decimal places. A populated schedule must reconcile to the full contract value. An empty schedule represents terms still to be scheduled. Inspect the contract version history to recover earlier due dates and amounts. Contract read and manage permissions govern inspection and revision. Each saved version retains its own schedule in the protected commercial audit history.
@@ -32,6 +42,26 @@ Migration 079 adds the installment list to immutable contract versions. Existing
 Installment positions identify previously issued charges across versions and engagements. A revised schedule must retain the due date and amount at every issued position before additional positions can be approved. Changes affecting an issued position require reconciliation before further issuance. A matching retry retrieves the original receipt. Withdraw the fixed-fee issuance permission to suspend approvals, retaining events, register membership and audit records. Migration 081 supports fixed-fee reservations in Invoice-ready draft batches under WOS-INV-002 and WOS-INV-003. Select a fixed-fee engagement, eligibility-date period, invoice owner and role. Inspect the draft to find available installments. The server checks the register item, originating event, contract terms, date, amount and tenant scope before reserving each whole item. One active reservation can hold an item. Inspect a retained line for the contract version, due date and original approval reason. Cancelling the draft releases its reservations and preserves the historical line totals.
 
 Both the owner and preparer require fixed-fee access in addition to their invoice permissions. To suspend new reservations, withdraw preparation authority while retaining authorized cancellation access. During rollback preserve the migration, historical lines and occupancy records. Fixed-fee batch approval, export, downstream billing confirmation and earned-management policy adoption remain separate delivery gates.
+
+## Configured exchange rates
+
+Organization Profile lets a settings administrator record a directed rate for the selected legal entity, source currency and date. One unit of source currency converts to the stated number of organization base currency units. WorkOS resolves the organization base currency for that date, retains the source reference and reason, and appends any correction as a new revision. A matching request retry retrieves its original revision.
+
+The settings preview uses the selected revision and exact decimal operands. The user chooses zero to four output decimal places and half-up, half-even or toward-zero rounding. A stale revision, a changed target currency or a missing rate prevents conversion. Each date requires its own configured input. The settings preview is read-only.
+
+The editor must verify the organization, legal entity, source currency, rate date and consecutive revision history returned by inspection. It supplies the inspected base currency as a precondition. The server resolves the effective base from the locked profile and rejects a changed base before appending a revision. Historical pairs remain visible. A rate for a prior base cannot seed a new pair or a conversion preview.
+
+Confirm a save only when its receipt and a scoped inspection agree on the new revision, identifier, directed pair, date, rate, source and reason. After an interrupted save, inspect before offering a retry. A matching entry alone cannot prove who wrote it. Offer an identical retry only while the inspected base and previous revision still match and there is no verified receipt or explicit conflict. Verify the server preview against the selected rate, inputs, precision and rounding before display.
+
+Protect rate, source reference and reason edits alongside profile changes during navigation and profile reload. A local rate discard requires confirmation and preserves separate profile edits. Lock the inspected currency and date while edits or a submission remain unresolved. A stale preview must retain the draft for review and prevent saving until a new inspection. Release browser exit protection on exact reversion, confirmed discard or successful reconciliation. Clear private state on loss of the relevant access. Do not persist unsaved values in the browser.
+
+In the T&M workspace, a preparer can retain an organization-base revision for an inspected native valuation. The source work date identifies the directed rate and organization base currency. The preparer selects precision and rounding for the translated billable value and cost. The calculation subtracts the two rounded amounts to determine organization-base margin. Each immutable revision retains the source valuation and sourced exchange-rate revision, precision, rounding, reason and actor. Current worker scope and financial-period authority govern new revisions. Billing continues to use the original engagement-currency snapshot.
+
+A retained T&M period can also retain an organization-base report. It uses the source period membership and resolves the organization base currency separately for each work date. Entries already in that currency use their native amounts. Other entries require a matching retained conversion. WorkOS shows missing coverage before retention and gives totals only with complete coverage. The report sums rounded entries by currency and calculates margin percentage from each currency’s total billable value and total cost. Each revision records the contributing valuation, dated base profile and applicable conversion and rate versions.
+
+Fixed-fee forecast preparers with current margin access can retain organization-base expected revenue and estimated labor cost at completion for an inspected forecast version. WorkOS matches the directed rate and organization base currency to the forecast’s retained work-through date. The preparer chooses precision and rounding. WorkOS translates and rounds each amount, subtracts the rounded cost from the rounded revenue, and calculates labor-margin percentage to two decimal places when rounded revenue is positive. Both forecast inputs and a matching configured rate are required. Each revision preserves the original forecast, dated rate, reason and actor.
+
+When the native forecast retained approved non-labor costs, the base-currency revision also retains their converted amount, approved-entry count and source fingerprint. Round the approved project cost independently using the same dated rate and configured rounding. Add it to the rounded estimated labor cost, then subtract both from rounded expected revenue. The resulting forecast margin includes approved non-labor costs through the selected date. Future or unapproved expenses are outside that measure. A forecast without retained project-cost evidence continues to report labor margin.
 
 ## Operational earned-management revenue
 
@@ -89,6 +119,8 @@ The control rejects:
 
 An identical retry with the same idempotency key and canonical request returns the existing line/membership result. Reusing that key with changed input, using a different key while occupancy exists or racing a concurrent request returns a stable conflict.
 
+A correction draft selected from multiple whole credit items acquires their occupancies in one transaction. If one item is occupied, refuse the request without persisting a new batch, line, occupancy or successful reservation audit for any selected item.
+
 Historical line/membership records are immutable and remain available for audit and reconciliation. They do not replace the current-occupancy control.
 
 ### Canonical batch states and occupancy
@@ -116,6 +148,8 @@ Exported → Billed/Confirmed
 
 An initial export or delivery may originate only from an `Approved` batch. A failed provider delivery or CSV-artifact generation leaves the batch `Approved`, retains current occupancy and records the failed operation.
 
+A new export queue, batch selection or source inspection must retire previous approval evidence, schema choice, confirmation, reason, notification status and locally verified bytes before a fresh response is accepted. A failed read must leave the previous export action unavailable. A new retrieval must remove the prior download until verification succeeds. Pending CSV writes retain the original operation for read-only recovery and prevent a new batch selection.
+
 The single `Approved → Exported` transition occurs only when either:
 
 1. A configured provider accepts the exact immutable versioned payload and matching control totals; or
@@ -125,7 +159,19 @@ The CSV acceptance record contains export-operation ID, idempotency key, immutab
 
 Repeated requests with the same idempotency key return the same accepted artifact or provider-operation result. They must not regenerate content, duplicate downstream delivery or reapply the transition. `Exported` and `Billed/Confirmed` batches may support idempotent retrieval/redownload or downstream-status confirmation of the already accepted artifact, but cannot initiate another delivery or become `Exported` again.
 
+A retained download must match the inspected artifact and batch, final approval, decision, lineage, source schema, currency, line count and any visible provider reservation. Verify the stored payload and checksum independently. Compare control totals where available. A historical batch that can no longer render a current control may still supply its verified, immutable artifact. A mismatch clears the download and any actions requiring verified bytes.
+
+The export workspace shows the selected batch ID, state, period, source status, currency and control total together. An unavailable total must be identified explicitly. Finance can expand **Approval and lineage** by keyboard, compare each line with its register item and eligibility event, and inspect the verified artifact ID, schema and SHA-256 before download. Keep approval and file evidence readable at compact widths.
+
+After reserving a provider export, verify the returned identifier against a fresh authorized read of the inspected batch. Match the approval, final decision, lineage, client, contract, engagement, source type, period, lines and control totals. Use the server's current destination availability and status. If the response is missing or inconsistent, withhold delivery and CSV acceptance. A deliberate read can recover the reservation currently recorded on that same approved batch. This read establishes batch ownership of the reservation, without attributing it to the interrupted request.
+
+Before delivery or retry, Finance reviews the existing provider reservation, approved total, currency, line count, period, client, engagement and acting scope. Approval, decision, contract, lineage and schema are available in the review. Opening or dismissing it sends nothing. Confirmation targets only that reservation. A changed account, role, session or scope requires a fresh inspection. An unconfirmed result can mean the provider already received the export. The server decides under lock whether it can deliver the reserved bytes or only reconcile the existing receipt, including when the source is no longer current.
+
+A manual billing attestation records the downstream reference and reason for one exported invoice or credit. If the reply is interrupted, Finance reads the original receipt or checks the batch record. Both actions are read-only. Matching requires the same request, actor, role, source type, batch, artifact ID, version, digest, amount, currency, reference and reason. An exported batch with no receipt remains uncertain. A different confirmation must be identified separately. On reinspection, only the original actor in the recorded role can check notification status. The response must match both request and batch, with complete event evidence for a recorded or incomplete delivery.
+
 A pre-export cancellation from `Draft`, `Under Review` or `Approved` requires reason, authority and audit. The atomic cancellation preserves historical line/membership evidence and releases the database current-occupancy record. The item returns to the available register only if its eligibility event is still current, unreversed, unsuperseded, in scope and otherwise valid. Re-batching creates a new line/membership version and reacquires occupancy; it never rewrites or reactivates the cancelled line.
+
+The cancellation dialog shows the inspected state, retained total, affected items, acting account, active role and reason. It distinguishes cancelling a draft, ending a pending review and cancelling an approved batch. Opening or dismissing the dialog never writes. Confirmation submits the inspected line count and cancellation token. The server rechecks authority and state. A changed review requires fresh inspection. Discard unsubmitted input when inspection or scope changes and reconcile uncertain outcomes by reading the original receipt.
 
 After `Exported` or `Billed/Confirmed`, occupancy remains permanent. Corrections use a versioned reversal or superseding eligibility event, corresponding approved-unbilled item and correction batch. The original source/event/register/line/batch/export lineage remains occupied and immutable. Accepted CSV artifacts and provider payload evidence are never overwritten.
 
@@ -208,7 +254,11 @@ Retainer monetary terms may select half-up, half-even or round-down with zero to
 
 An authorized preparer may inspect current period evidence and retain a statement after its inclusive UTC end date. The statement freezes the applicable terms, capacity and pricing policy, approved entry/submission/decision references, source quantities and rate approval, plus rounded monetary components. Carry-forward statements include contributing prior service periods on that version. Each revision pins its predecessor and reviewed evidence hash. Append-only statement preparation grants no billing eligibility. Independent approval remains required.
 
+Closure preflight includes a zero-base period after its inclusive end date when reconciled approved work exceeds the allowance under an adopted hourly overage policy. Prepare and review the statement after resolving any unavailable rate or rounding policy. If an earlier approval recorded a different excess quantity, reconcile the retained evidence before proceeding. Billing registration still requires an independently approved statement and a positive approved amount.
+
 A separately authorized, entity-wide reviewer can approve or reject the latest prepared statement once, with a reason, while its current source hash matches. The reviewer and preparer must be distinct accounts with different active worker identities in the selected entity. A changed preparer link invalidates its identity witness even if restored. A reviewer who changed worker links after preparation must review a later preparation or leave the decision to another authorized reviewer. Rejected statements and statements with an obsolete preparer identity can be prepared again with a predecessor reference. A pending statement can also be renewed with a different reason to establish a fresh review window. Concurrent preparation and review serialize before the reviewer reads its version. Review decisions are immutable and audited.
+
+A scoped retainer reviewer can retain an organization-base report from an independently approved, closed-period statement. The original inclusive service-period end identifies the rate date. The reviewer chooses precision and rounding for the approved base fee and overage. The report adds the two translated and rounded components. Each revision pins the statement, review, exchange-rate revision, rounding, actor and reason. Native statement amounts continue to determine invoice eligibility and charges.
 
 An authorized billing operator may issue a whole closed-period charge from the latest independently approved statement with current evidence. The operator selects a billable retainer engagement covering the period under the adopted terms. Every contributing work entry must belong to that engagement. A prior charge covering any of the same service dates blocks issuance anywhere on the contract. The eligibility event pins the period price, statement, review, contract version, engagement and lifecycle evidence. The open financial period check applies on the UTC issue date.
 
@@ -288,6 +338,28 @@ The source rule `worker-hourly-priority/1` selects a single highest-priority ado
 
 For WOS-COM-010, a service reviewer with utilization reporting and worker scope may compare an accepted receipt with approved timesheet entries. The comparison requires an exact work reference, worker, service date, engagement, immutable version pin and matching submission evidence. A second unrejected receipt with effort for the same reference in this scope makes the result ambiguous. Missing evidence, unverifiable work and more than 100 candidate entries yield no approved total. The comparison is read-only and has no effect on costs, valuation or invoice eligibility.
 
+### Managed-service engagement controls
+
+The commercial workspace exposes one set of service controls per visible managed-service engagement across all its contract versions. Access to monthly margin, scheduling the operational valuation policy and configuring alert recipients each depends on its own grants and server scope. Fixed-period contracts require no unit dimensions, unit capture or unit review permission to reach these tools. Opening the controls requests no unit history and performs no write.
+
+A shortcut from unit capture or fixed-period valuation opens the selected engagement's controls. Collapsing and reopening that section preserves unsaved fields within the current workspace. The financial report must still mark incomplete evidence as unavailable. The choice of valuation policy has no effect on invoice eligibility.
+
+### Managed-service valuation schedule
+
+A policy owner with contract visibility chooses an operational profile for one managed-service engagement. Accepted units and approved periods require an explicit half-up precision from zero to four decimal places. Disabling valuation requires an explicit selection with no precision. Each change includes a reason, the latest known policy ID and an effective date no earlier than the server UTC date and strictly later than the latest policy.
+
+The policy read returns the engagement, server UTC date, current policy and latest scheduled policy under one consistent database snapshot. An absent policy and an explicit disabled policy both prevent valuation. The editor distinguishes these cases and shows future changes separately. It confirms a change against the returned engagement, new policy ID, effective date, profile, precision and reason, then checks the latest record and owner against that receipt.
+
+After an interrupted change, check the schedule by reading it again. A matching read alone cannot establish who wrote it. If the schedule differs, keep the draft locked until the operator chooses to discard it and read the schedule. A refused write stays refused. An access denial clears the schedule and draft. Policy changes preserve earlier valuations, billing eligibility and invoice decisions.
+
+### Managed-service valuation receipts
+
+An authorized operator inspects an accepted unit or approved fixed period under its own valuation permission. For new valuations, load the policy effective on the service date or period end. For an existing snapshot, return its original policy under the same engagement and legal scope. A missing unit price blocks recording. An explicit zero price remains valid.
+
+The operator submits only the selected policy ID and, for a unit, its accepted review ID. PostgreSQL calculates the amount and enforces the approval, financial period, scope and audit rules. Before displaying the saved value, the client verifies the engagement, contract version, review, policy, currency, date and source amounts against the selected record. It checks the server amount against the policy's exact half-up precision, including zero. The client never submits its own monetary result.
+
+Check a successful receipt against a new inspection. An interrupted response, mismatched record or conflict requires a read before any further write. A denied request clears the displayed amount. A matching record after an interrupted write cannot establish authorship. These actions leave billing eligibility, invoice readiness and registration unchanged.
+
 ### Managed-service calendar-month margin (WOS-COM-011)
 
 One engagement, legal entity and calendar month define a reporting period across contract versions. The unit service date and fixed-period charge end date determine the reporting month. An issued full-line credit revises its original delivery month on the next inspection. Registered billable value is distinct from operational earned-management revenue. The latter still requires its own effective policy. Supporting worker costs come from immutable accepted-effort cost records. Approved hours come from the engagement’s approved project timesheets.
@@ -295,6 +367,16 @@ One engagement, legal entity and calendar month define a reporting period across
 A gross margin requires accepted evidence, retained cost for every accepted receipt, no pending receipts, and full reconciliation between recorded effort and approved entries. Report coverage includes unpriced or otherwise unregistered units. With complete coverage, subtract exact retained worker cost from registered billable value. Divide by positive net billable value for the percentage and round half away from zero to two decimal places. With zero or negative net billable value, the percentage is unavailable. With incomplete coverage, show known billable value, retained cost and coverage counts and leave both margin fields empty.
 
 Month retention requires current engagement-wide worker visibility and dedicated financial viewing and recording grants. A preview token binds the submitted command to the inspected sources and amounts. Repeated retention of the same current evidence returns the existing version. Later evidence can produce another immutable version. Each version retains charge and credit IDs, receipt, review and cost IDs, and timesheet entry, submission and decision IDs.
+
+#### Organization-base reporting for retained managed-service months
+
+A scoped finance user may retain a base-currency revision of an exact native month version. The rate date is the UTC date the native version was retained or the last calendar day of the reporting month, whichever is earlier. WorkOS resolves the organization profile and exact directed rate for that date. When the native currency already equals the organization base currency, the conversion uses an identity factor.
+
+The preparer selects precision and rounding. WorkOS rounds the translated signed net billable value and retained worker cost separately. When native coverage supports a gross margin, the translated margin subtracts the rounded cost from the rounded net billable value. The percentage uses the rounded translated amounts and is unavailable when translated billable value is zero or negative. Incomplete native coverage leaves both translated margin fields unavailable.
+
+Each revision retains the native month version, dated base profile, exchange-rate revision where applicable, precision, rounding, actor and reason. Changed rates require a new revision. Reports retain current worker visibility requirements and the native values continue to govern billing and period thresholds.
+
+The managed-service margin portfolio can display base-currency evidence for the latest retained native month of each visible engagement. It uses the latest saved conversion of that exact native version. It counts engagements with no retained month, no conversion, or incomplete margin across the full visible portfolio. Totals are available only when every visible engagement has a complete converted margin. Sum the already-rounded billable and cost amounts separately by retained base currency, then calculate gross margin and its percentage from those totals. Pagination applies to engagement rows and does not change portfolio coverage or totals.
 
 ### Fixed-fee installment approval identities
 
@@ -325,6 +407,8 @@ The labor-cost budget is optional for fixed-fee engagement amendments. Amounts u
 Fixed-fee engagement amendments may retain a decimal hours budget with their approval reference and effective date. Omitting hours on a subsequent amendment preserves the effective value. Zero is explicit. The effort variance deducts verified approved work through the report date regardless of worker cost adoption. Missing approval evidence suppresses a favorable status, while verified hours alone can establish an overrun.
 
 Fixed-fee hours and labor-cost forecasts are versioned independently for each engagement and work-through date. A scoped operator records assumptions for remaining work. For each measure the server adds the proposed remaining quantity to verified actuals only when evidence coverage is complete. Native decimal arithmetic preserves exact hours and costs without intermediate rounding. Each version records the currency, effective terms, budgets, actuals, assumptions, source fingerprint, actor, operation and estimates. Financial billing and earned-management decisions remain independent.
+
+New forecast versions retain each observed work entry with its submission, decision and verification state, along with the retained labor-cost receipts used in the forecast. A change in an observed approval identity invalidates the inspected save token. The save and audit receipt commit together, with the audit recording a fingerprint of the retained references. Historical versions keep their original reports and evidence tokens.
 
 A finance operator with forecast recording authority may enter expected total engagement revenue at completion in engagement currency. A blank value means unspecified. The operator supplies the assumption and rationale for each version. Recording it has no earned-management or invoice effect.
 
@@ -378,6 +462,28 @@ WOS-COM-007. The engagement amendment may specify a nonnegative expense budget i
 
 WOS-COM-007. Project expense budgets draw on the expense budget in the parent’s adopted terms. Apply the existing exact-decimal sibling reservation rule across current and pending amendments. A parent reduction must still cover its remaining project expense allocations. Report current in-term project allocations by work date. Open and held projects retain their allocation through their approved term.
 
+### Commercial alert delivery history
+
+WOS-INT-002 covers the in-app delivery record separately from email or collaboration provider evidence. For each authorized source, display at most 20 distinct alerts with the latest five retained attempts per alert, newest attempt first. A pending alert has no attempts and a next attempt time. A failed alert has a failure reason and a next attempt time. A delivered alert has a delivery time and neither a failure nor a next attempt. The newest recorded attempt must agree with the summary. Earlier attempts must be consecutive failures. Older fixed-fee sends may predate attempt retention and must identify any unavailable detail in the displayed window.
+
+A failed read or inconsistent history clears the prior result. Report a failed evaluation separately from the last recorded alerts. A missing fixed-fee scan means that evaluation is unconfirmed. A managed-service alert refers to a retained margin version and has no budget scan. Reading history never requests another delivery.
+
+### Verify invoice notification settings
+
+WOS-INT-002, WOS-IAM-005 and WOS-NFR-REL-004/005. Verify the requested route transport, activation, version and actor on both save and receipt lookup. The internal outbox is the default when no transport is specified. HTTPS uses the deployment receiver. Only an active saved route may populate the policy route field automatically.
+
+The engagement's returned policies must form a sequence from version one, with distinct IDs, matching previous versions, consistent engagement references and one template per event. Hide the previous history and editing controls until a reload succeeds. Preserve unsaved entries for that same engagement. Discard them when changing engagement or after a verified save. An unconfirmed write keeps its original request. Read the receipt without submitting again.
+
+### Verify invoice notice recovery
+
+WOS-INT-002, WOS-IAM-005 and WOS-NFR-REL-004/005. Invoice and credit recovery must identify the selected batch and the requested starting point in every response. Show at most 20 targets per page in ascending ID order. A continuation requires a full page and the final target ID. Retire the entire selection and reason if the next page cannot be verified. The operator reviews the original policy, target and reason. The browser supplies that policy ID as a condition on recovery. The server resolves the original policy from retained evidence and rejects a mismatch before recording an attempt. A receipt confirms an attempt only.
+
+### Verify risk notice policy changes
+
+For fixed-fee budget, managed-service margin, retainer and purchase-order alerts, the editor confirms a save only when the response identifies the selected source and the next version with both submitted account and role pairs, effective date, locale, title and body. The server retains the actor and reason on the scoped revision. A read of current settings cannot establish who submitted it.
+
+If a save is uncertain or conflicts with another revision, keep the submitted fields read-only while checking the latest policy in the same scope. A failed check permits another read. If the settings differ, require an explicit choice to discard the draft before editing the current revision. Access denial clears the fields. A matching read after a conflict preserves the refusal. No check resends a change or schedules a delivery.
+
 ### Fixed-fee effort and labor-cost warnings
 
 An authorized fixed-fee engagement amendment may set a common warning percentage (1–100 inclusive) for its approved effort and labor-cost budgets. Each metric is evaluated separately. Positive verified usage reaches the warning when usage × 100 is at least budget × percentage, using exact decimals. Any positive usage reaches a zero budget. An absent budget is identified separately. Incomplete evidence below threshold suppresses a favorable result. Omission carries forward the effective setting and explicit disablement applies from the replacement amendment date.
@@ -387,6 +493,8 @@ A fixed-fee risk notice policy versions the engagement-specific commercial manag
 ### Released purchase-order risk register
 
 WOS-CTR-002 and WOS-COM-013 require dated order visibility and exact consumption warnings. The register uses the same scoped release authority and database balance calculation as individual order inspection. Expiry is evaluated on the UTC business date. The order remains in force on its inclusive end date. Availability and threshold warnings are independent of expiry. The caller selects the expiry horizon and can page through every matching order. Inspection is read-only.
+
+The register shows the loaded count, server UTC date and whether more results are available. Pages must advance in server order within the same view, horizon and UTC date. Each alert assignment finding needs evidence of missing assignments or unavailable owners. A failed or inconsistent continuation clears the accumulated results. The reviewer can retry from the first page with the same filters. An access denial requires reloading the workspace. Each page is a live read. A review spanning multiple pages does not freeze balances.
 
 ### Purchase-order alert assignments
 
@@ -398,6 +506,8 @@ WOS-CTR-002, WOS-COM-013 and WOS-INT-002 remain in progress. The in-app worker f
 
 The entity-scoped register inspects up to ten activated or explicitly adopted contract versions per page, including historical versions. Each finding identifies its own contract version and period. Versions are evaluated independently and have no combined balance. Overconsumption requires positive approved hours above available capacity. Expiry requires positive unused hours after the inclusive end date, after applying the version’s rollover terms. Future work dates are excluded. A missing policy produces a configuration finding. A hold or incompatible change during a covered period requires finance review and suppresses the quantity, including dependent rollover balances. No pricing or billing decision follows from this inspection.
 
+The assignment view checks saved versions, including unused versions. It reports missing assignments and unavailable owners only. Each view distinguishes an empty scan from a completed page with no findings and identifies additional pages even when a page has no findings. Moving between pages requests a fresh scoped read using the server cursor. Pages are live observations. A change of UTC date requires restarting the review. A failed or inconsistent response clears the results. A denied request requires reloading the workspace.
+
 ### Retainer risk recipients
 
 The buyer requires explicit engagement assignments per contract version, including unused versions. The owner of a sibling engagement gains no access through the contract alone. Current owners are resolved at delivery and receipt access. A same-contract retainer engagement can be assigned before it adopts new terms. Assignment to one version does not confer access to another. Finance sees missing assignments and unavailable owners. Mandatory recipients also include the named scoped commercial manager and finance/billing owner. One person filling multiple roles receives one receipt.
@@ -408,3 +518,20 @@ An approved fixed-fee installment can reserve a released purchase order in the i
 ### Approved fixed-fee project costs
 
 WOS-COM-007, WOS-COM-011 and WOS-COM-015. Finance uses independently approved project cost entries recorded in WorkOS as actual non-labor cost. Prepare an incurred amount in project currency with its source reference. A separate authorized finance worker approves or rejects it with a reason. Only approved amounts enter gross margin through the selected day. Labor margin remains visible separately. Margin-authorized forecast versions retain the approved cost basis and resulting gross margin. Assign the project cost preparation and decision permissions to the appropriate buyer roles. Existing financial period locks apply. To suspend entry, revoke the two grants and retain previously approved records and forecasts.
+
+### Milestone acceptance earned-management (WOS-COM-011)
+
+A prospective policy revision applies to one scoped engagement on its effective UTC date. A commercial manager must choose contract currency or organization base currency, the required evidence type, precision, rounding and the assigned reviewer and role. A disabled or absent policy prevents valuation. The source is one retained milestone and the matching active engagement and contract version. Internal or client-attested acceptance evidence must carry a reference and a submission reason. The assigned active worker must be independent of the preparer.
+
+Approval qualifies the retained milestone amount once. WorkOS uses the approval's UTC date for recognition, checks the reporting period and rounds the full amount under the effective policy. Base-currency output uses the exact configured rate for that date, or identity conversion when the milestone currency equals base currency. The approval retains the policy, source amount, date, rounded amount and rate evidence. Zero-valued milestones can be accepted, including those under non-billable engagements. Rejected, pending, duplicated and out-of-scope evidence contributes no value. The engagement displays retained totals by output currency. Billing eligibility, invoice readiness and statutory recognition require their own processes.
+
+Reject incorrect pending evidence and submit a replacement. After approval, a preparer can request a reversal or replacement of the current receipt and provide a reason and evidence reference. The assigned reviewer independently confirms the correction using an enabled policy and financial period coverage on the UTC decision date. Each approved correction links to its predecessor. The original receipt retains its approval date, amount and exchange-rate evidence. One approved successor can replace each receipt.
+
+A reversal removes that milestone from current earned totals. It uses the target receipt's retained source and currency, so it can reverse previously approved delivery after a lifecycle close or hold. A replacement revalidates current milestone terms and applies the effective policy and exact rate on the correction date. A replacement can restore a reversed milestone. Current engagement totals use only the current approved receipt for each milestone. Review history exposes the prior amount and decision date. Earlier approvals, financial evidence and billing lineage stay available for historical inspection.
+
+
+### Approved milestone billing under amended terms
+
+Resolve milestone billing terms on the milestone due date. The approved contract and engagement terms must identify the same version, cover the due date and use the milestone's native currency. The contract and engagement must also be active when the review is requested and decided. The requester confirms the displayed amendment references. A change to the applicable terms invalidates a pending review and requires a new request.
+
+The final decision retains the contract version, any applicable contract and engagement amendments, original milestone amount and acceptance evidence. Amended sources use evidence version 2 in the same billing event, approved-unbilled register, invoice line and CSV evidence envelope. Invoice-period selection still uses the eligibility date. Existing version 1 evidence retains its original shape and bytes. The retained amendments identify the approved basis after later amendments are published.

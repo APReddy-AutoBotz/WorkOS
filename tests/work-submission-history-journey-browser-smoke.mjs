@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday,addUtcDays} from './support/commercial-amendments-test.mjs';
 import {workPermissions,grantWorkPermissions,workSnapshot} from './support/work-assignment-test.mjs';
+import {openPreviousWorkWeek, waitForWorkEditor} from './support/work-capture-browser.mjs';
 const rootDir=fileURLToPath(new URL('../',import.meta.url)),hostile='<script>window.syntheticHistoryExecuted=true</script>';
 await withCommercialDatabase(async({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);await seedCommercialLegacyWork(pool);const identities=await seedCommercialIdentities(pool);await grantWorkPermissions(pool);
@@ -16,13 +17,20 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const saved=await request('/api/timesheets',{method:'POST',body:{employee_id:f.ownerId,week_ending:friday,status:'Submitted',entries:[{work_type:'Client Misc Task',client_name:'Synthetic retained context',category:'Synthetic retained category',work_date:monday,hours:'0.25000000000000001',remark:sequence===1?hostile:`Synthetic submitted version ${sequence}`,billable:false,evidence_url:`https://example.test/evidence/${sequence}`,work_reference:`TASK-${sequence}`}]}});assert.equal(saved.status,200,JSON.stringify(saved.body));header=saved.body.id;
    if(sequence<12)assert.equal((await request(`/api/timesheets/${header}/status`,{method:'PATCH',body:{status:'Rejected',reason:sequence===1?'Synthetic original correction reason':`Synthetic correction ${sequence}`}})).status,200);
   }
+  const approvals = await request('/api/approvals');
+  assert.equal(approvals.status,200);
+  const pendingReview = approvals.body.find(record => record.entity_type === 'Timesheet' && record.entity_id === header);
+  assert.equal(pendingReview.status,'Pending');
+  assert.equal(pendingReview.decided_at,null);
+  assert.equal(pendingReview.approver_name,null);
   assert.equal((await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:null,enabledModes:['weekly','daily']}})).status,201);
   const fixtureServer = await startFixtureServer({root: rootDir, fixtures: ['work-submission-history'], apiUrl});let browser;
   try{
    const baseUrl=fixtureServer.url;browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1500,height:1100},timezoneId:'Pacific/Kiritimati'});await context.addInitScript(({session,scope,token})=>{sessionStorage.setItem('workos_session',JSON.stringify(session));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);},{session:{id:f.ownerId,employeeId:f.ownerId,name:'Synthetic history operator',role:'Admin',permissionRole:'Admin',permissions:workPermissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.manager)});
    const errors=[],external=[],page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==baseUrl)external.push(r.url());});
-   const panel=()=>page.getByRole('region',{name:'Retained work history',exact:true});const ready=()=>page.waitForFunction(()=>{const select=document.querySelector('select[aria-label="Capture mode"]');return select&&!select.disabled;});
-   const past=async()=>{await page.goto(`${baseUrl}/tests/fixtures/work-submission-history.html`);await ready();await page.getByRole('button',{name:'Previous week',exact:true}).click();await ready();await panel().waitFor();};
+   const panel=()=>page.getByRole('region',{name:'Retained work history',exact:true});
+   const ready=()=>waitForWorkEditor(page);
+   const past=async()=>{await openPreviousWorkWeek(page,`${baseUrl}/tests/fixtures/work-submission-history.html`);await panel().waitFor();};
    const load=async()=>{await panel().getByRole('button',{name:'Load retained history',exact:true}).click();await panel().getByRole('article',{name:'Retained submission 12',exact:true}).waitFor();};
    await past();assert.equal(await panel().getByRole('article').count(),0,'history is not downloaded or shown until explicitly requested');await panel().getByRole('button',{name:'Load retained history',exact:true}).focus();await page.keyboard.press('Enter');await panel().getByRole('article',{name:'Retained submission 12',exact:true}).waitFor();assert.equal(await panel().getByRole('article').count(),10);await panel().getByText('Comment: Synthetic submitted version 12',{exact:true}).waitFor();await panel().getByText('No retained decision for this submission.',{exact:true}).waitFor();
    await panel().getByRole('button',{name:'Older versions',exact:true}).click();await panel().getByRole('article',{name:'Retained submission 1',exact:true}).waitFor();assert.equal(await panel().getByRole('article').count(),2);await panel().getByText(`Comment: ${hostile}`,{exact:true}).waitFor();await panel().getByText(/Reason: Synthetic original correction reason/).waitFor();assert.equal(await panel().getByRole('article',{name:'Retained submission 1',exact:true}).getByRole('link',{name:'Open retained evidence link',exact:true}).getAttribute('href'),'https://example.test/evidence/1');assert.equal(await page.evaluate(()=>window.syntheticHistoryExecuted),undefined);await panel().getByText('Reference: TASK-1',{exact:true}).waitFor();
