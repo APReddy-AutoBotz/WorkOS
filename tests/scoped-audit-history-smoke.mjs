@@ -35,7 +35,7 @@ resetBackendCheck();
 for (const failure of [403, 503]) {
   status = failure;
   await assert.rejects(adminService.getScopedAuditHistory(), error => error instanceof ApiClientError && error.status === failure);
-  assert.deepEqual(await adminService.getAuditLogs(), [], 'legacy Dashboard/report-export reader retains its existing error fallback');
+  assert.deepEqual(await adminService.getAuditLogs(), [], 'the report-export reader retains its existing error fallback');
 }
 networkFailure = true;
 await assert.rejects(adminService.getScopedAuditHistory(), TypeError);
@@ -81,7 +81,8 @@ const denied = renderToStaticMarkup(createElement(ScopedAuditHistoryStatus, {sta
 assert(denied.includes('do not have access'));
 const filtered = renderToStaticMarkup(createElement(ScopedAuditHistoryStatus, {status: 'ready', hasPermission: true, rowCount: 0, unfilteredCount: 1, retry: () => {}}));
 assert(filtered.includes('match the current filters'));
-assert.match(readFileSync('src/pages/Dashboard.tsx', 'utf8'), /adminService\.getAuditLogs\(\)/);
+assert.doesNotMatch(readFileSync('src/pages/Dashboard.tsx', 'utf8'), /getAuditLogs\(/,
+  'Dashboard startup must not fetch unused audit history');
 assert.match(readFileSync('src/lib/reportExport.ts', 'utf8'), /adminService\.getAuditLogs\(\)/);
 if (!process.env.WORKOS_AUDIT_PRODUCTION_CHILD) {
   execFileSync(process.execPath, ['--import', 'tsx', 'tests/scoped-audit-history-smoke.mjs'], {stdio: 'inherit', env: {...process.env, APP_MODE: 'production', VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false', WORKOS_AUDIT_PRODUCTION_CHILD: '1'}});

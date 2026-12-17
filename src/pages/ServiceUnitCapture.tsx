@@ -1,8 +1,7 @@
-import {EngagementNoticePolicy} from './FixedFeeNoticePolicy';
-import {ServicePeriodMargin} from './ServicePeriodMargin';
+import {ServiceControlsLink} from './ManagedServiceControls';
 import {ServiceEffortCost} from './ServiceEffortCost';
 import {ServiceUnitBilling} from './ServiceUnitBilling';
-import {ServicePolicyEditor,ServiceValueReceipt} from './ServiceValuation';
+import {ServiceValueReceipt} from './ServiceValuation';
 import {useRef,useState} from 'react';
 import {commercialDraftingService,isCommercialDraftingContextCurrent,type CommercialDraftingContext,type ContractTerms,type Engagement} from '../services/commercialDrafting';
 
@@ -54,8 +53,17 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
       if (isCommercialDraftingContextCurrent(context)) setMessage('Decision could not be confirmed. Reload the evidence history and check independent review authority.');
     } finally {busy.current=false;setPending(false);}
   };
+  function valuation(row:Awaited<ReturnType<typeof commercialDraftingService.serviceUnitHistory>>['records'][number]) {
+    if (!context.canValueUnits || row.review?.decision!=='Accepted') return null;
+    const unitPrice=version.serviceDimensions?.find(item=>item.code===row.dimensionCode)?.unitPrice;
+    if (!unitPrice) return <p>No unit price was set for this contract version.</p>;
+    return <ServiceValueReceipt context={context} source={{
+      engagementId,versionId:version.id,currency:version.currency,reviewId:row.review.id,evidenceId:row.id,
+      serviceDate:row.serviceDate,quantity:row.quantity,unitPrice,
+    }}/>;
+  }
   if (!engagements.length) return null;
-  return <><form aria-label="Record delivered units" className="mt-3 space-y-2" onSubmit={async event=>{
+  return <form aria-label="Record delivered units" className="mt-3 space-y-2" onSubmit={async event=>{
     event.preventDefault();
     if (busy.current || selected || !context.canCaptureUnits || !isCommercialDraftingContextCurrent(context)) return;
     const form=event.currentTarget;
@@ -95,7 +103,7 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
         {context.canReconcileEffort && <EffortReconciliation context={context} engagement={engagementId} id={row.id}/>}
         {context.canViewEffortCost && row.review?.decision==='Accepted' && <ServiceEffortCost context={context} engagement={engagementId} evidenceId={row.id} reviewId={row.review.id}/>}
         {context.canIssueServiceUnits && row.review?.decision==='Accepted' && <ServiceUnitBilling context={context} engagement={engagementId} evidenceId={row.id} reviewId={row.review.id}/>}
-        {context.canValueUnits && row.review?.decision==='Accepted' && <ServiceValueReceipt context={context} engagement={engagementId} evidenceId={row.id} reviewId={row.review.id}/>}
+        {valuation(row)}
         {row.review ? <p>{row.review.decision} · {row.review.reason}</p> : <>
           <p>Pending acceptance</p>
           {context.canReviewUnits && (selected===row.id ? <fieldset disabled={pending}>
@@ -109,5 +117,6 @@ export function ServiceUnitCapture({engagements,context,version,today}:{engageme
       {history.before && <button type="button" disabled={pending} onClick={()=>void loadHistory(engagementId,history.before)}>Older evidence</button>}
     </section>}
     {message && <p role="status">{message}</p>}
-  </form>{engagementId && context.canConfigureMarginRiskNotices && <div key={context.identityKey+engagementId}><EngagementNoticePolicy context={context} engagement={engagementId} today={today} model="managed_service"/></div>}{engagementId && context.canViewServiceMargin && <div key={context.identityKey+engagementId}><ServicePeriodMargin context={context} engagement={engagementId} today={today}/></div>}{engagementId && context.canSetServicePolicy && <div key={engagementId}><ServicePolicyEditor context={context} engagement={engagementId} today={today}/></div>}</>;
+    <ServiceControlsLink context={context} engagement={engagementId}/>
+  </form>;
 }

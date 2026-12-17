@@ -1,4 +1,4 @@
-export type ImportProvenanceChannel = 'employees' | 'clients' | 'projects' | 'allocations' | 'timesheets';
+export type ImportProvenanceChannel = 'employees' | 'clients' | 'projects' | 'allocations' | 'timesheets' | 'commercial-drafts';
 export type ImportProvenanceRow = Record<string, string>;
 export type ImportProvenanceError = {
   rowNumber: number;
@@ -15,6 +15,7 @@ const sourceIdentifierField: Record<ImportProvenanceChannel, string | null> = {
   projects: 'projectCode',
   allocations: 'id',
   timesheets: null,
+  'commercial-drafts': null,
 };
 
 export const isSafeImportErrorSourceIdentifier = (value: unknown): value is string => typeof value === 'string'

@@ -2,13 +2,112 @@
 
 ## Launch acceptance checkpoint
 
-**Candidate for finance review and buyer rehearsal.** Main revision `53dbf2ce4ad91858b50af41aebc254cc26498cda` includes the employee correction workflow, deployment audit fixes and two-user fixed-fee cost reconciliation through #411. All four main-branch CI jobs passed. The application job included 125 steps covering commercial workflows, database recovery, container startup and packaging. [Main CI run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709)
+**Formal acceptance covers 18% of the [programme weight](PROGRAM_CHARTER.md#10-weighted-programme-plan).** Eight workstreams still need implementation, integration or independent acceptance. Passing engineering checks alone does not change this figure.
 
-The downloaded archive measured 88,267,687 bytes and matched GitHub’s SHA-256 `8951d0ec5d4fcf69cb069610af48fed425752983f7d60d506f4d32bbce2c4740`. All seven file checksums matched. The image configuration and ten layer blobs matched their published digests and sizes, and the image revision label matched the source commit. Image ID `sha256:787d1cdb041769dad7ed27025b019dce6e6010bdeba770230c718ce25d955158`. GitHub retention ends 5 December 2026 at 08:43 UTC. Use this exact revision for independent finance review and record the pilot buyer’s environment separately. [Tested package](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/artifacts/15255903390)
+| Decision | Workstreams | Weight | Evidence or next step |
+| --- | --- | ---: | --- |
+| Accepted | WOS-00, WOS-02 | 18% | Blueprint and control system, organization and legal entity setup. |
+| Open | WOS-01, WOS-03 | 20% | Reconcile source, branding and platform acceptance with the merged implementation. |
+| Open | WOS-04, WOS-05 | 24% | Close outstanding capture, approval and period-policy criteria across roles. |
+| Open | WOS-06, WOS-07 | 26% | Reconcile commercial controls and totals, complete risk reporting and delivery, and obtain Gate C acceptance. |
+| Open | WOS-08, WOS-09 | 12% | Verify security, operations and recovery on the selected release, then complete role UAT and Gate D. |
 
-**Engineering since the packaged candidate.** Assignment and leave now have automatic overdue escalation and localized delivery history. Entra group mapping changes retain the committed audit history under concurrent saves. Permission administration rechecks the active administrator before committing a change. Each PR passed its full pre-merge checks. Finance and buyer acceptance still refer to the packaged revision above. [Escalation](https://github.com/APReddy-AutoBotz/WorkOS/pull/420) · [Localized notifications](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Identity audit](https://github.com/APReddy-AutoBotz/WorkOS/pull/422) · [Permission administration](https://github.com/APReddy-AutoBotz/WorkOS/pull/423)
+### Release decisions
 
-Two of ten programme workstreams are formally accepted (WOS-00 and WOS-02). They account for 18% of the charter weight. Eight workstreams remain open and have different amounts of implementation and acceptance work outstanding. The previous engineering percentage was an estimate. [Programme weights](PROGRAM_CHARTER.md#10-weighted-programme-plan) and [open work by owner](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role).
+1. **Engineering integration.** Start with the [candidate record](engineering-candidate.json) and [archive verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). Review the exact proposed revision and all required checks before integration. Follow the [merge policy](../05-delivery/PR_REVIEW_AND_MERGE_POLICY.md) and verify the resulting main build. Later drafts need their own evidence.
+2. **Commercial acceptance.** The [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) and [technical review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) cover the selected #665 revision. Verify the work package merges, refresh evidence for subsequent changes and record the separate product-owner decision in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8).
+3. **Buyer acceptance.** The pilot buyer is awaiting assignment according to the [last recorded decision](#evidence-history). Record the buyer, UAT owner, environment, approved tag, revision and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). Use the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) for Gate D.
+
+See [work by accountable role](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role), [security decisions](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md) and [release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) for ownership and evidence requirements.
+
+## Changes under review
+
+These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md) describes behavior. [Requirements traceability](REQUIREMENTS_TRACEABILITY.md) links implementation and tests. Use the runbook procedures below to check the affected roles and roll back a change.
+
+| Area | Verification procedures |
+| --- | --- |
+| Invoice decisions | [Review or withdraw](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions) · [Cancel before export](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-cancellation) |
+| Credit reservations and whole-batch cancellation | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-correction-batches) |
+| Reversal requests, replacement reviews and credits | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-corrections) |
+| Original charge adjustments | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-charge-adjustments) |
+| Finance delivery | [Provider delivery and retry](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-finance-provider-delivery) · [Notification settings](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-notification-settings) · [Notice recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-notice-recovery) · [Manual attestation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-attestation) · [Recover an interrupted attestation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-manual-billing-attestation) |
+| Financial period review | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-financial-period-review) |
+| Administration workspace | [Navigation and saving](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-administration-workspace) · [Permissions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-permission-changes) · [Concurrent edits](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-deployment-business-rules) · [UTC profile dates](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-utc-profile-dates) |
+| Billing | [Reconciliation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-billing-reconciliation) |
+| Work and decisions | [Weekly entry](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-work-entry) · [Employee history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-employee-period-review) · [Approval queue](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approval-queue) · [Approval history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-bounded-approval-history) |
+| Reviewer actions | [Delegation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-approval-delegation-review) · [Rejection reasons](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-rejection-review) · [Commercial closure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-commercial-closure-checks) |
+| Workspace | [Navigation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-navigation) · [Selection recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-selection-recovery) · [Label refresh](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-label-refreshes-during-work) · [Brand contrast](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-brand-accents) |
+| Planning and billing controls | [Employee planned load](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-employee-current-planned-load) · [Installment approval identities](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-fixed-fee-installment-approval-identities) |
+| Audit evidence | [Review production writes](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-mutation-and-audit-evidence) |
+| Dashboard | [Weekly coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-dashboard-weekly-coverage) · [Staffing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dashboard-staffing) · [Portfolio](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-portfolio-review) |
+| Utilization | [Summary layout](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-shared-report-summaries) · [Planned](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dated-planned-utilization) · [Weekly](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-actuals-drilldown) · [Monthly](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-monthly-actual-utilization) · [Forecast](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-forecast-horizons) |
+| Exports and exceptions | [Weekly CSV](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-utilization-export) · [Report downloads](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-downloads) · [Data Quality](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-data-quality-review) |
+| Delivery | [Command checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-delivery-commands) · [Documentation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#maintain-workflow-documentation) · [Brand build isolation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#buyer-branding-wos-org-005) |
+
+## Evidence history
+
+These records describe specific revisions and dates. Earlier plans, permissions to integrate and references to “current” or “next” work apply only to their original checkpoints. Use the decisions above for release planning.
+
+<details>
+<summary>Implementation notes, historical candidate receipts and programme decisions</summary>
+
+**12 December 2026.** [Release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) separates engineering integration, the Finance selection and buyer acceptance. Historical checks below apply to their recorded revisions. This reconciliation awards no programme credit.
+
+**Hosted verification scheduling (WOS-OPS-007).** Work approval, buyer import and milestone tests run in jobs with shorter measured durations. The full matrix still requires the existing job results for release publication. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#retrying-approval-browser-checks)
+
+**Base runtime release evidence (WOS-OPS-008/010).** Release packaging records the installed Alpine package declarations and shipped Node.js license in the checksummed archive. The verifier regenerates the inventory from the saved image before accepting it. The legacy archive verifier and tamper regression passed locally on the direct-main candidate package. [Release runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container)
+
+**Governed import batch outcomes (WOS-CORE-005 and WOS-GOV-002/004).** Both API versions record an audit for each applied Employee Master, Client Master, Project Master, Allocation Control and Timesheet Import batch, including rejected-only results. The audit, batch history, accepted changes and versioned replay receipt commit together. The scoped review uses the same verified revision for [WOS-03](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md), [WOS-04](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) and [WOS-05](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md).
+
+**Worklog reference mapping (WOS-INT-001/003/004 and WOS-RPT-005).** Both worklog import routes refuse ambiguous worker and project references before saving work. Integration Health shows scoped worker and project mapping counts from the latest applied versioned import. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
+**Submitted work awaiting approval (WOS-RPT-004/005/006).** Data Quality, the audited CSV and Dashboard use the same scoped submitted-work population. The report shows the current approval owner where authorized and provides a follow-up for unavailable reviewers and legacy work. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
+**Adopted rate exceptions (WOS-RPT-004/005/006).** Data Quality and the audited CSV identify missing or conflicting adopted billing and cost rates for approved billable T&M work awaiting valuation. Each row uses the work date and the current viewer's authority for its rate kind. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
+**Production browser controls (WOS-NFR-SEC-009).** The app sets content-type and frame protections and a content security policy on production responses. Browser state-changing API calls use the configured application origin. The packaged identity test exercises the same-origin and denied-origin paths. [WOS-08 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/10)
+
+**Scheduled weekly submission notices (WOS-INT-002/003/005, WOS-TIM-007 and WOS-CORE-005).** Deployment operators can enable the existing due and overdue events from an explicit UTC start date. The worker rechecks adopted source authority and current recipients. It retains a system evaluation, the mandatory in-app receipts and configured channel decisions under the same transaction. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#scheduled-work-period-notices)
+
+**Catalogue report exports (WOS-RPT-006, WOS-CORE-005 and WOS-IAM-005).** Employee Master, Project Master and Allocation Matrix use the active directory scopes in both menus. The server preserves operational columns, withholds incomplete Employee Master totals and commits the receipt with export history. The Chromium and PostgreSQL case covers the three files across both menus, role and entity boundaries, permission loss and audit rollback. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
+**Worklog Audit export (WOS-RPT-006 and WOS-IAM-005).** Reports Center and Import / Export return the scoped file after export history and its checksum commit. The browser and PostgreSQL journey checks partial project visibility, personal work, permission changes and audit rollback. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
+**Client Master report export (WOS-RPT-006).** Reports Center and Import / Export download the current scoped client directory with one committed history and checksum receipt per file. The Chromium and PostgreSQL check covers both routes, export permission changes and rollback on audit refusal. [WOS-07 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/9)
+
+**Employee Hub recovery (WOS-WKF-007).** The employee profile stays visible after a work list failure. Chromium covers assignment refusal, a timesheet read outage and retry against the real scoped API. Workstream acceptance remains open. [Draft #679](https://github.com/APReddy-AutoBotz/WorkOS/pull/679) | [WOS-04 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/6)
+
+**Timesheet reviewer recovery (WOS-APR-006, WOS-APR-007 and WOS-CORE-005).** The original requester can return a pending governed timesheet to correction while the applicable periods are open. Withdrawal preserves the submitted entries and policy history. The PostgreSQL and Chromium tests exercise races, audit rollback, review under a replacement policy and recovery after a lost response. [WOS-05 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/7)
+
+**Invoice correction reviewer recovery (WOS-APR-006, WOS-INV-004/008 and WOS-CORE-005).** The original requester can replace a pending review for an existing full-line reversal or charge adjustment. The new stage uses the effective policy and retains the original export, request and review history. [WOS-05 acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/7)
+
+**Configured leave reviewer recovery (WOS-APR-006, WOS-WKF-005 and WOS-CORE-005).** A worker can cancel a pending request in My Leave and submit a fresh request under the effective replacement policy. The worker's cancellation checks ownership, scope and the displayed status. The PostgreSQL and Chromium cases check retained decisions, receipt recovery and the balance change at final approval. [Configured leave journey](../../tests/leave-approval-journey-browser-smoke.mjs)
+
+**Commercial review history (WOS-APR-006 and WOS-IAM-005).** The budget, purchase order, contract term and T&M valuation policy review lists page through proposals in the active scope. Requesters can withdraw an older pending proposal and recover the receipt from its page. [Budget PostgreSQL checks](../../tests/budget-approval-postgres-smoke.mjs) · [Contract Chromium journey](../../tests/contract-term-review-browser-smoke.mjs)
+
+**Commercial review withdrawal (WOS-APR-006 and WOS-CORE-005).** An authorized original proposer can retire a pending engagement or project budget amendment, purchase order release, contract term revision or T&M valuation policy proposal. Retained decisions and the protected withdrawal receipt remain available. Closure preflight and the overdue worker omit the withdrawn review. [Commercial acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/8)
+
+**Platform audit review (WOS-CORE-005).** The earlier audit checkpoint covered 267 HTTP write-method routes. For the current count, run the [route inventory check](../04-quality/PRODUCTION_MUTATION_REVIEW.md#engineering-checkpoint) at the revision under review. That earlier checkpoint retains the preceding 241 routes and includes thirteen governed report exports, assignment proposal withdrawal, timesheet approval withdrawal, both invoice correction review replacement routes and four commercial review withdrawal routes with linked executable cases. Engagement and project budget amendments have PostgreSQL evidence for draft, submission, decision and adoption audits, including rollback and replay. Invoice export notification settings record scoped prior and new revisions, and a refused audit rolls back the write. T&M policy publications and retained periods link both revisions to the exact scoped evidence. Invoice action notices now record template revisions, assessment triggers and delivery counts. Workforce evidence exports now require an audit that matches each retained artifact. Rate proposals and owner assignments link prior and saved revisions to sanitized audits. Commercial approval prompts now tie the source revisions and delivery counts to the audit. Client profile and billing unit audits link protected snapshots through exact request and event identifiers. Workforce policy publications now require matching scoped before and after audit records. Provider alert settings record revisions and protected-field change indicators. Commercial drafting proves exact protected snapshots and audit-refused rollback for five setup routes. Purchase order release records its status transition while retaining the approval reference in protected history. Fixed-fee registration, earned values, statements and project cost receipts retain scoped lineage while protecting financial details in shared history. Managed-service warning policies, fixed-period billing and retainer registration are linked to exact audit and rollback evidence. Managed-service capture, decisions, cost, billing, valuation and margin now have scoped audit and rollback cases. Retainer preparation and review receipts link exact protected source evidence, and Teams action execution has scoped rollback and concurrency evidence. Project save, client deactivation, deployment configuration and client-reported audit events have PostgreSQL evidence for attribution and rollback. Notification channel claims, settlement and approval completion recovery retain scoped system audit receipts. The worker review cites invoice and commercial stage notices, and the direct database review cites session lifetime and account revocation. Automatic commercial owner-loss markers and reviewer identity changes retain database audits. Synthetic archive recovery preserves exact retained audit history. Buyer-owned maintenance and retention evidence still need the buyer environment and named operator. [Cases and open operations](../04-quality/PRODUCTION_MUTATION_REVIEW.md)
+
+**Allocation imports and approvals (WOS-CORE-005, WOS-RES-003/008/009).** Previewing a CSV that moves an assignment and reuses its former day applies the same overlap limit as processing the file. An update to an adjacent day leaves the original day’s occupied capacity intact. New allocation audits and approval receipts preserve the dates stored with the assignment. [PostgreSQL regression](../../tests/support/allocation-change-dates.mjs)
+
+**Organization setup dates (WOS-CORE-005, WOS-ORG-003/008/009).** Catalog, working-calendar and holiday versions retain their business dates through publication and retirement. Reporting-period setup preserves the original dates through submission and approval closure. [Setup audit regression](../../tests/settings-audit-postgres-smoke.mjs)
+
+**Leave business dates (WOS-CORE-005, WOS-WKF-005).** A leave quote with holidays can be issued on a UTC instance and submitted on a Pacific/Kiritimati instance. Decisions and cancellations retain the requested dates on both sides of the audit event. [PostgreSQL case](../../tests/support/legacy-leave-dates.mjs)
+
+**Leave balances (WOS-CORE-005, WOS-WKF-005).** Administrative adjustments return the same refreshed balance recorded in audit history, including when approved and submitted absences predate the first balance for that type and year. [PostgreSQL verification](../../tests/calendar-leave-postgres-smoke.mjs)
+
+**Platform audit coverage (WOS-CORE-005).** Shared leave types, policies and holiday calendars now retain successive administrators’ edits in commit order. The PostgreSQL regression compares each audit entry with persisted configuration and exercises rollback when audit storage refuses a write. Other production mutations remain under review. [Regression](../../tests/leave-configuration-history-postgres.mjs) · [Platform acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/5)
+
+**Engineering integration candidate, 5 December 2026.** Draft #619 combines transactional notifications and retry history, packaged branding checks, paid-leave amendments, project-scoped utilization reports and dated client planning hours for WOS-OPS-007/008. The PR lists the input commits and the image verification evidence as it becomes available. Match the archive’s `source-commit.txt` to the GitHub test merge and compare its tree to the candidate head. The finance worksheet uses the separately pinned release below. [Engineering candidate](https://github.com/APReddy-AutoBotz/WorkOS/pull/619) · [Historical acceptance evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/469)
+
+**Pinned Finance worksheet revision.** Main revision `53dbf2ce4ad91858b50af41aebc254cc26498cda` includes the employee correction workflow, deployment audit fixes and two-user fixed-fee cost reconciliation through #411. The original attempt passed all four CI jobs. The December 5 rerun failed the dependency audit with React Router 7.18.2. [Original passing attempt](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/attempts/1) · [Dependency audit rerun](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46124944709/job/145774883083)
+
+The downloaded archive measured 88,267,687 bytes and matched GitHub’s SHA-256 `8951d0ec5d4fcf69cb069610af48fed425752983f7d60d506f4d32bbce2c4740`. All seven file checksums matched. The image configuration and ten layer blobs matched their published digests and sizes, and the image revision label matched the source commit. Image ID `sha256:787d1cdb041769dad7ed27025b019dce6e6010bdeba770230c718ce25d955158`. The hosted artifact's retention ended on December 5, 2026. Use a matching retained copy to reproduce the worksheet, then record the independently reviewed release candidate and the buyer's environment separately. [Finance worksheet and selection evidence](../04-quality/GATE_C_FINANCE_REVIEW.md)
+
+**Selected Finance review candidate.** The product owner selected `e843909a2734376f924b7fb55b184eba3e5b3079` on draft #665. All 12 hosted jobs passed, including the locked dependency audit. The hosted archive records tested merge `a8ccb69a9d27d988c40a9e641b07fcd42667ce31` and ZIP SHA-256 `76a4bac4a499c1644b8d9d61a07f86f09a298004f1cbde4ee6deb40ee4656573`. The owner-designated AI [technical review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) passed the synthetic cases at this revision. Human sign-off is unrecorded and Gate C remains open. [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md), [draft #665](https://github.com/APReddy-AutoBotz/WorkOS/pull/665) and [hosted archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/47665185167/artifacts/15994138412).
+
+**Engineering since the packaged candidate.** Assignment and leave now have automatic overdue escalation and localized delivery history. Entra group mapping changes retain the committed audit history under concurrent saves. Permission administration rechecks the active administrator before committing a change. Each PR passed its full pre-merge checks. The release owner records the selected revision for Finance and buyer acceptance. [Escalation](https://github.com/APReddy-AutoBotz/WorkOS/pull/420) · [Localized notifications](https://github.com/APReddy-AutoBotz/WorkOS/pull/421) · [Identity audit](https://github.com/APReddy-AutoBotz/WorkOS/pull/422) · [Permission administration](https://github.com/APReddy-AutoBotz/WorkOS/pull/423)
 
 **Earlier engineering candidate.** Main revision `6c70d15bda7e32b6a06d9d2ca5bbc7f61d5a2eb5` includes the invoice reservation and credit lineage fixes through #392. All four CI jobs passed, including all 124 application and deployment steps. Reviewers can trace adopted rates through eligibility (step 90), reconciliation and export (91–96), reservation and approval (97–99), and the commercial database and browser journeys (101–102). [Application job](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/46069128806/job/140741702509)
 
@@ -18,16 +117,14 @@ The downloaded handover archive measured 88,263,137 bytes and matched GitHub’s
 
 **Release decisions.** Finance selected independently approved WorkOS cost entries as the source of actual non-labor project costs. Security recorded the disposition of the five historical fingerprints in #378 and the integrated full-history scan passed. Gate C requires independent PR-012 review, the required merges and product-owner acceptance. Gate D requires buyer assignment, role UAT and sign-off. [Commercial acceptance](https://github.com/APReddy-AutoBotz/WorkOS/issues/8), [security disposition](https://github.com/APReddy-AutoBotz/WorkOS/issues/10) and [buyer handover](https://github.com/APReddy-AutoBotz/WorkOS/issues/11).
 
-| Open workstreams | Weight | What remains to verify for launch |
-|---|---:|---|
-| Source and branding, platform | 20% | Reconcile source, branding and platform acceptance records with the merged implementation. |
-| Work capture, approvals | 24% | Close the outstanding capture, approval and period-policy criteria across roles. |
-| Commercial, reporting and integrations | 26% | Reconcile commercial controls and totals, complete outstanding risk reporting and delivery, and obtain Gate C acceptance. |
-| Security and operations, buyer handover | 12% | Verify the selected release and recovery on buyer infrastructure, complete role UAT and record Gate D. |
-
 The product owner confirmed on 24 November 2026 that the pilot buyer is awaiting assignment. The first delivery milestone is an engineering release candidate with a named revision, artifact digest and completed product-owned evidence. Buyer-specific configuration, UAT and Gate D sign-off follow assignment.
 
-The buyer handover template contains 44 unchecked items across eight areas. Record buyer decisions against a named release and artifact before declaring handover complete. [Release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) · [Buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md)
+Record buyer decisions against a named release and artifact using the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) and [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md).
+
+</details>
+
+<details>
+<summary>Delivery, utilization, packaging and commercial checkpoints</summary>
 
 ## Delivery acceleration
 
@@ -76,6 +173,11 @@ The verified baseline for this update is main commit `72fec6948a71017dd9d10a81f3
 | Buyer acceptance | The handover checklist identifies the buyer decisions and rehearsals. | Complete identity and provider configuration, reconcile imported data and commercial balances, obtain role UAT and record final acceptance. |
 
 The [delivery roadmap](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md), [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer handover checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) track the remaining gates.
+
+</details>
+
+<details>
+<summary>Integration history, draft observations, work capture and workforce checks</summary>
 
 ## Historical integration checkpoints
 
@@ -229,6 +331,11 @@ Corrected local locked installation, type/lint/full aggregate, real PostgreSQL/A
 
 Documentation PR160 merged at `8f8e6957e91651a7a6ddef5bd0150ba511460d0a` after exact-head CI43649892251 passed. Its main run43650857634 was cancelled when superseded, not passed; subsequent PR69 main acceptance includes those documents. This checkpoint addresses WOS-GOV-005 reporting and does not authorize deployment.
 
+</details>
+
+<details>
+<summary>Earlier release plan, identity, access and operational checks</summary>
+
 ## Remaining release work
 
 - Integrate and verify the completed frozen-source security audit's findings against the intended release head; do not transfer fix evidence from unrelated revisions or interpret a clean bounded diff as a clean product.
@@ -325,3 +432,5 @@ This independent revision implements [legacy approval/delegation ownership and s
 Accepted main remains PR169 merge `88262c87a260529c00a680b22d2f021ff7d8cba4`, with candidate/main CI both passing 83 steps. PR170 notification diagnostics and PR171 legacy delegation are independent drafts. PR171 runtime `16d9694fe6fb91d66161700d989b80c85b6d2edd` passed local functional/production checks and a 21-path independent security review with no reportable findings; hosted CI44139919944 completed with 81 passed, one failed dependency-audit step and four skipped steps (Compose, container build/startup and Node post-step). The shared full dependency audit flags four high entries in the unpatched picomatch chain. No waiver, unsafe downgrade, merge or production deployment is claimed for those drafts.
 
 The next independent package is [settings persistence outcomes](../tasks/WOS-02-SETTINGS-SAVE-OUTCOMES.md). Baseline browser execution reproduced false success before server acknowledgement and missing failed-load recovery. Scope is truthful save status, retained edits, duplicate prevention, newer-edit distinction, unmount suppression and load retry. Current validation remains required before publication/acceptance. Commercial source authorization, remaining security reconciliation, persistent throttling and buyer/release evidence remain separate.
+
+</details>

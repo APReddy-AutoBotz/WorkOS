@@ -130,6 +130,41 @@ globalThis.fetch = async (url, init) => {
 };
 assert.equal((await s.inspect(batchId, capture())).lines[0].id, line.id);
 const valid = raw;
+const pin = 'd'.repeat(64);
+await assert.rejects(s.inspect(batchId, capture(), true), {status: 503});
+raw = { ...valid, cancellationToken: pin };
+assert.equal((await s.inspect(batchId, capture(), true)).cancellationToken, pin);
+for (const duplicate of [{ id: line.id }, { itemId }, { eventId: line.eventId }]) {
+  const other = { ...line, id: randomUUID(), itemId: randomUUID(), eventId: randomUUID(), sequence: 2, ...duplicate };
+  raw = { ...valid, lines: [line, other], total: { lineCount: 2, amount: '250.30' }, cancellationToken: pin };
+  await assert.rejects(s.inspect(batchId, capture(), true), {status: 503});
+}
+const cancel = {
+  type: 'cancellation', batchId,
+  data: { requestId: randomUUID(), expectedLineCount: 1, expectedCancellationToken: pin, reason: 'Synthetic cancellation' },
+};
+const cancelled = {
+  ...valid, batch: { ...batch, state: 'Cancelled' },
+  cancellation: {
+    id: randomUUID(), batchId, expectedLineCount: 1, actorId: actor, activeRole: 'Admin',
+    requestId: cancel.data.requestId, reason: cancel.data.reason, createdAt: '2026-10-28T01:00:00Z',
+  },
+};
+const before = calls.length;
+for (const expectedCancellationToken of [undefined, '', 'invalid']) {
+  await assert.rejects(s.run({ ...cancel, data: { ...cancel.data, expectedCancellationToken } }, capture()), { status: 503 });
+}
+assert.equal(calls.length, before, 'A new cancellation requires an inspection token before transport');
+raw = { ...cancelled, replayed: false };
+assert.equal((await s.run(cancel, capture())).cancellation.id, cancelled.cancellation.id);
+assert.equal(JSON.parse(calls.at(-1).init.body).expectedCancellationToken, pin);
+raw = { ...cancelled, type: 'cancellation' };
+assert.equal((await s.run({ ...cancel, data: { ...cancel.data, expectedCancellationToken: undefined } }, capture(), true)).batch.state, 'Cancelled');
+assert.equal(calls.at(-1).init.method, 'GET');
+for (const change of [{ reason: 'Other reason' }, { actorId: randomUUID() }, { expectedLineCount: 2 }, { requestId: randomUUID() }]) {
+  raw = { ...cancelled, type: 'cancellation', cancellation: { ...cancelled.cancellation, ...change } };
+  await assert.rejects(s.run(cancel, capture(), true), { status: 503 });
+}
 for (const bad of [
   { ...valid, legalEntityId: 'foreign' },
   { ...valid, actorUserId: randomUUID() },

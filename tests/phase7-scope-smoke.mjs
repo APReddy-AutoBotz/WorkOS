@@ -32,7 +32,7 @@ assert.doesNotMatch(
 
 assert.match(
   notificationRouter,
-  /router\.patch\('\/notifications\/:id\/read'[\s\S]*const where = buildEmployeeScopeWhere\(req, params, 'e'\)[\s\S]*where ne\.id = \$1 and e\.id = ne\.recipient_employee_id and \$\{where\}/,
+  /router\.patch\('\/notifications\/:id\/read'[\s\S]*const where = buildEmployeeScopeWhere\(req, params, 'e'\)[\s\S]*const scopedRecipient = `ne\.id = \$1 and e\.id = ne\.recipient_employee_id and \(\$\{where\}\)`[\s\S]*where \$\{scopedRecipient\} and ne\.read_at is null[\s\S]*where \$\{scopedRecipient\} and ne\.read_at is not null/,
   'notification read mutations must be employee-scope checked',
 );
 assert.match(

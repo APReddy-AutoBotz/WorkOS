@@ -18,6 +18,10 @@ const reset = () => { values.clear(); values.set('workos_session', JSON.stringif
 reset();
 const read = () => d.preview(preview.worker.id, preview.period.id, capture('configure'));
 assert.deepEqual(await read(), preview);
+const {decodePeriodNoticeReceipt} = await import('../src/services/workPeriodNotices.ts');
+assert.deepEqual(decodePeriodNoticeReceipt({...receipt, actorId:null, activeRole:'System'}), {...receipt, actorId:null, activeRole:'System'});
+assert.throws(() => decodePeriodNoticeReceipt({...receipt, actorId:null}), { status: 503 });
+assert.throws(() => decodePeriodNoticeReceipt({...receipt, activeRole:'System'}), { status: 503 });
 assert.equal(calls[0].headers.Authorization, 'Bearer synthetic-deadline-token');
 assert.equal(calls[0].headers['X-Legal-Entity-Id'], scope.legalEntityId);
 assert(!calls[0].url.includes('asOf'));

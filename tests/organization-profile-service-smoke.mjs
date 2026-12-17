@@ -193,7 +193,7 @@ for (const operation of operations.filter(item => item.path === profilePath)) {
   payloadOverride = {...rawProfile, profile_effective_from: '2026-10-01T00:00:00.000Z'};
   assert.deepEqual(await operation.run(), expectedProfile, `${operation.name} converts serialized UTC API dates to the date-input contract`);
   assertDispatch(operation);
-  for (const invalidDate of ['2026-10-19T18:30:00.000Z', '2026-10-20T00:00:00.001Z']) {
+  for (const invalidDate of ['2026-10-19T18:30:00.000Z', '2026-10-20T00:00:00.001Z','2026-02-30','2026-00-10']) {
     reset();
     payloadOverride = {...rawProfile, profile_effective_from: invalidDate};
     const before = snapshot();
@@ -202,6 +202,34 @@ for (const operation of operations.filter(item => item.path === profilePath)) {
     assertDispatch(operation);
     assert.deepEqual(snapshot(), before, 'invalid date transport cannot mutate session, scope or navigation');
   }
+}
+
+const {profileDifferences}=await import('../src/services/organizationProfileReceipt.ts');
+for (const field of Object.keys(expectedProfile)) {
+  const changed={...expectedProfile,[field]:field==='defaultWeekStart'?6:'different'};
+  assert.equal(profileDifferences(expectedProfile,changed).length,1,field+' mismatch');
+}
+for (const key of ['logoUrl','compactMarkUrl','faviconUrl','emailBrand','reportBrand','primaryAccent','secondaryAccent']) {
+  const branded={...expectedProfile,branding:{[key]:'submitted'}};
+  assert.equal(profileDifferences(branded,expectedProfile).length,1);
+  assert.equal(profileDifferences(expectedProfile,branded).length,1);
+}
+assert.deepEqual(profileDifferences({...expectedProfile,name:'  '+expectedProfile.name+' ',branding:{}},expectedProfile),[]);
+assert.deepEqual(profileDifferences({...expectedProfile,branding:{emailBrand:' Inbox ',reportBrand:'Report'}},
+  {...expectedProfile,branding:{reportBrand:'Report',emailBrand:'Inbox'}}),[]);
+for (const patch of [{organization_name:null},{default_week_start:null},{default_week_start:false},{base_currency:''},
+  {support_contact:undefined},{branding:[]},{branding:{other:true}},{branding:{logoUrl:4}}]) {
+  for (const operation of operations.filter(item=>item.path===profilePath)) {
+    reset();
+    payloadOverride={...rawProfile,...patch};
+    await assert.rejects(operation.run(),error=>error instanceof ApiClientError && error.status===502);
+    assertDispatch(operation);
+  }
+}
+for (const asOf of ['2026-11-31','2026-12-01T00:00:00Z','2026-01-01&asOf=2026-02-01']) {
+  reset();
+  await assert.rejects(adminService.getOrganizationProfile(captureOrganizationProfileContext(),asOf));
+  assert.equal(calls.length,0,'malformed inspection dates cannot dispatch');
 }
 
 // The actual response normalizer, not a test-local surrogate, owns conversions for all profile fields.
@@ -388,5 +416,43 @@ for (const method of ['GET', 'PUT']) {
   assert.equal(window.location.href, '/login', `legacy ${method} retains global unauthorized navigation`);
 }
 
+// Verify the dated FX evidence before displaying a conversion or a save confirmation.
+const {inspectRates,rateReceipt,rateChange,checkPreview}=await import('../src/services/exchangeRateReceipts.ts');
+const fxDate='2026-04-15';
+const fx={id:crypto.randomUUID(),fromCurrency:'EUR',toCurrency:'USD',rateOn:fxDate,revision:1,
+  rate:'1.005000000000',sourceReference:'Synthetic bulletin',reason:'Initial input',createdAt:'2026-04-15T12:00:00.000Z'};
+const fxSelection={...originalScope,fromCurrency:'EUR',rateOn:fxDate,baseCurrency:'USD',versions:[fx]};
+const inspectFx=value=>inspectRates(value,originalScope,'EUR',fxDate);
+assert.deepEqual(inspectFx(fxSelection),fxSelection);
+const nextFx={...fx,id:crypto.randomUUID(),revision:2,toCurrency:'GBP'};
+assert.equal(inspectFx({...fxSelection,baseCurrency:'GBP',versions:[nextFx,fx]}).versions[1].toCurrency,'USD');
+for (const patch of [{...nextScope},{legalEntityId:'other'},{rateOn:'2026-04-14'},{fromCurrency:'GBP'},
+  {versions:[nextFx]},{versions:[fx,nextFx]},{versions:[{...nextFx,id:fx.id},fx]},
+  {versions:[{...fx,rateOn:'2026-04-16'}]},{versions:[{...fx,rate:'0'}]},{versions:[{...fx,reason:''}]}]) {
+  assert.throws(()=>inspectFx({...fxSelection,...patch}));
+}
+const fxCommand=rateChange.parse({
+  requestId:crypto.randomUUID(),expectedId:null,fromCurrency:'EUR',expectedBaseCurrency:'USD',rateOn:fxDate,
+  rate:fx.rate,sourceReference:' '+fx.sourceReference+' ',reason:' '+fx.reason+' ',
+});
+assert.deepEqual(rateReceipt({rate:fx},fxCommand,1),fx);
+for (const patch of [{revision:2},{rate:'1.004'},{toCurrency:'GBP'},{fromCurrency:'CAD'},{rateOn:'2026-04-16'},
+  {id:'not-an-id'},{sourceReference:'Other'},{reason:'Changed'},{createdAt:'not an instant'}]) {
+  assert.throws(()=>rateReceipt({rate:{...fx,...patch}},fxCommand,1));
+}
+for (const [amount,precision,rounding,convertedAmount] of [
+  ['1',2,'HALF_UP','1.01'],['1',2,'HALF_EVEN','1.00'],['-1',2,'HALF_UP','-1.01'],
+  ['-3',2,'HALF_EVEN','-3.02'],['-0.0001',0,'DOWN','0'],['1.5',4,'DOWN','1.5075'],
+  ['9007199254740993',4,'HALF_UP','9052235251014697.9650'],
+]) {
+  const command={fromCurrency:'EUR',rateOn:fxDate,expectedId:fx.id,amount,precision,rounding};
+  const row={amount,precision,rounding,rate:fx,convertedAmount};
+  assert.deepEqual(checkPreview(row,command,fx),row);
+  for (const patch of [{amount:'12'},{rounding:'unexpected'},{precision:5},{convertedAmount:'7'},
+    {convertedAmount:convertedAmount+'0'},{rate:{...fx,revision:2}},{rate:{...fx,sourceReference:'Replaced'}}]) {
+    assert.throws(()=>checkPreview({...row,...patch},command,fx));
+  }
+  assert.throws(()=>checkPreview(row,{...command,expectedId:crypto.randomUUID()},fx));
+}
 assert.deepEqual(localAccesses, [], 'production paths never attempt browser-local fallback, even when storage access would throw');
 console.log('Organization profile production service contract passed: complete normalization and exact HTTP/body allowlist; fail-closed health/network/HTTP errors; permission, actor/role/token/scope/generation races; pinned dispatched requests and stale-401 session isolation; legacy 401 compatibility; no fake ETag contract or local fallback.');

@@ -1,3 +1,4 @@
+import {commercialDraftImportChannel, commercialDraftImportColumns, commercialDraftImportSchema, parseCommercialDraftCsv} from '../../shared/commercial-draft-csv.mjs';
 import {validateImportBillability, parseImportBillable} from '../../shared/import-billability.mjs';
 import {categoryImportKeySuffix} from '../../shared/work-category.mjs';
 import {overlapImportNotice} from '../../shared/assignment-overlap-policy.mjs';
@@ -12,14 +13,16 @@ import {
   Upload,
   Download,
   FileText,
-  ShieldCheck,
-  Search,
-  Filter
+  ShieldCheck
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { authService } from '../services/authService';
 import { allocationService, clientService, employeeService, projectService, timesheetService, adminService } from '../services/api';
 import { Employee, Project, Allocation, ImportExportLog, Client, TimesheetSummary, WorkType } from '../types';
-import { downloadAuditedCsv, downloadReportExport, getReportExportOptions, type CsvExportOutcome } from '../lib/reportExport';
+import {Link} from 'react-router-dom';
+import {hasRouteRole, ROUTE_ROLES} from '../services/accessControl';
+import {ReportDownloads} from '../components/reports/ReportDownloads';
+import { downloadAuditedCsv, type CsvExportOutcome } from '../lib/reportExport';
 import { attachPreflightSourceIdentifiers } from '../lib/importErrorProvenance';
 import { filterAcceptedImportRows, redactCredentialEchoes } from '../lib/importOperation';
 import { beginTrackedExport, consumeExportScopeSwitchNotice, EXPORT_SCOPE_SWITCH_NOTICE, listenForExportScopeSwitch } from '../lib/exportScopeNotice';
@@ -27,7 +30,7 @@ import { termPluralTitle, termTitle } from '../config/terminology';
 import { getOrganizationScope, type OrganizationScope } from '../services/apiClient';
 import {ImportFailureReferences, readImportFailureReferences, type ImportFailureReferences as FailureReferences} from '../components/imports/ImportFailureReferences';
 
-type ImportChannel = 'employees' | 'clients' | 'projects' | 'allocations' | 'timesheets';
+type ImportChannel = 'employees' | 'clients' | 'projects' | 'allocations' | 'timesheets' | 'commercial-drafts';
 type CsvRow = Record<string, string>;
 type ImportErrorRow = {
   rowNumber: number;
@@ -49,6 +52,7 @@ type PendingImport = {
     schemaVersion: string;
     dryRunKey: string;
     applyKey: string;
+    previewBatchId?: string;
     validationState: 'checking' | 'failed' | 'complete';
     requiresNewImport?: boolean;
   };
@@ -67,6 +71,7 @@ const getImportOptions = (): Array<{ id: ImportChannel; title: string; descripti
   { id: 'projects', title: `${termTitle('project')} Master`, description: `Batch create ${termPluralTitle('project').toLowerCase()}, ${termPluralTitle('manager').toLowerCase()}, clients, and timelines.`, icon: FileText },
   { id: 'allocations', title: 'Allocation Control', description: 'Validate assignment matrix and percentage loads.', icon: FileText },
   { id: 'timesheets', title: `${termTitle('worklog')} Import`, description: `Bulk load weekly time entries with ${termTitle('employee').toLowerCase()}, ${termTitle('project').toLowerCase()}, and date validation.`, icon: FileText },
+  { id: 'commercial-drafts', title: commercialDraftImportChannel, description: 'Import new contracts and engagements for commercial review.', icon: FileText },
 ];
 
 const employeeStatuses: Employee['status'][] = ['Active', 'On Leave', 'Exited'];
@@ -77,6 +82,7 @@ const timesheetStatuses: TimesheetSummary['status'][] = ['Draft', 'Submitted', '
 const workTypes: WorkType[] = ['Project Work', 'Client Misc Task', 'Non-client Work'];
 
 const requiredImportHeaders: Record<ImportChannel, string[]> = {
+  'commercial-drafts': commercialDraftImportColumns,
   employees: ['employeeId', 'name', 'email', 'designation', 'department', 'country', 'region', 'businessUnit', 'reportingManagerId', 'primaryCountryDirectorId', 'mappedCountryDirectorIds', 'utilizationEligible', 'joiningDate', 'exitDate', 'standardWeeklyHours', 'capacityType', 'contractType', 'entraObjectId', 'teamsUserId', 'roles', 'initialPassword', 'status'],
   clients: ['id', 'name', 'industry', 'accountOwnerId', 'countryDirectorIds', 'status'],
   projects: ['projectCode', 'name', 'clientId', 'client', 'managerId', 'startDate', 'endDate', 'status', 'billable', 'projectType', 'country', 'notes'],
@@ -84,6 +90,7 @@ const requiredImportHeaders: Record<ImportChannel, string[]> = {
   timesheets: ['employeeId', 'weekEnding', 'workType', 'projectId', 'clientName', 'category', 'date', 'hours', 'remark', 'billable', 'status', 'rejectionReason'],
 };
 const versionedImportSchemas: Partial<Record<ImportChannel, string>> = {
+  'commercial-drafts': commercialDraftImportSchema,
   employees: 'employee-master/1',
   projects: 'project-master/1',
   clients: 'client-master/1',
@@ -142,8 +149,9 @@ const csvExportNotice = (outcome: CsvExportOutcome, scopeChanged = false) => {
 };
 
 export const ImportExport = () => {
-  const importOptions = getImportOptions();
-  const exportOptions = getReportExportOptions().map(option => ({ ...option, filters: [option.category, 'Scope'], formats: ['CSV'] }));
+  const permissions = authService.getCurrentUser()?.permissions ?? [];
+  const showCommercialImport = permissions.includes('commercial.contracts.view') && permissions.includes('commercial.contracts.manage');
+  const importOptions = getImportOptions().filter(option => option.id !== 'commercial-drafts' || showCommercialImport);
   const [activeTab, setActiveTab] = useState<'import' | 'export'>('import');
   const [lastResult, setLastResultText] = useState<string>('');
   const [failureReferences, setFailureReferences] = useState<FailureReferences | null>(null);
@@ -214,8 +222,8 @@ export const ImportExport = () => {
     version === importRequestVersion.current && scopeKey === currentImportScopeKey()
   );
   const runVersionedImport = (
-    channel: 'employees' | 'projects' | 'clients' | 'allocations' | 'timesheets',
-    request: {fileName: string; rows: CsvRow[]; clientErrors: ImportErrorRow[]; totalRows: number; dryRun: boolean; idempotencyKey: string},
+    channel: ImportChannel,
+    request: {fileName: string; rows: CsvRow[]; clientErrors: ImportErrorRow[]; totalRows: number; dryRun: boolean; idempotencyKey: string; previewBatchId?: string},
     expectedScope: OrganizationScope | null,
   ) => {
     switch (channel) {
@@ -224,6 +232,7 @@ export const ImportExport = () => {
       case 'clients': return adminService.runVersionedClientImport(request, expectedScope);
       case 'allocations': return adminService.runVersionedAllocationImport(request, expectedScope);
       case 'timesheets': return adminService.runVersionedTimesheetImport(request, expectedScope);
+      case 'commercial-drafts': return adminService.runVersionedCommercialDraftImport(request, expectedScope);
     }
   };
 
@@ -477,21 +486,6 @@ export const ImportExport = () => {
     };
   };
 
-  const handleExport = async (id: string) => {
-    const expectedScope = getOrganizationScope();
-    activeExportCount.current += 1;
-    const endTrackedExport = beginTrackedExport();
-    try {
-      const outcome = await downloadReportExport(id);
-      const notice = csvExportNotice(outcome, !sameOrganizationScope(expectedScope, getOrganizationScope()));
-      if (notice) setLastResult(notice);
-    } finally {
-      activeExportCount.current -= 1;
-      endTrackedExport();
-      refreshHistory();
-    }
-  };
-
   const handleImport = async (id: ImportChannel, file?: File) => {
     if (!file || applyLock.current) return;
     const requestVersion = ++importRequestVersion.current;
@@ -504,6 +498,11 @@ export const ImportExport = () => {
     setLastResult(`Reading ${readLabel}…`);
     let csvText: string;
     try {
+      if (id === 'commercial-drafts' && file.size > 1_000_000) {
+        setIsPreviewing(false);
+        setLastResult('Choose a Commercial Drafts CSV under 1 MB.');
+        return;
+      }
       csvText = await file.text();
     } catch {
       if (isCurrentRequest()) {
@@ -513,7 +512,15 @@ export const ImportExport = () => {
       return;
     }
     if (!isCurrentRequest()) return;
-    const { headers, rows } = parseCsv(csvText);
+    let csv: {headers: string[]; rows: CsvRow[]};
+    try {
+      csv = id === 'commercial-drafts' ? parseCommercialDraftCsv(csvText) : parseCsv(csvText);
+    } catch (error) {
+      setIsPreviewing(false);
+      setLastResult(error instanceof Error ? error.message : 'Choose a valid CSV.');
+      return;
+    }
+    const {headers, rows} = csv;
     if (id === 'timesheets' || id === 'allocations' || id === 'projects') {
       try {
         validateImportBillability(rows);
@@ -535,7 +542,7 @@ export const ImportExport = () => {
     try {
       validationResult = structureErrors.length > 0
         ? {validRows: [], errors: []}
-        : await validateRows(id, rows);
+        : id === 'commercial-drafts' ? {validRows: rows, errors: []} : await validateRows(id, rows);
     } catch {
       if (isCurrentRequest()) {
         setIsPreviewing(false);
@@ -609,6 +616,7 @@ export const ImportExport = () => {
         if (result.schemaVersion !== schemaVersion || result.dryRun !== true || result.status !== 'Dry Run') {
           throw new Error('The server did not confirm the expected versioned dry-run result.');
         }
+        if (id === 'commercial-drafts' && !result.log?.id) throw new Error('The commercial preview receipt is missing.');
         const serverErrors = id === 'employees'
           ? redactCredentialEchoes(
             attachPreflightSourceIdentifiers('employees', rows, result.errors),
@@ -623,7 +631,7 @@ export const ImportExport = () => {
           ...basePending,
           validRows: serverValidRows,
           errors: serverErrors,
-          versionedOperation: {...basePending.versionedOperation!, validationState: 'complete'},
+          versionedOperation: {...basePending.versionedOperation!, validationState: 'complete', previewBatchId: result.log?.id},
           ...(id === 'employees' && basePending.employeeImportOperation
             ? {employeeImportOperation: {...basePending.employeeImportOperation, validationState: 'complete'}}
             : {}),
@@ -704,6 +712,7 @@ export const ImportExport = () => {
       if (!result || result.schemaVersion !== snapshot.versionedOperation.schemaVersion || result.dryRun !== true || result.status !== 'Dry Run') {
         throw new Error('The server did not confirm the expected versioned dry-run result.');
       }
+      if (snapshot.id === 'commercial-drafts' && !result.log?.id) throw new Error('The commercial preview receipt is missing.');
       const serverErrors = snapshot.id === 'employees'
         ? redactCredentialEchoes(
           attachPreflightSourceIdentifiers('employees', snapshot.rows, result.errors),
@@ -716,7 +725,7 @@ export const ImportExport = () => {
         ...snapshot,
         validRows,
         errors: serverErrors,
-        versionedOperation: {...snapshot.versionedOperation, validationState: 'complete'},
+        versionedOperation: {...snapshot.versionedOperation, validationState: 'complete', previewBatchId: result.log?.id},
         ...(snapshot.id === 'employees' && snapshot.employeeImportOperation
           ? {employeeImportOperation: {...snapshot.employeeImportOperation, validationState: 'complete'}}
           : {}),
@@ -765,20 +774,21 @@ export const ImportExport = () => {
       setLastResult('Organization or legal-entity scope changed. Choose the CSV again to validate it for the current scope.');
       return;
     }
-    if (pendingImport.versionedOperation && ['projects', 'clients', 'allocations', 'timesheets'].includes(pendingImport.id)) {
+    if (pendingImport.versionedOperation && pendingImport.id !== 'employees') {
       const operation = pendingImport.versionedOperation;
       if (operation.validationState !== 'complete' || operation.requiresNewImport || applyLock.current) return;
       applyLock.current = true;
       setIsApplying(true);
       setFailureReferences(null);
       try {
-        const backendResult = await runVersionedImport(pendingImport.id as 'projects' | 'clients' | 'allocations' | 'timesheets', {
+        const backendResult = await runVersionedImport(pendingImport.id, {
           fileName: pendingImport.fileName,
-          rows: pendingImport.validRows,
+          rows: pendingImport.id === 'commercial-drafts' ? pendingImport.rows : pendingImport.validRows,
           clientErrors: pendingImport.errors,
           totalRows: pendingImport.totalRows,
           dryRun: false,
           idempotencyKey: operation.applyKey,
+          previewBatchId: operation.previewBatchId,
         }, pendingImport.scope);
         if (!isCurrentApply()) {
           if (scopeKey !== currentImportScopeKey()) reportStaleApplyResponse();
@@ -801,7 +811,10 @@ export const ImportExport = () => {
         const code = typeof error === 'object' && error !== null && 'code' in error
           ? String((error as {code?: unknown}).code || '')
           : '';
-        if (code === 'IDEMPOTENCY_KEY_REUSED') {
+        if (code === 'COMMERCIAL_IMPORT_PREVIEW_REQUIRED') {
+          setPendingImport({...pendingImport, versionedOperation: {...operation, requiresNewImport: true}});
+          setImportFailure('The commercial preview could not be confirmed. Choose the CSV again to validate it before applying.', error);
+        } else if (code === 'IDEMPOTENCY_KEY_REUSED') {
           setPendingImport({...pendingImport, versionedOperation: {...operation, requiresNewImport: true}});
           setImportFailure(`The apply key for ${pendingImport.fileName} is tied to different data. Choose the CSV again to start a fresh import.`, error);
         } else {
@@ -1090,6 +1103,18 @@ export const ImportExport = () => {
 
   const handleTemplate = (id: ImportChannel) => {
     const templates: Record<ImportChannel, Record<string, unknown>[]> = {
+      'commercial-drafts': [
+        orderImportRow('commercial-drafts', {
+          recordType: 'contract', identifier: 'SOW-001', name: 'Example agreement', model: 'time_and_materials',
+          clientId: 'client-example', startsOn: '2027-01-01', endsOn: '2027-12-31', effectiveFrom: '2027-01-01',
+          currency: 'USD', amount: '25000.00', billingTerms: 'Monthly in arrears', reason: 'Initial commercial onboarding',
+        }),
+        orderImportRow('commercial-drafts', {
+          recordType: 'engagement', identifier: 'DELIVERY-001', name: 'Example delivery', model: 'time_and_materials',
+          clientId: 'client-example', ownerId: 'EMP-001', contractNumber: 'SOW-001', startsOn: '2027-01-01',
+          endsOn: '2027-06-30', currency: 'USD', amount: '15000.00', reason: 'Initial commercial onboarding',
+        }),
+      ],
       employees: [orderImportRow('employees', {
         employeeId: 'BL-999',
         name: 'Example Consultant',
@@ -1174,25 +1199,14 @@ export const ImportExport = () => {
         breadcrumb={['System', 'Data Management']}
       />
 
-      <div className="flex bg-slate-50 p-1 rounded-2xl w-fit mb-8 border border-slate-100">
-         <button
-           onClick={() => setActiveTab('import')}
-           className={cn(
-             "px-8 py-2.5 text-xs font-bold uppercase tracking-widest transition-all rounded-xl",
-             activeTab === 'import' ? "bg-white text-heading shadow-sm" : "text-gray-400 hover:text-heading"
-           )}
-         >
-           Bulk Imports
-         </button>
-         <button
-           onClick={() => setActiveTab('export')}
-           className={cn(
-             "px-8 py-2.5 text-xs font-bold uppercase tracking-widest transition-all rounded-xl",
-             activeTab === 'export' ? "bg-white text-heading shadow-sm" : "text-gray-400 hover:text-heading"
-           )}
-         >
-           Data Exports
-         </button>
+      <div role="group" aria-label="Data management" className="mb-5 inline-grid max-w-full grid-cols-2 gap-1 rounded-xl border border-border-light bg-white p-1">
+        {(['import','export'] as const).map(tab => (
+          <button key={tab} type="button" aria-pressed={activeTab === tab} onClick={() => setActiveTab(tab)}
+            className={cn('min-h-11 rounded-lg px-3 py-2 text-sm font-semibold',
+              activeTab === tab ? 'bg-primary text-white' : 'text-heading hover:bg-bg-secondary')}>
+            {tab === 'import' ? 'Bulk Imports' : 'Data Exports'}
+          </button>
+        ))}
       </div>
 
       {lastResult && (
@@ -1266,12 +1280,13 @@ export const ImportExport = () => {
                       >
                          <Download size={14} className="text-primary" /> Template
                       </button>
-                      <label className="flex items-center justify-center gap-2 py-3 bg-white border-2 border-dashed border-slate-200 hover:border-primary/50 hover:bg-orange-50 rounded-xl text-[10px] font-bold uppercase tracking-widest text-primary transition-all cursor-pointer">
+                      <label className="focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-heading flex items-center justify-center gap-2 py-3 bg-white border-2 border-dashed border-slate-200 hover:border-primary/50 hover:bg-orange-50 rounded-xl text-[10px] font-bold uppercase tracking-widest text-primary transition-all cursor-pointer">
                          <Upload size={14} /> Dry Run CSV
                          <input
                           type="file"
                           accept=".csv,text/csv"
-                          className="hidden"
+                          className="sr-only"
+                          aria-label={`Dry run CSV for ${option.title}`}
                           disabled={isApplying}
                           onChange={(event) => handleImport(option.id, event.target.files?.[0])}
                          />
@@ -1310,71 +1325,15 @@ export const ImportExport = () => {
               <ImportHistoryPanel loadHistory={adminService.getImportExportLogs} revision={historyRevision} />
            </div>
         </div>
-      ) : (
-        <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
-           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {exportOptions.map(option => (
-                <div key={option.id} className="bg-white border border-border-light rounded-3xl p-6 shadow-sm hover:shadow-xl hover:border-primary/20 transition-all flex flex-col group">
-                   <div className="flex items-center justify-between mb-6">
-                      <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-primary group-hover:bg-primary group-hover:text-white transition-all shadow-inner">
-                         <Search size={18} />
-                      </div>
-                      <div className="flex gap-1.5">
-                         {option.formats.map(f => (
-                           <span key={f} className="text-[9px] font-bold px-1.5 py-0.5 bg-slate-100 rounded text-gray-500">{f}</span>
-                         ))}
-                      </div>
-                   </div>
-
-                   <h4 className="text-sm font-bold text-heading mb-2">{option.title}</h4>
-                   <div className="flex flex-wrap gap-2 mb-8">
-                      {option.filters.map(filter => (
-                        <div key={filter} className="flex items-center gap-1.5 text-[10px] font-bold text-gray-400 uppercase bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-100">
-                           <Filter size={10} /> {filter}
-                        </div>
-                      ))}
-                   </div>
-
-                   <div className="mt-auto pt-6 border-t border-slate-50 flex items-center gap-3">
-                      <select className="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 py-2.5 text-xs font-bold text-heading outline-none focus:border-primary transition-all shadow-sm">
-                         <option>Standard CSV</option>
-                         <option>Audit CSV</option>
-                         <option>Raw CSV</option>
-                      </select>
-                      <button
-                        onClick={() => handleExport(option.id)}
-                        title={`Download ${option.title}`}
-                        className="btn-primary p-3 rounded-xl shadow-lg shadow-primary/20"
-                      >
-                         <Download size={18} />
-                      </button>
-                   </div>
-                </div>
-              ))}
-           </div>
-
-           <div className="bg-orange-50 border border-primary/20 rounded-3xl p-8 flex items-center justify-between shadow-sm">
-              <div className="flex items-center gap-6">
-                 <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center text-primary shadow-md">
-                    <ShieldCheck size={32} />
-                 </div>
-                 <div>
-                    <h4 className="text-lg font-bold text-heading tracking-tight">Access Controlled Reporting</h4>
-                    <p className="text-sm text-body/70 mt-1 leading-relaxed max-w-lg">
-                       Exports are audited and restricted by system role. Current implementation supports CSV output;
-                       XLSX/PDF generation remains a backend roadmap item.
-                    </p>
-                 </div>
-              </div>
-              <button
-                onClick={() => { window.location.href = '/admin'; }}
-                className="btn-secondary py-3 px-8 text-xs font-bold uppercase tracking-widest shadow-sm"
-              >
-                 Permissions Admin
-              </button>
-           </div>
-        </div>
-      )}
+      ) : null}
+      {/* Keep pending downloads attached to this workspace across tab changes. */}
+      <div hidden={activeTab !== 'export'} className="space-y-4">
+        <ReportDownloads onStart={() => { activeExportCount.current += 1; }}
+          onSettled={() => { activeExportCount.current -= 1; refreshHistory(); }} />
+        {hasRouteRole(authService.getCurrentUser(), ROUTE_ROLES.adminSettings) && (
+          <Link to="/admin" className="inline-flex min-h-11 items-center text-sm font-semibold text-heading underline underline-offset-4">Permissions Admin</Link>
+        )}
+      </div>
     </div>
   );
 };

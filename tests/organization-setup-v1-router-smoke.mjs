@@ -43,7 +43,7 @@ const latestProfile = {
   effective_from: '2025-01-01',
   effective_to: null,
 };
-const insertedProfile = {...profile, id: 'profile-updated'};
+const insertedProfile = {...profile, id: 'profile-updated', name: profile.organization_name};
 const auditInserts = [];
 const clientQueries = [];
 let connectCount = 0;
@@ -91,8 +91,12 @@ const pool = {
         if (sql.includes('insert into organization_profile_versions')) {
           return {rows: [insertedProfile]};
         }
-        if (sql.includes('update organization_profile_versions set effective_to=')) return {rows: []};
-        if (sql.includes('update organizations set name=')) return {rows: []};
+        if (sql.includes('update organization_profile_versions set effective_to=')) {
+          const lastDay = new Date(values[1] + 'T00:00:00Z');
+          lastDay.setUTCDate(lastDay.getUTCDate() - 1);
+          return {rows: [{...latestProfile, effective_to: lastDay.toISOString().slice(0,10)}]};
+        }
+        if (sql.includes('update organizations set name=')) return {rows: [{name: values[1]}]};
         if (sql.includes('select o.id organization_id,o.code organization_code,p.name organization_name')) {
           return {rows: [profile]};
         }
@@ -263,12 +267,12 @@ try {
   assert.deepEqual(acceptedBodies[0], profile, 'legacy mutation response matches the shared handler result');
   assert.deepEqual(acceptedBodies[1], profile, 'versioned mutation response matches the shared handler result');
   assert.equal(connectCount, 2, 'each accepted request opens exactly one mutation transaction');
-  assert.equal(auditInserts.length, 2, 'each accepted request writes exactly one shared audit event');
+  assert.equal(auditInserts.length, 4, 'each accepted request records publication and predecessor closure');
   assert.deepEqual(permissionChecks, Array(6).fill('settings.manage'),
     'legacy and versioned context reads and denied/accepted mutations use the same settings permission');
 
   for (const [index, response] of acceptedMutations.entries()) {
-    const audit = auditInserts[index];
+    const [predecessor, audit] = auditInserts.slice(index * 2, index * 2 + 2);
     const correlationId = response.headers.get('x-correlation-id');
     const operationId = response.headers.get('x-operation-id');
     assert.match(correlationId || '', /^org-setup-\d+$/, 'the server generates the correlation ID when none is supplied');
@@ -282,6 +286,14 @@ try {
     assert.equal(audit[8], 'org-test');
     assert.equal(JSON.parse(audit[9]).name, 'Test Organization', 'audit retains the before value');
     assert.equal(JSON.parse(audit[10]).name, 'Updated Test Organization', 'audit retains the after value');
+    assert.equal(JSON.parse(audit[9]).organizationName, 'Test Organization');
+    assert.equal(JSON.parse(audit[10]).organizationName, 'Updated Test Organization');
+    assert.equal(predecessor[6], 'Close Superseded Organization Profile');
+    assert.deepEqual(JSON.parse(predecessor[9]), latestProfile);
+    assert.equal(JSON.parse(predecessor[10]).effective_to,
+      new Date(Date.parse(mutation.effectiveFrom) - 86400000).toISOString().slice(0,10));
+    assert.equal(predecessor[16], operationId);
+    assert.deepEqual(predecessor.slice(-2), ['org-test', null]);
     assert.equal(audit[15], correlationId,
       'the shared audit writer persists the response correlation ID');
     assert.equal(audit[16], operationId,
@@ -289,7 +301,7 @@ try {
     assert.notEqual(operationId, 'caller-supplied-operation-must-be-ignored',
       'a caller cannot choose the operation ID written to audit');
   }
-  assert.equal(clientQueries.filter(query => query.sql === AUDIT_INSERT_SQL).length, 2,
+  assert.equal(clientQueries.filter(query => query.sql === AUDIT_INSERT_SQL).length, 4,
     'the accepted aliases each invoke the same append-only audit insert contract');
   for(const prefix of ['/api/organization-setup','/api/v1/organization-setup']) {
     for(const failure of ['scope','query','connect']) {

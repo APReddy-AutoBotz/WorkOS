@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
 import {seedCapacity} from './support/worker-capacity-test.mjs';
+import {verifyTeamsActionAuditEvidence} from './support/teams-action-audit-evidence.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 await withCommercialDatabase(async ({pool,databaseUrl})=>{
  await migrateCommercialDatabase(pool);const fx=await seedCapacity(pool),ids=fx.identities;
@@ -94,6 +95,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
   const channelsFor = async id => (await pool.query('select channel from notification_delivery_attempts where notification_id=$1 order by channel',[id])).rows.map(row=>row.channel);
   assert.deepEqual(await channelsFor(notice.body.id),['InApp']);
   assert.equal((await setRelease({...change,expectedRevision:2})).status,201);
+  await verifyTeamsActionAuditEvidence({pool,request,actor:ids.manager});
   const enabledNotice = await deliver(['InApp']);
   assert.equal(enabledNotice.status,200,JSON.stringify(enabledNotice.body));
   assert.deepEqual(await channelsFor(enabledNotice.body.id),['InApp','Teams']);

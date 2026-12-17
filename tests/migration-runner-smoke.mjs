@@ -2,6 +2,7 @@ import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {verifyDataQualityExport} from './support/data-quality-export.mjs';
 import {verifyClientDeactivation} from './support/client-deactivation.mjs';
+import {rejectLegacyAudit,verifyLegacyAudit} from './support/legacy-audit-test.mjs';
 import {verifyClientDirectorAudit} from './support/client-director-audit.mjs';
 import {createHmac, randomBytes, randomUUID, scryptSync} from 'node:crypto';
 const legacyScopeToken = randomBytes(32).toString('hex');
@@ -404,6 +405,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
 
   // Exercise the real route as a signed user with an explicit organization scope and imports.manage grant.
   await withImportApi(databaseUrl, actorId, async ({baseUrl, token, tokenFor}) => {
+    const importLogsBefore = (await pool.query('select id from import_export_logs')).rows.map(row => row.id);
     const scopedHeaders = (authToken, organizationId = 'org-default', legalEntityId = 'legal-default', extra = {}) => ({
       Authorization: `Bearer ${authToken}`,
       'X-Organization-ID': organizationId,
@@ -919,19 +921,19 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(JSON.stringify(employeeV1FirstBody).includes(firstEmployeePassword), false,
       'the versioned Employee Master result must not return the submitted credential');
     const employeeV1FirstBatchId = employeeV1FirstBody.log.id;
-    const employeeV1InitialState = await pool.query(`select
+    const readEmployeeImportState = async () => (await pool.query(`select
         (select u.password_hash from users u join employees e on e.id=u.employee_record_id where e.employee_id='EMP-IMPORT-V1-IDEMPOTENT') as password_hash,
         (select count(*)::int from employees where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as employee_rows,
         (select count(*)::int from users where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as user_rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows,
+        (select array_agg(action order by action) from audit_logs where import_batch_id=$1) as audit_actions,
         (select count(*)::int from import_export_logs where id=$1) as batch_rows,
         (select count(*)::int from import_export_idempotency where batch_id=$1) as idempotency_rows`,
-    [employeeV1FirstBatchId]);
-    const initialState = employeeV1InitialState.rows[0];
+    [employeeV1FirstBatchId])).rows[0];
+    const initialState = await readEmployeeImportState();
     assert.deepEqual({employee_rows: initialState.employee_rows, user_rows: initialState.user_rows,
-      audit_rows: initialState.audit_rows, batch_rows: initialState.batch_rows, idempotency_rows: initialState.idempotency_rows},
-    {employee_rows: 1, user_rows: 1, audit_rows: 1, batch_rows: 1, idempotency_rows: 1},
-    'the first Employee Master v1 result, employee/user writes, audit and idempotency row commit atomically');
+      audit_actions: initialState.audit_actions, batch_rows: initialState.batch_rows, idempotency_rows: initialState.idempotency_rows},
+    {employee_rows: 1, user_rows: 1, audit_actions: ['Assign User Roles', 'Import Create Employee', 'Record Import Batch Outcome', 'Synchronize Worker Account Access'], batch_rows: 1, idempotency_rows: 1},
+    'the worker, account, default role, their audit events, import batch and replay key commit atomically');
     assert.equal(typeof initialState.password_hash, 'string');
     const employeeV1Idempotency = await pool.query(`select request_hash from import_export_idempotency where batch_id=$1`,
       [employeeV1FirstBatchId]);
@@ -959,15 +961,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(employeeChangedCanonicalResponse.status, 409,
       'changing a non-credential Employee Master field under the same key must conflict');
     assert.equal((await employeeChangedCanonicalResponse.json()).error.code, 'IDEMPOTENCY_KEY_REUSED');
-    const employeeV1FinalState = await pool.query(`select
-        (select u.password_hash from users u join employees e on e.id=u.employee_record_id where e.employee_id='EMP-IMPORT-V1-IDEMPOTENT') as password_hash,
-        (select count(*)::int from employees where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as employee_rows,
-        (select count(*)::int from users where employee_id='EMP-IMPORT-V1-IDEMPOTENT') as user_rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows,
-        (select count(*)::int from import_export_logs where id=$1) as batch_rows,
-        (select count(*)::int from import_export_idempotency where batch_id=$1) as idempotency_rows`,
-    [employeeV1FirstBatchId]);
-    assert.deepEqual(employeeV1FinalState.rows[0], initialState,
+    assert.deepEqual(await readEmployeeImportState(), initialState,
       'password-only replay and changed-field conflict must not change credentials or create duplicate domain, audit, batch or idempotency records');
     const employeeV1SavedEvidence = await pool.query(`select l.file_name,l.errors,a.details,a.new_value
       from import_export_logs l left join audit_logs a on a.import_batch_id=l.id where l.id=$1`, [employeeV1FirstBatchId]);
@@ -1047,8 +1041,8 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       sourceIdentifier: 'EMP-IMPORT-FAILED',
     }], 'the real employee apply route must preserve its existing row-error shape');
     const partialLog = (await pool.query(`select * from import_export_logs where id=$1`, [partialBody.log.id])).rows[0];
-    const partialAudit = await pool.query(`select source,source_identifier,import_batch_id,import_processing_result,details,organization_id,legal_entity_id
-      from audit_logs where import_batch_id=$1`, [partialBody.log.id]);
+    const partialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details,organization_id,legal_entity_id
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by action`, [partialBody.log.id]);
     assert.equal(partialLog.status, 'Partial');
     assert.equal(partialLog.total_rows, 3);
     assert.equal(partialLog.valid_rows, 1);
@@ -1059,17 +1053,20 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'rejection provenance must not retain raw CSV fields');
     assert.equal(partialLog.organization_id, 'org-default');
     assert.equal(partialLog.legal_entity_id, 'legal-default');
-    assert.equal(partialAudit.rowCount, 1, 'a partial batch must audit only the successful row');
-    assert.deepEqual(partialAudit.rows[0], {
+    const successfulRowEvidence = {
       source: 'Employee Master CSV',
       source_identifier: 'EMP-IMPORT-SUCCESS',
       import_batch_id: partialBody.log.id,
       import_processing_result: 'Success',
-      details: 'Created employee master record from CSV import',
       organization_id: 'org-default',
       legal_entity_id: 'legal-default',
-    }, 'the persisted success audit must link source, identifier, result and batch');
-    assert.doesNotMatch(partialAudit.rows[0].details, /EMP-IMPORT-SUCCESS|synthetic-partial\.csv/,
+    };
+    assert.deepEqual(partialAudit.rows, [
+      {...successfulRowEvidence, action: 'Assign User Roles', details: 'Explicit authorized role assignment; employee codes do not grant authority.'},
+      {...successfulRowEvidence, action: 'Import Create Employee', details: 'Created employee master record from CSV import'},
+      {...successfulRowEvidence, action: 'Synchronize Worker Account Access', details: 'Synchronized account status and legal-entity membership with worker lifecycle'},
+    ], 'only the successful row produces worker, account and role evidence linked to this batch');
+    assert.doesNotMatch(partialAudit.rows.map(row=>row.details).join(' '), /EMP-IMPORT-SUCCESS|synthetic-partial\.csv/,
       'audit details must not duplicate row identifiers or expose uploaded file contents');
 
     const malformedIdentifierResponse = await apply({
@@ -1099,7 +1096,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(failedBody.validRows, 0);
     assert.equal(failedBody.errorRows, 1);
     const failedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [failedBody.log.id]);
     assert.deepEqual(failedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a validation-failed batch must retain its result without success audit events');
@@ -1130,7 +1127,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(rollbackRows.rows, [{employee_rows: 0, audit_rows: 0, batch_rows: 0}],
       'an import-log failure must roll back employee writes and row audits with no orphan batch reference');
 
-    await verifyClientDeactivation({pool,baseUrl,token,applyClients,applyClientsV1});
+    await verifyClientDeactivation({pool,baseUrl,token,actorId,applyClients,applyClientsV1});
     await verifyClientDirectorAudit({pool,baseUrl,token,applyClients,applyClientsV1});
     const clientPartialResponse = await applyClients({
       fileName: 'synthetic-client-partial.csv',
@@ -1168,7 +1165,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(clientPartialLog.errors, clientPartialBody.errors,
       'client rejection identifier must match between HTTP response and persisted history');
     const clientPartialAudit = await pool.query(`select source,source_identifier,import_batch_id,import_processing_result,details
-      from audit_logs where import_batch_id=$1 order by source_identifier nulls last`, [clientPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by source_identifier nulls last`, [clientPartialBody.log.id]);
     assert.equal(clientPartialAudit.rowCount, 2, 'a partial client batch must audit only the successful rows');
     assert.deepEqual(clientPartialAudit.rows, [
       {
@@ -1215,7 +1212,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(clientFailedLog.errors, clientFailedBody.errors,
       'failed client import history must preserve its null source-ID response shape');
     const clientFailedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [clientFailedBody.log.id]);
     assert.deepEqual(clientFailedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a client batch with no saved rows must retain its failed result without success audit events');
@@ -1412,7 +1409,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
         (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows,
         (select count(*)::int from import_export_idempotency where batch_id=$1) as idempotency_rows`,
     [clientV1ConcurrentResults[0].log.id]);
-    assert.deepEqual(clientV1ConcurrentState.rows, [{client_rows: 1, batch_rows: 1, audit_rows: 1, idempotency_rows: 1}],
+    assert.deepEqual(clientV1ConcurrentState.rows, [{client_rows: 1, batch_rows: 1, audit_rows: 2, idempotency_rows: 1}],
       'concurrent client retries must write one client, one audit, one batch and one idempotency record');
 
     const clientV1MissingKeyResponse = await applyClientsV1({schemaVersion: 'client-master/1', fileName: 'missing-key.csv', rows: []});
@@ -1570,7 +1567,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(projectPartialLog.errors, projectPartialBody.errors,
       'project rejection identifier must match between HTTP response and persisted history');
     const projectPartialAudit = await pool.query(`select source,source_identifier,import_batch_id,import_processing_result,details
-      from audit_logs where import_batch_id=$1`, [projectPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [projectPartialBody.log.id]);
     assert.deepEqual(projectPartialAudit.rows, [{
       source: 'Project Master CSV',
       source_identifier: 'PROJECT-IMPORT-SOURCE-1',
@@ -1622,7 +1619,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       legal_entity_id: 'legal-default',
     }], 'same-legal-entity project reimports must update the existing scoped project');
     const projectUpdateAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result
-      from audit_logs where import_batch_id=$1`, [projectUpdateBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [projectUpdateBody.log.id]);
     assert.deepEqual(projectUpdateAudit.rows, [{
       action: 'Import Update Project',
       source: 'Project Master CSV',
@@ -1684,7 +1681,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(projectV1Persisted.rows, [{
       project_rows: 1,
       batch_rows: 1,
-      audit_rows: 1,
+      audit_rows: 2,
       idempotency_rows: 1,
     }], 'concurrent retries must apply one project, audit and batch and bind the key to actor and scope');
 
@@ -1706,7 +1703,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(projectV1ConflictState.rows, [{
       name: 'Synthetic Project Idempotent Apply',
       batch_rows: 1,
-      audit_rows: 1,
+      audit_rows: 2,
     }], 'a changed-payload conflict must leave the original project, batch and audit untouched');
 
     const projectRaceCode = 'PROJECT-IMPORT-V1-DIFFERENT-KEY-RACE';
@@ -1806,7 +1803,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       "select (select count(*)::int from projects where project_code=any(array['PROJECT-IMPORT-V1-LOCK-ORDER-A','PROJECT-IMPORT-V1-LOCK-ORDER-B']) and organization_id='org-default' and legal_entity_id='legal-default') as project_rows, (select count(*)::int from audit_logs where import_batch_id=any($1::uuid[])) as audit_rows, (select count(*)::int from audit_logs where import_batch_id=any($1::uuid[]) and action='Import Create Project') as create_audits, (select count(*)::int from audit_logs where import_batch_id=any($1::uuid[]) and action='Import Update Project' and old_value is not null) as update_audits",
       [[projectLockOrderResult1.log.id, projectLockOrderResult2.log.id]],
     );
-    assert.deepEqual(projectLockOrderState.rows, [{project_rows: 2, audit_rows: 4, create_audits: 2, update_audits: 2}],
+    assert.deepEqual(projectLockOrderState.rows, [{project_rows: 2, audit_rows: 6, create_audits: 2, update_audits: 2}],
       'sorted project-code locks must allow both concurrent batches to commit one create and one update per project');
 
     const crossRouteProjectCode = 'PROJECT-IMPORT-V1-CROSS-ROUTE-LOCK';
@@ -1827,6 +1824,22 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const crossRouteManagerId = (await pool.query(
       "select id from employees where employee_id='EMP-IMPORT-SUCCESS' and organization_id='org-default' and legal_entity_id='legal-default'",
     )).rows[0].id;
+    const refusedProject={
+      id:'syn-audit-refused-project',project_code:'SYN-AUDIT-REFUSED-PROJECT',name:'Synthetic audit rollback',
+      client_id:'client-import-source-1',manager_id:crossRouteManagerId,start_date:'2026-01-01',end_date:'2026-12-31',
+      status:'Proposed',billable:true,
+    };
+    await rejectLegacyAudit(pool,refusedProject.id,()=>saveProject(refusedProject));
+    assert.equal((await pool.query('select from projects where id=$1',[refusedProject.id])).rowCount,0);
+    const createdProject=await saveProject(refusedProject);
+    assert.equal(createdProject.status,200);
+    const projectSnapshot=await createdProject.json();
+    await verifyLegacyAudit(pool,createdProject,{action:'Create Project',entity_id:projectSnapshot.id,user_id:actorId,active_role:'Admin',
+      organization_id:'org-default',legal_entity_id:'legal-default',source:'Web',old_value:null,new_value:projectSnapshot});
+    const projectUpdate=await saveProject({...refusedProject,name:'Synthetic audited project revision'});
+    assert.equal(projectUpdate.status,200);
+    await verifyLegacyAudit(pool,projectUpdate,{action:'Update Project',entity_id:projectSnapshot.id,user_id:actorId,active_role:'Admin',
+      organization_id:'org-default',legal_entity_id:'legal-default',source:'Web',old_value:projectSnapshot,new_value:await projectUpdate.json()});
     const crossRouteBarrierClient = new Client({connectionString: databaseUrl});
     await crossRouteBarrierClient.connect();
     let directProjectSave;
@@ -2156,7 +2169,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(projectFailedBody.validRows, 0);
     assert.equal(projectFailedBody.errorRows, 2);
     const projectFailedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [projectFailedBody.log.id]);
     assert.deepEqual(projectFailedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a project batch with no saved rows must retain its failed result without success audit events');
@@ -2285,7 +2298,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       assert.equal(committedProject.manager_id, 'e-project-race-other');
     }
     const projectRaceFailureAudit = await pool.query(`select count(*)::int as audit_rows
-      from audit_logs where import_batch_id=$1`, [projectRaceFailure.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [projectRaceFailure.log.id]);
     assert.deepEqual(projectRaceFailureAudit.rows, [{audit_rows: 0}],
       'a rejected race-loser batch must not contain row audit events');
 
@@ -2397,7 +2410,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(allocationPartialLog.errors, allocationPartialBody.errors,
       'allocation rejection identifier must match between HTTP response and persisted history');
     const allocationPartialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details
-      from audit_logs where import_batch_id=$1 order by source_identifier nulls last`, [allocationPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by source_identifier nulls last`, [allocationPartialBody.log.id]);
     assert.deepEqual(allocationPartialAudit.rows, [
       {
         action: 'Import Create Allocation',
@@ -2459,7 +2472,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       legal_entity_id: 'legal-default',
     }], 'same-scope allocation reimports must retain their existing update behavior');
     const allocationUpdateAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result
-      from audit_logs where import_batch_id=$1`, [allocationUpdateBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [allocationUpdateBody.log.id]);
     assert.deepEqual(allocationUpdateAudit.rows, [{
       action: 'Import Update Allocation',
       source: 'Allocation Control CSV',
@@ -2485,7 +2498,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(allocationFailedBody.validRows, 0);
     assert.equal(allocationFailedBody.errorRows, 1);
     const allocationFailedBatch = await pool.query(`select l.status,count(a.id)::int as audit_rows
-      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id
+      from import_export_logs l left join audit_logs a on a.import_batch_id=l.id and a.entity_type<>'ImportBatch'
       where l.id=$1 group by l.id`, [allocationFailedBody.log.id]);
     assert.deepEqual(allocationFailedBatch.rows, [{status: 'Failed', audit_rows: 0}],
       'a validation-failed allocation batch must retain its result without success audit events');
@@ -2517,7 +2530,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       sourceIdentifier: 'allocation-import-over-limit',
     }], 'the real allocation apply route must preserve its scoped over-allocation guard');
     const allocationOverLimitAudit = await pool.query(`select count(*)::int as audit_rows
-      from audit_logs where import_batch_id=$1`, [allocationOverLimitBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [allocationOverLimitBody.log.id]);
     assert.deepEqual(allocationOverLimitAudit.rows, [{audit_rows: 0}],
       'an over-allocation rejection must not write a success audit');
     await pool.query(`update system_settings set value='false'::jsonb,updated_at=now()
@@ -2841,7 +2854,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'timesheet import history must not retain a client-forged source identifier');
     const timesheetForgedIdentifierState = await pool.query(`select
         (select count(*)::int from timesheets where employee_id='e-project-race-other' and week_ending=date '2026-02-06') as rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows`,
+        (select count(*)::int from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch') as audit_rows`,
     [timesheetForgedIdentifierBody.log.id]);
     assert.deepEqual(timesheetForgedIdentifierState.rows, [{rows:0,audit_rows:0}],
       'the invalid timesheet batch must not mutate a cross-legal employee or create success audits');
@@ -2923,7 +2936,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.deepEqual(timesheetPartialLog.errors, timesheetPartialBody.errors,
       'timesheet rejection must preserve null upstream ID in HTTP response and persisted history');
     const timesheetPartialAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result,details,entity_id
-      from audit_logs where import_batch_id=$1 order by details`, [timesheetPartialBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch' order by details`, [timesheetPartialBody.log.id]);
     assert.equal(timesheetPartialAudit.rowCount, 2,
       'the import must write one audit event per persisted employee/week group, not one per CSV row');
     assert.deepEqual(timesheetPartialAudit.rows.map(row => ({
@@ -3006,7 +3019,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       entries: 1,
     }], 'editable Draft-to-Submitted upsert preserves the group ID while replacing its entries');
     const timesheetUpdateAudit = await pool.query(`select action,source,source_identifier,import_batch_id,import_processing_result
-      from audit_logs where import_batch_id=$1`, [timesheetUpdateBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [timesheetUpdateBody.log.id]);
     assert.deepEqual(timesheetUpdateAudit.rows, [{
       action: 'Import Update Timesheet',
       source: 'Timesheet Import CSV',
@@ -3061,7 +3074,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       sourceIdentifier: null,
     }], 'future timesheet rows must retain their pre-existing rejection and error shape');
     const timesheetFutureAudit = await pool.query(`select count(*)::int as audit_rows
-      from audit_logs where import_batch_id=$1`, [timesheetFutureBody.log.id]);
+      from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch'`, [timesheetFutureBody.log.id]);
     assert.deepEqual(timesheetFutureAudit.rows, [{audit_rows:0}],
       'a future-dated failed batch must not write a group audit event');
 
@@ -3091,7 +3104,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     const timesheetClosedPeriodState = await pool.query(`select
         (select count(*)::int from timesheets t join employees e on e.id=t.employee_id
           where e.employee_id='EMP-IMPORT-SUCCESS' and t.week_ending=date '2026-02-20') as rows,
-        (select count(*)::int from audit_logs where import_batch_id=$1) as audit_rows`,
+        (select count(*)::int from audit_logs where import_batch_id=$1 and entity_type<>'ImportBatch') as audit_rows`,
     [timesheetClosedPeriodBody.log.id]);
     assert.deepEqual(timesheetClosedPeriodState.rows, [{rows:0,audit_rows:0}],
       'a closed reporting period must not persist a timesheet or success audit');
@@ -3300,6 +3313,65 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(timesheetScopeOtherBody.status,'Dry Run');
     assert.ok(timesheetScopeOtherBody.errorRows > 0,
       'out-of-scope timesheet employees are reported as unavailable and are never replayed from another legal entity');
+
+    const rejectedAuditKey = 'synthetic-timesheet-batch-audit-rollback';
+    const rejectedAuditImport = {...timesheetReplacementBody, fileName:'synthetic-timesheet-batch-audit.csv',
+      rows:[{...timesheetReplacementBody.rows[0],hours:9}]};
+    await pool.query(`alter table audit_logs add constraint reject_synthetic_import_batch_audit
+      check (action<>'Record Import Batch Outcome' or source<>'Timesheet Import CSV') not valid`);
+    try {
+      const refusal = await applyOperationalImportV1('timesheets',rejectedAuditImport,rejectedAuditKey);
+      assert.equal(refusal.status,500,'refusing the batch audit must refuse the entire apply');
+      assert.equal((await refusal.json()).error.code,'TIMESHEET_IMPORT_FAILED');
+      const rejectedAuditState = (await pool.query(`select
+        (select count(*)::int from import_export_logs where file_name=$1) as batches,
+        (select count(*)::int from import_export_idempotency where idempotency_key=$2) as keys,
+        (select t.total_hours::int from timesheets t join employees e on e.id=t.employee_id
+          where e.employee_id='EMP-IMPORT-SUCCESS' and t.week_ending=date '2026-02-27') as hours`,
+      [rejectedAuditImport.fileName,rejectedAuditKey])).rows[0];
+      assert.deepEqual(rejectedAuditState,{batches:0,keys:0,hours:4});
+    } finally {
+      await pool.query('alter table audit_logs drop constraint reject_synthetic_import_batch_audit');
+    }
+    const acceptedAuditImport = await applyOperationalImportV1('timesheets',rejectedAuditImport,rejectedAuditKey);
+    assert.equal(acceptedAuditImport.status,200);
+    const acceptedAuditResult = await acceptedAuditImport.json();
+    assert.equal(acceptedAuditResult.validRows,1);
+    assert.deepEqual(await (await applyOperationalImportV1('timesheets',rejectedAuditImport,rejectedAuditKey)).json(),
+      acceptedAuditResult,'replaying a committed import must not create a second batch audit');
+
+    const {rows:appliedBatchAudits} = await pool.query(`select
+      l.id,l.channel,l.schema_version,l.status,l.total_rows,l.valid_rows,l.error_rows,
+      l.user_name,l.organization_id,l.legal_entity_id,i.actor_id as receipt_actor_id,
+      coalesce(a.rows,'[]'::jsonb) as audits
+      from import_export_logs l
+      left join import_export_idempotency i on i.batch_id=l.id
+      left join lateral (select jsonb_agg(to_jsonb(e)) rows
+        from audit_logs e where e.import_batch_id=l.id and e.action='Record Import Batch Outcome') a on true
+      where l.operation='Import' and not coalesce(l.dry_run,false) and not (l.id=any($1::uuid[]))`,[importLogsBefore]);
+    const importSources = new Map([
+      ['Employee Master','Employee Master CSV'],['Client Master','Client Master CSV'],
+      ['Project Master','Project Master CSV'],['Allocation Control','Allocation Control CSV'],['Timesheet Import','Timesheet Import CSV'],
+    ]);
+    for (const [channel] of importSources) {
+      assert(appliedBatchAudits.some(batch=>batch.channel===channel && batch.schema_version===null),`legacy ${channel} apply`);
+      assert(appliedBatchAudits.some(batch=>batch.channel===channel && batch.schema_version!==null),`versioned ${channel} apply`);
+      assert(appliedBatchAudits.some(batch=>batch.channel===channel && batch.status==='Failed'),`rejected ${channel} apply`);
+    }
+    for (const batch of appliedBatchAudits) {
+      assert.equal(batch.audits.length,1,`${batch.channel} ${batch.status} must retain exactly one outcome audit`);
+      const [audit] = batch.audits;
+      assert.deepEqual([audit.entity_type,audit.entity_id,audit.source_identifier,audit.import_processing_result,audit.source],
+        ['ImportBatch',batch.id,null,batch.status,importSources.get(batch.channel)]);
+      assert.deepEqual([audit.user_name,audit.organization_id,audit.legal_entity_id],
+        [batch.user_name,batch.organization_id,batch.legal_entity_id]);
+      assert(audit.user_id && audit.active_role && audit.operation_id && audit.correlation_id && audit.created_at);
+      assert.equal(audit.import_batch_id,batch.id);
+      if (batch.receipt_actor_id) assert.equal(audit.user_id,batch.receipt_actor_id);
+      assert.equal(audit.old_value,null);
+      assert.deepEqual(audit.new_value,{channel:batch.channel,schemaVersion:batch.schema_version,status:batch.status,
+        totalRows:batch.total_rows,validRows:batch.valid_rows,errorRows:batch.error_rows});
+    }
 
     const multiScopeToken = tokenFor(multiScopeActorId, 'synthetic-multi-scope-admin');
     const employeeTokenWithoutAdminPermissions = tokenFor(auditDeniedActorId, 'synthetic-no-audit', 'Employee');
@@ -3619,9 +3691,14 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       {action: 'Create Legal Entity', organization_id: 'org-scope-beta', legal_entity_id: null},
       {action: 'Update Legal Entity', organization_id: 'org-scope-beta', legal_entity_id: createdLegalEntity.id},
     ], 'creation must be organization-owned and later edits must remain owned by the exact legal entity');
-    const organizationOwnershipRows = await pool.query(`select entity_type,entity_id,organization_id,legal_entity_id
+    const organizationOwnershipRows = await pool.query(`select action,entity_type,entity_id,organization_id,legal_entity_id
       from audit_logs where user_id=$1 and entity_type in ('Organization','Terminology') order by entity_type`, [multiScopeActorId]);
-    assert.deepEqual(organizationOwnershipRows.rows, [
+    assert(organizationOwnershipRows.rows.every(row=>row.organization_id==='org-scope-beta'&&row.legal_entity_id===null),
+      'every profile and terminology audit record uses organization ownership');
+    const publicationRows = organizationOwnershipRows.rows
+      .filter(row=>['Update Organization Profile','Version Terminology'].includes(row.action))
+      .map(({action,...ownership})=>ownership);
+    assert.deepEqual(publicationRows, [
       {entity_type: 'Organization', entity_id: 'org-scope-beta', organization_id: 'org-scope-beta', legal_entity_id: null},
       {entity_type: 'Terminology', entity_id: `org-scope-beta:${new Date().toISOString().slice(0, 10)}`, organization_id: 'org-scope-beta', legal_entity_id: null},
     ], 'organization-wide profile and terminology mutations must be audited at organization scope, not the selected legal entity');
@@ -3715,21 +3792,72 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
   assert.equal(staleOrganizationGrantManager.status, 403,
     'a manager whose active role was removed must lose grant authority immediately');
   await pool.query(`insert into user_roles (user_id,role_id) select $1,id from roles where name='Admin'`, [multiScopeActorId]);
-    const organizationGrantResponse = await fetch(`${baseUrl}/api/permissions/organization-audit-grants`, {
-      method: 'POST',
-      headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {'Content-Type': 'application/json'}),
-      body: JSON.stringify({userId: auditDeniedActorId}),
-      signal: AbortSignal.timeout(5000),
-    });
-    assert.equal(organizationGrantResponse.status, 201,
-      'a scoped permission manager can explicitly designate a different active user of any role for this organization');
+    const designateOrganizationAuditor = (prefix = '/api') =>
+      fetch(`${baseUrl}${prefix}/permissions/organization-audit-grants`, {
+        method: 'POST',
+        headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {'Content-Type': 'application/json'}),
+        body: JSON.stringify({userId: auditDeniedActorId}),
+        signal: AbortSignal.timeout(5000),
+      });
+    const withRefusedGrantAudit = async (exercise) => {
+      await pool.query(`
+        create function synthetic_refuse_organization_grant_audit() returns trigger language plpgsql as $$
+        begin
+          if new.entity_type='OrganizationAuditGrant' then raise exception 'Synthetic organization grant audit refusal'; end if;
+          return new;
+        end $$;
+        create trigger synthetic_refuse_organization_grant_audit before insert on audit_logs
+          for each row execute function synthetic_refuse_organization_grant_audit()
+      `);
+      try {
+        return await exercise();
+      } finally {
+        await pool.query('drop trigger synthetic_refuse_organization_grant_audit on audit_logs');
+        await pool.query('drop function synthetic_refuse_organization_grant_audit()');
+      }
+    };
+    const readOrganizationGrant = () => pool.query(`select * from organization_audit_grants
+      where organization_id='org-scope-beta' and user_id=$1`, [auditDeniedActorId]);
+    const readOrganizationGrantAudits = () => pool.query(`select action,entity_id,organization_id,legal_entity_id,
+      user_id,active_role,source,operation_id,correlation_id,old_value,new_value
+      from audit_logs where user_id=$1 and entity_type='OrganizationAuditGrant' order by action`,
+    [multiScopeActorId]);
+
+    assert.equal((await withRefusedGrantAudit(() => designateOrganizationAuditor('/api/v1'))).status, 500);
+    assert.deepEqual((await readOrganizationGrant()).rows, [], 'refusing the audit rolls back the designation');
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, []);
+
+    const grantResponses = await Promise.all([
+      designateOrganizationAuditor(), designateOrganizationAuditor('/api/v1'),
+    ]);
+    assert.deepEqual(grantResponses.map(response => response.status).sort(), [200, 201]);
+    const organizationGrantResponse = grantResponses.find(response => response.status === 201);
     const organizationGrant = await organizationGrantResponse.json();
+    assert.deepEqual(await grantResponses.find(response => response.status === 200).json(), organizationGrant);
+    const {rows: [persistedOrganizationGrant]} = await readOrganizationGrant();
+    assert.deepEqual(organizationGrant, JSON.parse(JSON.stringify(persistedOrganizationGrant)));
     assert.equal(organizationGrant.organization_id, 'org-scope-beta');
-    const organizationGrantAudit = await pool.query(`select organization_id,legal_entity_id
-      from audit_logs where user_id=$1 and entity_type='OrganizationAuditGrant' and entity_id=$2`,
-    [multiScopeActorId, organizationGrant.id]);
-    assert.deepEqual(organizationGrantAudit.rows, [{organization_id: 'org-scope-beta', legal_entity_id: null}],
-      'grant administration must be auditable at the affected organization scope');
+    assert.equal(organizationGrant.user_id, auditDeniedActorId);
+    const grantSnapshot = {
+      grantId: organizationGrant.id,
+      organizationId: organizationGrant.organization_id,
+      userId: organizationGrant.user_id,
+      grantedBy: organizationGrant.granted_by,
+      grantedByActiveRole: organizationGrant.granted_by_active_role,
+      createdAt: organizationGrant.created_at,
+    };
+    const grantAuditFor = (response, action, before, after) => {
+      const operation = response.headers.get('x-operation-id');
+      const correlation = response.headers.get('x-correlation-id');
+      assert(operation);
+      assert(correlation);
+      return {action, entity_id:organizationGrant.id, organization_id:'org-scope-beta', legal_entity_id:null,
+        user_id:multiScopeActorId, active_role:'Admin', source:'Web', operation_id:operation, correlation_id:correlation,
+        old_value:before, new_value:after};
+    };
+    const expectedGrantAudit = grantAuditFor(organizationGrantResponse, 'Grant Organization Audit Access', null, grantSnapshot);
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, [expectedGrantAudit],
+      'both aliases retain a single organization-scoped audit of the exact grant');
 
     const organizationAuditorToken = tokenFor(auditDeniedActorId, 'synthetic-no-audit', 'Employee');
     const organizationAuditorSession = await fetch(`${baseUrl}/api/auth/me`, {
@@ -3821,23 +3949,29 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     });
     assert.equal(disabledOrganizationAuditor.status, 403, 'disabled organization auditors must lose access immediately');
     await pool.query(`update users set status='Active' where id=$1`, [auditDeniedActorId]);
-    const organizationRevokeResponse = await fetch(`${baseUrl}/api/permissions/organization-audit-grants/${encodeURIComponent(organizationGrant.id)}`, {
-      method: 'DELETE',
-      headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
-    });
+    const revokeOrganizationAuditor = (prefix = '/api') =>
+      fetch(`${baseUrl}${prefix}/permissions/organization-audit-grants/${encodeURIComponent(organizationGrant.id)}`, {
+        method: 'DELETE',
+        headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
+        signal: AbortSignal.timeout(5000),
+      });
+    assert.equal((await withRefusedGrantAudit(revokeOrganizationAuditor)).status, 500);
+    assert.deepEqual((await readOrganizationGrant()).rows, [persistedOrganizationGrant],
+      'refusing the revoke audit preserves the original grant');
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, [expectedGrantAudit]);
+    const organizationRevokeResponse = await revokeOrganizationAuditor('/api/v1');
     assert.equal(organizationRevokeResponse.status, 200, 'the selected-organization permission manager can revoke its auditor designation');
+    assert.deepEqual((await readOrganizationGrant()).rows, []);
+    assert.equal((await revokeOrganizationAuditor()).status, 404);
     const revokedOrganizationAuditor = await fetch(`${baseUrl}/api/organization-audit-logs?organizationId=org-scope-beta`, {
       headers: {Authorization: `Bearer ${organizationAuditorToken}`}, signal: AbortSignal.timeout(5000),
     });
     assert.equal(revokedOrganizationAuditor.status, 403,
       'revoking the organization designation must remove access immediately');
-    const organizationGrantAuditHistory = await pool.query(`select action,organization_id,legal_entity_id
-      from audit_logs where user_id=$1 and entity_type='OrganizationAuditGrant' order by action`, [multiScopeActorId]);
-    assert.deepEqual(organizationGrantAuditHistory.rows, [
-      {action: 'Grant Organization Audit Access', organization_id: 'org-scope-beta', legal_entity_id: null},
-      {action: 'Revoke Organization Audit Access', organization_id: 'org-scope-beta', legal_entity_id: null},
-    ], 'grant and revoke history must remain append-only and organization-scoped');
+    assert.deepEqual((await readOrganizationGrantAudits()).rows, [
+      expectedGrantAudit,
+      grantAuditFor(organizationRevokeResponse,'Revoke Organization Audit Access',grantSnapshot,null),
+    ], 'grant and revoke history retains the same grant snapshot at organization scope');
 
     const globalSettingsResponse = await postScopedJson('/api/settings', multiScopeToken,
       'org-scope-beta', 'legal-scope-beta', {
@@ -3878,11 +4012,20 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(blockedCatalogDelete.status, 409, 'a catalog item used by an employee must remain undeletable');
-    const globalCatalogDelete = await fetch(`${baseUrl}/api/catalogs/industries/synthetic-global-audit-industry`, {
-      method: 'DELETE', headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
+    const deleteGlobal = path=>fetch(baseUrl+path,{
+      method:'DELETE',headers:scopedHeaders(multiScopeToken,'org-scope-beta','legal-scope-beta'),signal:AbortSignal.timeout(5000),
     });
+    const verifyGlobal = (response,action,id,oldValue,newValue)=>verifyLegacyAudit(pool,response,{
+      action,entity_id:id,user_id:multiScopeActorId,active_role:'Admin',organization_id:null,legal_entity_id:null,
+      source:'Web',old_value:oldValue,new_value:newValue,
+    });
+    const catalogId='synthetic-global-audit-industry',deleteCatalog=()=>deleteGlobal('/api/catalogs/industries/'+catalogId);
+    const catalogBefore=await globalCatalogUpdate.json();
+    await rejectLegacyAudit(pool,catalogId,deleteCatalog);
+    assert.equal((await pool.query('select active from catalog_items where id=$1',[catalogId])).rows[0].active,true);
+    const globalCatalogDelete=await deleteCatalog();
     assert.equal(globalCatalogDelete.status, 200, 'an unused deployment catalog item can retain its existing delete behavior');
+    await verifyGlobal(globalCatalogDelete,'Deactivate Catalog Item',catalogId,catalogBefore,await globalCatalogDelete.json());
 
     const globalCountryDirectorCreate = await postScopedJson('/api/country-directors', multiScopeToken,
       'org-scope-beta', 'legal-scope-beta', {id: 'synthetic-global-audit-director', name: 'Synthetic Global Audit Director', region: 'Synthetic'});
@@ -3896,11 +4039,13 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     });
     assert.equal(blockedCountryDirectorDelete.status, 409,
       'a country director referenced by an employee must remain undeletable');
-    const globalCountryDirectorDelete = await fetch(`${baseUrl}/api/country-directors/synthetic-global-audit-director`, {
-      method: 'DELETE', headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
-    });
+    const directorId='synthetic-global-audit-director',deleteDirector=()=>deleteGlobal('/api/country-directors/'+directorId);
+    const directorBefore=await globalCountryDirectorUpdate.json();
+    await rejectLegacyAudit(pool,directorId,deleteDirector);
+    assert.equal((await pool.query('select from country_directors where id=$1',[directorId])).rowCount,1);
+    const globalCountryDirectorDelete=await deleteDirector();
     assert.equal(globalCountryDirectorDelete.status, 200, 'an unmapped deployment country director can retain its existing delete behavior');
+    await verifyGlobal(globalCountryDirectorDelete,'Delete Country Director',directorId,directorBefore,null);
     const globalProducerAuditRows = await pool.query(`select entity_type,entity_id,action,organization_id,legal_entity_id
       from audit_logs where entity_id=any($1::text[]) and user_id=$2 order by entity_id,action`, [[
       'synthetic-global-audit-industry', blockedDepartment.rows[0].id, 'synthetic-global-audit-director', 'cd-import-provenance-test',
@@ -4066,17 +4211,21 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     await pool.query(`delete from role_definitions where id=$1`, [blockedRoleDefinitionId]);
 
     const successfulRoleDefinitionId = 'synthetic-global-audit-role-definition-success';
-    const successfulRoleDefinitionCreate = await postScopedJson('/api/role-definitions', multiScopeToken,
-      'org-scope-beta', 'legal-scope-beta', {
+    const saveGlobalRole = body=>postScopedJson('/api/role-definitions',multiScopeToken,'org-scope-beta','legal-scope-beta',body);
+    const roleInput={
         id: successfulRoleDefinitionId,
         name: 'Synthetic Unused Global Audit Role',
         department: 'Engineering',
         description: 'Synthetic successful global audit fixture',
         active: true,
-      });
+    };
+    await rejectLegacyAudit(pool,successfulRoleDefinitionId,()=>saveGlobalRole(roleInput));
+    assert.equal((await pool.query('select from role_definitions where id=$1',[successfulRoleDefinitionId])).rowCount,0);
+    const successfulRoleDefinitionCreate=await saveGlobalRole(roleInput);
     assert.equal(successfulRoleDefinitionCreate.status, 200,
       'deployment-wide role-definition creation must retain its existing API behavior');
     const [createdRole] = await successfulRoleDefinitionCreate.json();
+    await verifyGlobal(successfulRoleDefinitionCreate,'Create Role Definition',successfulRoleDefinitionId,null,createdRole);
     const roleEdit = await postScopedJson('/api/role-definitions', multiScopeToken,
       'org-scope-beta', 'legal-scope-beta', {...createdRole, department: 'Delivery'});
     assert.equal(roleEdit.status, 200);
@@ -4085,12 +4234,13 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       where user_id=$1 and entity_type='RoleDefinition' and entity_id=$2 and action='Update Role Definition'`,
     [multiScopeActorId, successfulRoleDefinitionId]);
     assert.deepEqual(roleEditAudit.rows, [{old_value: createdRole, new_value: updatedRole}]);
-    const roleDefinitionDelete = await fetch(`${baseUrl}/api/role-definitions/${encodeURIComponent(successfulRoleDefinitionId)}`, {
-      method: 'DELETE', headers: scopedHeaders(multiScopeToken, 'org-scope-beta', 'legal-scope-beta'),
-      signal: AbortSignal.timeout(5000),
-    });
+    const deleteRole=()=>deleteGlobal('/api/role-definitions/'+successfulRoleDefinitionId);
+    await rejectLegacyAudit(pool,successfulRoleDefinitionId,deleteRole);
+    assert.equal((await pool.query('select active from role_definitions where id=$1',[successfulRoleDefinitionId])).rows[0].active,true);
+    const roleDefinitionDelete=await deleteRole();
     assert.equal(roleDefinitionDelete.status, 200,
       'an unused deployment-wide role definition must retain its existing deactivation behavior');
+    await verifyGlobal(roleDefinitionDelete,'Deactivate Role Definition',successfulRoleDefinitionId,updatedRole,await roleDefinitionDelete.json());
     const roleDefinitionAuditRows = await pool.query(`select action,organization_id,legal_entity_id
       from audit_logs where user_id=$1 and entity_type='RoleDefinition' and entity_id=$2 order by created_at`,
     [multiScopeActorId, successfulRoleDefinitionId]);
@@ -4256,38 +4406,59 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       && row.action === expected.action)),
     'the designated deployment reader must expose all leave-type, leave-policy and holiday-calendar create/update outcomes');
 
-    const scopeFreeWrongPassword = await fetch(`${baseUrl}/api/auth/change-password`, {
+    const changeScopeFreePassword = currentPassword => fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
       headers: {Authorization: `Bearer ${scopeFreeAuditorToken}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify({currentPassword: randomBytes(32).toString('base64url'), newPassword: updatedScopeFreeAuditorPassword}),
+      body: JSON.stringify({currentPassword, newPassword: updatedScopeFreeAuditorPassword}),
       signal: AbortSignal.timeout(5000),
     });
+    const scopeFreeWrongPassword = await changeScopeFreePassword(randomBytes(32).toString('base64url'));
     assert.equal(scopeFreeWrongPassword.status, 401,
       'scope-free auditors must reach current-password verification without bypassing it');
-    const unchangedScopeFreePassword = await pool.query(`select must_change_password from users where id=$1`, [scopeFreeAuditorId]);
-    assert.equal(unchangedScopeFreePassword.rows[0].must_change_password, true,
+    const credential = async () => (await pool.query('select password_hash,must_change_password from users where id=$1',
+      [scopeFreeAuditorId])).rows[0];
+    const previousCredential = await credential();
+    assert.equal(previousCredential.must_change_password, true,
       'an incorrect current password must not clear mandatory password change');
 
-    const scopeFreePasswordChange = await fetch(`${baseUrl}/api/auth/change-password`, {
-      method: 'POST',
-      headers: {Authorization: `Bearer ${scopeFreeAuditorToken}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify({currentPassword: scopeFreeAuditorPassword, newPassword: updatedScopeFreeAuditorPassword}),
-      signal: AbortSignal.timeout(5000),
-    });
+    const rejectedChange = (await pool.query(`select count(*)::int as count from audit_logs
+      where action='Change Password' and entity_id=$1`, [scopeFreeAuditorId])).rows[0];
+    assert.equal(rejectedChange.count, 0, 'an incorrect current password must not create a successful change audit');
+
+    await pool.query(`create function reject_test_password_change_audit() returns trigger language plpgsql as $$
+      begin if new.action='Change Password' then raise exception 'Synthetic password audit unavailable'; end if; return new; end $$;
+      create trigger reject_test_password_change_audit before insert on audit_logs
+      for each row execute function reject_test_password_change_audit()`);
+    try {
+      assert.equal((await changeScopeFreePassword(scopeFreeAuditorPassword)).status, 500);
+      const retainedCredential = await credential();
+      assert.ok(retainedCredential.password_hash === previousCredential.password_hash,
+        'audit persistence failure must roll back the stored credential');
+      assert.equal(retainedCredential.must_change_password, true);
+    } finally {
+      await pool.query('drop trigger reject_test_password_change_audit on audit_logs; drop function reject_test_password_change_audit()');
+    }
+    const scopeFreePasswordChange = await changeScopeFreePassword(scopeFreeAuditorPassword);
     assert.equal(scopeFreePasswordChange.status, 200,
       'a designated auditor without organization scope must complete a mandatory account password change');
     assert.deepEqual(await scopeFreePasswordChange.json(), {status: 'ok', mustChangePassword: false});
-    const changedScopeFreePassword = await pool.query(`select password_hash,must_change_password from users where id=$1`, [scopeFreeAuditorId]);
-    const [updatedPasswordScheme,updatedPasswordSalt,updatedPasswordHash] = changedScopeFreePassword.rows[0].password_hash.split('$');
+    const changedScopeFreePassword = await credential();
+    const [updatedPasswordScheme,updatedPasswordSalt,updatedPasswordHash] = changedScopeFreePassword.password_hash.split('$');
     assert.equal(updatedPasswordScheme, 'scrypt', 'scope-free password change must retain the existing password hash scheme');
-    assert.equal(changedScopeFreePassword.rows[0].must_change_password, false,
+    assert.equal(changedScopeFreePassword.must_change_password, false,
       'a successful password change must clear the mandatory-change flag');
     assert.equal(scryptSync(updatedScopeFreeAuditorPassword, updatedPasswordSalt, 64).toString('hex'), updatedPasswordHash,
       'scope-free password change must store a hash of the submitted new password');
-    const passwordChangeAudit = await pool.query(`select organization_id,legal_entity_id from audit_logs
+    const passwordChangeAudit = await pool.query(`select organization_id,legal_entity_id,active_role,source,old_value,new_value from audit_logs
       where user_id=$1 and action='Change Password' and entity_id=$1`, [scopeFreeAuditorId]);
-    assert.deepEqual(passwordChangeAudit.rows, [{organization_id: null, legal_entity_id: null}],
-      'account-wide password changes must be recorded without assigning them to one legal entity');
+    assert.deepEqual(passwordChangeAudit.rows, [{
+      organization_id: null,
+      legal_entity_id: null,
+      active_role: 'Employee',
+      source: 'Web',
+      old_value: {mustChangePassword: true},
+      new_value: {mustChangePassword: false},
+    }], 'account-wide audit records must retain only the nonsecret transition and server account context');
     const scopeFreeAuditorGlobalRead = await fetch(`${baseUrl}/api/deployment-audit-logs`, {
       headers: {Authorization: `Bearer ${scopeFreeAuditorToken}`},
       signal: AbortSignal.timeout(5000),
@@ -4295,8 +4466,10 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(scopeFreeAuditorGlobalRead.status, 200,
       'a designated scope-free auditor must retain access to the deployment audit reader after changing password');
     const scopeFreeAuditorRows = await scopeFreeAuditorGlobalRead.json();
-    assert(scopeFreeAuditorRows.some(row => row.entity_type === 'User' && row.entity_id === scopeFreeAuditorId
-      && row.action === 'Change Password'), 'the designated deployment reader must find the scope-free password audit event');
+    const visibleChange = scopeFreeAuditorRows.find(row => row.entity_type === 'User' && row.entity_id === scopeFreeAuditorId
+      && row.action === 'Change Password');
+    assert.deepEqual(visibleChange?.old_value, {mustChangePassword: true});
+    assert.deepEqual(visibleChange?.new_value, {mustChangePassword: false});
 
     const ordinaryUserRevoke = await fetch(`${baseUrl}/api/permissions/user-grants/${ordinaryUserGrant.id}`, {
       method: 'DELETE',
@@ -4401,15 +4574,22 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       'ordinary scoped history must not attribute deployment-wide configuration or auditor grants to the caller’s selected entity');
     }
 
-    const auditAResponse = await postScopedJson('/api/audit-events', token, 'org-default', 'legal-default', {
+    const appendScopeAAudit=()=>postScopedJson('/api/audit-events',token,'org-default','legal-default',{
       action: 'Import',
       module: 'Scoped History Test',
       details: 'Synthetic scope A audit marker',
       entityType: 'ScopedHistoryTest',
       entityId: 'scope-a-audit',
       newValue: {status: 'Linked', nested: {provider_subject: 'audit-subject-a', upn: 'audit-a@example.test'}},
+      organizationScope:{organizationId:'org-scope-beta',legalEntityId:'legal-scope-beta'},
+      userId:multiScopeActorId,activeRole:'Employee',
     });
+    await rejectLegacyAudit(pool,'scope-a-audit',appendScopeAAudit);
+    const auditAResponse=await appendScopeAAudit();
     assert.equal(auditAResponse.status, 201, 'scoped audit writes must retain the authenticated selected scope');
+    await verifyLegacyAudit(pool,auditAResponse,{action:'Import',entity_id:'scope-a-audit',user_id:actorId,active_role:'Admin',
+      source:'Import',organization_id:'org-default',legal_entity_id:'legal-default',old_value:null,
+      new_value:{status:'Linked',nested:{provider_subject:'audit-subject-a',upn:'audit-a@example.test'}}});
     const auditBResponse = await postScopedJson('/api/audit-events', multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {
       action: 'Import',
       module: 'Scoped History Test',
@@ -4628,6 +4808,7 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     'integration provenance payloads must not duplicate external identifiers already held in the protected identity-link row');
 
     const teamsAResponse = await postScopedJson('/api/integrations/teams-user-links', token, 'org-default', 'legal-default', {
+      id: 'scope-a-teams-user',
       employee_id: employeeA.id,
       teams_user_id: 'scope-a-teams-user',
       teams_upn: 'scope-a-teams@example.test',
@@ -4635,6 +4816,65 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       status: 'Linked',
     });
     assert.equal(teamsAResponse.status, 200, 'Teams link writes must retain existing behavior inside scope');
+    const teamsA = await teamsAResponse.json();
+    assert.equal(teamsA.id, 'scope-a-teams-user');
+    assert.equal(teamsA.provenance_reference, undefined);
+    const teamsAUpdateResponse = await postScopedJson('/api/integrations/teams-user-links', token, 'org-default', 'legal-default', {
+      id: teamsA.id,
+      employee_id: employeeA.id,
+      teams_user_id: 'scope-a-teams-replacement',
+      teams_upn: null,
+      teams_tenant_id: 'scope-a-tenant',
+      status: 'Disabled',
+    });
+    assert.equal(teamsAUpdateResponse.status, 200);
+    const teamsAUpdate = await teamsAUpdateResponse.json();
+    assert.equal(teamsAUpdate.id, teamsA.id);
+    assert.equal(teamsAUpdate.teams_user_id, 'scope-a-teams-replacement');
+    assert.equal(teamsAUpdate.provenance_reference, undefined);
+    const {rows: [teamsAStored]} = await pool.query('select provenance_reference from teams_user_links where id=$1', [teamsA.id]);
+    const teamsReference = teamsAStored.provenance_reference;
+    assert.match(teamsReference, /^teams-link-ref-[0-9a-f-]{36}$/);
+    const {rows: teamsAudits} = await pool.query(`select action,user_id,active_role,source,entity_id,source_identifier,
+        import_processing_result,correlation_id,operation_id,old_value,new_value
+      from audit_logs where entity_type='TeamsUserLink' and organization_id='org-default' and legal_entity_id='legal-default'`);
+    const {rows: teamsEvents} = await pool.query(`select entity_id,status,response_payload from integration_event_logs
+      where event_type='TeamsUserLinkUpserted' and organization_id='org-default' and legal_entity_id='legal-default'`);
+    assert.equal(teamsAudits.length, 2);
+    assert.equal(teamsEvents.length, 2);
+    assert.ok(teamsAudits.every(row => row.entity_id === teamsReference && row.source_identifier === teamsReference
+      && row.user_id === actorId && row.active_role === 'Admin' && row.source === 'Teams'
+      && row.import_processing_result === 'Success' && row.operation_id && row.correlation_id));
+    assert.ok(teamsEvents.every(row => row.entity_id === teamsReference && row.status === 'Success'));
+    const teamsCreated = teamsAudits.find(row => row.action === 'Create Teams User Link');
+    const teamsUpdated = teamsAudits.find(row => row.action === 'Update Teams User Link');
+    assert.equal(teamsCreated.old_value, null);
+    assert.equal(teamsCreated.new_value.status, 'Linked');
+    assert.deepEqual(teamsUpdated.old_value, {provenanceReference: teamsReference, status: 'Linked'});
+    assert.deepEqual(teamsUpdated.new_value, {provenanceReference: teamsReference, mutation: 'Updated', status: 'Disabled',
+      providerIdentifierChanged: true, providerAccountChanged: true, providerTenantChanged: false});
+    assert.deepEqual(teamsEvents.find(row => row.response_payload.mutation === 'Created').response_payload, teamsCreated.new_value);
+    assert.deepEqual(teamsEvents.find(row => row.response_payload.mutation === 'Updated').response_payload, teamsUpdated.new_value);
+    assert.doesNotMatch(JSON.stringify([teamsAudits, teamsEvents]), /scope-a-teams|scope-a-tenant/,
+      'the persisted history must not contain provider values or a legacy ID that embeds one');
+    await pool.query(`create function reject_test_teams_link_audit() returns trigger language plpgsql as $$
+      begin raise exception 'Synthetic audit unavailable'; end $$;
+      create trigger reject_test_teams_link_audit before insert on audit_logs for each row
+      when (new.entity_type='TeamsUserLink') execute function reject_test_teams_link_audit()`);
+    try {
+      const failed = await postScopedJson('/api/integrations/teams-user-links', token, 'org-default', 'legal-default', {
+        employee_id: employeeA.id, teams_user_id: 'synthetic-rolled-back-teams-link', status: 'Linked',
+      });
+      assert.equal(failed.status, 500);
+      const {rows: [retained]} = await pool.query(`select tul.status,tul.teams_user_id,e.teams_user_id as employee_teams_user_id
+        from teams_user_links tul join employees e on e.id=tul.employee_id where tul.id=$1`, [teamsA.id]);
+      assert.deepEqual(retained, {status: 'Disabled', teams_user_id: 'scope-a-teams-replacement',
+        employee_teams_user_id: 'scope-a-teams-replacement'});
+      assert.equal((await pool.query(`select count(*)::int as count from integration_event_logs
+        where event_type='TeamsUserLinkUpserted' and entity_id=$1`, [teamsReference])).rows[0].count, 2);
+    } finally {
+      await pool.query('drop trigger reject_test_teams_link_audit on audit_logs; drop function reject_test_teams_link_audit()');
+    }
     const teamsBResponse = await postScopedJson('/api/integrations/teams-user-links', multiScopeToken, 'org-scope-beta', 'legal-scope-beta', {
       employee_id: 'employee-scope-beta',
       teams_user_id: 'scope-b-teams-user',
@@ -4678,6 +4918,13 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
       });
     assert.equal(actionSendResponse.status, 200,
       'a scoped Teams action notification must keep its existing send behavior');
+    const actionSend = await actionSendResponse.json();
+    const sendOperation = actionSendResponse.headers.get('x-operation-id');
+    assert.ok(sendOperation);
+    const {rows:[recipientNotification]} = await pool.query(
+      'select recipient_employee_id,body from notification_events where id=$1', [actionSend.notification_id]);
+    assert.equal(recipientNotification.recipient_employee_id, employeeA.id);
+    assert.ok(recipientNotification.body.includes(actionA.action_url), 'the recipient must still receive the action link');
 
     const scopeLegacyToken = randomBytes(32).toString('hex');
     await pool.query(`insert into teams_action_tokens (token,entity_type,entity_id,action,expires_at)
@@ -4744,13 +4991,16 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
     assert.equal(identityAuditA.new_value.provider_subject, undefined, 'audit DTOs must redact identity provider subjects');
     assert.equal(identityAuditA.new_value.provider_upn, undefined, 'audit DTOs must redact identity provider UPNs');
     assert.equal(identityAuditA.new_value.status, 'Linked');
-    const actionNotificationAudit = auditRowsA.find(row => row.entity_id === 'scope-a-portal' && row.action === 'Send Notification');
+    const actionNotificationAudit = auditRowsA.find(row => row.operation_id === sendOperation
+      && row.entity_id === 'scope-a-portal' && row.action === 'Send Notification');
     assert.ok(actionNotificationAudit,
       'the real Teams send route must retain its notification audit event inside the selected scope');
-    assert.match(actionNotificationAudit.new_value.body, /Action link: \[redacted action URL\]/,
-      'scoped audit history must replace the bearer action URL embedded in notification text');
-    assert(!JSON.stringify(actionNotificationAudit).includes(actionA.action_url),
-      'scoped audit history must not reveal the bearer action URL embedded in notification text');
+    assert.equal(actionNotificationAudit.new_value.id, actionSend.notification_id);
+    assert.equal(actionNotificationAudit.new_value.actionReference, actionA.id);
+    assert.equal(actionNotificationAudit.new_value.recipient_employee_id, employeeA.id);
+    assert.equal(actionNotificationAudit.new_value.body, undefined);
+    assert(!JSON.stringify(actionNotificationAudit).includes(actionA.token),
+      'the audited delivery receipt must exclude the action credential');
 
     const auditReadAV1 = await getScoped('/api/v1/audit-logs', token, 'org-default', 'legal-default');
     assert.equal(auditReadAV1.status, 200, 'the versioned audit-history route must return a scoped authorized history');
@@ -5025,12 +5275,15 @@ await withDisposableDatabase(async (pool, databaseUrl) => {
 
     const teamsReadA = await getScoped('/api/integrations/teams-user-links', token, 'org-default', 'legal-default');
     const teamsRowsA = await teamsReadA.json();
-    assert(teamsRowsA.some(row => row.teams_user_id === 'scope-a-teams-user'));
+    const teamsRowA = teamsRowsA.find(row => row.id === teamsA.id);
+    assert.equal(teamsRowA?.teams_user_id, teamsAUpdate.teams_user_id);
+    assert.equal(teamsRowA?.status, 'Disabled');
+    assert.equal(teamsRowA?.provenance_reference, undefined);
     assert(!teamsRowsA.some(row => row.teams_user_id === 'scope-b-teams-user'));
     const teamsReadB = await getScoped('/api/integrations/teams-user-links', multiScopeToken, 'org-scope-beta', 'legal-scope-beta');
     const teamsRowsB = await teamsReadB.json();
     assert(teamsRowsB.some(row => row.teams_user_id === 'scope-b-teams-user'));
-    assert(!teamsRowsB.some(row => row.teams_user_id === 'scope-a-teams-user'));
+    assert(!teamsRowsB.some(row => row.id === teamsA.id || row.teams_user_id === teamsAUpdate.teams_user_id));
 
     for (const path of [
       '/api/audit-logs', '/api/v1/audit-logs', '/api/import-export-logs', '/api/v1/import-export-logs',
@@ -5170,6 +5423,8 @@ await withDisposableDatabase(async (pool) => {
         'Consultant','Legacy','US','legacy-link-director','Active','org-default','legal-default')`);
     await client.query(`insert into identity_provider_links (id,employee_id,provider,provider_subject,provider_upn,status)
       values ('legacy-link-id','legacy-link-employee','entra','legacy-provider-subject','legacy-provider@example.test','Linked')`);
+    await client.query(`insert into teams_user_links (id,employee_id,teams_user_id,teams_upn,teams_tenant_id,status)
+      values ('legacy-teams-link','legacy-link-employee','legacy-teams-account','legacy-teams@example.test','legacy-teams-tenant','Pending')`);
     await client.query('commit');
   } catch (error) {
     await client.query('rollback').catch(() => {});
@@ -5227,6 +5482,14 @@ await withDisposableDatabase(async (pool) => {
   ], 'migration 038 must preserve existing scoped and null-scope audit rows without rewriting their ownership');
   const upgradedIdentityLink = await pool.query(`select id,provider_subject,provider_upn,provenance_reference
     from identity_provider_links where id='legacy-link-id'`);
+  const {rows: [upgradedTeamsLink]} = await pool.query(`select id,teams_user_id,teams_upn,teams_tenant_id,status,provenance_reference
+    from teams_user_links where id='legacy-teams-link'`);
+  const {provenance_reference: teamsReference, ...legacyTeamsValues} = upgradedTeamsLink;
+  assert.match(teamsReference, /^teams-link-ref-[0-9a-f-]{36}$/);
+  assert.deepEqual(legacyTeamsValues, {id: 'legacy-teams-link', teams_user_id: 'legacy-teams-account',
+    teams_upn: 'legacy-teams@example.test', teams_tenant_id: 'legacy-teams-tenant', status: 'Pending'});
+  await assert.rejects(pool.query(`update teams_user_links set provenance_reference='synthetic-replacement'
+    where id='legacy-teams-link'`), error => error.code === '23514');
   assert.equal(upgradedIdentityLink.rowCount, 1, 'the identity-link upgrade fixture remains present');
   assert.equal(upgradedIdentityLink.rows[0].id, 'legacy-link-id');
   assert.equal(upgradedIdentityLink.rows[0].provider_subject, 'legacy-provider-subject',

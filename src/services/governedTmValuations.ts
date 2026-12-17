@@ -3,6 +3,8 @@ import { validTmValuationPolicy, calculateTmEntry } from '../../shared/governed-
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
+import {commercialReviewNextBefore,commercialReviewPageQuery,commercialReviewStatus,type CommercialReviewPage,commercialWithdrawalFields,confirmCommercialWithdrawal,type CommercialWithdrawalCommand} from './commercialReviewTiming';
+import {commercialReviewDelegationEvidence,commercialReviewDelegationReference,validCommercialReviewDelegationHistory,commercialStageDeadline,commercialStageDueMinutes,commercialStageNoticeHistory,commercialStageNoticeSettings,type CommercialStageNoticeSettings} from './commercialReviewTiming';
 const uuid = z.string().uuid(),
   id = z.string().min(1).max(200),
   date = z.string().date(),
@@ -162,6 +164,24 @@ export type TmSource = z.infer<typeof source>;
 export type TmValuation = z.infer<typeof valuation>;
 export type TmPolicyCommand = z.infer<typeof pc>;
 export type TmValuationCommand = z.infer<typeof vc>;
+const reviewTerms=z.object({effectiveFrom:date,definition:policy.shape.definition}).strict();
+const reviewPrior=reviewTerms.extend({id:uuid,sequence:z.number().int().positive()});
+const valuationPolicyReview=z.object({
+  id:uuid,engagementId:id,policyId:uuid,publishedPolicyId:uuid.nullable(),owns:z.boolean(),canDecide:z.boolean(),
+  status:commercialReviewStatus,...commercialWithdrawalFields,stage:z.number().int().min(0).max(9).nullable(),
+  stageDeadline:commercialStageDeadline,stageNoticeHistory:commercialStageNoticeHistory,delegations:commercialReviewDelegationEvidence,
+  terms:reviewTerms,previousPolicy:z.union([reviewPrior,z.object({}).strict().transform(()=>null)]),reason,
+  history:z.array(z.object({sequence:z.number().int().min(0).max(10),outcome:z.enum(['Submitted','Approved','Rejected']),
+    actorId:uuid,role:z.string().min(1),reason,createdAt:z.string().datetime({offset:true}).optional(),
+    delegationBindingId:commercialReviewDelegationReference}).strict()).max(11),
+}).strict();
+const valuationPolicyReviewWorkspace=z.object({currentPolicyId:uuid.nullable(),latestPolicyId:uuid.nullable(),
+  today:date,canPropose:z.boolean(),latestStageDueMinutes:commercialStageDueMinutes,latestStageNotices:commercialStageNoticeSettings,
+  nextBefore:commercialReviewNextBefore,drafts:z.array(valuationPolicyReview.refine(validCommercialReviewDelegationHistory)).max(20)}).strict();
+type ReviewPerson={userId:string;role:string};
+type ReviewConfiguration={expectedPolicyId:string|null;effectiveFrom:string;enabled:boolean;owner:ReviewPerson;stages:ReviewPerson[];reason:string;stageDueMinutes?:number;stageNotices?:CommercialStageNoticeSettings};
+export type TmPolicyReview=z.infer<typeof valuationPolicyReview>;
+export type TmPolicyReviewWorkspace=z.infer<typeof valuationPolicyReviewWorkspace>;
 const canonical = (value: unknown) =>
     JSON.stringify(value, (_k, v) =>
       v && typeof v === 'object' && !Array.isArray(v)
@@ -227,12 +247,64 @@ const call = async (
   return v.data;
 };
 export { captureRateContext };
+const reviewEndpoint=(engagementId:string)=>{
+  if (!id.safeParse(engagementId).success) return bad();
+  return '/engagements/'+encodeURIComponent(engagementId)+'/valuation-policy-reviews';
+};
+const reviewAction=(engagementId:string,draftId:string,action:'submit'|'decide'|'publish'|'withdrawals')=>{
+  if (!uuid.safeParse(draftId).success) return bad();
+  return reviewEndpoint(engagementId)+'/'+draftId+'/'+action;
+};
+const reviewReceipt=(raw:unknown,engagementId:string,draftId:string)=>{
+  const parsed=valuationPolicyReview.extend(envelope).refine(validCommercialReviewDelegationHistory).safeParse(raw);
+  if (!parsed.success || parsed.data.engagementId!==engagementId || parsed.data.id!==draftId) return bad();
+  const {ownerKey,actorUserId,activeRole,organizationId,legalEntityId,serverDate,calculationVersion,...review}=parsed.data;
+  return review;
+};
+export const tmPolicyReviews={
+  load:async(engagementId:string,c:RateContext|null,page?:CommercialReviewPage)=>{
+    const raw=await call('GET',reviewEndpoint(engagementId)+commercialReviewPageQuery(page),c);
+    const parsed=z.object({...envelope,...valuationPolicyReviewWorkspace.shape}).strict().safeParse(raw);
+    if (!parsed.success || parsed.data.drafts.some(row=>row.engagementId!==engagementId)) return bad();
+    const {currentPolicyId,latestPolicyId,today,canPropose,latestStageDueMinutes,latestStageNotices,nextBefore,drafts}=parsed.data;
+    return {currentPolicyId,latestPolicyId,today,canPropose,latestStageDueMinutes,latestStageNotices,nextBefore,drafts};
+  },
+  configure:async(engagementId:string,input:ReviewConfiguration,c:RateContext|null)=>{
+    const raw=await call('POST',reviewEndpoint(engagementId)+'/policy',c,false,false,input);
+    const parsed=z.object({...envelope,id:uuid}).strict().safeParse(raw);
+    if (!parsed.success) return bad();
+    return parsed.data.id;
+  },
+  save:async(input:TmPolicyCommand,draftId:string,expectedPolicyId:string,c:RateContext|null)=>{
+    if (!pc.safeParse(input).success || !uuid.safeParse(draftId).success || !uuid.safeParse(expectedPolicyId).success) return bad();
+    const {engagementId,...policy}=input;
+    const review=reviewReceipt(await call('POST',reviewEndpoint(engagementId),c,true,true,{draftId,expectedPolicyId,policy}),engagementId,draftId);
+    if (review.policyId!==expectedPolicyId || (review.previousPolicy?.id??null)!==input.expectedLatestId ||
+        review.terms.effectiveFrom!==input.effectiveFrom || canonical(review.terms.definition)!==canonical(input.definition) ||
+        review.reason!==input.reason) return bad();
+    return review;
+  },
+  submit:async(engagementId:string,draftId:string,requestId:string,c:RateContext|null)=>
+    reviewReceipt(await call('POST',reviewAction(engagementId,draftId,'submit'),c,true,true,{requestId}),engagementId,draftId),
+  decide:async(engagementId:string,draftId:string,input:{requestId:string;expectedStage:number;outcome:'Approved'|'Rejected';reason:string},c:RateContext|null)=>
+    reviewReceipt(await call('POST',reviewAction(engagementId,draftId,'decide'),c,false,false,input),engagementId,draftId),
+  withdraw:async(engagementId:string,draftId:string,command:CommercialWithdrawalCommand,c:RateContext|null)=>{
+    const raw=await call('POST',reviewAction(engagementId,draftId,'withdrawals'),c,true,true,command);
+    return confirmCommercialWithdrawal(reviewReceipt(raw,engagementId,draftId),draftId,command);
+  },
+  publish:async(engagementId:string,draftId:string,c:RateContext|null)=>{
+    const raw=await call('POST',reviewAction(engagementId,draftId,'publish'),c,true,true,{});
+    const parsed=z.object({...envelope,publishedPolicyId:uuid}).strict().safeParse(raw);
+    if (!parsed.success) return bad();
+    return parsed.data.publishedPolicyId;
+  },
+};
 const policyPage = async (engagementId: string, c: RateContext | null, beforeSequence?: number) => {
   const q = new URLSearchParams({ engagementId });
   if (beforeSequence !== undefined) q.set('beforeSequence', String(beforeSequence));
   const raw = await call('GET', '/policies?' + q, c);
   const p = z
-    .object({ ...envelope, engagementId: id, policies: z.array(policy).max(20), truncated: z.boolean() })
+    .object({ ...envelope, engagementId: id, policies: z.array(policy).max(20), truncated: z.boolean(), publicationReviewPolicyId:uuid.optional() })
     .strict()
     .safeParse(raw);
   if (
@@ -272,7 +344,118 @@ const sourcePage = async (engagementId: string, c: RateContext | null, after?: T
     return bad();
   return p.data;
 };
+const baseCurrencyCode=z.string().regex(/^[A-Z]{3}$/);
+const basePrecision=z.number().int().min(0).max(4);
+const baseRounding=z.enum(['HALF_UP','HALF_EVEN','DOWN']);
+const baseRate=z.object({
+  id:uuid, revision:z.number().int().positive(), rate:z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,12})?$/),
+  rateOn:date, fromCurrency:baseCurrencyCode, toCurrency:baseCurrencyCode, sourceReference:z.string().min(1),
+}).strict();
+const baseValuation=z.object({
+  id:uuid, valuationId:uuid, rateId:uuid, revision:z.number().int().positive(), previousId:uuid.nullable(),
+  precision:basePrecision, rounding:baseRounding, rateEvidence:baseRate,
+  result:z.object({version:z.literal('tm-base-valuation/1'), currency:baseCurrencyCode,
+    billable:z.string().regex(/^\d+(\.\d{1,4})?$/), cost:z.string().regex(/^\d+(\.\d{1,4})?$/),
+    margin:z.string().regex(/^-?\d+(\.\d{1,4})?$/)}).strict(),
+  actorId:uuid, activeRole:z.string().min(1), requestId:uuid, reason, createdAt:instant,
+}).strict().refine(v => v.rateEvidence.id===v.rateId && v.result.currency===v.rateEvidence.toCurrency);
+const baseValuationCommand=z.object({
+  requestId:uuid,rateId:uuid,previousId:uuid.nullable(),precision:basePrecision,rounding:baseRounding,reason,
+}).strict();
+export type TmBaseValuation = z.infer<typeof baseValuation>;
+export type TmBaseValuationCommand = z.infer<typeof baseValuationCommand>;
+const baseCurrencyPath=(valuation:TmValuation)=>'/valuations/'+uuid.parse(valuation.id)+'/base-currency';
+const rateMatches=(rate:z.infer<typeof baseRate>,v:TmValuation) =>
+  rate.fromCurrency===v.result.currency && rate.rateOn===v.sourceEvidence.workDate && rate.fromCurrency!==rate.toCurrency;
+const unsignedPeriodAmount=z.string().regex(/^\d+(\.\d+)?$/);
+const periodTotal=z.object({
+  currency:baseCurrencyCode,entryCount:z.string().regex(/^[1-9]\d*$/),hours:unsignedPeriodAmount,
+  billable:unsignedPeriodAmount,cost:unsignedPeriodAmount,margin:z.string().regex(/^-?\d+(\.\d+)?$/),
+  marginPercent:z.string().regex(/^-?\d+\.\d{2}$/).nullable(),
+}).strict();
+export type TmPeriodTotal=z.infer<typeof periodTotal>;
+export type TmRetainedPeriodRef={id:string; engagementId:string; start:string; end:string; sequence:number};
+const basePeriodKey=z.string().regex(/^[a-f0-9]{64}$/);
+const basePeriodSummary=z.object({
+  version:z.literal('tm-base-period/1'),sourceCount:z.number().int().positive(),
+  missingBaseProfiles:z.number().int().nonnegative(),missingConversions:z.number().int().nonnegative(),
+  totals:z.array(periodTotal),
+}).strict().refine(v=>{
+  const missing=v.missingBaseProfiles+v.missingConversions;
+  return missing<=v.sourceCount && (missing>0 ? !v.totals.length :
+    v.totals.reduce((sum,row)=>sum+BigInt(row.entryCount),0n)===BigInt(v.sourceCount)
+    && new Set(v.totals.map(row=>row.currency)).size===v.totals.length
+    && v.totals.every(row=>(row.marginPercent===null)===!/[1-9]/.test(row.billable)));
+});
+const retainedBasePeriod=z.object({
+  id:uuid,revision:z.number().int().positive(),previousId:uuid.nullable(),evidenceKey:basePeriodKey,
+  summary:basePeriodSummary,actorId:uuid,activeRole:z.string().min(1),createdAt:instant,
+}).strict().refine(v=>v.summary.totals.length>0 && (v.revision===1)===(v.previousId===null));
+const basePeriodEndpoint=(p:TmRetainedPeriodRef)=>{
+  const {id,engagementId,start,end,sequence}=p;
+  const query=new URLSearchParams({engagementId,start,end,sequence:String(sequence)});
+  return {path:'/period-versions/'+uuid.parse(id)+'/base-currency',query};
+};
 export const governedTmValuations = {
+  inspectBasePeriod:async (p:TmRetainedPeriodRef,c:RateContext,revision?:number)=>{
+    const {path,query}=basePeriodEndpoint(p);
+    if(revision!==undefined) query.set('revision',String(revision));
+    const raw=await call('GET',path+'?'+query,c);
+    const parsed=z.object({...envelope,periodId:uuid,
+      preview:z.object({coverage:basePeriodSummary,evidenceKey:basePeriodKey.nullable()}).strict(),
+      retained:retainedBasePeriod.nullable(),
+    }).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.periodId!==p.id ||
+      Boolean(parsed.data.preview.evidenceKey)!==Boolean(parsed.data.preview.coverage.totals.length) ||
+      (revision!==undefined && parsed.data.retained?.revision!==revision)) return bad();
+    return parsed.data;
+  },
+  retainBasePeriod:async (p:TmRetainedPeriodRef,key:string,c:RateContext)=>{
+    const {path,query}=basePeriodEndpoint(p);
+    const raw=await call('POST',path+'?'+query,c,true,false,{evidenceKey:basePeriodKey.parse(key)});
+    const parsed=z.object({...envelope,periodId:uuid,retained:retainedBasePeriod,replayed:z.boolean()}).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.periodId!==p.id || parsed.data.retained.evidenceKey!==key) return bad();
+    return parsed.data;
+  },
+  basePeriodMembers:async (p:TmRetainedPeriodRef,snapshotId:string,offset:number,c:RateContext)=>{
+    const {path,query}=basePeriodEndpoint(p);
+    query.set('offset',String(offset));
+    const raw=await call('GET',path+'/'+uuid.parse(snapshotId)+'/members?'+query,c);
+    const model=z.object({
+      valuationId:uuid, workDate:date, baseProfileId:uuid, baseCurrency:baseCurrencyCode,
+      baseValuationId:uuid.nullable(),rateId:uuid.nullable(),
+      hours:unsignedPeriodAmount,billable:unsignedPeriodAmount,cost:unsignedPeriodAmount,
+    }).strict().refine(x=>Boolean(x.baseValuationId)===Boolean(x.rateId));
+    const parsed=z.object({...envelope,periodId:uuid,snapshotId:uuid,offset:z.number().int().nonnegative(),
+      count:z.number().int().positive(),members:z.array(model).max(25)}).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.periodId!==p.id || parsed.data.snapshotId!==snapshotId || parsed.data.offset!==offset ||
+      parsed.data.members.length!==Math.min(25,Math.max(0,parsed.data.count-offset)) ||
+      parsed.data.members.some(m=>m.workDate<p.start || m.workDate>p.end)) return bad();
+    return parsed.data;
+  },
+  baseCurrency:async (v:TmValuation,c:RateContext,before?:number)=>{
+    const raw=await call('GET', baseCurrencyPath(v)+(before===undefined?'':'?before='+String(before)),c);
+    const parsed=z.object({...envelope, valuationId:uuid,
+      offer:z.object({baseCurrency:baseCurrencyCode,rate:baseRate.nullable()}).strict().nullable(),
+      versions:z.array(baseValuation).max(20),nextBefore:z.number().int().positive().nullable(),
+    }).strict().safeParse(raw);
+    if(!parsed.success || parsed.data.valuationId!==v.id ||
+      (parsed.data.offer?.rate && (!rateMatches(parsed.data.offer.rate,v) || parsed.data.offer.rate.toCurrency!==parsed.data.offer.baseCurrency)) ||
+      parsed.data.versions.some(row=>row.valuationId!==v.id || !rateMatches(row.rateEvidence,v))) return bad();
+    return parsed.data;
+  },
+  retainBaseCurrency:async (v:TmValuation,input:TmBaseValuationCommand,c:RateContext)=>{
+    const command=baseValuationCommand.parse(input);
+    const raw=await call('POST',baseCurrencyPath(v),c,true,false,command);
+    const parsed=z.object({...envelope,baseValuation,replayed:z.boolean()}).strict().safeParse(raw);
+    if(!parsed.success) return bad();
+    const {baseValuation:row,replayed}=parsed.data;
+    if(row.valuationId!==v.id || !rateMatches(row.rateEvidence,v) || row.requestId!==command.requestId ||
+      row.rateId!==command.rateId || row.previousId!==command.previousId || row.precision!==command.precision ||
+      row.rounding!==command.rounding || row.reason!==command.reason || row.actorId!==parsed.data.actorUserId ||
+      row.activeRole!==c.activeRole) return bad();
+    return {row,replayed};
+  },
   projectBudgets: async (periodId:string, engagementId:string, start:string, end:string, sequence:number, c:RateContext) => {
     const query = new URLSearchParams({engagementId, start, end, sequence:String(sequence)});
     const raw = await call('GET', '/period-versions/'+periodId+'/project-budgets?'+query, c);
@@ -391,21 +574,6 @@ export const governedTmValuations = {
       query.set('includeMembershipKey', 'true');
       raw = await call('GET', '/period-summary?' + query, c);
     }
-    const unsigned = z.string().regex(/^\d+(?:\.\d+)?$/);
-    const row = z
-      .object({
-        currency: z.string().regex(/^[A-Z]{3}$/),
-        entryCount: z.string().regex(/^[1-9]\d*$/),
-        hours: unsigned,
-        billable: unsigned,
-        cost: unsigned,
-        margin: z.string().regex(/^-?\d+(?:\.\d+)?$/),
-        marginPercent: z
-          .string()
-          .regex(/^-?\d+\.\d{2}$/)
-          .nullable(),
-      })
-      .strict();
     const schema = z
       .object({
         ...envelope,
@@ -413,7 +581,7 @@ export const governedTmValuations = {
         engagementId: id,
         start: date,
         end: date,
-        totals: z.array(row),
+        totals: z.array(periodTotal),
         membershipKey: z.string().regex(/^[0-9a-f]{64}$/),
         id: uuid.optional(),
         sequence: z.number().int().positive().optional(),
@@ -457,6 +625,7 @@ export const governedTmValuations = {
       morePolicies: p.truncated,
       moreSources: s.truncated,
       serverDate: p.serverDate,
+      ...(p.publicationReviewPolicyId?{publicationReviewPolicyId:p.publicationReviewPolicyId}:{}),
     };
   },
   policy: async (d: TmPolicyCommand, c: RateContext | null, receipt = false) => {

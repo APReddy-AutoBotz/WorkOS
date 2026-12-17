@@ -1,6 +1,8 @@
+import {reportBillingEligibilityConflict} from '../integrations/billing-eligibility-conflict.mjs';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {billingIssuanceAuditValue} from './billing-issuance-audit.mjs';
 
 export const serviceIssueGrant='commercial.service_units.issue';
 export const serviceIssueCommand=z.object({reviewId:z.string().uuid(),reason:z.string().trim().min(3).max(1000)}).strict();
@@ -22,7 +24,9 @@ export async function serviceUnitRegister(client,req,command,audit) {
   const prior=await receipt();
   if (prior) {
     if (command && (command.reason!==prior.reason || command.reviewId!==prior.reviewId || prior.actorId!==req.user.sub || prior.activeRole!==req.user.activeRole))
-      fail(409,'SERVICE_ALREADY_REGISTERED','This receipt already has a billing decision.');
+      return reportBillingEligibilityConflict(client,req,'MANAGED_SERVICE_UNIT',[prior.eventId,command],{
+        error:{code:'SERVICE_ALREADY_REGISTERED',message:'This receipt already has a billing decision.'},
+      });
     return {receipt:prior,charge:null};
   }
   const args=[...scope,reviewId];
@@ -41,7 +45,8 @@ export async function serviceUnitRegister(client,req,command,audit) {
   if (!event.rowCount) fail(409,'SERVICE_INELIGIBLE','Accepted service evidence and billable contract terms are required.');
   const issued=await receipt();
   await audit(client,req,{module:'Commercial Drafting',action:'Issue Service Unit Charge',entityType:'Billing Eligibility Event',entityId:event.rows[0].id,
-    oldValue:null,newValue:{eventId:issued.eventId,itemId:issued.itemId},source:'Web',reason:'Registration reason retained in protected billing evidence.',
+    oldValue:null,newValue:await billingIssuanceAuditValue(client,issued,req.organizationScope),source:'Web',
+    reason:'Registration reason retained in protected billing evidence.',
     details:'Registered an accepted service unit charge.'});
   return {receipt:issued,charge:null};
 }

@@ -23,3 +23,17 @@ export const invoiceExportInboxRows = async (c, r, { after = null, id = null } =
     )
   ).rows;
 };
+
+export async function invoiceExportSuccessReceiptRows(c, r, { id }) {
+  const { rows } = await c.query(`
+    select s.recipient_id as id,s.event_id as "eventId",e.event_key as "eventKey",
+      e.policy_class as "policyClass",s.operation_id as "operationId",s.template_id as "templateId",
+      s.locale,s.reasons
+    from invoice_success_channel_sources s
+    join invoice_export_notice_events e on e.id=s.source_id
+    join invoice_draft_batches b on b.id=s.batch_id
+    where (s.recipient_id,s.user_id,s.organization_id,s.legal_entity_id)=($1,$2,$3,$4)
+      and invoice_success_recipient_visible(e,b,$2,$5)
+  `, [id, r.user.sub, r.organizationScope.organizationId, r.organizationScope.legalEntityId, r.user.activeRole]);
+  return rows;
+}

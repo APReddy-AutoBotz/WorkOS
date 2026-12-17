@@ -18,7 +18,7 @@ WOS-RES-004 uses available capacity after approved leave for converting percenta
 
 Assignment dates and overlap are server validated. Warning/block thresholds are configurable. Material changes may create approval records.
 
-For WOS-RES-004, distribute a fixed hours total over the full assignment range using each day's available capacity after approved leave. Zero-capacity days receive zero. If capacity is unknown, or the whole range has zero capacity for a positive total, the distribution is unavailable. Round cumulative shares half-up to six decimal hours or the submitted total's precision, whichever is finer. Daily shares sum to the submitted total. Live forecast checkpoints recalculate those shares over the original assignment dates when capacity changes. Save the original unit and exact total in the assignment version. At save or approval, use the full range’s available hours to calculate the percentage used by existing overlap rules. Round this compatibility value upward to twelve decimal places.
+For WOS-RES-004, distribute a fixed hours total over the full assignment range using each day's available capacity after approved leave. Zero-capacity days receive zero. If capacity is unknown, or the whole range has zero capacity for a positive total, the distribution is unavailable. Round cumulative shares half-up to six decimal hours or the submitted total's precision, whichever is finer. Daily shares sum to the submitted total. Live forecast checkpoints recalculate those shares over the original assignment dates when capacity changes. Save the original unit and exact total in the assignment version. At save or approval, use the full rangeâ€™s available hours to calculate the percentage used by existing overlap rules. Round this compatibility value upward to twelve decimal places.
 
 ## Utilization
 
@@ -27,6 +27,8 @@ In production planning, annual available hours sum daily capacity for the calend
 - Planned: effective assignment load divided by effective capacity.
 - Actual: approved included work divided by effective available capacity.
 - Forecast: future approved/planned assignments over configured horizons.
+
+Employee self-service shows current planned load for the UTC date from the server. It uses the same effective capacity, dated project authority and fixed-hours distribution as planning. If a required source is unavailable in the worker scope, the combined load is unavailable. Eligible capacity of zero has no utilization percentage. Assignment cards display the original unit.
 
 Reports identify bench, underload, overload, unstaffed demand and roll-off using explicit thresholds and as-of dates.
 

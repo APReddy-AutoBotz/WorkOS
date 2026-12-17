@@ -6,7 +6,7 @@ import { applyPersistedTerminology, getConfiguredTerminologyValue, productConfig
 import { displayEntityType, termHelpText, termPlural, termPluralTitle, termTitle } from '../src/config/terminology.ts';
 import { getReportExportOptions } from '../src/lib/reportExport.ts';
 import { loadRuntimeTerminology } from '../src/config/RuntimeTerminology.tsx';
-import { getOrganizationScope, getToken } from '../src/services/apiClient.ts';
+import { clearOrganizationScope, getOrganizationScope, getToken, selectOrganizationScope } from '../src/services/apiClient.ts';
 
 // The real runtime captures the current actor, permissions, token and scope before its first await.
 // Supply an actual synthetic session so failure/ownership tests exercise fetching rather than an early exit.
@@ -61,7 +61,9 @@ assert.deepEqual(resolveTerminologyValue({ VITE_TERM_EMPLOYEE:'person', VITE_TER
   { singular:'person', plural:'people', helpText:'Approved label.' }, 'explicit plural and help environment overrides are authoritative');
 
 applyPersistedTerminology(synthetic);
+setRuntimeUser({...runtimeUser,permissions:['reports.export','employees.view','projects.view','timesheets.submit']});
 const reports = getReportExportOptions();
+setRuntimeUser(runtimeUser);
 assert.match(reports.find(option => option.id === 'master_emp').title, /Scope Alpha Employee 0/);
 assert.match(reports.find(option => option.id === 'master_prj').description, /scope alpha engagement 6/);
 assert.match(reports.find(option => option.id === 'timesheet_logs').title, /Scope Alpha Worklog 8/);
@@ -238,6 +240,62 @@ try {
     assert.deepEqual([...sessionValues], beforeSession, 'even a current scoped 401 never invokes the global logout flow');
     assert.equal(window.location.href, '/terminology');
   }
+
+  // The scope picker uses the same tab authority as the terminology loader.
+  const target = {...runtimeScope,legalEntityId:'synthetic-new-entity'};
+  const switches = [];
+  window.dispatchEvent = event => { switches.push(event.type); return true; };
+  for (const [reason, change] of runtimeContextChanges) {
+    for (const status of [200,401]) {
+      resetRuntimeSession();
+      const response = deferredRuntime();
+      globalThis.fetch = async (url, init) => {
+        assert.equal(url,'/api/auth/organization-scopes');
+        assert.equal(init.method,'GET');
+        assert.equal(init.headers['X-Legal-Entity-Id'],runtimeScope.legalEntityId);
+        return response.promise;
+      };
+      const pending = selectOrganizationScope(target);
+      change();
+      const replacement = [...sessionValues];
+      response.resolve(Response.json([target],{status}));
+      assert.equal(await pending,null,reason + ' invalidates a pending selection');
+      assert.deepEqual([...sessionValues],replacement);
+      assert.equal(window.location.href,'/terminology');
+    }
+  }
+  assert.equal(switches.includes('workos:organization-scope-changed'),false);
+  resetRuntimeSession();
+  globalThis.fetch = async () => Response.json([{...target,organizationId:'synthetic-other'}]);
+  await assert.rejects(selectOrganizationScope(target),/not authorized/);
+  assert.deepEqual(getOrganizationScope(),runtimeScope);
+  globalThis.fetch = async () => Response.json([{...target,legalEntityId:null}]);
+  await assert.rejects(selectOrganizationScope(target));
+  assert.deepEqual(getOrganizationScope(),runtimeScope);
+  const old = deferredRuntime();
+  globalThis.fetch = () => old.promise;
+  const stale = selectOrganizationScope(target);
+  globalThis.fetch = async () => Response.json([runtimeScope]);
+  assert.deepEqual(await selectOrganizationScope(runtimeScope),runtimeScope);
+  old.resolve(Response.json([target]));
+  assert.equal(await stale,null,'a newer choice of the current scope supersedes the earlier choice');
+  assert.deepEqual(getOrganizationScope(),runtimeScope);
+
+  clearOrganizationScope();
+  const obsolete = deferredRuntime();
+  globalThis.fetch = () => obsolete.promise;
+  const discarded = selectOrganizationScope(target);
+  clearOrganizationScope();
+  obsolete.resolve(Response.json([target]));
+  assert.equal(await discarded,null,'clearing even an empty selection invalidates automatic selection');
+  assert.equal(getOrganizationScope(),null);
+  resetRuntimeSession();
+  globalThis.fetch = async () => Response.json({error:'expired'},{status:401});
+  await assert.rejects(selectOrganizationScope(target));
+  assert.equal(getToken(),null);
+  assert.equal(getOrganizationScope(),null);
+  assert.equal(window.location.href,'/login','a current selection still handles session expiry');
+  console.log('Scope validation passed across 12 ownership changes, late 200/401, malformed or foreign scope, replacement choice, clear and expiry.');
 } finally {
   globalThis.fetch = originalFetch;
   globalThis.window = runtimeWindow;

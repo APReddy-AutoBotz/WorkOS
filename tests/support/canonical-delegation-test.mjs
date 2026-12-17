@@ -24,11 +24,16 @@ export const prepareDelegationInputs=async(request,fx)=>{
  const ids=fx.identities;await prepareStagedWork(request,ids,fx.today);await adoptActualInputs(request,fx.today);await adoptStagedPolicy(request,ids,fx.today,{...stagedDefinition(ids),stageDueMinutes:90,reminderLeadMinutes:15,escalationUserId:ids.requester.id});const assignment=await createApprovalAssignment(request,fx);const assignmentPolicy=await adoptAssignmentApproval(request,fx,{...assignmentApprovalDefinition(ids),creationRequired:true});await adoptLeavePolicy(request,fx);
  return{assignment,assignmentPolicy};
 };
-export const createDelegationSources=async(request,fx,inputs)=>{
- const ids=fx.identities,work=(await submitStagedWork(request,ids.reader,fx.today,{entries:[{work_type:'Project Work',project_id:f.projectId,category_code:'BILL',work_date:fx.today,hours:'4',billable:true,remark:'Synthetic delegated four retained hours',evidence_url:'https://example.test/work/delegated',work_reference:'SYN-DELEGATED'}]})).instance;
+export const createAssignmentDelegationSources=async(request,fx,inputs)=>{
+ const ids=fx.identities;
  const material=delegationOk(await proposeAssignment(request,fx,(await getAssignmentApprovalSource(request,inputs.assignment.id)).body.source),201).instance;
  const creation=delegationOk(await request(ab+'/creations',{method:'POST',identity:ids.requester,body:{expectedOwnerKey:await readApprovalOwner(request,ids.requester),expectedPolicyId:inputs.assignmentPolicy.id,employeeId:f.ownerId,projectId:f.projectId,definition:{role:null,quantityUnit:'percentage',quantityExact:'20',startsOn:fx.today,endsOn:fx.today,billable:false,status:'Active',comment:'Synthetic delegated creation'},reason:'Synthetic delegated source request',requestId:randomUUID()}}),201).instance;
- const leave=(await createLeave(request,fx)).instance;return[['Work',work],['Material',material],['Creation',creation],['Leave',leave]];
+ return [['Material',material],['Creation',creation]];
+};
+export const createDelegationSources=async(request,fx,inputs)=>{
+ const ids=fx.identities,work=(await submitStagedWork(request,ids.reader,fx.today,{entries:[{work_type:'Project Work',project_id:f.projectId,category_code:'BILL',work_date:fx.today,hours:'4',billable:true,remark:'Synthetic delegated four retained hours',evidence_url:'https://example.test/work/delegated',work_reference:'SYN-DELEGATED'}]})).instance;
+ const assignments=await createAssignmentDelegationSources(request,fx,inputs);
+ const leave=(await createLeave(request,fx)).instance;return[['Work',work],...assignments,['Leave',leave]];
 };
 export const canonicalSnapshot=async(pool,tables)=>Object.fromEntries(await Promise.all(tables.map(async t=>[t,(await pool.query(`select to_jsonb(x)v from ${t} x order by to_jsonb(x)::text`)).rows])));
 export const proveDelegationFlow=async({pool,request,fx,hooks={}})=>{

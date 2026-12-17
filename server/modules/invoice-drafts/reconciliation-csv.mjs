@@ -135,11 +135,46 @@ export const portfolioReconciliationCsv = (scope, report) => {
     report.reportToken,
   ];
   const charges=!['both','time_and_materials','milestone'].includes(report.source);
+  const combined=report.source==='all';
   if (charges) columns.push('expected_records','exceptions');
-  const rows = [columns, ['REPORT', ...metadata, '', '', '', '',...(charges?['','']:[])]];
+  if (combined) columns.push('billing_source');
+  const extras = [...(charges ? ['', ''] : []), ...(combined ? [''] : [])];
+  const rows = [columns, ['REPORT', ...metadata, '', '', '', '', ...extras]];
   for (const row of report.controls)
-    rows.push(['CONTROL', ...metadata, row.currency, row.boundary, row.lineCount, row.amount,...(charges?[row.expected,row.exceptions]:[])]);
+    rows.push(['CONTROL', ...metadata, row.currency, row.boundary, row.lineCount, row.amount,
+      ...(charges ? [row.expected ?? '', row.exceptions ?? ''] : []), ...(combined ? [row.billingSource] : [])]);
   for (const row of report.totals)
-    rows.push(['REGISTER_STATE', ...metadata, row.currency, row.status, row.lineCount, row.amount,...(charges?['','']:[])]);
+    rows.push(['REGISTER_STATE', ...metadata, row.currency, row.status, row.lineCount, row.amount,
+      ...(charges ? ['', ''] : []), ...(combined ? [row.billingSource] : [])]);
+  if (report.aging) {
+    const {asOf, maxAgeDays, after, next, signals} = report.aging;
+    const agingColumns = ['aging_as_of_date','max_age_days','aging_after','next_aging_cursor','engagement_id',
+      'register_item_id','register_item_version','eligibility_event_id','eligibility_event_version',
+      'eligibility_source_type','eligible_on','age_days','severity','owner','reason','suggested_action'];
+    columns.push(...agingColumns);
+    for (const row of rows.slice(1)) row.push(...Array(agingColumns.length).fill(''));
+    rows.push(['AGING_POLICY', ...metadata, '', '', signals.length, '', ...extras,
+      asOf, maxAgeDays, after ?? '', next ?? '', ...Array(agingColumns.length - 4).fill('')]);
+    for (const signal of signals) {
+      rows.push(['UNBATCHED_AGING', ...metadata, signal.currency, '', '', signal.amount, ...extras,
+        asOf, maxAgeDays, '', '', signal.engagementId, signal.itemId, signal.itemVersion, signal.eventId,
+        signal.eventVersion, signal.sourceType, signal.eligibleOn, signal.ageDays, signal.severity,
+        signal.owner, signal.reason, signal.action]);
+    }
+  }
+  if (report.baseCurrency) {
+    const {fxRateOn,fxPrecision,fxRounding,target,profileId,rates,controls,totals}=report.baseCurrency;
+    const byCurrency=new Map(rates.map(rate=>[rate.currency,rate]));
+    columns.push('base_currency','base_profile_id','fx_rate_date','fx_precision','fx_rounding','fx_rate_id',
+      'fx_rate_revision','fx_rate_source','fx_units_per_source','base_amount');
+    const currencyColumn=columns.indexOf('currency');
+    let control=0, total=0;
+    for (const row of rows.slice(1)) {
+      const amount=row[0]==='CONTROL' ? controls[control++] : row[0]==='REGISTER_STATE' ? totals[total++] : null;
+      const rate=amount===null ? null : byCurrency.get(row[currencyColumn]);
+      row.push(target??'',profileId??'',fxRateOn,fxPrecision,fxRounding,rate?.rateId??'',rate?.revision??'',
+        rate?.sourceReference??'',rate?.rate??'',amount??'');
+    }
+  }
   return rows.map((cells) => cells.map(quoteCsvCell).join(',')).join('\r\n') + '\r\n';
 };

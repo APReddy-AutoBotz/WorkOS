@@ -5,9 +5,10 @@ import {expand} from 'dotenv-expand';
 
 export function publicFrontendEnvironment(environment, mode, production) {
   const exposed = Object.fromEntries(Object.entries(environment).filter(([key]) => key.startsWith('VITE_')));
-  return {...exposed, BASE_URL: '/', MODE: mode, PROD: production, DEV: !production, SSR: false,
+  const resolved = {...exposed, BASE_URL: '/', MODE: mode, PROD: production, DEV: !production, SSR: false,
     VITE_APP_MODE: environment.APP_MODE || exposed.VITE_APP_MODE || 'demo',
     VITE_DISABLE_DEMO_FALLBACK: environment.DISABLE_DEMO_FALLBACK || exposed.VITE_DISABLE_DEMO_FALLBACK || 'false'};
+  return Object.fromEntries(Object.keys(resolved).sort().map(key => [key, resolved[key]]));
 }
 
 export async function loadFrontendEnvironment(root, mode) {

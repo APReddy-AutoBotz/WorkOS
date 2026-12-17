@@ -1,0 +1,12 @@
+{
+  "pullRequest": 741,
+  "base": "3b3b5e07a15f86cb6c88cd7bf303cdbf9367e0c8",
+  "head": "152f58a70d6a68869c8ec5201b008fae58ffbb5c",
+  "testedMerge": "ec67921513b91a1dd10608a9694f6c13be6c252b",
+  "tree": "4b140108eecb79bceb43aba1a1fdd14fa4aef382",
+  "workflowRun": 48507806407,
+  "artifactId": 16385620759,
+  "archiveBytes": 83954888,
+  "archiveSha256": "b1e91b25ed053285da0101b686921830d7f240e0c2ab1d9e3a1d1ad1268da580",
+  "imageConfigDigest": "sha256:83e9e8214fe1e2f9dab7ea81dc17a6313c98e64489d9d90a9978effe1846b723"
+}

@@ -1,6 +1,6 @@
 import {ACTUAL_WORK_VERSION,readActualWorkResult,actualWorkCsv} from '../../shared/actual-work.mjs';
-import {validCapacityRange} from '../../shared/worker-capacity.mjs';
-import {compareCapabilityIds} from '../../shared/workforce-capabilities.mjs';
+import {shiftCapacityDate,validCapacityRange} from '../../shared/worker-capacity.mjs';
+import {compareCapabilityIds,validCapabilityDate} from '../../shared/workforce-capabilities.mjs';
 import {decodeCapacityResult,type CapacityResult} from './workerCapacity';
 import {api,ApiClientError,getOrganizationScope,getToken,type ApiRequestContext} from './apiClient';
 import {authService} from './authService';
@@ -10,6 +10,7 @@ export type ActualResult={calculationVersion:'actual-work/1';employeeId:string;s
 export type ActualWorker={id:string;code:string;name:string;status:string};
 export type ActualEvidence={id:string;sequence:number;requestId:string;createdAt:string;activeRole:string;source:'Web';reason:string;result:ActualResult;artifact:{fileName:string;sha256:string;bytes:number}};
 export type ActualPeriod={worker:ActualWorker;ownerKey:string|null;result:ActualResult};
+export type LatestActualWork={asOfDate:string;period:ActualPeriod|null};
 export type ActualContext=ApiRequestContext&{mode:'own'|'report';identityKey:string;canExport:boolean;isCurrent:()=>boolean};
 export type ActualSelection={employeeId?:string;startsOn:string;endsOn:string;expectedOwnerKey?:string;expectedCapacityToken?:string};
 const identity=()=>{const u=authService.getCurrentUser();return u&&JSON.stringify([u.id,u.employeeId,u.role,u.permissionRole,[...getEffectivePermissions(u)].sort()]);};
@@ -28,6 +29,17 @@ const evidence=(v:unknown,s:ActualSelection):ActualEvidence=>{if(!object(v)||Obj
 const digest=async(text:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)))).map(n=>n.toString(16).padStart(2,'0')).join('');
 const artifact=async(raw:Record<string,unknown>,s:ActualSelection,c:ActualContext)=>{binding(raw,s);if(!text(raw.employeeId))invalid();if(raw.employeeId!==s.employeeId&&c.mode==='report'||typeof raw.csv!=='string'||typeof raw.replayed!=='boolean')invalid();const e=evidence(raw.evidence,{...s,employeeId:String(raw.employeeId)});if(s.employeeId&&e.result.employeeId!==s.employeeId)invalid();if(raw.csv!==actualWorkCsv(c.scope,e.result)||new TextEncoder().encode(raw.csv as string).length!==e.artifact.bytes||await digest(raw.csv as string)!==e.artifact.sha256)invalid();owner(c,true);return{evidence:e,csv:raw.csv as string,replayed:raw.replayed as boolean,ownerKey:raw.ownerKey as string|null};};
 export const actualWorkService={
+ latest:async(c:ActualContext|null):Promise<LatestActualWork>=>{
+   const captured=owner(c);
+   if(captured.mode!=='own')return invalid();
+   const r=await request('GET','/api/v1/my-actual-work/latest',captured);
+   if(typeof r.asOfDate!=='string'||!validCapabilityDate(r.asOfDate))return invalid();
+   if(r.period===null)return{asOfDate:r.asOfDate,period:null};
+   if(!object(r.period))return invalid();
+   const w=worker(r.period.worker),result=decodeActualResult(r.period.result,w.id);
+   if(result.endsOn>r.asOfDate||shiftCapacityDate(result.endsOn,-6)!==result.startsOn)return invalid();
+   return{asOfDate:r.asOfDate,period:{worker:w,ownerKey:r.ownerKey as string,result}};
+ },
  workers:async(after:string|null,c:ActualContext|null)=>{const captured=owner(c);if(captured.mode!=='report')invalid();const r=await request('GET','/api/v1/actual-work/workers'+(after?'?after='+encodeURIComponent(after):''),captured);if(!Array.isArray(r.workers)||r.workers.length>200)invalid();let previous=after??'';const workers=(r.workers as unknown[]).map(v=>{const w=worker(v);if(compareCapabilityIds(w.id,previous)<=0)invalid();previous=w.id;return w;});if(r.nextAfter!==null&&(!text(r.nextAfter)||workers.length!==200||r.nextAfter!==workers.at(-1)?.id))invalid();return{workers,nextAfter:r.nextAfter as string|null};},
  period:async(s:ActualSelection,c:ActualContext|null):Promise<ActualPeriod>=>{const captured=owner(c);selection(s,captured);const q=new URLSearchParams(Object.entries({startsOn:s.startsOn,endsOn:s.endsOn,expectedOwnerKey:s.expectedOwnerKey,expectedCapacityToken:s.expectedCapacityToken}).filter(([,v])=>v!==undefined) as [string,string][]),r=await request('GET',path(captured,s,'period')+'?'+q,captured);binding(r,s);const w=worker(r.worker);if(s.employeeId&&s.employeeId!==w.id)invalid();const result=decodeActualResult(r.result,w.id,s.startsOn,s.endsOn);if(s.expectedCapacityToken&&result.capacity.sourceToken!==s.expectedCapacityToken)invalid();return{worker:w,ownerKey:r.ownerKey as string|null,result};},
  retain:async(s:ActualSelection,sourceToken:string,requestId:string,reason:string,c:ActualContext|null)=>{const captured=owner(c,true);selection(s,captured);if(!hash(sourceToken)||!uuid(requestId)||!reason.trim()||captured.mode==='own'&&!s.expectedOwnerKey)invalid();const r=await request('POST',path(captured,s,'evidence'),captured,{startsOn:s.startsOn,endsOn:s.endsOn,expectedOwnerKey:s.expectedOwnerKey,expectedSourceToken:sourceToken,requestId,reason},true),out=await artifact(r,s,captured);if(out.evidence.requestId!==requestId||out.evidence.reason!==reason.trim()||out.evidence.result.sourceToken!==sourceToken)invalid();return out;},

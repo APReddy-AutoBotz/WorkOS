@@ -67,7 +67,13 @@ export async function verifyNegativeStatement({pool,request,identities,databaseU
     assert.equal(reduced.status,201,JSON.stringify(reduced.body));
     assert.equal(reduced.body.saved.report.movement,'-30');
     assert.equal(reduced.body.saved.reductionExplanation,reductionExplanation);
-    assert.equal((await pool.query("select new_value->>'reductionExplanation' why from audit_logs where entity_id=$1 and action='Signed'",[reduced.body.saved.id])).rows[0].why,reductionExplanation);
+    const {rows:[evidence]}=await pool.query(`select a.new_value,s.reduction_explanation from audit_logs a
+      join commercial_fixed_fee_statements s on s.id::text=a.entity_id where s.id=$1 and a.action='Signed'`,[reduced.body.saved.id]);
+    assert.equal(evidence.reduction_explanation,reductionExplanation);
+    assert.deepEqual(evidence.new_value,{
+      id:reduced.body.saved.id,engagementId:engagement.id,periodId:reduced.body.saved.report.period.id,
+      revision:reduced.body.saved.report.period.revision,version:1,token:reduced.body.saved.token,reductionExplained:true,
+    });
     assert.deepEqual((await dated(path+'?through='+today+'&frequency=Weekly&version=1')).body.saved,signed.body.saved);
   });
 }

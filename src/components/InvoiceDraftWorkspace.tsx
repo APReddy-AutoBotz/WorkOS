@@ -2,9 +2,11 @@ import { milestoneInvoiceItemMatches } from '../../shared/milestone-invoice-sour
 import { milestoneBilling } from '../services/milestoneBilling';
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceDraft, invoiceItemMatches } from '../../shared/invoice-batch-draft.mjs';
+import { InvoiceCancellationReview } from './InvoiceCancellationReview';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
+  canViewInvoiceWorkspace,
   invoiceDrafts,
   type InvoiceDraft,
   type InvoiceDraftDetail,
@@ -37,7 +39,7 @@ async function availableCharges(batch:InvoiceDraft,context:RateContext|null,afte
   const page=await invoiceDrafts.availableInstallments(batch.id,context,after);
   return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:'fixed:'+x.id,label:`Installment ${x.installment} · ${x.dueOn} · ${x.currency} ${x.amount}`}))};
 }
-export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
+export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [batches, setBatches] = useState<InvoiceDraft[]>([]),
     [batchNext, setBatchNext] = useState<string | null>(null),
     [register, setRegister] = useState<RegisterItem[]>([]),
@@ -52,7 +54,6 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     [detail, setDetail] = useState<InvoiceDraftDetail | null>(null),
     [itemId, setItemId] = useState(''),
     [itemReason, setItemReason] = useState(''),
-    [cancelReason, setCancelReason] = useState(''),
     [engagementId, setEngagementId] = useState(''),
     [periodStart, setPeriodStart] = useState(''),
     [periodEnd, setPeriodEnd] = useState(''),
@@ -60,7 +61,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     [ownerId, setOwnerId] = useState(''),
     [ownerRole, setOwnerRole] = useState(''),
     [reason, setReason] = useState(''),
-    [confirmed, setConfirmed] = useState(false),
+    [confirmedChoice, setConfirmedChoice] = useState<Choice | null>(null),
     [pending, setPending] = useState<InvoiceDraftOperation | null>(null),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
@@ -68,6 +69,20 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     generation = useRef(0),
     inFlight = useRef(false),
     context = useRef<RateContext | null>(null);
+  const resetDraft = () => {
+    setEngagementId('');
+    setPeriodStart('');
+    setPeriodEnd('');
+    setPeriodBasis('');
+    setOwnerId('');
+    setOwnerRole('');
+    setReason('');
+    setConfirmedChoice(null);
+  };
+  const resetItem = (next = '') => {
+    setItemId(next);
+    setItemReason('');
+  };
   const clear = (message: string) => {
     ++generation.current;
     context.current = null;
@@ -83,17 +98,8 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     setLoaded(false);
     setSelected('');
     setDetail(null);
-    setItemId('');
-    setItemReason('');
-    setCancelReason('');
-    setEngagementId('');
-    setPeriodStart('');
-    setPeriodEnd('');
-    setPeriodBasis('');
-    setOwnerId('');
-    setOwnerRole('');
-    setReason('');
-    setConfirmed(false);
+    resetItem();
+    resetDraft();
     setPending(null);
     setBusy(false);
     setNotice(message);
@@ -149,6 +155,10 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
   };
   const load = () =>
     void run(async (c) => {
+      setLoaded(false);
+      setConfirmedChoice(null);
+      setDetail(null);
+      resetItem();
       const [b, i, m] = await Promise.all([
         invoiceDrafts.list(c),
         tmBillingEligibility.register(c),
@@ -165,8 +175,6 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
       setMilestoneEnabled(m?.batchSupport === true);
       setLoaded(true);
       setSelected('');
-      setDetail(null);
-      setItemId('');
     });
   const moreBatches = () => {
     if (!batchNext) return;
@@ -195,13 +203,14 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
   };
   const inspect = () => {
     if (!selected) return;
+    resetItem();
+    setDetail(null);
     void run(async (c) => {
       const x = await invoiceDrafts.inspect(selected, c, canCancel);
       const charges=isContractCharge(x.batch.sourceType) && x.batch.state==='Draft' && canPrepare
         ? await availableCharges(x.batch,c) : null;
       setChargeItems(charges?.items??[]);setChargeNext(charges?.nextAfter??null);
       setDetail(x);
-      setItemId('');
     });
   };
   const perform = (op: InvoiceDraftOperation) => {
@@ -210,14 +219,17 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
       setPending(op);
       try {
         await invoiceDrafts.run(op, c);
+        if (op.type === 'batch') resetDraft();
+        resetItem();
         setPending(null);
         setBatches([]);
         setRegister([]);
         setLoaded(false);
         setSelected('');
         setDetail(null);
-        setItemId('');
-        setNotice('Operation recorded. Reload the current draft and register before another action.');
+        setNotice(op.type === 'cancellation'
+          ? 'Batch cancelled. Reload to check which items are eligible again.'
+          : 'Operation recorded. Reload the current draft and register before another action.');
       } catch (e) {
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           setPending(null);
@@ -225,7 +237,6 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
           setBatches([]);
           setRegister([]);
           setDetail(null);
-          setCancelReason('');
           setNotice(
             op.type === 'cancellation' && e.status === 409
               ? 'Cancellation conflicted with the current batch. Reload and inspect it before cancelling.'
@@ -241,19 +252,17 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     if (!pending) return;
     void run(async (c) => {
       await invoiceDrafts.run(pending, c, true);
+      if (pending.type === 'batch') resetDraft();
+      resetItem();
       setPending(null);
       setLoaded(false);
       setDetail(null);
-      setNotice('The original request was confirmed by a read-only receipt. Reload.');
+      setNotice(pending.type === 'cancellation'
+        ? 'Cancellation confirmed by the original receipt. Reload the register.'
+        : 'The original request was confirmed by a read-only receipt. Reload.');
     });
   };
-  const canRead = [
-      'commercial.contracts.view',
-      'commercial.tm_billing.view',
-      'commercial.invoice_drafts.view',
-      'employees.view',
-      'notifications.view',
-    ].every(hasRatePermission),
+  const canRead = canViewInvoiceWorkspace('drafts'),
     canPrepare = hasRatePermission('commercial.invoice_drafts.prepare'),
     canCancel = hasRatePermission('commercial.invoice_drafts.cancel'),
     choice = choices.find((x) => choiceKey(x) === engagementId),
@@ -261,32 +270,40 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
     chosenMilestone = itemId.startsWith('milestone:')
       ? milestones.find((x) => x.id === itemId.slice(10))
       : undefined;
-  const create = () => {
-    if (!choice || !confirmed || reason.trim().length < 3) return;
-    const definition = {
-      clientId: choice.clientId,
-      contractId: choice.contractId,
-      engagementId: choice.id,
-      ...(choice.sourceType==='MANAGED_SERVICE_PERIOD'?{sourceType:choice.sourceType}:{}),
-      currency: choice.currency,
-      periodStart,
-      periodEnd,
-      periodBasis,
-      ownerUserId: ownerId,
-      ownerRole,
-    };
-    if (
-      !validInvoiceDraft(definition) ||
-      (isContractCharge(choice.sourceType) && periodBasis!=='ELIGIBLE_DATE') ||
-      (choice.sourceType === 'MILESTONE_ACCEPTANCE' && (!milestoneEnabled || periodBasis !== 'ELIGIBLE_DATE'))
-    )
-      return;
-    perform({ type: 'batch', data: { requestId: crypto.randomUUID(), definition, reason: reason.trim() } });
+  const confirmed = !!choice && !!confirmedChoice && choiceKey(choice) === choiceKey(confirmedChoice) &&
+    choice.sourceType === confirmedChoice.sourceType && choice.clientId === confirmedChoice.clientId &&
+    choice.contractId === confirmedChoice.contractId && choice.currency === confirmedChoice.currency;
+  const draft = choice && {
+    clientId: choice.clientId,
+    contractId: choice.contractId,
+    engagementId: choice.id,
+    ...(choice.sourceType === 'MANAGED_SERVICE_PERIOD' ? { sourceType: choice.sourceType } : {}),
+    currency: choice.currency,
+    periodStart,
+    periodEnd,
+    periodBasis,
+    ownerUserId: ownerId,
+    ownerRole,
   };
+  const needsEligibility = isContractCharge(choice?.sourceType) || choice?.sourceType === 'MILESTONE_ACCEPTANCE';
+  const draftIssue = !draft ? 'Choose an engagement.'
+    : choice?.sourceType === 'MILESTONE_ACCEPTANCE' && !milestoneEnabled ? 'Milestone drafts are unavailable.'
+    : !periodStart || !periodEnd ? 'Enter both period dates.'
+    : periodStart > periodEnd ? 'The end date must be on or after the start date.'
+    : needsEligibility && periodBasis !== 'ELIGIBLE_DATE' ? 'Select Eligibility date for this engagement.'
+    : !periodBasis ? 'Choose a period basis.'
+    : !validInvoiceDraft(draft) ? 'Check the owner user ID, role and draft details.'
+    : reason.trim().length < 3 || reason.trim().length > 1000 ? 'Enter a reason of 3 to 1,000 characters.'
+    : !confirmed ? 'Confirm the client, contract and currency.' : '';
+  const create = () => {
+    if (!draft || draftIssue) return;
+    perform({ type: 'batch', data: { requestId: crypto.randomUUID(), definition: draft, reason: reason.trim() } });
+  };
+  const itemReady = !!itemId && itemReason.trim().length >= 3 && itemReason.trim().length <= 1000;
   const add = () => {
     if (
       !detail ||
-      itemReason.trim().length < 3 ||
+      !itemReady ||
       detail.batch.state !== 'Draft' ||
       !detail.batch.ownerCurrent
     )
@@ -369,27 +386,8 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
       },
     });
   };
-  const cancel = () => {
-    if (
-      !detail ||
-      !detail.cancellationToken ||
-      !['Draft', 'Under Review', 'Approved'].includes(detail.batch.state) ||
-      cancelReason.trim().length < 3
-    )
-      return;
-    perform({
-      type: 'cancellation',
-      batchId: detail.batch.id,
-      data: {
-        requestId: crypto.randomUUID(),
-        expectedLineCount: detail.total.lineCount,
-        expectedCancellationToken: detail.cancellationToken,
-        reason: cancelReason.trim(),
-      },
-    });
-  };
   return (
-    <section aria-label="Invoice-ready draft batches" className="my-4 rounded-xl border p-4 space-y-3">
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Invoice-ready draft batches" className="my-4 min-w-0 space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full">
       <h2>Invoice-ready draft batches</h2>
       <p>
         Drafts reserve whole approved-unbilled items. Approval, export, billing confirmation and statutory
@@ -417,16 +415,16 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
           {loaded && (
             <>
               {canPrepare && (
-                <fieldset disabled={busy || !!pending}>
-                  <legend>Create explicit Draft</legend>
-                  <label>
+                <fieldset disabled={busy || !!pending} className="billing-review space-y-3 rounded-xl border border-border-light bg-white p-4">
+                  <legend className="px-1">Create an invoice draft</legend>
+                  <label className="block">
                     Invoice engagement
                     <select
                       aria-label="Invoice engagement"
                       value={engagementId}
                       onChange={(e) => {
+                        resetDraft();
                         setEngagementId(e.target.value);
-                        setConfirmed(false);
                       }}
                     >
                       <option value="">Choose an engagement</option>
@@ -442,53 +440,55 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                       Client {choice.clientId} · contract {choice.contractId} · currency {choice.currency}.
                     </p>
                   )}
-                  <label>
-                    Period start
-                    <input
-                      type="date"
-                      aria-label="Invoice period start"
-                      value={periodStart}
-                      onChange={(e) => setPeriodStart(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Period end
-                    <input
-                      type="date"
-                      aria-label="Invoice period end"
-                      value={periodEnd}
-                      onChange={(e) => setPeriodEnd(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Period basis
-                    <select
-                      aria-label="Invoice period basis"
-                      value={periodBasis}
-                      onChange={(e) => setPeriodBasis(e.target.value)}
-                    >
-                      <option value="">Choose</option>
-                      <option value="WORK_DATE">Retained work date</option>
-                      <option value="ELIGIBLE_DATE">Eligibility date</option>
-                    </select>
-                  </label>
-                  <label>
-                    Batch owner user ID
-                    <input
-                      aria-label="Invoice owner user ID"
-                      value={ownerId}
-                      onChange={(e) => setOwnerId(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Batch owner role
-                    <input
-                      aria-label="Invoice owner role"
-                      value={ownerRole}
-                      onChange={(e) => setOwnerRole(e.target.value)}
-                    />
-                  </label>
-                  <label>
+                  <div className="billing-fields">
+                    <label>
+                      Period start
+                      <input
+                        type="date"
+                        aria-label="Invoice period start"
+                        value={periodStart}
+                        onChange={(e) => setPeriodStart(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Period end
+                      <input
+                        type="date"
+                        aria-label="Invoice period end"
+                        value={periodEnd}
+                        onChange={(e) => setPeriodEnd(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Period basis
+                      <select
+                        aria-label="Invoice period basis"
+                        value={periodBasis}
+                        onChange={(e) => setPeriodBasis(e.target.value)}
+                      >
+                        <option value="">Choose</option>
+                        <option value="WORK_DATE">Retained work date</option>
+                        <option value="ELIGIBLE_DATE">Eligibility date</option>
+                      </select>
+                    </label>
+                    <label>
+                      Batch owner user ID
+                      <input
+                        aria-label="Invoice owner user ID"
+                        value={ownerId}
+                        onChange={(e) => setOwnerId(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Batch owner role
+                      <input
+                        aria-label="Invoice owner role"
+                        value={ownerRole}
+                        onChange={(e) => setOwnerRole(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label className="block">
                     Draft reason
                     <input
                       aria-label="Invoice draft reason"
@@ -496,15 +496,18 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                       onChange={(e) => setReason(e.target.value)}
                     />
                   </label>
-                  <label>
+                  <label className="flex min-h-11 items-center gap-3">
                     <input
                       type="checkbox"
+                      className="size-5 shrink-0"
+                      disabled={!choice}
                       checked={confirmed}
-                      onChange={(e) => setConfirmed(e.target.checked)}
+                      onChange={(e) => setConfirmedChoice(e.target.checked && choice ? choice : null)}
                     />
                     Confirm the displayed client, contract and currency
                   </label>
-                  <button type="button" onClick={create}>
+                  {draftIssue && <p role="status" className="text-sm">{draftIssue}</p>}
+                  <button type="button" disabled={!!draftIssue} onClick={create}>
                     Create invoice Draft
                   </button>
                 </fieldset>
@@ -517,6 +520,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                   value={selected}
                   onChange={(e) => {
                     setSelected(e.target.value);
+                    resetItem();
                     setDetail(null);
                   }}
                 >
@@ -537,7 +541,7 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                 Inspect invoice draft
               </button>
               {detail && (
-                <section aria-label="Inspected invoice draft">
+                <section aria-label="Inspected invoice draft" className="min-w-0 [overflow-wrap:anywhere]">
                   <p>
                     {detail.batch.state} · Owner {detail.batch.ownerUserId} ({detail.batch.ownerRole}) ·
                     current {String(detail.batch.ownerCurrent)} · Client {detail.batch.clientId} · Contract{' '}
@@ -600,14 +604,14 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                     ))}
                   </ul>
                   {canPrepare && detail.batch.state === 'Draft' && detail.batch.ownerCurrent && (
-                    <fieldset disabled={busy || !!pending}>
-                      <legend>Reserve a whole approved-unbilled item</legend>
-                      <label>
+                    <fieldset disabled={busy || !!pending} className="billing-review space-y-3 rounded-xl border border-border-light bg-white p-4">
+                      <legend className="px-1">Reserve a whole approved-unbilled item</legend>
+                      <label className="block">
                         Available item
                         <select
                           aria-label="Available invoice item"
                           value={itemId}
-                          onChange={(e) => setItemId(e.target.value)}
+                          onChange={(e) => resetItem(e.target.value)}
                         >
                           <option value="">Choose an item</option>
                           {isContractCharge(detail.batch.sourceType)
@@ -654,35 +658,23 @@ export const InvoiceDraftWorkspace = ({ choices }: { choices: Choice[] }) => {
                           {chosenMilestone.eventId} · {chosenMilestone.currency} {chosenMilestone.amount}.
                         </p>
                       )}
-                      <label>
+                      <label className="block">
                         Acquisition reason
                         <input
                           aria-label="Invoice item reason"
+                          disabled={!itemId}
                           value={itemReason}
                           onChange={(e) => setItemReason(e.target.value)}
                         />
                       </label>
-                      <button type="button" onClick={add}>
+                      {itemId && !itemReady && <p role="status">Enter an acquisition reason of 3 to 1,000 characters.</p>}
+                      <button type="button" disabled={!itemReady} onClick={add}>
                         Reserve selected whole item
                       </button>
                     </fieldset>
                   )}
-                  {canCancel && ['Draft', 'Under Review', 'Approved'].includes(detail.batch.state) && (
-                    <fieldset disabled={busy || !!pending}>
-                      <legend>Cancel this Draft</legend>
-                      <p>Cancellation retains line history and releases current occupancy.</p>
-                      <label>
-                        Cancellation reason
-                        <input
-                          aria-label="Invoice cancellation reason"
-                          value={cancelReason}
-                          onChange={(e) => setCancelReason(e.target.value)}
-                        />
-                      </label>
-                      <button type="button" onClick={cancel}>
-                        Cancel invoice Draft
-                      </button>
-                    </fieldset>
+                  {canCancel && (
+                    <InvoiceCancellationReview detail={detail} disabled={busy || !!pending} perform={perform} />
                   )}
                 </section>
               )}

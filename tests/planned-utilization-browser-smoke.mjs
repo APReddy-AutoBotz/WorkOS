@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
@@ -23,7 +24,7 @@ await page.route('**/api/**', route => {
 const readers = ['planned', 'directors', 'settings'];
 const loadingText = 'Loading planned utilization…';
 const emptyText = 'No planned utilization data was returned.';
-const filteredEmptyText = 'No resources match defined criteria';
+const filteredEmptyText = 'No plans match these filters.';
 const noOverloadText = 'No critical overload';
 const genericError = 'Planned utilization could not be loaded.';
 const accessError = 'Access to planned utilization could not be confirmed.';
@@ -46,6 +47,7 @@ const employee = (tag, suffix, plannedUtilization, overrides = {}) => ({
   status: 'Active',
   plannedUtilization,
   actualUtilization: 45,
+  latestApprovedWeek: '2026-10-18',
   activeProjectCount: 2,
   ...overrides,
 });
@@ -59,7 +61,10 @@ const rows = (tag = 'baseline', noOverload = false) => [
   employee(tag, 'excluded', 999, {utilizationEligible: false}),
 ];
 const bundle = (tag = 'baseline', {empty = false, noOverload = false} = {}) => ({
-  planned: {mode: 'planned', asOfDate: '2026-10-20', sourceDate: '2026-10-20', rows: empty ? [] : rows(tag, noOverload)},
+  planned: {mode: 'planned', asOfDate: '2026-10-20', sourceDate: '2026-10-20', expectedWeeklyHours:40,
+    thresholds:{low:80, high:100, bench:20},
+    exportToken:createHash('sha256').update(JSON.stringify([tag,empty,noOverload])).digest('hex'),
+    rows: empty ? [] : rows(tag, noOverload)},
   directors,
   settings,
 });
@@ -70,10 +75,10 @@ const retryButton = () => button('Retry planned utilization');
 const planButton = () => button('Export Plan');
 const csvButton = () => button('CSV');
 const table = () => page.getByRole('table');
-const search = () => page.getByPlaceholder('Filter resource name...');
+const search = () => page.getByRole('searchbox', {name:'Name or ID'});
 const filters = () => page.getByRole('combobox');
 const kpi = title => page.getByText(title, {exact: true}).locator('..');
-const chart = title => page.locator('div.bg-white').filter({has: page.getByRole('heading', {name: title, exact: true})});
+const chart = title => page.getByRole('region', {name:title, exact:true});
 const flush = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const pending = async (after = 0) => {
   await page.waitForFunction(after => window.plannedHarness.pending.filter(item => item.id > after).length >= 3, after);
@@ -90,11 +95,11 @@ const expectNoNewEffects = async (before, reason) => {
   assert.deepEqual(await effects(), before, reason);
 };
 const expectNoMeasurements = async () => {
-  for (const title of ['Avg. Planned Util.', 'Overloaded', 'Underutilized', 'Bench Count', 'Overload Density', 'Utilization FTE']) {
+  for (const title of ['Average planned', 'Overloaded', 'Underutilized', 'On bench', 'Overload share', 'Measured plans']) {
     assert.equal(await page.getByText(title, {exact: true}).count(), 0, 'nonready reads hide KPI measurements');
   }
   assert.equal(await table().count(), 0);
-  assert.equal(await page.locator('.recharts-surface').count(), 0);
+  assert.equal(await page.getByRole('region',{name:'Average planned load'}).count(), 0);
   assert.equal(await page.getByText(noOverloadText, {exact: true}).count(), 0);
   assert.equal(await page.getByText(filteredEmptyText, {exact: true}).count(), 0);
   assert.equal(await page.getByText('0', {exact: true}).count(), 0);
@@ -171,11 +176,13 @@ const invalidateAndInvoke = async (after, labels) => {
   return pending(after);
 };
 const expectedCsv = employees => {
-  if (!employees.length) return '';
-  const headers = ['employeeId', 'name', 'department', 'country', 'countryDirector', 'plannedUtilization', 'actualUtilization', 'activeProjectCount', 'status', 'utilizationEligible'];
+  const headers = ['employeeId', 'name', 'department', 'country', 'countryDirector', 'plannedUtilization',
+    'actualUtilization', 'activeProjectCount', 'status', 'utilizationEligible', 'sourceDate',
+    'latestApprovedWeek', 'expectedWeeklyHours'];
   const data = employees.map(emp => [emp.employeeId, emp.name, emp.department, emp.country,
     directors.find(director => director.id === emp.primaryCountryDirectorId)?.name || emp.primaryCountryDirectorId,
-    emp.plannedUtilization, emp.actualUtilization, emp.activeProjectCount, emp.status, 'Yes']);
+    emp.plannedUtilization, emp.actualUtilization, emp.activeProjectCount, emp.status, 'Yes',
+    '2026-10-20', emp.latestApprovedWeek, 40]);
   return [headers, ...data].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n');
 };
 const expectExport = async (name, employees) => {
@@ -187,15 +194,17 @@ const expectExport = async (name, employees) => {
   assert(stream, 'successful export provides a real browser download');
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
-  assert.equal(Buffer.concat(chunks).toString('utf8'), expectedCsv(employees), 'unchanged CSV columns, rows and ordering come from the real CSV helper');
+  assert.equal(Buffer.concat(chunks).toString('utf8'), expectedCsv(employees), 'the downloaded server bytes preserve the selected rows and ordering');
   await page.waitForFunction(count => window.plannedHarness.writes.length >= count, before.writes + 1);
   assert.deepEqual(await effects(), {downloads: before.downloads + 1, writes: before.writes + 1});
   const [history] = await page.evaluate(start => window.plannedHarness.writes.slice(start), before.writes);
   const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
-  assert.deepEqual(history, {path: '/api/import-export-logs', scope, body: {
-    operation: 'Export', channel: 'Planned Utilization', fileName: 'planned-utilization-export.csv', status: 'Success',
-    totalRows: employees.length, validRows: employees.length, errorRows: 0,
-  }});
+  assert.equal(history.path,'/api/reports/planned-utilization/export');
+  assert.deepEqual(history.scope,scope);
+  assert.deepEqual(Object.keys(history.body).sort(),['date','expectedToken','workerIds']);
+  assert.equal(history.body.date,'2026-10-20');
+  assert.match(history.body.expectedToken,/^[a-f0-9]{64}$/);
+  assert.deepEqual(history.body.workerIds,employees.map(employee=>employee.id));
 };
 const expectNarrowFit = async locator => {
   await locator.waitFor();
@@ -220,78 +229,66 @@ try {
   const recovered = await pending(lastId(initial));
   await settle(recovered);
   await expectSuccess('baseline');
+  const period = page.locator('time');
+  assert.equal(await period.getAttribute('datetime'), '2026-10-20', 'the date comes from the report');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Target 85%|High Capacity Tech|EMEA|Global View|Q[1-4] \d{4} Outlook/i);
+  assert.equal(await page.getByText('80–100% planning band', {exact:true}).count(), 1);
+  const crumb = page.getByRole('navigation', {name:'Breadcrumb'});
+  assert.equal(await crumb.locator('[aria-current="page"]').count(), 1);
+  await crumb.getByRole('link', {name:'Reports'}).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await refreshButton().evaluate(el => el === document.activeElement), true);
+  const metrics = page.locator('dl[aria-label="Report summary"]');
+  assert.equal(await metrics.locator('dt').count(), 6);
+  assert.equal(await metrics.locator('dd').count(), 6);
+  // Constrain the parent independently of the viewport, as the desktop sidebar does.
+  for (const [width, columns] of [[280,1],[320,2],[710,3],[1080,6]]) {
+    await page.evaluate(size => document.getElementById('root').style.width = size + 'px', width);
+    await flush();
+    const observed = await metrics.evaluate(list => {
+      const cells = Array.from(list.children);
+      return {
+        columns: new Set(cells.map(cell => cell.getBoundingClientRect().left)).size,
+        readable: cells.every(cell => parseFloat(getComputedStyle(cell.querySelector('dt')).fontSize) >= 12),
+        fits: [list, ...cells].every(el => el.scrollWidth <= el.clientWidth + 1),
+      };
+    });
+    assert.deepEqual(observed, {columns, readable:true, fits:true}, 'report summary within ' + width + 'px');
+    const fits = await page.locator('header').evaluate(header => {
+      const bounds = header.getBoundingClientRect();
+      return [...header.querySelectorAll('h1, a, button')].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+      });
+    });
+    assert.ok(fits, 'header actions and navigation reflow at ' + width + 'px');
+  }
+  await page.evaluate(() => document.getElementById('root').style.removeProperty('width'));
+  await flush();
   for (const [title,delta] of [['Overloaded','2%'],['Underutilized','3%']]) {
     assert.equal(await kpi(title).locator('..').getByText(delta,{exact:true}).count(),0);
   }
-  for (const [title, value] of [['Avg. Planned Util.', '87%'], ['Overloaded', '2'], ['Underutilized', '1'], ['Bench Count', '1'], ['Overload Density', '40%'], ['Utilization FTE', '5']]) {
+  for (const [title, value] of [['Average planned', '87%'], ['Overloaded', '2'], ['Underutilized', '1'], ['On bench', '1'], ['Overload share', '40%'], ['Measured plans', '5']]) {
     assert.equal(await kpi(title).getByText(value, {exact: true}).count(), 1, 'existing utilization metrics remain unchanged');
   }
-  const departmentChart = chart('Planned Allocation by Department');
-  const directorChart = chart('Mix by Practice Lead');
-  await departmentChart.locator('.recharts-surface').waitFor();
-  await directorChart.locator('.recharts-surface').waitFor();
-  // Recharts 3.8 portals axis labels into a separate SVG z-index layer. Their
-  // axis-specific label group survives that portal; the axis ancestor does not.
-  const departmentTickSelector = '.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value';
-  const expectedDepartments = ['Synthetic Delivery', 'Synthetic Engineering', 'Synthetic Support'];
-  const departmentChartRoot = await departmentChart.elementHandle();
-  try {
-    // SVG textContent concatenates wrapped tspans without their visual line break.
-    await page.waitForFunction(({root, selector, labels}) => {
-      const actual = [...root.querySelectorAll(selector)].map(tick => {
-        const lines = [...tick.querySelectorAll('tspan')];
-        return lines.length ? lines.map(line => line.textContent).join(' ') : tick.textContent;
-      });
-      return JSON.stringify(actual) === JSON.stringify(labels);
-    },
-    {root: departmentChartRoot, selector: departmentTickSelector, labels: expectedDepartments});
-    assert.deepEqual(await departmentChart.locator(departmentTickSelector).evaluateAll(ticks => ticks.map(tick => {
-      const lines = [...tick.querySelectorAll('tspan')];
-      return lines.length ? lines.map(line => line.textContent).join(' ') : tick.textContent;
-    })), expectedDepartments, 'department chart preserves descending planned-load order');
-  } catch (error) {
-    // On an assertion failure, expose only bounded synthetic chart DOM evidence.
-    // Keep exact expected labels, order and count as the hosted acceptance gate.
-    const observation = await departmentChart.evaluate((root, selector) => {
-      const describeTick = tick => ({
-        tag: tick.tagName,
-        classes: tick.getAttribute('class'),
-        textContent: tick.textContent,
-        tspans: [...tick.querySelectorAll('tspan')].slice(0, 8).map(line => line.textContent),
-        fontSize: getComputedStyle(tick).fontSize,
-        width: tick.getAttribute('width'),
-        withinDepartmentChart: root.contains(tick),
-        parentClasses: tick.parentElement?.getAttribute('class'),
-        outerHTML: tick.outerHTML.slice(0, 1200),
-      });
-      const scopedLabels = [...root.querySelectorAll(selector)];
-      const scopedTickValues = [...root.querySelectorAll('.recharts-cartesian-axis-tick-value')];
-      const globalTickValues = [...document.querySelectorAll('.recharts-cartesian-axis-tick-value')];
-      return {
-        selector,
-        chartConnected: root.isConnected,
-        chartClasses: root.getAttribute('class'),
-        scopedLabelCount: scopedLabels.length,
-        scopedLabels: scopedLabels.slice(0, 6).map(describeTick),
-        scopedTickValueCount: scopedTickValues.length,
-        scopedTickValues: scopedTickValues.slice(0, 6).map(describeTick),
-        globalTickValueCount: globalTickValues.length,
-        globalTickValues: globalTickValues.slice(0, 12).map(describeTick),
-        tickLabelGroups: [...root.querySelectorAll('g[class*="tick-label"]')].slice(0, 12).map(group => group.getAttribute('class')),
-        surfaces: [...root.querySelectorAll('svg.recharts-surface')].slice(0, 2).map(svg => ({width: svg.getAttribute('width'), height: svg.getAttribute('height'), viewBox: svg.getAttribute('viewBox')})),
-      };
-    }, departmentTickSelector).catch(observationError => ({observationError: observationError.message}));
-    console.error('Synthetic planned department chart assertion evidence:', JSON.stringify(observation));
-    throw error;
-  } finally {
-    await departmentChartRoot.dispose();
-  }
-  for (const value of ['Synthetic Lead A', 'Synthetic Lead B', '73% Avg.', '135% Avg.']) {
-    await directorChart.getByText(value, {exact: true}).waitFor();
-    assert.equal(await directorChart.getByText(value, {exact: true}).count(), 1, 'director chart preserves primary and mapped membership averages');
-  }
-  const overload = page.locator('div.bg-orange-50').filter({has: page.getByRole('heading', {name: 'Over-Allocated', exact: true})});
-  assert.deepEqual(await overload.locator('.space-y-3 > div > span:first-child').allTextContents(),
+  const departmentChart = chart('By department');
+  const directorChart = chart('By regional owner');
+  const checkGroups = async (region, expected) => {
+    const items = region.getByRole('listitem');
+    assert.equal(await items.count(), expected.length);
+    for (const [index,[name,count,average]] of expected.entries()) {
+      const item = items.nth(index);
+      await item.getByText(name, {exact:true}).waitFor();
+      assert.equal(await item.getByText(count + (count === 1 ? ' plan' : ' plans'), {exact:true}).count(), 1);
+      assert.equal(await item.getByText(average + '%', {exact:true}).count(), 1);
+      const width = await item.locator('[data-plan-bar]').evaluate(el => el.getBoundingClientRect().width / el.parentElement.getBoundingClientRect().width);
+      assert.ok(Math.abs(width - average / 135) < 0.001, 'both comparisons share a scale above 100%');
+    }
+  };
+  await checkGroups(departmentChart, [['Synthetic Delivery',2,118],['Synthetic Engineering',2,95],['Synthetic Support',1,10]]);
+  await checkGroups(directorChart, [['Synthetic Lead A',4,73],['Synthetic Lead B',2,135]]);
+  const overload = page.getByRole('region', {name:'Overload review'});
+  assert.deepEqual(await overload.locator('li > span:first-child').allTextContents(),
     ['Synthetic baseline-very-high', 'Synthetic baseline-high'], 'overloads retain descending ordering');
   await expectTableRows(eligibleRows('baseline'));
   assert.equal(await table().getByText('Synthetic baseline-inactive', {exact: true}).count(), 0);
@@ -320,15 +317,17 @@ try {
   await expectTableRows([rows()[0]]);
   await filters().nth(2).selectOption('below');
   await expectTableRows([rows()[2], rows()[4]]);
-  await button('Deep Audit').click();
+  await button('Filter by overload').focus();
+  await page.keyboard.press('Enter');
+  assert.ok(await filters().nth(2).evaluate(el => el === document.activeElement));
   assert.equal(await filters().nth(2).inputValue(), 'above');
   await expectTableRows([rows()[1], rows()[3]]);
   await filters().nth(2).selectOption('All Bands');
   await search().fill('no-synthetic-match');
   await table().getByText(filteredEmptyText, {exact: true}).waitFor();
   assert.equal(await page.getByText(emptyText, {exact: true}).count(), 0);
-  assert.equal(await kpi('Avg. Planned Util.').getByText('87%', {exact: true}).count(), 1);
-  assert.equal(await departmentChart.locator('.recharts-surface').count(), 1);
+  assert.equal(await kpi('Average planned').getByText('87%', {exact: true}).count(), 1);
+  assert.equal(await departmentChart.locator('[data-plan-bar]').count(), 3);
   await expectExport('Export Plan', []);
   await expectExport('CSV', []);
   await search().fill('');
@@ -386,8 +385,9 @@ try {
   await settle(noOverload, bundle('no-overload', {noOverload: true}));
   await expectSuccess('no-overload');
   await page.getByText(noOverloadText, {exact: true}).waitFor();
+  assert.equal(await button('Filter by overload').count(),0);
   assert.equal(await page.getByText(emptyText, {exact: true}).count(), 0);
-  assert.equal(await kpi('Utilization FTE').getByText('5', {exact: true}).count(), 1);
+  assert.equal(await kpi('Measured plans').getByText('5', {exact: true}).count(), 1);
   assert.equal(await kpi('Overloaded').getByText('0', {exact: true}).count(), 1);
   await captureExports('no-overload');
 
@@ -499,10 +499,36 @@ try {
   await settle(narrowRecovery, bundle('narrow-recovery'));
   await expectSuccess('narrow-recovery');
   await expectTableRows(eligibleRows('narrow-recovery'));
+  for (const width of [320,390,720,1024,1440]) {
+    await page.setViewportSize({width, height:844});
+    await flush();
+    const overflow = await page.evaluate(() => {
+      const fields = [...document.querySelectorAll('input, select, a, button, tbody td, [data-plan-bar]')];
+      return fields.filter(el => {
+        const rect = el.getBoundingClientRect();
+        if (!rect.width) return false;
+        if (rect.left < -1 || rect.right > innerWidth + 1) return true;
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+          if (getComputedStyle(parent).overflowX === 'visible') continue;
+          const bounds = parent.getBoundingClientRect();
+          if (rect.right > bounds.right + 1 || rect.left < bounds.left - 1) return true;
+        }
+        return false;
+      }).map(el => el.tagName);
+    });
+    assert.deepEqual(overflow, [], 'all roster cells and controls fit at ' + width);
+  }
+  await page.setViewportSize({width:390,height:844});
+  for (const name of ['Department','Regional Owner','Planned load']) {
+    assert.equal(await page.getByRole('combobox',{name,exact:true}).count(),1);
+  }
+  assert.equal(await table().getByRole('link', {name:'View profile for Synthetic narrow-recovery-medium'}).count(),1);
   const custom = await refresh(lastId(narrowRecovery));
   const configured = bundle('custom-bands');
-  configured.settings = {...settings, utilizationThresholdLow: 65, utilizationThresholdHigh: 125};
+  // The independent settings reader can be newer than the signed report.
+  configured.planned.thresholds = {low:65, high:125, bench:20};
   await settle(custom, configured);
+  await page.getByText('65–125% planning band', {exact:true}).waitFor();
   const bands = filters().nth(2);
   await bands.selectOption({label:'65–125%'});
   await expectTableRows(configured.planned.rows.slice(0,3));
@@ -510,7 +536,71 @@ try {
   await expectTableRows([configured.planned.rows[4]]);
   await bands.selectOption({label:'Over 125%'});
   await expectTableRows([configured.planned.rows[3]]);
-  const narrowEmpty = await refresh(lastId(custom));
+  const partial = await refresh(lastId(custom));
+  const scoped = bundle('partial-visibility');
+  scoped.planned.unavailablePlans = [{id:'hidden-plan'}];
+  scoped.planned.rows[0].mappedCountryDirectorIds = ['synthetic-director-a','synthetic-director-a'];
+  await settle(partial, scoped);
+  await kpi('Average planned').getByText('Unavailable',{exact:true}).waitFor();
+  assert.equal(await kpi('Overload share').getByText('Unavailable',{exact:true}).count(),1);
+  await checkGroups(departmentChart, [['Synthetic Delivery',2,118],['Synthetic Engineering',2,95],['Synthetic Support',1,10]]);
+  await checkGroups(directorChart, [['Synthetic Lead A',4,73],['Synthetic Lead B',2,135]]);
+  await page.getByRole('status').filter({hasText:/incomplete project visibility/}).waitFor();
+  const limited = await refresh(lastId(partial));
+  const measuredOnly = bundle('limited-clear', {noOverload:true});
+  measuredOnly.directors = [...directors, {id:'synthetic-unmeasured',name:'Synthetic Unmeasured',country:'Synthetic Country'}];
+  measuredOnly.planned.unavailablePlans = [{id:'hidden-plan'}];
+  await settle(limited, measuredOnly);
+  await page.getByRole('status').filter({hasText:/incomplete project visibility/}).waitFor();
+  assert.equal(await overload.getByText(noOverloadText, {exact:true}).count(), 0,
+    'partial coverage cannot establish that no one is overloaded');
+  await overload.getByText('No overload among visible plans.', {exact:true}).waitFor();
+  for (const region of [departmentChart, directorChart]) {
+    await region.getByText('Visible plans only', {exact:true}).waitFor();
+    assert.equal(await region.evaluate(node => document.getElementById(node.getAttribute('aria-describedby'))?.textContent),
+      'Visible plans only', 'scope is in the accessible description of each comparison');
+  }
+  assert.equal(await directorChart.getByText('Synthetic Unmeasured').count(), 0);
+  assert.equal(await directorChart.getByText('0%', {exact:true}).count(), 0);
+  const hidden = await refresh(lastId(limited));
+  const unavailable = bundle('all-hidden', {empty:true});
+  unavailable.planned.unavailablePlans = [{id:'hidden-plan'}];
+  await settle(hidden, unavailable);
+  await page.getByRole('status').filter({hasText:/No eligible plans are visible/}).waitFor();
+  await expectNoMeasurements();
+  assert.equal(await page.getByText(emptyText, {exact:true}).count(), 0);
+  const multiple = await refresh(lastId(hidden));
+  const large = bundle('many');
+  large.planned.rows = Array.from({length:43}, (_,i) => employee('many', String(i), i === 0 ? 80 : 145));
+  await settle(multiple, large);
+  await expectTableRows(large.planned.rows.slice(1,21));
+  assert.equal(await page.getByText('Visible plans only', {exact:true}).count(), 0);
+  await button('Next page').focus();
+  await page.keyboard.press('Enter');
+  await expectTableRows(large.planned.rows.slice(21,41));
+  await button('Next page').click();
+  await expectTableRows(large.planned.rows.slice(41));
+  assert.equal(await button('Next page').isDisabled(),true);
+  await page.getByText('Rows 41–42 of 42',{exact:true}).waitFor();
+  await expectExport('CSV',large.planned.rows.slice(1));
+  await button('Previous page').click();
+  await expectTableRows(large.planned.rows.slice(21,41));
+  await search().fill('many-17');
+  await expectTableRows([large.planned.rows[17]]);
+  await search().fill('');
+  await expectTableRows(large.planned.rows.slice(1,21));
+  await button('Next page').click();
+  await bands.selectOption('All Bands');
+  await expectTableRows(large.planned.rows.slice(0,20));
+  assert.equal(await button('Previous page').isDisabled(),true);
+
+  await search().fill('many-17');
+  await page.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-changed')));
+  const switched = await pending(lastId(multiple));
+  await settle(switched, bundle('switched'));
+  await expectSuccess('switched');
+  assert.equal(await search().inputValue(), '', 'search terms cannot cross scopes');
+  const narrowEmpty = await refresh(lastId(switched));
   await settle(narrowEmpty, bundle('narrow-empty', {empty: true}));
   await expectEmpty();
   await expectNarrowFit(page.getByRole('status'));
@@ -522,13 +612,28 @@ try {
       readers.map(reader => ({reader, args: []})), 'retry and refresh preserve the exact existing three-reader API contracts');
   }
   assert.equal(await page.evaluate(() => window.plannedHarness.pending.length), 0);
-  assert.equal(downloads.length, 6, 'only six deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 6, 'each successful export records history once');
-  assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the unchanged helper does not add duplicate legacy audit writes');
-  assert((await page.evaluate(() => window.plannedHarness.healthReads.length)) > 0, 'successful export exercised actual backend-availability contract through synthetic health');
+  assert.equal(downloads.length, 7, 'only seven deliberate current-ready exports downloaded files');
+  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), 7, 'each successful export uses one scoped server command');
+  await page.evaluate(() => window.plannedHarness.refuseExport());
+  await planButton().click();
+  await page.getByRole('alert').getByText('Planned utilization changed. Refresh the report before exporting.',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+  assert.equal(downloads.length,7);
+
+  await page.evaluate(() => window.plannedHarness.holdExport());
+  await planButton().click();
+  await page.waitForFunction(() => window.plannedHarness.writes.length === 9);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
+    window.plannedHarness.finishExport();
+  });
+  await expectLoading();
+  assert.equal(downloads.length,7,'a response after a scope switch is discarded before download');
+  assert.deepEqual(await page.evaluate(() => window.plannedHarness.legacyAuditCalls), [], 'the browser adds no duplicate legacy audit writes');
+  assert.equal(await page.evaluate(() => window.plannedHarness.healthReads.length),0,'the scoped export makes no separate health or history request');
   assert.deepEqual(await page.evaluate(() => window.plannedHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'all service boundary traffic remains inside the synthetic fixture');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');
   assert.deepEqual(pageErrors, [], 'handled failures, stale promises and exports cause no page errors');
-  console.log('Planned utilization browser passed: three-reader safe failures, keyboard retry, genuine/filter empty, unchanged metrics/charts/filters/order/profile links, generation and unmount suppression, captured export guards, actual CSV/history/audit success, narrow states and no real backend/provider traffic.');
+  console.log('Planned utilization browser passed: three-reader safe failures, keyboard retry, genuine/filter empty, dated metrics, overlapping groups, matched filters/order/profile links, generation and unmount suppression, captured export guards, actual CSV/history/audit success, narrow states and no real backend/provider traffic.');
 } finally { await browser.close(); }

@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {validServiceEffort} from '../../../shared/service-unit-effort.mjs';
 import {canonicalHours} from '../../../shared/work-hours.mjs';
 import {randomUUID} from 'node:crypto';
@@ -57,7 +58,7 @@ export async function captureServiceUnits(client,req,input,audit) {
     (organization_id,legal_entity_id,engagement_id,contract_id,version_id,service_date,dimension_code,quantity,source_reference,id,actor_id,active_role,operation_id,effort_hours)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning ${receipt},trim_scale(effort_hours)::text as "effortHours"`,
     [...keys,eng.contract_id,input.versionId,input.serviceDate,input.dimensionCode,input.quantity,input.sourceReference,id,req.user.sub,req.user.activeRole,req.operationId,input.effortHours??null]);
-  await audit(client,req,{module:'Commercial Drafting',action:'Recorded',entityType:'Managed Service Evidence',entityId:id,
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Recorded',entityType:'Managed Service Evidence',entityId:id,
     oldValue:null,newValue:{engagementId:req.params.id,versionId:input.versionId,dimensionCode:input.dimensionCode,quantity:input.quantity,serviceDate:input.serviceDate,sourceReference:input.sourceReference,...(input.effortHours?{effortHours:input.effortHours}:{})},
     source:'Web',details:'Delivered service quantity recorded.'});
   return evidenceReceipt(record);

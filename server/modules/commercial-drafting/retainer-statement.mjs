@@ -31,6 +31,14 @@ export function evidencePage(evidence,offsetText) {
   return {...evidence,periods,entryOffset:offset,totalEntries:total,nextOffset:offset+limit<total ? offset+limit : null};
 }
 
+export async function assertRetainerStatementEvidenceScope(client,req,workerScope) {
+  await authorizeRateCandidate(client,req,'billing');
+  for (const grant of ['employees.view','reports.view_utilization']) await assertCommercialAuthority(client,req,grant);
+  const coverage={entityWide:false};
+  workerScope(req,[],'worker',coverage);
+  if (!coverage.entityWide) fail(403,'RETAINER_STATEMENT_DENIED','Contract-wide worker visibility is required.');
+}
+
 export async function retainerStatement(client,req,workerScope,{query={},command,audit,review=false}) {
   const {id:contractId,versionId,startsOn}=req.params;
   if (!z.string().date().safeParse(startsOn).success) fail(400,'RETAINER_INVALID_DATE','Select a valid service period.');
@@ -39,10 +47,7 @@ export async function retainerStatement(client,req,workerScope,{query={},command
   const keys=[req.organizationScope.organizationId,req.organizationScope.legalEntityId,contractId,versionId,startsOn];
   const where='organization_id=$1 and legal_entity_id=$2 and contract_id=$3 and version_id=$4 and starts_on=$5';
   if (query.statementId) {
-    await authorizeRateCandidate(client,req,'billing');
-    for (const grant of ['employees.view','reports.view_utilization']) await assertCommercialAuthority(client,req,grant);
-    const coverage={entityWide:false};workerScope(req,[],'worker',coverage);
-    if (!coverage.entityWide) fail(403,'RETAINER_STATEMENT_DENIED','Contract-wide worker visibility is required.');
+    await assertRetainerStatementEvidenceScope(client,req,workerScope);
     const {rows:[record]}=await client.query(`select ${receiptFields},evidence from commercial_retainer_statements where ${where} and id=$6`,[...keys,query.statementId]);
     if (!record) fail(404,'COMMERCIAL_NOT_FOUND','The scoped statement was not found.');
     return {contractId,versionId,startsOn,record:{...record,evidence:evidencePage(record.evidence,query.entriesOffset)}};

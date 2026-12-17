@@ -1,4 +1,5 @@
 import {cancelInvoiceReview} from '../invoice-drafts/cancel-review.mjs';
+import {recordInvoiceOccupancyConflict} from '../invoice-drafts/occupancy-conflict.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
@@ -47,11 +48,22 @@ export function registerCorrectionDrafts(router,{handle,authorize,batch,envelope
     };
     if(previous) return {...await envelope(c,r),receipt:await receipt(),originalId:orig.id,replayed:true};
     const cancellationId=isCancel?randomUUID():null;
+    const {rows:[{available: stateAudit}]}=await c.query(
+      "select exists(select 1 from schema_migrations where id='199_wos06_correction_draft_audit') as available",
+    );
+    if (stateAudit) ctx.correctionAuditVersion=1;
     await context(c,{...ctx,batchId,cancellationId,expectedState:d.expectedState,expectedReviewId:d.expectedReviewId});
+    let priorState=null;
+    let priorReviewId=d.expectedReviewId??null;
     if(isCancel){
       await c.query('select id from invoice_draft_batches where organization_id=$1 and legal_entity_id=$2 and id=$3 for update',[ctx.organizationId,ctx.legalEntityId,batchId]);
       const before=await receipt();
       if(before.state!==d.expectedState) throw fail(409,'The correction state changed. Inspect the batch again.');
+      priorState=before.state;
+      if (stateAudit && priorState==='Approved') {
+        const {rows:[review]}=await c.query('select id from invoice_batch_approval_instances where batch_id=$1 order by sequence desc limit 1',[batchId]);
+        priorReviewId=review.id;
+      }
       if (before.state==='Under Review') await cancelInvoiceReview(c,r,batchId,d,fingerprint,audit,d.expectedReviewId);
       await c.query(`insert into invoice_draft_cancellations(id,organization_id,legal_entity_id,batch_id,expected_line_count,actor_id,active_role,request_id,request_fingerprint,reason,operation_id,source_type)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'FULL_LINE_REVERSAL')`,
@@ -64,7 +76,11 @@ export function registerCorrectionDrafts(router,{handle,authorize,batch,envelope
         where i.organization_id=$1 and i.legal_entity_id=$2 and ev.billing_evidence->>'originalBatchId'=$3
         and i.id=any($4::uuid[]) and i.source_type in ('FULL_LINE_REVERSAL','CHARGE_ADJUSTMENT') order by i.id`,[ctx.organizationId,ctx.legalEntityId,orig.id,itemIds])).rows;
       if(rows.length!==itemIds.length) throw fail(409,'Selected credits unavailable for this export.');
-      if(rows.some(row=>row.occupied)) throw fail(409,'A selected credit already belongs to a correction batch. Reload the register.');
+      if(rows.some(row=>row.occupied))
+        return recordInvoiceOccupancyConflict(c,r,d.requestId,'correction',{
+          code:'CORRECTION_DRAFT',
+          error:'A selected credit already belongs to a correction batch. Reload the register.',
+        });
       const dates=rows.map(x=>x.eligible_on).sort();
       await c.query(`insert into invoice_draft_batches(id,organization_id,legal_entity_id,client_id,contract_id,engagement_id,currency,period_start,period_end,period_basis,
         owner_user_id,owner_role,preparer_user_id,preparer_role,request_id,request_fingerprint,reason,operation_id,source_type)
@@ -82,10 +98,15 @@ export function registerCorrectionDrafts(router,{handle,authorize,batch,envelope
       }
     }
     const result=await receipt();
-    await audit(c,r,{module:'Invoice Corrections',action:isCancel?'Cancel Correction Draft':'Reserve Correction Credits',entityType:'Correction Draft',
-      entityId:cancellationId??batchId,reason:d.reason,details:isCancel?'Released all credit reservations.':'Reserved whole credits from the original export.',newValue:{batchId,itemIds:result.itemIds,currency:result.currency,total:result.total}});
+    const evidence={batchId,itemIds:result.itemIds,currency:result.currency,total:result.total};
+    await audit(c,r,{
+      module:'Invoice Corrections',action:isCancel?'Cancel Correction Draft':'Reserve Correction Credits',entityType:'Correction Draft',
+      entityId:cancellationId??batchId,reason:d.reason,details:isCancel?'Released all credit reservations.':'Reserved whole credits from the original export.',
+      oldValue:stateAudit?{state:priorState,reviewId:priorReviewId,reservedItemIds:isCancel?result.itemIds:[]}:undefined,
+      newValue:stateAudit?{...evidence,originalBatchId:orig.id,state:result.state,reservedItemIds:isCancel?[]:result.itemIds}:evidence,
+    });
     return {...await envelope(c,r),originalId:orig.id,receipt:result,replayed:false};
-  });
+  }, {sourceLock:true});
   router.post(path,write(false));
   router.post(path+'/cancel',write(true));
 }

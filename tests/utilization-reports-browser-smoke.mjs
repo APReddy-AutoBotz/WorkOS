@@ -131,8 +131,14 @@ const expectSuccess = async (lens, tag) => {
   assert.equal(await exceptions(lens).getByText(`Synthetic ${tag}-${lens}-${lens === 'actual' ? 'low' : 'high'}`, {exact: true}).count(), 1);
 };
 const expectLinks = async lens => {
-  assert.equal(await page.getByRole('link', {name: `Open ${titles[lens]}`, exact: true}).getAttribute('href'), `/utilization/${lens}`);
-  assert.equal(await page.getByRole('link', {name: 'Open Detailed Report', exact: true}).getAttribute('href'), `/utilization/${lens}`);
+  if (lens === 'actual') {
+    await button('View workers').press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'weekly-workers');
+    assert.equal(await page.getByRole('link', {name: 'Open monthly report', exact: true}).getAttribute('href'), '/utilization/actual');
+  } else {
+    assert.equal(await page.getByRole('link', {name: `Open ${titles[lens]}`, exact: true}).getAttribute('href'), `/utilization/${lens}`);
+    assert.equal(await page.getByRole('link', {name: 'Open Detailed Report', exact: true}).getAttribute('href'), `/utilization/${lens}`);
+  }
   assert.equal(await page.getByRole('link', {name: 'Reports Center', exact: true}).getAttribute('href'), '/reports/center');
 };
 const expectNarrowFit = async locator => {
@@ -318,6 +324,58 @@ try {
   await expectNarrowFit(page.getByRole('status'));
   assert.equal(await page.getByText(noExceptionsText, {exact: true}).count(), 0);
 
+  // Exercise a measured zero without a visible plan and workers with no approved week.
+  const review = await refresh(lastId(narrowEmpty));
+  const bundle = reports('weekly');
+  const weekly = bundle.actual;
+  weekly.unavailablePlans = [{...employee('partial-zero', 0, 0), latestApprovedWeek: '2026-09-13'}];
+  for (let i = 0; i < 18; i++) {
+    weekly.rows.push({...employee(`worker-${i}-${'Z'.repeat(60)}`, 0, 0), latestApprovedWeek: null});
+  }
+  Object.assign(weekly.summary, {rows: 22, actualWorkerCount: 3, actualBelowThreshold: 3, averageActual: 25, averagePlanned: null});
+  await settle(review, bundle);
+  await lensButton('actual').press('Enter');
+  const roster = page.getByRole('region', {name: 'Weekly actuals by worker'});
+  await roster.getByText('1–20 of 22 workers').waitFor();
+  const entries = roster.getByRole('listitem');
+  assert.equal(await entries.count(), 20);
+  await entries.filter({hasText: 'partial-zero'}).getByText('0%', {exact: true}).waitFor();
+  await entries.filter({hasText: 'weekly-missing'}).getByText('Not measured', {exact: true}).waitFor();
+  await snapshot('actual').getByText('Approved week endings from 2026-09-13 to 2026-10-18').waitFor();
+  await snapshot('actual').getByText('3 of 22 measured').waitFor();
+  await snapshot('actual').getByText('25%', {exact: true}).waitFor();
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({width, height: 850});
+    await flush();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `weekly overview fits ${width}`);
+    assert(await roster.evaluate(node => node.scrollWidth <= node.clientWidth), `weekly worker list fits ${width}`);
+  }
+  await button('Next workers').press('Space');
+  await roster.getByText('21–22 of 22 workers').waitFor();
+  assert.equal(await entries.count(), 2);
+  const coverage = roster.getByRole('combobox', {name: 'Coverage'});
+  await coverage.selectOption('measured');
+  await roster.getByText('1–3 of 3 workers').waitFor();
+  await roster.getByRole('searchbox').fill('SYN-PARTIAL');
+  assert.equal(await entries.count(), 1);
+  await coverage.selectOption('missing');
+  await roster.getByText('No workers match these filters.').waitFor();
+  await snapshot('actual').getByText('3 of 22 measured').waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+  await expectLoading();
+  assert.equal(await roster.count(), 0);
+  await page.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-changed')));
+  const nextScope = await pending(lastId(review));
+  const changed = reports('new-scope');
+  changed.actual.expectedWeeklyHours = 0;
+  Object.assign(changed.actual.summary, {actualWorkerCount: 0, actualBelowThreshold: 0, averageActual: null});
+  await settle(nextScope, changed);
+  await roster.getByText('1–3 of 3 workers').waitFor();
+  assert.equal(await entries.getByText('Not measured', {exact: true}).count(), 3);
+  assert.equal(await roster.getByRole('searchbox').inputValue(), '');
+  assert.equal(await roster.getByText('0%', {exact: true}).count(), 0);
+  assert.equal(await page.getByText('Synthetic partial-zero').count(), 0);
+
   const calls = await page.evaluate(() => window.utilizationHarness.calls);
   assert.equal(calls.length % 3, 0);
   for (let index = 0; index < calls.length; index += 3) {
@@ -331,5 +389,5 @@ try {
   assert.deepEqual(unexpectedApi, [], 'the synthetic read harness makes no real backend requests');
   assert.deepEqual(unexpectedRemote, [], 'the synthetic read harness makes no provider or off-origin requests');
   assert.deepEqual(pageErrors, [], 'handled failures and stale rejected promises cause no page errors');
-  console.log('Utilization report browser passed: loading, safe error classes, keyboard retry, selected-lens empty, preserved metrics/navigation, refresh races, unmount suppression, narrow layout and no writes/downloads/API requests.');
+  console.log('Utilization report browser passed: loading, safe error classes, keyboard retry, selected-lens empty, preserved metrics/navigation, refresh races, unmount suppression, weekly coverage, partial plans, paging, scope switch, 320–1440px layout and no writes/downloads/API requests.');
 } finally { await browser.close(); }

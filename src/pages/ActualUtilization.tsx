@@ -3,50 +3,37 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { KPIStrip } from '../components/ui/KPIStrip';
 import { Badge } from '../components/ui/Badge';
-import { timesheetService, adminService, utilizationReportService } from '../services/api';
-import type { Employee, TimesheetSummary, KPIData, SystemSettings } from '../types';
+import { timesheetService, adminService, utilizationReportService, type ActualWorklogFilters } from '../services/api';
+import type { Employee, TimesheetSummary, KPIData, SystemSettings, UtilizationReport } from '../types';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
-import {
-  Download,
-  Filter,
-  Calendar,
-  Search,
-  Clock,
-  CheckCircle2,
-  ArrowUpRight,
-  BarChart3,
-  Loader2,
-  RefreshCw
-} from 'lucide-react';
-import { cn } from '../lib/utils';
+import {Download, Loader2, RefreshCw} from 'lucide-react';
+import {ActualComparison} from '../components/reports/ActualComparison';
+import {ReportPagination, reportPageSize} from '../components/reports/ReportPagination';
+import {termTitle} from '../config/terminology';
+import {validCapabilityDate} from '../../shared/workforce-capabilities.mjs';
 import { getUtilizationEligibleEmployees } from '../services/calculations';
-import { formatHours, formatPercent, roundMetric } from '../lib/format';
+import { formatHours, formatMetric, formatPercent, roundMetric } from '../lib/format';
 import { downloadAuditedCsv } from '../lib/reportExport';
+import { downloadCsvText } from '../lib/csv';
+import { captureRateContext, hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import {
+  actualWorklogFilename, actualWorklogSelection, approvedWorklogPercent as approvedPercent,
+  matchesWorklogMonth, matchesWorklogSearch, matchesWorklogStatus, worklogPercent as logPercent,
+  worklogPercentLabel as logPercentLabel,
+} from '../../shared/actual-worklog-report.mjs';
 
-function approvedPercent(hours: number, count: number, weeklyHours: number | undefined) {
-  if (!weeklyHours || !Number.isFinite(weeklyHours) || weeklyHours <= 0 || count <= 0 || !Number.isFinite(hours)) return null;
-  return hours / (count * weeklyHours) * 100;
-}
-function logPercent(sheet: TimesheetSummary, weeklyHours: number | undefined) {
-  return sheet.status === 'Approved' ? approvedPercent(sheet.billableHours, 1, weeklyHours) : null;
-}
-function logPercentLabel(sheet: TimesheetSummary, actual: number | null) {
-  if (sheet.status !== 'Approved') return 'Not approved';
-  return actual === null ? 'Unavailable' : formatPercent(actual);
-}
-
-function MissingLogWorkers({ workers }: { workers: Employee[] }) {
+function MissingLogWorkers({ workers }: { workers: Pick<Employee,'id'|'name'>[] }) {
   const [page, setPage] = useState<number | null>(null);
   const pageSize = 25;
   if (!workers.length) return null;
-  return <section aria-label="Workers without logs" className="mb-6">
-    <button type="button" className="btn-secondary" aria-expanded={page !== null}
+  return <section aria-label="Workers without logs" className="min-w-0 max-w-full text-sm [overflow-wrap:anywhere]">
+    <button type="button" className="btn-secondary min-h-11 max-w-full" aria-expanded={page !== null}
       onClick={() => setPage(page === null ? 0 : null)}>Review workers without logs ({workers.length})</button>
     {page !== null && <div className="mt-3 rounded-xl border border-border-light p-4">
       <p>Eligible workers with no timesheet in the selected period, across all review statuses.</p>
       <ul className="my-3">{workers.slice(page * pageSize, (page + 1) * pageSize).map(worker =>
         <li key={worker.id}>{worker.name}</li>)}</ul>
-      {workers.length > pageSize && <div className="flex items-center gap-3">
+      {workers.length > pageSize && <div className="flex flex-wrap items-center gap-3">
         <button type="button" className="btn-secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous workers</button>
         <span aria-live="polite">Page {page + 1} of {Math.ceil(workers.length / pageSize)}</span>
         <button type="button" className="btn-secondary" disabled={(page + 1) * pageSize >= workers.length} onClick={() => setPage(page + 1)}>Next workers</button>
@@ -56,10 +43,18 @@ function MissingLogWorkers({ workers }: { workers: Employee[] }) {
 }
 
 type ActualStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type ActualSnapshot = { employees: Employee[]; timesheets: TimesheetSummary[]; settings: SystemSettings };
+type ActualSnapshot = {
+  employees: Employee[];
+  timesheets: TimesheetSummary[];
+  settings: SystemSettings;
+  unavailablePlans: NonNullable<UtilizationReport['unavailablePlans']>;
+  sourceDate: string;
+  localDemo?: true;
+};
 type ActualResult = {
   generation: number;
-} & ({ status: 'ready'; snapshot: ActualSnapshot } | { status: Exclude<ActualStatus, 'ready'>; snapshot: null });
+} & ({ status: 'ready'; snapshot: ActualSnapshot; context: RateContext | null }
+  | { status: Exclude<ActualStatus, 'ready'>; snapshot: null });
 
 // Keep the existing report, timesheet (including employee names) and settings readers.
 export const readActualUtilization = async (): Promise<ActualSnapshot> => {
@@ -70,10 +65,12 @@ export const readActualUtilization = async (): Promise<ActualSnapshot> => {
     timesheetService.getAll(),
     adminService.getSettings(),
   ]);
-  if (!report || !Array.isArray(report.rows) || !Array.isArray(timesheets) || !settings) {
+  if (!report || report.mode !== 'actual' || !validCapabilityDate(report.sourceDate)
+    || report.sourceDate !== report.asOfDate || !Array.isArray(report.rows) || !Array.isArray(timesheets) || !settings) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees: report.rows, timesheets, settings };
+  return { employees: report.rows, timesheets, settings, unavailablePlans: report.unavailablePlans ?? [],
+    sourceDate:report.sourceDate, localDemo:report.localDemo };
 };
 
 export const ActualUtilizationStatus = ({ status, retry }: { status: ActualStatus; retry: () => void }) => {
@@ -105,13 +102,21 @@ export const ActualUtilization = () => {
   const [result, setResult] = useState<ActualResult>({ status: 'loading', generation: 0, snapshot: null });
   const requestVersion = useRef(0);
   const mounted = useRef(false);
+  const exportInFlight = useRef(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [offset, setOffset] = useState(0);
   const loadReport = useCallback(() => {
+    setOffset(0);
     // Invalidate before rerender so previously captured export callbacks also fail closed.
     const generation = ++requestVersion.current;
     setResult({ status: 'loading', generation, snapshot: null });
+    setExportError('');
     const current = () => mounted.current && generation === requestVersion.current;
+    const context = captureRateContext(current);
     void Promise.resolve().then(() => current() ? readActualUtilization() : null).then(snapshot => {
-      if (current() && snapshot) setResult({ status: 'ready', generation, snapshot });
+      if (current() && snapshot && (!context || isRateContextCurrent(context)))
+        setResult({ status: 'ready', generation, snapshot, context });
     }).catch(error => {
       if (!current()) return;
       const status = error instanceof ApiClientError
@@ -126,8 +131,10 @@ export const ActualUtilization = () => {
   const employees = snapshot?.employees || [];
   const timesheets = snapshot?.timesheets || [];
   const settings = snapshot?.settings || null;
-  const hasData = status === 'ready' && (employees.length > 0 || timesheets.length > 0);
-  const canExport = status === 'ready' && mounted.current && result.generation === requestVersion.current;
+  const hasData = status === 'ready' && (employees.length > 0 || timesheets.length > 0 || Boolean(snapshot?.unavailablePlans.length));
+  const canExport = result.status === 'ready' && mounted.current && result.generation === requestVersion.current
+    && !exporting && (result.snapshot.localDemo === true || Boolean(result.context
+      && isRateContextCurrent(result.context) && hasRatePermission('reports.export')));
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [statusFilter, setStatusFilter] = useState<'Consolidated' | 'Approved Only' | 'Pending Review'>('Consolidated');
@@ -135,7 +142,27 @@ export const ActualUtilization = () => {
   useEffect(() => {
     mounted.current = true;
     loadReport();
-    return () => { mounted.current = false; requestVersion.current += 1; };
+    const resetFilters = () => {
+      setOffset(0);
+      setSelectedMonth(new Date().toISOString().slice(0, 7));
+      setStatusFilter('Consolidated');
+      setSearchQuery('');
+    };
+    const changeScope = () => { resetFilters(); loadReport(); };
+    const invalidate = () => {
+      resetFilters();
+      const generation = ++requestVersion.current;
+      setResult({status:'loading',generation,snapshot:null});
+      setExportError('');
+    };
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', changeScope);
+    return () => {
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', changeScope);
+      mounted.current = false;
+      requestVersion.current += 1;
+    };
   }, [loadReport]);
 
   const monthOptions = useMemo(() => {
@@ -153,23 +180,34 @@ export const ActualUtilization = () => {
     }
   }, [monthOptions, selectedMonth]);
 
-  const periodTimesheets = useMemo(() => selectedMonth === 'all' ? timesheets :
-    timesheets.filter(sheet => sheet.weekEnding.startsWith(selectedMonth)), [timesheets, selectedMonth]);
+  const reportMonth = selectedMonth === 'all' || monthOptions.some(option => option.value === selectedMonth)
+    ? selectedMonth : monthOptions[0]?.value ?? 'all';
+  const periodTimesheets = useMemo(() => timesheets.filter(sheet => matchesWorklogMonth(sheet, reportMonth)),
+    [timesheets, reportMonth]);
   const eligibleWorkers = useMemo(() => getUtilizationEligibleEmployees(employees), [employees]);
   const missingWorkers = useMemo(() => {
     const logged = new Set(periodTimesheets.map(sheet => sheet.employeeId));
-    return eligibleWorkers.filter(worker => !logged.has(worker.id)).sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  }, [eligibleWorkers, periodTimesheets]);
-  const scopedTimesheets = useMemo(() => periodTimesheets.filter(sheet => statusFilter === 'Consolidated'
-    || (statusFilter === 'Approved Only' && sheet.status === 'Approved')
-    || (statusFilter === 'Pending Review' && sheet.status === 'Submitted')), [periodTimesheets, statusFilter]);
+    return [...eligibleWorkers,...(snapshot?.unavailablePlans ?? [])].filter(worker => !logged.has(worker.id)).sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }, [eligibleWorkers, periodTimesheets, snapshot]);
+  const scopedTimesheets = useMemo(() => periodTimesheets.filter(sheet => matchesWorklogStatus(sheet, statusFilter)),
+    [periodTimesheets, statusFilter]);
 
   const filteredLogs = useMemo(() => {
-    return scopedTimesheets.filter(ts => ts.employeeName.toLowerCase().includes(searchQuery.toLowerCase()));
+    return scopedTimesheets.filter(ts => matchesWorklogSearch(ts, searchQuery));
   }, [scopedTimesheets, searchQuery]);
 
+  const latestApprovedByEmployee = useMemo(() => {
+    const latest = new Map<string, TimesheetSummary>();
+    for (const sheet of scopedTimesheets) {
+      if (sheet.status !== 'Approved') continue;
+      const prior = latest.get(sheet.employeeId);
+      if (!prior || prior.weekEnding <= sheet.weekEnding) latest.set(sheet.employeeId, sheet);
+    }
+    return latest;
+  }, [scopedTimesheets]);
+
   const kpis = useMemo<KPIData[]>(() => {
-    if (employees.length === 0) return [];
+    if (employees.length === 0 && !snapshot?.unavailablePlans.length) return [];
 
     const active = eligibleWorkers;
 
@@ -182,37 +220,35 @@ export const ActualUtilization = () => {
     const approved = scopedTimesheets.filter(t => t.status === 'Approved').length;
     const total = scopedTimesheets.length;
     const submissionRate = total > 0 ? ((approved + pendingReview) / total * 100) : 0;
-    const latestApprovedByEmployee = new Map<string, TimesheetSummary>();
-    approvedTimesheets
-      .sort((a, b) => new Date(a.weekEnding).getTime() - new Date(b.weekEnding).getTime())
-      .forEach(timesheet => latestApprovedByEmployee.set(timesheet.employeeId, timesheet));
     const employeesWithApprovedScope = active.filter(employee => latestApprovedByEmployee.has(employee.id));
     const variances = employeesWithApprovedScope.flatMap(employee => {
       const actual = logPercent(latestApprovedByEmployee.get(employee.id)!, settings?.expectedWeeklyHours);
       return actual === null ? [] : [Math.abs(employee.plannedUtilization - roundMetric(actual))];
     });
-    const loggingVariance = variances.length ? variances.reduce((sum, gap) => sum + gap, 0) / variances.length : null;
+    const incompleteVariance = snapshot?.unavailablePlans.some(worker=>latestApprovedByEmployee.has(worker.id));
+    const loggingVariance = !incompleteVariance && variances.length ? variances.reduce((sum, gap) => sum + gap, 0) / variances.length : null;
 
     return [
       { title: 'Avg. Actual Util.', value: avgActual === null ? 'Unavailable' : formatPercent(avgActual), icon: 'Zap' },
-      { title: 'Submission Rate', value: formatPercent(submissionRate), icon: 'CheckCircle2' },
+      { title: 'Submission Rate', value: total ? formatPercent(submissionRate) : 'Unavailable', icon: 'CheckCircle2' },
       { title: 'Pending Review', value: pendingReview, icon: 'Timer' },
       { title: 'Approved Logs', value: approved, icon: 'FileCheck' },
-      { title: 'Logging Variance', value: loggingVariance === null ? 'Unavailable' : formatPercent(loggingVariance), icon: 'AlertTriangle' },
+      { title: 'Logging Variance', value: loggingVariance === null ? 'Unavailable' : formatMetric(loggingVariance) + ' pp', icon: 'AlertTriangle' },
       { title: 'Workers Without Logs', value: missingWorkers.length, icon: 'Clock' }
     ];
-  }, [employees, eligibleWorkers, missingWorkers, scopedTimesheets, settings]);
+  }, [employees, eligibleWorkers, latestApprovedByEmployee, missingWorkers, scopedTimesheets, settings, snapshot]);
 
   const weeklyReconciliation = useMemo(() => {
     const active = eligibleWorkers;
     const activeById = new Map(active.map(employee => [employee.id, employee]));
+    const eligibleIds = new Set([...activeById.keys(), ...(snapshot?.unavailablePlans.map(worker=>worker.id) ?? [])]);
     const weeks = Array.from(new Set<string>(scopedTimesheets.map(timesheet => timesheet.weekEnding)))
       .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
       .slice(0, 6);
 
     return weeks.map(weekEnding => {
       const weekSheets = scopedTimesheets.filter(timesheet => timesheet.weekEnding === weekEnding);
-      const submittedSheets = periodTimesheets.filter(sheet => sheet.weekEnding === weekEnding && sheet.status !== 'Draft' && activeById.has(sheet.employeeId));
+      const submittedSheets = periodTimesheets.filter(sheet => sheet.weekEnding === weekEnding && sheet.status !== 'Draft' && eligibleIds.has(sheet.employeeId));
       const approvedSheets = weekSheets.filter(timesheet => timesheet.status === 'Approved');
       const submittedEmployeeIds = new Set<string>(submittedSheets.map(timesheet => timesheet.employeeId));
       const approvedEmployeeIds = new Set<string>(approvedSheets.map(timesheet => timesheet.employeeId));
@@ -227,25 +263,21 @@ export const ActualUtilization = () => {
 
       return {
         weekEnding,
-        weekLabel: new Date(`${weekEnding}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+        weekLabel: new Date(`${weekEnding}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
         planned: planned === null ? null : Math.round(planned),
         actual: actual === null ? null : Math.round(actual),
         gap: actual === null || planned === null ? null : Math.round(actual - planned),
-        coverage: active.length ? Math.round((submittedEmployeeIds.size / active.length) * 100) : null,
+        coverage: eligibleIds.size ? Math.round((submittedEmployeeIds.size / eligibleIds.size) * 100) : null,
         pending: weekSheets.filter(timesheet => timesheet.status === 'Submitted').length,
       };
     });
-  }, [eligibleWorkers, periodTimesheets, scopedTimesheets, settings]);
+  }, [eligibleWorkers, periodTimesheets, scopedTimesheets, settings, snapshot]);
 
   const varianceWatchlist = useMemo(() => {
     const expectedWeeklyHours = settings?.expectedWeeklyHours;
-    return employees
-      .filter(employee => getUtilizationEligibleEmployees([employee]).length > 0)
+    return eligibleWorkers
       .map(employee => {
-        const latestApproved = scopedTimesheets
-          .filter(timesheet => timesheet.employeeId === employee.id && timesheet.status === 'Approved')
-          .sort((a, b) => new Date(a.weekEnding).getTime() - new Date(b.weekEnding).getTime())
-          .at(-1);
+        const latestApproved = latestApprovedByEmployee.get(employee.id);
         if (!latestApproved) return null;
         const percentage = logPercent(latestApproved, expectedWeeklyHours);
         if (percentage === null) return null;
@@ -262,379 +294,195 @@ export const ActualUtilization = () => {
       .filter((item): item is NonNullable<typeof item> => Boolean(item))
       .sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))
       .slice(0, 5);
-  }, [employees, scopedTimesheets, settings]);
+  }, [eligibleWorkers, latestApprovedByEmployee, settings]);
 
   const submittedTimesheets = scopedTimesheets.filter(timesheet => timesheet.status !== 'Draft');
   const approvalRate = submittedTimesheets.length > 0
     ? (scopedTimesheets.filter(timesheet => timesheet.status === 'Approved').length / submittedTimesheets.length) * 100
     : 0;
 
-  const exportActualRows = (fileName: string, rows: object[]) => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    void downloadAuditedCsv(fileName, rows, 'Actual Utilization');
+  const exportActualRows = async (mode: 'global' | 'visible') => {
+    if (result.status !== 'ready' || !mounted.current || result.generation !== requestVersion.current || exportInFlight.current) return;
+    const {context, snapshot} = result;
+    if (!snapshot.localDemo && (!context || !isRateContextCurrent(context) || !hasRatePermission('reports.export'))) return;
+    const base = {sourceDate:snapshot.sourceDate, month:reportMonth, status:statusFilter};
+    const filters: ActualWorklogFilters = mode === 'global' ? {...base,mode} : {...base,mode,search:hasData ? searchQuery : ''};
+    exportInFlight.current = true;
+    setExporting(true);
+    setExportError('');
+    try {
+      const selection = actualWorklogSelection(snapshot.timesheets, filters, snapshot.settings.expectedWeeklyHours);
+      if (snapshot.localDemo) {
+        await downloadAuditedCsv(actualWorklogFilename(mode), selection.rows, 'Actual Utilization');
+      } else if (context) {
+        const file = await utilizationReportService.exportActual(filters, selection, context);
+        if (file && isRateContextCurrent(context)) downloadCsvText(file.fileName,file.csv);
+      }
+    } catch (error) {
+      if (context && isRateContextCurrent(context)) {
+        setExportError(error instanceof ApiClientError && error.status === 409
+          ? 'Actual utilization changed. Refresh the report before exporting.'
+          : 'Actual utilization export could not be confirmed. Check export history before retrying.');
+      }
+    } finally {
+      exportInFlight.current = false;
+      if (mounted.current) setExporting(false);
+    }
   };
 
-  const handleGlobalReport = () => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    exportActualRows(
-      'actual-utilization-global-report.csv',
-      scopedTimesheets.map(timesheet => ({
-        employeeId: timesheet.employeeId,
-        employeeName: timesheet.employeeName,
-        weekEnding: timesheet.weekEnding,
-        totalHours: timesheet.totalHours,
-        billableHours: timesheet.billableHours,
-        actualUtilization: logPercentLabel(timesheet, logPercent(timesheet, settings?.expectedWeeklyHours)),
-        status: timesheet.status,
-        submittedAt: timesheet.submittedAt || '',
-        approvedAt: timesheet.approvedAt || '',
-        rejectedAt: timesheet.rejectedAt || '',
-        rejectionReason: timesheet.rejectionReason || '',
-      }))
-    );
-  };
+  const handleGlobalReport = () => void exportActualRows('global');
+  const handleAuditExport = () => void exportActualRows('visible');
 
-  const handleAuditExport = () => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    exportActualRows(
-      'actual-utilization-visible-logs.csv',
-      filteredLogs.map(timesheet => ({
-        employeeId: timesheet.employeeId,
-        employeeName: timesheet.employeeName,
-        weekEnding: timesheet.weekEnding,
-        totalHours: timesheet.totalHours,
-        billableHours: timesheet.billableHours,
-        status: timesheet.status,
-        entries: JSON.stringify(timesheet.entries),
-      }))
-    );
-  };
+  const auditAction = (
+    <button type="button" onClick={handleAuditExport} disabled={!canExport} aria-busy={exporting}
+      className="btn-secondary inline-flex min-h-11 items-center gap-2 text-sm disabled:cursor-not-allowed disabled:opacity-50">
+      <Download aria-hidden="true" size={16} /> Audit Trail
+    </button>
+  );
+  const approvedCount = submittedTimesheets.filter(sheet => sheet.status === 'Approved').length;
 
-  if(basis==='governed')return <div><PageHeader title="Governed actual utilization" subtitle="Approved included work divided by effective eligible available capacity." breadcrumb={['Reports','Actual utilization']}/><button className="rounded border p-2" onClick={()=>setBasis('compatibility')}>Use compatibility report</button><GovernedActualWork mode="report"/></div>;
+  if (basis === 'governed') return (
+    <div>
+      <PageHeader title="Governed actual utilization" subtitle="Approved included work divided by effective eligible available capacity."
+        breadcrumb={['Reports','Actual utilization']}
+        actions={<button className="btn-secondary text-sm" onClick={() => { setBasis('compatibility'); loadReport(); }}>Use compatibility report</button>} />
+      <GovernedActualWork mode="report" />
+    </div>
+  );
   return (
-    <div className="animate-in fade-in duration-500 pb-12">
-      <PageHeader
-        title="Actual Utilization"
-        subtitle="Average actual utilization divides approved billable hours by configured weekly hours per approved log."
-        breadcrumb={['Reports', 'Utilization']}
+    <div className="@container min-w-0 space-y-5 pb-12">
+      <PageHeader title="Actual Utilization"
+        subtitle="Compare approved billable hours with configured weekly hours for each log."
+        breadcrumb={['Reports', 'Actual utilization']}
         actions={
-          <div className="flex flex-wrap items-center gap-3">
-             <button type="button" onClick={loadReport} aria-label="Refresh actual utilization" className="btn-secondary py-2.5 px-4 flex items-center gap-2 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-                <RefreshCw aria-hidden="true" size={14} /> Refresh
-             </button>
-             <div className="flex items-center bg-white border border-border-light rounded-xl p-1 shadow-sm mr-2 font-bold uppercase tracking-widest text-[10px]">
-                <label className="px-4 flex items-center gap-2 border-r border-gray-100 h-full py-1.5 cursor-pointer hover:bg-slate-50 transition-colors rounded-l-lg">
-                   <Calendar size={14} className="text-primary" />
-                   <select
-                     value={selectedMonth}
-                     onChange={(event) => setSelectedMonth(event.target.value)}
-                     className="bg-transparent text-heading outline-none cursor-pointer uppercase tracking-widest font-bold"
-                     aria-label="Select actual utilization period"
-                   >
-                     <option value="all">All Periods</option>
-                     {monthOptions.map(option => (
-                       <option key={option.value} value={option.value}>{option.label}</option>
-                     ))}
-                   </select>
-                </label>
-                <label className="px-4 flex items-center gap-2 h-full py-1.5 cursor-pointer hover:bg-slate-50 transition-colors rounded-r-lg">
-                   <Filter size={14} className="text-primary" />
-                   <select
-                     value={statusFilter}
-                     onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
-                     className="bg-transparent text-heading outline-none cursor-pointer uppercase tracking-widest font-bold"
-                     aria-label="Filter actual utilization logs"
-                   >
-                     <option>Consolidated</option>
-                     <option>Approved Only</option>
-                     <option>Pending Review</option>
-                   </select>
-                </label>
-             </div>
-             <button
-               type="button"
-               onClick={handleGlobalReport}
-               disabled={!canExport}
-               className="btn-secondary py-2.5 px-5 flex items-center gap-2 shadow-sm font-bold text-xs uppercase tracking-wider disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-             >
-                <Download size={14} /> Global Report
-             </button>
-          </div>
+          <>
+            <button type="button" onClick={loadReport} aria-label="Refresh actual utilization" className="btn-secondary inline-flex items-center gap-2 text-sm">
+              <RefreshCw aria-hidden="true" size={16} /> Refresh
+            </button>
+            <button type="button" onClick={handleGlobalReport} disabled={!canExport} aria-busy={exporting}
+              className="btn-primary inline-flex items-center gap-2 text-sm">
+              <Download aria-hidden="true" size={16} /> Global Report
+            </button>
+          </>
         }
       />
-
-      <p>Compatibility report: retained legacy billable/global-hours figures. The governed selected-period calculation is separate.</p><button className="rounded border p-2" onClick={()=>setBasis('governed')}>Use governed period</button>
+      <section aria-label="Report scope" className="space-y-4 rounded-xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base">Monthly worklogs</h2>
+            <p className="mt-1">The compatibility report uses weekly hours. The governed period uses eligible capacity.</p>
+          </div>
+          <button type="button" className="btn-secondary min-h-11 text-sm"
+            onClick={() => { ++requestVersion.current; setBasis('governed'); }}>Use governed period</button>
+        </div>
+        <div className="grid min-w-0 items-end gap-3 @[32rem]:grid-cols-2 @[56rem]:grid-cols-[1fr_1fr_1.6fr]">
+          <label className="min-w-0 font-medium text-heading">Period
+            <select value={reportMonth} onChange={event => { setSelectedMonth(event.target.value); setOffset(0); }}
+              className="report-filter" aria-label="Select actual utilization period">
+              <option value="all">All Periods</option>
+              {monthOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0 font-medium text-heading">Review status
+            <select value={statusFilter} onChange={event => { setStatusFilter(event.target.value as typeof statusFilter); setOffset(0); }}
+              className="report-filter" aria-label="Filter actual utilization logs">
+              <option>Consolidated</option>
+              <option>Approved Only</option>
+              <option>Pending Review</option>
+            </select>
+          </label>
+          {snapshot && <div className="space-y-1 tabular-nums @[32rem]:col-span-2 @[56rem]:col-span-1">
+            <p className="font-semibold text-heading">{settings.expectedWeeklyHours > 0
+              ? `${settings.expectedWeeklyHours} hours per approved log` : 'Weekly hours unavailable'}</p>
+            <p>Plan as of <time dateTime={snapshot.sourceDate}>{snapshot.sourceDate} UTC</time></p>
+          </div>}
+        </div>
+        {snapshot && <p>Global Report includes every log in the selected period and status. The worker search applies only to the log table and Audit Trail.</p>}
+      </section>
       <ActualUtilizationStatus status={status} retry={loadReport} />
+      {exportError && <p role="alert" className="rounded-lg bg-amber-50 p-4 text-sm text-amber-900">{exportError}</p>}
+      {Boolean(snapshot?.unavailablePlans.length) && <p role="status" className="rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
+        Approved actuals remain available. Plan comparisons require complete project visibility for each worker.
+      </p>}
       {status === 'ready' && !hasData && (
-        <div className="space-y-4 rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
+        <div className="space-y-4 rounded-xl border border-border-light bg-white p-6 text-center text-sm">
           <p role="status">No actual utilization data was returned.</p>
-          <button
-            type="button"
-            onClick={handleAuditExport}
-            disabled={!canExport}
-            className="btn-secondary mx-auto py-1.5 px-3 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <Download size={12} /> Audit Trail
-          </button>
+          {auditAction}
         </div>
       )}
-
       {hasData && <>
-      <KPIStrip kpis={kpis} />
-      <div key={selectedMonth + result.generation}><MissingLogWorkers workers={missingWorkers} /></div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-        <div className="lg:col-span-2 bg-white border border-border-light rounded-3xl p-6 shadow-sm">
-          <div className="flex items-start justify-between gap-6 mb-6">
-            <div>
-              <h3 className="text-sm font-bold text-heading">Actual vs Planned Reconciliation</h3>
-              <p className="text-xs text-gray-600">Weekly actual uses approved billable hours divided by configured weekly hours per approved worker. A gap requires planned utilization for the same workers. Coverage counts eligible workers with a non-draft log that week across all statuses.</p>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-1">Approved effort compared with allocation plan by week</p>
+        <KPIStrip kpis={kpis} />
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
+          <section aria-label="Approval Health" className="min-w-0 flex-1 basis-80 text-sm">
+            <h2 className="text-base">Approval Health</h2>
+            <div className="mt-2 flex flex-wrap justify-between gap-2 tabular-nums">
+              {submittedTimesheets.length ? <>
+                <span>{approvedCount} of {submittedTimesheets.length} non-draft logs approved</span>
+                <strong className="text-heading">{formatPercent(approvalRate)}</strong>
+              </> : <span>No non-draft logs in this selection.</span>}
             </div>
-            <div className="hidden sm:flex items-center gap-4 text-[9px] font-bold uppercase tracking-widest text-gray-400">
-               <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-primary" />
-                  <span>Actual</span>
-               </div>
-               <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-slate-300" />
-                  <span>Planned</span>
-               </div>
+            {submittedTimesheets.length > 0 && <div aria-hidden="true" className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full bg-success" style={{width:`${approvalRate}%`}} />
+            </div>}
+            <p className="mt-2 text-xs leading-relaxed">Submission rate counts submitted and approved logs among all selected logs. Variances are in percentage points (pp).</p>
+          </section>
+          {missingWorkers.length > 0 && <div key={reportMonth + result.generation} className="min-w-0">
+            <MissingLogWorkers workers={missingWorkers} />
+          </div>}
+        </div>
+        <ActualComparison weeks={weeklyReconciliation} variances={varianceWatchlist} />
+        <section aria-label="Service Delivery Logs" className="min-w-0 rounded-xl border border-border-light bg-white shadow-sm">
+          <div className="flex flex-wrap items-end justify-between gap-3 p-4 sm:p-5">
+            <div className="min-w-0 flex-1 basis-60">
+              <h2 className="text-base">Service Delivery Logs</h2>
+              <p className="mt-1 text-sm" aria-live="polite">
+                {filteredLogs.length} of {scopedTimesheets.length} logs. Audit Trail includes matching entries across all pages.
+              </p>
             </div>
+            <label className="min-w-0 flex-1 basis-52 text-sm font-medium text-heading">Search by name
+              <input type="search" className="report-filter" value={searchQuery} placeholder="Search worklogs"
+                onChange={event => { setSearchQuery(event.target.value); setOffset(0); }} />
+            </label>
+            {auditAction}
           </div>
-
-          <div className="space-y-4">
-            {weeklyReconciliation.map(row => {
-              const varianceTone = row.gap === null ? 'text-gray-500' : Math.abs(row.gap) >= 20 ? 'text-danger' : Math.abs(row.gap) >= 10 ? 'text-primary' : 'text-success';
-              return (
-                <div key={row.weekEnding} className="grid grid-cols-1 xl:grid-cols-[92px_1fr_220px] gap-4 items-center p-4 bg-slate-50/60 rounded-2xl border border-slate-100">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Week Ending</p>
-                    <p className="text-sm font-bold text-heading mt-1">{row.weekLabel}</p>
-                  </div>
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-3">
-                      <span className="w-14 text-[10px] font-bold uppercase tracking-widest text-gray-400">Actual</span>
-                      <div className="flex-1 h-3 bg-white border border-slate-100 rounded-full overflow-hidden">
-                        <div className="h-full bg-primary rounded-full" style={{ width: `${Math.min(row.actual ?? 0, 100)}%` }} />
-                      </div>
-                      <span className="w-12 text-right text-xs font-bold text-heading">{row.actual === null ? 'N/A' : formatPercent(row.actual)}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="w-14 text-[10px] font-bold uppercase tracking-widest text-gray-400">Planned</span>
-                      <div className="flex-1 h-3 bg-white border border-slate-100 rounded-full overflow-hidden">
-                        <div className="h-full bg-slate-300 rounded-full" style={{ width: `${Math.min(row.planned ?? 0, 100)}%` }} />
-                      </div>
-                      <span className="w-12 text-right text-xs font-bold text-heading">{row.planned === null ? 'N/A' : formatPercent(row.planned)}</span>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="bg-white rounded-xl border border-slate-100 p-3">
-                      <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">Gap</p>
-                      <p className={cn("text-sm font-bold mt-1", varianceTone)}>{row.gap === null ? 'N/A' : (row.gap > 0 ? '+' : '') + formatPercent(row.gap)}</p>
-                    </div>
-                    <div className="bg-white rounded-xl border border-slate-100 p-3">
-                      <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">Coverage</p>
-                      <p className="text-sm font-bold text-heading mt-1">{row.coverage === null ? 'N/A' : formatPercent(row.coverage)}</p>
-                    </div>
-                    <div className="bg-white rounded-xl border border-slate-100 p-3">
-                      <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">Review</p>
-                      <p className="text-sm font-bold text-heading mt-1">{row.pending}</p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {weeklyReconciliation.length === 0 && (
-              <div className="h-[260px] flex items-center justify-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                <p role="status" className="text-xs font-bold text-gray-400 uppercase tracking-widest">No weekly utilization logs available</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white border border-border-light rounded-3xl p-6 shadow-sm flex flex-col">
-          <div className="mb-6">
-            <h3 className="text-sm font-bold text-heading">Variance Watchlist</h3>
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-1">Largest actual vs planned gaps</p>
-          </div>
-
-          <div className="space-y-3">
-            {varianceWatchlist.map(item => (
-              <div key={item.employee.id} className="p-4 bg-slate-50/60 rounded-2xl border border-slate-100">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-heading truncate">{item.employee.name}</p>
-                    <p className="text-[9px] font-bold uppercase tracking-widest text-gray-400 mt-1">{item.employee.department}</p>
-                  </div>
-                  <Badge variant={Math.abs(item.gap) >= 20 ? 'danger' : 'warning'}>
-                    {item.gap > 0 ? '+' : ''}{formatPercent(item.gap)}
-                  </Badge>
-                </div>
-                <div className="grid grid-cols-2 gap-3 mt-4">
-                  <div className="bg-white border border-slate-100 rounded-xl p-3">
-                    <p className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Planned</p>
-                    <p className="text-sm font-bold text-heading mt-1">{item.planned}%</p>
-                  </div>
-                  <div className="bg-white border border-slate-100 rounded-xl p-3">
-                    <p className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Actual</p>
-                    <p className="text-sm font-bold text-primary mt-1">{formatPercent(item.actual)}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-            {varianceWatchlist.length === 0 && (
-              <div className="h-full min-h-[260px] flex items-center justify-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                <p role="status" className="text-xs font-bold text-gray-400 uppercase tracking-widest text-center">No approved variance data yet</p>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <div className="bg-white border border-border-light rounded-2xl p-5 shadow-sm hover:shadow-md transition-all group">
-           <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                 <span className="w-8 h-8 rounded-xl bg-bg-secondary text-primary flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-colors">
-                   <Clock size={16} />
-                 </span>
-                 <h4 className="text-[10px] font-bold text-heading uppercase tracking-widest">Pending Logs</h4>
-              </div>
-              <ArrowUpRight size={14} className="text-gray-400" />
-           </div>
-           <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                 <span className="text-xs font-bold text-heading">Current Cycle</span>
-                 <Badge variant="neutral">{scopedTimesheets.filter(t => t.status === 'Submitted').length} Pending</Badge>
-              </div>
-              <p className="text-[10px] text-gray-500 font-medium leading-relaxed">System audit flags variations in submission rate for distributed units.</p>
-           </div>
-        </div>
-
-        <div className="bg-white border border-border-light rounded-2xl p-5 shadow-sm hover:shadow-md transition-all group">
-           <div className="flex items-center gap-2 mb-4">
-              <span className="w-8 h-8 rounded-xl bg-bg-secondary text-primary flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-colors">
-                <CheckCircle2 size={16} />
-              </span>
-              <h4 className="text-[10px] font-bold text-heading uppercase tracking-widest">Approval Health</h4>
-           </div>
-           <p className="text-xs text-body/70 font-medium mb-3 leading-relaxed">Most submitted effort has been vetted and processed for the current cycle.</p>
-           <div className="w-full h-1 bg-gray-100 rounded-full overflow-hidden mt-auto">
-              <div className="h-full bg-success" style={{ width: `${Math.min(approvalRate, 100)}%` }}></div>
-           </div>
-        </div>
-
-        <div className="lg:col-span-2 bg-slate-dark text-white rounded-2xl p-6 flex flex-col justify-between shadow-xl">
-           <div className="flex items-center gap-3">
-              <BarChart3 size={18} className="text-primary" />
-              <h4 className="text-sm font-bold tracking-tight">Timesheet Integrity Metric</h4>
-           </div>
-           <p className="text-xs text-white/50 mt-3 leading-relaxed font-medium line-clamp-2">
-             Actual utilization calculations rely on 'Approved' timesheet signatures. Variances between logged and planned
-             effort are audited for invoicing integrity.
-           </p>
-        </div>
-      </div>
-
-      {/* Drill Down Table */}
-      <div className="bg-white border border-border-light rounded-3xl overflow-hidden shadow-sm">
-        <div className="p-6 border-b border-gray-50 flex items-center justify-between bg-slate-50/50">
-           <div className="flex items-center gap-4">
-              <h3 className="text-sm font-bold text-heading">Service Delivery Logs</h3>
-              <div className="relative">
-                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" size={12} />
-                 <input
-                   type="text"
-                   placeholder="Search consultant..."
-                   value={searchQuery}
-                   onChange={(e) => setSearchQuery(e.target.value)}
-                   className="bg-white border border-border-light rounded-lg py-1.5 pl-8 pr-3 text-[10px] outline-none focus:border-primary w-48 font-bold shadow-sm"
-                 />
-              </div>
-           </div>
-           <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleAuditExport}
-                disabled={!canExport}
-                className="btn-secondary py-1.5 px-3 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              >
-                 <Download size={12} /> Audit Trail
-              </button>
-           </div>
-        </div>
-
-        <div className="table-container shadow-none border-none">
-          <table className="w-full text-left">
-            <thead className="bg-white/50 border-b border-border-light">
+          <ReportPagination start={offset} total={filteredLogs.length} onChange={setOffset} />
+          <table aria-label="Selected worklogs" className="report-roster w-full table-fixed text-left text-sm">
+            <thead className="bg-bg-secondary text-xs text-body">
               <tr>
-                <th className="py-4 px-8 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Consultant</th>
-                <th className="py-4 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Week Ending</th>
-                <th className="py-4 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Total Hours</th>
-                <th className="py-4 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Billable %</th>
-                <th className="py-4 px-6 text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Actual Util.</th>
-                <th className="py-4 px-8 text-[10px] font-bold text-right uppercase tracking-widest">Status</th>
+                <th scope="col" className="w-[23%]">{termTitle('employee')}</th>
+                <th scope="col" className="w-[19%]">Week ending</th>
+                <th scope="col" className="w-[13%]">Total hours</th>
+                <th scope="col" className="w-[13%]">Billable</th>
+                <th scope="col" className="w-[16%]">Actual utilization</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border-light font-bold">
-              {filteredLogs.map((ts, idx) => {
+            <tbody className="divide-y divide-border-light tabular-nums">
+              {filteredLogs.slice(offset, offset + reportPageSize).map(ts => {
                 const util = logPercent(ts, settings?.expectedWeeklyHours);
-                const billableP = ts.totalHours > 0 ? (ts.billableHours / ts.totalHours) * 100 : 0;
-
                 return (
-                  <tr key={idx} className="hover:bg-slate-50/50 transition-colors group">
-                    <td className="py-5 px-8">
-                       <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded bg-bg-secondary flex items-center justify-center font-bold text-xs text-primary shadow-sm border border-border-light/40">
-                             {ts.employeeName.split(' ').map(n => n[0]).join('')}
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-heading group-hover:text-primary transition-colors">{ts.employeeName}</p>
-                            <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Consultant Log</p>
-                          </div>
-                       </div>
-                    </td>
-                    <td className="py-5 px-6 font-mono text-xs text-gray-500 font-bold">{ts.weekEnding}</td>
-                    <td className="py-5 px-6 text-center">
-                       <span className="text-sm font-bold text-heading">{formatHours(ts.totalHours)}</span>
-                    </td>
-                    <td className="py-5 px-6 text-center">
-                       <span className={cn(
-                         "text-[10px] font-bold px-2 py-1 rounded-md",
-                         billableP > 80 ? "text-success bg-green-50" : "text-gray-500 bg-gray-50"
-                       )}>{formatPercent(billableP, 0)}</span>
-                    </td>
-                    <td className="py-5 px-6 text-center">
-                       <div className="flex flex-col items-center">
-                          <span className={cn(
-                             "text-sm font-bold",
-                             util === null ? "text-gray-500" : util > 100 ? "text-danger" : util >= 80 ? "text-heading" : "text-primary"
-                          )}>{logPercentLabel(ts, util)}</span>
-                          {util !== null && <div className="w-20 h-1 bg-gray-100 rounded-full mt-1 overflow-hidden">
-                             <div className={cn("h-full transition-all duration-500", util > 100 ? "bg-danger" : "bg-primary")} style={{ width: `${Math.min(util, 100)}%` }} />
-                          </div>}
-                       </div>
-                    </td>
-                    <td className="py-5 px-8 text-right">
-                       <Badge variant={ts.status === 'Approved' ? 'success' : ts.status === 'Submitted' ? 'warning' : 'neutral'}>
-                          {ts.status}
-                       </Badge>
+                  <tr key={ts.id} className="hover:bg-bg-secondary">
+                    <td><p className="font-semibold text-heading">{ts.employeeName}</p></td>
+                    <td data-label="Week ending"><time dateTime={ts.weekEnding}>{ts.weekEnding}</time></td>
+                    <td data-label="Total hours">{formatHours(ts.totalHours)}</td>
+                    <td data-label="Billable">{ts.totalHours > 0 ? formatPercent(ts.billableHours / ts.totalHours * 100, 0) : 'N/A'}</td>
+                    <td data-label="Actual utilization" className="font-semibold text-heading">{logPercentLabel(ts, util)}</td>
+                    <td data-label="Status">
+                      <Badge variant={ts.status === 'Approved' ? 'success' : ts.status === 'Submitted' ? 'warning' : 'neutral'}>{ts.status}</Badge>
                     </td>
                   </tr>
                 );
               })}
-              {filteredLogs.length === 0 && (
+              {!filteredLogs.length && (
                 <tr>
-                   <td colSpan={6} className="py-12 text-center text-gray-400 font-bold uppercase tracking-widest text-xs">
-                     <p role="status">{timesheets.length === 0 ? 'No service delivery logs recorded' : 'No service delivery logs match the selected filters.'}</p>
-                   </td>
+                  <td colSpan={6} className="text-center">
+                    <p role="status">{timesheets.length === 0 ? 'No service delivery logs recorded' : 'No service delivery logs match the selected filters.'}</p>
+                  </td>
                 </tr>
               )}
             </tbody>
           </table>
-        </div>
-      </div>
+        </section>
       </>}
     </div>
   );

@@ -1,3 +1,57 @@
+import {recordAuditEvent} from './modules/audit/audit-record.mjs';
+
+export async function lockLinkedWorkerAccess(client, req, employeeId) {
+  const {organizationId, legalEntityId} = req.organizationScope;
+  const {rows} = await client.query(`
+    with accounts as materialized (
+      select id, status from users where employee_record_id=$1 order by id for update
+    ), memberships as materialized (
+      select user_id, active from user_organization_scopes
+      where organization_id=$2 and legal_entity_id=$3 and user_id in (select id from accounts)
+      order by user_id for update
+    )
+    select accounts.id, accounts.status, memberships.active as scope_active
+    from accounts left join memberships on memberships.user_id=accounts.id order by accounts.id
+  `, [employeeId, organizationId, legalEntityId]);
+  return new Map(rows.map(({id, ...access}) => [id, {employee_id: employeeId, ...access}]));
+}
+
+function accessSyncReason(prior, access, via) {
+  if (!prior) return `Provisioned worker account through ${via}`;
+  if (prior.status === access.status) return `Synchronized legal-entity membership through ${via}`;
+  return `${access.status === 'Disabled' ? 'Exited' : 'Reactivated'} through ${via}`;
+}
+
+export async function auditLinkedWorkerAccess(client, req, employeeId, before, {via, reason, ...evidence}) {
+  const after = await lockLinkedWorkerAccess(client, req, employeeId);
+  for (const [id, access] of after) {
+    const prior = before.get(id);
+    if (prior && prior.status === access.status && prior.scope_active === access.scope_active) continue;
+    await recordAuditEvent(client, req, {
+      module: 'Identity',
+      action: 'Synchronize Worker Account Access',
+      entityType: 'User',
+      entityId: id,
+      oldValue: prior ?? null,
+      newValue: access,
+      details: 'Synchronized account status and legal-entity membership with worker lifecycle',
+      ...evidence,
+      reason: reason ?? accessSyncReason(prior, access, via),
+    });
+  }
+}
+
+export const workerHistoryClosureAudit = (employeeId, closed, reason) => ({
+  module:'Workforce',
+  action:'Close Superseded Worker History',
+  entityType:'Employee',
+  entityId:employeeId,
+  oldValue:{...closed,effective_to:null},
+  newValue:closed,
+  reason,
+  details:'Closed the preceding worker lifecycle version',
+});
+
 export const initializeNewWorkerLifecycle = async (client, {
   employeeId,
   organizationId,
@@ -46,16 +100,16 @@ export const assertWorkerMayReactivate = async (client, {
   if (!['Active', 'On Leave'].includes(status)) throw reactivationConflict();
   const effectiveDate = lifecycleDateOnly(effectiveFrom);
   const profile = (await client.query(`
-    select lifecycle_status, effective_from
+    select lifecycle_status, effective_from::text effective_from
     from worker_profiles
     where employee_id=$1 and organization_id=$2 and legal_entity_id=$3
     for update
   `, [employeeId, organizationId, legalEntityId])).rows[0];
   const latest = (await client.query(`
-    select status, effective_from, effective_to
+    select status, effective_from::text effective_from, effective_to::text effective_to
     from worker_history
     where employee_id=$1 and organization_id=$2 and legal_entity_id=$3
-    order by effective_from desc limit 1 for update
+    order by worker_history.effective_from desc limit 1 for update
   `, [employeeId, organizationId, legalEntityId])).rows[0];
 
   if (
@@ -91,7 +145,7 @@ export const synchronizeWorkerReactivation = async (client, {
       update worker_history set effective_to=$4::date - 1
       where employee_id=$1 and organization_id=$2 and legal_entity_id=$3
         and effective_from=$5 and status=$6 and effective_to is null
-      returning employee_id
+      returning id::text id,status,effective_from::text effective_from,effective_to::text effective_to
     `, [employeeId, organizationId, legalEntityId, effectiveDate, lifecycleDateOnly(latest.effective_from), profile.lifecycle_status]);
     if (closed.rowCount !== 1) throw reactivationConflict();
 
@@ -115,7 +169,7 @@ export const synchronizeWorkerReactivation = async (client, {
     if (updatedProfile.rowCount !== 1) throw reactivationConflict();
 
     await restoreLinkedWorkerIdentity(client, { employeeId, organizationId, legalEntityId });
-    return true;
+    return closed.rows[0];
   } catch (error) {
     if (['23P01', '23505', '23514'].includes(error.code)) throw reactivationConflict();
     throw error;

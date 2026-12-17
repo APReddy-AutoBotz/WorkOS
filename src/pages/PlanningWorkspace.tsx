@@ -1,3 +1,4 @@
+import {ClientDeployment} from '../components/ClientDeployment';
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
 import {CapabilityPlanner} from '../components/CapabilityPlanner';
 import {ResourceDemandPanel} from '../components/ResourceDemandPanel';
@@ -84,25 +85,6 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
     .filter(row => rollsOffSoon(report.asOfDate, row.rollOffDate))
     .sort(byRollOffDate)
     .slice(0, 8);
-  const clientFootprint = useMemo(() => {
-    const clients = new Map<string, { people: Set<string>; fte: number; projects: Set<string> }>();
-    (report?.rows || []).forEach(row => {
-      row.allocations.forEach(allocation => {
-        const current = clients.get(allocation.client) || { people: new Set<string>(), fte: 0, projects: new Set<string>() };
-        current.people.add(row.employeeId);
-        current.projects.add(allocation.projectId);
-        current.fte += allocation.percentage / 100;
-        clients.set(allocation.client, current);
-      });
-    });
-    return Array.from(clients.entries()).map(([client, value]) => ({
-      client,
-      people: value.people.size,
-      projects: value.projects.size,
-      fte: Number(value.fte.toFixed(1)),
-    })).sort((a, b) => b.fte - a.fte).slice(0, 8);
-  }, [report]);
-
   if (loading || !report) return <Card>Loading resource planning...</Card>;
 
   return (
@@ -233,17 +215,7 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
         </Card>
 
         <Card title="Client Delivery Footprint">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {clientFootprint.map(client => (
-              <div key={client.client} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-black text-heading">{client.client}</p>
-                  <Badge variant="neutral">{client.fte} FTE</Badge>
-                </div>
-                <p className="mt-1 text-xs font-bold text-body/60">{client.people} people | {client.projects} projects</p>
-              </div>
-            ))}
-          </div>
+          <ClientDeployment directorId="all" asOfDate={report.asOfDate} />
         </Card>
       </div>
     </div>

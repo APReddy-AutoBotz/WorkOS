@@ -7,7 +7,9 @@ const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
   ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath: process.env.WORKOS_CHROMIUM_PATH} : {}),
 });
-const page = await browser.newPage({viewport: {width: 1100, height: 900}});
+// Closing a tab must leave its browser context available for a cancelled exit.
+const browserContext = await browser.newContext({viewport: {width: 1100, height: 900}});
+const page = await browserContext.newPage();
 page.setDefaultTimeout(10000);
 const pageErrors = [];
 const unexpectedApi = [];
@@ -149,9 +151,15 @@ const completeSave = async (request, value, {scheduled = false, readinessStatus}
   await expectProfile(value);
   assert.equal((await calls()).filter(call => call.kind === 'profile' && call.id > request.id).length, 0, 'save uses the authoritative PUT response, not an invented current-effective GET');
 };
-const explicitReload = async (value = profile(), scope = {organizationId: 'org-a', legalEntityId: 'legal-a'}) => {
+const reloadReview=page.getByRole('dialog',{name:'Discard profile changes?'});
+const exitReview=page.getByRole('dialog',{name:'Leave organization profile?'});
+const adminLink=page.getByRole('link',{name:'Governance Settings'});
+const discardReload=reloadReview.getByRole('button',{name:'Discard and reload'});
+const navigate=path=>page.evaluate(path=>window.organizationProfileHarness.navigate(path),path);
+const explicitReload = async (value = profile(), scope = {organizationId: 'org-a', legalEntityId: 'legal-a'}, discard = false) => {
   const after = await lastId();
   await reload().click();
+  if (discard) await discardReload.click();
   await expectNoSuccess();
   await health(after);
   const attempt = await readers(after, scope.organizationId, scope.legalEntityId);
@@ -188,6 +196,51 @@ try {
     baseCurrency: 'GBP', fiscalYearStart: '04-01', defaultWeekStart: 0,
   });
   await edit(changed);
+  // Measure rendered sRGB pixels, including color-mix() on a buyer's hover state.
+  const buttonColors = () => save().evaluate(async button => {
+    const css = getComputedStyle(button);
+    void css.backgroundColor;
+    await Promise.all(button.getAnimations().map(animation => animation.finished));
+    const canvas = document.createElement('canvas').getContext('2d');
+    const rgb = color => {
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      return Array.from(canvas.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    };
+    const background = rgb(css.backgroundColor);
+    const [r,g,b] = background.map(n => n <= 10 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4);
+    return {background, foreground: rgb(css.color), contrast: 1.05 / (0.2126*r + 0.7152*g + 0.0722*b + 0.05)};
+  });
+  const fallback = await buttonColors();
+  assert.deepEqual(fallback.foreground, [255,255,255]);
+  assert.ok(fallback.contrast >= 4.5, 'default accent contrast ' + fallback.contrast);
+  const primary = page.getByLabel('Primary accent', {exact:true});
+  const secondary = page.getByLabel('Secondary accent', {exact:true});
+  const beforeBrand = await calls();
+  await page.setViewportSize({width:320, height:800});
+  await primary.fill('#777777');
+  await secondary.fill('white');
+  assert.equal(await primary.getAttribute('aria-invalid'), 'true');
+  assert.equal(await secondary.getAttribute('aria-invalid'), 'true');
+  assert.match(await primary.evaluate(el => document.getElementById(el.getAttribute('aria-describedby')).textContent), /4\.47:1.*4\.5:1/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'errors fit at 320px');
+  await page.setViewportSize({width:1100, height:900});
+  assert.equal(await save().isDisabled(), true);
+  await page.getByRole('form', {name:'Organization profile editor'}).evaluate(form => form.requestSubmit());
+  await expectNoDispatch(beforeBrand, 'invalid colors must not be submitted');
+  await primary.fill('#767676');
+  assert.equal(await primary.getAttribute('aria-invalid'), 'false');
+  assert.equal(await save().isDisabled(), true, 'both colors must validate');
+  await secondary.fill('');
+  assert.equal(await save().isEnabled(), true, 'removing an override restores the default');
+  assert.deepEqual(await buttonColors(), fallback, 'unsaved edits stay inside the preview');
+  await page.evaluate(() => document.documentElement.style.setProperty('--color-primary','#123456'));
+  assert.deepEqual((await buttonColors()).background, [18,52,86]);
+  await save().hover();
+  const hover = await buttonColors();
+  assert.ok(hover.contrast >= 4.5 && hover.background.every((n,i) => n < [18,52,86][i]), 'hover darkens the active accent');
+  await page.mouse.move(0,0);
+  await page.evaluate(() => document.documentElement.style.removeProperty('--color-primary'));
   changed.branding = {primaryAccent:'#334455'};
   await page.getByLabel('Primary accent', {exact:true}).fill(changed.branding.primaryAccent);
   assert.equal(await page.getByLabel('Brand preview').evaluate(el => el.style.borderColor),'rgb(51, 68, 85)');
@@ -206,9 +259,63 @@ try {
   assert.equal(await setupSection.getByText('Configured', {exact: true}).count(), 1);
   assert.equal(await setupSection.getByText('Required', {exact: true}).count(), checkKeys.length - 1, 'saving a profile does not mark unrelated server-derived requirements complete');
   assert.equal(await page.getByText(/setup (is )?complete[.!]?$/i).count(), 0, 'saving only a profile never declares the whole setup complete');
+  const exitWarning = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  assert.equal(await exitWarning(),false,'a verified save releases exit protection');
   await input('name').fill('Synthetic Unsaved Change After Success');
+  assert.equal(await exitWarning(),true,'profile edits must survive cancelled exits');
   await expectNoSuccess();
-  await explicitReload(changed);
+  await input('name').fill(changed.name);
+  assert.equal(await exitWarning(),false,'restoring all saved values releases exit protection');
+  await input('name').fill(changed.name+' ');
+  assert.equal(await exitWarning(),true,'an exact draft change remains protected before server trimming');
+  await input('name').fill(changed.name);
+  await primary.fill('');
+  assert.equal(await exitWarning(),true,'removing a saved accent changes the draft');
+  await input('name').fill('Synthetic Unsaved Change After Success');
+  await page.getByText('2 unsaved changes',{exact:true}).waitFor();
+  const untouched=await calls();
+  await capture('prior-submit');
+  await capture('prior-reload','reload');
+  await reload().click();
+  await reloadReview.getByText('Organization name',{exact:true}).waitFor();
+  await reloadReview.getByText('Primary accent',{exact:true}).waitFor();
+  assert.ok(await reloadReview.getByRole('button',{name:'Keep editing'}).evaluate(el=>el===document.activeElement));
+  await page.evaluate(()=>window.organizationProfileHarness.captureButton('old-discard','Discard and reload'));
+  await invoke(['prior-submit','prior-reload']);
+  await navigate('/admin');
+  await reloadReview.waitFor();
+  assert.equal(await exitReview.count(),0);
+  await page.keyboard.press('Escape');
+  await reloadReview.waitFor({state:'detached'});
+  assert.ok(await reload().evaluate(el=>el===document.activeElement));
+  await reload().click();
+  await invoke(['old-discard']);
+  await reloadReview.waitFor();
+  await reloadReview.getByRole('button',{name:'Keep editing'}).click();
+  await expectNoDispatch(untouched,'cancelling or replaying old actions cannot discard a draft');
+  await adminLink.click();
+  await exitReview.getByText('Primary accent',{exact:true}).waitFor();
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await exitReview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await exitReview.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-leave-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1100,height:900});
+  await page.keyboard.press('Escape');
+  assert.equal(await input('name').inputValue(),'Synthetic Unsaved Change After Success');
+  for (const action of [()=>page.evaluate(()=>location.reload()),()=>page.close({runBeforeUnload:true})]) {
+    await input('name').click();
+    const prompt=page.waitForEvent('dialog').then(async dialog=>{
+      assert.equal(dialog.type(),'beforeunload');
+      await dialog.dismiss();
+    });
+    await Promise.all([prompt,action()]);
+    assert.equal(await input('name').inputValue(),'Synthetic Unsaved Change After Success');
+  }
+  await expectNoDispatch(untouched,'dismissed exits never write or refresh profile data');
+  await explicitReload(changed,undefined,true);
+  assert.equal(await exitWarning(),false);
 
   // Readiness is independently recoverable and cannot block editing or save.
   await boot(profile(), 503);
@@ -289,13 +396,171 @@ try {
     if (status === 400) await alert.getByText('Profile was not saved. Check the fields and effective date.', {exact: true}).waitFor();
     if (status === 401 || status === 403) await alert.getByText('Organization profile access could not be confirmed. Reload after checking your access.', {exact: true}).waitFor();
     if (status === 409) await alert.getByText('Profile was not saved because its effective date conflicts with the latest server version. Reload before making another change.', {exact: true}).waitFor();
-    if (status === 503 || status === 'network') await alert.getByText('Save could not be confirmed. Reload profile before trying again.', {exact: true}).waitFor();
+    if (status === 503 || status === 'network') await alert.getByText('Save could not be confirmed. Check the submitted version before continuing.', {exact: true}).waitFor();
     await expectNoSuccess();
     await expectNoPrivateError();
     assert.equal(await count('save'), 1, 'a failed/uncertain save is not automatically retried');
     assert.equal(await count('readiness'), 1, 'failed saves cannot refresh or claim new readiness evidence');
     assert.equal(new URL(page.url()).pathname, '/tests/fixtures/organization-profile.html', 'safe in-editor failures retain the bounded editor');
   }
+
+  // An HTTP success alone cannot confirm an effective-dated change.
+  const reviewPanel=page.getByRole('region',{name:'Check profile submission'});
+  const checkVersion=button('Check submitted version');
+  const submitted=profile({name:'Synthetic Scheduled Update',effectiveFrom:futureDate,branding:{primaryAccent:'#334455'}});
+  const beginReview=async()=>{
+    await boot();
+    await edit(submitted);
+    await primary.fill(submitted.branding.primaryAccent);
+    await save().click();
+    await settle(await pending('save'),raw({...submitted,baseCurrency:'EUR'}));
+    await reviewPanel.getByText(/response differed/).waitFor();
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Check profile submission');
+    await expectNoSuccess();
+    assert.equal(await count('readiness'),1);
+    assert.equal(await input('baseCurrency').inputValue(),'USD');
+    assert.equal(await input('name').isDisabled(),true);
+    assert.equal(await save().count(),0);
+    await page.getByRole('form',{name:'Organization profile editor'}).evaluate(form=>form.requestSubmit());
+    assert.equal(await count('save'),1);
+  };
+  const inspectSubmission=async()=>{
+    const before=await lastId();
+    await checkVersion.press('Enter');
+    await health(before);
+    const request=await pending('profile',before);
+    assert.equal(request.url,'/api/organization-setup/profile?asOf='+futureDate);
+    assert.equal(request.method,'GET');
+    assert.equal(request.headers['x-organization-id'],'org-a');
+    assert.equal(request.headers['x-legal-entity-id'],'legal-a');
+    assert.equal(await checkVersion.isDisabled(),true);
+    return request;
+  };
+  await beginReview();
+  await settle(await inspectSubmission(),undefined,503);
+  await reviewPanel.getByText(/Could not verify this version/).waitFor();
+  await settle(await inspectSubmission(),raw({...submitted,effectiveFrom:today,branding:{secondaryAccent:'#334455'}}));
+  await reviewPanel.getByText('Effective date',{exact:true}).waitFor();
+  await reviewPanel.getByText('Primary accent',{exact:true}).waitFor();
+  await reviewPanel.getByText('Secondary accent',{exact:true}).waitFor();
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await reviewPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await reviewPanel.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-review-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1100,height:900});
+  const versionCheck=await inspectSubmission();
+  await settle(versionCheck,raw(submitted));
+  await page.getByText(/matches your submission/).waitFor();
+  await expectNoSuccess();
+  assert.equal(await exitWarning(),false,'a matching dated read resets the profile baseline');
+  await settle(await pending('readiness',versionCheck.id),readiness());
+  assert.equal(await input('name').isEnabled(),true);
+  assert.equal(await count('save'),1);
+  assert.equal(await count('readiness'),2);
+
+  await beginReview();
+  const previousCheck=await lastId();
+  assert.equal(await exitWarning(),true);
+  await button('Discard and load current profile').click();
+  await reloadReview.getByText(/won’t cancel/).waitFor();
+  await reloadReview.getByRole('button',{name:'Keep submission'}).click();
+  await reviewPanel.waitFor();
+  await button('Discard and load current profile').click();
+  await discardReload.click();
+  await health(previousCheck);
+  const reopened=await readers(previousCheck);
+  await settle(reopened.profile,raw(profile()));
+  await settle(reopened.readiness,readiness());
+  await expectProfile(profile());
+  assert.equal(await count('save'),1);
+  assert.equal(await reviewPanel.count(),0);
+
+  await beginReview();
+  await settle(await inspectSubmission(),undefined,403);
+  await page.getByText(/access could not be confirmed/).waitFor();
+  assert.equal(await input('name').count(),0);
+  assert.equal(await checkVersion.count(),0);
+  await beginReview();
+  const delayedVersion=await inspectSubmission();
+  await page.evaluate(()=>window.organizationProfileHarness.scope('org-b','legal-b'));
+  await settle(delayedVersion,raw(submitted));
+  await expectInvalidated();
+  assert.equal(await page.getByText(/matches your submission/).count(),0);
+  assert.equal(await count('readiness'),1);
+
+  // Return from another application route with a fresh editor and test Back twice.
+  await boot();
+  const settingsPage=page.getByRole('link',{name:'Open profile'});
+  await adminLink.click();
+  await settingsPage.waitFor();
+  const openAgain=async()=>{
+    const after=await lastId();
+    await settingsPage.click();
+    await health(after);
+    const records=await readers(after);
+    await settle(records.readiness,readiness());
+    await settle(records.profile,raw(profile()));
+    await expectProfile(profile());
+    assert.equal(await exitWarning(),false);
+  };
+  await openAgain();
+  await input('name').fill('Synthetic local organization');
+  const beforeNavigation=await calls();
+  await page.evaluate(()=>history.back());
+  await exitReview.getByRole('button',{name:'Keep editing'}).click();
+  assert.equal(await input('name').inputValue(),'Synthetic local organization');
+  await page.evaluate(()=>history.back());
+  await exitReview.getByRole('button',{name:'Discard edits and leave'}).click();
+  await settingsPage.waitFor();
+  await expectNoDispatch(beforeNavigation,'leaving through history cannot save a profile');
+  await openAgain();
+
+  // An application exit does not cancel a dispatched PUT or let it restore stale UI.
+  await input('name').fill('Synthetic pending change');
+  await save().click();
+  const leavingSave=await pending('save');
+  await adminLink.click();
+  await exitReview.getByRole('button',{name:'Leave profile'}).click();
+  await settingsPage.waitFor();
+  const afterLeave=await calls();
+  await settle(leavingSave,raw(profile({name:'Synthetic pending change'})));
+  await expectNoDispatch(afterLeave,'a retired response cannot refresh readiness');
+  await openAgain();
+  await expectNoSuccess();
+
+  await beginReview();
+  const leavingCheck=await inspectSubmission();
+  await adminLink.click();
+  await exitReview.getByText(/still needs verification/).waitFor();
+  await exitReview.getByRole('button',{name:'Leave profile'}).click();
+  await settingsPage.waitFor();
+  await settle(leavingCheck,raw(submitted));
+  await flush();
+  assert.equal(await count('readiness'),1);
+  assert.equal(await count('save'),1);
+
+  // A blocked reload cannot transfer its discard decision to a different organization.
+  await boot();
+  await input('name').fill('Synthetic change before scope switch');
+  await reload().click();
+  await reloadReview.waitFor();
+  await page.evaluate(()=>window.organizationProfileHarness.captureButton('before-scope-discard','Discard and reload'));
+  const beforeSwitch=await calls();
+  await page.evaluate(()=>window.organizationProfileHarness.scope('org-b','legal-b'));
+  await expectInvalidated();
+  await invoke(['before-scope-discard']);
+  await expectNoDispatch(beforeSwitch,'old discard cannot start another read');
+  assert.equal(await exitWarning(),false);
+  assert.equal(await reloadReview.count(),0);
+
+  await boot();
+  await input('name').fill('Synthetic local logout');
+  await navigate('/login');
+  await page.getByRole('heading',{name:'Signed out'}).waitFor();
+  assert.equal(await exitReview.count(),0);
+  assert.equal(await exitWarning(),false);
 
   // Initial read failures do not manufacture an editable blank profile.
   for (const status of [400, 409, 401, 403, 503, 'network']) {
@@ -396,7 +661,12 @@ try {
   const onlySave = await pending('save');
   await flush();
   assert.equal(await count('save'), 1);
+  assert.equal(await exitWarning(),true);
+  await adminLink.click();
+  await exitReview.getByText(/save is in progress/).waitFor();
+  await exitReview.getByRole('button',{name:'Stay on profile'}).click();
   await completeSave(onlySave, profile({name: 'Synthetic Single Submission'}));
+  assert.equal(await exitWarning(),false);
 
   // Already-dispatched writes retain original headers/body but their old result
   // must never appear as success, draft or readiness in a different context.
@@ -513,12 +783,257 @@ try {
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391, `${fieldNames[key]} fits the narrow viewport`);
   }
   await expectNoPrivateError();
+  const currencies = page.getByRole('region',{name:'Exchange rates'});
+  await currencies.getByLabel('Source currency').fill('eur');
+  await currencies.getByLabel('Rate date').fill('2026-04-15');
+  await button('Inspect rate').click();
+  const rates = await pending('fx-read');
+  assert.equal(rates.url,'/api/organization-setup/exchange-rates?fromCurrency=EUR&rateOn=2026-04-15&view=inspection');
+  assert.equal(rates.headers['x-legal-entity-id'],'legal-a');
+  assert.equal(rates.headers.authorization,'Bearer '+fixtureToken);
+  const rateHistory={organizationId:'org-a',legalEntityId:'legal-a',fromCurrency:'EUR',rateOn:'2026-04-15',baseCurrency:'USD',versions:[]};
+  await settle(rates,{...rateHistory,legalEntityId:'legal-b'});
+  await currencies.getByRole('alert').waitFor();
+  assert.equal(await button('Save rate').count(),0);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),rateHistory);
+  const rateInput=currencies.getByLabel('Rate',{exact:true});
+  const sourceRef=currencies.getByLabel('Source reference');
+  const reasonInput=currencies.getByLabel('Reason');
+  assert.equal(await exitWarning(),false);
+  await capture('before-rate-edit','reload');
+  await rateInput.fill('1.005000000000');
+  assert.equal(await exitWarning(),true,'an unfinished rate needs the same protection as a profile edit');
+  const beforeRateReview=await calls();
+  await invoke(['before-rate-edit']);
+  await expectNoDispatch(beforeRateReview,'stale reload cannot clear a new rate draft');
+  await reload().click();
+  await reloadReview.getByText('Exchange rate',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await rateInput.inputValue(),'1.005000000000');
+  await rateInput.fill('');
+  assert.equal(await exitWarning(),false);
+  await sourceRef.fill(' ');
+  assert.equal(await exitWarning(),true);
+  await sourceRef.fill('');
+  assert.equal(await exitWarning(),false);
+  await reasonInput.fill('x');
+  assert.equal(await exitWarning(),true);
+  await reasonInput.fill('');
+  assert.equal(await exitWarning(),false);
+  await rateInput.fill('1.005000000000');
+  await currencies.getByLabel('Source reference').fill('Synthetic rate bulletin');
+  await currencies.getByLabel('Reason').fill('Record the daily rate');
+  for (const label of ['Source currency','Rate date']) assert.equal(await currencies.getByLabel(label).isDisabled(),true);
+  assert.equal(await button('Inspect rate').isDisabled(),true);
+  await input('name').fill('Synthetic Unrelated Profile Change');
+  await page.getByText('4 unsaved changes',{exact:true}).waitFor();
+  await adminLink.click();
+  for (const label of ['Organization name','Exchange rate','Rate source reference','Rate change reason'])
+    await exitReview.getByText(label,{exact:true}).waitFor();
+  assert.equal(await page.getByRole('dialog').count(),1);
+  await page.keyboard.press('Escape');
+  const discardEdits=button('Discard edits…');
+  const discardRate=button('Discard rate edits');
+  const rateLocalReview=currencies.getByRole('group',{name:'Discard exchange-rate edits?'});
+  await discardEdits.click();
+  assert.ok(await rateLocalReview.getByRole('button',{name:'Keep editing'}).evaluate(el=>el===document.activeElement));
+  await page.evaluate(()=>window.organizationProfileHarness.captureButton('old-rate-discard','Discard rate edits'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.activeElement?.textContent==='Discard edits…');
+  await discardEdits.click();
+  await invoke(['old-rate-discard']);
+  assert.equal(await sourceRef.inputValue(),'Synthetic rate bulletin');
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:850});
+    assert.ok(await currencies.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await currencies.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-rate-discard-'+width+'.png')});
+  }
+  await page.setViewportSize({width:390,height:844});
+  await discardRate.click();
+  assert.equal(await reasonInput.inputValue(),'');
+  assert.equal(await sourceRef.inputValue(),'');
+  assert.equal(await input('name').inputValue(),'Synthetic Unrelated Profile Change');
+  assert.equal(await exitWarning(),true,'the profile remains protected');
+  await input('name').fill('Synthetic Keyboard Organization');
+  assert.equal(await exitWarning(),false);
+  await expectNoDispatch(beforeRateReview,'reviewing and discarding rate edits is local');
+  await rateInput.fill('1.005000000000');
+  await sourceRef.fill('Synthetic rate bulletin');
+  await reasonInput.fill('Record the daily rate');
+  const nativeExit=page.waitForEvent('dialog').then(async dialog=>{
+    assert.equal(dialog.type(),'beforeunload');
+    await dialog.dismiss();
+  });
+  await Promise.all([nativeExit,page.evaluate(()=>location.reload())]);
+  assert.equal(await rateInput.inputValue(),'1.005000000000');
+  await button('Save rate').click();
+  const rateSave = await pending('fx-save');
+  assert.deepEqual(rateSave.body,{
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedBaseCurrency:'USD',expectedId:null,requestId:rateSave.body.requestId,
+    rate:'1.005000000000',sourceReference:'Synthetic rate bulletin',reason:'Record the daily rate',
+  });
+  assert.equal(await exitWarning(),true);
+  assert.equal(await reload().isDisabled(),true);
+  await adminLink.click();
+  await exitReview.getByText(/exchange-rate save is being checked/).waitFor();
+  await exitReview.getByRole('button',{name:'Stay on profile'}).click();
+  assert.match(rateSave.body.requestId,/^[0-9a-f-]{36}$/);
+  const rate = {fromCurrency:'EUR',rateOn:rateHistory.rateOn,id:'b7f20083-0914-419b-89ff-adb0887ba637',
+    rate:rateSave.body.rate,sourceReference:rateSave.body.sourceReference,reason:rateSave.body.reason,
+    createdAt:'2026-04-15T12:00:00.000Z',revision:1,toCurrency:'USD'};
+  const savedRates={...rateHistory,versions:[rate]};
+  await settle(rateSave,{rate:{...rate,toCurrency:'GBP'}});
+  await currencies.getByText(/Rate change could not be verified/).waitFor();
+  assert.equal(await currencies.getByText(/revision 1 saved/).count(),0);
+  assert.equal(await currencies.getByText(/GBP/).count(),0);
+  assert.equal(await button('Save rate').isDisabled(),true);
+  await reload().click();
+  await reloadReview.getByText(/submitted rate still needs verification/).waitFor();
+  await reloadReview.getByRole('button',{name:'Keep submission'}).click();
+  assert.equal(await exitWarning(),true);
+  assert.equal(await count('fx-save'),1);
+  await button('Check saved rate').click();
+  await settle(await pending('fx-read'),undefined,'network');
+  await currencies.getByRole('alert').waitFor();
+  await button('Check saved rate').click();
+  await settle(await pending('fx-read'),rateHistory);
+  await button('Retry original request').click();
+  const retryRate=await pending('fx-save');
+  assert.deepEqual(retryRate.body,rateSave.body);
+  await settle(retryRate,{rate});
+  const readBack=await pending('fx-read');
+  assert.equal(await currencies.getByText(/revision 1 saved/).count(),0);
+  await settle(readBack,savedRates);
+  await currencies.getByText('Exchange-rate revision 1 saved.',{exact:true}).waitFor();
+  assert.equal(await count('fx-save'),2);
+  assert.equal(await exitWarning(),false,'verified rate released protection');
+  await rateInput.fill('1.005');
+  assert.equal(await exitWarning(),true);
+  await rateInput.fill(rate.rate);
+  assert.equal(await exitWarning(),false);
+  await currencies.getByText('Rate history').click();
+  await currencies.getByRole('listitem').getByText('1 EUR = 1.005000000000 USD',{exact:false}).waitFor();
+  await currencies.getByLabel('Amount in EUR').fill('-1');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await button('Preview conversion').click();
+  const conversion = await pending('fx-preview');
+  assert.deepEqual(conversion.body,{
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:rate.id,amount:'-1',precision:2,rounding:'HALF_UP',
+  });
+  const shown={rate,amount:'-1',precision:2,rounding:'HALF_UP',convertedAmount:'-1.01'};
+  await settle(conversion,{...shown,convertedAmount:'-1.00'});
+  await currencies.getByRole('alert').waitFor();
+  assert.equal(await currencies.getByText('-1.00 USD').count(),0);
+  await button('Preview conversion').click();
+  await settle(await pending('fx-preview'),shown);
+  await currencies.getByRole('status').getByText('-1.01 USD').waitFor();
+  for (const width of [320,768,1280]) {
+    await page.setViewportSize({width,height:900});
+    assert.ok(await currencies.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'rate panel fits '+width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),true);
+    if (process.env.WORKOS_BROWSER_SCREENSHOT) await currencies.screenshot({
+      path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-rate-'+width+'.png')});
+  }
+  assert.equal(await exitWarning(),false,'conversion inputs are read only');
+  await currencies.getByLabel('Rounding').selectOption('HALF_EVEN');
+  assert.equal(await currencies.getByText('-1.01 USD').count(),0);
+  await sourceRef.fill('Keep this through a stale preview');
+  await button('Preview conversion').click();
+  await settle(await pending('fx-preview'),undefined,409);
+  await currencies.getByText('Rate needs another inspection',{exact:true}).waitFor();
+  assert.equal(await sourceRef.inputValue(),'Keep this through a stale preview');
+  assert.equal(await button('Save rate revision').isDisabled(),true);
+  assert.equal(await button('Preview conversion').count(),0);
+  assert.equal(await exitWarning(),true);
+  await discardEdits.click();
+  await discardRate.click();
+  assert.equal(await exitWarning(),false);
+  assert.equal(await rateInput.count(),0);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  await currencies.getByLabel('Rate',{exact:true}).fill('1.25');
+  await currencies.getByLabel('Source reference').fill('New bulletin');
+  await currencies.getByLabel('Reason').fill('Replace the daily rate');
+  await button('Save rate revision').click();
+  const changeRate=await pending('fx-save');
+  assert.equal(changeRate.body.expectedId,rate.id);
+  await settle(changeRate,undefined,409);
+  await currencies.getByText(/rate change was refused/).waitFor();
+  await expectNoPrivateError();
+  await button('Check saved rate').click();
+  await settle(await pending('fx-read'),{...savedRates,baseCurrency:'GBP'});
+  await currencies.getByText(/latest rate or base currency differs/).waitFor();
+  assert.equal(await button('Retry original request').count(),0);
+  assert.equal(await currencies.getByLabel('Rate',{exact:true}).inputValue(),'1.25');
+  await button('Discard and inspect latest rate').click();
+  await settle(await pending('fx-read'),{...savedRates,baseCurrency:'GBP'});
+  await currencies.getByText(/previous rate uses a different base currency/).waitFor();
+  assert.equal(await currencies.getByLabel('Rate',{exact:true}).inputValue(),'');
+  assert.equal(await button('Preview conversion').count(),0);
+  assert.equal(await currencies.getByLabel('Reason').inputValue(),'');
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),undefined,403);
+  await currencies.getByText(/Rate access could not be verified/).waitFor();
+  await expectNoPrivateError();
+  assert.equal(await currencies.getByRole('listitem').count(),0);
+  assert.equal(await button('Save rate revision').count(),0);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  await currencies.getByLabel('Amount in EUR').fill('-1');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await sourceRef.fill('Synthetic rate draft to clear');
+  assert.equal(await exitWarning(),true);
+  await button('Preview conversion').click();
+  const oldConversion = await pending('fx-preview',conversion.id);
+  await page.evaluate(() => window.organizationProfileHarness.scope('org-b','legal-b'));
+  await settle(oldConversion,shown);
+  assert.equal(await count('fx-save'),3,'a refused change must not cause write retries');
+  await currencies.waitFor({state:'detached'});
+  assert.equal(await exitWarning(),false,'a scope switch releases the old draft');
+  assert.equal(await page.locator('input').evaluateAll(inputs=>inputs.filter(el=>el.value==='Synthetic rate draft to clear').length),0);
+  assert.equal(await page.getByText('-1.01 USD',{exact:true}).count(),0);
+
+  await boot();
+  await currencies.getByLabel('Source currency').fill('EUR');
+  await currencies.getByLabel('Rate date').fill(rateHistory.rateOn);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  // A denied preview can clear the last dirty field while the reload review is open.
+  await reasonInput.fill('Private entry before denial');
+  await currencies.getByLabel('Amount in EUR').fill('12');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await button('Preview conversion').click();
+  const revokedPreview=await pending('fx-preview');
+  await reload().click();
+  await reloadReview.waitFor();
+  await settle(revokedPreview,undefined,403);
+  await reloadReview.waitFor({state:'detached'});
+  await currencies.getByText(/Rate access could not be verified/).waitFor();
+  assert.equal(await exitWarning(),false);
+  assert.equal(await reasonInput.count(),0);
+  await input('name').fill('Synthetic Profile Still Editable');
+  assert.equal(await input('name').inputValue(),'Synthetic Profile Still Editable');
+  await input('name').fill(profile().name);
+  await button('Inspect rate').click();
+  await settle(await pending('fx-read'),savedRates);
+  await reasonInput.fill('Discard through profile reload');
+  await explicitReload(profile(),undefined,true);
+  assert.equal(await exitWarning(),false);
+  assert.equal(await currencies.getByLabel('Source currency').inputValue(),'');
+  assert.equal(await reasonInput.count(),0);
+  assert.equal(await count('fx-save'),0,'a confirmed reload never submits the rate');
+
   assert.equal(downloads, 0, 'profile maintenance does not add export/download side effects');
   assert.deepEqual(await page.evaluate(() => window.organizationProfileHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'no synthetic request reaches an API socket');
   assert.deepEqual(unexpectedRemote, [], 'acceptance uses no live external services');
   assert.deepEqual(pageErrors, []);
-  console.log('Organization profile browser passed: real service/header/body boundary, all fields, current/scheduled persistence, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
+  console.log('Organization profile browser passed: real service/header/body boundary, guarded profile and rate edits, reload, Back, native tab exit, stale previews and uncertain saves, all fields, current/scheduled persistence, mismatched reply and dated recovery without extra writes, safe validation/conflict/failure, separate readiness, health/context/callback races, duplicate submits, unmount, keyboard and narrow layout.');
 } finally {
   await browser.close();
 }

@@ -16,11 +16,18 @@ const deployment = new URLSearchParams(window.location.search).has('deployment')
 let sequence = 0;
 let writes = 0;
 const pending = [];
-authService.getCurrentUser = () => ({id: actor, employeeId: 'AUDIT-TEST', role, permissionRole: role, permissions: allowed ? ['audit.view', ...(deployment ? ['audit.deployment.view'] : [])] : []});
+authService.getCurrentUser = () => ({id: actor, employeeId: 'AUDIT-TEST', role, permissionRole: role, permissions: allowed ? ['audit.view', 'reports.export', ...(deployment ? ['audit.deployment.view'] : [])] : []});
 adminService.getScopedAuditHistory = () => new Promise((resolve, reject) => pending.push({id: ++sequence, resolve, reject}));
 adminService.getDeploymentAuditLogsForHistory = async () => [{id: 'deployment-evidence', timestamp: '2026-10-18T00:00:00Z', userId: 'system', userName: 'Synthetic Operator', userRole: 'HR', module: 'System', action: 'Update', entityId: 'deployment-evidence', details: 'Synthetic deployment evidence'}];
 adminService.getDeploymentIntegrationEventsForHistory = async () => [];
 adminService.logAction = async () => { writes += 1; };
+adminService.exportScopedAuditHistory = async () => {
+  writes += 1;
+  return {
+    fileName:'audit-logs-2026-10-18.csv',
+    csv:'"timestamp","user","role","module","action","target","oldValue","newValue","details"\n"2026-10-18","Synthetic Reader","HR","Employee","Update","export-ready","N/A","Update","Synthetic evidence"',
+  };
+};
 const render = () => root.render(React.createElement(BrowserRouter, null, React.createElement(AuditTrail)));
 window.auditHarness = {
   pending,

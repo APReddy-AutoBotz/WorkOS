@@ -1,12 +1,15 @@
 // Synthetic full-page acceptance harness. No real API, provider or production data.
-// The actual CSV helper and import/export audit service remain in use. Only their
-// network boundary is replaced, so successful exports still download real CSV.
+// Report reads are controlled. The scoped export boundary returns server-style
+// receipts and CSV bytes so the actual transport and browser download run.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
 import {ForecastUtilization} from '../../src/pages/ForecastUtilization.tsx';
 import {employeeService, projectService, allocationService, adminService, utilizationReportService} from '../../src/services/api.ts';
-import {api, ApiClientError, resetBackendCheck} from '../../src/services/apiClient.ts';
+import {ApiClientError, resetBackendCheck} from '../../src/services/apiClient.ts';
+import {
+  forecastCheckpoints, forecastCurrentPlans, forecastExportSelection, forecastLedgerRows, forecastUtilizationFilename,
+} from '../../shared/forecast-utilization.mjs';
 import '../../src/index.css';
 
 const root = createRoot(document.getElementById('root'));
@@ -19,7 +22,16 @@ const unexpectedFetches = [];
 const captured = new Map();
 const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
 let sequence = 0;
+let latestObservation;
+const observations = new Map();
+let refuseNextExport = false;
+let holdNextExport = false;
+let releaseExport;
+const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+  new TextEncoder().encode(data)))).map(byte => byte.toString(16).padStart(2,'0')).join('');
 sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+sessionStorage.setItem('workos_session', JSON.stringify({id:'synthetic-export-actor', userName:'synthetic-exporter',
+  role:'Admin', permissionRole:'Admin', permissions:['reports.view_utilization','reports.export']}));
 const copy = value => JSON.parse(JSON.stringify(value));
 const request = (reader, args) => new Promise((resolve, reject) => {
   const id = ++sequence;
@@ -33,34 +45,39 @@ utilizationReportService.getForecast = (...args) => request('forecast', args);
 adminService.getSettings = (...args) => request('settings', args);
 adminService.logAction = async (...args) => { legacyAuditCalls.push(copy(args)); };
 
-// checkBackend is retained, but its sole synthetic health response never leaves
-// this page. Any unanticipated fetch fails closed and is asserted by the test.
 window.fetch = async (url, init = {}) => {
   if (url === '/api/health' && (!init.method || init.method === 'GET')) {
-    healthReads.push({url, method: init.method || 'GET'});
-    return new Response(JSON.stringify({database: 'connected'}), {status: 200});
+    healthReads.push({url, method:init.method || 'GET'});
+    return Response.json({database:'connected'});
   }
-  unexpectedFetches.push({url: String(url), method: init.method || 'GET'});
+  if (url === '/api/reports/forecast-utilization/export' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    const headers = new Headers(init.headers);
+    writes.push(copy({path:url, body, scope:{organizationId:headers.get('X-Organization-Id'),
+      legalEntityId:headers.get('X-Legal-Entity-Id')}}));
+    const {employees, projects, allocations, settings, forecast} = latestObservation.data;
+    const unavailable = new Set(forecast.unavailablePlans?.map(worker => worker.id));
+    const workers = employees.filter(worker => !unavailable.has(worker.id));
+    const assigned = allocations.filter(allocation => !unavailable.has(allocation.employeeId));
+    const rows = forecastLedgerRows(forecastCurrentPlans(workers, assigned, projects, forecast.sourceDate),
+      assigned, projects, forecastCheckpoints(forecast.sourceDate, forecast.forecastMonths), settings, forecast.rows);
+    const selection = forecastExportSelection(rows, body, settings);
+    if (holdNextExport) {
+      holdNextExport = false;
+      await new Promise(resolve => { releaseExport = resolve; });
+    }
+    if (refuseNextExport || await digest(selection.observation) !== body.expectedDigest) {
+      refuseNextExport = false;
+      return Response.json({error:'Synthetic internal details withheld'},{status:409});
+    }
+    return Response.json({fileName:forecastUtilizationFilename,formatVersion:'workos.forecast-utilization/1',
+      sourceDate:body.sourceDate,generatedAt:'2026-10-20T00:00:00Z',recordCount:selection.ids.length,
+      sha256:await digest(selection.csv),csv:selection.csv});
+  }
+  unexpectedFetches.push({url:String(url), method:init.method || 'GET'});
   throw new Error('Unexpected network request in synthetic forecast fixture');
 };
 resetBackendCheck();
-api.postWithScope = async (path, body, expectedScope) => {
-  writes.push(copy({path, body, scope: expectedScope}));
-  if (path === '/api/import-export-logs') return [{
-    id: `synthetic-export-${writes.length}`,
-    operation: body.operation,
-    channel: body.channel,
-    file_name: body.fileName,
-    status: body.status,
-    total_rows: body.totalRows,
-    valid_rows: body.validRows,
-    error_rows: body.errorRows,
-    user_name: 'Synthetic Export Actor',
-    created_at: '2026-10-20T00:00:00Z',
-  }];
-  if (path === '/api/audit-events') return {id: `synthetic-audit-${writes.length}`};
-  throw new Error('Unexpected synthetic write target');
-};
 
 const buttonHandler = name => {
   const button = [...document.querySelectorAll('button')].find(element =>
@@ -92,8 +109,19 @@ window.forecastHarness = {
       correlationId: 'synthetic-private-correlation',
       operationId: 'synthetic-private-operation',
     }));
-    else item.resolve(result);
+    else {
+      const group = Math.floor((id - 1) / 5);
+      const data = observations.get(group) ?? {};
+      data[item.reader] = result;
+      observations.set(group, data);
+      if (Object.keys(data).length === 5 && (!latestObservation || group > latestObservation.group))
+        latestObservation = {group,data};
+      item.resolve(result);
+    }
   },
+  refuseExport() { refuseNextExport = true; },
+  holdExport() { holdNextExport = true; },
+  finishExport() { releaseExport(); },
   capture(name, label) { captured.set(label, buttonHandler(name)); },
   invoke(labels) {
     for (const label of labels) {

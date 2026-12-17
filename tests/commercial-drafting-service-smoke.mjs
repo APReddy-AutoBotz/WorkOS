@@ -170,9 +170,232 @@ const empty = {...workspace, contracts: [], engagements: [], purchaseOrders: [],
 assert.deepEqual(normalizeCommercialWorkspace(empty), empty);
 const future = {...workspace, contracts: [{...summary, currentTerms: null}]};assert.equal(normalizeCommercialWorkspace(future).contracts[0].currentTerms, null, 'future-only terms do not become current implicitly');
 
+// Each recipient policy save must acknowledge the new version and every public setting.
+const manager = {userId:crypto.randomUUID(), role:'Manager'};
+const finance = {userId:crypto.randomUUID(), role:'Finance'};
+const notice = {manager, finance, effectiveFrom:'2026-11-05', locale:'en-GB', title:'Budget warning', body:'Check this threshold.'};
+const change = {...notice, expectedVersion:2, reason:'Synthetic recipient revision'};
+const latestNotice = {...notice, id:crypto.randomUUID(), version:3};
+for (const [grant, source, run] of [
+  ['commercial.fixed_fee_risk.configure', 'engagementId', (ctx, cmd) => service.riskNoticePolicy('target',ctx,cmd)],
+  ['commercial.service_margin_risk.configure', 'engagementId', (ctx, cmd) => service.riskNoticePolicy('target',ctx,cmd,'managed_service')],
+  ['commercial.po_risk.configure', 'orderId', (ctx, cmd) => service.poRiskNoticePolicy('target',ctx,cmd)],
+  ['commercial.retainer_risk.configure', 'versionId', (ctx, cmd) => service.retainerNoticePolicy('target',ctx,cmd)],
+]) {
+  reset();
+  assert.throws(() => run(capture(),change));
+  assert.equal(calls.length,0);
+  setUser({...user,permissions:[...user.permissions,grant]});
+  payload = {[source]:'target',latest:null};
+  assert.equal((await run(capture())).latest,null);
+  for (const patch of [null, {version:2}, {version:4}, {manager:finance}, {finance:manager},
+    {manager:{...manager,role:'Changed'}}, {finance:{...finance,role:'Changed'}}, {effectiveFrom:'2026-11-06'},
+    {locale:'fr'}, {body:'Other text'}, {title:'Other title'}, {title:' Budget warning '},
+    {finance:{...finance,role:'Finance '}}, {actor:'unrequested'}]) {
+    payload = {[source]:'target',latest:patch && {...latestNotice,...patch}};
+    const before = calls.length;
+    await assert.rejects(run(capture(),change), invalid, grant + ' mismatched policy');
+    assert.equal(calls.length,before+1,'no automatic retry');
+  }
+  payload = {[source]:'other',latest:latestNotice};
+  await assert.rejects(run(capture(),change), invalid);
+  payload = {[source]:'target',latest:latestNotice};
+  const normalized = {...change,manager:{userId:manager.userId.toUpperCase(),role:' Manager '},title:' Budget warning '};
+  assert.deepEqual((await run(capture(),normalized)).latest,latestNotice);
+  const before = calls.length;
+  await assert.rejects(async () => run(capture(),{...change,actorId:'unexpected'}));
+  assert.equal(calls.length,before);
+  gate=deferred();
+  const completion=assert.rejects(run(capture(),change),denied);
+  setScope(otherScope);
+  gate.resolve();
+  await completion;
+}
+
+// The delivery summary and its retained attempt evidence must describe the same outcome.
+const deliveredAt = '2026-11-05T09:45:00.000Z';
+const failure = 'RECIPIENTS_UNAVAILABLE';
+const delivered = {attempts:2, deliveredAt, failure:null, nextAttempt:null, history:[
+  {attempt:2, at:deliveredAt, failure:null}, {attempt:1, at:'2026-11-05T09:44:00.000Z', failure},
+]};
+const budgetEvent = {metric:'effort', through:'2026-11-05', sourceAmendmentId:'approved-terms'};
+const scan = {scanDate:budgetEvent.through, scanFailure:null};
+for (const [grant, run, envelope, source] of [
+  ['commercial.fixed_fee_risk.configure', ctx=>service.riskDeliveryStatus('target',ctx),
+    {engagementId:'target',scan}, budgetEvent],
+  ['commercial.service_margin_risk.configure', ctx=>service.riskDeliveryStatus('target',ctx,'managed_service'),
+    {engagementId:'target',scan:null}, {...budgetEvent,metric:'margin',marginVersionId:crypto.randomUUID(),through:'2026-11-30'}],
+  ['commercial.po_risk.configure', ctx=>service.purchaseOrderDeliveryStatus('target',ctx),
+    {orderId:'target'}, {id:crypto.randomUUID(),kind:'expiry',basis:'expiry_date',riskDate:budgetEvent.through}],
+  ['commercial.retainer_risk.configure', ctx=>service.retainerDeliveryStatus('target',ctx),
+    {versionId:'target',scanFailure:null}, {id:crypto.randomUUID(),kind:'expiry',startsOn:'2026-11-01',endsOn:'2026-11-30'}],
+]) {
+  reset();
+  assert.throws(() => run(capture()));
+  assert.equal(calls.length,0);
+  setUser({...user,permissions:[...user.permissions,grant]});
+  const event = {...source,...delivered};
+  const pending = {...source,attempts:0,deliveredAt:null,nextAttempt:deliveredAt,failure:null,history:[]};
+  const failed = {...pending,attempts:1,failure,history:[delivered.history[1]]};
+  const retried = {...failed,attempts:7,history:[7,6,5,4,3].map(attempt=>({...failed.history[0],attempt}))};
+  for (const row of [event,pending,failed,retried]) {
+    payload = {...envelope,events:[row]};
+    assert.deepEqual(await run(capture()),payload);
+  }
+  for (const row of [{...retried,history:retried.history.concat({...failed.history[0],attempt:2})},
+    {...retried,history:retried.history.filter(item=>item.attempt!==5)},
+    {...event,failure}, {...event,nextAttempt:deliveredAt}, {...event,attempts:0},
+    {...event,history:[{...delivered.history[0],failure}]}, {...event,history:delivered.history.slice(1)},
+    {...event,history:[...delivered.history,delivered.history[1]]},
+    {...event,history:[delivered.history[0],{...delivered.history[1],failure:null}]},
+    {...failed,failure:null}, {...failed,nextAttempt:null}, {...pending,failure},
+    {...pending,nextAttempt:null}]) {
+    payload = {...envelope,events:[row]};
+    await assert.rejects(run(capture()),invalid,grant+' inconsistent attempt evidence');
+  }
+  payload = {...envelope,events:[event,event]};
+  await assert.rejects(run(capture()),invalid,grant+' duplicate alert');
+  payload = {...envelope,events:Array.from({length:21},()=>({...event,id:crypto.randomUUID()}))};
+  await assert.rejects(run(capture()),invalid,grant+' oversized delivery history');
+  if (source.metric === 'effort') {
+    // Migration 109 enabled recording without inventing history for older fixed-fee sends.
+    payload = {...envelope,events:[{...event,history:[]},{...event,metric:'laborCost',history:delivered.history.slice(0,1)}]};
+    assert.deepEqual(await run(capture()),payload);
+  } else {
+    payload = {...envelope,events:[{...event,history:[]}]};
+    await assert.rejects(run(capture()),invalid,grant+' missing history');
+  }
+  if (source.metric === 'margin') {
+    payload = {...envelope,scan,events:[]};
+    await assert.rejects(run(capture()),invalid);
+  }
+  if (envelope.orderId) {
+    payload = {...envelope,events:[{...event,basis:'commitment'}]};
+    await assert.rejects(run(capture()),invalid);
+  }
+  if (envelope.versionId) {
+    payload = {...envelope,events:[{...event,endsOn:'2026-10-31'}]};
+    await assert.rejects(run(capture()),invalid);
+  }
+  assert.ok(calls.every(call => call.init.method === 'GET'));
+}
+
+// A service policy is engagement-specific, effective-dated and independent of billing.
+reset();
+setUser({...user,permissions:[...user.permissions,'commercial.service_units.policy']});
+const serviceChange = {previousId:crypto.randomUUID(),profile:'approved_period',effectiveFrom:'2026-11-30',
+  precision:0,reason:'Synthetic whole amount decision'};
+const serviceSaved = {engagementId:'target',id:crypto.randomUUID(),profile:serviceChange.profile,
+  effectiveFrom:serviceChange.effectiveFrom,precision:0,reason:serviceChange.reason,ownerId:crypto.randomUUID()};
+const schedule = (command=serviceChange)=>service.setServicePolicy('target', command, capture());
+const readPolicy = ()=>service.servicePolicy('target',capture());
+for (const patch of [{profile:'accepted_unit'}, {profile:'disabled',precision:null}, {engagementId:'other'},
+  {precision:1}, {effectiveFrom:'2026-12-01'}, {id:serviceChange.previousId}, {reason:'Different decision'},
+  {reason:' '+serviceChange.reason}, {precision:null}, {ownerId:''}, {unexpected:true}]) {
+  payload = {...serviceSaved,...patch};
+  const before=calls.length;
+  await assert.rejects(schedule(),invalid,'mismatched service policy');
+  assert.equal(calls.length,before+1,'policy changes cannot retry automatically');
+}
+payload=serviceSaved;
+assert.deepEqual(await schedule({...serviceChange,reason:' '+serviceChange.reason+' '}),serviceSaved);
+assert.deepEqual(JSON.parse(calls.at(-1).init.body),serviceChange);
+for (const patch of [{profile:'disabled'}, {precision:null}, {precision:5}, {precision:0.5},
+  {reason:'   '}, {effectiveFrom:'2026-02-30'}, {actor:serviceSaved.ownerId}]) {
+  const before=calls.length;
+  await assert.rejects(async()=>schedule({...serviceChange,...patch}));
+  assert.equal(calls.length,before,'refuse an invalid service policy locally');
+}
+const planned = {...serviceSaved,id:crypto.randomUUID(),effectiveFrom:'2027-01-01',profile:'disabled',precision:null};
+const currentSchedule={engagementId:'target',asOf:serviceSaved.effectiveFrom,latest:serviceSaved,effective:serviceSaved};
+for (const patch of [{},{effective:null,latest:null},{latest:planned},{latest:planned,effective:null}]) {
+  payload={...currentSchedule,...patch};
+  assert.deepEqual(await readPolicy(),payload);
+}
+for (const patch of [{engagementId:'wrong'},{latest:null},{latest:planned,effective:planned},
+  {effective:null},{latest:{...serviceSaved,precision:3}},{latest:{...planned,engagementId:'other'}},
+  {latest:{...planned,id:serviceSaved.id}},{asOf:'2026-11-29'},{asOf:'invalid'}]) {
+  payload={...currentSchedule,...patch};
+  await assert.rejects(readPolicy(),invalid,'inconsistent service policy schedule');
+}
+gate=deferred();
+payload=serviceSaved;
+const staleSchedule=assert.rejects(schedule(),denied);
+setScope(otherScope);
+gate.resolve();
+await staleSchedule;
+reset();
+assert.throws(readPolicy);
+assert.throws(()=>schedule());
+assert.equal(calls.length,0,'no service policy access without its own grant');
+
+const source = {engagementId:'target',versionId:terms.id,reviewId:crypto.randomUUID(),currency:'GBP',
+  evidenceId:crypto.randomUUID(),serviceDate:'2026-12-01',quantity:'1.25',unitPrice:'120.0123'};
+const selectedPolicy = {...serviceSaved,profile:'accepted_unit',precision:2};
+const unitReceipt = {...source,id:crypto.randomUUID(),policyId:selectedPolicy.id,amount:'150.02'};
+const periodSource={engagementId:source.engagementId,reviewId:crypto.randomUUID(),versionId:terms.id,currency:'GBP',
+  endsOn:'2026-12-01',sourceAmount:'100.0250'};
+const periodPolicy={...serviceSaved,precision:2};
+const periodReceipt={...periodSource,id:crypto.randomUUID(),sourceAmount:'100.025',policyId:periodPolicy.id,amount:'100.03'};
+for (const [item,policy,receipt,grant,wrongGrant,changes] of [
+  [source,selectedPolicy,unitReceipt,'commercial.service_units.value','commercial.service_periods.value',
+    [{evidenceId:crypto.randomUUID()},{quantity:'1.24'},{unitPrice:'120.0124'},{serviceDate:'2026-12-02'},{amount:'150.00'}]],
+  [periodSource,periodPolicy,periodReceipt,'commercial.service_periods.value','commercial.service_units.value',
+    [{endsOn:'2026-12-02'},{sourceAmount:'100.024'},{amount:'100.02'}]],
+]) {
+  reset();
+  const inspect=()=>service.inspectServiceValue(item,capture());
+  const record=(choice=policy)=>service.recordServiceValue(item,choice,capture());
+  setUser({...user,permissions:['commercial.contracts.view',wrongGrant]});
+  assert.throws(inspect,denied);
+  assert.throws(()=>record(),denied);
+  assert.equal(calls.length,0);
+  setUser({...user,permissions:['commercial.contracts.view',grant]});
+  for (const patch of [{reviewId:crypto.randomUUID()},{versionId:'another'},{currency:'USD'},{engagementId:'another'},
+    {id:'bad'},{policyId:crypto.randomUUID()},{amount:'0'},{amount:'-1.00'},{amount:receipt.amount+'0'},...changes]) {
+    payload={policy,valuation:{...receipt,...patch}};
+    await assert.rejects(inspect(),invalid,'mismatched valuation on read');
+    payload=payload.valuation;
+    const before=calls.length;
+    await assert.rejects(record(),invalid,'mismatched record acknowledgement');
+    assert.equal(calls.length,before+1);
+  }
+  for (const patch of [{profile:'disabled',precision:null},{effectiveFrom:'2026-12-02'},{engagementId:'another'},
+    {profile:policy.profile==='accepted_unit'?'approved_period':'accepted_unit'}]) {
+    payload={policy:{...policy,...patch},valuation:receipt};
+    await assert.rejects(inspect(),invalid);
+    const before=calls.length;
+    assert.throws(()=>record(payload.policy),invalid);
+    assert.equal(calls.length,before);
+  }
+  payload={policy:null,valuation:receipt};
+  await assert.rejects(inspect(),invalid);
+  payload={policy:{...policy,effectiveFrom:'2026-12-02'},valuation:null};
+  await assert.rejects(inspect(),invalid);
+  payload={policy:null,valuation:null};
+  assert.deepEqual(await inspect(),payload);
+  payload={policy,valuation:receipt};
+  assert.deepEqual(await inspect(),payload);
+  payload=receipt;
+  assert.deepEqual(await record(),receipt);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),'evidenceId' in item?
+    {policyId:policy.id,reviewId:item.reviewId}:{policyId:policy.id});
+  gate=deferred();
+  const staleReceipt=assert.rejects(record(),denied);
+  setScope(otherScope);
+  gate.resolve();
+  await staleReceipt;
+}
+reset();
+setUser({...user,permissions:['commercial.contracts.view','commercial.service_periods.value']});
+for (const [sourceAmount,amount] of [['0.0004','0'],['0.5000','1'],['99999999999999.9999','100000000000000']]) {
+  payload={...periodReceipt,sourceAmount,amount};
+  assert.deepEqual(await service.recordServiceValue({...periodSource,sourceAmount},serviceSaved,capture()),payload);
+}
+
 // The shared explicit-context transport remains pinned even if global state is already different.
 reset();payload = workspace;setScope(otherScope);storage.set('workos_api_token', 'example-commercial-session-b');
 assert.deepEqual(await api.requestWithContext('GET', operations[0].path, undefined, {scope: {...scope}, token}), workspace);assertRequest(operations[0]);
 assert.deepEqual(getOrganizationScope(), otherScope);assert.equal(getToken(), 'example-commercial-session-b');
 assert.deepEqual(localAccesses, [], 'no successful/error/read/write path accesses browser-local fallback records');
-console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; all seven API operations; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');
+console.log('Commercial drafting production service passed: exact DTO/decimal mapping and strict command allowlists; seven drafting operations, four notice policies and delivery histories, effective-dated service valuation schedules and verified unit and period receipts; fail-closed permission/identity/scope/token/generation races; stale-read/save rejection; current/replacement 401 session isolation; opt-in grants; malformed responses and no local fallback.');

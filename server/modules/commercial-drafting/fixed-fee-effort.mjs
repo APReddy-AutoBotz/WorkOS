@@ -6,13 +6,13 @@ import {fail} from './contracts.mjs';
 
 export const effortMonth=z.object({monthStart:z.string().date().regex(/-01$/)}).strict();
 
-export async function fixedFeeWorkRows(client,req,{monthStart,through,after,startsOn},buildEmployeeScopeWhere) {
+export async function fixedFeeWorkRows(client,req,{monthStart,through,after,startsOn,includeForecastSources},buildEmployeeScopeWhere) {
   for (const key of ['employees.view','reports.view_utilization']) await assertCommercialAuthority(client,req,key);
   const {organizationId,legalEntityId}=req.organizationScope;
   const args=[organizationId,legalEntityId,req.params.id];
   const engagement=await client.query("select id from commercial_engagements where organization_id=$1 and legal_entity_id=$2 and id=$3 and model='fixed_fee'",args);
   if (!engagement.rowCount) fail(404,'COMMERCIAL_NOT_FOUND','Fixed-fee engagement unavailable.');
-  return workPage(client,args,{monthStart,through,after,startsOn},params=>buildEmployeeScopeWhere(req,params,'worker'));
+  return workPage(client,args,{monthStart,through,after,startsOn,includeForecastSources},params=>buildEmployeeScopeWhere(req,params,'worker'));
 }
 
 // Internal worker scope is established by the database-owned engagement scan row.
@@ -26,7 +26,7 @@ export async function fixedFeeScanHours(client,scope,through) {
   return hours;
 }
 
-async function workPage(client,args,{through,monthStart,startsOn,after},employeeScope) {
+async function workPage(client,args,{through,monthStart,startsOn,after,includeForecastSources},employeeScope) {
   args.push(through??monthStart);
   if (through) args.push(after??null);
   const dates=through ? 'entry.work_date <= $4::date and ($5::uuid is null or entry.id>$5::uuid)'
@@ -50,7 +50,14 @@ async function workPage(client,args,{through,monthStart,startsOn,after},employee
     where eng.organization_id=$1 and eng.legal_entity_id=$2 and eng.id=$3 and ${dates}${from} and (${visible})
       ${through?'order by entry.id limit 500':''}`,args);
   const verified=rows.filter(row=>row.pinned && approvedWorkDisposition(row,{entries:row.entries},{status:row.decision}).disposition!=='unresolved');
-  return {verified,unresolvedEntries:rows.length-verified.length,next:through && rows.length===500?rows.at(-1).id:null};
+  const page={verified,unresolvedEntries:rows.length-verified.length,next:through && rows.length===500?rows.at(-1).id:null};
+  if (includeForecastSources) {
+    const verifiedIds=new Set(verified.map(row=>row.id));
+    page.forecastSources=rows.map(row=>({
+      entryId:row.id,submissionId:row.submission_id,decisionId:row.decision_id,verified:verifiedIds.has(row.id),
+    }));
+  }
+  return page;
 }
 
 export async function fixedFeeEffort(client,req,{monthStart},buildEmployeeScopeWhere) {

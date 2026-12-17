@@ -2,6 +2,8 @@
 
 This catalog groups product behavior without replacing the authoritative definitions in `docs/00-control/PRODUCT_REQUIREMENTS.md`.
 
+For instructions by role and task, open the [workflow guide](WORKFLOW_GUIDE.md).
+
 | Feature domain | Primary requirements | v1 outcome |
 |---|---|---|
 | Platform principles | WOS-CORE-001 through WOS-CORE-008 | Configuration-driven, isolated, server-authoritative and deterministic foundation |

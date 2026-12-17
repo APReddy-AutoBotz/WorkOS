@@ -1,12 +1,13 @@
 // Synthetic full-page acceptance harness. No real API, provider or production data.
-// The actual CSV helper and import/export audit service remain in use. Only their
-// network boundary is replaced, so successful exports still download real CSV.
+// The report reads are controlled. The mocked export returns authoritative bytes
+// so the real download code can exercise both scoped CSV controls.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
 import {ActualUtilization} from '../../src/pages/ActualUtilization.tsx';
 import {adminService, timesheetService, utilizationReportService} from '../../src/services/api.ts';
-import {api, ApiClientError, resetBackendCheck} from '../../src/services/apiClient.ts';
+import { ApiClientError, resetBackendCheck } from '../../src/services/apiClient.ts';
+import {actualWorklogFilename, actualWorklogSelection} from '../../shared/actual-worklog-report.mjs';
 import '../../src/index.css';
 
 const root = createRoot(document.getElementById('root'));
@@ -17,9 +18,18 @@ const legacyAuditCalls = [];
 const healthReads = [];
 const unexpectedFetches = [];
 const captured = new Map();
+let lastSheets = [];
+let lastWeeklyHours = 40;
+let refuseNextExport = false;
+let holdNextExport = false;
+let releaseExport;
+const digest = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+  new TextEncoder().encode(data)))).map(byte => byte.toString(16).padStart(2,'0')).join('');
 const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
 let sequence = 0;
 sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+sessionStorage.setItem('workos_session', JSON.stringify({id:'synthetic-export-actor', userName:'synthetic-exporter',
+  role:'Admin', permissionRole:'Admin', permissions:['reports.view_utilization','reports.export']}));
 const copy = value => JSON.parse(JSON.stringify(value));
 const request = (reader, args) => new Promise((resolve, reject) => {
   const id = ++sequence;
@@ -38,27 +48,28 @@ window.fetch = async (url, init = {}) => {
     healthReads.push({url, method: init.method || 'GET'});
     return new Response(JSON.stringify({database: 'connected'}), {status: 200});
   }
+  if (url === '/api/reports/actual-utilization/export' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    const headers = new Headers(init.headers);
+    writes.push(copy({path:url, body, scope:{organizationId:headers.get('X-Organization-Id'),
+      legalEntityId:headers.get('X-Legal-Entity-Id')}}));
+    const selection = actualWorklogSelection(lastSheets, body, lastWeeklyHours);
+    if (holdNextExport) {
+      holdNextExport = false;
+      await new Promise(resolve => { releaseExport = resolve; });
+    }
+    if (refuseNextExport || await digest(selection.observation) !== body.expectedDigest) {
+      refuseNextExport = false;
+      return Response.json({error:'Synthetic internal details withheld'},{status:409});
+    }
+    return Response.json({fileName:actualWorklogFilename(body.mode),formatVersion:'workos.actual-utilization/1',
+      sourceDate:body.sourceDate,generatedAt:'2026-10-20T00:00:00Z',recordCount:selection.rows.length,
+      sha256:await digest(selection.csv),csv:selection.csv});
+  }
   unexpectedFetches.push({url: String(url), method: init.method || 'GET'});
   throw new Error('Unexpected network request in synthetic actual fixture');
 };
 resetBackendCheck();
-api.postWithScope = async (path, body, expectedScope) => {
-  writes.push(copy({path, body, scope: expectedScope}));
-  if (path === '/api/import-export-logs') return [{
-    id: `synthetic-export-${writes.length}`,
-    operation: body.operation,
-    channel: body.channel,
-    file_name: body.fileName,
-    status: body.status,
-    total_rows: body.totalRows,
-    valid_rows: body.validRows,
-    error_rows: body.errorRows,
-    user_name: 'Synthetic Export Actor',
-    created_at: '2026-10-20T00:00:00Z',
-  }];
-  if (path === '/api/audit-events') return {id: `synthetic-audit-${writes.length}`};
-  throw new Error('Unexpected synthetic write target');
-};
 
 const buttonHandler = name => {
   const button = [...document.querySelectorAll('button')].find(element =>
@@ -90,7 +101,11 @@ window.actualHarness = {
       correlationId: 'synthetic-private-correlation',
       operationId: 'synthetic-private-operation',
     }));
-    else item.resolve(result);
+    else {
+      if (item.reader === 'timesheets') lastSheets = result;
+      if (item.reader === 'settings') lastWeeklyHours = result.expectedWeeklyHours;
+      item.resolve(result);
+    }
   },
   capture(name, label) { captured.set(label, buttonHandler(name)); },
   invoke(labels) {
@@ -106,6 +121,9 @@ window.actualHarness = {
     buttonHandler('Refresh actual utilization')();
     this.invoke(labels);
   },
+  refuseExport() { refuseNextExport = true; },
+  holdExport() { holdNextExport = true; },
+  finishExport() { releaseExport(); releaseExport = undefined; },
   hide() { root.render(null); },
   show: render,
 };

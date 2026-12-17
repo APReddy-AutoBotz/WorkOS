@@ -170,8 +170,38 @@ let raw = { ...base, batch: source },
 globalThis.fetch = async (url, init) => {
   calls.push({ url, init });
   mutate();
-  return new Response(JSON.stringify(raw), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  return new Response(JSON.stringify(url.includes('/policies?') ? policiesResponse : raw), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
+const queue = Array.from({ length: 51 }, () => ({ ...approval, id: randomUUID() }))
+  .sort((a, b) => a.id < b.id ? -1 : 1);
+const first = queue.slice(0, 50);
+const cursor = first.at(-1).id;
+const policiesResponse = { ...base, policies: [policy], truncated: false, effectivePolicy: policy };
+raw = { ...base, approvals: first, nextAfter: cursor };
+assert.equal((await s.load(source.engagementId, capture())).approvalsNext, cursor);
+raw = { ...base, approvals: queue.slice(50), nextAfter: null };
+assert.equal((await s.page(source.engagementId, cursor, capture())).approvals[0].id, queue[50].id);
+assert.equal(new URL(calls.at(-1).url, 'http://localhost').searchParams.get('after'), cursor);
+await assert.rejects(s.page(source.engagementId, cursor, capture(), true), { status: 503 });
+for (const [approvals, nextAfter] of [
+  [[], cursor],
+  [[first[0]], first[0].id],
+  [first, first[0].id],
+  [[first[0], first[0]], null],
+  [[first[1], first[0]], null],
+  [[{ ...first[0], policy: { ...policy, engagementId: 'other-engagement' } }], null],
+]) {
+  raw = { ...base, approvals, nextAfter };
+  await assert.rejects(s.page(source.engagementId, null, capture()), { status: 503 });
+  await assert.rejects(s.load(source.engagementId, capture()), { status: 503 });
+}
+for (const repeated of [first[0], first.at(-1)]) {
+  raw = { ...base, approvals: [repeated], nextAfter: null };
+  await assert.rejects(s.page(source.engagementId, cursor, capture()), { status: 503 });
+}
+raw = { ...base, approvals: [], nextAfter: null };
+assert.deepEqual((await s.page(source.engagementId, cursor, capture(), true)).approvals, []);
+raw = { ...base, batch: source };
 assert.equal((await s.source(batchId, capture())).id, batchId);
 const valid = raw;
 for (const bad of [
@@ -216,6 +246,66 @@ const op = {
 assert.equal((await s.run(op, source.engagementId, capture())).id, approval.id);
 raw = { ...raw, approval: { ...approval, lineageHash: 'b'.repeat(64) } };
 await assert.rejects(s.run(op, source.engagementId, capture()), { status: 503 });
+
+const binding = {
+  id: randomUUID(),
+  delegationId: randomUUID(),
+  stage: 0,
+  delegatorUserId: approver,
+  delegateUserId: randomUUID(),
+  role: 'Admin',
+  startsAt: '2026-10-27T23:00:00.000Z',
+  endsAt: '2026-10-28T02:00:00.000Z',
+  revokedAt: null,
+  eligible: true,
+};
+const boundReview = {
+  ...approval,
+  createdAt: '2026-10-28T00:00:00.000Z',
+  delegations: [binding],
+};
+const underReview = { ...source, state: 'Under Review' };
+for (const mismatch of [
+  { lineageHash: 'b'.repeat(64) }, { currency: 'EUR' }, { total: '125.16' }, { lineCount: 2 },
+  { sourceType: 'FULL_LINE_REVERSAL', total: '-125.15' },
+]) {
+  raw = { ...base, batch: underReview, approval: { ...boundReview, ...mismatch } };
+  await assert.rejects(s.inspect(approval.id, capture()), { status: 503 });
+}
+for (const batch of [source, { ...underReview, current: false }]) {
+  raw = { ...base, batch, approval: boundReview };
+  await assert.rejects(s.inspect(approval.id, capture()), { status: 503 });
+}
+raw = { ...base, batch: underReview, approval: { ...boundReview, total: '125.1500' } };
+assert.deepEqual((await s.inspect(approval.id, capture())).approval.delegations, [binding]);
+const decision = {
+  id: randomUUID(),
+  sequence: 1,
+  stage: 0,
+  decision: 'Approved',
+  actorId: binding.delegateUserId,
+  activeRole: binding.role,
+  requestId: randomUUID(),
+  reason: 'Synthetic delegated review',
+  createdAt: '2026-10-28T01:00:00.000Z',
+  delegationBindingId: binding.id,
+};
+const historical = {
+  ...boundReview,
+  state: { status: 'Approved', sequence: 1, currentStage: null },
+  delegations: [{ ...binding, eligible: false, revokedAt: '2026-10-28T01:05:00.000Z' }],
+  transitions: [decision],
+};
+raw = { ...raw, approval: historical };
+assert.deepEqual((await s.inspect(approval.id, capture())).approval.transitions, [decision]);
+for (const invalid of [
+  { ...historical, transitions: [{ ...decision, delegationBindingId: randomUUID() }] },
+  { ...historical, delegations: [{ ...historical.delegations[0], revokedAt: '2026-10-28T00:55:00.000Z' }] },
+]) {
+  raw = { ...raw, approval: invalid };
+  await assert.rejects(s.inspect(approval.id, capture()), { status: 503 });
+}
+
 const n = calls.length;
 globalThis.fetch = async () => {
   calls.push({});

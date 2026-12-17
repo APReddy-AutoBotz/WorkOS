@@ -208,7 +208,30 @@ export const invoiceSchemaFor = (batch: InvoiceCsvSource) => ({
   MILESTONE_ACCEPTANCE:'workos.invoice-milestone-csv/1',
   TM_SNAPSHOT:'workos.invoice-tm-csv/1',
 } as const)[batch.sourceType ?? 'TM_SNAPSHOT'];
+// A non-current source can still have a provider receipt to recover. The
+// server decides whether to send the reserved bytes or only look up a receipt.
+export function reviewableProviderReservation(batch: InvoiceCsvSource) {
+  const parsed = source.safeParse(batch);
+  if (!parsed.success) return false;
+  const b = parsed.data;
+  return b.state === 'Approved' && b.providerReserved === true && !!b.provider?.exportId &&
+    b.provider.available && (b.provider.status === null || b.provider.status === 'unconfirmed') &&
+    !!b.control && !!b.approvalId && !!b.finalTransitionId && !!b.lineageHash && !b.artifactId;
+}
+
 export type InvoiceCsvArtifact = z.infer<typeof artifact>;
+// A valid digest binds the bytes to the artifact. Also bind that artifact
+// to the approval the operator inspected. Historical sources can lose their
+// live rendering controls while the accepted artifact remains retrievable.
+function matchesInspectedBatch(a: InvoiceCsvArtifact, b: InvoiceCsvSource) {
+  if (a.batchId!==b.id || a.approvalId!==b.approvalId || a.finalTransitionId!==b.finalTransitionId ||
+      a.lineageHash!==b.lineageHash || a.currency!==b.currency || a.schemaVersion!==invoiceSchemaFor(b) ||
+      a.lineCount!==b.lines.length || (b.provider?.exportId && a.requestId!==b.provider.exportId)) return false;
+  if (!b.control) return !b.sourceCurrent;
+  return a.lineCount===b.control.lineCount && a.currency===b.control.currency &&
+    (a.schemaVersion===CREDIT_CSV_SCHEMA ? a.total===b.control.total : canonicalHours(a.total)===canonicalHours(b.control.total));
+}
+
 export type InvoiceCsvOperation = {
   requestId: string;
   batchId: string;
@@ -425,6 +448,7 @@ const recovery = z
   })
   .strict()
   .refine((v) => Boolean(v.eventId) !== Boolean(v.producerFailureId));
+export type InvoiceNoticeRecoveryReceipt = z.infer<typeof recovery>;
 export type InvoiceNoticeRecoveryTarget = z.infer<typeof recoveryTarget>;
 export type InvoiceNoticeRecoveryOperation = {
   requestId: string;
@@ -501,6 +525,25 @@ export type InvoiceConfirmationOperation = {
   reference: string;
   reason: string;
 };
+function matchesAttestationArtifact(
+  record: InvoiceConfirmationSource | InvoiceConfirmation,
+  op: InvoiceConfirmationOperation,
+) {
+  return record.sourceType === op.sourceType && record.batchId === op.batchId &&
+    record.artifactId === op.artifactId && record.artifactVersion === op.artifactVersion &&
+    record.artifactSha256 === op.artifactSha256 && record.currency === op.currency && record.total === op.total;
+}
+
+function matchesAttestation(
+  receipt: InvoiceConfirmation,
+  op: InvoiceConfirmationOperation,
+  owner: { actorUserId: string; activeRole: string },
+) {
+  return matchesAttestationArtifact(receipt, op) && receipt.requestId === op.requestId &&
+    receipt.reference === op.reference && receipt.reason === op.reason &&
+    receipt.actorId === owner.actorUserId && receipt.activeRole === owner.activeRole;
+}
+
 export { captureRateContext };
 const chargeAdjustment = z.enum(['Discount','Write-off']);
 const reversalRequest = z.object({
@@ -521,7 +564,10 @@ const reviewRoute = z.discriminatedUnion('status', [
 ]);
 const submittedReview = z.object({
   id: uuid, requestId: uuid, policyId: uuid, confirmationId: uuid.nullable(), reviewerId: uuid,
-  reviewerRole: id, createdAt: instant, state: z.enum(['Pending','Approved','Rejected']).optional(),
+  reviewerRole: id, createdAt: instant, state: z.enum(['Pending','Approved','Rejected','Superseded']).optional(),
+  sequence:z.number().int().min(0).max(10).optional(),
+  replacement:z.object({supersedesId:uuid,replacementRequestId:uuid,sequence:z.number().int().min(0).max(9),
+    reason:z.string().min(3).max(1000)}).strict().optional(),
 }).strict();
 export type SubmittedReversalReview = z.infer<typeof submittedReview>;
 export type InvoiceReversalRoute = z.infer<typeof reviewRoute>;
@@ -664,13 +710,54 @@ export const invoiceCsv = {
       if (!record.success || record.data.requestId !== request.id || record.data.review.requestId !== request.id ||
         record.data.review.policyId !== submission.policyId || record.data.review.reviewerId !== submission.firstReviewer.userId ||
         record.data.review.reviewerRole !== submission.firstReviewer.role ||
+        record.data.review.state === 'Superseded' || record.data.review.replacement ||
+        (request.confirmationId !== null && request.confirmationId !== record.data.review.confirmationId) ||
         Boolean(record.data.review.confirmationId) !== (submission.inspectedState === 'Billed/Confirmed')) return bad();
-      return { review: record.data.review, canSubmit: false };
+      return { review: record.data.review, canSubmit: false, recovery:null };
     }
     const raw = await call('GET', path, c, 'view');
-    const result = z.object({ ...envelope, requestId: uuid, review: submittedReview.nullable(), canSubmit: z.boolean() }).strict().safeParse(raw);
-    if (!result.success || result.data.requestId !== request.id || (result.data.review && result.data.review.requestId !== request.id)) return bad();
-    return { review: result.data.review, canSubmit: result.data.canSubmit };
+    const result = z.object({ ...envelope, requestId: uuid, review: submittedReview.nullable(), canSubmit: z.boolean(),
+      recovery:z.object({confirmationId:uuid.nullable()}).strict().optional() }).strict().safeParse(raw);
+    if (!result.success || result.data.requestId !== request.id) return bad();
+    const {review, canSubmit, recovery} = result.data;
+    // Billing can add a confirmation between steps, but an already recorded ID must persist.
+    if (review && (review.requestId !== request.id || review.state === 'Superseded' ||
+      (request.confirmationId !== null && review.confirmationId !== request.confirmationId))) return bad();
+    if (recovery && (!canSubmit || review?.state !== 'Pending' || review.sequence === undefined ||
+      review.sequence >= 10 || (review.confirmationId !== null && recovery.confirmationId !== review.confirmationId))) return bad();
+    return {review, canSubmit, recovery: recovery ?? null};
+  },
+  replaceReversalReview: async (batchId:string,request:InvoiceLineReversalRequest,review:SubmittedReversalReview,c:RateContext,input:{
+    policyId:string;firstReviewer:{userId:string;role:string};confirmationId:string|null;replacementRequestId:string;reason:string;
+  }) => {
+    if (!hasRatePermission('commercial.invoice_drafts.prepare') || !uuid.safeParse(batchId).success ||
+      review.requestId!==request.id || review.state!=='Pending' || review.sequence===undefined) return bad();
+    const reason=input.reason.trim();
+    const raw=await call('POST',reviewPath(batchId,request)+'/review/replacements',c,'view',{
+      requestId:request.id,reviewId:review.id,expectedSequence:review.sequence,policyId:input.policyId,
+      confirmationId:input.confirmationId,replacementRequestId:input.replacementRequestId,reason,
+    });
+    const result=z.object({...envelope,requestId:uuid,review:submittedReview,replayed:z.boolean()}).strict().safeParse(raw);
+    if (!result.success || result.data.requestId!==request.id) return bad();
+    const saved=result.data.review, receipt=saved.replacement;
+    if (saved.id===review.id || saved.requestId!==request.id || saved.policyId!==input.policyId ||
+      saved.confirmationId!==input.confirmationId || saved.reviewerId!==input.firstReviewer.userId ||
+      saved.reviewerRole!==input.firstReviewer.role || !receipt || receipt.supersedesId!==review.id ||
+      receipt.sequence!==review.sequence || receipt.replacementRequestId!==input.replacementRequestId || receipt.reason!==reason ||
+      (!result.data.replayed && (saved.state!=='Pending' || saved.sequence!==0))) return bad();
+    return saved;
+  },
+  reversalReviewHistory: async (batchId:string,request:InvoiceLineReversalRequest,reviewId:string,c:RateContext) => {
+    if (!hasRatePermission('commercial.invoice_drafts.prepare') ||
+      ![batchId,reviewId].every(value=>uuid.safeParse(value).success)) return bad();
+    const raw=await call('GET',reviewPath(batchId,request)+'/review/history/'+reviewId,c,'view');
+    const record=z.object({sequence:z.number().int().min(1).max(9),actorId:uuid,activeRole:id,
+      reason:z.string().min(3).max(1000),decision:z.literal('Approved'),createdAt:instant}).strict();
+    const out=z.object({...envelope,requestId:uuid,review:submittedReview,decisions:z.array(record).max(9)}).strict().safeParse(raw);
+    if (!out.success || out.data.requestId!==request.id || out.data.review.requestId!==request.id || out.data.review.id!==reviewId ||
+      out.data.review.state!=='Superseded' || out.data.review.sequence!==out.data.decisions.length ||
+      out.data.decisions.some((decision,index)=>decision.sequence!==index+1)) return bad();
+    return out.data;
   },
   reversalReviewRoute: async (batchId: string, request: InvoiceLineReversalRequest, c: RateContext) => {
     if (!hasRatePermission('commercial.invoice_drafts.prepare') || !uuid.safeParse(batchId).success) return bad();
@@ -693,6 +780,7 @@ export const invoiceCsv = {
     if (!out.success || (out.data.request && (out.data.request.lineId !== lineId || out.data.request.artifactId !== artifactId))) return bad();
     if (write && (!out.data.request || out.data.request.reason !== write.reason || out.data.request.actorId !== out.data.actorUserId ||
       out.data.request.activeRole !== out.data.activeRole || Boolean(out.data.request.confirmationId) !== (write.inspectedState === 'Billed/Confirmed'))) return bad();
+    if (!adjustment && (out.data.request?.kind || out.data.request?.amount)) return bad();
     if (adjustment && (out.data.request?.id !== adjustment.id || out.data.request.kind !== adjustment.kind || out.data.request.amount !== adjustment.amount)) return bad();
     const adjustments = out.data.adjustments ?? [];
     if (adjustments.some(x => !x.kind || !x.amount || x.lineId !== lineId || x.artifactId !== artifactId)) return bad();
@@ -704,17 +792,34 @@ export const invoiceCsv = {
       await call('POST','/provider-exports',c,'create',operation.parse(op)));
     return result.exportId;
   },
+  // The write receipt identifies an export, but only the scoped batch read
+  // supplies its disposition and binds it to the inspected approval.
+  providerReservation: async (inspected: InvoiceCsvSource, c: RateContext, receiptId?: string): Promise<InvoiceCsvSource> => {
+    current(c,'create');
+    if (!hasRatePermission('commercial.invoice_export.deliver') || inspected.state!=='Approved' ||
+        !inspected.sourceCurrent || !inspected.control || !inspected.approvalId ||
+        !inspected.finalTransitionId || !inspected.lineageHash) return bad();
+    const batch=await invoiceCsv.source(inspected.id,c);
+    current(c,'create');
+    if (!hasRatePermission('commercial.invoice_export.deliver') || !batch.providerReserved || !batch.provider?.exportId ||
+        (receiptId!==undefined && receiptId!==batch.provider.exportId) ||
+        batch.approvalId!==inspected.approvalId || batch.finalTransitionId!==inspected.finalTransitionId ||
+        batch.lineageHash!==inspected.lineageHash || batch.sourceType!==inspected.sourceType ||
+        batch.clientId!==inspected.clientId || batch.contractId!==inspected.contractId ||
+        batch.engagementId!==inspected.engagementId || batch.currency!==inspected.currency ||
+        batch.periodBasis!==inspected.periodBasis || batch.periodStart!==inspected.periodStart ||
+        batch.periodEnd!==inspected.periodEnd || batch.control?.lineCount!==inspected.control.lineCount ||
+        batch.control.currency!==inspected.control.currency || batch.control.total!==inspected.control.total ||
+        JSON.stringify(batch.lines)!==JSON.stringify(inspected.lines)) return bad();
+    return batch;
+  },
   deliverProvider: async (batch: InvoiceCsvSource, c: RateContext) => {
     const exportId=batch.provider?.exportId;
-    if (!exportId || !hasRatePermission('commercial.invoice_export.deliver')) return bad();
+    if (!exportId || !hasRatePermission('commercial.invoice_export.deliver') || !reviewableProviderReservation(batch)) return bad();
     const raw=await call('POST','/provider-exports/'+exportId+'/deliver',c,'create',{});
     if (raw.artifact) {
       const a=artifact.parse(raw.artifact);
-      if (a.batchId!==batch.id || a.requestId!==exportId || a.approvalId!==batch.approvalId ||
-        a.finalTransitionId!==batch.finalTransitionId || a.lineageHash!==batch.lineageHash ||
-        a.currency!==batch.currency || a.schemaVersion!==invoiceSchemaFor(batch) || !batch.control ||
-        a.lineCount!==batch.control.lineCount || (a.schemaVersion===CREDIT_CSV_SCHEMA ? a.total!==batch.control.total :
-          canonicalHours(a.total)!==canonicalHours(batch.control.total))) return bad();
+      if (!batch.control || !matchesInspectedBatch(a,batch)) return bad();
       const bytes=await checkArtifact(a);
       current(c,'create');
       return {status:'accepted' as const,verified:{artifact:a,bytes}};
@@ -782,7 +887,15 @@ export const invoiceCsv = {
       .strict()
       .safeParse(await call('GET', '/artifacts/' + artifactId, c, 'view'));
     if (!out.success || out.data.artifact.id !== artifactId) return bad();
-    return { artifact: out.data.artifact, bytes: await checkArtifact(out.data.artifact) };
+    const bytes=await checkArtifact(out.data.artifact);
+    current(c,'view');
+    return { artifact: out.data.artifact, bytes };
+  },
+  retainedArtifact: async (batch: InvoiceCsvSource, c: RateContext) => {
+    if (!batch.artifactId || !['Exported','Billed/Confirmed'].includes(batch.state)) return bad();
+    const verified=await invoiceCsv.artifact(batch.artifactId,c);
+    if (!matchesInspectedBatch(verified.artifact,batch)) return bad();
+    return verified;
   },
   confirmationSource: async (batchId: string, c: RateContext | null) => {
     if (!uuid.safeParse(batchId).success) return bad();
@@ -830,25 +943,24 @@ export const invoiceCsv = {
         .safeParse(raw);
     if (!out.success) return bad();
     const x = out.data.confirmation;
-    if (
-      x.sourceType !== sourceType ||
-      x.requestId !== op.requestId ||
-      x.batchId !== op.batchId ||
-      x.artifactId !== op.artifactId ||
-      x.artifactVersion !== op.artifactVersion ||
-      x.artifactSha256 !== op.artifactSha256 ||
-      x.currency !== op.currency ||
-      x.total !== op.total ||
-      x.reference !== op.reference ||
-      x.reason !== op.reason ||
-      x.actorId !== out.data.actorUserId ||
-      x.activeRole !== out.data.activeRole
-    )
-      return bad();
+    if (!matchesAttestation(x, op, out.data)) return bad();
     return x;
   },
-  confirmationNotificationStatus: async (requestId: string, c: RateContext | null) => {
-    if (!uuid.safeParse(requestId).success) return bad();
+  reconcileConfirmation: async (op: InvoiceConfirmationOperation, c: RateContext | null): Promise<
+    {state: 'pending'} | {state: 'matched' | 'different'; receipt: InvoiceConfirmation}
+  > => {
+    const out = await invoiceCsv.confirmationSource(op.batchId, c);
+    current(c, 'confirm');
+    if (!matchesAttestationArtifact(out.source, op)) return bad();
+    const receipt = out.confirmation;
+    if (!receipt) return { state: 'pending' };
+    if (receipt.requestId !== op.requestId) return { state: 'different', receipt };
+    if (!matchesAttestation(receipt, op, out)) return bad();
+    return { state: 'matched', receipt };
+  },
+  confirmationNotificationStatus: async (receipt: InvoiceConfirmation, c: RateContext | null) => {
+    if (!confirmation.safeParse(receipt).success) return bad();
+    const {requestId} = receipt;
     const status = z
       .object({
         requestId: uuid,
@@ -859,18 +971,21 @@ export const invoiceCsv = {
         alertOutbox: z.null(),
       })
       .strict()
-      .refine((v) => (v.state === 'EventUnavailable') === (v.eventId === null && v.eventKey === null));
+      .refine((v) => v.state === 'EventUnavailable'
+        ? v.eventId === null && v.eventKey === null
+        : v.eventId !== null && v.eventKey !== null);
     const out = z
       .object({ ...envelope, status })
       .strict()
       .safeParse(await call('GET', '/confirmation-notification-status/' + requestId, c, 'confirm'));
-    if (!out.success || out.data.status.requestId !== requestId) return bad();
+    if (!out.success || out.data.status.requestId !== requestId || out.data.status.batchId !== receipt.batchId ||
+        out.data.actorUserId !== receipt.actorId || out.data.activeRole !== receipt.activeRole) return bad();
     return out.data.status;
   },
   recoveryTargets: async (batchId: string, c: RateContext | null, after?: string) => {
-    if (!uuid.safeParse(batchId).success || (after && !uuid.safeParse(after).success)) return bad();
+    if (!uuid.safeParse(batchId).success || (after !== undefined && !uuid.safeParse(after).success)) return bad();
     const out = z
-      .object({ ...envelope, targets: z.array(recoveryTarget), nextAfter: uuid.nullable() })
+      .object({ ...envelope, batchId: uuid, after: uuid.nullable(), targets: z.array(recoveryTarget).max(20), nextAfter: uuid.nullable() })
       .strict()
       .safeParse(
         await call(
@@ -880,9 +995,30 @@ export const invoiceCsv = {
           'recover',
         ),
       );
-    if (!out.success || new Set(out.data.targets.map((x) => x.id)).size !== out.data.targets.length)
-      return bad();
-    return { targets: out.data.targets, nextAfter: out.data.nextAfter };
+    if (!out.success || out.data.batchId !== batchId || out.data.after !== (after ?? null)) return bad();
+    const { targets, nextAfter } = out.data;
+    // Canonical UUIDs sort in the same order as the PostgreSQL keyset query.
+    let previous = after?.toLowerCase() ?? '';
+    for (const target of targets) {
+      const currentId = target.id.toLowerCase();
+      if (currentId <= previous) return bad();
+      previous = currentId;
+    }
+    if (nextAfter !== null && (targets.length !== 20 || nextAfter !== targets[19].id)) return bad();
+    return { targets, nextAfter };
+  },
+  recoveryReceipt: async (batchId: string, requestId: string, c: RateContext | null) => {
+    if (!uuid.safeParse(batchId).success || !uuid.safeParse(requestId).success) return bad();
+    const raw = await call('GET', '/notice-recovery-receipts/' + requestId, c, 'recover');
+    const out = z.object({ ...envelope, recovery }).strict().safeParse(raw);
+    if (
+      !out.success ||
+      out.data.recovery.requestId !== requestId ||
+      out.data.recovery.batchId !== batchId ||
+      out.data.recovery.actorId !== out.data.actorUserId ||
+      out.data.recovery.activeRole !== out.data.activeRole
+    ) return bad();
+    return out.data.recovery;
   },
   recover: async (op: InvoiceNoticeRecoveryOperation, c: RateContext | null, receipt = false) => {
     if (
@@ -895,16 +1031,16 @@ export const invoiceCsv = {
       !reason.safeParse(op.reason).success
     )
       return bad();
-    const { policyId, ...command } = op,
-      raw = await call(
-        receipt ? 'GET' : 'POST',
-        receipt ? '/notice-recovery-receipts/' + op.requestId : '/notice-recoveries',
-        c,
-        'recover',
-        receipt ? undefined : command,
-      ),
+    const { policyId, ...command } = op;
+    if (receipt) {
+      const record = await invoiceCsv.recoveryReceipt(op.batchId, op.requestId, c);
+      if (record.policyId !== policyId || record.eventId !== op.eventId ||
+          record.producerFailureId !== op.producerFailureId || record.reason !== op.reason) return bad();
+      return record;
+    }
+    const raw = await call('POST', '/notice-recoveries', c, 'recover', { ...command, expectedPolicyId: policyId }),
       out = z
-        .object({ ...envelope, recovery, ...(receipt ? {} : { replayed: z.boolean() }) })
+        .object({ ...envelope, recovery, replayed: z.boolean() })
         .strict()
         .safeParse(raw);
     if (
@@ -932,7 +1068,7 @@ export const invoiceCsv = {
           .enum(['invoice_batch.export_failed', 'invoice_batch.exported_or_billed_confirmed'])
           .nullable(),
         state: z.enum(['EventUnavailable', 'DeliveryIncomplete', 'Recorded']),
-        alertOutbox: z.literal('Pending').nullable(),
+        alertOutbox: z.enum(['Pending', 'Accepted', 'Unconfirmed', 'RouteUnavailable']).nullable(),
       })
       .strict()
       .refine((v) => (v.state === 'EventUnavailable') === (v.eventId === null && v.eventKey === null));
