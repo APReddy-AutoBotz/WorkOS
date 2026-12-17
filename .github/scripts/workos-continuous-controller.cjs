@@ -1,5 +1,6 @@
 'use strict';
 
+const {isNativeCleanReview} = require('./codex-review-evidence.cjs');
 const HEARTBEAT_MARKER = '<!-- workos-continuous-controller -->';
 const LEGACY_HEARTBEAT_MARKER = '<!-- workos-hourly-controller -->';
 const AUTOPICK_MARKER = '[WORKOS-CONTROLLER-AUTOPICK]';
@@ -467,34 +468,39 @@ async function inspectReviewGate({github, owner, repo, pr}) {
     per_page: 100,
   });
   const reviewRequest = comments
-  .filter((comment) =>
-    comment.user?.login === owner
-    && authorityTimestamp(comment) > headTime.getTime()
-    && isExactReviewRequest(comment.body || '', pr.head.sha)
-  )
-  .sort((a, b) => authorityTimestamp(b) - authorityTimestamp(a))[0] || null;
-if (!reviewRequest) {
-  return {clean: false, reason: 'no owner-authored independent review request marker for the exact head'};
-}
-const postRequestBotResponses = [
-  ...comments.filter((comment) =>
-    BOT_LOGINS.has(comment.user?.login)
-    && occursAfterReviewRequest(comment, reviewRequest)
-  ),
-  ...reviews.filter((review) => {
-    const login = review.user?.login || review.author?.login;
-    return BOT_LOGINS.has(login) && occursAfterReviewRequest(review, reviewRequest);
-  }),
-];
-if (postRequestBotResponses.length === 0) {
-  return {clean: false, reason: 'no independent structured clean result after the exact review request'};
-}
-const latestResponseTime = Math.max(...postRequestBotResponses.map((response) => authorityTimestamp(response)));
-const latestResponses = postRequestBotResponses
-  .filter((response) => authorityTimestamp(response) === latestResponseTime);
-if (!latestResponses.every((response) => isExactCleanReview(response.body || '', pr.head.sha))) {
-  return {clean: false, reason: 'latest Codex response is not an exact clean review result'};
-}
+    .filter((comment) =>
+      comment.user?.login === owner
+      && authorityTimestamp(comment) > headTime.getTime()
+      && isExactReviewRequest(comment.body || '', pr.head.sha)
+    )
+    .sort((a, b) => authorityTimestamp(b) - authorityTimestamp(a))[0] || null;
+  if (!reviewRequest) {
+    return {clean: false, reason: 'no owner-authored independent review request marker for the exact head'};
+  }
+  const postRequestBotResponses = [
+    ...comments.filter((comment) =>
+      BOT_LOGINS.has(comment.user?.login)
+      && occursAfterReviewRequest(comment, reviewRequest)
+    ),
+    ...reviews.filter((review) => {
+      const login = review.user?.login || review.author?.login;
+      return BOT_LOGINS.has(login) && occursAfterReviewRequest(review, reviewRequest);
+    }),
+  ];
+  if (postRequestBotResponses.length === 0) {
+    return {clean: false, reason: 'no independent structured clean result after the exact review request'};
+  }
+  if (isNativeCleanReview({
+    responses: postRequestBotResponses, comments, head: pr.head.sha, requested: authorityTimestamp(reviewRequest),
+  })) {
+    return {clean: true, reason: 'verified native Codex manual review summary and receipt for the exact head'};
+  }
+  const latestResponseTime = Math.max(...postRequestBotResponses.map((response) => authorityTimestamp(response)));
+  const latestResponses = postRequestBotResponses
+    .filter((response) => authorityTimestamp(response) === latestResponseTime);
+  if (!latestResponses.every((response) => isExactCleanReview(response.body || '', pr.head.sha))) {
+    return {clean: false, reason: 'latest Codex response is not an exact clean review result'};
+  }
   return {clean: true, reason: 'independent exact-head review request/result pair is clean'};
 }
 

@@ -1,5 +1,7 @@
 # WorkOS Requirements Traceability
 
+WOS-GOV-005 and WOS-OPS-007. The [continuous controller](../tasks/WOS-CONTINUOUS-CONTROLLER.md#native-connector-protocol-v1) verifies native review evidence against the exact commit. [Controller tests](../../.github/scripts/test-workos-continuous-controller.cjs) cover identity, timing, format drift, findings and a changed result on final revalidation. [Release procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review).
+
 WOS-OPS-007 and WOS-NFR-SEC-011. The deployment dependency audit uses the locked React Router DOM and React Router packages at 7.18.7. The patch update addresses the reported upstream advisories while retaining the existing `npm audit --audit-level=high` release gate.
 
 WOS-IAM-005, WOS-RES-004 and WOS-RPT-001. The [resource planning PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares team-lead and administrator visibility for a shared worker. The [planning browser journey](../../tests/planning-signals-browser-smoke.mjs) verifies how unavailable load and project count appear.

@@ -49,20 +49,29 @@ The repository owner must also post a separate authenticated issue comment whose
 
 GitHub's comment author login must match the repository owner, and the command must be posted strictly after the exact head commit. The command is bound to that exact head and base; a PR author or collaborator cannot authorize automatic merge by adding or editing the PR-body marker. The controller re-reads the owner-authored command during final merge-gate revalidation and fails closed if it is missing, edited, stale or mismatched.
 
-Independent review uses an explicit two-message authority pair. After the reviewed head is published, the repository owner must post a distinct review invocation whose entire body is exactly:
+Independent review requires an exact owner invocation and an independently authenticated result for the same head. After the reviewed head is published, the repository owner must post a distinct review invocation whose entire body is exactly:
 
 ```text
 @codex review
 [WORKOS-INDEPENDENT-REVIEW-REQUEST head=<40-character-head-sha>]
 ```
 
-A later Codex response or submitted Codex review qualifies only when its entire body is exactly this single line for the same canonical lower-case SHA:
+The single-line protocol accepts a subsequent Codex response or submitted review whose entire body is exactly this line for the same canonical lower-case SHA.
 
 ```text
 [WORKOS-INDEPENDENT-REVIEW-RESULT head=<40-character-head-sha> result=clean p0=0 p1=0 p2=0]
 ```
 
-For both request and result bodies, parsing normalizes CRLF to LF and accepts at most one final newline. It does not trim other whitespace or search within the body. Any prefix, suffix, duplicate record, malformed or noncanonical field, non-ASCII character, control character, Markdown/HTML container, hidden or encoded text, wrong SHA, nonzero priority, negation, question, contradiction or finding-bearing text makes the body non-authoritative. Natural-language self-reports, implementation completion comments and results before the distinct post-commit owner request do not satisfy the review gate.
+For the owner request and single-line result, parsing normalizes CRLF to LF and accepts at most one final newline. It does not trim other whitespace or search within the body. Any prefix, suffix, duplicate record, malformed or noncanonical field, non-ASCII character, control character, Markdown/HTML container, hidden or encoded text, wrong SHA, nonzero priority, negation, question, contradiction or finding-bearing text makes the body non-authoritative. Natural-language self-reports, implementation completion comments and results before the distinct post-commit owner request do not satisfy the review gate.
+
+### Native connector protocol v1
+
+The alternative native format requires exactly two connector responses after the latest exact owner request. Both must be issue comments from GitHub bot ID `199175422`, login `chatgpt-codex-connector[bot]`, type `Bot`, posted through app ID `1144995`. The controller verifies both complete templates in [the v1 parser](../../.github/scripts/codex-review-evidence.cjs).
+
+- The manual review summary can be updated in place. Its canonical machine record must name the full current commit, show completed code review with both findings flags explicitly false and contain the inactive security section. This supplies no security clearance. Its visible status, timestamp and seven-character revision must agree.
+- The separate unedited receipt must be created after the owner request and identify the same ten-character prefix. The receipt phrase alone carries no authority. Completion must follow the request and be within ten seconds of both the receipt and the summary update. The connector can publish either item last.
+- A changed footer, unknown success phrase, mixed result formats in the native pair, extra response, missing identity field, stale evidence, submitted review in place of a comment or contradictory findings block this path. A fresh exact request starts a new review window. The single-line protocol retains its latest-response and timestamp-tie rules.
+- Read-only validation runs in its own pull request workflow. The scheduled, manual and default-branch controller runs never check out a proposed controller. Neither protocol changes Ready, owner authorization, CI, thread, scope or final revalidation requirements.
 
 Before squash merge, the controller must prove all of the following against the live PR:
 
@@ -72,7 +81,7 @@ Before squash merge, the controller must prove all of the following against the 
 4. no unresolved review thread remains;
 5. neither GitHub's aggregate review decision nor any reviewer's latest decisive review is CHANGES_REQUESTED; a later COMMENTED review cannot hide an earlier change request;
 6. an exact whole-body owner-authored independent-review request exists strictly after the head commit;
-7. the newest Codex response or submitted review after that request, ordered by the maximum created/updated/submitted timestamp, is an exact whole-body clean result for the same SHA and an allowed Codex reviewer identity; any later unstructured, blocked, malformed or contradictory response invalidates an earlier clean result, and timestamp ties fail closed unless every tied response is exact clean;
+7. the native pair above is valid, or the latest allowed Codex response after the request is the exact single-line clean result for the same SHA. For the latter, order responses by the maximum created, updated or submitted timestamp. Every response tied for latest must qualify. A later invalid response blocks integration;
 8. a final live re-fetch proves that Draft/state/head/base/body marker and mergeability did not move during check/review revalidation;
 9. immediately before the exact-SHA merge call, the controller re-reads owner merge authorization, all mutable checks, aggregate status, review/thread and PR metadata gates and fails closed if any changed;
 10. the merge API receives the exact expected head SHA.
