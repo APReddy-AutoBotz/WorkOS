@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Verify a native controller review
+
+1. Run `node .github/scripts/test-workos-continuous-controller.cjs` from the reviewed checkout. Require a clean read-only controller validation run for changes to the controller, its policy or workflows.
+2. Check the current head and base and the exact owner invocation in the [controller policy](../tasks/WOS-CONTINUOUS-CONTROLLER.md#merge-policy). Inspect the raw GitHub issue comments, including authenticated bot and app IDs, creation and edit times, full commit, both findings flags and the fresh receipt. Review unresolved threads and submitted reviews separately.
+3. If the connector format changes, keep the draft blocked. Compare the raw trusted app output with the synthetic fixtures. Review and test any format change separately. Never replace a missing review with a copied receipt or a comment posted by the implementer.
+4. Check all required jobs and aggregate status again. A valid code review conveys no Finance, production, Ready or merge permission. The controller rechecks the current head and base, exact owner command, review and checks before merging.
+5. To roll back, revert the controller code, tests and workflow split together through a reviewed PR. Preserve GitHub evidence. The earlier controller will again refuse native review pairs. No application or database rollback is needed.
+
 ### Rejecting a request
 
 In the shared approval inbox or team leave calendar, select Reject and enter the reason for the requester. Cancel the prompt to leave the request pending. The recorded reason appears alongside the rejected status in Approval History and on the worker’s leave request. For generic approvals opened through a Teams link, enter a decision comment before selecting Execute Action. A missing reason leaves the link available for retry.

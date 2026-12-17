@@ -1,0 +1,41 @@
+name: WorkOS controller validation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/workos-hourly-controller.yml'
+      - '.github/workflows/workos-controller-validation.yml'
+      - '.github/scripts/codex-review-evidence.cjs'
+      - '.github/scripts/workos-continuous-controller.cjs'
+      - '.github/scripts/test-workos-continuous-controller.cjs'
+      - 'docs/tasks/WOS-CONTINUOUS-CONTROLLER.md'
+
+concurrency:
+  group: workos-controller-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate controller policy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact proposed controller head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run retained controller policy tests
+        run: |
+          set -euo pipefail
+          node .github/scripts/test-workos-continuous-controller.cjs
+          git diff --check
+          test -z "$(git status --porcelain)"

@@ -384,6 +384,19 @@ assert.equal(freshness([]).shouldPost, true);
 assert.equal(freshness([], 'dependency-blocked; do not resume').shouldPost, false);
 assert.equal(freshness([{user: {login: 'APReddy-AutoBotz'}, body: '@codex task'}]).shouldPost, false);
 
+const validationWorkflow = readFileSync(`${__dirname}/../workflows/workos-controller-validation.yml`, 'utf8');
+const controllerWorkflow = readFileSync(`${__dirname}/../workflows/workos-hourly-controller.yml`, 'utf8');
+assert.doesNotMatch(controllerWorkflow, /pull_request/);
+assert.match(controllerWorkflow, /ref: main/);
+assert.match(validationWorkflow, /pull_request:/);
+assert.match(validationWorkflow, /contents: read/);
+assert.match(validationWorkflow, /persist-credentials: false/);
+assert.doesNotMatch(validationWorkflow, /: write|pull_request_target|github-script|workflow_dispatch/);
+for (const workflow of [validationWorkflow, controllerWorkflow]) {
+  assert.match(workflow, /codex-review-evidence\.cjs/);
+  assert.match(workflow, /node \.github\/scripts\/test-workos-continuous-controller\.cjs/);
+}
+
 const source = readFileSync(require.resolve('./workos-continuous-controller.cjs'), 'utf8');
 assert.match(source, /fresh\.mergeable !== true \|\| fresh\.mergeable_state !== 'clean'/);
 assert.match(source, /check\.status !== 'completed' \|\| check\.conclusion !== 'success'/);
@@ -828,6 +841,137 @@ async function verifyLiveLaneRevalidationBeforeContinuation() {
   const revalidationIndex = events.indexOf('main-read-2');
   assert.ok(events.indexOf('freshness-comments') < revalidationIndex);
   assert.ok(events.indexOf('freshness-reviews') < revalidationIndex);
+}
+
+async function verifyNativeReviewGate() {
+  // Synthetic head and times, with the exact v1 envelope and static footers.
+  const summary = [
+    "<!-- codex-pull-request-review-summary -->",
+    "<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->",
+    "",
+    "<details>",
+    "<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>",
+    "",
+    "This comment shows the latest Codex review activity on this pull request.",
+    "",
+    "| Review | Status | Commit | Review trigger |",
+    "| --- | --- | --- | --- |",
+    "| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-08-28T00:06:01.838180Z\">2026-08-28T00:06:01.838180Z</relative-time> | `aaaaaaa` | Manual request |",
+    "",
+    "",
+    "",
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>",
+    "<br/>",
+    "",
+    "[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you",
+    "- Open a pull request for review",
+    "- Mark a draft as ready",
+    "- Comment \"@codex review\" or \"@codex security review\".",
+    "",
+    "Codex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.",
+    "",
+    "</details>",
+    "",
+    "</details>",
+  ].join('\n');
+  const receipt = [
+    "<!-- codex-review-receipt:v1 -->",
+    "",
+    "Codex Review: Didn't find any major issues. Keep it up!",
+    "",
+    "**Reviewed commit:** `aaaaaaaaaa`",
+    "",
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>",
+    "<br/>",
+    "",
+    "[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you",
+    "- Open a pull request for review",
+    "- Mark a draft as ready",
+    "- Comment \"@codex review\".",
+    "",
+    "If Codex has suggestions, it will comment; otherwise it will react with 👍.",
+    "",
+    "",
+    "",
+    "",
+    "Codex can also answer questions or update the PR. Try commenting \"@codex address that feedback\".",
+    "            ",
+    "</details>",
+  ].join('\n');
+  const bot = {login: 'chatgpt-codex-connector[bot]', type: 'Bot', id: 199175422};
+  const pair = () => [
+    {id: 51, body: summary, user: {...bot}, performed_via_github_app: {id: 1144995},
+      created_at: '2026-08-27T00:01:00Z', updated_at: '2026-08-28T00:06:02Z'},
+    {id: 52, body: receipt, user: {...bot}, performed_via_github_app: {id: 1144995},
+      created_at: '2026-08-28T00:06:00Z', updated_at: '2026-08-28T00:06:00Z'},
+  ];
+  const inspect = (extraComments, extraReviews = []) => {
+    const {github} = buildMergeHarness({resultLogin: 'other', extraComments, extraReviews});
+    return inspectReviewGate({github, owner: 'APReddy-AutoBotz', repo: 'WorkOS', pr: {number: 27, head: {sha: HEAD}}});
+  };
+  assert.equal((await inspect(pair())).clean, true);
+  assert.equal((await inspect(pair().reverse())).clean, true);
+  for (const ending of [
+    ':+1:', ':rocket:', ':tada:', 'Already looking forward to the next diff.', 'Another round soon, please!',
+    'Breezy!', "Can't wait for the next one!", "Chef's kiss.", 'Delightful!', 'Hooray!', 'Keep it up!',
+    'Keep them coming!', 'More of your lovely PRs please.', 'Swish!', 'What shall we delve into next?',
+    "You're on a roll.",
+  ]) {
+    const alternate = pair();
+    alternate[1].body = receipt.replace('Keep it up!', ending);
+    assert.equal((await inspect(alternate)).clean, true);
+    alternate[1].body = receipt.replace('Keep it up!', ending + ' Blocked.');
+    assert.equal((await inspect(alternate)).clean, false);
+  }
+  for (const change of [
+    items => items.pop(),
+    items => items.shift(),
+    items => items.push({...items[1], id: 53}),
+    items => { items[0].user.id++; },
+    items => { items[1].user.type = 'User'; },
+    items => { delete items[1].performed_via_github_app; },
+    items => { items[0].performed_via_github_app.id++; },
+    items => { items[1].id = items[0].id; },
+    items => { items[1].created_at = '2026-08-27T00:06:00Z'; },
+    items => { items[1].updated_at = '2026-08-28T00:06:01Z'; },
+    items => { items[0].updated_at = '2026-08-28T00:07:02Z'; },
+    items => { items[0].updated_at = '2026-08-28T00:04:00Z'; },
+    items => { items[1].body = receipt.replace('aaaaaaaaaa', 'cccccccccc'); },
+    items => { items[1].body = receipt.replace('Keep it up!', 'P2 still open'); },
+    items => { items[1].body += '\nextra'; },
+    items => { items[0].body = summary.replace(HEAD, HEAD.slice(0, 39) + 'b'); },
+    items => { items[0].body = summary.replace('Manual request', 'Automatic'); },
+    items => { items[0].body = summary.replace('completed', 'running'); },
+    items => { items[0].body = summary.replace('false', 'true'); },
+    items => { items[0].body = summary.replace('false', 'true,"has_any_findings":false'); },
+    items => { items[0].body = summary.replace('findings":false,"status"', 'findings":true,"status"'); },
+    items => { items[0].body = summary.replace('findings":null', 'findings":true'); },
+    items => { items[0].body = summary.replaceAll('00:06:01', '00:04:01'); },
+    items => { items[0].body += '<!-- conflicting response -->'; },
+  ]) {
+    const items = pair();
+    change(items);
+    assert.equal((await inspect(items)).clean, false, String(change));
+  }
+  const [first, second] = pair();
+  assert.equal((await inspect([first], [second])).clean, false);
+  assert.equal((await inspect(pair(), [{user: bot, body: 'P2', submitted_at: first.updated_at}])).clean, false);
+
+  // Withdraw the clean result during the final read. No merge API call may follow.
+  for (const changed of [false, true]) {
+    const items = pair();
+    const harness = buildMergeHarness({resultLogin: 'other', extraComments: items});
+    const {github} = harness;
+    const paginate = github.paginate;
+    github.paginate = async (...args) => {
+      const rows = await paginate(...args);
+      if (changed && harness.counts.reviewReads === 2) items[0].body = summary.replace('false', 'true');
+      return rows;
+    };
+    const result = await attemptGuardedMerge({github, owner: 'APReddy-AutoBotz', repo: 'WorkOS', candidate: {number: 27}});
+    assert.equal(result.performed, !changed);
+    assert.equal(harness.mergeArgs?.sha, changed ? undefined : HEAD);
+  }
 }
 
 async function verifyReviewGateContext() {
@@ -1551,6 +1695,7 @@ async function runAsyncTests() {
   await verifyControllerLanesDoNotStartContinuation();
   await verifyLiveLaneRevalidationBeforeContinuation();
   await verifyReviewGateContext();
+  await verifyNativeReviewGate();
   await verifyGeneratedContinuationPrompt();
   await verifyContinuationFreshnessFinalBoundary();
   await verifyContinuationFreshnessAfterFinalChecks();
