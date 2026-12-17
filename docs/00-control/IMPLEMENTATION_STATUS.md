@@ -26,6 +26,7 @@ These changes carry no new acceptance credit. The [changelog](../../CHANGELOG.md
 
 | Area | Verification procedures |
 | --- | --- |
+| Controller review evidence | [Verify a native controller review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review) |
 | Invoice decisions | [Review or withdraw](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions) · [Cancel before export](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-cancellation) |
 | Credit reservations and whole-batch cancellation | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-correction-batches) |
 | Reversal requests, replacement reviews and credits | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-corrections) |
