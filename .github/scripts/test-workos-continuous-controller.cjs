@@ -911,6 +911,11 @@ async function verifyNativeReviewGate() {
   };
   assert.equal((await inspect(pair())).clean, true);
   assert.equal((await inspect(pair().reverse())).clean, true);
+  const alternate = pair();
+  alternate[1].body = receipt.replace('Keep it up!', 'More of your lovely PRs please.');
+  assert.equal((await inspect(alternate)).clean, true);
+  alternate[1].body = alternate[1].body.replace('please.', 'please. Blocked.');
+  assert.equal((await inspect(alternate)).clean, false);
   for (const change of [
     items => items.pop(),
     items => items.shift(),
