@@ -7,7 +7,8 @@ const {createHash} = require('node:crypto');
 const SUMMARY_FOOTER = '7e277a5c63cdde7ab0cb13984addc23279cbf0ac0e8acb6e195b5a8c3c4ca7a9';
 const RECEIPT_FOOTER = '6e42523215374ee4b3a62e2c36457d241c092b0613faf23d3c72c0676fa2f27c';
 const endings = new Set([
-  'More of your lovely PRs please.',
+  ':+1:', ':rocket:', 'Another round soon, please!', "Chef's kiss.", 'Delightful!', 'Swish!',
+  'What shall we delve into next?', 'More of your lovely PRs please.',
   'Keep it up!', 'Keep them coming!', 'Hooray!', ':tada:', "You're on a roll.",
   "Can't wait for the next one!", 'Breezy!', 'Already looking forward to the next diff.',
 ]);
